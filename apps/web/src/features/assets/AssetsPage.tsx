@@ -1,13 +1,22 @@
 import { Fragment, useEffect, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
-import { Alert, Button, Checkbox, Form, Input, Pagination, Select, Space } from "antd";
+import { Alert, Button, Checkbox, Form, Input, Pagination, Select, Space, Tooltip } from "antd";
 import { CheckOutlined } from "@ant-design/icons";
 import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
 import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
 import { Stage1ResultDetails } from "../../components/agent-execution-details";
+import { workerLabel } from "../../components/agent-conversation-labels";
 import { Badge, Empty, Panel } from "../../components/ui";
 import { api } from "../../api";
-import type { Asset, AssetGraphResponse, FlowStateResponse, HostRunRecord, WebAssessmentResponse, WebSurfaceProbeResponse } from "../../types";
+import type {
+  Asset,
+  AssetGraphResponse,
+  FlowStateResponse,
+  HostRunRecord,
+  WebAssessmentResponse,
+  WebServiceObservation,
+  WebSurfaceProbeResponse,
+} from "../../types";
 import { attentionLevel, assetAttentionScore, type AttentionLevel } from "../../asset-risk";
 import { compact } from "../../ui-format";
 import { AssetGraphViz, graphRelationLabel } from "../../visuals";
@@ -112,6 +121,384 @@ type GraphExpandEdge = {
   end_value?: string;
 };
 
+type TechnologyCategory = "server" | "runtime" | "framework" | "library" | "platform" | "application" | "signal" | "other";
+
+type TechnologyRecord = {
+  name: string;
+  version: string;
+  category: TechnologyCategory;
+  sources: string[];
+  endpoints: string[];
+  evidenceCount: number;
+  evidenceRefs: string[];
+  rawValues: string[];
+};
+
+const TECHNOLOGY_CATEGORY_KEYS: Record<TechnologyCategory, string> = {
+  server: "generated.technologyCategoryServer",
+  runtime: "generated.technologyCategoryRuntime",
+  framework: "generated.technologyCategoryFramework",
+  library: "generated.technologyCategoryLibrary",
+  platform: "generated.technologyCategoryPlatform",
+  application: "generated.technologyCategoryApplication",
+  signal: "generated.technologyCategorySignal",
+  other: "generated.technologyCategoryOther",
+};
+
+function canonicalTechnologyName(value: string): string {
+  const normalized = value.trim().replace(/\s+/g, " ");
+  const aliases: Array<[RegExp, string]> = [
+    [/^apache(?:\s+http\s+server)?$/i, "Apache HTTP Server"],
+    [/^basehttp(?:\s+server)?$/i, "BaseHTTP"],
+    [/^node(?:\.js)?$/i, "Node.js"],
+    [/^python$/i, "Python"],
+    [/^vulnpy$/i, "VulnPy"],
+    [/^dvwa$/i, "DVWA"],
+    [/^title signal$/i, "Page title signal"],
+    [/^waf provider signal$/i, "WAF provider signal"],
+    [/^cdn provider signal$/i, "CDN provider signal"],
+    [/^page title signal$/i, "Page title signal"],
+    [/^server header signal$/i, "Server header signal"],
+    [/^powered-by signal$/i, "Powered-by signal"],
+    [/^phpsessid sessions?$/i, "PHP session cookie"],
+    [/^security cookie$/i, "Security cookie"],
+  ];
+  return aliases.find(([pattern]) => pattern.test(normalized))?.[1] || normalized;
+}
+
+function technologyCategory(name: string): TechnologyCategory {
+  const value = name.toLowerCase();
+  if (/cookie|session|waf|cdn|captcha|challenge|title signal|page title|server header|powered by/.test(value)) {
+    return "signal";
+  }
+  if (/apache|nginx|iis|caddy|lighttpd|tomcat|gunicorn|uvicorn|httpd|basehttp/.test(value)) return "server";
+  if (/php|node(?:\.js)?|python|ruby|java|\.net|perl|go runtime/.test(value)) return "runtime";
+  if (/laravel|django|rails|spring|express|flask|symfony|wordpress|drupal|react|vue|angular/.test(value)) return "framework";
+  if (/jquery|bootstrap|lodash|axios|graphql|swagger|openapi|webpack/.test(value)) return "library";
+  if (/debian|ubuntu|linux|windows|freebsd|alpine|unix/.test(value)) return "platform";
+  if (/dvwa|vulnpy|application|app\b/.test(value)) return "application";
+  return "other";
+}
+
+function normalizeTechnologySource(value: string | null | undefined): string {
+  const normalized = String(value || "").trim().toLowerCase().replace(/\s+/g, "_");
+  const aliases: Record<string, string> = {
+    target_seed: "target_seed",
+    operator_scope: "target_seed",
+    operator: "target_seed",
+    curl_http_probe: "curl_http_probe",
+    curl: "curl_http_probe",
+    httpx: "httpx_probe",
+    httpx_probe: "httpx_probe",
+    whatweb: "whatweb_fingerprint",
+    whatweb_fingerprint: "whatweb_fingerprint",
+    "web_surface_probe": "web_surface_probe",
+    "web_surface_assessment": "web_surface_probe",
+    "web_surface_summary": "web_surface_summary",
+    "web_surface_probe_": "web_surface_probe",
+    "web_surface_probe_ ": "web_surface_probe",
+  };
+  return aliases[normalized] || normalized || "web_surface_summary";
+}
+
+function technologySourceLabel(
+  value: string | null | undefined,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const labels: Record<string, string> = {
+    target_seed: "generated.technologySourceTargetSeed",
+    curl_http_probe: "generated.technologySourceCurlHttpProbe",
+    httpx_probe: "generated.technologySourceHttpxProbe",
+    whatweb_fingerprint: "generated.technologySourceWhatweb",
+    web_surface_probe: "generated.technologySourceWebSurfaceProbe",
+    web_surface_summary: "generated.technologySourceWebSurfaceSummary",
+  };
+  const normalized = normalizeTechnologySource(value);
+  return labels[normalized] ? L(labels[normalized]) : String(value || "-").replace(/_/g, " ");
+}
+
+const TECHNOLOGY_NAME_KEYS: Record<string, string> = {
+  "page title signal": "generated.technologyNamePageTitleSignal",
+  "waf provider signal": "generated.technologyNameWafProviderSignal",
+  "cdn provider signal": "generated.technologyNameCdnProviderSignal",
+  "server header signal": "generated.technologyNameServerHeaderSignal",
+  "powered-by signal": "generated.technologyNamePoweredBySignal",
+  "php session cookie": "generated.technologyNamePhpSessionCookie",
+  "security cookie": "generated.technologyNameSecurityCookie",
+};
+
+function technologyNameLabel(
+  value: string,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const key = TECHNOLOGY_NAME_KEYS[value.toLowerCase()];
+  return key ? L(key) : value;
+}
+
+function normalizeTechnologyVersion(value: string): string {
+  return String(value || "")
+    .trim()
+    .replace(/^v/i, "")
+    .replace(/_/g, ".")
+    .replace(/\s+/g, "-")
+    .toLowerCase();
+}
+
+function technologyVersionFamily(value: string): string {
+  const normalized = normalizeTechnologyVersion(value);
+  const match = normalized.match(/^(\d+(?:\.\d+)*)(?:-[a-z][a-z0-9.+-]*)?$/i);
+  return match?.[1] || normalized;
+}
+
+function versionSpecificity(value: string): number {
+  return /-(?:dev|development|alpha|beta|rc|preview|nightly)(?:[-.]\d+)?$/i.test(value) ? 1 : 0;
+}
+
+function normalizeReleaseSuffix(value: string): string {
+  const normalized = value.trim().toLowerCase().replace(/\s+/g, "-");
+  if (normalized === "development" || normalized === "develop") return "dev";
+  return normalized;
+}
+
+function splitTechnology(value: string): Array<{ name: string; version: string }> {
+  const normalized = value.trim().replace(/\s+/g, " ");
+  if (!normalized) return [];
+  const metadata = normalized.match(
+    /^(title(?:\s+signal)?|waf-provider(?:\s+signal)?|cdn-provider(?:\s+signal)?|powered-by(?:\s+signal)?|server-header(?:\s+signal)?)\s*:\s*(.+)$/i,
+  );
+  if (metadata) {
+    const label = metadata[1].toLowerCase().replace(/-/g, " ");
+    const signalName = label.endsWith(" signal") ? label : `${label} signal`;
+    return [{ name: canonicalTechnologyName(signalName), version: metadata[2].trim() }];
+  }
+
+  const releaseSuffix = normalized.match(/\s+\*([^*]+)\*\s*$/)?.[1] || "";
+  const withoutDecoration = normalized
+    .replace(/\s+\*[^*]+\*\s*$/, "")
+    .replace(/\s+\([^)]*\)\s*$/, "")
+    .trim();
+  const trailingVersion = withoutDecoration.match(
+    /^(.+?)[/: ]\s*(v?\d+(?:[._-]\d+)+(?:[-_][a-z][a-z0-9.+-]*)?)$/i,
+  );
+  if (trailingVersion) {
+    const version = normalizeTechnologyVersion(trailingVersion[2]);
+    const decoratedVersion = releaseSuffix
+      ? `${version}-${normalizeReleaseSuffix(releaseSuffix)}`
+      : version;
+    return [{
+      name: canonicalTechnologyName(trailingVersion[1].trim()),
+      version: decoratedVersion,
+    }];
+  }
+
+  // Fingerprint tools commonly concatenate product/version pairs in one value,
+  // such as "BaseHTTP/0.6 Python/3.13.14"; extract every pair before falling
+  // back to a single unversioned observation.
+  const versionPattern =
+    /(?:^|[\s,;])([A-Za-z][A-Za-z0-9.+-]*(?:\s+[A-Za-z][A-Za-z0-9.+-]*){0,2})\s*(?:[/:\s])\s*(v?\d+(?:[._-]\d+)+(?:[-_][a-z][a-z0-9.+-]*)?)(?=$|[\s,(;])/gi;
+  const matches = Array.from(normalized.matchAll(versionPattern)).map((match) => ({
+    name: canonicalTechnologyName(match[1].trim()),
+    version: normalizeTechnologyVersion(match[2]),
+  }));
+  if (matches.length) return matches;
+
+  return [{ name: canonicalTechnologyName(normalized.replace(/\s*\([^)]*\)$/, "")), version: "" }];
+}
+
+function observationEndpoint(observation: WebServiceObservation): string {
+  if (observation.url) return observation.url;
+  const scheme = observation.scheme || "http";
+  const port = observation.port ? `:${observation.port}` : "";
+  return `${scheme}://${observation.host}${port}`;
+}
+
+function buildTechnologyRecords(
+  observations: WebServiceObservation[],
+  globalTechnologies: string[] = [],
+): TechnologyRecord[] {
+  const records = new Map<string, TechnologyRecord>();
+  const addToken = (
+    raw: string,
+    token: { name: string; version: string },
+    observation?: WebServiceObservation,
+    sourceOverride?: string,
+  ) => {
+    const { name, version } = token;
+    if (!name) return;
+    const isSignal = technologyCategory(name) === "signal";
+    const normalizedVersion = isSignal ? version.trim() : normalizeTechnologyVersion(version);
+    const key = `${name.toLowerCase()}|${isSignal ? normalizedVersion.toLowerCase() : technologyVersionFamily(normalizedVersion)}`;
+    const current = records.get(key) || {
+      name,
+      version: normalizedVersion,
+      category: technologyCategory(name),
+      sources: [],
+      endpoints: [],
+      evidenceCount: 0,
+      evidenceRefs: [],
+      rawValues: [],
+    };
+    if (
+      normalizedVersion &&
+      (!current.version || versionSpecificity(normalizedVersion) > versionSpecificity(current.version))
+    ) {
+      current.version = normalizedVersion;
+    }
+    const source = normalizeTechnologySource(sourceOverride || observation?.source_tool);
+    if (!current.sources.includes(source)) current.sources.push(source);
+    if (!current.rawValues.includes(raw)) current.rawValues.push(raw);
+    if (observation) {
+      const endpoint = observationEndpoint(observation);
+      if (!current.endpoints.includes(endpoint)) current.endpoints.push(endpoint);
+      (observation.evidence_refs || []).forEach((reference) => {
+        const value = String(reference || "").trim();
+        if (value && !current.evidenceRefs.includes(value)) current.evidenceRefs.push(value);
+      });
+      current.evidenceCount = current.evidenceRefs.length;
+    }
+    records.set(key, current);
+  };
+  const add = (raw: string, observation?: WebServiceObservation, sourceOverride?: string) => {
+    splitTechnology(raw).forEach((token) => addToken(raw, token, observation, sourceOverride));
+  };
+  observations.forEach((observation) => (observation.technologies || []).forEach((technology) => add(technology, observation)));
+  globalTechnologies.forEach((technology) => add(technology, undefined, "web_surface_summary"));
+
+  const mergeInto = (target: TechnologyRecord, source: TechnologyRecord) => {
+    source.sources.forEach((value) => {
+      if (!target.sources.includes(value)) target.sources.push(value);
+    });
+    source.endpoints.forEach((value) => {
+      if (!target.endpoints.includes(value)) target.endpoints.push(value);
+    });
+    source.rawValues.forEach((value) => {
+      if (!target.rawValues.includes(value)) target.rawValues.push(value);
+    });
+    source.evidenceRefs.forEach((value) => {
+      if (!target.evidenceRefs.includes(value)) target.evidenceRefs.push(value);
+    });
+    target.evidenceCount = target.evidenceRefs.length;
+  };
+  const grouped = new Map<string, TechnologyRecord[]>();
+  records.forEach((record) => {
+    const key = record.name.toLowerCase();
+    grouped.set(key, [...(grouped.get(key) || []), record]);
+  });
+  const finalized: TechnologyRecord[] = [];
+  grouped.forEach((variants) => {
+    const versioned = variants.filter((variant) => variant.version);
+    const unversioned = variants.filter((variant) => !variant.version);
+    if (versioned.length === 1 && unversioned.length) {
+      const target = versioned[0];
+      unversioned.forEach((variant) => mergeInto(target, variant));
+      finalized.push(target);
+      return;
+    }
+    finalized.push(...variants);
+  });
+  const categoryOrder: Record<TechnologyCategory, number> = {
+    server: 0,
+    runtime: 1,
+    framework: 2,
+    library: 3,
+    platform: 4,
+    application: 5,
+    signal: 6,
+    other: 7,
+  };
+  return finalized.sort((left, right) =>
+    categoryOrder[left.category] - categoryOrder[right.category]
+      || left.name.localeCompare(right.name)
+      || left.version.localeCompare(right.version),
+  );
+}
+
+function technologyDisplayLabel(
+  record: TechnologyRecord,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const name = technologyNameLabel(record.name, L);
+  if (!record.version) return name;
+  return record.category === "signal" ? `${name}: ${record.version}` : `${name} v${record.version}`;
+}
+
+function TechnologyInventory({
+  records,
+  L,
+}: {
+  records: TechnologyRecord[];
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
+}) {
+  if (!records.length) return <p className="muted">{L("generated.noTechnologyObservations")}</p>;
+  return (
+    <div className="technology-inventory" role="region" aria-label={L("generated.technologyInventory")}>
+      <div className="technology-inventory-summary">
+        <strong>{L("generated.technologyInventory")}</strong>
+        <span className="muted">{L("generated.technologyInventorySummary", { count: records.length })}</span>
+      </div>
+      <div className="technology-inventory-grid">
+        {records.map((record) => (
+          <article className="technology-inventory-card" key={`${record.name}:${record.version}`}>
+            <div className="technology-inventory-head">
+              <div className="technology-inventory-title">
+                <Tooltip
+                  title={
+                    record.rawValues.length ? (
+                      <div className="technology-tooltip">
+                        <strong>{L("generated.technologyRawValue")}</strong>
+                        {record.rawValues.map((value) => <span key={value}>{value}</span>)}
+                      </div>
+                    ) : null
+                  }
+                >
+                  <strong title={record.name}>{technologyNameLabel(record.name, L)}</strong>
+                </Tooltip>
+                {record.version ? (
+                  <span className="technology-version">
+                    {record.category === "signal" ? record.version : `v${record.version}`}
+                  </span>
+                ) : null}
+              </div>
+              <Badge tone="neutral">{L(TECHNOLOGY_CATEGORY_KEYS[record.category])}</Badge>
+            </div>
+            <dl className="technology-inventory-meta">
+              <div>
+                <dt>{L("generated.source.b05b721c")}</dt>
+                <dd className="technology-source-list">
+                  {record.sources.length
+                    ? record.sources.map((source) => (
+                        <Badge key={source} tone="neutral">
+                          {technologySourceLabel(source, L)}
+                        </Badge>
+                      ))
+                    : "-"}
+                </dd>
+              </div>
+              <div>
+                <dt>{L("generated.observedEndpoints")}</dt>
+                <dd>
+                  <Tooltip
+                    title={
+                      record.endpoints.length ? (
+                        <div className="technology-tooltip">
+                          {record.endpoints.map((endpoint) => <span key={endpoint}>{endpoint}</span>)}
+                        </div>
+                      ) : null
+                    }
+                  >
+                    <span>{record.endpoints.length || "-"}</span>
+                  </Tooltip>
+                </dd>
+              </div>
+              <div><dt>{L("generated.evidence.fe46ceba")}</dt><dd>{record.evidenceCount}</dd></div>
+            </dl>
+          </article>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function AssetsPage({
   L,
   t,
@@ -205,7 +592,7 @@ export function AssetsPage({
     }
     return Object.entries(counts)
       .sort((a, b) => b[1] - a[1])
-      .map(([type, count]) => `${type}(${count})`)
+      .map(([type, count]) => `${sourceTypeLabel(type, L)}(${count})`)
       .join(" · ");
   })();
   const handoffReadyAssetIds = new Set(flowState?.handoff_ready_asset_ids || []);
@@ -267,6 +654,10 @@ export function AssetsPage({
   let thirdPartyCount = 0;
   let unknownOwnershipCount = 0;
   const observations = webAssessment?.web_surface?.service_observations || [];
+  const technologyRecords = buildTechnologyRecords(
+    observations,
+    webAssessment?.web_surface?.technologies || [],
+  );
   const liveCountByAsset = new Map<string, number>();
   for (const observation of observations) {
     const host = String(observation.host || "").toLowerCase();
@@ -780,11 +1171,21 @@ export function AssetsPage({
                     {correlations.candidate_paths.map((path) => (
                       <li key={path.path_id}>
                         <strong>{compact(path.asset_value, 36)}</strong>
-                        <Badge tone={path.attention_score >= 4 ? "danger" : path.attention_score >= 2 ? "warn" : "ok"}>
-                          {path.channel_type}
-                        </Badge>
-                        {path.validation_tool ? <Badge tone="neutral">{path.validation_tool}</Badge> : null}
-                        {path.gate ? <Badge tone="neutral">{path.gate}</Badge> : null}
+                        <Tooltip title={path.channel_type}>
+                          <Badge tone={path.attention_score >= 4 ? "danger" : path.attention_score >= 2 ? "warn" : "ok"}>
+                            {attackChannelLabel(path.channel_type, L)}
+                          </Badge>
+                        </Tooltip>
+                        {path.validation_tool ? (
+                          <Tooltip title={path.validation_tool}>
+                            <Badge tone="neutral">{validationToolLabel(path.validation_tool, L)}</Badge>
+                          </Tooltip>
+                        ) : null}
+                        {path.gate ? (
+                          <Tooltip title={path.gate}>
+                            <Badge tone="neutral">{pathGateLabel(path.gate, L)}</Badge>
+                          </Tooltip>
+                        ) : null}
                         <span className="muted">{compact(path.url, 72)}</span>
                       </li>
                     ))}
@@ -1096,7 +1497,7 @@ export function AssetsPage({
                     {expanded ? (
                       <tr className="asset-mapping-detail-row">
                         <td colSpan={10}>
-                          <AssetMappingDetails
+                        <AssetMappingDetails
                             asset={asset}
                             assetGraph={assetGraph}
                             webAssessment={webAssessment}
@@ -1154,15 +1555,30 @@ export function AssetsPage({
             onDeepTestFinding={handleDeepTestFinding}
           />
         ) : <Empty>{L("generated.noWebAssessmentCandidatesYet")}</Empty>}
-        <Space wrap style={{ marginTop: 12 }}>
-          <Badge tone="neutral">{L("generated.technologies")}: {webAssessment?.web_surface?.technologies?.join(" / ") || "-"}</Badge>
-          <Badge tone="neutral">{L("generated.wafCdn")}: {wafCdnSummary}</Badge>
-          {findingCount ? <Button onClick={onOpenReports}>{L("conversation.stage1.openReports")}</Button> : null}
-        </Space>
+        <div className="web-assessment-summary">
+          <div className="web-assessment-summary-item">
+            <strong>{L("generated.technologies")}</strong>
+            <span className="web-assessment-summary-value">
+              {technologyRecords.length
+                ? L("generated.technologyInventorySummary", { count: technologyRecords.length })
+                : "-"}
+            </span>
+          </div>
+          <div className="web-assessment-summary-item">
+            <strong>{L("generated.wafCdn")}</strong>
+            <span className="web-assessment-summary-value">{wafCdnSummary}</span>
+          </div>
+          {findingCount ? (
+            <div className="web-assessment-summary-actions">
+              <Button onClick={onOpenReports}>{L("conversation.stage1.openReports")}</Button>
+            </div>
+          ) : null}
+        </div>
+        <TechnologyInventory records={technologyRecords} L={L} />
       </Panel>
 
       <Panel title={L("generated.testIdentities")} eyebrow={L("generated.testIdentitiesEyebrow")} span="span-12">
-        <Space direction="vertical" size={12} style={{ width: "100%" }}>
+        <Space orientation="vertical" size={12} style={{ width: "100%" }}>
           {testIdentities.length ? (
             <ul style={{ margin: 0, paddingLeft: 16 }}>
               {testIdentities.map((item) => (
@@ -1232,7 +1648,7 @@ export function AssetsPage({
 
       <Panel title={L("generated.runAnalytics")} eyebrow={L("generated.analyticsEyebrow")} span="span-12">
         {runAnalytics ? (
-          <Space direction="vertical" size={8} style={{ width: "100%" }}>
+          <Space orientation="vertical" size={8} style={{ width: "100%" }}>
             <span>
               {L("generated.analyticsTotals")}:{" "}
               {L("generated.analyticsSummary", {
@@ -1246,34 +1662,36 @@ export function AssetsPage({
               })}
             </span>
             {runAnalytics.by_worker_kind?.length ? (
-              <table className="product-table-shell" style={{ width: "100%" }}>
-                <thead>
-                  <tr>
-                    <th>{L("generated.analyticsWorker")}</th>
-                    <th>{L("generated.analyticsTasks")}</th>
-                    <th>{L("generated.analyticsDone")}</th>
-                    <th>{L("generated.analyticsFail")}</th>
-                    <th>{L("generated.analyticsBlocked")}</th>
-                    <th>{L("generated.analyticsTools")}</th>
-                    <th>{L("generated.analyticsTokens")}</th>
-                    <th>{L("generated.analyticsSeconds")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {runAnalytics.by_worker_kind.slice(0, 8).map((row) => (
-                    <tr key={row.worker_kind}>
-                      <td>{row.worker_kind}</td>
-                      <td>{row.task_count}</td>
-                      <td>{row.completed}</td>
-                      <td>{row.failed}</td>
-                      <td>{row.blocked}</td>
-                      <td>{row.tool_call_count}</td>
-                      <td>{row.total_tokens}</td>
-                      <td>{(row.latency_ms / 1000).toFixed(1)}</td>
+              <div className="table-shell product-table-shell">
+                <table style={{ width: "100%" }}>
+                  <thead>
+                    <tr>
+                      <th>{L("generated.analyticsWorker")}</th>
+                      <th>{L("generated.analyticsTasks")}</th>
+                      <th>{L("generated.analyticsDone")}</th>
+                      <th>{L("generated.analyticsFail")}</th>
+                      <th>{L("generated.analyticsBlocked")}</th>
+                      <th>{L("generated.analyticsTools")}</th>
+                      <th>{L("generated.analyticsTokens")}</th>
+                      <th>{L("generated.analyticsSeconds")}</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {runAnalytics.by_worker_kind.slice(0, 8).map((row) => (
+                      <tr key={row.worker_kind}>
+                        <td title={row.worker_kind}>{workerLabel(row.worker_kind, L)}</td>
+                        <td>{row.task_count}</td>
+                        <td>{row.completed}</td>
+                        <td>{row.failed}</td>
+                        <td>{row.blocked}</td>
+                        <td>{row.tool_call_count}</td>
+                        <td>{row.total_tokens}</td>
+                        <td>{(row.latency_ms / 1000).toFixed(1)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             ) : (
               <Empty>{L("generated.noAnalyticsYet")}</Empty>
             )}
@@ -1317,7 +1735,10 @@ function AssetMappingDetails({
     const value = asset.value.toLowerCase();
     return value === host || url.includes(value);
   });
-  const technologies = Array.from(new Set(observations.flatMap((observation) => observation.technologies || [])));
+  const technologyRecords = buildTechnologyRecords(
+    observations,
+    webAssessment?.web_surface?.technologies || [],
+  );
   const waf = webAssessment?.web_surface?.waf;
   const cdn = webAssessment?.web_surface?.cdn;
   const scoreLabel = riskScore >= 4 ? L("generated.riskHigh") : riskScore >= 2 ? L("generated.riskMedium") : L("generated.riskLow");
@@ -1342,17 +1763,34 @@ function AssetMappingDetails({
             {L("generated.webService")} · {L("generated.live")} {liveCount}
           </strong>
           {observations.length ? (
-            <ul>
-              {observations.map((observation) => (
-                <li key={observation.service_id}>
-                  {observation.scheme || "http"}://{observation.host}
-                  {observation.port ? `:${observation.port}` : ""}
-                  {observation.status_code ? ` [${observation.status_code}]` : ""}
-                  {observation.title ? ` · ${observation.title}` : ""}
-                  {observation.technologies?.length ? ` · ${observation.technologies.join(", ")}` : ""}
+              <ul className="service-observation-list">
+              {observations.map((observation) => {
+                const observationTechnologies = buildTechnologyRecords([observation]);
+                return (
+                <li key={observation.service_id} className="service-observation">
+                  <div className="service-observation-summary">
+                    <span className="service-observation-endpoint">
+                      {observationEndpoint(observation)}
+                      {observation.status_code ? ` [${observation.status_code}]` : ""}
+                    </span>
+                    {observation.title ? <span className="muted">{observation.title}</span> : null}
+                  </div>
+                  {observationTechnologies.length ? (
+                    <div className="service-observation-technologies">
+                      {observationTechnologies.map((record) => (
+                        <Tooltip
+                          key={`${record.name}:${record.version}`}
+                          title={record.rawValues.length ? record.rawValues.join("\n") : null}
+                        >
+                          <Badge tone="neutral">{technologyDisplayLabel(record, L)}</Badge>
+                        </Tooltip>
+                      ))}
+                    </div>
+                  ) : null}
                 </li>
-              ))}
-            </ul>
+                );
+              })}
+              </ul>
           ) : (
             <p className="muted">{L("generated.noServiceObservationsYet")}</p>
           )}
@@ -1371,7 +1809,7 @@ function AssetMappingDetails({
               WAF: {waf || "-"} · CDN: {cdn || "-"}
             </p>
           ) : null}
-          {technologies.length ? <p>{L("generated.technologies")}: {technologies.join(", ")}</p> : null}
+          <TechnologyInventory records={technologyRecords} L={L} />
         </div>
       </div>
     </div>
@@ -1391,6 +1829,66 @@ function webCoverageLabel(
     uncovered: L("generated.coverageUncovered"),
   };
   return labels[status] || L("generated.coverageUncovered");
+}
+
+function readableInternalLabel(value: string): string {
+  return value
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (character) => character.toUpperCase());
+}
+
+function attackChannelLabel(
+  value: string | null | undefined,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const normalized = String(value || "").trim().toLowerCase();
+  const labels: Record<string, string> = {
+    login_form: "generated.authentication",
+    admin_interface: "generated.adminAndLoginEntryPoints",
+    upload_endpoint: "generated.uploadEndpoint",
+    api_endpoint: "generated.apiPath",
+    exposure_signal: "generated.exposure",
+    technology: "generated.technologyMatch",
+    waf: "generated.waf",
+    cdn: "generated.cdn",
+  };
+  return labels[normalized] ? L(labels[normalized]) : readableInternalLabel(normalized || "-");
+}
+
+function validationToolLabel(
+  value: string | null | undefined,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const normalized = String(value || "").trim().toLowerCase();
+  const labels: Record<string, string> = {
+    curl_http_probe: "generated.toolLabelCurlHttpProbe",
+    httpx: "generated.toolLabelHttpx",
+    httpx_probe: "generated.toolLabelHttpx",
+    nmap: "generated.toolLabelNmap",
+    nuclei: "generated.toolLabelNuclei",
+    dirsearch: "generated.toolLabelDirsearch",
+    dalfox: "generated.toolLabelDalfox",
+    resource_read: "generated.toolLabelResourceRead",
+    knowledge_search: "generated.toolLabelKnowledgeSearch",
+    skill_load: "generated.toolLabelSkillLoad",
+    evidence_judge: "generated.toolLabelEvidenceJudge",
+  };
+  return labels[normalized] ? L(labels[normalized]) : readableInternalLabel(normalized || "-");
+}
+
+function pathGateLabel(
+  value: string | null | undefined,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const normalized = String(value || "").trim().toLowerCase();
+  const labels: Record<string, string> = {
+    manual_review: "generated.manualReview",
+    human_gate: "generated.humanGate",
+    operator_gate: "generated.operatorGate",
+    safe_validation: "generated.safeValidation",
+    open_mode: "riskMode.open_mode",
+  };
+  return labels[normalized] ? L(labels[normalized]) : readableInternalLabel(normalized || "-");
 }
 
 function recommendationReasonLabel(
@@ -1574,6 +2072,8 @@ function sourceTypeLabel(value: string | undefined, L: (keyOrZh: string, params?
   const normalized = String(value || "").toLowerCase();
   const labels: Record<string, string> = {
     operator_natural_language: "generated.operatorInput",
+    operator_scope: "generated.technologySourceTargetSeed",
+    target_seed: "generated.technologySourceTargetSeed",
     passive: "generated.passive",
     certificate_transparency: "generated.certificateTransparency",
     dns: "generated.dns",

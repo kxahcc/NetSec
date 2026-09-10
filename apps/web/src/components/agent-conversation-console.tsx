@@ -45,6 +45,7 @@ export function AgentConversationConsole({
   modelLabel,
   accessLabel,
   currentEngagementId,
+  blankConversationIntent,
   plan,
   history,
   runtime,
@@ -92,6 +93,7 @@ export function AgentConversationConsole({
   modelLabel: string;
   accessLabel: string;
   currentEngagementId: string;
+  blankConversationIntent?: boolean;
   plan: OperatorIntakePlan | null;
   history: OperatorIntakeHistoryResponse | null;
   runtime: AgentRuntimeSnapshot | null;
@@ -153,14 +155,20 @@ export function AgentConversationConsole({
   const plannedEngagementId = String(plan?.engagement_request?.engagement_id || "");
   // Restored intake plans are historical once the selected Conversation has
   // resolved to a concrete Mission. They must not replace the Cockpit after a
-  // browser refresh.
-  const planningNewTask = Boolean(!mission && plan && plannedEngagementId && plannedEngagementId !== currentEngagementId);
+  // browser refresh. A blank new-conversation intent is also an explicit
+  // boundary: only the plan draft itself remains visible until it is committed.
+  const planningNewTask = Boolean(
+    blankConversationIntent ||
+      (!mission && plan && plannedEngagementId && plannedEngagementId !== currentEngagementId),
+  );
   const visibleHistory = planningNewTask ? null : history;
   const visibleRuntime = planningNewTask ? null : runtime;
   const visibleCockpit = planningNewTask ? null : cockpit;
   const visibleToolLoop = planningNewTask ? null : toolLoop;
   const visibleEvents = planningNewTask ? [] : events;
   const visibleActions = planningNewTask ? [] : operatorActions;
+  const visibleMission = planningNewTask ? null : mission;
+  const visibleConversation = planningNewTask ? null : conversation;
   const visibleAgentActions = planningNewTask
     ? []
     : agentActions.filter((action) => {
@@ -173,11 +181,11 @@ export function AgentConversationConsole({
         // raised by a child Conversation must therefore remain visible from the
         // Mission's primary Cockpit. Conversation identity is only authoritative
         // for legacy/unbound actions that do not carry Mission lineage.
-        if (mission?.mission_id && action.mission_id) {
-          return action.mission_id === mission.mission_id;
+        if (visibleMission?.mission_id && action.mission_id) {
+          return action.mission_id === visibleMission.mission_id;
         }
-        if (conversation?.conversation_id && action.conversation_id) {
-          return action.conversation_id === conversation.conversation_id;
+        if (visibleConversation?.conversation_id && action.conversation_id) {
+          return action.conversation_id === visibleConversation.conversation_id;
         }
         return true;
       });
@@ -192,7 +200,7 @@ export function AgentConversationConsole({
     ) || visibleRuntimeSession;
   const hasCommittedRuntimeWork = Boolean(
     !planningNewTask && currentEngagementId &&
-      (mission ||
+      (visibleMission ||
         (visibleRuntime?.tasks?.length || 0) > 0 ||
         (visibleRuntime?.sessions?.length || 0) > 0 ||
         Boolean(visibleCockpit) ||
@@ -233,12 +241,14 @@ export function AgentConversationConsole({
     busy,
     onAdjustTargets,
   });
-  const currentSessionTitle = conversationDisplayTitle
+  const currentSessionTitle = planningNewTask
+    ? ""
+    : conversationDisplayTitle
     ? conversationDisplayTitle
-    : conversation?.title
-      ? conversation.title
-    : mission
-      ? missionProductTitle(mission, L)
+     : visibleConversation?.title
+      ? visibleConversation.title
+    : visibleMission
+      ? missionProductTitle(visibleMission, L)
       : runtimeTaskTitleLabel(
           focusTask?.title || focusTask?.objective || (focusSession ? roleLabel(focusSession.agent_role, L) : ""),
           L,
@@ -249,7 +259,7 @@ export function AgentConversationConsole({
       ? L("generated.engagementCreatedWaitingForSession")
       : L("generated.newAuthorizedTest");
   const focusStatus = focusTask?.status || "";
-  const missionStatus = mission?.status || "";
+  const missionStatus = visibleMission?.status || "";
   const waitingForUser =
     visibleActions.some((action) => ["proposed", "waiting_user"].includes(action.status)) ||
     visibleAgentActions.some(

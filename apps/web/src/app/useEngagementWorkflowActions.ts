@@ -11,6 +11,7 @@ import {
   csv,
   quotaFormFrom,
   quotaPayloadFrom,
+  writeStoredBlankConversationIntent,
 } from "../app-support";
 import { buildOperatorIntakeRequest } from "./requestBuilders";
 import type { useConsoleLocalState } from "./useConsoleLocalState";
@@ -140,6 +141,7 @@ export function useEngagementWorkflowActions({
     setSelectedMissionId,
     setSelectedConversationId,
     setBlankConversationIntent,
+    advanceSelectionGeneration,
     pendingSkillRefs,
     setPendingSkillRefs,
   } = localState;
@@ -156,6 +158,14 @@ export function useEngagementWorkflowActions({
     resetEngagementWorkspace,
     setAgentRuntime,
   } = remoteState;
+
+  function setBlankConversationIntentImmediately(value: boolean) {
+    setBlankConversationIntent(value);
+    // The user can refresh immediately after clicking the sidebar action. Keep
+    // the durable intent ahead of React's next effect so initialization cannot
+    // resurrect the previous engagement during that small window.
+    writeStoredBlankConversationIntent(value);
+  }
 
   function cacheNewEngagement(
     engagement: EngagementResponse,
@@ -184,8 +194,9 @@ export function useEngagementWorkflowActions({
   }
 
   function startNewConversation() {
+    advanceSelectionGeneration();
     resetEngagementWorkspace();
-    setBlankConversationIntent(true);
+    setBlankConversationIntentImmediately(true);
     setCurrentEngagementId("");
     setSelectedMissionId("");
     setSelectedConversationId("");
@@ -214,7 +225,9 @@ export function useEngagementWorkflowActions({
   }
 
   function startAdjustedConversation(targets: string[], goal: string) {
+    advanceSelectionGeneration();
     resetEngagementWorkspace();
+    setBlankConversationIntentImmediately(true);
     setCurrentEngagementId("");
     setSelectedMissionId("");
     setSelectedConversationId("");
@@ -246,6 +259,8 @@ export function useEngagementWorkflowActions({
   }
 
   async function selectConversation(conversation: AgentConversationSummary) {
+    advanceSelectionGeneration();
+    setBlankConversationIntentImmediately(false);
     setPendingSkillRefs([]);
     setSelectedMissionId(conversation.mission_id);
     setSelectedConversationId(conversation.conversation_id);
@@ -275,6 +290,8 @@ export function useEngagementWorkflowActions({
   }
 
   async function selectEngagementInPlace(engagementId: string) {
+    advanceSelectionGeneration();
+    setBlankConversationIntentImmediately(false);
     setCurrentEngagementId(engagementId);
     // Selecting a project is a container-level switch: clear the previously
     // selected task so pages (reports, assets, host, deep-test) render the
@@ -287,6 +304,8 @@ export function useEngagementWorkflowActions({
   }
 
   async function selectMissionInPlace(mission: Mission, conversationId = mission.primary_conversation_id) {
+    advanceSelectionGeneration();
+    setBlankConversationIntentImmediately(false);
     setPendingSkillRefs([]);
     setSelectedMissionId(mission.mission_id);
     setSelectedConversationId(conversationId);
@@ -297,6 +316,8 @@ export function useEngagementWorkflowActions({
   }
 
   async function selectMission(mission: Mission, conversationId = mission.primary_conversation_id) {
+    advanceSelectionGeneration();
+    setBlankConversationIntentImmediately(false);
     setPendingSkillRefs([]);
     setSelectedMissionId(mission.mission_id);
     setSelectedConversationId(conversationId);
@@ -367,6 +388,7 @@ export function useEngagementWorkflowActions({
         .sort((left, right) => right.created_at.localeCompare(left.created_at))[0];
       if (!hostConversation) return;
 
+      advanceSelectionGeneration();
       setSelectedMissionId(hostConversation.mission_id);
       setSelectedConversationId(hostConversation.conversation_id);
       setPreferredConversationSessionId(hostConversation.session_id);
@@ -538,6 +560,8 @@ export function useEngagementWorkflowActions({
 
   async function commitOperatorIntake() {
     const switchToExistingEngagement = async (engagementId: string) => {
+      advanceSelectionGeneration();
+      setBlankConversationIntentImmediately(false);
       setCurrentEngagementId(engagementId);
       const switchedNotice = t("cockpit.existingTaskSwitched", { engagementId });
       setOperatorIntakeNotice(switchedNotice);
@@ -587,6 +611,8 @@ export function useEngagementWorkflowActions({
       payload.flow_state.ready_for_handoff,
       payload.flow_state.metrics,
     );
+    advanceSelectionGeneration();
+    setBlankConversationIntentImmediately(false);
     setCurrentEngagementId(payload.engagement.engagement_id);
     setSelectedMissionId(payload.mission_id);
     setSelectedConversationId(payload.conversation_id);
@@ -666,7 +692,9 @@ export function useEngagementWorkflowActions({
       asns: csv(engagementForm.asns),
       risk_mode: engagementForm.riskMode,
     })) as EngagementResponse;
+    advanceSelectionGeneration();
     cacheNewEngagement(payload, "scope_confirmation", false);
+    setBlankConversationIntentImmediately(false);
     setCurrentEngagementId(payload.engagement_id);
     setNotice(L("generated.createdEngagement", { value1: payload.engagement_id }));
     await refreshGlobal();
@@ -679,7 +707,9 @@ export function useEngagementWorkflowActions({
       risk_mode: "safe_mode",
       demo_mode: true,
     })) as EngagementResponse;
+    advanceSelectionGeneration();
     cacheNewEngagement(payload, "scope_confirmation", false);
+    setBlankConversationIntentImmediately(false);
     setCurrentEngagementId(payload.engagement_id);
     setNotice(L("ui.demoProjectCreated"));
     await refreshGlobal();
@@ -691,6 +721,8 @@ export function useEngagementWorkflowActions({
       return;
     }
     const selected = engagements.find((engagement) => engagement.engagement_id === engagementId);
+    advanceSelectionGeneration();
+    setBlankConversationIntentImmediately(false);
     setCurrentEngagementId(engagementId);
     setSelectedMissionId("");
     setSelectedConversationId("");

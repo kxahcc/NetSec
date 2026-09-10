@@ -131,12 +131,13 @@ export function AgentRightRail({
       (action) =>
         action.status === "awaiting_user" &&
         String(action.suggested_profile_updates?.["runtime.blocker_category"] || "") === "operator_gate",
-    ),
+      ),
   );
+  const hasPendingAttention = pendingActions.length > 0 || pendingRepairs.length > 0;
 
   return (
     <aside className="agent-inspector-pane simplified-inspector" aria-label={L("generated.taskStatus")}>
-      {hasOperatorGate ? (
+      {hasPendingAttention ? (
         <>
           {pendingActions.length ? (
             <HumanGatePanel

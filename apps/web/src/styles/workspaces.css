@@ -429,6 +429,12 @@
   display: grid;
   gap: 0.45rem;
   align-content: start;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.asset-analysis-grid > * {
+  min-width: 0;
 }
 
 .risk-bar-row {
@@ -487,6 +493,7 @@
   display: flex;
   gap: 0.45rem;
   align-items: center;
+  min-width: 0;
 }
 
 .analysis-asset-value {
@@ -506,6 +513,244 @@
   padding: 0.75rem 1rem 1rem 2.4rem;
   background: #f8fafc;
   border-top: 1px dashed var(--line);
+}
+
+.technology-inventory {
+  display: grid;
+  gap: 0.7rem;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin-top: 0.8rem;
+}
+
+.technology-inventory-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.7rem;
+  align-items: baseline;
+}
+
+.technology-inventory-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.6rem;
+}
+
+.technology-inventory-card {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.technology-inventory-head {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  gap: 0.45rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.technology-inventory-title {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  gap: 0.35rem;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.technology-inventory-head strong {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.technology-version {
+  color: var(--muted);
+  font-size: 0.76rem;
+  overflow-wrap: anywhere;
+}
+
+.technology-inventory-meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.3rem 0.6rem;
+  margin: 0;
+  font-size: 0.78rem;
+}
+
+.technology-inventory-meta div {
+  display: contents;
+}
+
+.technology-inventory-meta dt {
+  color: var(--muted);
+}
+
+.technology-inventory-meta dd {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.technology-source-list {
+  display: flex;
+  max-width: 100%;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.technology-source-list .badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.technology-tooltip {
+  display: grid;
+  max-width: min(360px, 72vw);
+  gap: 0.25rem;
+  overflow-wrap: anywhere;
+}
+
+.technology-tooltip span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.web-assessment-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  gap: 0.55rem 0.8rem;
+  margin-top: 0.75rem;
+}
+
+.web-assessment-summary-item {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  gap: 0.4rem;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.web-assessment-summary-item strong {
+  flex: 0 0 auto;
+}
+
+.web-assessment-summary-value {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.web-assessment-summary-actions {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+}
+
+.web-assessment-summary-actions .ant-btn {
+  max-width: 100%;
+}
+
+.task-scope-switcher-head {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  gap: 0.875rem;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+}
+
+.task-scope-switcher-current {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.task-scope-switcher-current .ant-space-item {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.task-scope-switcher-current .ant-space-item:last-child {
+  width: 0;
+  flex: 1 1 0;
+  overflow: hidden;
+}
+
+.task-scope-switcher-title {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-scope-switcher-select {
+  width: min(380px, 100%);
+  max-width: 100%;
+}
+
+.service-observation-list {
+  display: grid;
+  gap: 0.45rem !important;
+}
+
+.service-observation {
+  display: grid;
+  min-width: 0;
+  gap: 0.25rem;
+}
+
+.service-observation-summary {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  gap: 0.35rem;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.service-observation-endpoint {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.service-observation-technologies {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+}
+
+.service-observation-technologies .badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .asset-selection-bar {

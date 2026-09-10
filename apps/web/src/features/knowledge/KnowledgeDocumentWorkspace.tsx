@@ -15,7 +15,7 @@ import {
   SyncOutlined,
   UndoOutlined,
 } from "@ant-design/icons";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   App,
@@ -79,6 +79,7 @@ type PurgeTarget = {
 };
 
 export function KnowledgeDocumentWorkspace() {
+  const DOCUMENT_PAGE_SIZE = 50;
   const { t } = useI18n();
   const { message, modal } = App.useApp();
   const queryClient = useQueryClient();
@@ -94,8 +95,6 @@ export function KnowledgeDocumentWorkspace() {
   const [gcReason, setGcReason] = useState("");
   const [documentPage, setDocumentPage] = useState(1);
   const [documentPageSize, setDocumentPageSize] = useState(10);
-  const [documentLoadMoreOffset, setDocumentLoadMoreOffset] = useState(50);
-  const [documentLoadMoreEnabled, setDocumentLoadMoreEnabled] = useState(false);
   const [urlForm] = Form.useForm<UrlForm>();
   const [markdownForm] = Form.useForm<MarkdownForm>();
   const observedDocumentStatesRef = useRef<Map<string, KnowledgeDocumentVersionRecord["status"]>>(new Map());
@@ -115,32 +114,34 @@ export function KnowledgeDocumentWorkspace() {
     [documentPage, documentPageSize, t],
   );
 
-  const documentsQuery = useQuery({
-    queryKey: netsecQueryKeys.global.knowledgeDocuments,
-    queryFn: () => api.knowledgeDocuments({ limit: 50 }) as Promise<KnowledgeDocumentListResponse>,
+  const documentsQuery = useInfiniteQuery({
+    queryKey: [...netsecQueryKeys.global.knowledgeDocuments, "paged"],
+    queryFn: ({ pageParam }) =>
+      api.knowledgeDocuments({
+        limit: DOCUMENT_PAGE_SIZE,
+        offset: pageParam,
+      }) as Promise<KnowledgeDocumentListResponse>,
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, allPages) =>
+      lastPage.documents.length === DOCUMENT_PAGE_SIZE
+        ? allPages.length * DOCUMENT_PAGE_SIZE
+        : undefined,
     refetchInterval: (query) =>
-      query.state.data?.documents.some((document) => isProcessingDocumentStatus(document.latest.status))
+      query.state.data?.pages.some((page) =>
+        page.documents.some((document) => isProcessingDocumentStatus(document.latest.status)),
+      )
         ? 2500
         : false,
   });
-  const moreDocumentsQuery = useQuery({
-    queryKey: [...netsecQueryKeys.global.knowledgeDocuments, { offset: documentLoadMoreOffset }],
-    queryFn: () =>
-      api.knowledgeDocuments({ limit: 50, offset: documentLoadMoreOffset }) as Promise<KnowledgeDocumentListResponse>,
-    enabled: documentLoadMoreEnabled,
-  });
   const allDocuments = useMemo(() => {
-    const base = documentsQuery.data?.documents || [];
-    const extra = moreDocumentsQuery.data?.documents || [];
+    const pages = documentsQuery.data?.pages || [];
     const seen = new Set<string>();
-    return [...base, ...extra].filter((document) => {
+    return pages.flatMap((page) => page.documents).filter((document) => {
       if (seen.has(document.document_id)) return false;
       seen.add(document.document_id);
       return true;
     });
-  }, [documentsQuery.data?.documents, moreDocumentsQuery.data?.documents]);
-  const latestDocumentBatch = moreDocumentsQuery.data?.documents ?? documentsQuery.data?.documents;
-  const hasMoreDocuments = (latestDocumentBatch?.length || 0) === 50;
+  }, [documentsQuery.data?.pages]);
   const detailQuery = useQuery({
     queryKey: netsecQueryKeys.global.knowledgeDocument(selectedDocumentId),
     queryFn: () => api.knowledgeDocument(selectedDocumentId) as Promise<KnowledgeDocumentDetailResponse>,
@@ -230,7 +231,7 @@ export function KnowledgeDocumentWorkspace() {
   };
 
   useEffect(() => {
-    const documents = documentsQuery.data?.documents;
+    const documents = documentsQuery.data?.pages?.flatMap((page) => page.documents);
     if (!documents) return;
     const previousStates = observedDocumentStatesRef.current;
     const nextStates = new Map<string, KnowledgeDocumentVersionRecord["status"]>();
@@ -253,7 +254,7 @@ export function KnowledgeDocumentWorkspace() {
     } else {
       void message.success(t("knowledge.documents.uploaded"));
     }
-  }, [documentsQuery.data?.documents, message, queryClient, t]);
+  }, [documentsQuery.data?.pages, message, queryClient, t]);
 
   const uploadMutation = useMutation({
     mutationFn: (formData: FormData) => api.uploadKnowledgeDocument(formData) as Promise<KnowledgeDocumentMutationResponse>,
@@ -828,14 +829,12 @@ export function KnowledgeDocumentWorkspace() {
       {documentsQuery.isError ? (
         <Alert type="error" showIcon title={t("knowledge.documents.loadFailed")} description={String(documentsQuery.error)} />
       ) : null}
-      {hasMoreDocuments ? (
+      {documentsQuery.hasNextPage ? (
         <Button
           size="small"
-          onClick={() => {
-            setDocumentLoadMoreEnabled(true);
-            setDocumentLoadMoreOffset((value) => value + 50);
-          }}
-          loading={moreDocumentsQuery.isFetching}
+          onClick={() => void documentsQuery.fetchNextPage()}
+          loading={documentsQuery.isFetchingNextPage}
+          disabled={documentsQuery.isFetchingNextPage}
         >
           {t("common.loadMore")}
         </Button>
@@ -843,7 +842,7 @@ export function KnowledgeDocumentWorkspace() {
       <Table<KnowledgeDocumentRecord>
         className="knowledge-document-table"
         rowKey="document_id"
-        loading={documentsQuery.isLoading || moreDocumentsQuery.isFetching}
+        loading={documentsQuery.isLoading || documentsQuery.isFetchingNextPage}
         dataSource={allDocuments}
         columns={columns}
         pagination={documentPagination}

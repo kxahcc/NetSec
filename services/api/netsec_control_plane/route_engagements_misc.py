@@ -212,7 +212,9 @@ def register_engagement_misc_routes(
     report_writer_single_flight: Any,
     report_writer_single_flight_guard: Any,
     spans_view_cache: Any,
+    route_callbacks: dict[str, Any] | None = None,
 ) -> None:
+    route_callbacks = route_callbacks if route_callbacks is not None else {}
     @app.post(
         "/engagements/{engagement_id}/action-requests:propose",
         response_model=ActionRequestProposalResponse,
@@ -388,6 +390,10 @@ def register_engagement_misc_routes(
             event=event,
             existing=False,
         )
+
+    # Runtime dispatchers use the same request path as the HTTP endpoint.
+    # Keeping the closure reference explicit avoids module-level name leakage.
+    route_callbacks["propose_action_request"] = propose_action_request
     @app.get("/engagements/{engagement_id}/http-exchanges")
     def list_engagement_http_exchanges(
         engagement_id: str,
@@ -1195,6 +1201,8 @@ def register_engagement_misc_routes(
             relations=assessment.relations,
             event=event,
         )
+
+    route_callbacks["run_web_surface_probe"] = run_web_surface_probe
     @app.post("/engagements/{engagement_id}/handoffs:preview", response_model=HandoffPreviewResponse)
     def preview_handoffs(engagement_id: str, request: HandoffPreviewRequest) -> HandoffPreviewResponse:
         built = _build_stage2_handoffs(active_store, engagement_id, request, model_config_store=active_model_config_store)

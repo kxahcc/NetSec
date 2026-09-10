@@ -52,7 +52,6 @@ export function useConsoleLifecycleEffects({
     selectedConversationId,
     setSelectedConversationId,
     blankConversationIntent,
-    setBlankConversationIntent,
     setSelectedHostRunId,
     selectedHostEvidenceSyncId,
     setSelectedHostEvidenceSyncId,
@@ -118,12 +117,6 @@ export function useConsoleLifecycleEffects({
   }, [currentEngagementId]);
 
   useEffect(() => {
-    if (currentEngagementId) {
-      setBlankConversationIntent(false);
-    }
-  }, [currentEngagementId, setBlankConversationIntent]);
-
-  useEffect(() => {
     if (typeof window === "undefined") return;
     if (selectedConversationId) {
       window.localStorage.setItem(CONVERSATION_STORAGE_KEY, selectedConversationId);
@@ -180,6 +173,7 @@ export function useConsoleLifecycleEffects({
     // report back to the last mission, so it is disabled there.
     const SCOPE_OWNING_WORKSPACES = new Set(["runtime", "assets", "host", "deeptest", "reports"]);
     if (SCOPE_OWNING_WORKSPACES.has(activeWorkspace)) return;
+    if (blankConversationIntent) return;
     const persistedConversation = agentConversations.find(
       (conversation) => conversation.conversation_id === selectedConversationId,
     );
@@ -323,6 +317,11 @@ export function useConsoleLifecycleEffects({
   }, [agentRuntime, selectedRuntimeSessionId]);
 
   useEffect(() => {
+    if (blankConversationIntent) {
+      setSelectedRuntimeSessionId("");
+      setSelectedRuntimeTaskId("");
+      return;
+    }
     if (!currentEngagementId) {
       setSelectedRuntimeSessionId("");
       setSelectedRuntimeTaskId("");
@@ -370,6 +369,7 @@ export function useConsoleLifecycleEffects({
     selectedConversationId,
     selectedRuntimeTaskId,
     currentEngagementId,
+    blankConversationIntent,
   ]);
 
   useEffect(() => {

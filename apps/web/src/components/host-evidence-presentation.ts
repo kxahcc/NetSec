@@ -297,4 +297,53 @@ export function hostEventLabel(value: string | null | undefined, L: (keyOrZh: st
   const label = labels[normalized];
   return label ? L(label) : normalized.replace(/_/g, " ") || "-";
 }
+
+export function artifactKindLabel(
+  value: string | null | undefined,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const normalized = String(value || "").toLowerCase().trim();
+  const labels: Record<string, string> = {
+    raw: "generated.raw",
+    raw_output: "generated.raw",
+    support: "generated.support",
+    supporting: "generated.support",
+    command: "generated.hostArtifactKindCommand",
+    transcript: "generated.transcriptTail",
+    json: "generated.hostArtifactKindStructured",
+    structured: "generated.hostArtifactKindStructured",
+  };
+  return labels[normalized] ? L(labels[normalized]) : normalized.replace(/[_-]/g, " ") || L("generated.unknown");
+}
+
+export function evidenceTypeLabel(
+  value: string | null | undefined,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const normalized = String(value || "").toLowerCase().trim();
+  const labels: Record<string, string> = {
+    service_observation: "generated.hostEvidenceTypeServiceObservation",
+    command_result: "generated.hostEvidenceTypeCommandResult",
+    command_execution: "generated.hostEvidenceTypeCommandResult",
+    proof: "generated.hostEvidenceTypeProof",
+    screenshot: "generated.hostEvidenceTypeScreenshot",
+    raw_output: "generated.raw",
+    web_asset: "generated.stage1Asset",
+    host_pentest: "generated.stage2Host",
+  };
+  return labels[normalized] ? L(labels[normalized]) : normalized.replace(/[_-]/g, " ") || L("generated.unknown");
+}
+
+export function streamLabel(
+  value: string | null | undefined,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const normalized = String(value || "").toLowerCase().trim();
+  const labels: Record<string, string> = {
+    stdout: "generated.hostEvidenceStreamStdout",
+    stderr: "generated.hostEvidenceStreamStderr",
+    combined: "generated.hostEvidenceStreamCombined",
+  };
+  return labels[normalized] ? L(labels[normalized]) : normalized.replace(/[_-]/g, " ") || "-";
+}
 import { compact } from "../ui-format";

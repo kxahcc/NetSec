@@ -509,7 +509,7 @@ export function IntelligenceGovernancePanel() {
         key: "component", sorter: (a, b) => (a.component || "").localeCompare(b.component || ""),
         width: 170,
         render: (_, row) => (
-          <Space direction="vertical" size={2}>
+          <Space orientation="vertical" size={2}>
             <Typography.Text strong>{row.component}</Typography.Text>
             {(row.versions || []).length > 0 ? (
               <Space size={2} wrap>
@@ -527,7 +527,7 @@ export function IntelligenceGovernancePanel() {
         title: "CVE",
         key: "cves",
         render: (_, row) => (
-          <Space direction="vertical" size={4} style={{ width: "100%" }}>
+          <Space orientation="vertical" size={4} style={{ width: "100%" }}>
             {(row.cves || []).map((c) => (
               <Space key={c.id} size={4} wrap>
                 <Tag color="red">{c.id}</Tag>
@@ -748,7 +748,7 @@ export function IntelligenceGovernancePanel() {
   );
 
   return (
-    <Space direction="vertical" style={{ width: "100%" }} size="middle">
+    <Space orientation="vertical" style={{ width: "100%" }} size="middle">
       <Card
         title={L("intel.title.cve")}
         extra={

@@ -133,7 +133,7 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
   return (
     <div className="settings-governance">
       {message ? <Alert type="success" message={message} showIcon style={{ marginBottom: 12 }} /> : null}
-      <Space direction="vertical" style={{ width: "100%" }} size="large">
+      <Space orientation="vertical" style={{ width: "100%" }} size="large">
         <section className="panel">
           <h4>{L("generated.hooksTitle")}</h4>
           <Space wrap>

@@ -336,10 +336,199 @@ from .store import ControlPlaneStore
 from .tool_capabilities import (
     build_agent_tool_catalog,
 )
-from .app_models import *  # noqa: F403,F405
-from .app_helpers import *  # noqa: F403,F405
+from .app_helpers import (
+    _AGENT_RUNTIME_CACHE_MAX_AGE_SECONDS,
+    _agent_runtime_cache,
+    _ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS,
+    _EXPLICIT_RUNTIME_DISPATCH_WORKERS,
+    _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS,
+    _mission_projection_cache,
+    _PASSIVE_DISCOVERY_GRAPH_CONTINUE_COOLDOWN_SECONDS,
+    _READINESS_CACHE_MAX_AGE_SECONDS,
+    _readiness_cache,
+    _SAFE_RUNTIME_DISPATCH_WORKERS,
+    _action_request_effective_asset_ids,
+    _agent_runtime_cache_lock,
+    _append_web_repair_action_candidates,
+    _apply_action_request_control_plane_effects,
+    _approved_host_gate_ids_from_action_request,
+    _asset_graph_sync_payload,
+    _bootstrap_disabled_for_tests,
+    _build_agent_context_response,
+    _build_agent_safety_policy,
+    _build_flow_state,
+    _build_knowledge_langchain_chat_model,
+    _build_llm_graph_router_from_model_config,
+    _build_llm_intake_router_from_model_config,
+    _build_stage2_handoffs,
+    _collect_runtime_dispatch_jobs,
+    _collect_tool_result_envelopes,
+    _collect_worker_pool_runners,
+    _compact_event_text,
+    _dedupe_asset_relations,
+    _dedupe_host_stage_evidence_judgements,
+    _dedupe_preserve_order,
+    _derive_asset_web_coverage,
+    _derive_host_command_primitive_refs,
+    _derive_host_hypothesis_refs,
+    _derive_host_l4_control_refs,
+    _derive_host_l5_impact_refs,
+    _derive_host_poc_strategy_refs,
+    _derive_host_work_order_refs,
+    _derive_l3_candidate_refs,
+    _derive_poc_and_deep_refs_from_signals,
+    _derive_signal_proof_refs,
+    _derive_web_access_refs_from_tool_evidence,
+    _derive_web_existence_refs_from_tool_evidence,
+    _dicts_from_any,
+    _distill_evidence_learned_pass,
+    _downgrade_action_parts,
+    _engagement_claim_lock,
+    _engagement_skill_selection,
+    _first_langgraph_interrupt_payload,
+    _host_agent_context_file_fingerprint,
+    _host_interrupt_action_request,
+    _host_run_capability_probe_pass,
+    _host_run_context_fingerprint,
+    _host_runs_signature,
+    _host_stage_accepted_evidence_judgement_refs,
+    _host_stage_attack_channels,
+    _host_stage_autonomy_mode,
+    _host_stage_blockers,
+    _host_stage_checkpoint_refs,
+    _host_stage_command_primitive_refs,
+    _host_stage_context_payload,
+    _host_stage_evidence_judge_feedback,
+    _host_stage_evidence_refs,
+    _host_stage_failure_attribution_refs,
+    _host_stage_finding_token,
+    _host_stage_hypothesis_refs,
+    _host_stage_interrupt_spec,
+    _host_stage_knowledge_refs,
+    _host_stage_l3_candidate_refs,
+    _host_stage_latest_node_execution,
+    _host_stage_next_action,
+    _host_stage_node_dependencies,
+    _host_stage_node_next_action,
+    _host_stage_node_objective,
+    _host_stage_node_priority,
+    _host_stage_node_task_status,
+    _host_stage_node_waits_for_runtime_start,
+    _host_stage_pending_gates,
+    _host_stage_phase,
+    _host_stage_refs_from_events,
+    _host_stage_repair_actions,
+    _host_stage_requires_explicit_runtime_start,
+    _host_stage_resume_plan_refs,
+    _host_stage_run_agent_blockers,
+    _host_stage_run_agent_task_status,
+    _host_stage_selected_resume_checkpoint,
+    _host_stage_service_refs,
+    _host_stage_skill_refs,
+    _host_stage_status,
+    _host_stage_target_label,
+    _host_stage_tool_loop_summary,
+    _host_stage_tool_result_resource_refs,
+    _host_stage_workbench_exploit_channels,
+    _l3_ref_to_attack_channel,
+    _langgraph_checkpoint_uri,
+    _latest_event_of_type,
+    _latest_event_of_types,
+    _latest_intake_is_direct_host,
+    _latest_operator_intake_event,
+    _latest_pending_host_action_request,
+    _load_report_language,
+    _merge_agent_web_surfaces,
+    _merge_contract_rows,
+    _mission_conversation_graph_run_id,
+    _mission_conversation_id,
+    _mission_knowledge_selection,
+    _mission_projection_cache_lock,
+    _mount_operator_console,
+    _normalize_evidence_judgements,
+    _operator_intake_plan_from_event,
+    _parse_tool_loop_message_content,
+    _passive_discovery_bootstrap_lock,
+    _passive_discovery_relations_from_events,
+    _post_json_urllib,
+    _passive_discovery_graph_continue_last,
+    _probe_class_hints,
+    _process_proposed_probe_spec_pass,
+    _projected_runtime_explicit_tasks,
+    _readiness_cache_lock,
+    _record_web_surface_probe_assessment,
+    _recovery_session_source_checkpoint_path,
+    _require_configured_model_role,
+    _require_knowledge_document_service,
+    _runtime_dispatch_decision,
+    _runtime_dispatch_loop_decision,
+    _runtime_dispatch_worker_kinds,
+    _runtime_secret_fingerprint,
+    _runtime_task_knowledge_enabled,
+    _select_events_after_cursor,
+    _service_refs_from_tool_result_envelopes,
+    _skill_name_from_ref,
+    _stable_host_stage_ref,
+    _stable_task_id,
+    _stage1_action_lineage,
+    _stateful_event_signature,
+    _store_runtime_projection,
+    _strings_from_any,
+    _successful_web_surface_asset_ids,
+    _sync_host_runs_with_pool_state,
+    _tool_result_envelope_summary,
+    _warmup_context_caches,
+    _with_validation_plans,
+    _write_cve_enrichment_artifact,
+    _write_host_agent_context_file,
+    _write_json_file,
+    _live_report_cache,
+)
+from .app_models import (
+    ActionRequestProposalRequest,
+    AgentContextRequest,
+    AgentContextResponse,
+    AgentRuntimeDispatchDecision,
+    AgentRuntimeDispatchExecution,
+    AgentRuntimeDispatchLoopRequest,
+    AgentRuntimeDispatchLoopResponse,
+    AgentRuntimeDispatchRequest,
+    AgentRuntimeDispatchResponse,
+    AgentRuntimeDispatchTaskResult,
+    AgentRuntimeSessionCockpitContextConnectors,
+    AgentRuntimeSessionCockpitFocusTask,
+    AgentRuntimeSessionCockpitNavigationTarget,
+    AgentRuntimeSessionCockpitObservationFeedback,
+    AgentRuntimeSessionCockpitOperation,
+    AgentRuntimeSessionCockpitResponse,
+    AgentRuntimeSessionCockpitWorkerPoolSummary,
+    AgentRuntimeSessionControlRequest,
+    AgentRuntimeSessionMutationResponse,
+    AgentRuntimeWorkerPoolPolicy,
+    AgentRuntimeWorkerPoolRunnerListResponse,
+    AgentRuntimeWorkerPoolRunnerRecord,
+    AgentRuntimeWorkerPoolStatusResponse,
+    AgentToolLoopTurnRecord,
+    AgentToolLoopTurnRequest,
+    EngagementSkillSelectionRequest,
+    EngagementSkillSelectionResponse,
+    HOST_AGENT_INTEGRATION_ENV_KEYS,
+    HandoffPreviewRequest,
+    HostRunPrepareResponse,
+    HostStageFrameworkStateResponse,
+    HostStageMaterializeResponse,
+    HostStageNodeExecutionRecord,
+    HostStageNodeRuntimeTaskSummary,
+    HostStageRunRequest,
+    HostStageRunResponse,
+    PassiveDiscoveryRequest,
+    SkillDraftDistillationResponse,
+    WebSurfaceProbeRequest,
+    _AppScopedViewCache,
+)
 from .app_helpers import bootstrap_host_session, select_skills_for_host_node, spawn_subagent_fanout
 from .gate_timeout import apply_gate_timeout_policy
+from .gate_policy import normalize_risk_mode
 from .agent_actions import (
     append_runtime_worker_report_action_candidates,
 )
@@ -1302,6 +1491,7 @@ def _build_core_services(
     active_mcp_resource_caller = mcp_resource_caller or DefaultMCPResourceCaller()
 
     return SimpleNamespace(
+        route_callbacks={},
         active_settings=active_settings,
         active_store=active_store,
         conversations_view_cache=conversations_view_cache,
@@ -8327,7 +8517,7 @@ def _dispatch_web_surface_worker(
     engagement_id: str,
     task: AgentRuntimeTask,
     request: AgentRuntimeDispatchRequest,
-    context: AgentContextResponse, *, active_store
+    context: AgentContextResponse, *, active_store, route_callbacks
 ) -> AgentRuntimeDispatchExecution:
     asset_ids = _dispatch_target_asset_ids(engagement_id, task, active_store=active_store)
     if not asset_ids:
@@ -8336,7 +8526,10 @@ def _dispatch_web_surface_worker(
     if request.dry_run and not profile.dry_run:
         profile = profile.model_copy(update={"dry_run": True})
     before_ids = _event_ids(engagement_id, active_store=active_store)
-    response = run_web_surface_probe(
+    probe_callback = route_callbacks.get("run_web_surface_probe")
+    if probe_callback is None:
+        raise ContractViolation("web_surface worker route callback is not registered")
+    response = probe_callback(
         engagement_id,
         WebSurfaceProbeRequest(asset_ids=asset_ids, profile=profile, actor_id=request.actor_id),
     )
@@ -12080,7 +12273,10 @@ def _apply_operator_intake_amendment(
             if asset.status is AssetStatus.CANDIDATE
         )
         if asset_ids:
-            proposal = propose_action_request(
+            propose_callback = runtime.route_callbacks.get("propose_action_request")
+            if propose_callback is None:
+                raise ContractViolation("action request route callback is not registered")
+            proposal = propose_callback(
                 request.engagement_id,
                 ActionRequestProposalRequest(
                     gate_type="scope_amendment",
@@ -12999,24 +13195,6 @@ def _host_report_recovery_completion_gate(
 
         advisory = workspace_completion_advisory(engagement_id, event_dicts, load_definitions())
     except Exception as exc:  # noqa: BLE001 - projection failure must block finalize, not bypass coverage.
-        if web_repair_budget_exceeded:
-            return emit(
-                engagement_id=engagement_id,
-                run_id=run_id,
-                node_id=node_id,
-                actor_id=actor_id,
-                status="completed",
-                summary=f"{web_prefix} validation could not be proven after the repair budget; channels downgraded to attempted/evidence_only.",
-                next_action="Route to Host Evidence Judge and report at the downgraded evidence level.",
-                blockers=("coverage_downgraded",),
-                evidence_refs=stage_state.evidence_refs,
-                metrics={**context_summary, "coverage_downgraded": True, "web_repair_visits": web_repair_budget_exceeded},
-                metadata={
-                    "failure_category": "coverage_downgraded",
-                    "repair_actions": ["downgrade_web_validation_to_evidence_only"],
-                    "unresolved_channels": list(stage_state.attack_channels[:20]),
-                },
-            )
         return emit(
             engagement_id=engagement_id,
             run_id=run_id,
@@ -15100,7 +15278,14 @@ def _execute_safe_runtime_worker(
     if task.worker_kind == "dns_ownership":
         return _dispatch_dns_ownership_worker(engagement_id, task, active_store=runtime.active_store)
     if task.worker_kind == "web_surface":
-        return _dispatch_web_surface_worker(engagement_id, task, request, context, active_store=runtime.active_store)
+        return _dispatch_web_surface_worker(
+            engagement_id,
+            task,
+            request,
+            context,
+            active_store=runtime.active_store,
+            route_callbacks=runtime.route_callbacks,
+        )
     if task.worker_kind == "technology_waf":
         return _dispatch_technology_waf_worker(engagement_id, task, request, context, active_store=runtime.active_store)
     if task.worker_kind == "safe_validation":
@@ -20212,6 +20397,7 @@ def create_app(
         missions_view_cache=missions_view_cache,
         report_writer_single_flight=report_writer_single_flight,
         report_writer_single_flight_guard=report_writer_single_flight_guard,
+        route_callbacks=runtime.route_callbacks,
         spans_view_cache=spans_view_cache,
     )
     register_platform_routes(

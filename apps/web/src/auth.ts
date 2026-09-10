@@ -25,10 +25,26 @@ export interface AuthStatus {
 const ACCESS_KEY = "netsec.access_token";
 const REFRESH_KEY = "netsec.refresh_token";
 const USER_KEY = "netsec.auth_user";
+const API_BASE_STORAGE_KEY = "netsec.v2.apiBase";
+const CONTROL_PLANE_DEFAULT_PORT = 8000;
 
 export function apiUrl(path: string): string {
-  // Same-origin requests (control plane serves /app and /auth on one host).
-  return path;
+  if (/^https?:\/\//i.test(path)) return path;
+  const base = authApiBase();
+  return base ? `${base}${path.startsWith("/") ? path : `/${path}`}` : path;
+}
+
+function authApiBase(): string {
+  const configured = String(import.meta.env.VITE_NETSEC_API_BASE || "").trim().replace(/\/+$/, "");
+  if (configured) return configured;
+  if (typeof window === "undefined") return "";
+  const stored = window.localStorage.getItem(API_BASE_STORAGE_KEY)?.trim().replace(/\/+$/, "");
+  if (stored) return stored;
+  const { protocol, hostname, port } = window.location;
+  if (port === "4173" || port === "5173") {
+    return `${protocol}//${hostname || "127.0.0.1"}:${CONTROL_PLANE_DEFAULT_PORT}`;
+  }
+  return "";
 }
 
 export type AuthErrorLocalizer = (key: string) => string;

@@ -38,7 +38,7 @@ export function LoginPage({
   return (
     <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#f5f5f5" }}>
       <Card style={{ width: 380 }} styles={{ body: { padding: 32 } }}>
-        <Space direction="vertical" size={16} style={{ width: "100%" }}>
+        <Space orientation="vertical" size={16} style={{ width: "100%" }}>
           <Typography.Title level={4} style={{ margin: 0, textAlign: "center" }}>
             NetSec Agent V2
           </Typography.Title>

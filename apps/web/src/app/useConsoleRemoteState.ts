@@ -13,6 +13,7 @@ import type { WorkspaceId } from "../product/workspaces";
  */
 export function useConsoleRemoteState({
   currentEngagementId,
+  blankConversationIntent,
   selectedMissionId,
   selectedConversationId,
   responseLanguage,
@@ -21,6 +22,7 @@ export function useConsoleRemoteState({
   selectedRuntimeSessionTaskId,
 }: {
   currentEngagementId: string;
+  blankConversationIntent: boolean;
   selectedMissionId: string;
   selectedConversationId: string;
   responseLanguage: string;
@@ -30,6 +32,7 @@ export function useConsoleRemoteState({
 }) {
   const queryState = useConsoleQueryState({
     currentEngagementId,
+    blankConversationIntent,
     selectedMissionId,
     selectedConversationId,
     responseLanguage,

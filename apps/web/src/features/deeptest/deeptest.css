@@ -50,13 +50,13 @@
   justify-content: flex-end;
 }
 
-.graph-shell {
+.deeptest-graph-shell {
   margin-top: 0.6rem;
   overflow-x: auto;
   padding-bottom: 0.35rem;
 }
 
-.graph-shell svg {
+.deeptest-graph-shell svg {
   max-width: none;
 }
 

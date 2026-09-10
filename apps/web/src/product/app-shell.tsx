@@ -187,7 +187,7 @@ function UserStatusChip() {
       label: (
         <Space size={8}>
           <UserOutlined />
-          <Space direction="vertical" size={0}>
+          <Space orientation="vertical" size={0}>
             <Typography.Text strong>{user.username}</Typography.Text>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               {roleLabel}

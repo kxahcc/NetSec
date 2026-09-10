@@ -237,7 +237,7 @@ export function UserManagementPanel() {
           <Avatar size={34} icon={<UserOutlined />} style={{ background: roleTone(record.role).bg, color: "#fff" }}>
             {record.username.slice(0, 1).toUpperCase()}
           </Avatar>
-          <Space direction="vertical" size={0}>
+          <Space orientation="vertical" size={0}>
             <Typography.Text strong>{record.username}</Typography.Text>
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               {record.email || "-"}
@@ -335,7 +335,7 @@ export function UserManagementPanel() {
   return (
     <Card className="user-management-card span-12" variant="borderless">
       <div className="user-management-head">
-        <Space direction="vertical" size={2}>
+        <Space orientation="vertical" size={2}>
           <Typography.Title level={5} style={{ margin: 0 }}>
             <TeamOutlined style={{ marginRight: 8, color: "var(--accent)" }} />
             {L("auth.userManagement")}

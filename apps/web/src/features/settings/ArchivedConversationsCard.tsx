@@ -59,7 +59,7 @@ export function ArchivedConversationsCard() {
               </Button>,
             ]}
           >
-            <Space direction="vertical" size={0}>
+            <Space orientation="vertical" size={0}>
               <Typography.Text strong>{compact(conversation.title || conversation.conversation_id, 56)}</Typography.Text>
               <Typography.Text type="secondary">{conversation.engagement_id}</Typography.Text>
             </Space>

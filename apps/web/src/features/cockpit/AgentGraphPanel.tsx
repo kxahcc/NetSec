@@ -1,10 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Badge, Space, Tag, Typography } from "antd";
+import { Badge, Space, Tag, Tooltip, Typography } from "antd";
 
 import { api } from "../../api";
 import { useI18n } from "../../i18n";
 import { AdvancedSection } from "../../components/product-workspace";
+import { workerLabel } from "../../components/agent-conversation-labels";
 import type { AgentGraphSnapshot } from "../../types";
+import { compact } from "../../ui-format";
 
 const STATUS_TONE: Record<string, string> = {
   running: "blue",
@@ -96,9 +98,11 @@ export function AgentGraphPanel({
         <Space size={6} wrap>
           <Badge color={STATUS_TONE[agent.status] ?? "default"} text={STATUS_LABEL(L)[agent.status] ?? agent.status} />
           <Typography.Text strong={depth === 0}>{agent.name}</Typography.Text>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {agent.agent_id}
-          </Typography.Text>
+          <Tooltip title={agent.agent_id}>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {L("generated.technicalDetail")}
+            </Typography.Text>
+          </Tooltip>
           {agent.pending_message_count > 0 ? (
             <Tag color="orange">{L("ui.pendingMessages", { count: agent.pending_message_count })}</Tag>
           ) : null}
@@ -106,20 +110,26 @@ export function AgentGraphPanel({
         <div style={{ marginTop: 2 }}>
           {agent.skills.length > 0
             ? agent.skills.map((skill) => (
-                <Tag key={skill} style={{ fontSize: 11 }}>
-                  {skill}
-                </Tag>
+                <Tooltip key={skill} title={skill}>
+                  <Tag style={{ fontSize: 11 }}>
+                    {compact(skill.replace(/[_-]+/g, " "), 28)}
+                  </Tag>
+                </Tooltip>
               ))
             : null}
           {agent.metadata.subagent_profile ? (
-            <Tag color="blue" style={{ fontSize: 11 }}>
-              profile: {String(agent.metadata.subagent_profile)}
-            </Tag>
+            <Tooltip title={String(agent.metadata.subagent_profile)}>
+              <Tag color="blue" style={{ fontSize: 11 }}>
+                {L("generated.roleProfile")}: {workerLabel(String(agent.metadata.subagent_profile), L)}
+              </Tag>
+            </Tooltip>
           ) : null}
           {agent.metadata.evidence_namespace ? (
-            <Tag style={{ fontSize: 11 }}>
-              evidence: {String(agent.metadata.evidence_namespace)}
-            </Tag>
+            <Tooltip title={String(agent.metadata.evidence_namespace)}>
+              <Tag style={{ fontSize: 11 }}>
+                {L("generated.evidence")}: {compact(String(agent.metadata.evidence_namespace), 28)}
+              </Tag>
+            </Tooltip>
           ) : null}
           <Typography.Link
             onClick={() => setSelectedAgentId(selectedAgentId === agent.agent_id ? null : agent.agent_id)}
@@ -175,7 +185,7 @@ export function AgentGraphPanel({
               .filter(([key]) => key !== "total")
               .map(([key, value]) => (
                 <Tag key={key} color={STATUS_TONE[key] ?? "default"}>
-                  {STATUS_LABEL(L)[key] ?? key}: {value}
+                  {STATUS_LABEL(L)[key] ?? key.replace(/[_-]+/g, " ")}: {value}
                 </Tag>
               ))}
           </Space>
@@ -193,4 +203,3 @@ export function AgentGraphPanel({
     </AdvancedSection>
   );
 }
-

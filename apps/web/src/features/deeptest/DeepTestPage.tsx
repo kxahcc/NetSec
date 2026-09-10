@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import cytoscape from "cytoscape";
-import { Alert, Button, Input, Pagination, Select, Space, Tag, Typography } from "antd";
+import { Alert, Button, Input, Pagination, Select, Space, Tag, Tooltip, Typography } from "antd";
 import { ReloadOutlined } from "@ant-design/icons";
 import { Empty, Panel } from "../../components/ui";
 import type { Mission } from "../../types";
@@ -8,6 +8,13 @@ import { WorkspaceOverview } from "../../components/product-workspace";
 import { api } from "../../api";
 import { DeepTestAnalytics } from "./DeepTestAnalytics";
 import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
+import {
+  failureCategoryLabel,
+  nextActionLabel as runtimeNextActionLabel,
+  statusLabel as runtimeStatusLabel,
+  toolLabel,
+  workerLabel as runtimeWorkerLabel,
+} from "../../components/agent-conversation-labels";
 import "./deeptest.css";
 
 type Localizer = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
@@ -511,7 +518,7 @@ export function DeepTestPage({
         {proofChannels.length === 0 && judgementEvents.length === 0 ? (
           <Typography.Text type="secondary">{L("generated.deepTestNoJudgement")}</Typography.Text>
         ) : (
-          <Space direction="vertical" size={8} style={{ width: "100%" }}>
+          <Space orientation="vertical" size={8} style={{ width: "100%" }}>
             {proofChannels.length > 0 && (
               <Space wrap>
                 <span className="muted">{L("generated.proofChannels")}</span>
@@ -522,7 +529,7 @@ export function DeepTestPage({
               <div key={`${row.created_at}-${index}`} className="soft-result-card" style={{ padding: "0.55rem 0.7rem" }}>
                 <Space size={8} wrap>
                   {row.created_at ? <Typography.Text type="secondary" style={{ fontSize: 12 }}>{row.created_at}</Typography.Text> : null}
-                  {row.tool_id ? <Tag>{row.tool_id}</Tag> : null}
+                  {row.tool_id ? <Tag title={row.tool_id}>{toolLabel(row.tool_id, L)}</Tag> : null}
                   <Typography.Text style={{ fontSize: 13 }}>{row.summary || "-"}</Typography.Text>
                 </Space>
               </div>
@@ -549,7 +556,7 @@ export function DeepTestPage({
           <section className="deeptest-tool">
             <h4>{L("generated.deepTestCreateTemplate")}</h4>
             <p className="muted">{L("generated.deepTestCreateTemplateHint")}</p>
-            <Space direction="vertical" style={{ width: "100%" }}>
+            <Space orientation="vertical" style={{ width: "100%" }}>
               <Select
                 value={templateForm.method}
                 onChange={(method) => setTemplateForm((value) => ({ ...value, method }))}
@@ -574,7 +581,7 @@ export function DeepTestPage({
           <section className="deeptest-tool">
             <h4>{L("generated.deepTestReplay")}</h4>
             <p className="muted">{L("generated.deepTestReplayHint")}</p>
-            <Space direction="vertical" style={{ width: "100%" }}>
+            <Space orientation="vertical" style={{ width: "100%" }}>
               <Select
                 placeholder={L("generated.deepTestTemplatePlaceholder")}
                 value={replayForm.template_id || undefined}
@@ -601,7 +608,7 @@ export function DeepTestPage({
           <section className="deeptest-tool">
             <h4>{L("generated.deepTestIntruder")}</h4>
             <p className="muted">{L("generated.deepTestIntruderHint")}</p>
-            <Space direction="vertical" style={{ width: "100%" }}>
+            <Space orientation="vertical" style={{ width: "100%" }}>
               <Select
                 placeholder={L("generated.deepTestTemplatePlaceholder")}
                 value={intruderForm.template_id || undefined}
@@ -676,14 +683,14 @@ export function DeepTestPage({
                   <div className="muted">
                     {L("generated.deepTestChannelSummary", {
                       attempts: channel.attempt_count ?? 0,
-                      failure: channel.dominant_failure_mode || "-",
-                      group: channel.correlation_group || "-",
+                      failure: failureCategoryLabel(channel.dominant_failure_mode || "-", L),
+                      group: String(channel.correlation_group || "-").replace(/[_-]+/g, " "),
                     })}
                   </div>
-                  {channel.next_action ? <div className="muted">{channel.next_action}</div> : null}
+                  {channel.next_action ? <div className="muted">{runtimeNextActionLabel(channel.next_action, L)}</div> : null}
                 </div>
                 <div className="deeptest-tags">
-                  <Tag>{channel.kind}</Tag>
+                  <Tag>{runtimeWorkerLabel(channel.kind, L)}</Tag>
                   <Tag color={statusColor(channel.status)}>{statusLabel(channel.status, L)}</Tag>
                   <Tag>{channel.verdict ? L(`generated.deepTestVerdict${capitalize(channel.verdict)}`) : "-"}</Tag>
                   <Tag>{channel.difficulty?.tractability || "-"}</Tag>
@@ -719,7 +726,7 @@ export function DeepTestPage({
                 </div>
                 <div className="deeptest-tags">
                   <Tag color={statusColor(canary.status)}>{statusLabel(canary.status, L)}</Tag>
-                  <Tag>{canary.kind}</Tag>
+                  <Tag>{toolLabel(canary.kind, L)}</Tag>
                 </div>
               </div>
             ))}
@@ -734,7 +741,7 @@ export function DeepTestPage({
         {nodes.length === 0 ? (
           <Empty>{L("generated.deepTestNoGraph")}</Empty>
         ) : (
-          <div className="graph-shell">
+          <div className="deeptest-graph-shell">
             <ChannelGraph nodes={nodes} edges={edges} />
           </div>
         )}
@@ -779,9 +786,9 @@ export function DeepTestPage({
                       const turnLabel = spanTurnById.get(tool.parent_id) || "-";
                       return (
                         <tr key={tool.span_id}>
-                          <td>{tool.label}</td>
+                          <td title={tool.label}>{toolLabel(tool.label, L)}</td>
                           <td>{turnLabel}</td>
-                          <td>{tool.status || "-"}</td>
+                          <td>{runtimeStatusLabel(tool.status, L)}</td>
                           <td>{tool.metadata?.duration_ms ?? "-"}</td>
                         </tr>
                       );
@@ -798,7 +805,7 @@ export function DeepTestPage({
         {playbooks.length === 0 ? (
           <Empty>{L("generated.deepTestNoPlaybooks")}</Empty>
         ) : (
-          <Space direction="vertical" style={{ width: "100%" }}>
+          <Space orientation="vertical" style={{ width: "100%" }}>
             {playbooks.map((playbook) => (
               <Space key={playbook.playbook_id} wrap>
                 <Tag color="blue">{playbook.name}</Tag>
@@ -825,7 +832,7 @@ export function DeepTestPage({
         {regressionCases.length === 0 ? (
           <Empty>{L("generated.deepTestNoRegression")}</Empty>
         ) : (
-          <Space direction="vertical" style={{ width: "100%" }}>
+          <Space orientation="vertical" style={{ width: "100%" }}>
             {regressionCases.map((caseRow) => (
               <Space key={caseRow.case_id} wrap>
                 <Tag>{caseRow.name}</Tag>
@@ -869,9 +876,9 @@ export function DeepTestPage({
               <tbody>
                 {exchanges.slice((exchangePage - 1) * EXCHANGE_PAGE_SIZE, exchangePage * EXCHANGE_PAGE_SIZE).map((exchange) => (
                   <tr key={exchange.exchange_id}>
-                    <td>{exchange.tool_id}</td>
+                    <td title={exchange.tool_id}>{toolLabel(exchange.tool_id, L)}</td>
                     <td>{exchange.url}</td>
-                    <td>{exchange.status}</td>
+                    <td>{runtimeStatusLabel(exchange.status, L)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -897,7 +904,7 @@ export function DeepTestPage({
             <table>
               <thead>
                 <tr>
-                  <th>{L("generated.deepTestColumnMethod")}</th>
+                    <th>{L("generated.deepTestColumnMethod")}</th>
                   <th>{L("generated.deepTestColumnUrl")}</th>
                 </tr>
               </thead>
@@ -939,7 +946,13 @@ export function DeepTestPage({
               <tbody>
                 {intruderRuns.slice((intruderPage - 1) * INTRUDER_PAGE_SIZE, intruderPage * INTRUDER_PAGE_SIZE).map((run) => (
                   <tr key={run.run_id}>
-                    <td>{run.run_id}</td>
+                    <td>
+                      <Tooltip
+                        title={`${L("generated.deepTestRunId")}: ${run.run_id}\n${L("generated.deepTestTemplateId")}: ${run.template_id}`}
+                      >
+                        <span>{L("generated.deepTestIntruderRun")}</span>
+                      </Tooltip>
+                    </td>
                     <td>{run.insertion_point}</td>
                     <td>{run.results?.filter((item) => item.matched).length || 0}</td>
                   </tr>
@@ -974,7 +987,9 @@ export function DeepTestPage({
               <div className="task-row-card" key={recommendation.recommendation_id}>
                 <div>
                   <div className="data-card-label">
-                    <Tag color="orange">{recommendation.failure_mode}</Tag>
+                    <Tag color="orange" title={recommendation.failure_mode}>
+                      {failureCategoryLabel(recommendation.failure_mode, L)}
+                    </Tag>
                     <Tag>{L("generated.deepTestChannelsCount", { count: recommendation.channel_count })}</Tag>
                   </div>
                   <div className="muted">

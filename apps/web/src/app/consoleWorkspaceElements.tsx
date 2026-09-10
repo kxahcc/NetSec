@@ -104,13 +104,15 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
   const catalogConversation = ctx.agentConversations.find(
     (item) => item.conversation_id === ctx.selectedConversationId,
   ) || null;
-  const activeMission =
-    ctx.missionDetail?.mission ||
-    ctx.missions.find((item) => item.mission_id === ctx.selectedMissionId) ||
-    ctx.missions.find((item) => item.mission_id === catalogConversation?.mission_id) ||
-    null;
-  const activeConversation =
-    ctx.missionDetail?.conversations.find((item) => item.conversation_id === ctx.selectedConversationId) || null;
+  const activeMission = ctx.blankConversationIntent
+    ? null
+    : ctx.missionDetail?.mission ||
+      ctx.missions.find((item) => item.mission_id === ctx.selectedMissionId) ||
+      ctx.missions.find((item) => item.mission_id === catalogConversation?.mission_id) ||
+      null;
+  const activeConversation = ctx.blankConversationIntent
+    ? null
+    : ctx.missionDetail?.conversations.find((item) => item.conversation_id === ctx.selectedConversationId) || null;
   const activeConversationBranchOrdinal = activeConversation?.conversation_type === "branch"
     ? Math.max(
         1,
@@ -226,6 +228,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         }
         accessLabel={ctx.riskModeLabel(ctx.intakeForm.riskMode)}
         currentEngagementId={ctx.currentEngagementId}
+        blankConversationIntent={ctx.blankConversationIntent}
         plan={ctx.operatorIntakePlan}
         history={ctx.operatorIntakeHistory}
         runtime={ctx.agentRuntime}
@@ -243,6 +246,8 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         conversationDisplayTitle={activeConversationDisplayTitle}
         planningStream={ctx.planningStream}
         restoringConversation={Boolean(
+          !ctx.blankConversationIntent &&
+          ctx.engagementCatalogLoaded &&
           ctx.currentEngagementId &&
           ctx.selectedConversationId &&
           (!ctx.missionDetail || !activeConversation),

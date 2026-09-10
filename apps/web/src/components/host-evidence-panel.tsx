@@ -2,15 +2,18 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useState } from "react";
 import { CloseCircleOutlined, EyeOutlined, FileTextOutlined, ReloadOutlined, SettingOutlined } from "@ant-design/icons";
-import { Button, Input, Select, Space } from "antd";
+import { Button, Input, Select, Space, Tooltip } from "antd";
 
 import { Badge, Empty, Panel } from "./ui";
 import { AdvancedSection } from "./product-workspace";
 import { useI18n } from "../i18n";
 import { compact, runtimeTaskTone } from "../ui-format";
+import { toolLabel } from "./agent-conversation-labels";
 import type { HostEvidencePanelProps } from "./host-evidence-types";
 import {
+  artifactKindLabel,
   controlActionLabel,
+  evidenceTypeLabel,
   hostEventLabel,
   hostFailureSummary,
   hostGateLabel,
@@ -21,6 +24,7 @@ import {
   hostStatusLabel,
   reasoningPatternLabel,
   stageLabel,
+  streamLabel,
 } from "./host-evidence-presentation";
 
 export function HostEvidencePanel(props: HostEvidencePanelProps) {
@@ -182,7 +186,7 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                 {hostPhaseLabel(String(runAgentTask.metadata?.host_stage_node || runAgentTask.phase), L)}
               </span>
               <span>
-                {L("ui.leaseStatus")}: {runAgentTask.lease ? runAgentTask.lease.status : L("ui.none")}
+                {L("ui.leaseStatus")}: {runAgentTask.lease ? hostStatusLabel(runAgentTask.lease.status, L) : L("ui.none")}
               </span>
               <span>
                 {L("ui.heartbeat")}: {runAgentTask.lease?.heartbeat_count ?? 0}
@@ -195,7 +199,11 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
               </span>
               {runAgentTask.next_action ? (
                 <span style={{ color: "var(--text-secondary, #9aa4b2)", maxWidth: 420, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {runAgentTask.next_action}
+                  {hostNextActionSummary(
+                    runAgentTask.next_action,
+                    String(runAgentTask.metadata?.host_stage_node || runAgentTask.phase || ""),
+                    L,
+                  )}
                 </span>
               ) : null}
             </div>
@@ -443,7 +451,7 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                               <p className="muted">
                                 {L("generated.toolPlan")}:{" "}
                                 {toolIntents
-                                  .map((tool: any) => `${String(tool.tool_id || "-")}${Boolean(tool.requires_human_gate) ? ` ${L("generated.gate")}` : ""}`)
+                                  .map((tool: any) => `${toolLabel(String(tool.tool_id || "-"), L)}${Boolean(tool.requires_human_gate) ? ` ${L("generated.gate")}` : ""}`)
                                   .join(", ")}
                               </p>
                             ) : null}
@@ -472,7 +480,9 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                       </div>
                       <p className="muted">
                         {lastHostStageRun.node_executions.length} {L("generated.nodeSExecuted")}
-                        {typeof lastHostStageRun.metrics.entrypoint === "string" ? ` · ${L("generated.entry")} ${lastHostStageRun.metrics.entrypoint}` : ""}
+                        {typeof lastHostStageRun.metrics.entrypoint === "string"
+                          ? ` · ${L("generated.entry")} ${hostPhaseLabel(lastHostStageRun.metrics.entrypoint, L)}`
+                          : ""}
                       </p>
                       {lastHostStageRun.node_executions.slice(0, 5).map((execution: any) => (
                         <div className="compact-list-item" key={`${execution.node_id}:${execution.task_id || execution.status}`}>
@@ -626,7 +636,7 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
           <div className="compact-list">
             {evidenceRefs.slice(0, 6).map((ref: any) => (
               <p key={ref.evidence_id}>
-                <strong>{stageLabel(ref.stage, L)}</strong> {ref.evidence_type} · {targetLabel(ref.target_binding)}
+                <strong>{stageLabel(ref.stage, L)}</strong> {evidenceTypeLabel(ref.evidence_type, L)} · {targetLabel(ref.target_binding)}
               </p>
             ))}
             {!evidenceRefs.length && <Empty>{L("generated.noEvidenceRefsYet")}</Empty>}
@@ -647,16 +657,24 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
               {selectedHostEvidenceSyncRecord ? (
                 <div className="callout">
               <p>
-                <strong>{selectedHostEvidenceSyncRecord.sync_id}</strong> / {selectedHostEvidenceSyncRecord.run_id}
+                <Tooltip title={selectedHostEvidenceSyncRecord.sync_id}>
+                  <code>{L("generated.evidencePackages")} #{compact(selectedHostEvidenceSyncRecord.sync_id, 12)}</code>
+                </Tooltip>
+                {" / "}
+                <Tooltip title={selectedHostEvidenceSyncRecord.run_id}>
+                  <code>{L("generated.run")} #{compact(selectedHostEvidenceSyncRecord.run_id, 12)}</code>
+                </Tooltip>
                 {selectedHostEvidenceSyncRecord.sync_id === latestHostEvidenceSync?.sync_id && <Badge tone="ready">{L("generated.latest.73438282")}</Badge>}
                 {selectedHostEvidenceSyncRecord.sync_id === selectedHostEvidenceSyncId && <Badge tone="ok">{L("generated.inspecting")}</Badge>}
               </p>
               <p>
                 {L("generated.event")}{" "}
                 {selectedHostEvidenceSyncDetail?.event?.event_id
-                  ? compact(selectedHostEvidenceSyncDetail.event.event_id, 26)
+                  ? <Tooltip title={selectedHostEvidenceSyncDetail.event.event_id}><code>{compact(selectedHostEvidenceSyncDetail.event.event_id, 18)}</code></Tooltip>
                     : L("generated.loadingLineage")}{" "}
-                / {selectedHostEvidenceSyncDetail?.event?.event_type || L("generated.syncEvent")} /{" "}
+                / {selectedHostEvidenceSyncDetail?.event?.event_type
+                  ? hostEventLabel(selectedHostEvidenceSyncDetail.event.event_type, L)
+                  : L("generated.syncEvent")} /{" "}
                 {selectedHostEvidenceSyncDetail ? compact(selectedHostEvidenceSyncDetail.event.created_at, 18) : "-"}
               </p>
               <p>
@@ -675,7 +693,7 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                 {selectedHostEvidenceSyncRecord.support_artifact_count} {L("generated.support")}
                 {Object.keys(selectedHostEvidenceArtifactCounts).length
                   ? ` / ${Object.entries(selectedHostEvidenceArtifactCounts)
-                      .map(([kind, count]) => `${kind}:${count}`)
+                      .map(([kind, count]) => `${artifactKindLabel(kind, L)}: ${count}`)
                       .join(", ")}`
                   : ""}
               </p>
@@ -713,7 +731,7 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                     <tbody>
                       {selectedHostEvidenceArtifacts.slice(0, 8).map((artifact: any) => (
                         <tr key={`${selectedHostEvidenceSyncRecord.sync_id}-${artifact.kind}-${artifact.sequence}-${artifact.artifact_uri}`}>
-                          <td>{artifact.kind}</td>
+                          <td>{artifactKindLabel(artifact.kind, L)}</td>
                           <td>
                             <div>{compact(artifact.artifact_uri, 64)}</div>
                             <div className="muted">
@@ -721,9 +739,10 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                             </div>
                           </td>
                           <td>
-                            {artifact.evidence_type}
+                            {evidenceTypeLabel(artifact.evidence_type, L)}
                             <div className="muted">
-                              {artifact.tool_id || "-"}{artifact.stream ? ` / ${artifact.stream}` : ""}
+                              {artifact.tool_id ? toolLabel(artifact.tool_id, L) : "-"}
+                              {artifact.stream ? ` / ${streamLabel(artifact.stream, L)}` : ""}
                             </div>
                           </td>
                           <td>{compact(artifact.observed_at, 18)}</td>
@@ -758,7 +777,7 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                           <td>{stageLabel(ref.stage, L)}</td>
                           <td>{targetLabel(ref.target_binding)}</td>
                           <td>
-                            <div>{ref.evidence_type}</div>
+                            <div>{evidenceTypeLabel(ref.evidence_type, L)}</div>
                             <div className="muted">
                               {ref.artifact_hash ? compact(ref.artifact_hash, 38) : "-"} / {L("generated.confidence")} {ref.confidence.toFixed(2)}
                             </div>
@@ -783,7 +802,16 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                     <span>{L("generated.step")} {selectedHostEvidenceRecovery.session_index.latest_step_index || selectedHostEvidenceRecovery.flow.latest_step_index || 0}</span>
                     <span>{selectedHostEvidenceRecovery.session_index.checkpoint_count || selectedHostEvidenceRecovery.flow.checkpoint_count || 0} Checkpoint</span>
                     <span>{selectedHostEvidenceRecovery.session_index.resume_ready ? L("generated.resumeReady") : L("generated.notReady")}</span>
-                    <span>{selectedHostEvidenceRecovery.session_index.source_run_id ? `fork ${compact(selectedHostEvidenceRecovery.session_index.source_run_id, 18)}` : L("generated.noFork")}</span>
+                    <span>
+                      {selectedHostEvidenceRecovery.session_index.source_run_id ? (
+                        <>
+                          {L("generated.fork")}{" "}
+                          <Tooltip title={selectedHostEvidenceRecovery.session_index.source_run_id}>
+                            <code>{compact(selectedHostEvidenceRecovery.session_index.source_run_id, 12)}</code>
+                          </Tooltip>
+                        </>
+                      ) : L("generated.noFork")}
+                    </span>
                   </div>
                   <div className="table-shell compact-table">
                     <table>

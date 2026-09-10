@@ -49,6 +49,7 @@ const EMPTY_QUERY_LIST = Object.freeze([]) as unknown as never[];
 
 export function useConsoleQueryState({
   currentEngagementId,
+  blankConversationIntent,
   selectedMissionId,
   selectedConversationId,
   responseLanguage,
@@ -57,6 +58,7 @@ export function useConsoleQueryState({
   selectedRuntimeSessionTaskId,
 }: {
   currentEngagementId: string;
+  blankConversationIntent: boolean;
   selectedMissionId: string;
   selectedConversationId: string;
   responseLanguage: string;
@@ -68,6 +70,12 @@ export function useConsoleQueryState({
   const engagement = netsecQueryKeys.engagement;
   const mission = netsecQueryKeys.mission;
   const conversation = netsecQueryKeys.conversation;
+  // A blank new-conversation intent is a real selection boundary. Keep stale
+  // identifiers out of query keys while that boundary is active so disabled
+  // queries cannot expose the previous task's cached projection.
+  const scopedEngagementId = blankConversationIntent ? "" : currentEngagementId;
+  const scopedMissionId = blankConversationIntent ? "" : selectedMissionId;
+  const scopedConversationId = blankConversationIntent ? "" : selectedConversationId;
   const isSettings = activeWorkspace === "settings";
   const isKnowledge = activeWorkspace === "knowledge";
   const isSkills = activeWorkspace === "skills";
@@ -111,12 +119,12 @@ export function useConsoleQueryState({
   const engagements = useSafeQuery(global.engagements, () => api.listEngagements() as Promise<{ engagements: EngagementSummary[] }>, true, { refetchInterval: 5000 });
   const engagementCatalogLoaded = engagements.data !== undefined;
   const hasEngagement = Boolean(
-    currentEngagementId &&
+    scopedEngagementId &&
       engagementCatalogLoaded &&
-      engagements.data?.engagements.some((item) => item.engagement_id === currentEngagementId),
+      engagements.data?.engagements.some((item) => item.engagement_id === scopedEngagementId),
   );
-  const hasMission = hasEngagement && Boolean(selectedMissionId);
-  const hasConversation = hasEngagement && Boolean(selectedConversationId);
+  const hasMission = hasEngagement && Boolean(scopedMissionId);
+  const hasConversation = hasEngagement && Boolean(scopedConversationId);
   const missions = useSafeQuery(
     global.missions,
     () => api.missions() as Promise<MissionListResponse>,
@@ -160,200 +168,202 @@ export function useConsoleQueryState({
     isSkills,
   );
   const missionDetail = useSafeQuery(
-    mission.detail(selectedMissionId),
-    () => api.engagementMissionDetail(currentEngagementId, selectedMissionId) as Promise<MissionDetailResponse>,
+    mission.detail(scopedMissionId),
+    () => api.engagementMissionDetail(scopedEngagementId, scopedMissionId) as Promise<MissionDetailResponse>,
     hasMission && needsMissionDetail,
   );
   const conversationTimeline = useSafeQuery(
-    conversation.timeline(selectedConversationId),
+    conversation.timeline(scopedConversationId),
     () =>
-      api.engagementConversationTimeline(currentEngagementId, selectedConversationId) as Promise<ConversationTimelineResponse>,
+      api.engagementConversationTimeline(scopedEngagementId, scopedConversationId) as Promise<ConversationTimelineResponse>,
     hasConversation && needsConversationState,
   );
   const actionRequests = useSafeQuery(
-    conversation.actionRequests(selectedConversationId),
+    conversation.actionRequests(scopedConversationId),
     () =>
-      api.engagementConversationActionRequests(currentEngagementId, selectedConversationId) as Promise<ActionRequestListResponse>,
+      api.engagementConversationActionRequests(scopedEngagementId, scopedConversationId) as Promise<ActionRequestListResponse>,
     hasConversation && needsConversationState,
   );
   const missionReport = useSafeQuery(
-    mission.report(selectedMissionId, selectedConversationId, responseLanguage),
+    mission.report(scopedMissionId, scopedConversationId, responseLanguage),
     () =>
-      api.missionReport(selectedMissionId, {
+      api.missionReport(scopedMissionId, {
         language: responseLanguage,
-        conversationId: selectedConversationId,
+        conversationId: scopedConversationId,
         view: "latest",
       }) as Promise<ReportResponse>,
     hasMission && hasConversation && isReports,
   );
   const missionSkillSelection = useSafeQuery(
-    mission.skillSelection(selectedMissionId, selectedConversationId),
+    mission.skillSelection(scopedMissionId, scopedConversationId),
     () =>
-      api.missionSkillSelection(selectedMissionId, {
-        conversationId: selectedConversationId,
+      api.missionSkillSelection(scopedMissionId, {
+        conversationId: scopedConversationId,
       }) as Promise<EngagementSkillSelectionResponse>,
     hasMission && (isCockpit || isAssets || isHost || isSkills),
   );
   const missionKnowledgeSelection = useSafeQuery(
-    mission.knowledgeSelection(selectedMissionId, selectedConversationId),
+    mission.knowledgeSelection(scopedMissionId, scopedConversationId),
     () =>
-      api.missionKnowledgeSelection(selectedMissionId, {
-        conversationId: selectedConversationId,
+      api.missionKnowledgeSelection(scopedMissionId, {
+        conversationId: scopedConversationId,
       }) as Promise<MissionKnowledgeSelectionResponse>,
     hasMission && (isCockpit || isKnowledge),
   );
 
   const assets = useSafeQuery(
-    engagement.assets(currentEngagementId),
-    () => api.listAssets(currentEngagementId) as Promise<{ assets: Asset[] }>,
+    engagement.assets(scopedEngagementId),
+    () => api.listAssets(scopedEngagementId) as Promise<{ assets: Asset[] }>,
     hasEngagement && isAssets,
   );
   const flow = useSafeQuery(
-    engagement.flow(currentEngagementId),
-    () => api.flowState(currentEngagementId) as Promise<FlowStateResponse>,
+    engagement.flow(scopedEngagementId),
+    () => api.flowState(scopedEngagementId) as Promise<FlowStateResponse>,
     hasEngagement && (isCockpit || isAssets || isHost || isReports),
   );
   const webAssessment = useSafeQuery(
-    engagement.webAssessment(currentEngagementId),
-    () => api.webAssessment(currentEngagementId) as Promise<WebAssessmentResponse>,
+    engagement.webAssessment(scopedEngagementId),
+    () => api.webAssessment(scopedEngagementId) as Promise<WebAssessmentResponse>,
     hasEngagement && (isAssets || isReports || isSkills),
   );
   const assetGraph = useSafeQuery(
-    engagement.assetGraph(currentEngagementId),
-    () => api.assetGraph(currentEngagementId) as Promise<AssetGraphResponse>,
+    engagement.assetGraph(scopedEngagementId),
+    () => api.assetGraph(scopedEngagementId) as Promise<AssetGraphResponse>,
     hasEngagement && (isAssets || isReports),
   );
   const evidence = useSafeQuery(
-    engagement.evidence(currentEngagementId),
-    () => api.evidence(currentEngagementId) as Promise<{ evidence_refs: EvidenceReference[] }>,
+    engagement.evidence(scopedEngagementId),
+    () => api.evidence(scopedEngagementId) as Promise<{ evidence_refs: EvidenceReference[] }>,
     hasEngagement && (isCockpit || isHost || isReports),
   );
   const frameworkState = useSafeQuery(
-    engagement.frameworkState(currentEngagementId),
-    () => api.engagementAgentFrameworkState(currentEngagementId) as Promise<EngagementAgentFrameworkStateResponse>,
+    engagement.frameworkState(scopedEngagementId),
+    () => api.engagementAgentFrameworkState(scopedEngagementId) as Promise<EngagementAgentFrameworkStateResponse>,
     hasEngagement && (isCockpit || isRuntime),
   );
   const frameworkRuns = useSafeQuery(
-    engagement.frameworkRuns(currentEngagementId),
-    () => api.engagementAgentFrameworkRuns(currentEngagementId) as Promise<EngagementAgentGraphRunHistoryResponse>,
+    engagement.frameworkRuns(scopedEngagementId),
+    () => api.engagementAgentFrameworkRuns(scopedEngagementId) as Promise<EngagementAgentGraphRunHistoryResponse>,
     hasEngagement && (isCockpit || isRuntime),
   );
   const runtime = useSafeQuery(
-    engagement.runtime(currentEngagementId),
-    () => api.agentRuntime(currentEngagementId, true) as Promise<AgentRuntimeSnapshot>,
+    engagement.runtime(scopedEngagementId),
+    () => api.agentRuntime(scopedEngagementId, true) as Promise<AgentRuntimeSnapshot>,
     hasEngagement && (isCockpit || isRuntime),
   );
   const runtimeSessionCockpit = useSafeQuery(
     engagement.runtimeSessionCockpit(
-      currentEngagementId,
+      scopedEngagementId,
       selectedRuntimeSessionId,
       selectedRuntimeSessionTaskId,
     ),
     () =>
       api.agentRuntimeSessionCockpit(
-        currentEngagementId,
+        scopedEngagementId,
         selectedRuntimeSessionId,
         selectedRuntimeSessionTaskId,
       ) as Promise<AgentRuntimeSessionCockpitResponse>,
     hasEngagement && Boolean(selectedRuntimeSessionId) && (isCockpit || isRuntime),
   );
   const runtimeDispatchJobs = useSafeQuery(
-    engagement.runtimeDispatchJobs(currentEngagementId),
-    () => api.agentRuntimeDispatchJobs(currentEngagementId) as Promise<AgentRuntimeDispatchJobListResponse>,
+    engagement.runtimeDispatchJobs(scopedEngagementId),
+    () => api.agentRuntimeDispatchJobs(scopedEngagementId) as Promise<AgentRuntimeDispatchJobListResponse>,
     hasEngagement && isRuntime,
   );
   const workerPool = useSafeQuery(
-    engagement.runtimeWorkerPool(currentEngagementId),
-    () => api.agentRuntimeWorkerPool(currentEngagementId) as Promise<AgentRuntimeWorkerPoolStatusResponse>,
+    engagement.runtimeWorkerPool(scopedEngagementId),
+    () => api.agentRuntimeWorkerPool(scopedEngagementId) as Promise<AgentRuntimeWorkerPoolStatusResponse>,
     hasEngagement && isRuntime,
   );
   const workerPoolRunners = useSafeQuery(
-    engagement.runtimeWorkerPoolRunners(currentEngagementId),
-    () => api.agentRuntimeWorkerPoolRunners(currentEngagementId) as Promise<AgentRuntimeWorkerPoolRunnerListResponse>,
+    engagement.runtimeWorkerPoolRunners(scopedEngagementId),
+    () => api.agentRuntimeWorkerPoolRunners(scopedEngagementId) as Promise<AgentRuntimeWorkerPoolRunnerListResponse>,
     hasEngagement && isRuntime,
   );
   const memory = useSafeQuery(
-    engagement.conversationMemory(currentEngagementId),
-    () => api.conversationMemory(currentEngagementId) as Promise<ConversationMemorySnapshot>,
+    engagement.conversationMemory(scopedEngagementId),
+    () => api.conversationMemory(scopedEngagementId) as Promise<ConversationMemorySnapshot>,
     hasEngagement && isCockpit,
   );
   const hostEvidenceSyncs = useSafeQuery(
-    engagement.hostEvidenceSyncs(currentEngagementId),
-    () => api.hostEvidenceSyncs(currentEngagementId) as Promise<HostRunEvidenceSyncListResponse>,
+    engagement.hostEvidenceSyncs(scopedEngagementId),
+    () => api.hostEvidenceSyncs(scopedEngagementId) as Promise<HostRunEvidenceSyncListResponse>,
     hasEngagement && isHost,
   );
   const hostRuns = useSafeQuery(
-    engagement.hostRuns(currentEngagementId),
-    () => api.hostRuns(currentEngagementId) as Promise<{ host_runs: HostRunRecord[] }>,
+    engagement.hostRuns(scopedEngagementId),
+    () => api.hostRuns(scopedEngagementId) as Promise<{ host_runs: HostRunRecord[] }>,
     hasEngagement && (isCockpit || isAssets || isHost || isReports),
   );
   // Full event lists are heavy for large projects (hundreds of KB to MBs).
   // The cockpit needs them live; the reports audit tab fetches its own bounded
   // event page lazily instead of paying this cost on every report first paint.
   const events = useSafeQuery(
-    engagement.events(currentEngagementId),
-    () => api.events(currentEngagementId, { limit: 100 }) as Promise<EventListResponse>,
+    engagement.events(scopedEngagementId),
+    () => api.events(scopedEngagementId, { limit: 100 }) as Promise<EventListResponse>,
     hasEngagement && isCockpit,
   );
   const agentActions = useSafeQuery(
-    engagement.agentActions(currentEngagementId),
-    () => api.agentActions(currentEngagementId) as Promise<AgentActionCandidateListResponse>,
+    engagement.agentActions(scopedEngagementId),
+    () => api.agentActions(scopedEngagementId) as Promise<AgentActionCandidateListResponse>,
     hasEngagement && (isCockpit || isHost),
   );
   const report = useSafeQuery(
-    engagement.report(currentEngagementId, responseLanguage),
-    () => api.report(currentEngagementId, { language: responseLanguage, view: "latest" }) as Promise<ReportResponse>,
+    engagement.report(scopedEngagementId, responseLanguage),
+    () => api.report(scopedEngagementId, { language: responseLanguage, view: "latest" }) as Promise<ReportResponse>,
     hasEngagement && isReports,
   );
   const operatorIntake = useSafeQuery(
-    engagement.operatorIntake(currentEngagementId),
-    () => api.operatorIntakeHistory(currentEngagementId) as Promise<OperatorIntakeHistoryResponse>,
+    engagement.operatorIntake(scopedEngagementId),
+    () => api.operatorIntakeHistory(scopedEngagementId) as Promise<OperatorIntakeHistoryResponse>,
     hasEngagement && isCockpit,
   );
   const quotas = useSafeQuery(
-    engagement.quotas(currentEngagementId),
-    () => api.quotas(currentEngagementId) as Promise<QuotaStateResponse>,
+    engagement.quotas(scopedEngagementId),
+    () => api.quotas(scopedEngagementId) as Promise<QuotaStateResponse>,
     hasEngagement && isScope,
   );
   const engagementConversations = useSafeQuery(
-    engagement.conversations(currentEngagementId),
-    () => api.engagementAgentConversations(currentEngagementId) as Promise<AgentConversationListResponse>,
+    engagement.conversations(scopedEngagementId),
+    () => api.engagementAgentConversations(scopedEngagementId) as Promise<AgentConversationListResponse>,
     hasEngagement && needsTaskCatalog,
   );
   const engagementMissions = useSafeQuery(
-    engagement.missions(currentEngagementId),
-    () => api.engagementMissions(currentEngagementId) as Promise<MissionListResponse>,
+    engagement.missions(scopedEngagementId),
+    () => api.engagementMissions(scopedEngagementId) as Promise<MissionListResponse>,
     hasEngagement && needsTaskCatalog,
   );
   const engagementSkillSelection = useSafeQuery(
-    engagement.skillSelection(currentEngagementId),
-    () => api.engagementSkillSelection(currentEngagementId) as Promise<EngagementSkillSelectionResponse>,
+    engagement.skillSelection(scopedEngagementId),
+    () => api.engagementSkillSelection(scopedEngagementId) as Promise<EngagementSkillSelectionResponse>,
     hasEngagement && (isCockpit || isAssets || isHost || isSkills),
   );
   const mergedConversations = mergeEngagementRows(
     pickList(engagementConversations.data, [], (value) => value?.conversations || []),
     pickList(conversations.data, [], (value) => value?.conversations || []),
-    currentEngagementId,
+    scopedEngagementId,
     "conversation_id",
     "updated_at",
   );
   const mergedMissions = mergeEngagementRows(
     pickList(engagementMissions.data, [], (value) => value?.missions || []),
     pickList(missions.data, [], (value) => value?.missions || []),
-    currentEngagementId,
+    scopedEngagementId,
     "mission_id",
     "updated_at",
   );
-  const engagementSkillRefs = pickList(
-    engagementSkillSelection.data,
-    [],
-    (value) => value?.skill_refs || [],
-  );
-  const selectedSkillRefs = hasMission
-    ? pickList(missionSkillSelection.data, engagementSkillRefs, (value) => value?.skill_refs || [])
-    : engagementSkillRefs;
-  const resolvedMissionDetail = pickNullable(missionDetail.data, null);
-  const resolvedConversationTimeline = pickNullable(conversationTimeline.data, null);
+  const engagementSkillRefs = blankConversationIntent
+    ? []
+    : pickList(engagementSkillSelection.data, [], (value) => value?.skill_refs || []);
+  const selectedSkillRefs = blankConversationIntent
+    ? []
+    : hasMission
+      ? pickList(missionSkillSelection.data, engagementSkillRefs, (value) => value?.skill_refs || [])
+      : engagementSkillRefs;
+  const resolvedMissionDetail = blankConversationIntent ? null : pickNullable(missionDetail.data, null);
+  const resolvedConversationTimeline = blankConversationIntent
+    ? null
+    : pickNullable(conversationTimeline.data, null);
 
   return {
     health: pickNullable(health.data, null),
@@ -382,39 +392,41 @@ export function useConsoleQueryState({
     skillDrafts: pickList(skillDrafts.data, [], (value) => value?.drafts || []),
     missionDetail: resolvedMissionDetail,
     conversationTimeline: resolvedConversationTimeline,
-    actionRequests: resolveActionRequests({
-      actionRequests: actionRequests.data,
-      timeline: conversationTimeline.data,
-      missionDetail: missionDetail.data,
-      fallback: [],
-    }),
-    missionReport: pickNullable(missionReport.data, null),
+    actionRequests: blankConversationIntent
+      ? []
+      : resolveActionRequests({
+          actionRequests: actionRequests.data,
+          timeline: conversationTimeline.data,
+          missionDetail: missionDetail.data,
+          fallback: [],
+        }),
+    missionReport: blankConversationIntent ? null : pickNullable(missionReport.data, null),
     selectedSkillRefs,
     selectedKnowledgeRefs: hasMission
       ? pickList(missionKnowledgeSelection.data, [], (value) => value?.knowledge_refs || [])
       : [],
-    assets: pickList(assets.data, [], (value) => value?.assets || []),
-    flowState: pickNullable(flow.data, null),
-    webAssessment: pickNullable(webAssessment.data, null),
-    assetGraph: pickNullable(assetGraph.data, null),
-    evidenceRefs: pickList(evidence.data, [], (value) => value?.evidence_refs || []),
-    agentFrameworkState: pickNullable(frameworkState.data, null),
-    agentFrameworkRuns: pickList(frameworkRuns.data, [], (value) => value?.runs || []),
-    agentRuntime: pickNullable(runtime.data, null),
-    runtimeSessionCockpit: pickNullable(runtimeSessionCockpit.data, null),
-    runtimeDispatchJobs: pickList(runtimeDispatchJobs.data, [], (value) => value?.jobs || []),
-    runtimeWorkerPool: pickNullable(workerPool.data, null),
-    runtimeWorkerPoolRunners: pickList(workerPoolRunners.data, [], (value) => value?.runners || []),
-    conversationMemory: pickNullable(memory.data, null),
-    hostEvidenceSyncs: pickList(hostEvidenceSyncs.data, [], (value) => value?.syncs || []),
-    hostRuns: pickList(hostRuns.data, [], (value) => value?.host_runs || []),
-    events: pickList(events.data, [], (value) => value?.events || []),
-    agentActions: pickList(agentActions.data, [], (value) => value?.candidates || []),
-    agentActionMetrics: pickNullable(agentActions.data, null)?.metrics || {},
-    engagementReport: pickNullable(report.data, null),
-    operatorIntakeHistory: pickNullable(operatorIntake.data, null),
-    operatorIntakePlan: pickNullable(operatorIntake.data, null)?.latest_plan || null,
-    quotaState: pickNullable(quotas.data, null),
+    assets: blankConversationIntent ? [] : pickList(assets.data, [], (value) => value?.assets || []),
+    flowState: blankConversationIntent ? null : pickNullable(flow.data, null),
+    webAssessment: blankConversationIntent ? null : pickNullable(webAssessment.data, null),
+    assetGraph: blankConversationIntent ? null : pickNullable(assetGraph.data, null),
+    evidenceRefs: blankConversationIntent ? [] : pickList(evidence.data, [], (value) => value?.evidence_refs || []),
+    agentFrameworkState: blankConversationIntent ? null : pickNullable(frameworkState.data, null),
+    agentFrameworkRuns: blankConversationIntent ? [] : pickList(frameworkRuns.data, [], (value) => value?.runs || []),
+    agentRuntime: blankConversationIntent ? null : pickNullable(runtime.data, null),
+    runtimeSessionCockpit: blankConversationIntent ? null : pickNullable(runtimeSessionCockpit.data, null),
+    runtimeDispatchJobs: blankConversationIntent ? [] : pickList(runtimeDispatchJobs.data, [], (value) => value?.jobs || []),
+    runtimeWorkerPool: blankConversationIntent ? null : pickNullable(workerPool.data, null),
+    runtimeWorkerPoolRunners: blankConversationIntent ? [] : pickList(workerPoolRunners.data, [], (value) => value?.runners || []),
+    conversationMemory: blankConversationIntent ? null : pickNullable(memory.data, null),
+    hostEvidenceSyncs: blankConversationIntent ? [] : pickList(hostEvidenceSyncs.data, [], (value) => value?.syncs || []),
+    hostRuns: blankConversationIntent ? [] : pickList(hostRuns.data, [], (value) => value?.host_runs || []),
+    events: blankConversationIntent ? [] : pickList(events.data, [], (value) => value?.events || []),
+    agentActions: blankConversationIntent ? [] : pickList(agentActions.data, [], (value) => value?.candidates || []),
+    agentActionMetrics: blankConversationIntent ? {} : pickNullable(agentActions.data, null)?.metrics || {},
+    engagementReport: blankConversationIntent ? null : pickNullable(report.data, null),
+    operatorIntakeHistory: blankConversationIntent ? null : pickNullable(operatorIntake.data, null),
+    operatorIntakePlan: blankConversationIntent ? null : pickNullable(operatorIntake.data, null)?.latest_plan || null,
+    quotaState: blankConversationIntent ? null : pickNullable(quotas.data, null),
   };
 }
 

@@ -276,6 +276,7 @@
     min-height: var(--topbar-height);
     gap: 0.65rem;
     padding: 0.65rem 0.75rem;
+    overflow-x: hidden;
   }
 
   .product-header-title {
@@ -301,6 +302,32 @@
     display: block;
   }
 
+  .workspace-overview-main {
+    display: grid;
+    gap: 0.65rem;
+  }
+
+  .workspace-overview-toolbar,
+  .workspace-overview-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .workspace-overview-actions > .ant-space {
+    display: flex;
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .workspace-overview-actions > .ant-space > .ant-space-item,
+  .workspace-overview-actions .ant-btn {
+    max-width: 100%;
+  }
+
+  .workspace-overview-actions .ant-btn {
+    white-space: normal;
+  }
+
   .dashboard-grid {
     width: 100%;
     padding: 0.75rem;
@@ -318,6 +345,21 @@
   .panel {
     width: 100%;
     margin: 0 0 0.75rem;
+  }
+
+  .task-scope-switcher-head {
+    flex-wrap: wrap;
+  }
+
+  .task-scope-switcher-current,
+  .task-scope-switcher-select {
+    width: 100%;
+    max-width: 100%;
+    flex: 1 1 100% !important;
+  }
+
+  .task-scope-switcher-current {
+    overflow: hidden;
   }
 
   .framework-menu.workspace-nav .ant-menu-item {
@@ -341,6 +383,96 @@
 
   .knowledge-network-actions > .ant-btn {
     width: 100%;
+  }
+
+  .task-center-detail,
+  .task-center-projects,
+  .task-center-detail > *,
+  .task-center-projects > * {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .task-center-project-nav-item {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .task-center-project-nav-item > span {
+    max-width: 100%;
+  }
+
+  .mission-card-layout {
+    flex-direction: column !important;
+    align-items: stretch !important;
+  }
+
+  .mission-card-layout > .mission-card-main {
+    width: 100%;
+    flex: 1 1 auto;
+  }
+
+  .mission-card-layout > .mission-card-actions,
+  .mission-card-actions.ant-space {
+    display: flex;
+    width: 100%;
+    max-width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .mission-card-actions > .ant-space-item,
+  .mission-card-actions .ant-btn {
+    max-width: 100%;
+  }
+
+  .mission-card-actions .ant-btn {
+    white-space: normal;
+  }
+
+  .skill-library-toolbar {
+    display: grid;
+    width: 100%;
+  }
+
+  .skill-library-filters,
+  .skill-library-actions {
+    display: flex;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  .skill-library-filters .ant-input-search {
+    width: 100% !important;
+    max-width: 100%;
+  }
+
+  .skill-library-actions > .ant-space-item,
+  .skill-library-actions .ant-btn {
+    max-width: 100%;
+  }
+
+  .skill-library-actions .ant-btn {
+    white-space: normal;
+  }
+
+  .skill-selection-alert.ant-alert-with-description {
+    flex-wrap: wrap;
+  }
+
+  .skill-selection-alert .ant-alert-section {
+    min-width: 0;
+    flex: 1 1 0;
+  }
+
+  .skill-selection-alert .ant-alert-actions {
+    flex: 0 0 calc(100% - 28px);
+    margin: 0.6rem 0 0 28px;
   }
 
   .quick-start-prompts .ant-prompts-list {

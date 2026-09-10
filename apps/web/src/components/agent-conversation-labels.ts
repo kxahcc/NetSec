@@ -653,6 +653,25 @@ export function actionRiskLabel(value: string | null | undefined, L: (keyOrZh: s
   return labels[value || ""] || cleanText(value || "-");
 }
 
+export function actionTypeLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const normalized = String(value || "").toLowerCase();
+  const labels: Record<string, string> = {
+    approve: L("generated.approve.b96f0dc7"),
+    reject: L("generated.reject"),
+    retry: L("generated.retry"),
+    resume: L("generated.resume"),
+    fork: L("generated.fork"),
+    inspect: L("generated.inspect.62c826a6"),
+    inspect_host_runtime: L("agent.repair.hostEvidenceReview"),
+    install_or_configure_kali_tool: L("generated.localToolEnvironmentRepair"),
+    repair_runtime_environment: L("generated.localToolEnvironmentRepair"),
+    review_operator_gate: L("generated.reviewOperatorGates"),
+    retry_runtime_task: L("generated.retryAndContinue"),
+    host_runtime: L("generated.hostPentest"),
+  };
+  return labels[normalized] || cleanText(normalized.replace(/[_-]+/g, " ")) || "-";
+}
+
 export function failureCategoryLabel(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const labels: Record<string, string> = {
     dependency_missing: L("generated.dependencyMissing"),
@@ -721,6 +740,32 @@ export function toolName(call: Record<string, unknown>): string {
     return String((nested as Record<string, unknown>).tool_id);
   }
   return String(call.tool_id || call.name || call.tool_name || call.call_id || "tool");
+}
+
+export function toolLabel(
+  value: string | null | undefined,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const raw = String(value || "").trim();
+  if (!raw) return L("generated.unknownTool");
+  const labels: Record<string, string> = {
+    curl_http_probe: "generated.toolLabelCurlHttpProbe",
+    httpx: "generated.toolLabelHttpx",
+    nmap: "generated.toolLabelNmap",
+    nuclei: "generated.toolLabelNuclei",
+    dirsearch: "generated.toolLabelDirsearch",
+    dalfox: "generated.toolLabelDalfox",
+    resource_read: "generated.toolLabelResourceRead",
+    knowledge_search: "generated.toolLabelKnowledgeSearch",
+    skill_load: "generated.toolLabelSkillLoad",
+    evidence_judge: "generated.toolLabelEvidenceJudge",
+  };
+  const key = labels[raw.toLowerCase()];
+  if (key) return L(key);
+  if (raw.includes(".") || raw.includes(":")) return raw;
+  return raw
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
 export function toolStatus(call: Record<string, unknown>): string {

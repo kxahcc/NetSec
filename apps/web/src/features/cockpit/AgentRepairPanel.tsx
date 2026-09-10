@@ -3,7 +3,13 @@ import { Button, Collapse, Descriptions, Space, Typography } from "antd";
 import { useCallback, useState } from "react";
 
 import { Badge } from "../../components/ui";
-import { nextActionLabel, roleLabel } from "../../components/agent-conversation-utils";
+import {
+  actionTypeLabel,
+  failureCategoryLabel,
+  nextActionLabel,
+  roleLabel,
+  workerLabel,
+} from "../../components/agent-conversation-utils";
 import type { AgentActionCandidate } from "../../types";
 import { compact } from "../../ui-format";
 import type { Localizer } from "./cockpitTypes";
@@ -69,14 +75,14 @@ export function AgentRepairPanel({
           const actionPending = pendingActionId === action.action_id;
           const inspectBeforeRetry = action.action_type === "inspect_host_runtime";
           const blocker = String(action.suggested_profile_updates?.["runtime.blocker_category"] || action.risk || "");
-          const waitingForUser = blocker === "operator_gate";
-          const workerKind = String(action.suggested_profile_updates?.["runtime.worker_kind"] || "").replace(/_/g, " ");
+          const waitingForUser = action.status === "awaiting_user" || blocker === "operator_gate";
+          const workerKind = String(action.suggested_profile_updates?.["runtime.worker_kind"] || "");
           return (
             <div className="gate-card" key={action.action_id}>
               <Space orientation="vertical" size={6} style={{ width: "100%" }}>
                 <Space size={8} wrap>
                   <strong>{roleLabel(action.agent_role, L)}</strong>
-                  {workerKind ? <Badge tone="neutral">{workerKind}</Badge> : null}
+                  {workerKind ? <Badge tone="neutral">{workerLabel(workerKind, L)}</Badge> : null}
                   <Badge tone={waitingForUser ? "neutral" : "warn"}>
                     {waitingForUser ? L("generated.waitingForYourConfirmation") : L("generated.autoRetrying")}
                   </Badge>
@@ -112,7 +118,9 @@ export function AgentRepairPanel({
                       children: (
                         <Descriptions size="small" column={1}>
                           <Descriptions.Item label={L("generated.stage")}>{repairActionType(action, L)}</Descriptions.Item>
-                          <Descriptions.Item label={L("generated.blocker")}>{blocker || "-"}</Descriptions.Item>
+                          <Descriptions.Item label={L("generated.blocker")}>
+                            {blocker ? failureCategoryLabel(blocker, L) : "-"}
+                          </Descriptions.Item>
                           <Descriptions.Item label={L("generated.repairActions")}>{repairAgentInstruction(action, L)}</Descriptions.Item>
                         </Descriptions>
                       ),
@@ -155,7 +163,7 @@ function repairActionType(action: AgentActionCandidate, L: Localizer): string {
   if (action.action_type === "inspect_host_runtime") {
     return L("agent.repair.hostEvidenceReview");
   }
-  return action.action_type.replace(/_/g, " ");
+  return actionTypeLabel(action.action_type, L);
 }
 
 function repairAgentInstruction(action: AgentActionCandidate, L: Localizer): string {

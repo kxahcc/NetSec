@@ -17,6 +17,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { WorkspaceOverview } from "../../components/product-workspace";
 import { Panel } from "../../components/ui";
+import { phaseLabel } from "../../components/agent-conversation-labels";
 import { useAuth } from "../../features/auth/auth-context";
 import { api } from "../../api";
 import type { EngagementSummary, LayeredQuotas, QuotaStateResponse } from "../../types";
@@ -321,7 +322,7 @@ export function ScopePage({
                       />
                     </Form.Item>
                     <Form.Item label={L("scope.roePermissions")}>
-                      <Space direction="vertical">
+                      <Space orientation="vertical">
                         <Space><Switch size="small" checked={createRoeAuth} onChange={setCreateRoeAuth} /><span>{L("scope.roeAllowAuth")}</span></Space>
                         <Space><Switch size="small" checked={createRoeCanary} onChange={setCreateRoeCanary} /><span>{L("scope.roeAllowCanary")}</span></Space>
                         <Space><Switch size="small" checked={createRoeOob} onChange={setCreateRoeOob} /><span>{L("scope.roeAllowOob")}</span></Space>
@@ -334,7 +335,7 @@ export function ScopePage({
                       <Input.TextArea rows={2} placeholder={L("scope.objectivesPlaceholder")} value={createObjectives} onChange={(event) => setCreateObjectives(event.target.value)} />
                     </Form.Item>
                     <Form.Item label={L("scope.labProfile")} style={{ gridColumn: "1 / -1" }}>
-                      <Space direction="vertical" style={{ width: "100%" }}>
+                      <Space orientation="vertical" style={{ width: "100%" }}>
                         <input id="lab-profile-file" type="file" accept=".yaml,.yml" style={{ display: "none" }} onChange={handleLabProfileFile} />
                         <Space wrap>
                           <Button onClick={() => document.getElementById("lab-profile-file")?.click()}>
@@ -413,7 +414,7 @@ export function ScopePage({
                         </Typography.Text>
                       </Tooltip>
                       <Space size={8} wrap>
-                        <Tag color="blue">{engagement.current_phase}</Tag>
+                        <Tag color="blue">{phaseLabel(engagement.current_phase, L)}</Tag>
                         <Tag>{riskModeLabel(engagement.scope_snapshot?.risk_mode)}</Tag>
                         {Boolean(engagement.scope_snapshot?.benchmark_mode) && <Tag color="gold">Benchmark</Tag>}
                         <Typography.Text type="secondary" style={{ fontSize: 12 }}>

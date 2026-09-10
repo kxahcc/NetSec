@@ -154,7 +154,7 @@ export function ProjectMemoryCard() {
       {sections && sections.length === 0 ? (
         <Typography.Paragraph type="secondary">{L("generated.projectMemoryEmpty")}</Typography.Paragraph>
       ) : null}
-      <Space direction="vertical" size={16} style={{ width: "100%" }}>
+      <Space orientation="vertical" size={16} style={{ width: "100%" }}>
         {(sections || []).map((section, index) => (
           <ProjectMemorySectionEditor
             key={`${section.id}-${index}`}

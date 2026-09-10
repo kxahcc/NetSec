@@ -705,10 +705,20 @@ class _ReactSpaStaticFiles(StaticFiles):
             response = await super().get_response(path, scope)
         except StarletteHTTPException as exc:
             if exc.status_code == 404 and not Path(path).suffix:
-                return await super().get_response("index.html", scope)
+                response = await super().get_response("index.html", scope)
+                response.headers["Cache-Control"] = "no-cache, must-revalidate"
+                return response
             raise
         if response.status_code == 404 and not Path(path).suffix:
-            return await super().get_response("index.html", scope)
+            response = await super().get_response("index.html", scope)
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
+            return response
+        # Hashed JS/CSS assets may be cached aggressively, but the HTML entry
+        # point must always be revalidated.  Otherwise a deploy can leave the
+        # browser with an old manifest that references chunks already removed
+        # from the server, producing a dynamic-import failure on navigation.
+        if path == "index.html" or not Path(path).suffix:
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
         return response
 
 def _mount_operator_console(app: FastAPI) -> None:

@@ -20,6 +20,7 @@ import type {
 
 export const STORAGE_KEY = "netsec.v2.currentEngagementId";
 export const CONVERSATION_STORAGE_KEY = "netsec.v2.currentConversationId";
+export const BLANK_CONVERSATION_INTENT_STORAGE_KEY = "netsec.v2.blankConversationIntent";
 export const RISK_MODES = ["safe_mode", "manual_review", "open_mode"];
 export const CLAIM_LEVELS = ["none", "candidate", "attempted", "vulnerability", "rce", "command_primitive", "l4", "l5"];
 export const KNOWLEDGE_STATUSES = ["active", "draft", "disabled", "deprecated", "rejected"];
@@ -178,6 +179,24 @@ export function readStoredConversationId(): string {
     return "";
   }
   return window.localStorage.getItem(CONVERSATION_STORAGE_KEY) || "";
+}
+
+export function readStoredBlankConversationIntent(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  return window.localStorage.getItem(BLANK_CONVERSATION_INTENT_STORAGE_KEY) === "true";
+}
+
+export function writeStoredBlankConversationIntent(value: boolean): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  if (value) {
+    window.localStorage.setItem(BLANK_CONVERSATION_INTENT_STORAGE_KEY, "true");
+  } else {
+    window.localStorage.removeItem(BLANK_CONVERSATION_INTENT_STORAGE_KEY);
+  }
 }
 
 export function csv(value: string): string[] {

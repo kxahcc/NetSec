@@ -11,7 +11,9 @@ import {
   toolInputSummary,
   toolName,
   toolOutputSummary,
+  toolLabel,
   toolStatus,
+  workerLabel,
 } from "./agent-conversation-labels";
 
 type Localizer = (key: string, params?: Record<string, string | number | boolean>) => string;
@@ -269,8 +271,8 @@ export function Stage1ResultDetails({
             title={String(item.item || "-")}
             description={String(item.note || "")}
           />
-          <Tag color={item.status === "observed" ? "green" : item.status === "blocked" ? "orange" : "default"}>
-            {String(item.status || "-")}
+            <Tag color={item.status === "observed" ? "green" : item.status === "blocked" ? "orange" : "default"}>
+            {statusLabel(String(item.status || "planned"), L)}
           </Tag>
         </List.Item>
       )} />,
@@ -287,7 +289,7 @@ export function Stage1ResultDetails({
               item.status_code ? `HTTP ${String(item.status_code)}` : "",
               item.title,
               stringArray(item.technologies).join(" / "),
-              item.source_tool,
+              item.source_tool ? toolLabel(String(item.source_tool), L) : "",
             ].filter(Boolean).join(" · ")}
           />
           <Tag>{evidenceRefs(item.evidence_refs).length} {L("conversation.execution.evidence")}</Tag>
@@ -329,8 +331,14 @@ export function Stage1ResultDetails({
         <List
           size="small"
           dataSource={[
-            ...toolFailures.map((item) => ({ title: String(item.tool_id || "tool"), detail: String(item.summary || item.error_type || "") })),
-            ...workerFailures.map((item) => ({ title: String(item.worker_kind || "worker"), detail: String(item.summary || item.next_action || item.status || "") })),
+            ...toolFailures.map((item) => ({
+              title: toolLabel(String(item.tool_id || "tool"), L),
+              detail: String(item.summary || item.error_type || ""),
+            })),
+            ...workerFailures.map((item) => ({
+              title: workerLabel(String(item.worker_kind || "worker"), L),
+              detail: String(item.summary || item.next_action || item.status || ""),
+            })),
             ...blockers.map((item) => ({ title: L("conversation.stage1.blocker"), detail: item })),
           ]}
           renderItem={(item) => <List.Item><List.Item.Meta title={item.title} description={item.detail} /></List.Item>}

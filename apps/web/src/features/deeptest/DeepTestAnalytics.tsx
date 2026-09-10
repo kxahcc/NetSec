@@ -3,9 +3,10 @@ import { Card, Col, Flex, Progress, Row, Segmented, Select, Statistic, Table, Ta
 import type { ColumnsType } from "antd/es/table";
 
 import type { LlmUsage, ToolCostRow } from "./DeepTestPage";
+import { toolLabel, workerLabel } from "../../components/agent-conversation-labels";
 
 type DeepTestAnalyticsProps = {
-  L: (key: string, params?: Record<string, string | number>) => string;
+  L: (key: string, params?: Record<string, string | number | boolean>) => string;
   llm?: LlmUsage;
   toolCosts?: ToolCostRow[];
 };
@@ -84,7 +85,7 @@ export function DeepTestAnalytics({ L, llm, toolCosts }: DeepTestAnalyticsProps)
     [models, modelFilter],
   );
 
-  const llmMetricTitle = (L: (key: string, params?: Record<string, string | number>) => string): string => {
+  const llmMetricTitle = (L: (key: string, params?: Record<string, string | number | boolean>) => string): string => {
     if (llmMetric === "calls") return L("generated.deepTestMetricCalls");
     if (llmMetric === "cost") return L("generated.deepTestMetricCost");
     if (llmMetric === "duration") return L("generated.deepTestMetricDuration");
@@ -142,7 +143,7 @@ export function DeepTestAnalytics({ L, llm, toolCosts }: DeepTestAnalyticsProps)
       render: (_value, row) => {
         const rate = hitRate(row);
         return rate === null ? (
-          <Tooltip title="No cache measurements for this row (runs predate cache accounting)">
+          <Tooltip title={L("generated.deepTestNoCacheMeasurementsRow")}>
             <span>N/A</span>
           </Tooltip>
         ) : (
@@ -153,7 +154,7 @@ export function DeepTestAnalytics({ L, llm, toolCosts }: DeepTestAnalyticsProps)
   ];
 
   const toolColumns: ColumnsType<ToolCostRow> = [
-    { title: L("generated.deepTestToolId"), dataIndex: "tool_id", render: (value: string) => <Tooltip title={value}><span>{value}</span></Tooltip> },
+    { title: L("generated.deepTestToolId"), dataIndex: "tool_id", render: (value: string) => <Tooltip title={value}><span>{toolLabel(value, L)}</span></Tooltip> },
     { title: L("generated.deepTestCalls"), dataIndex: "call_count", width: 90 },
     {
       title: L("generated.deepTestToolMetricValue"),
@@ -190,7 +191,7 @@ export function DeepTestAnalytics({ L, llm, toolCosts }: DeepTestAnalyticsProps)
       render: (_value, row) => {
         const rate = hitRate(row);
         return rate === null ? (
-          <Tooltip title="No cache measurements for this period (runs predate cache accounting)">
+          <Tooltip title={L("generated.deepTestNoCacheMeasurementsPeriod")}>
             <span>N/A</span>
           </Tooltip>
         ) : (
@@ -202,7 +203,7 @@ export function DeepTestAnalytics({ L, llm, toolCosts }: DeepTestAnalyticsProps)
   ];
 
   const kindColumns: ColumnsType<WorkerRow> = [
-    { title: L("generated.deepTestWorkerKind"), dataIndex: "worker_kind", width: 200 },
+    { title: L("generated.deepTestWorkerKind"), dataIndex: "worker_kind", width: 200, render: (value: string) => workerLabel(value, L) },
     { title: L("generated.deepTestCalls"), dataIndex: "model_call_count", width: 90 },
     {
       title: L("generated.deepTestMetricTokens"),

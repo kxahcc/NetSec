@@ -166,7 +166,7 @@ export function SubagentSettings() {
         if (budget.ttl_seconds) parts.push(`TTL ${budget.ttl_seconds}s`);
         const schemaKeys = Object.keys(profile.result_schema || {});
         return (
-          <Space direction="vertical" size={2}>
+          <Space orientation="vertical" size={2}>
             {parts.length ? (
               <Text type="secondary" style={{ fontSize: 12 }}>
                 {parts.join(" · ")}
@@ -227,7 +227,7 @@ export function SubagentSettings() {
   ];
 
   return (
-    <Space direction="vertical" style={{ width: "100%" }} size={16}>
+    <Space orientation="vertical" style={{ width: "100%" }} size={16}>
       <Alert
         type="info"
         showIcon
@@ -250,7 +250,7 @@ export function SubagentSettings() {
 
       <Card title={L("ui.agentRuntimeTitle")} size="small">
         {runtime ? (
-          <Space direction="vertical" style={{ width: "100%" }} size={12}>
+          <Space orientation="vertical" style={{ width: "100%" }} size={12}>
             <Space wrap>
               <span>
                 {L("ui.tasksPerClaim")}:{" "}
@@ -346,6 +346,5 @@ export function SubagentSettings() {
     </Space>
   );
 }
-
 
 

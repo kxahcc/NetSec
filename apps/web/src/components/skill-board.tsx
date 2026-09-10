@@ -261,6 +261,7 @@ export function SkillBoardPanel({
       <Alert
         type={selectionMode === "new_task" ? "info" : "success"}
         showIcon
+        className="skill-selection-alert"
         title={L(
           selectionMode === "new_task" ? "skills.selection.newTaskTitle" : "skills.selection.currentMissionTitle",
           { count: selectedSkillRefs.length },
@@ -301,8 +302,8 @@ export function SkillBoardPanel({
           ))}
         </Flex>
       ) : null}
-      <Flex justify="space-between" align="center" gap={12} wrap>
-        <Space wrap>
+      <Flex justify="space-between" align="center" gap={12} wrap className="skill-library-toolbar">
+        <Space wrap className="skill-library-filters">
           <Input.Search
             allowClear
             value={query}
@@ -320,7 +321,7 @@ export function SkillBoardPanel({
             ]}
           />
         </Space>
-        <Space>
+        <Space wrap className="skill-library-actions">
           <Button icon={<BulbOutlined />} onClick={() => runAction(() => recommendSkills(query), L("skills.error.refresh"))}>
             {L("generated.recommendSkills")}
           </Button>

@@ -18,6 +18,7 @@ export function useConsoleStateGraph({
   const localState = useConsoleLocalState({ t });
   const remoteState = useConsoleRemoteState({
     currentEngagementId: localState.currentEngagementId,
+    blankConversationIntent: localState.blankConversationIntent,
     selectedMissionId: localState.selectedMissionId,
     selectedConversationId: localState.selectedConversationId,
     responseLanguage: locale,

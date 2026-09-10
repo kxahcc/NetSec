@@ -1,6 +1,6 @@
 import { useState, type ComponentProps } from "react";
 import { Button, Space, Switch, Tabs } from "antd";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api";
 import { KnowledgeCatalogPanel, KnowledgeGatewayPanel } from "../../components/knowledge-board";
@@ -9,6 +9,7 @@ import { AdvancedSection, WorkspaceOverview } from "../../components/product-wor
 import { KnowledgeDocumentWorkspace } from "./KnowledgeDocumentWorkspace";
 import { KnowledgeGraphWorkspace } from "./KnowledgeGraphWorkspace";
 import { KnowledgeRetrievalWorkspace } from "./KnowledgeRetrievalWorkspace";
+import type { KnowledgeIndexRunListResponse } from "../../types";
 import "./knowledge.css";
 
 type KnowledgeGatewayPanelProps = ComponentProps<typeof KnowledgeGatewayPanel>;
@@ -35,9 +36,8 @@ export function KnowledgePage({
   gatewayProps: KnowledgeGatewayPanelProps;
   catalogProps: KnowledgeCatalogPanelProps;
 }) {
+  const INDEX_RUN_PAGE_SIZE = 50;
   const [retrievalHitCount, setRetrievalHitCount] = useState(0);
-  const [indexRunsOffset, setIndexRunsOffset] = useState(50);
-  const [indexRunsLoadMoreEnabled, setIndexRunsLoadMoreEnabled] = useState(false);
   const queryClient = useQueryClient();
   const runtimeQuery = useQuery({
     queryKey: ["netsec", "agent-runtime-config"],
@@ -50,22 +50,23 @@ export function KnowledgePage({
         };
       }>,
   });
-  const indexRunsQuery = useQuery({
-    queryKey: netsecQueryKeys.global.knowledgeIndexRuns,
-    queryFn: () => api.knowledgeIndexRuns({ limit: 50 }) as Promise<{ index_runs?: any[] }>,
+  const indexRunsQuery = useInfiniteQuery({
+    queryKey: [...netsecQueryKeys.global.knowledgeIndexRuns, "paged"],
+    queryFn: ({ pageParam }) =>
+      api.knowledgeIndexRuns({
+        limit: INDEX_RUN_PAGE_SIZE,
+        offset: pageParam,
+      }) as Promise<KnowledgeIndexRunListResponse>,
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, allPages) =>
+      lastPage.index_runs.length === INDEX_RUN_PAGE_SIZE
+        ? allPages.length * INDEX_RUN_PAGE_SIZE
+        : undefined,
     refetchInterval: 10000,
   });
-  const moreIndexRunsQuery = useQuery({
-    queryKey: [...netsecQueryKeys.global.knowledgeIndexRuns, { offset: indexRunsOffset }],
-    queryFn: () =>
-      api.knowledgeIndexRuns({ limit: 50, offset: indexRunsOffset }) as Promise<{ index_runs?: any[] }>,
-    enabled: indexRunsLoadMoreEnabled,
-  });
-  const visibleIndexRuns = [
-    ...(indexRunsQuery.data?.index_runs || []),
-    ...(moreIndexRunsQuery.data?.index_runs || []),
-  ].filter((run, index, array) => array.findIndex((item) => item.index_id === run.index_id) === index);
-  const hasMoreIndexRuns = ((moreIndexRunsQuery.data?.index_runs ?? indexRunsQuery.data?.index_runs)?.length || 0) === 50;
+  const visibleIndexRuns = (indexRunsQuery.data?.pages || [])
+    .flatMap((page) => page.index_runs)
+    .filter((run, index, array) => array.findIndex((item) => item.index_id === run.index_id) === index);
   const saveRuntime = useMutation({
     mutationFn: (update: {
       enable_knowledge_default?: boolean;
@@ -150,14 +151,12 @@ export function KnowledgePage({
         ) : (
           <p className="muted">{L("generated.noIndexRunYetConfigureKnowledgeStorageAndRebuildTheIndex")}</p>
         )}
-        {hasMoreIndexRuns ? (
+        {indexRunsQuery.hasNextPage ? (
           <Button
             size="small"
-            loading={moreIndexRunsQuery.isFetching}
-            onClick={() => {
-              setIndexRunsLoadMoreEnabled(true);
-              setIndexRunsOffset((value) => value + 50);
-            }}
+            loading={indexRunsQuery.isFetchingNextPage}
+            disabled={indexRunsQuery.isFetchingNextPage}
+            onClick={() => void indexRunsQuery.fetchNextPage()}
           >
             {t("common.loadMore")}
           </Button>

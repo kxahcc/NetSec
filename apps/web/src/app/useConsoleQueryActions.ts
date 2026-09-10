@@ -208,6 +208,12 @@ export function useConsoleQueryActions({
     // runtime-session cockpit in the cache kept the header/task-status panel
     // showing the previous "测试任务编排" conversation after the reset.
     queryClient.removeQueries({ queryKey: ["netsec", "engagement"] });
+    // Mission and conversation projections are keyed independently because
+    // they are shared by the task switcher and report views. A blank new
+    // conversation must not retain the previous selected task's detail or
+    // timeline while those selectors are being cleared.
+    queryClient.removeQueries({ queryKey: ["netsec", "mission"] });
+    queryClient.removeQueries({ queryKey: ["netsec", "conversation"] });
   }
 
   return {

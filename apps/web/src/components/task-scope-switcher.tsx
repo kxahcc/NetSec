@@ -92,20 +92,21 @@ export function TaskScopeSwitcher({
   };
   return (
     <div className="task-scope-switcher panel span-12" style={{ marginBottom: 12 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 14, flexWrap: "nowrap" }}>
-        <Space size={10} style={{ minWidth: 0, flex: "1 1 auto" }}>
+      <div className="task-scope-switcher-head">
+        <Space className="task-scope-switcher-current" size={10}>
           <SwapOutlined style={{ color: "var(--ant-color-primary, #1677ff)", fontSize: 15 }} />
           <span className="muted" style={{ whiteSpace: "nowrap" }}>{L("generated.currentTask")}</span>
           {current ? <Tag color="blue" style={{ marginRight: 0, flexShrink: 0 }}>{current.type}</Tag> : null}
           <Tooltip title={current ? current.title : L("generated.noCurrentTask")}>
-            <Typography.Text strong style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            <Typography.Text className="task-scope-switcher-title" strong>
               {current ? current.title : L("generated.noCurrentTask")}
             </Typography.Text>
           </Tooltip>
         </Space>
         <TreeSelect
+          className="task-scope-switcher-select"
           size="middle"
-          style={{ width: 380, flexShrink: 0 }}
+          style={{ flex: "0 1 380px", minWidth: 0 }}
           value={current ? current.id : undefined}
           treeData={treeData}
           onChange={(value) => change(String(value))}

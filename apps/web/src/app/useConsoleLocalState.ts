@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { getApiBase } from "../api";
 import {
   DEFAULT_QUOTAS,
   quotaFormFrom,
+  readStoredBlankConversationIntent,
   readStoredConversationId,
   readStoredEngagementId,
+  writeStoredBlankConversationIntent,
 } from "../app-support";
 import type {
   ConversationMemoryQuery,
@@ -27,16 +29,31 @@ export function useConsoleLocalState({
   const [selectedModelRole, setSelectedModelRole] = useState<ModelAgentRole>("host_pentest");
   const [selectedMcpConnectorId, setSelectedMcpConnectorId] = useState("");
   const [selectedMcpToolName, setSelectedMcpToolName] = useState("");
-  const [currentEngagementId, setCurrentEngagementId] = useState(readStoredEngagementId);
+  const [blankConversationIntent, setBlankConversationIntent] = useState(readStoredBlankConversationIntent);
+  // Async refreshes can outlive an intentional task switch.  Keep a mutable
+  // generation so those stale responses can be ignored before they write
+  // selection state back into the console.
+  const selectionGenerationRef = useRef(0);
+  const advanceSelectionGeneration = () => {
+    selectionGenerationRef.current += 1;
+    return selectionGenerationRef.current;
+  };
+  const [currentEngagementId, setCurrentEngagementId] = useState(() =>
+    blankConversationIntent ? "" : readStoredEngagementId(),
+  );
   const [selectedMissionId, setSelectedMissionId] = useState("");
-  const [selectedConversationId, setSelectedConversationId] = useState(readStoredConversationId);
-  const [blankConversationIntent, setBlankConversationIntent] = useState(false);
+  const [selectedConversationId, setSelectedConversationId] = useState(() =>
+    blankConversationIntent ? "" : readStoredConversationId(),
+  );
   const [reportScope, setReportScope] = useState<"mission" | "engagement">(
     () => (window.localStorage.getItem(REPORT_SCOPE_STORAGE_KEY) as "mission" | "engagement") || "mission",
   );
   useEffect(() => {
     window.localStorage.setItem(REPORT_SCOPE_STORAGE_KEY, reportScope);
   }, [reportScope]);
+  useEffect(() => {
+    writeStoredBlankConversationIntent(blankConversationIntent);
+  }, [blankConversationIntent]);
 
   const [taskCenterProjectFilter, setTaskCenterProjectFilter] = useState("all");
   const [notice, setNotice] = useState(() => t("notice.ready"));
@@ -383,6 +400,8 @@ export function useConsoleLocalState({
     setSelectedConversationId,
     blankConversationIntent,
     setBlankConversationIntent,
+    selectionGenerationRef,
+    advanceSelectionGeneration,
     reportScope,
     setReportScope,
     taskCenterProjectFilter,

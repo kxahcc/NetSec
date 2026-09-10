@@ -57,19 +57,23 @@ export function useConsoleDataRefresh({
 }): ConsoleDataRefresh {
   const queryClient = useQueryClient();
   const selectionRef = useRef({
+    engagementId: localState.currentEngagementId,
     missionId: localState.selectedMissionId,
     conversationId: localState.selectedConversationId,
     runtimeSessionId: localState.selectedRuntimeSessionId,
   });
   selectionRef.current = {
+    engagementId: localState.currentEngagementId,
     missionId: localState.selectedMissionId,
     conversationId: localState.selectedConversationId,
     runtimeSessionId: localState.selectedRuntimeSessionId,
   };
   const missionRefreshSequence = useRef(0);
+  const selectionGenerationRef = localState.selectionGenerationRef;
 
   const refreshGlobal = useCallback(
     async (options: { attemptApiFallback?: boolean } = {}) => {
+      const refreshGeneration = selectionGenerationRef.current;
       const globalKeys = netsecQueryKeys.global;
       // Keep the shell refresh bounded to resources used by the shell and
       // task navigation. Knowledge and Skills own potentially expensive
@@ -84,6 +88,7 @@ export function useConsoleDataRefresh({
         globalKeys.missions,
         globalKeys.conversations,
       ]);
+      if (refreshGeneration !== selectionGenerationRef.current) return;
       const healthPayload = cached<HealthStatus>(queryClient, globalKeys.health);
       const modelPayload = cached<ModelProviderStatusResponse>(queryClient, globalKeys.modelProvider);
       const mcpConnectorPayload = cached<MCPConnectorConfigResponse>(queryClient, globalKeys.mcpConnectors);
@@ -135,6 +140,7 @@ export function useConsoleDataRefresh({
 
   const refreshMission = useCallback(
     async (missionId = localState.selectedMissionId, conversationId = localState.selectedConversationId) => {
+      const refreshGeneration = selectionGenerationRef.current;
       const refreshSequence = ++missionRefreshSequence.current;
       if (!missionId) {
         const previous = selectionRef.current;
@@ -152,7 +158,11 @@ export function useConsoleDataRefresh({
       const missionKeys = netsecQueryKeys.mission;
       await refetchDomain(queryClient, missionKeys.root(missionId));
       const detail = cached<MissionDetailResponse>(queryClient, missionKeys.detail(missionId));
-      if (!detail || refreshSequence !== missionRefreshSequence.current) return;
+      if (
+        !detail ||
+        refreshSequence !== missionRefreshSequence.current ||
+        refreshGeneration !== selectionGenerationRef.current
+      ) return;
 
       const selectedConversation =
         detail.conversations.find((item) => item.conversation_id === conversationId) ||
@@ -181,9 +191,11 @@ export function useConsoleDataRefresh({
       options: { silent?: boolean; includeEvents?: boolean } = {},
     ) => {
       if (!engagementId) return;
+      const refreshGeneration = selectionGenerationRef.current;
       // Explicit actions already own their loading state through runAction.
       // Background reconciliation must never lock the entire Agent composer.
       await queryClient.refetchQueries({ queryKey: netsecQueryKeys.global.engagements, type: "active" });
+      if (refreshGeneration !== selectionGenerationRef.current) return;
       const engagementCatalog = cached<{ engagements: EngagementSummary[] }>(
         queryClient,
         netsecQueryKeys.global.engagements,
@@ -201,6 +213,7 @@ export function useConsoleDataRefresh({
       }
 
       await refetchEngagementDomain(queryClient, engagementId, options.includeEvents !== false);
+      if (refreshGeneration !== selectionGenerationRef.current) return;
       const engagementKeys = netsecQueryKeys.engagement;
       const eventPayload = options.includeEvents === false
         ? null
@@ -248,7 +261,13 @@ export function useConsoleDataRefresh({
           engagementMissions.find((mission) => mission.primary_conversation_id === currentSelection.conversationId) ||
           engagementMissions.find((mission) => mission.mission_id === currentSelection.missionId) ||
           engagementMissions.find((mission) => mission.primary_conversation_id === currentSelection.runtimeSessionId);
-        if (preferredMission) await refreshMission(preferredMission.mission_id, currentSelection.conversationId);
+        if (
+          preferredMission &&
+          refreshGeneration === selectionGenerationRef.current &&
+          currentSelection.engagementId === engagementId
+        ) {
+          await refreshMission(preferredMission.mission_id, currentSelection.conversationId);
+        }
       }
     },
     [L, currentEngagementId, localState, queryClient, refreshMission, remoteState, t],

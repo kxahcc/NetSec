@@ -1,5 +1,5 @@
 import { ReloadOutlined } from "@ant-design/icons";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Alert, Button, Descriptions, Empty, Select, Space, Tabs, Tag } from "antd";
 import cytoscape from "cytoscape";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -11,38 +11,38 @@ import type { KnowledgeDocumentListResponse, KnowledgeGraphViewResponse } from "
 import { KnowledgeGraphCandidateReview } from "./KnowledgeGraphCandidateReview";
 
 export function KnowledgeGraphWorkspace() {
+  const DOCUMENT_PAGE_SIZE = 50;
   const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const graphRef = useRef<cytoscape.Core | null>(null);
   const [sourceId, setSourceId] = useState("");
   const [selectedNodeId, setSelectedNodeId] = useState("");
-  const [documentLoadMoreOffset, setDocumentLoadMoreOffset] = useState(50);
-  const [documentLoadMoreEnabled, setDocumentLoadMoreEnabled] = useState(false);
   const graphQuery = useQuery({
     queryKey: netsecQueryKeys.global.knowledgeGraph(sourceId),
     queryFn: () => api.knowledgeGraph(sourceId || undefined) as Promise<KnowledgeGraphViewResponse>,
   });
-  const documentsQuery = useQuery({
-    queryKey: netsecQueryKeys.global.knowledgeDocuments,
-    queryFn: () => api.knowledgeDocuments({ limit: 50 }) as Promise<KnowledgeDocumentListResponse>,
-  });
-  const moreDocumentsQuery = useQuery({
-    queryKey: [...netsecQueryKeys.global.knowledgeDocuments, { offset: documentLoadMoreOffset }],
-    queryFn: () =>
-      api.knowledgeDocuments({ limit: 50, offset: documentLoadMoreOffset }) as Promise<KnowledgeDocumentListResponse>,
-    enabled: documentLoadMoreEnabled,
+  const documentsQuery = useInfiniteQuery({
+    queryKey: [...netsecQueryKeys.global.knowledgeDocuments, "paged"],
+    queryFn: ({ pageParam }) =>
+      api.knowledgeDocuments({
+        limit: DOCUMENT_PAGE_SIZE,
+        offset: pageParam,
+      }) as Promise<KnowledgeDocumentListResponse>,
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, allPages) =>
+      lastPage.documents.length === DOCUMENT_PAGE_SIZE
+        ? allPages.length * DOCUMENT_PAGE_SIZE
+        : undefined,
   });
   const visibleDocuments = useMemo(() => {
-    const base = documentsQuery.data?.documents || [];
-    const extra = moreDocumentsQuery.data?.documents || [];
+    const pages = documentsQuery.data?.pages || [];
     const seen = new Set<string>();
-    return [...base, ...extra].filter((document) => {
+    return pages.flatMap((page) => page.documents).filter((document) => {
       if (seen.has(document.source_id)) return false;
       seen.add(document.source_id);
       return true;
     });
-  }, [documentsQuery.data?.documents, moreDocumentsQuery.data?.documents]);
-  const hasMoreDocuments = ((moreDocumentsQuery.data?.documents ?? documentsQuery.data?.documents)?.length || 0) === 50;
+  }, [documentsQuery.data?.pages]);
   const selectedNode = graphQuery.data?.nodes.find((node) => node.node_id === selectedNodeId);
   const nodeOptions = useMemo(
     () =>
@@ -173,14 +173,12 @@ export function KnowledgeGraphWorkspace() {
             options={visibleDocuments.map((document) => ({ value: document.source_id, label: document.title }))}
             style={{ minWidth: 220 }}
           />
-          {hasMoreDocuments ? (
+          {documentsQuery.hasNextPage ? (
             <Button
               size="small"
-              loading={moreDocumentsQuery.isFetching}
-              onClick={() => {
-                setDocumentLoadMoreEnabled(true);
-                setDocumentLoadMoreOffset((value) => value + 50);
-              }}
+              loading={documentsQuery.isFetchingNextPage}
+              disabled={documentsQuery.isFetchingNextPage}
+              onClick={() => void documentsQuery.fetchNextPage()}
             >
               {t("common.loadMore")}
             </Button>
@@ -228,7 +226,7 @@ export function KnowledgeGraphWorkspace() {
                       <>
                         <Space wrap>
                           <strong>{selectedNode.name}</strong>
-                          <Tag>{selectedNode.node_type}</Tag>
+                          <Tag>{knowledgeNodeTypeLabel(selectedNode.node_type, t)}</Tag>
                         </Space>
                         <Descriptions column={1} size="small">
                           <Descriptions.Item label={t("knowledge.graph.sources")}>{selectedNode.source_count}</Descriptions.Item>
@@ -256,4 +254,16 @@ export function KnowledgeGraphWorkspace() {
       />
     </section>
   );
+}
+
+function knowledgeNodeTypeLabel(value: string | null | undefined, t: (key: string) => string): string {
+  const normalized = String(value || "").toLowerCase();
+  const labels: Record<string, string> = {
+    knowledge_source: "knowledge.graph.nodeType.knowledgeSource",
+    technology: "knowledge.graph.nodeType.technology",
+    service: "knowledge.graph.nodeType.service",
+    vulnerability_family: "knowledge.graph.nodeType.vulnerabilityFamily",
+    tool: "knowledge.graph.nodeType.tool",
+  };
+  return labels[normalized] ? t(labels[normalized]) : normalized.replace(/_/g, " ") || t("knowledge.graph.nodeType.unknown");
 }
