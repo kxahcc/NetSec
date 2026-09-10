@@ -46,6 +46,7 @@ import type {
 } from "../types";
 
 const EMPTY_QUERY_LIST = Object.freeze([]) as unknown as never[];
+const EMPTY_QUERY_METRICS = Object.freeze({}) as Record<string, number>;
 
 export function useConsoleQueryState({
   currentEngagementId,
@@ -353,10 +354,10 @@ export function useConsoleQueryState({
     "updated_at",
   );
   const engagementSkillRefs = blankConversationIntent
-    ? []
+    ? EMPTY_QUERY_LIST
     : pickList(engagementSkillSelection.data, [], (value) => value?.skill_refs || []);
   const selectedSkillRefs = blankConversationIntent
-    ? []
+    ? EMPTY_QUERY_LIST
     : hasMission
       ? pickList(missionSkillSelection.data, engagementSkillRefs, (value) => value?.skill_refs || [])
       : engagementSkillRefs;
@@ -393,7 +394,7 @@ export function useConsoleQueryState({
     missionDetail: resolvedMissionDetail,
     conversationTimeline: resolvedConversationTimeline,
     actionRequests: blankConversationIntent
-      ? []
+      ? EMPTY_QUERY_LIST
       : resolveActionRequests({
           actionRequests: actionRequests.data,
           timeline: conversationTimeline.data,
@@ -404,25 +405,25 @@ export function useConsoleQueryState({
     selectedSkillRefs,
     selectedKnowledgeRefs: hasMission
       ? pickList(missionKnowledgeSelection.data, [], (value) => value?.knowledge_refs || [])
-      : [],
-    assets: blankConversationIntent ? [] : pickList(assets.data, [], (value) => value?.assets || []),
+      : EMPTY_QUERY_LIST,
+    assets: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(assets.data, [], (value) => value?.assets || []),
     flowState: blankConversationIntent ? null : pickNullable(flow.data, null),
     webAssessment: blankConversationIntent ? null : pickNullable(webAssessment.data, null),
     assetGraph: blankConversationIntent ? null : pickNullable(assetGraph.data, null),
-    evidenceRefs: blankConversationIntent ? [] : pickList(evidence.data, [], (value) => value?.evidence_refs || []),
+    evidenceRefs: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(evidence.data, [], (value) => value?.evidence_refs || []),
     agentFrameworkState: blankConversationIntent ? null : pickNullable(frameworkState.data, null),
-    agentFrameworkRuns: blankConversationIntent ? [] : pickList(frameworkRuns.data, [], (value) => value?.runs || []),
+    agentFrameworkRuns: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(frameworkRuns.data, [], (value) => value?.runs || []),
     agentRuntime: blankConversationIntent ? null : pickNullable(runtime.data, null),
     runtimeSessionCockpit: blankConversationIntent ? null : pickNullable(runtimeSessionCockpit.data, null),
-    runtimeDispatchJobs: blankConversationIntent ? [] : pickList(runtimeDispatchJobs.data, [], (value) => value?.jobs || []),
+    runtimeDispatchJobs: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(runtimeDispatchJobs.data, [], (value) => value?.jobs || []),
     runtimeWorkerPool: blankConversationIntent ? null : pickNullable(workerPool.data, null),
-    runtimeWorkerPoolRunners: blankConversationIntent ? [] : pickList(workerPoolRunners.data, [], (value) => value?.runners || []),
+    runtimeWorkerPoolRunners: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(workerPoolRunners.data, [], (value) => value?.runners || []),
     conversationMemory: blankConversationIntent ? null : pickNullable(memory.data, null),
-    hostEvidenceSyncs: blankConversationIntent ? [] : pickList(hostEvidenceSyncs.data, [], (value) => value?.syncs || []),
-    hostRuns: blankConversationIntent ? [] : pickList(hostRuns.data, [], (value) => value?.host_runs || []),
-    events: blankConversationIntent ? [] : pickList(events.data, [], (value) => value?.events || []),
-    agentActions: blankConversationIntent ? [] : pickList(agentActions.data, [], (value) => value?.candidates || []),
-    agentActionMetrics: blankConversationIntent ? {} : pickNullable(agentActions.data, null)?.metrics || {},
+    hostEvidenceSyncs: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(hostEvidenceSyncs.data, [], (value) => value?.syncs || []),
+    hostRuns: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(hostRuns.data, [], (value) => value?.host_runs || []),
+    events: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(events.data, [], (value) => value?.events || []),
+    agentActions: blankConversationIntent ? EMPTY_QUERY_LIST : pickList(agentActions.data, [], (value) => value?.candidates || []),
+    agentActionMetrics: blankConversationIntent ? EMPTY_QUERY_METRICS : pickNullable(agentActions.data, null)?.metrics || EMPTY_QUERY_METRICS,
     engagementReport: blankConversationIntent ? null : pickNullable(report.data, null),
     operatorIntakeHistory: blankConversationIntent ? null : pickNullable(operatorIntake.data, null),
     operatorIntakePlan: blankConversationIntent ? null : pickNullable(operatorIntake.data, null)?.latest_plan || null,
