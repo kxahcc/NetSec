@@ -10,6 +10,7 @@ from netsec_control_plane.runner_helpers import (
     MODEL_FACT_KEYS,
     MODEL_FINDING_KEYS,
     MODEL_HINT_KEYS,
+    _bounded_summary_text,
     _bounded_assistant_message,
     _bound_turn_messages,
     _bound_user_message,
@@ -22,6 +23,20 @@ from netsec_control_plane.runner_helpers import (
 
 def _messages(*contents: str) -> list[dict[str, object]]:
     return [{"role": "user", "content": content} for content in contents]
+
+
+def test_bounded_summary_keeps_head_and_tail() -> None:
+    """The R2b delta was dominated by 1.5k-char tool summaries; keeping the head
+    and the tail preserves the status line and trailing errors."""
+
+    short = "HTTP/1.1 302 Found\nSet-Cookie: x"
+    assert _bounded_summary_text(short) == short
+
+    long = "HTTP/1.1 302 Found\n" + ("H" * 2000) + "\nerror: connection reset"
+    bounded = _bounded_summary_text(long)
+    assert len(bounded) <= 360 + 160 + 3
+    assert bounded.startswith("HTTP/1.1 302 Found")
+    assert bounded.endswith("error: connection reset")
 
 
 def test_model_facing_projection_drops_unknown_keys_and_bounds_text() -> None:

@@ -80,6 +80,7 @@ from .runner_helpers import (
     _bounded_model_tool_call,
     _bounded_stage1_turn_cap,
     _bounded_text,
+    _bounded_summary_text,
     _budget_from_context,
     _build_envelope_for_result,
     _canonical_knowledge_tool_id,
@@ -3281,7 +3282,7 @@ class _TaskToolRuntime(
                     "status": output.status,
                     # Bound the per-turn new content tightly: every new token
                     # is a cache miss, and long summaries dominated the misses.
-                    "summary": _bounded_text(str(output.summary or ""), 700),
+                    "summary": _bounded_summary_text(str(output.summary or "")),
                     "envelope_id": envelope.envelope_id,
                     "information_source": envelope.information_source,
                     "observation_evidence_refs": [

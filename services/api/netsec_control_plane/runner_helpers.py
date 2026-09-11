@@ -2889,6 +2889,21 @@ MODEL_FINDING_KEYS = (
 )
 MODEL_HINT_KEYS = ("uri", "mode", "kind", "label", "title")
 MODEL_FACT_TEXT_CHARS = 160
+# Tool summaries are the single biggest per-turn append (7 tools x ~1.5k chars in
+# the R2b measurement).  Keep the head (status line, server, key headers) and the
+# tail (trailing errors/body marker); the full output stays in the artifact.
+MODEL_SUMMARY_HEAD_CHARS = 360
+MODEL_SUMMARY_TAIL_CHARS = 160
+
+
+def _bounded_summary_text(value: Any, *, head: int = MODEL_SUMMARY_HEAD_CHARS, tail: int = MODEL_SUMMARY_TAIL_CHARS) -> str:
+    """Bound a tool summary on both ends instead of truncating the tail away."""
+
+    text = str(value or "").strip()
+    limit = head + tail
+    if len(text) <= limit:
+        return text
+    return f"{text[:head]} … {text[-tail:]}"
 
 
 def _compact_model_facing_mapping(
