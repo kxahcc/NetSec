@@ -320,6 +320,12 @@ export function hostNextActionSummary(value: string | null | undefined, nodeId: 
   if (normalized.includes("stop active testing") || normalized.includes("generate report")) {
     return L("generated.reviewEvidenceAndReport");
   }
+  // Stage-1 hands the run to target selection with a model-authored sentence.
+  // Without a rule it fell through to the raw text, so the right-hand panel read
+  // English next to an otherwise Chinese page.
+  if (normalized.includes("web security candidates") && normalized.includes("skills")) {
+    return L("generated.reviewWebSecurityCandidatesAndSelectSkills");
+  }
   return compact(text, 150);
 }
 
