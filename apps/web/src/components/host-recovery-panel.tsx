@@ -20,6 +20,27 @@ import {
   routeSourceLabel,
 } from "./host-evidence-presentation";
 
+const INTERNAL_ID_PATTERN = /(host_asset_url_[0-9a-z_]+|handoff_[0-9a-f]{8,}|agent_action_[0-9a-z]+|reportdoc_[0-9a-z]+|graph-run-[0-9a-f]+)/i;
+
+/**
+ * Control reasons are authored by the runtime scheduler and can embed the
+ * internal Host run namespace ("initialize Host Mission graph for
+ * host_asset_url_..._handoff_...").  The body shows a readable placeholder and
+ * the raw scheduler text stays available through the tooltip.
+ */
+function controlReasonText(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  return INTERNAL_ID_PATTERN.test(raw) ? L("host.recovery.controlReasonWithInternalRef") : compact(raw, 80);
+}
+
+function runtimeModelLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const normalized = String(value || "native").trim().toLowerCase();
+  const key = `host.toolRuntime.model.${normalized}`;
+  const label = L(key);
+  return label && label !== key ? label : normalized.replace(/[_-]+/g, " ");
+}
+
 export function RunRecoveryPanel(props: HostRecoveryPanelProps) {
   const { locale, L } = useI18n();
   const {
@@ -89,7 +110,11 @@ export function RunRecoveryPanel(props: HostRecoveryPanelProps) {
                 <p>
                   {L("generated.model")} {hostRunRecovery.session_index.llm_provider || "-"} / {hostRunRecovery.session_index.llm_model || "-"} ·{" "}
                   {controlActionLabel(hostRunRecovery.session_index.last_control_action, L)}{" "}
-                  {hostRunRecovery.session_index.last_control_reason ? ` · ${hostRunRecovery.session_index.last_control_reason}` : ""}
+                  {hostRunRecovery.session_index.last_control_reason ? (
+                    <Tooltip title={hostRunRecovery.session_index.last_control_reason}>
+                      <span className="muted">{controlReasonText(hostRunRecovery.session_index.last_control_reason, L)}</span>
+                    </Tooltip>
+                  ) : null}
                 </p>
                 <p>
                   {L("generated.llmUsage")} {tokenText(hostRunRecovery.llm_usage?.totals?.total_tokens)} tokens ·{" "}
@@ -113,7 +138,8 @@ export function RunRecoveryPanel(props: HostRecoveryPanelProps) {
                   <strong>{L("generated.hostToolRuntime")}</strong>{" "}
                   {hostRunRecovery.tool_runtime_manifest?.available ? (
                     <>
-                      {L("generated.runtimeMode")}: {compact(hostRunRecovery.tool_runtime_manifest.runtime_model || "native", 36)}
+                      {L("generated.runtimeMode")}:{" "}
+                      {runtimeModelLabel(hostRunRecovery.tool_runtime_manifest.runtime_model, L)}
                       {" · "}{L("generated.registeredTools")} {hostRunRecovery.tool_runtime_manifest.registered_native_tool_count}
                       {" · "}{L("generated.missingTools")}{" "}
                       {hostRunRecovery.tool_runtime_manifest.missing_native_tool_count}

@@ -95,8 +95,9 @@ export function SessionCockpitCard({
       <p className="muted">
         <strong>{L("generated.next.a430d4df")}</strong>
         {compact(
-          runtimeGuidanceText(
+          cockpitNextActionText(
             cockpit.next_action || focus.next_action || L("generated.loadTheExecutionSummaryContinueNormalExecutionInAgentChatOrUse"),
+            cockpit.actions,
             L,
           ),
           260,
@@ -141,8 +142,9 @@ export function SessionCockpitCard({
           </div>
           <p className="muted">
             {compact(
-              cockpit.latest_observation_feedback.summary ||
-                L("generated.thisSessionHasStructuredFeedbackButTheSummaryIsEmpty"),
+              cockpit.latest_observation_feedback.summary
+                ? observationSummaryText(cockpit.latest_observation_feedback.summary, L)
+                : L("generated.thisSessionHasStructuredFeedbackButTheSummaryIsEmpty"),
               220,
             )}
           </p>
@@ -390,6 +392,47 @@ function runtimeGuidanceText(value: string, L: (keyOrZh: string, params?: Record
     return L("runtime.guidance.contextWindow", { state: state || L("generated.needsAttention") });
   }
   return text;
+}
+
+/**
+ * The cockpit next action can reference an action-queue item by id.  Resolve
+ * it against the action list so the operator sees the localized action title
+ * instead of an internal id plus the raw English guidance text.
+ */
+function cockpitNextActionText(
+  value: string,
+  actions: { action_id: string; action_type: string; title: string }[],
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const match = /^Review Action Queue item\s+([^:]+):\s*(.*)$/i.exec(String(value || "").trim());
+  if (match) {
+    const actionId = match[1].trim();
+    const action = actions.find((item) => item.action_id === actionId);
+    const label = action
+      ? actionTitleLabel(action.action_type, action.title, L)
+      : L("session.cockpit.actionRef", { value1: actionId.slice(-8) });
+    return L("runtime.guidance.reviewAction", { action: label });
+  }
+  return runtimeGuidanceText(value, L);
+}
+
+/**
+ * Observation feedback summaries can arrive as the raw agent envelope JSON
+ * (`{"thought_summary": "..."}`); extract the human-readable field instead of
+ * rendering the blob.
+ */
+function observationSummaryText(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const text = String(value || "").trim();
+  if (!text.startsWith("{")) return text;
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    const candidate =
+      parsed.thought_summary || parsed.summary || parsed.message || parsed.error || parsed.next_action;
+    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+    return L("generated.thisSessionHasStructuredFeedbackButTheSummaryIsEmpty");
+  } catch {
+    return text;
+  }
 }
 
 function statusLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
