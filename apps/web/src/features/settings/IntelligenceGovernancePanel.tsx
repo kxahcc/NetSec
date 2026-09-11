@@ -1287,6 +1287,18 @@ export function IntelligenceGovernancePanel() {
             approved={evidenceEntries.length - evidenceCandidates.length}
             L={L}
           />
+          <SelectAllCheckbox
+            candidateCount={evidenceCandidates.length}
+            selectedKeys={selectedEvidenceKeys}
+            onToggle={() =>
+              setSelectedEvidenceKeys((current) =>
+                current.length >= evidenceCandidates.length
+                  ? []
+                  : evidenceCandidates.map((entry) => entry.entry_id),
+              )
+            }
+            L={L}
+          />
         </div>
         {evidenceFiltered.length ? (
           <Table
@@ -1342,6 +1354,19 @@ export function IntelligenceGovernancePanel() {
             total={probeRows.length}
             candidates={probePendingCount}
             approved={probeRows.length - probePendingCount}
+            L={L}
+          />
+          <SelectAllCheckbox
+            candidateCount={probeRows.filter((row) => Boolean(row.candidate_id)).length}
+            selectedKeys={selectedProbeKeys}
+            onToggle={() =>
+              setSelectedProbeKeys((current) => {
+                const selectable = probeRows
+                  .filter((row) => Boolean(row.candidate_id))
+                  .map((row) => row.key);
+                return current.length >= selectable.length ? [] : selectable;
+              })
+            }
             L={L}
           />
         </div>

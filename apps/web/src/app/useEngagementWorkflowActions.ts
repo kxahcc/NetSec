@@ -295,10 +295,16 @@ export function useEngagementWorkflowActions({
     setCurrentEngagementId(engagementId);
     // Selecting a project is a container-level switch: clear the previously
     // selected task so pages (reports, assets, host, deep-test) render the
-    // project-level view instead of a stale ASM/Host mission.
+    // project-level view instead of a stale ASM/Host mission.  The runtime
+    // session/task/host-run ids must be cleared too: leaving them behind let
+    // the engagement refresh infer a mission from a *previous* mission's
+    // session and silently jump the page back to ASM/Host.
     setSelectedMissionId("");
     setSelectedConversationId("");
     setPreferredConversationSessionId("");
+    setSelectedRuntimeSessionId("");
+    setSelectedRuntimeTaskId("");
+    setSelectedHostRunId("");
     setNotice(L("generated.activeEngagement") + ": " + engagementId);
     void refreshEngagement(engagementId).catch(() => undefined);
   }

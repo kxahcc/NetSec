@@ -264,11 +264,18 @@ export function useConsoleDataRefresh({
         const selectedConversationMissionId = conversationPayload?.conversations?.find(
           (conversation) => conversation.conversation_id === currentSelection.conversationId,
         )?.mission_id;
-        const preferredMission =
-          engagementMissions.find((mission) => mission.mission_id === selectedConversationMissionId) ||
-          engagementMissions.find((mission) => mission.primary_conversation_id === currentSelection.conversationId) ||
-          engagementMissions.find((mission) => mission.mission_id === currentSelection.missionId) ||
-          engagementMissions.find((mission) => mission.primary_conversation_id === currentSelection.runtimeSessionId);
+        // Only re-anchor a mission when the operator actually has a mission /
+        // conversation selected.  A project-level selection is a real scope:
+        // inferring a mission from a leftover runtime session id made the
+        // report / deep-test scope jump back to the previous ASM/Host mission.
+        const hasMissionScope = Boolean(currentSelection.missionId || currentSelection.conversationId);
+        const preferredMission = hasMissionScope
+          ? engagementMissions.find((mission) => mission.mission_id === selectedConversationMissionId) ||
+            engagementMissions.find(
+              (mission) => mission.primary_conversation_id === currentSelection.conversationId,
+            ) ||
+            engagementMissions.find((mission) => mission.mission_id === currentSelection.missionId)
+          : undefined;
         if (
           preferredMission &&
           refreshGeneration === selectionGenerationRef.current &&
