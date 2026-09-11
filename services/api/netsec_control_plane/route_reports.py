@@ -57,7 +57,7 @@ def register_reports_routes(
         return _create_persisted_report_draft(live, actor_id=request.actor_id, note=request.note)
     @app.get("/reports/{report_id}", response_model=EngagementReportResponse)
     def get_persisted_report(report_id: str) -> EngagementReportResponse:
-        report = _report_snapshot_by_id(report_id)
+        report = _report_snapshot_by_id(report_id, active_store=active_store)
         live = (
             current_mission_report(
                 report.mission_id,
@@ -86,7 +86,7 @@ def register_reports_routes(
         )
     @app.post("/reports/{report_id}:reopen", response_model=EngagementReportResponse)
     def reopen_report(report_id: str, request: ReportReviewRequest) -> EngagementReportResponse:
-        current = _report_snapshot_by_id(report_id)
+        current = _report_snapshot_by_id(report_id, active_store=active_store)
         target = "draft" if current.lifecycle_status == "in_review" else "in_review" if current.lifecycle_status == "final" else None
         if target is None:
             raise ContractViolation("only an in-review or finalized report can be reopened")
