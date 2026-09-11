@@ -757,7 +757,7 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
               ) : (
                 <Empty>{L("generated.noArtifactSummariesMatchTheCurrentFilter")}</Empty>
               )}
-              <h4>{L("generated.syncEvidenceRefs")}</h4>
+              <h3>{L("generated.syncEvidenceRefs")}</h3>
               <div className="summary-strip">
                 <span>{selectedHostEvidenceSyncRecord.evidence_ref_count} {L("generated.evidenceRefs")}</span>
                 <span>{selectedHostEvidenceArtifactRefs.web_asset || 0} Stage 1</span>
@@ -799,7 +799,7 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
               )}
               {selectedHostEvidenceRecovery ? (
                 <>
-                  <h4>{L("generated.recoveryCapsule")}</h4>
+                  <h3>{L("generated.recoveryCapsule")}</h3>
                   <div className="summary-strip">
                     <span>{hostPhaseLabel(selectedHostEvidenceRecovery.session_index.latest_phase || selectedHostEvidenceRecovery.flow.latest_phase || "idle", L)}</span>
                     <span>

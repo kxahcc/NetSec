@@ -593,7 +593,7 @@ export function DeepTestPage({
         ) : null}
         <div className="deeptest-tool-grid">
           <section className="deeptest-tool">
-            <h4>{L("generated.deepTestCreateTemplate")}</h4>
+            <h3>{L("generated.deepTestCreateTemplate")}</h3>
             <p className="muted">{L("generated.deepTestCreateTemplateHint")}</p>
             <Space orientation="vertical" style={{ width: "100%" }}>
               <label className="deeptest-field">
@@ -627,7 +627,7 @@ export function DeepTestPage({
           </section>
 
           <section className="deeptest-tool">
-            <h4>{L("generated.deepTestReplay")}</h4>
+            <h3>{L("generated.deepTestReplay")}</h3>
             <p className="muted">{L("generated.deepTestReplayHint")}</p>
             <Space orientation="vertical" style={{ width: "100%" }}>
               <label className="deeptest-field">
@@ -663,7 +663,7 @@ export function DeepTestPage({
           </section>
 
           <section className="deeptest-tool">
-            <h4>{L("generated.deepTestIntruder")}</h4>
+            <h3>{L("generated.deepTestIntruder")}</h3>
             <p className="muted">{L("generated.deepTestIntruderHint")}</p>
             <Space orientation="vertical" style={{ width: "100%" }}>
               <label className="deeptest-field">
@@ -877,7 +877,7 @@ export function DeepTestPage({
 
       <Panel title={L("generated.deepTestPlaybookRegression")} eyebrow={L("generated.deepTestPlaybookRegressionHint")} span="span-5">
         <p className="muted">{L("deepTest.hint.playbook")}</p>
-        <h4>{L("generated.deepTestPlaybooks")}</h4>
+        <h3>{L("generated.deepTestPlaybooks")}</h3>
         {playbooks.length === 0 ? (
           <Empty>{L("generated.deepTestNoPlaybooks")}</Empty>
         ) : (
@@ -910,7 +910,7 @@ export function DeepTestPage({
             ))}
           </Space>
         )}
-        <h4 style={{ marginTop: 12 }}>{L("generated.deepTestRegression")}</h4>
+        <h3>{L("generated.deepTestRegression")}</h3>
         {regressionCases.length === 0 ? (
           <Empty>{L("generated.deepTestNoRegression")}</Empty>
         ) : (
@@ -950,7 +950,7 @@ export function DeepTestPage({
       </Panel>
 
       <Panel title={L("generated.deepTestTraffic")} span="span-7">
-        <h4>{L("generated.deepTestExchanges")}</h4>
+        <h3>{L("generated.deepTestExchanges")}</h3>
         {exchanges.length === 0 ? (
           <Empty>{L("generated.deepTestNoExchanges")}</Empty>
         ) : (
@@ -986,7 +986,7 @@ export function DeepTestPage({
           />
         ) : null}
 
-        <h4>{L("generated.deepTestTemplates")}</h4>
+        <h3>{L("generated.deepTestTemplates")}</h3>
         {templates.length === 0 ? (
           <Empty>{L("generated.deepTestNoTemplates")}</Empty>
         ) : (
@@ -1020,7 +1020,7 @@ export function DeepTestPage({
           />
         ) : null}
 
-        <h4>{L("generated.deepTestIntruderRuns")}</h4>
+        <h3>{L("generated.deepTestIntruderRuns")}</h3>
         {intruderRuns.length === 0 ? (
           <Empty>{L("generated.deepTestNoIntruderRuns")}</Empty>
         ) : (

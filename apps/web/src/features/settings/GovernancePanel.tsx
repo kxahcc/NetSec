@@ -68,12 +68,12 @@ function SectionHeader({
   action?: ReactNode;
 }) {
   return (
-    <div className="governance-head">
+    <div className="settings-section-head">
       <div>
-        <h4>{title}</h4>
+        <h3>{title}</h3>
         <p className="muted">{subtitle}</p>
       </div>
-      {action}
+      {action ? <Space wrap>{action}</Space> : null}
     </div>
   );
 }
@@ -249,7 +249,7 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
       {error ? <Alert type="error" message={error} showIcon closable style={{ marginBottom: 12 }} /> : null}
 
       <Space orientation="vertical" style={{ width: "100%" }} size="large">
-        <section className="panel">
+        <section className="settings-domain-section">
           <SectionHeader
             title={L("generated.hooksTitle")}
             subtitle={L("governance.subtitle.hooks")}
@@ -290,7 +290,7 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
           </div>
         </section>
 
-        <section className="panel">
+        <section className="settings-domain-section">
           <SectionHeader
             title={L("generated.schedulesTitle")}
             subtitle={L("governance.subtitle.schedules")}
@@ -332,7 +332,7 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
           </div>
         </section>
 
-        <section className="panel">
+        <section className="settings-domain-section">
           <SectionHeader
             title={L("generated.notificationRulesTitle")}
             subtitle={L("governance.subtitle.notifications")}
@@ -369,7 +369,7 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
               </tbody>
             </table>
           </div>
-          <h4 style={{ marginTop: 16 }}>{L("generated.notificationOutboxTitle")}</h4>
+          <h3>{L("generated.notificationOutboxTitle")}</h3>
           <div className="table-shell compact-table">
             <table>
               <thead><tr><th>{L("governance.event")}</th><th>{L("governance.channel")}</th><th>{L("governance.message")}</th></tr></thead>
@@ -387,7 +387,7 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
           </div>
         </section>
 
-        <section className="panel">
+        <section className="settings-domain-section">
           <SectionHeader
             title={L("generated.secretsTitle")}
             subtitle={L("governance.subtitle.secrets")}
@@ -423,7 +423,7 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
           </div>
         </section>
 
-        <section className="panel">
+        <section className="settings-domain-section">
           <SectionHeader title={L("generated.retentionConfigAuditTitle")} subtitle={L("governance.subtitle.retention")} />
           <Space wrap>
             <Button onClick={() => runRetention(true)}>{L("governance.retentionDryRun")}</Button>
@@ -462,7 +462,7 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
           </div>
         </section>
 
-        <section className="panel">
+        <section className="settings-domain-section">
           <SectionHeader
             title={L("generated.localModelDiscoveryTitle")}
             subtitle={L("governance.subtitle.discovery")}
