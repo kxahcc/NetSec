@@ -423,9 +423,13 @@ export function SkillBoardPanel({
       render: (_, draft) => {
         const blockers = draft.checks.filter((check) => !check.passed && check.severity === "blocker");
         const publishable = draft.ready_for_review && draft.qualification_status === "eligible";
-        return blockers.length || !publishable ? (
-          <Tag color="red">{L("skills.check.blocked", { count: blockers.length })}</Tag>
-        ) : (
+        if (blockers.length) {
+          return <Tag color="red">{L("skills.check.blocked", { count: blockers.length })}</Tag>;
+        }
+        if (!publishable) {
+          return <Tag color="gold">{L("skills.check.qualificationBlocked")}</Tag>;
+        }
+        return (
           <Tag color="green" icon={<CheckCircleOutlined />}>
             {L("skills.check.ready")}
           </Tag>
