@@ -147,7 +147,10 @@ llm:
   backend: openai_compatible
   base_url: https://api.deepseek.com
   api_path: /chat/completions
-  model: deepseek-v4-pro
+  # DeepSeek-V4.1-Flash is the current model name (legacy `deepseek-v4-flash`
+  # still routes here and is billed at the Flash price). Pricing verified
+  # 2026-09-11 against api-docs.deepseek.com/quick_start/pricing.
+  model: deepseek-flash
   auth_env: DEEPSEEK_API_KEY
   local_fallback:
     provider: ollama

@@ -25,7 +25,10 @@ def test_model_pricing_catalog_endpoint_serves_current_models(monkeypatch) -> No
     assert "gpt-5.4" in models
     assert "gpt-5.4-mini" in models
     assert "gpt-5.4-nano" in models
-    assert "deepseek-v4-flash" in models
+    # DeepSeek-V4.1-Flash is published as `deepseek-flash`; the legacy
+    # `deepseek-v4-flash` alias is still routed to it but marked legacy, so it
+    # is intentionally absent from the picker's current-model catalog.
+    assert "deepseek-flash" in models
     assert "claude-opus-5" in models
     assert "gemini-3.6-flash" in models
     assert all("input" in entry and "output" in entry and "cache_hit" in entry for entry in payload["models"])
