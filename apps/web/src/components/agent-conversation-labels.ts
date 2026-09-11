@@ -482,6 +482,11 @@ export function nextActionLabel(value: string, L: (keyOrZh: string, params?: Rec
   if (normalized.includes("ownership/risk") || normalized.includes("approve in-scope assets")) {
     return L("generated.reviewOwnershipAndRiskFlagsThenApproveInScopeAssets");
   }
+  // Stage-1 hands over to target selection with a model-authored sentence; with
+  // no rule it fell through to the raw English text in an otherwise Chinese UI.
+  if (normalized.includes("web security candidates") && normalized.includes("skills")) {
+    return L("generated.reviewWebSecurityCandidatesAndSelectSkills");
+  }
   if (normalized.includes("proof-loop") && normalized.includes("task")) {
     return L("generated.materializeAndAdvanceRecoverableHostProofLoopTasks");
   }
