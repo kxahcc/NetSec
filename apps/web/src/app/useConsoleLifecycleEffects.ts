@@ -350,6 +350,16 @@ export function useConsoleLifecycleEffects({
     // product authority. Do not briefly bind the Cockpit to the supervisor or
     // another Mission while its Runtime session is still loading.
     if (selectedConversationId) {
+      // ...but never keep a session id that belongs to another engagement.
+      // Opening a Mission from the Task Center used to leave the previous
+      // project's (often paused) Host session bound, so the conversation view
+      // showed "paused" for a completed ASM mission.
+      setSelectedRuntimeSessionId((current) =>
+        current && agentRuntime.sessions.some((session) => session.session_id === current) ? current : "",
+      );
+      setSelectedRuntimeTaskId((current) =>
+        current && agentRuntime.tasks?.some((task) => task.task_id === current) ? current : "",
+      );
       return;
     }
     setSelectedRuntimeSessionId((current) => {

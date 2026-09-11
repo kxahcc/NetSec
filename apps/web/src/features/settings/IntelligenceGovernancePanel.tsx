@@ -99,6 +99,28 @@ interface ProbeSpecCatalogEntry {
   builtin?: boolean;
 }
 
+type ProbeRowStatus = "candidate" | "approved" | "invalid";
+
+/** One unified row per detection capability: pending proposal or registered spec. */
+interface ProbeRow {
+  key: string;
+  class: string;
+  category?: string;
+  cwe?: string;
+  probe_template?: string;
+  verdict_markers?: string[];
+  evidence_standard?: string;
+  url_hint?: string[];
+  executor?: ProbeSpecCandidate["executor"];
+  execution_mode?: string;
+  builtin?: boolean;
+  status: ProbeRowStatus;
+  candidate_id?: string;
+  reason?: string;
+  source_engagement?: string;
+  validation_errors?: string[];
+}
+
 const BUILTIN_PAYLOAD_CLASSES = [
   "sqli",
   "xss",
@@ -314,6 +336,8 @@ export function IntelligenceGovernancePanel() {
   const [payloadFilter, setPayloadFilter] = useState<StatusFilterValue>("all");
   const [selectedCveKeys, setSelectedCveKeys] = useState<React.Key[]>([]);
   const [selectedPayloadKeys, setSelectedPayloadKeys] = useState<React.Key[]>([]);
+  const [selectedEvidenceKeys, setSelectedEvidenceKeys] = useState<React.Key[]>([]);
+  const [selectedProbeKeys, setSelectedProbeKeys] = useState<React.Key[]>([]);
   const [evidenceFilter, setEvidenceFilter] = useState<StatusFilterValue>("all");
   const [probeFilter, setProbeFilter] = useState<StatusFilterValue>("all");
 
@@ -346,6 +370,8 @@ export function IntelligenceGovernancePanel() {
   const refresh = useCallback(() => {
     setSelectedCveKeys([]);
     setSelectedPayloadKeys([]);
+    setSelectedEvidenceKeys([]);
+    setSelectedProbeKeys([]);
     void queryClient.refetchQueries({ queryKey: ["intel"] });
   }, [queryClient]);
 
@@ -458,6 +484,70 @@ export function IntelligenceGovernancePanel() {
     refresh();
   }, [selectedPayloadKeys, refresh]);
 
+  const batchApproveEvidence = useCallback(async () => {
+    let ok = 0;
+    let failed = 0;
+    for (const id of selectedEvidenceKeys) {
+      try {
+        await api.approveEvidenceLearning(String(id));
+        ok += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    message.success(L("intel.batchApproved", { ok, failed }));
+    refresh();
+  }, [selectedEvidenceKeys, refresh]);
+
+  const batchRejectEvidence = useCallback(async () => {
+    let ok = 0;
+    let failed = 0;
+    for (const id of selectedEvidenceKeys) {
+      try {
+        await api.rejectEvidenceLearning(String(id));
+        ok += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    message.success(L("intel.batchRejected", { ok, failed }));
+    refresh();
+  }, [selectedEvidenceKeys, refresh]);
+
+  const batchApproveProbes = useCallback(async () => {
+    let ok = 0;
+    let failed = 0;
+    for (const key of selectedProbeKeys) {
+      const candidateId = String(key).split(":", 2)[1] || "";
+      if (!candidateId) continue;
+      try {
+        await api.approveProbeSpecCandidate(candidateId);
+        ok += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    message.success(L("intel.batchApproved", { ok, failed }));
+    refresh();
+  }, [selectedProbeKeys, refresh]);
+
+  const batchRejectProbes = useCallback(async () => {
+    let ok = 0;
+    let failed = 0;
+    for (const key of selectedProbeKeys) {
+      const candidateId = String(key).split(":", 2)[1] || "";
+      if (!candidateId) continue;
+      try {
+        await api.rejectProbeSpecCandidate(candidateId);
+        ok += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    message.success(L("intel.batchRejected", { ok, failed }));
+    refresh();
+  }, [selectedProbeKeys, refresh]);
+
   const submitPayload = useCallback(async () => {
     const value = payloadValue.trim();
     if (!value) {
@@ -501,19 +591,57 @@ export function IntelligenceGovernancePanel() {
             : (entry.status || "candidate") !== "approved",
         );
   const probeCandidates = probeSpecQuery.data?.entries || [];
-  const probeFiltered =
-    probeFilter === "all"
-      ? probeCandidates
-      : probeCandidates.filter((entry) =>
-          probeFilter === "approved"
-            ? (entry.status || "candidate") === "approved"
-            : (entry.status || "candidate") !== "approved",
-        );
   const probeCatalogEntries = Object.entries(probeCatalogQuery.data?.specs || {}).map(([key, value]) => ({
     key,
     ...value,
     class: value.class || key,
   }));
+  // Proposals and registered specs live in one table so an operator sees the
+  // whole detection-capability picture (built-in / approved / pending) and can
+  // review proposals in place, instead of comparing two separate tables.
+  const probeRows: ProbeRow[] = [
+    ...probeCandidates.map((entry) => ({
+      key: `candidate:${entry.candidate_id}`,
+      class: entry.class || "-",
+      category: entry.category,
+      cwe: entry.cwe,
+      probe_template: entry.probe_template,
+      verdict_markers: entry.verdict_markers,
+      evidence_standard: entry.evidence_standard,
+      url_hint: entry.url_hint,
+      executor: entry.executor,
+      execution_mode: entry.execution_mode,
+      builtin: false,
+      status: (entry.validation_errors?.length
+        ? "invalid"
+        : (entry.status || "candidate")) as ProbeRowStatus,
+      candidate_id: entry.candidate_id,
+      reason: entry.reason,
+      source_engagement: entry.source_engagement,
+      validation_errors: entry.validation_errors,
+    })),
+    ...probeCatalogEntries.map((entry) => ({
+      key: `spec:${entry.key}`,
+      class: entry.class || entry.key,
+      category: entry.category,
+      cwe: entry.cwe,
+      probe_template: entry.probe_template,
+      verdict_markers: entry.verdict_markers,
+      evidence_standard: entry.evidence_standard,
+      url_hint: entry.url_hint,
+      executor: entry.executor,
+      execution_mode: entry.execution_mode,
+      builtin: entry.builtin,
+      status: "approved" as ProbeRowStatus,
+    })),
+  ];
+  const probePendingCount = probeRows.filter((row) => row.status !== "approved").length;
+  const probeFiltered =
+    probeFilter === "all"
+      ? probeRows
+      : probeRows.filter((row) =>
+          probeFilter === "approved" ? row.status === "approved" : row.status !== "approved",
+        );
 
   const cveColumns: ColumnsType<LearnedCveEntry> = useMemo(
     () => [
@@ -742,7 +870,9 @@ export function IntelligenceGovernancePanel() {
     },
   ];
 
-  const probeColumns: ColumnsType<ProbeSpecCandidate> = [
+  // One table for proposals *and* registered specs: same columns as before,
+  // plus an origin column (built-in / approved / candidate) and inline review.
+  const probeColumns: ColumnsType<ProbeRow> = [
     {
       title: L("intel.col.class"),
       dataIndex: "class",
@@ -754,24 +884,48 @@ export function IntelligenceGovernancePanel() {
       title: L("intel.col.category"),
       dataIndex: "category",
       sorter: (a, b) => (a.category || "").localeCompare(b.category || ""),
-      width: 145,
-      render: (value: string) => value ? <Tag color="blue">{value}</Tag> : "-",
+      width: 140,
+      render: (value: string) => (value ? <Tag color="blue">{value}</Tag> : "-"),
+    },
+    {
+      title: L("intel.col.cwe"),
+      dataIndex: "cwe",
+      sorter: (a, b) => (a.cwe || "").localeCompare(b.cwe || ""),
+      width: 105,
+      render: (value: string) => (value ? <Tag color="orange">{value}</Tag> : "-"),
     },
     {
       title: L("intel.executionMode"),
       dataIndex: "execution_mode",
       sorter: (a, b) => (a.execution_mode || "").localeCompare(b.execution_mode || ""),
-      width: 180,
+      width: 175,
       render: (value: string) => <Tag color={executionModeColor(value)}>{executionModeLabel(value)}</Tag>,
+    },
+    {
+      title: L("intel.col.builtin"),
+      dataIndex: "builtin",
+      width: 110,
+      render: (value: boolean, row) =>
+        row.status !== "approved" ? (
+          <Tag>{L("intel.candidate")}</Tag>
+        ) : (
+          <Tag color={value ? "cyan" : "green"}>{value ? L("intel.builtin") : L("intel.custom")}</Tag>
+        ),
+    },
+    {
+      title: L("intel.col.evidenceStandard"),
+      dataIndex: "evidence_standard",
+      ellipsis: { showTitle: true },
+      render: (value: string) => value || L("intel.noSummary"),
     },
     {
       title: L("intel.col.status"),
       dataIndex: "status",
       sorter: (a, b) => (a.status || "").localeCompare(b.status || ""),
       width: 100,
-      render: (value: string, row) => (
-        <Tag color={row.validation_errors?.length ? "red" : statusColor(value)}>
-          {row.validation_errors?.length ? L("intel.invalid") : value === "approved" ? L("intel.approved") : L("intel.candidate")}
+      render: (value: ProbeRowStatus) => (
+        <Tag color={value === "invalid" ? "red" : statusColor(value)}>
+          {value === "invalid" ? L("intel.invalid") : value === "approved" ? L("intel.approved") : L("intel.candidate")}
         </Tag>
       ),
     },
@@ -779,65 +933,29 @@ export function IntelligenceGovernancePanel() {
       title: L("intel.col.actions"),
       key: "actions",
       width: 150,
-      render: (_, row) => row.status === "approved" ? (
-        <Tag color="green">{L("intel.approved")}</Tag>
-      ) : (
-        <Space>
-          <Popconfirm title={L("intel.approveConfirm")} onConfirm={() => void approveProbe(row.candidate_id)}>
-            <Button size="small" type="primary" icon={<CheckOutlined />} disabled={!!row.validation_errors?.length}>
-              {L("intel.approve")}
-            </Button>
-          </Popconfirm>
-          <Popconfirm title={L("intel.rejectConfirm")} onConfirm={() => void rejectProbe(row.candidate_id)}>
-            <Button size="small" danger icon={<CloseOutlined />}>
-              {L("intel.reject")}
-            </Button>
-          </Popconfirm>
-        </Space>
-      ),
-    },
-  ];
-
-  const probeCatalogColumns: ColumnsType<ProbeSpecCatalogEntry & { key: string }> = [
-    {
-      title: L("intel.col.class"),
-      dataIndex: "class",
-      sorter: (a, b) => (a.class || "").localeCompare(b.class || ""),
-      width: 190,
-      render: (value: string) => <Typography.Text code>{value}</Typography.Text>,
-    },
-    {
-      title: L("intel.col.category"),
-      dataIndex: "category",
-      sorter: (a, b) => (a.category || "").localeCompare(b.category || ""),
-      width: 145,
-      render: (value: string) => value ? <Tag color="blue">{value}</Tag> : "-",
-    },
-    {
-      title: L("intel.col.cwe"),
-      dataIndex: "cwe",
-      sorter: (a, b) => (a.cwe || "").localeCompare(b.cwe || ""),
-      width: 105,
-      render: (value: string) => value ? <Tag color="orange">{value}</Tag> : "-",
-    },
-    {
-      title: L("intel.executionMode"),
-      dataIndex: "execution_mode",
-      sorter: (a, b) => (a.execution_mode || "").localeCompare(b.execution_mode || ""),
-      width: 180,
-      render: (value: string) => <Tag color={executionModeColor(value)}>{executionModeLabel(value)}</Tag>,
-    },
-    {
-      title: L("intel.col.builtin"),
-      dataIndex: "builtin",
-      width: 90,
-      render: (value: boolean) => <Tag color={value ? "cyan" : "green"}>{value ? L("intel.builtin") : L("intel.custom")}</Tag>,
-    },
-    {
-      title: L("intel.col.evidenceStandard"),
-      dataIndex: "evidence_standard",
-      ellipsis: { showTitle: true },
-      render: (value: string) => value || L("intel.noSummary"),
+      render: (_, row) =>
+        row.status === "approved" ? (
+          <Tag color="green">{L("intel.approved")}</Tag>
+        ) : (
+          <Space>
+            <Popconfirm
+              title={L("intel.approveConfirm")}
+              onConfirm={() => void approveProbe(row.candidate_id as string)}
+            >
+              <Button size="small" type="primary" icon={<CheckOutlined />} disabled={row.status === "invalid"}>
+                {L("intel.approve")}
+              </Button>
+            </Popconfirm>
+            <Popconfirm
+              title={L("intel.rejectConfirm")}
+              onConfirm={() => void rejectProbe(row.candidate_id as string)}
+            >
+              <Button size="small" danger icon={<CloseOutlined />}>
+                {L("intel.reject")}
+              </Button>
+            </Popconfirm>
+          </Space>
+        ),
     },
   ];
 
@@ -853,6 +971,20 @@ export function IntelligenceGovernancePanel() {
     preserveSelectedRowKeys: true,
     getCheckboxProps: (row: LearnedPayloadEntry) => ({ disabled: (row.status || "candidate") === "approved" }),
   };
+  const evidenceRowSelection = {
+    selectedRowKeys: selectedEvidenceKeys,
+    onChange: setSelectedEvidenceKeys,
+    preserveSelectedRowKeys: true,
+    getCheckboxProps: (row: EvidenceLearningEntry) => ({
+      disabled: (row.status || "candidate") === "approved",
+    }),
+  };
+  const probeRowSelection = {
+    selectedRowKeys: selectedProbeKeys,
+    onChange: setSelectedProbeKeys,
+    preserveSelectedRowKeys: true,
+    getCheckboxProps: (row: ProbeRow) => ({ disabled: !row.candidate_id || row.status === "approved" }),
+  };
   const [cvePage, setCvePage] = useState(1);
   const [cvePageSize, setCvePageSize] = useState(8);
   const [payloadPage, setPayloadPage] = useState(1);
@@ -861,8 +993,6 @@ export function IntelligenceGovernancePanel() {
   const [evidencePageSize, setEvidencePageSize] = useState(8);
   const [probePage, setProbePage] = useState(1);
   const [probePageSize, setProbePageSize] = useState(8);
-  const [probeCatalogPage, setProbeCatalogPage] = useState(1);
-  const [probeCatalogPageSize, setProbeCatalogPageSize] = useState(8);
   const cvePagination = useMemo(
     () => ({
       current: cvePage,
@@ -924,22 +1054,6 @@ export function IntelligenceGovernancePanel() {
     }),
     [probePage, probePageSize, L],
   );
-  const probeCatalogPagination = useMemo(
-    () => ({
-      current: probeCatalogPage,
-      pageSize: probeCatalogPageSize,
-      showSizeChanger: true,
-      pageSizeOptions: [8, 20, 50, 100],
-      showTotal: (total: number) => L("intel.totalCount", { count: total }),
-      onChange: (page: number) => setProbeCatalogPage(page),
-      onShowSizeChange: (_: number, size: number) => {
-        setProbeCatalogPageSize(size);
-        setProbeCatalogPage(1);
-      },
-    }),
-    [probeCatalogPage, probeCatalogPageSize, L],
-  );
-
   return (
     <Space orientation="vertical" style={{ width: "100%" }} size="middle">
       <Card
@@ -955,8 +1069,6 @@ export function IntelligenceGovernancePanel() {
       >
         <Typography.Paragraph type="secondary">
           {L("intel.cveDesc")}
-          <Typography.Text code>configs/cve-curated.json</Typography.Text>
-          {L("intel.baselineCve")}
         </Typography.Paragraph>
         <div style={{ marginBottom: 12, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           <StatsBar
@@ -1050,8 +1162,6 @@ export function IntelligenceGovernancePanel() {
       >
         <Typography.Paragraph type="secondary">
           {L("intel.payloadDesc")}
-          <Typography.Text code>configs/payload-library.json</Typography.Text>
-          {L("intel.baselinePayload")}
         </Typography.Paragraph>
         <Space.Compact style={{ width: "100%", marginBottom: 4 }}>
           <AutoComplete
@@ -1151,6 +1261,16 @@ export function IntelligenceGovernancePanel() {
         extra={
           <Space wrap>
             <StatusFilter value={evidenceFilter} onChange={setEvidenceFilter} L={L} />
+            <BatchApproveButton
+              selectedCount={selectedEvidenceKeys.length}
+              onApprove={batchApproveEvidence}
+              L={L}
+            />
+            <BatchRejectButton
+              selectedCount={selectedEvidenceKeys.length}
+              onReject={batchRejectEvidence}
+              L={L}
+            />
             <Button size="small" icon={<ReloadOutlined />} onClick={refresh}>
               {L("intel.refresh")}
             </Button>
@@ -1176,6 +1296,7 @@ export function IntelligenceGovernancePanel() {
             columns={evidenceColumns}
             dataSource={evidenceFiltered}
             pagination={evidencePagination}
+            rowSelection={evidenceRowSelection}
             expandable={{
               expandedRowRender: (row) => (
                 <div style={{ padding: "4px 8px", maxWidth: 920 }}>
@@ -1198,10 +1319,12 @@ export function IntelligenceGovernancePanel() {
       </Card>
 
       <Card
-        title={L("intel.title.probeSpecs")}
+        title={L("intel.probeCatalog")}
         extra={
           <Space wrap>
             <StatusFilter value={probeFilter} onChange={setProbeFilter} L={L} />
+            <BatchApproveButton selectedCount={selectedProbeKeys.length} onApprove={batchApproveProbes} L={L} />
+            <BatchRejectButton selectedCount={selectedProbeKeys.length} onReject={batchRejectProbes} L={L} />
             <Button size="small" icon={<ReloadOutlined />} onClick={refresh}>
               {L("intel.refresh")}
             </Button>
@@ -1211,14 +1334,26 @@ export function IntelligenceGovernancePanel() {
         <Typography.Paragraph type="secondary">
           {L("intel.probeSpecDesc")}
         </Typography.Paragraph>
+        <Typography.Paragraph type="secondary">
+          {L("intel.probeCatalogDesc")}
+        </Typography.Paragraph>
+        <div style={{ marginBottom: 12 }}>
+          <StatsBar
+            total={probeRows.length}
+            candidates={probePendingCount}
+            approved={probeRows.length - probePendingCount}
+            L={L}
+          />
+        </div>
         {probeFiltered.length ? (
           <Table
-            rowKey="candidate_id"
+            rowKey="key"
             size="small"
-            scroll={{ x: 900 }}
+            scroll={{ x: 1000 }}
             columns={probeColumns}
             dataSource={probeFiltered}
             pagination={probePagination}
+            rowSelection={probeRowSelection}
             expandable={{
               expandedRowRender: (row) => (
                 <div style={{ padding: "4px 8px", maxWidth: 920 }}>
@@ -1259,43 +1394,6 @@ export function IntelligenceGovernancePanel() {
         )}
       </Card>
 
-      <Card title={L("intel.probeCatalog")}>
-        <Typography.Paragraph type="secondary">
-          {L("intel.probeCatalogDesc")}
-        </Typography.Paragraph>
-        {probeCatalogEntries.length ? (
-          <Table
-            rowKey="key"
-            size="small"
-            scroll={{ x: 950 }}
-            columns={probeCatalogColumns}
-            dataSource={probeCatalogEntries}
-            pagination={probeCatalogPagination}
-            expandable={{
-              expandedRowRender: (row) => (
-                <div style={{ padding: "4px 8px", maxWidth: 920 }}>
-                  <Typography.Paragraph type="secondary" style={{ marginBottom: 6, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-                    {L("intel.col.title")}: {row.title || L("intel.noSummary")}
-                  </Typography.Paragraph>
-                  <Typography.Paragraph type="secondary" style={{ marginBottom: 6, wordBreak: "break-word" }}>
-                    {L("intel.col.markers")}: {(row.verdict_markers || []).join(", ") || L("intel.noSummary")}
-                  </Typography.Paragraph>
-                  <Typography.Paragraph type="secondary" style={{ marginBottom: 6, wordBreak: "break-word" }}>
-                    {L("intel.col.urlHints")}: {(row.url_hint || []).join(", ") || L("intel.noSummary")}
-                  </Typography.Paragraph>
-                  <Typography.Paragraph type="secondary" style={{ marginBottom: 0, wordBreak: "break-word" }}>
-                    {L("intel.col.executor")}: {row.executor
-                      ? `${row.executor.kind || "-"} / ${row.executor.method || "GET"} / ${(row.executor.response_markers || []).join(", ")}`
-                      : L("intel.noExecutor")}
-                  </Typography.Paragraph>
-                </div>
-              ),
-            }}
-          />
-        ) : (
-          <Empty description={L("intel.emptyProbeSpecs")} />
-        )}
-      </Card>
     </Space>
   );
 }
