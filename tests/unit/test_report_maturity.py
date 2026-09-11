@@ -486,3 +486,38 @@ def test_same_channel_with_reworded_titles_is_one_finding() -> None:
     assert body.count("exec/") >= 1
     assert "uid33 readback" in body
     assert "cmd:dvwa exec ip" not in body
+def test_signal_confirmed_findings_are_not_labelled_as_host_verified() -> None:
+    """Provenance must be explicit: a finding produced by the deterministic
+    signal layer has no Host validation channel, so the default label used to
+    claim "Host 验证" for something the Host never validated -- the two-level
+    ambiguity between the Host report and the project report."""
+
+    from netsec_control_plane.reporting import _host_finding_row
+
+    signal_row = _host_finding_row(
+        {
+            "finding_id": "evidence_signal:weak_session",
+            "title": "weak session",
+            "category": "weak_session",
+            "channel": "",
+            "risk_level": "low",
+        },
+        "zh-CN",
+    )
+    assert signal_row["provenance"] == "signal_confirmed"
+    assert "信号自动确认" in signal_row["test_tool"]
+    assert "Host 验证" not in signal_row["test_tool"]
+
+    host_row = _host_finding_row(
+        {
+            "finding_id": "task-1",
+            "title": "sqli",
+            "category": "sqli",
+            "channel": "l5_impact",
+            "risk_level": "high",
+        },
+        "zh-CN",
+    )
+    assert host_row["provenance"] == "host_verified"
+    assert "L5" in host_row["test_tool"]
+

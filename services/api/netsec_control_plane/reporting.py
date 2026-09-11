@@ -1367,7 +1367,21 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
         "l5_impact": "L5 影响验证",
     }
     cvss_score, cvss_vector = _cvss_reference_for_category(category, str(row.get("risk_level") or "info"))
-    test_tool = tool_map.get(channel, "Host 验证")
+    # Provenance must be explicit.  A finding produced by the deterministic
+    # signal layer has no Host validation channel, so the old default labelled it
+    # "Host 验证" -- the report then claimed Host verification for something the
+    # Host never validated, which is exactly the two-level ambiguity between the
+    # Host report and the project report.
+    zh = response_language == "zh-CN"
+    signal_confirmed = str(row.get("finding_id") or "").startswith("evidence_signal:")
+    if signal_confirmed:
+        provenance = "signal_confirmed"
+        provenance_label = "信号自动确认" if zh else "Signal auto-confirmed"
+        test_tool = provenance_label
+    else:
+        provenance = "host_verified"
+        provenance_label = "Host 验证" if zh else "Host verified"
+        test_tool = tool_map.get(channel, provenance_label)
     description = _report_description(row.get("summary"))
     if _is_generic_observation(description):
         description = _host_description(row, response_language)
@@ -1389,6 +1403,8 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
         "poc": _report_command(row.get("poc")),
         "repro": _report_command(row.get("repro")),
         "test_tool": test_tool,
+        "provenance": provenance,
+        "provenance_label": provenance_label,
         "test_command": _report_command(row.get("repro")),
         "remediation": _remediation_for_category(category, response_language),
         "evidence_ids": _clean_evidence_ids(row.get("evidence_refs")),
