@@ -849,6 +849,49 @@
   padding-bottom: 20px;
 }
 
+.settings-governance .governance-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.settings-governance .governance-head h4 {
+  margin: 0 0 2px;
+}
+
+.settings-governance .governance-head p {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  max-width: 60ch;
+}
+
+.settings-governance .governance-field-error {
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: #c0392b;
+}
+
+.settings-governance .governance-dialog {
+  display: grid;
+  gap: 14px;
+  padding-top: 6px;
+}
+
+.settings-governance .governance-row-action {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.settings-governance .governance-secret-tag {
+  margin: 0 6px 6px 0;
+  cursor: pointer;
+}
+
 @media (max-width: 720px) {
   .settings-governance .governance-form {
     grid-template-columns: minmax(0, 1fr);

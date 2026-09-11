@@ -594,7 +594,6 @@ export function DeepTestPage({
         <div className="deeptest-tool-grid">
           <section className="deeptest-tool">
             <h4>{L("generated.deepTestCreateTemplate")}</h4>
-            <p className="muted">{L("deepTest.hint.template")}</p>
             <p className="muted">{L("generated.deepTestCreateTemplateHint")}</p>
             <Space orientation="vertical" style={{ width: "100%" }}>
               <label className="deeptest-field">
@@ -629,7 +628,6 @@ export function DeepTestPage({
 
           <section className="deeptest-tool">
             <h4>{L("generated.deepTestReplay")}</h4>
-            <p className="muted">{L("deepTest.hint.replay")}</p>
             <p className="muted">{L("generated.deepTestReplayHint")}</p>
             <Space orientation="vertical" style={{ width: "100%" }}>
               <label className="deeptest-field">
@@ -666,7 +664,6 @@ export function DeepTestPage({
 
           <section className="deeptest-tool">
             <h4>{L("generated.deepTestIntruder")}</h4>
-            <p className="muted">{L("deepTest.hint.intruder")}</p>
             <p className="muted">{L("generated.deepTestIntruderHint")}</p>
             <Space orientation="vertical" style={{ width: "100%" }}>
               <label className="deeptest-field">
