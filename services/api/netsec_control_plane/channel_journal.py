@@ -170,6 +170,10 @@ class ChannelJournalStore:
     def __init__(self, path: str | Path = "runtime/state/channel-journal.json") -> None:
         self.path = Path(path)
         self._lock = threading.RLock()
+        # Bytes most recently written, so a no-op upsert does not rewrite the
+        # whole file.  The journal is upserted on every channel mutation and most
+        # of those leave the document identical.
+        self._last_written = ""
 
     def list(self, engagement_id: str) -> tuple[ChannelEntry, ...]:
         rows = self._read().entries
@@ -254,6 +258,15 @@ class ChannelJournalStore:
                 self._write(document.model_copy(update={"entries": tuple(rows)}))
                 return entry
             current = rows[index]
+            # A no-op ensure must not bump ``updated_at``: otherwise every poll
+            # that re-ensures a channel it already knows rewrites the whole file.
+            if (
+                current.kind == kind
+                and (not label.strip() or current.label == label.strip()[:2048])
+                and (not target.strip() or current.target == target.strip()[:2048])
+                and (not finding_id.strip() or current.finding_id == finding_id.strip()[:320])
+            ):
+                return current
             changes: dict[str, Any] = {
                 "kind": kind,
                 "updated_at": datetime.now(timezone.utc),
@@ -366,6 +379,13 @@ class ChannelJournalStore:
             entry = self.get(engagement_id, channel_id)
             if entry is None:
                 return None
+            cleaned = next_action.strip()[:2000]
+            # Nothing to change: returning before touching ``updated_at`` keeps the
+            # document byte-identical, which is what lets the write path skip the
+            # whole-file rewrite. Bumping the timestamp for a no-op made every
+            # call a real write.
+            if entry.next_action == cleaned:
+                return entry
             document = self._read()
             rows = list(document.entries)
             index = next(
@@ -375,7 +395,7 @@ class ChannelJournalStore:
             )
             updated = entry.model_copy(
                 update={
-                    "next_action": next_action.strip()[:2000],
+                    "next_action": cleaned,
                     "updated_at": datetime.now(timezone.utc),
                 }
             )
@@ -504,22 +524,34 @@ class ChannelJournalStore:
         if not self.path.is_file():
             return _Document(entries=())
         try:
-            payload = json.loads(self.path.read_text(encoding="utf-8"))
+            raw = self.path.read_text(encoding="utf-8")
+            payload = json.loads(raw)
         except (OSError, json.JSONDecodeError):
             return _Document(entries=())
+        self._last_written = raw
         try:
             return _Document.model_validate(payload)
         except ValidationError:
             return _Document(entries=())
 
     def _write(self, document: Any) -> None:
+        # Compact separators instead of ``indent=2``: the file is machine-read
+        # only, and the indentation inflated it roughly twofold (204 entries were
+        # 2.26 MB) on every full rewrite.  Combined with the unchanged-document
+        # short circuit this removes most of the remaining write traffic without a
+        # storage-format migration.
+        payload = json.dumps(
+            document.model_dump(mode="json"),
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        if payload == self._last_written:
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix(f"{self.path.suffix}.tmp")
-        temporary.write_text(
-            json.dumps(document.model_dump(mode="json"), ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        temporary.write_text(payload, encoding="utf-8")
         temporary.replace(self.path)
+        self._last_written = payload
 
 
 class ChannelJournalListResponse(BaseModel):
