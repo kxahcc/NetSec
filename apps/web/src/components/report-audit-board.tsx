@@ -858,23 +858,35 @@ function eventTone(value: string): string {
 function eventPayloadSummary(event: AgentEvent, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const payload = event.payload && typeof event.payload === "object" ? event.payload : {};
   const bits: string[] = [];
+  // Field labels must be localised names, not the raw payload key: rendering
+  // `worker_kind` as "worker kind:" showed users internal identifiers.
+  const fieldLabels: Record<string, string> = {
+    summary: "generated.summary",
+    message: "generated.message",
+    status: "generated.status",
+    tool_id: "generated.fieldTool",
+    command: "generated.fieldCommand",
+    worker_kind: "generated.fieldWorker",
+    task_id: "generated.fieldTask",
+    host_stage_node: "generated.fieldStageNode",
+  };
   for (const key of ["summary", "message", "status", "tool_id", "command", "worker_kind", "task_id", "host_stage_node"]) {
     const value = payload[key];
     if (value !== undefined && value !== null && String(value).trim()) {
-      bits.push(`${key.replace(/_/g, " ")}: ${compact(String(value), 170)}`);
+      bits.push(`${L(fieldLabels[key])}: ${compact(String(value), 170)}`);
     }
   }
   const metadata = payload.metadata && typeof payload.metadata === "object" ? (payload.metadata as Record<string, unknown>) : {};
   const entrypoint = metadata.entrypoint;
   if (entrypoint && String(entrypoint).trim()) {
-    bits.push(`node: ${compact(String(entrypoint), 90)}`);
+    bits.push(`${L("generated.fieldNode")}: ${compact(String(entrypoint), 90)}`);
   }
   const lifecycle = payload.lifecycle && typeof payload.lifecycle === "object" ? (payload.lifecycle as Record<string, unknown>) : {};
   const reportMeta = payload.report && typeof payload.report === "object" ? (payload.report as Record<string, unknown>) : {};
-  if (lifecycle.report_id && String(lifecycle.report_id)) bits.push(`report: ${compact(String(lifecycle.report_id), 34)}`);
-  if (lifecycle.revision !== undefined && lifecycle.revision !== null) bits.push(`revision: ${lifecycle.revision}`);
-  if (reportMeta.report_kind && String(reportMeta.report_kind)) bits.push(`kind: ${String(reportMeta.report_kind)}`);
-  if (payload.note && String(payload.note).trim()) bits.push(`note: ${compact(String(payload.note), 130)}`);
+  if (lifecycle.report_id && String(lifecycle.report_id)) bits.push(`${L("generated.fieldReport")}: ${compact(String(lifecycle.report_id), 34)}`);
+  if (lifecycle.revision !== undefined && lifecycle.revision !== null) bits.push(`${L("generated.fieldRevision")}: ${lifecycle.revision}`);
+  if (reportMeta.report_kind && String(reportMeta.report_kind)) bits.push(`${L("generated.kind")}: ${String(reportMeta.report_kind)}`);
+  if (payload.note && String(payload.note).trim()) bits.push(`${L("generated.fieldNote")}: ${compact(String(payload.note), 130)}`);
   if (!bits.length) return L("generated.noAdditionalDetails");
   return bits.join(" · ");
 }
