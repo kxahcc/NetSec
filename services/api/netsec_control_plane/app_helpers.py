@@ -10638,6 +10638,18 @@ def _build_flow_state(
             "total_llm_tokens": total_llm_tokens,
             "uncached_llm_tokens": uncached_llm_tokens,
             "estimated_cost_usd": estimated_cost_usd,
+            # A hit *ratio* is a diagnostic, not the objective.  It can improve
+            # while a run gets more expensive (a slimmer prompt raises the ratio
+            # and can still cost more per finding), so publish the absolute
+            # per-call figures next to it instead of leaving the ratio to be read
+            # as "cost went down".
+            "model_call_count": len(usage_ledger),
+            "uncached_llm_tokens_per_call": (
+                round(uncached_llm_tokens / len(usage_ledger), 1) if usage_ledger else 0
+            ),
+            "cost_usd_per_model_call": (
+                round(estimated_cost_usd / len(usage_ledger), 6) if usage_ledger else 0
+            ),
             "model_provider_configured": model_configured,
             "model_provider": model_provider.provider if model_provider else "invalid",
             "model": model_provider.model if model_provider else "invalid",
