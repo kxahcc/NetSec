@@ -43,8 +43,10 @@ from .operator_intake import (
     OperatorIntakeCommitRequest,
 )
 from .probe_spec_registry import (
-    load_probe_specs,
+    merged_probe_specs,
+    probe_spec_execution_mode,
 )
+from .probe_specs import CLASS_PROBE_SPECS
 from .runtime_status import control_plane_contract
 from .tool_capabilities import (
     AgentToolCapabilityCatalog,
@@ -570,7 +572,14 @@ def register_platform_routes(
         )
     @app.get("/probe-specs")
     def list_probe_specs() -> dict[str, Any]:
-        return {"specs": load_probe_specs(), "count": len(load_probe_specs())}
+        specs = merged_probe_specs()
+        rows: dict[str, dict[str, Any]] = {}
+        for spec_key, spec in specs.items():
+            row = dict(spec)
+            row["execution_mode"] = probe_spec_execution_mode(spec, spec_key=spec_key)
+            row["builtin"] = spec_key in CLASS_PROBE_SPECS
+            rows[spec_key] = row
+        return {"specs": rows, "count": len(rows)}
     @app.post("/retention:run")
     def run_retention_route(
         dry_run: bool = Query(default=True),

@@ -22,7 +22,7 @@ def test_lookup_recomputes_when_cached_ids_belong_to_another_engagement(store, m
         cve_intel,
         "lookup_cve_candidates",
         lambda component, version, knowledge_lookup=None: [
-            {"cve_id": "CVE-TEST-1", "severity": "high", "summary": "test", "source": "test", "confidence": "high"}
+            {"cve_id": "CVE-2026-0001", "severity": "high", "summary": "test", "source": "test", "confidence": "high"}
         ],
     )
     req = CveLookupRequest(component="apache", version="2.4.25", fingerprint_snapshot={})

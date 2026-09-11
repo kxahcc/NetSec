@@ -34,6 +34,7 @@ from agent.integrations.mcp import (
 from netsec_v2_contracts import ToolResourceReadResponse
 from .external_policy import load_tool_policy
 from .context_planner import _required_tool_ids
+from .probe_spec_registry import normalize_probe_spec_lists, probe_spec_execution_mode
 from .route_health import RouteHealthRegistry
 
 __all__ = [
@@ -3783,16 +3784,27 @@ def _normalize_final_agent_response(
         for item in proposed_probe_specs:
             if not isinstance(item, dict):
                 continue
+            url_hints, executor = normalize_probe_spec_lists(item)
+            normalized_item = {
+                **item,
+                "url_hint": url_hints,
+                "executor": executor,
+            }
             cleaned.append(
                 {
-                    "class": str(item.get("class") or "").strip()[:100],
-                    "probe_template": str(item.get("probe_template") or "")[:4000],
-                    "verdict_markers": [str(m)[:64] for m in (item.get("verdict_markers") or ())],
-                    "category": str(item.get("category") or "")[:100],
-                    "cwe": str(item.get("cwe") or "")[:40],
-                    "risk_level": str(item.get("risk_level") or "medium")[:40],
-                    "evidence_standard": str(item.get("evidence_standard") or "")[:600],
-                    "reason": str(item.get("reason") or "")[:600],
+                    "class": str(normalized_item.get("class") or "").strip()[:100],
+                    "probe_template": str(normalized_item.get("probe_template") or "")[:4000],
+                    "verdict_markers": [
+                        str(marker)[:64] for marker in (normalized_item.get("verdict_markers") or ())
+                    ],
+                    "category": str(normalized_item.get("category") or "")[:100],
+                    "cwe": str(normalized_item.get("cwe") or "")[:40],
+                    "risk_level": str(normalized_item.get("risk_level") or "medium")[:40],
+                    "evidence_standard": str(normalized_item.get("evidence_standard") or "")[:600],
+                    "reason": str(normalized_item.get("reason") or "")[:600],
+                    "url_hint": url_hints,
+                    "executor": executor,
+                    "execution_mode": probe_spec_execution_mode(normalized_item),
                     "source_engagement": str(envelope.get("engagement_id") or ""),
                 }
             )

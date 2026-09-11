@@ -376,6 +376,7 @@ _VERDICT_MARKERS: dict[str, str | None] = {
     "SETUP_UNAUTH=1": "setup_unauth",
     "NOT_PRESENT": None,
 }
+_BASE_VERDICT_MARKERS = dict(_VERDICT_MARKERS)
 
 def _registry_specs() -> tuple[dict[str, Any], ...]:
     """Build completion-layer specs from the declarative class registry."""
@@ -399,17 +400,51 @@ def _registry_specs() -> tuple[dict[str, Any], ...]:
     return tuple(rows)
 
 
-_REGISTRY_SPECS = _registry_specs()
+_BASE_REGISTRY_SPECS = _registry_specs()
+_REGISTRY_SPECS = _BASE_REGISTRY_SPECS
+_REGISTRY_REFRESH_STAMP: tuple[int, int] | None = None
 
 
-def _extend_registry_from_approved_specs() -> None:
+def _probe_spec_file_stamp() -> tuple[int, int]:
+    """Cheap fingerprint of the approved probe-spec file (mtime, size)."""
+    try:
+        from .probe_spec_registry import PROBE_SPECS_PATH  # noqa: PLC0415
+
+        stat = PROBE_SPECS_PATH.stat()
+    except Exception:  # noqa: BLE001 - missing file simply means "no custom specs"
+        return (0, 0)
+    return (int(stat.st_mtime_ns), int(stat.st_size))
+
+
+def refresh_evidence_signal_registry(
+    *, force: bool = False
+) -> tuple[dict[str, Any], ...]:
     """Agent/operator-approved probe specs (configs/probe-specs.yaml) extend
-    the completion registry so their verdict markers confirm like built-ins."""
-    global _REGISTRY_SPECS
+    the completion registry so their verdict markers confirm like built-ins.
+
+    The registry is refreshed from a clean built-in baseline on every call.
+    This matters for long-lived API processes and tests that approve a probe
+    after module import: repeated refreshes must not duplicate rows or retain
+    rejected/removed custom specs.
+
+    ``collect_signal_findings`` runs on hot projection paths, so an unchanged
+    ``probe-specs.yaml`` is detected with a single ``stat`` instead of a YAML
+    parse.  Approving or rejecting a spec rewrites the file, which changes the
+    stamp and triggers a real refresh; callers can also pass ``force=True``.
+    """
+    global _REGISTRY_SPECS, _REGISTRY_REFRESH_STAMP
+    stamp = _probe_spec_file_stamp()
+    if not force and stamp == _REGISTRY_REFRESH_STAMP:
+        return _REGISTRY_SPECS
+    _VERDICT_MARKERS.clear()
+    _VERDICT_MARKERS.update(_BASE_VERDICT_MARKERS)
+    _REGISTRY_SPECS = _BASE_REGISTRY_SPECS
     try:
         from .probe_spec_registry import load_probe_specs  # noqa: PLC0415
 
         for cls, spec in load_probe_specs().items():
+            if cls in CLASS_PROBE_SPECS:
+                continue
             markers = spec.get("verdict_markers") or ()
             if not isinstance(markers, (list, tuple)):
                 markers = (markers,)
@@ -432,10 +467,17 @@ def _extend_registry_from_approved_specs() -> None:
                 },
             )
     except Exception:  # noqa: BLE001 - registry extension is best-effort
-        pass
+        return _REGISTRY_SPECS
+    _REGISTRY_REFRESH_STAMP = stamp
+    return _REGISTRY_SPECS
 
 
-_extend_registry_from_approved_specs()
+def _extend_registry_from_approved_specs() -> None:
+    """Backward-compatible alias for callers and older tests."""
+    refresh_evidence_signal_registry()
+
+
+refresh_evidence_signal_registry()
 
 
 _JS_SOURCE_SPEC: dict[str, Any] = {
@@ -587,6 +629,7 @@ def _artifact_stdout(uri: str) -> str:
 def collect_signal_findings(events: Iterable[Any]) -> tuple[dict[str, Any], ...]:
     """Return evidence-grounded confirmed findings from deterministic signals
     (raw probe patterns or the VERDICT:<CLASS>_CONFIRMED probe contract)."""
+    refresh_evidence_signal_registry()
     envelopes = _collect_tool_envelopes(events)
     found: dict[str, dict[str, Any]] = {}
     all_specs = (*_SIGNAL_PATTERNS, *_REGISTRY_SPECS, _JS_SOURCE_SPEC)

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Deterministic system-side class probes (Phase R capability adapter, minimal).
+"""Deterministic system-side class probes (Phase R capability adapter).
 
 The host model discovers channels and may or may not produce proof-quality
 probe output. For capability classes whose confirmation must not depend on
@@ -8,7 +8,7 @@ can run a bounded, spec-driven probe itself and emit the same VERDICT markers
 the deterministic completion layer confirms from tool envelopes.
 
 Design rules:
-- driven by CLASS_PROBE_SPECS (one spec entry per class; no per-target code);
+- built-in probes and approved bounded HTTP adapters are data-driven;
 - bounded timeouts and request counts; best-effort: a failed probe leaves the
   channel in its prior state and never fabricates a positive;
 - evidence is written through the standard envelope contract so the report
@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .probe_specs import CLASS_PROBE_SPECS
+from .probe_spec_registry import merged_probe_specs, probe_spec_execution_mode
 
 _UA = "Mozilla/5.0 (X11; Linux x86_64) NetSec-CapabilityProbe/1"
 
@@ -49,6 +50,7 @@ def _http_open(
     url: str,
     *,
     data: dict[str, str] | bytes | None = None,
+    method: str | None = None,
     cookie_jar: http.cookiejar.CookieJar | None = None,
     timeout: float = 15.0,
 ) -> tuple[int, list[str], str]:
@@ -64,6 +66,7 @@ def _http_open(
     req = urllib.request.Request(
         url,
         data=body,
+        method=method,
         headers={"User-Agent": _UA, "Content-Type": "application/x-www-form-urlencoded"},
     )
     try:
@@ -363,6 +366,56 @@ def probe_dom_xss(
     )
 
 
+def probe_bounded_http_marker(
+    spec_key: str,
+    channel_url: str,
+    spec: dict[str, Any],
+) -> ProbeOutcome:
+    """Run the only custom deterministic adapter: read-only HTTP markers."""
+    executor = spec.get("executor") if isinstance(spec, dict) else None
+    if not isinstance(executor, dict) or executor.get("kind") != "http_marker":
+        return ProbeOutcome(spec_key, channel_url, False, [], "probe spec is guidance-only")
+    method = str(executor.get("method") or "GET").strip().upper()
+    status_codes = {
+        int(code)
+        for code in (executor.get("status_codes") or [200])
+        if isinstance(code, int) and 100 <= code <= 599
+    }
+    response_markers = [
+        str(marker).strip()
+        for marker in (executor.get("response_markers") or ())
+        if str(marker).strip()
+    ]
+    status, _headers, body = _http_open(
+        channel_url,
+        method=method,
+        timeout=15.0,
+    )
+    matched = [
+        marker
+        for marker in response_markers
+        if marker.casefold() in body.casefold()
+    ]
+    confirmed = status in status_codes and bool(response_markers) and len(matched) == len(response_markers)
+    marker = f"{spec_key.upper()}_CONFIRMED"
+    markers = [marker, *matched] if confirmed else []
+    summary = (
+        f"{spec_key} bounded HTTP probe: {method} {channel_url} -> HTTP {status}; "
+        f"matched {len(matched)}/{len(response_markers)} response marker(s)"
+    )
+    return ProbeOutcome(
+        spec_key=spec_key,
+        channel_url=channel_url,
+        ok=confirmed,
+        markers=markers,
+        summary=summary,
+        artifact_text=(
+            f"{summary}\nstatus={status}\n"
+            f"response_length={len(body)}\nmatched={json.dumps(matched, ensure_ascii=False)}"
+        ),
+    )
+
+
 def discover_credentials(events: Iterable[Any]) -> list[tuple[str, str]]:
     """Best-effort extraction of credentials from run evidence (default-credential
     findings usually state them as user/pass pairs)."""
@@ -424,6 +477,30 @@ def discover_class_urls(events: Iterable[Any], spec_key: str) -> list[str]:
     return found
 
 
+def discover_spec_urls(
+    events: Iterable[Any],
+    spec_key: str,
+    spec: dict[str, Any],
+) -> list[str]:
+    """Find observed URLs matching an approved spec's path hints."""
+    hints = [
+        str(hint).strip().casefold().strip("/")
+        for hint in (spec.get("url_hint") or ())
+        if str(hint).strip()
+    ]
+    if not hints:
+        return []
+    blob = "\n".join(json.dumps(e, ensure_ascii=False, default=str) for e in events)
+    found: list[str] = []
+    for match in re.finditer(r"https?://[^\s\x22\x27<>]+", blob):
+        url = match.group(0).rstrip(".,;:)]}>")
+        path = urllib.parse.urlsplit(url).path.casefold().strip("/")
+        if any(hint in path or hint in url.casefold() for hint in hints):
+            if url not in found:
+                found.append(url)
+    return found
+
+
 def run_class_probe(
     spec_key: str,
     channel_url: str,
@@ -434,6 +511,10 @@ def run_class_probe(
     cookie_jar_dir: str = "",
     cookie_jar_paths: list[str] | None = None,
 ) -> ProbeOutcome:
+    specs = merged_probe_specs()
+    spec = specs.get(spec_key)
+    if spec is None:
+        return ProbeOutcome(spec_key, channel_url, False, [], f"unknown class spec {spec_key}")
     creds = credentials or []
     jars = cookie_jar_paths or []
     if spec_key == "setup_unauth":
@@ -460,4 +541,12 @@ def run_class_probe(
             return ProbeOutcome(spec_key, channel_url, False, [], "no usable cookie jar or credentials to authenticate DOM XSS probe")
         jar_path = _write_netscape_jar(jar, str(Path(cookie_jar_dir) / "capability_dom_jar.txt"))
         return probe_dom_xss(channel_url, base_url=base_url, cookie_jar_path=jar_path, browser_script=browser_script)
-    return ProbeOutcome(spec_key, channel_url, False, [], f"unknown class spec {spec_key}")
+    if probe_spec_execution_mode(spec, spec_key=spec_key) == "bounded_http_marker":
+        return probe_bounded_http_marker(spec_key, channel_url, spec)
+    return ProbeOutcome(
+        spec_key,
+        channel_url,
+        False,
+        [],
+        "approved probe spec is guidance-only; the Agent must execute its template",
+    )

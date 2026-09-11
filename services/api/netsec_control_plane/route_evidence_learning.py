@@ -10,6 +10,7 @@ from .evidence_learning import (
     EVIDENCE_LEARNED_PATH,
     _read_evidence_learned,
     _write_evidence_learned,
+    evidence_learned_rows,
 )
 
 
@@ -51,7 +52,28 @@ def register_evidence_learning_routes(
     @app.get("/evidence-learning")
     def list_evidence_learning() -> dict[str, Any]:
         entries = list(_read_evidence_learned())
-        return {"entries": entries, "count": len(entries), "path": str(EVIDENCE_LEARNED_PATH)}
+        return {
+            "entries": entries,
+            "count": len(entries),
+            "path": str(EVIDENCE_LEARNED_PATH),
+            "kind": "evidence_pattern",
+            "cve_lookup_eligible": False,
+            "reusable_in": ["host_agent_guidance", "evidence_pattern_lookup"],
+        }
+    @app.get("/evidence-learning:lookup")
+    def lookup_evidence_learning(
+        component: str = Query(default="", max_length=200),
+        version: str = Query(default="", max_length=200),
+    ) -> dict[str, Any]:
+        rows = list(evidence_learned_rows(component, version))
+        return {
+            "kind": "evidence_pattern",
+            "component": component.strip(),
+            "version": version.strip(),
+            "entries": rows,
+            "count": len(rows),
+            "cve_lookup_eligible": False,
+        }
     @app.post("/evidence-learning/{entry_id}:approve")
     def approve_evidence_learning(entry_id: str) -> dict[str, Any]:
         _require_admin()

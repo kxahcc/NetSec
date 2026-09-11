@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -22,7 +22,14 @@ from netsec_v2_contracts import (
     WebSurface,
 )
 
-from .models import NetSecSkill, SkillApplicability, SkillKind, SkillReview, SkillStatus
+from .models import (
+    NetSecSkill,
+    SkillApplicability,
+    SkillKind,
+    SkillQualification,
+    SkillReview,
+    SkillStatus,
+)
 from .registry import load_skill_file
 
 SECRET_PATTERNS = (
@@ -125,6 +132,7 @@ class SkillDistillationInput:
     evidence_refs: tuple[EvidenceReference, ...]
     host_runs: tuple[HostRunRecord, ...] = ()
     existing_skills: tuple[NetSecSkill, ...] = ()
+    qualification: SkillQualification = field(default_factory=SkillQualification)
 
 
 class SkillDistiller:
@@ -182,6 +190,7 @@ class SkillDistiller:
                 reviewed_at=None,
                 notes="Auto-distilled draft. Requires operator review before approval.",
             ),
+            qualification=source.qualification,
             body=body,
         )
         duplicates = _duplicate_candidates(skill, source.existing_skills)
@@ -194,7 +203,10 @@ class SkillDistiller:
             duplicates=duplicates,
             require_evidence=require_evidence,
         )
-        ready_for_review = all(check.passed or check.severity != "blocker" for check in checks)
+        ready_for_review = (
+            source.qualification.status == "eligible"
+            and all(check.passed or check.severity != "blocker" for check in checks)
+        )
         return SkillDistillationResult(
             skill=skill,
             checks=checks,
@@ -344,6 +356,7 @@ class SkillDraftStore:
                     "checks": [check.model_dump(mode="json") for check in result.checks],
                     "duplicate_candidates": list(result.duplicate_candidates),
                     "redacted_targets": list(result.redacted_targets),
+                    "qualification": result.skill.qualification.model_dump(mode="json"),
                     "markdown_path": str(path),
                     "created_at": _utc_now().isoformat(),
                 },
@@ -373,14 +386,19 @@ class SkillDraftStore:
         checks: tuple[SkillDistillationCheck, ...] = ()
         duplicate_candidates: tuple[str, ...] = ()
         redacted_targets: tuple[str, ...] = ()
-        ready_for_review = skill.review.sanitized
+        ready_for_review = (
+            skill.review.sanitized
+            and skill.qualification.status == "eligible"
+        )
         manifest_string: str | None = None
         if manifest_path.exists():
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             checks = tuple(SkillDistillationCheck.model_validate(item) for item in manifest.get("checks", ()))
             duplicate_candidates = tuple(str(item) for item in manifest.get("duplicate_candidates", ()))
             redacted_targets = tuple(str(item) for item in manifest.get("redacted_targets", ()))
-            ready_for_review = bool(manifest.get("ready_for_review", ready_for_review))
+            ready_for_review = bool(manifest.get("ready_for_review", ready_for_review)) and (
+                skill.qualification.status == "eligible"
+            )
             manifest_string = str(manifest_path)
         return SkillDraftRecord(
             skill=skill,
@@ -398,13 +416,24 @@ class SkillDraftStore:
         *,
         actor_id: str,
         notes: str | None = None,
+        qualification: SkillQualification | None = None,
     ) -> tuple[NetSecSkill, Path]:
+        if qualification is not None:
+            # The control plane owns qualification and recomputes it from the
+            # live Engagement at review time.  Refreshing before approval means
+            # a stale manifest can never unlock publication of a Skill whose
+            # target coverage or lineage has since changed.
+            self.refresh_qualification(skill_name, qualification)
         record = self.get_draft_record(skill_name)
         draft = record.skill
         if not record.manifest_path:
             raise ValueError("draft manifest is required before approval")
         if not record.ready_for_review:
             raise ValueError("draft is not ready for review")
+        if record.skill.qualification.status != "eligible":
+            raise ValueError(
+                "draft is not qualified as a complete target experience"
+            )
         if not draft.review.sanitized:
             raise ValueError("draft must pass sanitization checks before approval")
         if _secret_hits(skill_to_markdown(draft)):
@@ -429,6 +458,56 @@ class SkillDraftStore:
         draft_path = self.draft_root / _safe_path_part(approved.name) / "SKILL.md"
         draft_path.write_text(skill_to_markdown(approved), encoding="utf-8")
         return approved, path
+
+    def refresh_qualification(
+        self,
+        skill_name: str,
+        qualification: SkillQualification,
+    ) -> SkillDraftRecord:
+        """Persist a control-plane recomputed qualification onto a draft.
+
+        Drafts keep their markdown body and distillation checks; only the
+        qualification block and the derived ``ready_for_review`` flag are
+        rewritten so the draft file, the manifest and every UI projection
+        agree with the current Engagement state.
+        """
+        draft_dir = self.draft_root / _safe_path_part(skill_name)
+        path = draft_dir / "SKILL.md"
+        if not path.exists():
+            raise FileNotFoundError(f"unknown skill draft {skill_name}")
+        skill = load_skill_file(path)
+        eligible = qualification.status == "eligible"
+        updated = skill.model_copy(
+            update={"qualification": qualification, "updated_at": _utc_now()}
+        )
+        path.write_text(skill_to_markdown(updated), encoding="utf-8")
+        manifest_path = draft_dir / "DISTILLATION.json"
+        manifest: dict[str, Any] = {}
+        if manifest_path.exists():
+            try:
+                loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                loaded = None
+            if isinstance(loaded, dict):
+                manifest = loaded
+        checks = tuple(
+            SkillDistillationCheck.model_validate(item)
+            for item in manifest.get("checks", ())
+        )
+        manifest.update(
+            {
+                "qualification": qualification.model_dump(mode="json"),
+                "ready_for_review": eligible
+                and updated.review.sanitized
+                and all(check.passed or check.severity != "blocker" for check in checks),
+                "markdown_path": str(path),
+            }
+        )
+        manifest_path.write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        return self.get_draft_record(skill_name)
 
     def reject_draft(
         self,
@@ -519,6 +598,7 @@ def _standard_skill_frontmatter(skill: NetSecSkill) -> dict[str, Any]:
         frontmatter["risk"] = skill.risk.value
     if skill.evidence_requirements:
         frontmatter["evidence_requirements"] = list(skill.evidence_requirements)
+    frontmatter["qualification"] = skill.qualification.model_dump(mode="json")
     if skill.review.reviewed_by or skill.review.sanitized or skill.review.notes:
         review: dict[str, Any] = {"sanitized": skill.review.sanitized}
         if skill.review.reviewed_by:
@@ -739,6 +819,20 @@ def _distillation_checks(
             passed=not duplicates,
             severity="warning" if duplicates else "info",
             detail="No matching approved/draft Skill name was found." if not duplicates else "Potential duplicate Skill exists.",
+        ),
+        SkillDistillationCheck(
+            check_id="complete_target_qualification",
+            passed=source.qualification.status == "eligible",
+            severity="info" if source.qualification.status == "eligible" else "blocker",
+            detail=(
+                "The complete target workflow, coverage, evidence lineage and report lineage are present."
+                if source.qualification.status == "eligible"
+                else "This is a stage candidate and cannot be published as a whole-target Experience Skill: "
+                + (
+                    "; ".join(source.qualification.reasons)
+                    or "complete target qualification has not been established."
+                )
+            ),
         ),
     )
 

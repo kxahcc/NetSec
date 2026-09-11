@@ -1,12 +1,15 @@
 # -*- coding: utf-8 -*-
-"""Evidence-derived learning: confirmed findings -> learned pattern/CVE and
-payload candidates that later tests retrieve and reuse.
+"""Evidence-derived learning: confirmed findings -> reusable evidence-pattern
+and payload candidates that later tests retrieve and reuse.
 
 The learning loop is: test evidence (vulnerability patterns, PoC, validation
 conditions) -> distill -> human review -> learned store -> reuse in later
-tests.  This module provides the write path (distill from confirmed findings)
-and the read path (lookup + model-visible suggestions).  It complements the
-existing external-MCP CVE learning and the agent-validated payload learning.
+tests.  Evidence patterns are deliberately separate from known-CVE
+intelligence: they describe how this system verified a vulnerability class and
+must never be represented as a CVE identifier.  This module provides the write
+path (distill from confirmed findings) and the read path (pattern lookup +
+model-visible suggestions).  It complements the external-MCP/curated CVE
+learning and the agent-validated payload learning.
 """
 from __future__ import annotations
 
@@ -185,7 +188,11 @@ def distill_evidence_learned(
 
 
 def evidence_learned_rows(component: str = "", version: str = "") -> tuple[dict[str, Any], ...]:
-    """Approved evidence-learned entries for lookup/suggestion surfaces."""
+    """Return approved evidence patterns for lookup and guidance surfaces.
+
+    These rows are intentionally not part of ``cve_lookup``.  A pattern may
+    carry a CWE or vulnerability category, but neither is a CVE identifier.
+    """
     component_key = str(component or "").strip().lower()
     version_key = str(version or "").strip()
     rows: list[dict[str, Any]] = []
@@ -202,14 +209,24 @@ def evidence_learned_rows(component: str = "", version: str = "") -> tuple[dict[
 
 
 def suggested_learning_summary(component: str = "", version: str = "") -> str:
-    """Compact model-visible summary of approved learning for a target
-    (evidence patterns + approved verified payloads)."""
+    """Render separate model-visible sections for approved reusable learning."""
     rows = evidence_learned_rows(component, version)
-    lines = []
+    pattern_lines: list[str] = []
     for r in rows[:8]:
         cwe = str(r.get("cwe") or "")
-        lines.append(
-            f"- {str(r.get('category') or '')} ({cwe}) {str(r.get('title') or '')[:80]}"
+        verification = str(r.get("verification") or "").strip()
+        refs = ", ".join(str(ref) for ref in (r.get("evidence_refs") or ())[:3])
+        detail = f"; 验证条件：{verification[:180]}" if verification else ""
+        evidence = f"; 证据：{refs}" if refs else ""
+        pattern_lines.append(
+            f"- 证据模式：{str(r.get('category') or '')} ({cwe or 'CWE 未记录'}) "
+            f"{str(r.get('title') or '')[:80]}{detail}{evidence}"
+        )
+    sections: list[str] = []
+    if pattern_lines:
+        sections.append(
+            "已批准证据模式（仅用于验证指导，不是 CVE，也不会由 cve_lookup 返回）：\n"
+            + "\n".join(pattern_lines)
         )
     try:
         from .payload_generator import _read_learned_payloads  # noqa: PLC0415
@@ -218,11 +235,12 @@ def suggested_learning_summary(component: str = "", version: str = "") -> str:
         ]
         if payloads:
             classes = sorted({str(e.get("payload_class") or "") for e in payloads})
-            lines.append(
-                f"- 已验证 payload 学习（approved {len(payloads)} 条，类别：{', '.join(classes[:8])}）"
+            sections.append(
+                f"已批准 Payload 学习（{len(payloads)} 条，类别：{', '.join(classes[:8])}；"
+                "具体值须通过 payload_generate 获取并再次绑定目标证据）"
             )
     except Exception:  # noqa: BLE001 - payload hints are best-effort
         pass
-    if not lines:
+    if not sections:
         return ""
-    return "已沉淀学习（approved，可复用）：\n" + "\n".join(lines)
+    return "\n\n".join(sections)

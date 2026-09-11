@@ -1,18 +1,22 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { CloseCircleOutlined, EyeOutlined, FileTextOutlined, ReloadOutlined, SettingOutlined } from "@ant-design/icons";
-import { Button, Input, Select, Space } from "antd";
+import { Button, Input, Select, Space, Tooltip } from "antd";
 
 import { Badge, Empty, Panel } from "./ui";
 import { AdvancedSection } from "./product-workspace";
 import { useI18n } from "../i18n";
 import { compact, runtimeTaskTone } from "../ui-format";
+import { toolLabel } from "./agent-conversation-labels";
 import type { HostRecoveryPanelProps } from "./host-evidence-types";
 import {
   budgetStatusLabel,
+  checkpointDisplayLabel,
   controlActionLabel,
   hostEventLabel,
   hostPhaseLabel,
+  hostLatestProgressLabel,
+  hostStepLabel,
   routeSourceLabel,
 } from "./host-evidence-presentation";
 
@@ -57,11 +61,26 @@ export function RunRecoveryPanel(props: HostRecoveryPanelProps) {
             <>
               <div className="summary-strip">
                 <span>{hostPhaseLabel(hostRunRecovery.session_index.latest_phase || hostRunRecovery.flow.latest_phase || "idle", L)}</span>
-                <span>{L("generated.step")} {hostRunRecovery.session_index.latest_step_index || hostRunRecovery.flow.latest_step_index || 0}</span>
-                <span>{hostRunRecovery.session_index.checkpoint_count || hostRunRecovery.flow.checkpoint_count || 0} Checkpoint</span>
+                <span>
+                  {hostLatestProgressLabel(
+                    hostRunRecovery.session_index.latest_step_index || hostRunRecovery.flow.latest_step_index,
+                    hostRunRecovery.session_index.latest_phase || hostRunRecovery.flow.latest_phase,
+                    L,
+                  )}
+                </span>
+                <span>
+                  {hostRunRecovery.session_index.checkpoint_count || hostRunRecovery.flow.checkpoint_count || 0}{" "}
+                  {L("generated.checkpoint.9528cb7f")}
+                </span>
                 <span>{hostRunRecovery.flow.resume_count || 0} {L("generated.resumeS")}</span>
                 <span>{hostRunRecovery.session_index.resume_ready ? L("generated.resumeReady") : L("generated.notReady.d7b5cfe8")}</span>
-                <span>{hostRunRecovery.session_index.source_run_id ? `fork ${compact(hostRunRecovery.session_index.source_run_id, 18)}` : L("generated.noFork")}</span>
+                <span>
+                  {hostRunRecovery.session_index.source_run_id ? (
+                    <Tooltip title={hostRunRecovery.session_index.source_run_id}>
+                      {L("generated.sourceRun")}: {compact(hostRunRecovery.session_index.source_run_id, 18)}
+                    </Tooltip>
+                  ) : L("generated.noFork")}
+                </span>
               </div>
               <div className="callout">
                 <p>
@@ -91,14 +110,14 @@ export function RunRecoveryPanel(props: HostRecoveryPanelProps) {
                     : ""}
                 </p>
                 <p>
-                  Tool Runtime{" "}
+                  <strong>{L("generated.hostToolRuntime")}</strong>{" "}
                   {hostRunRecovery.tool_runtime_manifest?.available ? (
                     <>
-                      {compact(hostRunRecovery.tool_runtime_manifest.runtime_model || "native", 36)}
-                      {" · "}{L("generated.native")} {hostRunRecovery.tool_runtime_manifest.registered_native_tool_count}
-                      {" / "}{L("generated.missing")}{" "}
+                      {L("generated.runtimeMode")}: {compact(hostRunRecovery.tool_runtime_manifest.runtime_model || "native", 36)}
+                      {" · "}{L("generated.registeredTools")} {hostRunRecovery.tool_runtime_manifest.registered_native_tool_count}
+                      {" · "}{L("generated.missingTools")}{" "}
                       {hostRunRecovery.tool_runtime_manifest.missing_native_tool_count}
-                      {" / "}{L("generated.externalMcp")}{" "}
+                      {" · "}{L("generated.externalToolConnections")}{" "}
                       {hostRunRecovery.tool_runtime_manifest.external_mcp_tool_count}
                     </>
                   ) : (
@@ -107,11 +126,11 @@ export function RunRecoveryPanel(props: HostRecoveryPanelProps) {
                 </p>
                 {hostRunRecovery.tool_runtime_manifest?.top_native_tools?.length ? (
                   <p>
-                    {L("generated.nativeTools")}{" "}
+                    {L("generated.availableTools")}{" "}
                     {hostRunRecovery.tool_runtime_manifest.top_native_tools.slice(0, 5).map((tool: any) => (
-                      <span className="badge" key={tool}>
-                        {compact(tool, 24)}
-                      </span>
+                      <Tooltip title={tool} key={tool}>
+                        <span className="badge">{toolLabel(String(tool), L)}</span>
+                      </Tooltip>
                     ))}
                   </p>
                 ) : null}
@@ -126,15 +145,19 @@ export function RunRecoveryPanel(props: HostRecoveryPanelProps) {
                   {hostRunRecovery.latest_recap ? ` · ${L("generated.recap")} ${compact(latestRecapHeadline(hostRunRecovery), 48) || L("generated.available")}` : ""}
                 </p>
                 <p>
-                  Skills {hostRunRecovery.session_index.recommended_skills.length} {L("generated.recommended")} /{" "}
-                  {hostRunRecovery.session_index.loaded_skills.length} {L("generated.loaded")}
+                  {L("generated.skillSummary", {
+                    value1: hostRunRecovery.session_index.recommended_skills.length,
+                    value2: hostRunRecovery.session_index.loaded_skills.length,
+                  })}
                   {hostRunRecovery.session_index.loaded_skills.length
                     ? ` · ${memoryNames(hostRunRecovery.session_index.loaded_skills.slice(0, 2))}`
                     : ""}
                 </p>
                 <p>
-                  Knowledge {hostRunRecovery.session_index.recommended_knowledge.length} {L("generated.recommended")} /{" "}
-                  {hostRunRecovery.session_index.loaded_knowledge.length} {L("generated.loaded")}
+                  {L("generated.knowledgeSummary", {
+                    value1: hostRunRecovery.session_index.recommended_knowledge.length,
+                    value2: hostRunRecovery.session_index.loaded_knowledge.length,
+                  })}
                   {hostRunRecovery.session_index.loaded_knowledge.length
                     ? ` · ${memoryNames(hostRunRecovery.session_index.loaded_knowledge.slice(0, 2))}`
                     : ""}
@@ -175,7 +198,8 @@ export function RunRecoveryPanel(props: HostRecoveryPanelProps) {
                     <p key={`${String(route.timestamp || index)}-${String(route.label || "route")}`}>
                       <strong>{llmRouteLabel(route)}</strong>
                       <span>
-                        {routeSourceLabel(String(route.source || "runtime"), L)} · {L("generated.step")} {String(route.step_index ?? "?")} ·{" "}
+                        {routeSourceLabel(String(route.source || "runtime"), L)} ·{" "}
+                        {hostStepLabel(route.step_index, route.phase || route.node_id, L)} ·{" "}
                         {route.fallback_used ? L("generated.fallback") : L("generated.primary")}
                       </span>
                     </p>
@@ -211,10 +235,12 @@ export function RunRecoveryPanel(props: HostRecoveryPanelProps) {
                   </thead>
                   <tbody>
                     {hostRunRecovery.checkpoint_summaries.length ? (
-                      hostRunRecovery.checkpoint_summaries.slice(-6).map((checkpoint: any) => (
+                      hostRunRecovery.checkpoint_summaries.slice(-6).map((checkpoint: any, index: number) => (
                         <tr key={checkpoint.checkpoint_id} className={checkpoint.is_latest ? "row-selected" : ""}>
                           <td>
-                            <strong>{checkpoint.checkpoint_id}</strong>
+                            <Tooltip title={checkpoint.checkpoint_id}>
+                              <strong>{checkpointDisplayLabel(index + 1, L)}</strong>
+                            </Tooltip>
                             {checkpoint.is_latest && <Badge tone="ready">{L("generated.latest.73438282")}</Badge>}
                             <div>
                               <Button size="small" onClick={() => setRecoveryCheckpointInput(checkpoint.checkpoint_id)}>
@@ -223,7 +249,7 @@ export function RunRecoveryPanel(props: HostRecoveryPanelProps) {
                             </div>
                           </td>
                           <td>
-                            {hostPhaseLabel(checkpoint.phase, L)} / {L("generated.step")} {checkpoint.step_index}
+                            {hostPhaseLabel(checkpoint.phase, L)} · {hostStepLabel(checkpoint.step_index, checkpoint.phase, L)}
                             <div className="muted">{hostEventLabel(checkpoint.event || "checkpoint", L)}</div>
                           </td>
                           <td>{checkpoint.pending_actions.map((action: string) => controlActionLabel(action, L)).join(", ") || "-"}</td>
@@ -242,9 +268,10 @@ export function RunRecoveryPanel(props: HostRecoveryPanelProps) {
               <h3>{L("generated.transcriptTail")}</h3>
               <div className="compact-list">
                 {hostRunRecovery.transcript_tail.length ? (
-                  hostRunRecovery.transcript_tail.slice(-6).reverse().map((entry: any) => (
-                    <p key={`${entry.timestamp}-${entry.event_type}`}>
-                      <strong>{hostEventLabel(entry.event_type, L)}</strong> {hostPhaseLabel(entry.phase, L)} / {L("generated.step")} {entry.step_index ?? "?"}
+                    hostRunRecovery.transcript_tail.slice(-6).reverse().map((entry: any) => (
+                      <p key={`${entry.timestamp}-${entry.event_type}`}>
+                        <strong>{hostEventLabel(entry.event_type, L)}</strong> {hostPhaseLabel(entry.phase, L)} ·{" "}
+                        {hostStepLabel(entry.step_index, entry.phase, L)}
                       <span>{compact(entry.summary, 132)}</span>
                     </p>
                   ))

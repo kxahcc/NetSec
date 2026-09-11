@@ -214,10 +214,17 @@ from .evidence_signals import artifact_stdout
 
 from .probe_specs import CLASS_PROBE_SPECS
 
-from .capability_probe_executor import discover_class_urls, discover_cookie_jars, discover_credentials, run_class_probe
+from .capability_probe_executor import (
+    discover_class_urls,
+    discover_cookie_jars,
+    discover_credentials,
+    discover_spec_urls,
+    run_class_probe,
+)
 
 from .probe_spec_registry import (
     merged_probe_specs,
+    probe_spec_execution_mode,
     process_proposed_specs,
 )
 
@@ -2154,6 +2161,7 @@ def _mission_conversation_graph_run_id(
 
 def _skill_draft_summary(record: SkillDraftRecord) -> SkillDraftSummary:
     summary = _skill_summary(record.skill)
+    qualification = record.skill.qualification
     return SkillDraftSummary(
         **summary.model_dump(mode="python"),
         ready_for_review=record.ready_for_review,
@@ -2161,6 +2169,14 @@ def _skill_draft_summary(record: SkillDraftRecord) -> SkillDraftSummary:
         duplicate_candidates=record.duplicate_candidates,
         redacted_targets=record.redacted_targets,
         manifest_path=record.manifest_path,
+        qualification_kind=qualification.kind,
+        qualification_status=qualification.status,
+        qualification_reasons=qualification.reasons,
+        covered_asset_count=len(qualification.covered_asset_ids),
+        target_asset_count=len(qualification.target_asset_ids),
+        evidence_lineage_count=len(qualification.evidence_lineage),
+        report_lineage_count=len(qualification.report_lineage),
+        terminal_run_ids=qualification.terminal_run_ids,
     )
 
 def _coverage_from_web_assessment_events(events: tuple[AgentEvent, ...]) -> tuple[dict[str, Any], ...]:
@@ -6014,6 +6030,7 @@ def _host_run_capability_probe_pass(
     browser_script = str(Path.cwd() / "services" / "web-intel-agent" / "netsec_web_intel_agent" / "browser_verify.py")
     probed: list[str] = []
     appended: list[AgentEvent] = []
+    specs = merged_probe_specs()
     candidates: dict[str, set[str]] = {}
     for ch in channels:
         if not isinstance(ch, dict):
@@ -6030,12 +6047,17 @@ def _host_run_capability_probe_pass(
         elif "setup" in blob or "install" in blob:
             key = "setup_unauth"
         url = str(ch.get("url") or "")
-        if key in CLASS_PROBE_SPECS and url:
+        if key in specs and url:
             candidates.setdefault(key, set()).add(url)
     # Deterministic fallback: discover candidate URLs straight from events so
     # system probes never depend on whether the run seeded a channel.
     for key in CLASS_PROBE_SPECS:
         for url in discover_class_urls(events, key):
+            candidates.setdefault(key, set()).add(url)
+    for key, spec in specs.items():
+        if probe_spec_execution_mode(spec, spec_key=key) != "bounded_http_marker":
+            continue
+        for url in discover_spec_urls(events, key, spec):
             candidates.setdefault(key, set()).add(url)
     # Deterministic module-profile fallback: seed class URLs from the lab
     # module index profile so probes never depend on event phrasing or on the
@@ -6051,7 +6073,7 @@ def _host_run_capability_probe_pass(
             key = "setup_unauth"
         else:
             key = _proof_channel_module_key(hint_text)
-        if key not in CLASS_PROBE_SPECS:
+        if key not in specs:
             continue
         for root in ("/vulnerabilities/", "/modules/", "/challenges/"):
             candidates.setdefault(key, set()).add(origin.rstrip("/") + root + name + "/")
@@ -6077,6 +6099,9 @@ def _host_run_capability_probe_pass(
         flush=True,
     )
     for key, urls in candidates.items():
+        if probe_spec_execution_mode(specs.get(key), spec_key=key) == "guidance_only":
+            print(f"[capability-probe] skip {key}: approved spec is guidance-only", flush=True)
+            continue
         if key in already and not force:
             print(f"[capability-probe] skip {key}: already confirmed", flush=True)
             continue
@@ -10235,6 +10260,13 @@ _STATEFUL_EVENT_PREFIXES = (
     "agent_runtime.task_released",
     "agent_runtime.host_stage_",
     "agent_runtime.session_",
+    # Worker-pool pause/resume is state-changing: it directly projects the
+    # session status (paused engagement => paused session) and is written by
+    # the budget gate, the operator pause/resume control and engagement
+    # creation.  Without it in the signature, a cached runtime snapshot taken
+    # while the pool was still paused is served for the whole cache TTL after
+    # the operator resumes, so the task centre and the session disagree.
+    "agent_runtime.worker_pool",
     "action_request.",
     "agent_framework.graph_run",
 )

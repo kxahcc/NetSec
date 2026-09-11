@@ -20,6 +20,7 @@ from .models import (
     SkillDiffRequest,
     SkillDiffResponse,
     SkillImportRequest,
+    SkillKind,
     SkillRollbackRequest,
     SkillReview,
     SkillStatus,
@@ -34,6 +35,25 @@ SECRET_PATTERNS = (
     re.compile(r"(?i)bearer\s+[a-z0-9_\-./+=]{16,}"),
     re.compile(r"AKIA[0-9A-Z]{16}"),
 )
+
+
+def _require_experience_qualification(skill: NetSecSkill, *, action: str) -> None:
+    """Experience Skills are whole-target reusable knowledge.
+
+    Plugin Skills keep the ordinary lifecycle.  An Experience Skill may only
+    reach ``approved`` when the control plane qualified it against a complete
+    target engagement, so lifecycle mutations cannot bypass the stage-candidate
+    boundary.
+    """
+    if skill.kind is not SkillKind.EXPERIENCE:
+        return
+    if skill.status is not SkillStatus.APPROVED:
+        return
+    if skill.qualification.status != "eligible":
+        raise ValueError(
+            f"{action} requires a complete target Experience qualification; "
+            "this Skill is a stage candidate and cannot be published"
+        )
 
 
 class SkillLifecycleStore:
@@ -75,6 +95,7 @@ class SkillLifecycleStore:
                 "updated_at": _utc_now(),
             }
         )
+        _require_experience_qualification(updated, action="publishing an approved Skill")
         return updated, self._write_runtime_skill(updated)
 
     def import_skill(self, request: SkillImportRequest) -> tuple[NetSecSkill, Path]:
@@ -99,6 +120,7 @@ class SkillLifecycleStore:
                 "updated_at": _utc_now(),
             }
         )
+        _require_experience_qualification(imported, action="importing an approved Skill")
         return imported, self._write_runtime_skill(imported)
 
     def export_skill(self, skill_name: str) -> SkillExportResponse:
@@ -176,6 +198,7 @@ class SkillLifecycleStore:
         )
         if restored.status is SkillStatus.APPROVED and not restored.review.sanitized:
             raise ValueError("rolled back approved Skill must be sanitized")
+        _require_experience_qualification(restored, action="rolling back to an approved Skill")
         return restored, self._write_runtime_skill(restored)
 
     def evaluate_skill(self, skill_name: str, request: SkillEvaluationRequest) -> SkillEvaluationResponse:

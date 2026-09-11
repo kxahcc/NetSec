@@ -29,6 +29,55 @@ CANDIDATES_PATH = _PROJECT_ROOT / "runtime" / "state" / "probe-spec-candidates.j
 _CLASS_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
 _MARKER_RE = re.compile(r"^[A-Z][A-Z0-9_]{2,63}$")
 _DANGEROUS = ("rm -rf", "DROP TABLE", "--force", "format c:")
+_SAFE_EXECUTOR_KINDS = {"http_marker"}
+_SAFE_HTTP_METHODS = {"GET", "HEAD"}
+
+
+def normalize_probe_spec_lists(item: dict[str, Any]) -> tuple[list[str], dict[str, Any] | None]:
+    """Normalize the user/model-facing list fields before validation or storage."""
+    raw_hints = item.get("url_hint") or ()
+    if isinstance(raw_hints, str):
+        raw_hints = [raw_hints]
+    hints = (
+        [str(hint).strip()[:80] for hint in raw_hints if str(hint).strip()]
+        if isinstance(raw_hints, (list, tuple))
+        else []
+    )
+    executor = item.get("executor")
+    normalized_executor = dict(executor) if isinstance(executor, dict) else None
+    if normalized_executor is not None:
+        method = str(normalized_executor.get("method") or "GET").strip().upper()
+        normalized_executor["method"] = method
+        markers = normalized_executor.get("response_markers") or ()
+        if isinstance(markers, str):
+            markers = [markers]
+        normalized_executor["response_markers"] = [
+            str(marker).strip()[:160]
+            for marker in markers
+            if str(marker).strip()
+        ] if isinstance(markers, (list, tuple)) else []
+        codes = normalized_executor.get("status_codes") or [200]
+        normalized_executor["status_codes"] = list(codes) if isinstance(codes, (list, tuple)) else []
+    return hints, normalized_executor
+
+
+def probe_spec_execution_mode(
+    spec: dict[str, Any] | None,
+    *,
+    spec_key: str = "",
+) -> str:
+    """Describe the actual post-approval capability of one probe spec.
+
+    A probe template is useful model guidance but is not executable code.
+    Only the explicitly validated, read-only ``http_marker`` adapter is
+    eligible for deterministic system-side execution.
+    """
+    if spec_key in CLASS_PROBE_SPECS:
+        return "builtin_deterministic"
+    executor = spec.get("executor") if isinstance(spec, dict) else None
+    if isinstance(executor, dict) and executor.get("kind") == "http_marker":
+        return "bounded_http_marker"
+    return "guidance_only"
 
 
 def load_probe_specs() -> dict[str, dict[str, Any]]:
@@ -87,6 +136,36 @@ def validate_proposed_spec(item: dict[str, Any]) -> list[str]:
     category = str(item.get("category") or "").strip()
     if not category:
         errors.append("category is required")
+    raw_executor = item.get("executor")
+    url_hints, executor = normalize_probe_spec_lists(item)
+    if not isinstance(item.get("url_hint") or (), (str, list, tuple)):
+        errors.append("url_hint must be a list of short path hints")
+    if any(len(hint) > 80 for hint in url_hints):
+        errors.append("url_hint values must be at most 80 characters")
+    if raw_executor is not None and not isinstance(raw_executor, dict):
+        errors.append("executor must be an object")
+    if executor is not None:
+        kind = str(executor.get("kind") or "").strip()
+        if kind not in _SAFE_EXECUTOR_KINDS:
+            errors.append("executor.kind must be http_marker")
+        method = str(executor.get("method") or "GET").strip().upper()
+        if method not in _SAFE_HTTP_METHODS:
+            errors.append("http_marker executor only permits GET or HEAD")
+        markers_to_match = executor.get("response_markers") or ()
+        if not isinstance(markers_to_match, (list, tuple)) or not markers_to_match:
+            errors.append("http_marker executor requires response_markers")
+        elif any(not str(marker).strip() or len(str(marker)) > 160 for marker in markers_to_match):
+            errors.append("response_markers must be short non-empty literal strings")
+        status_codes = executor.get("status_codes") or [200]
+        if not isinstance(status_codes, (list, tuple)) or not status_codes:
+            errors.append("http_marker executor requires status_codes")
+        elif any(not isinstance(code, int) or code < 100 or code > 599 for code in status_codes):
+            errors.append("status_codes must contain HTTP status integers")
+        if not url_hints:
+            errors.append("executable probe specs require at least one url_hint")
+    cls = str(item.get("class") or "").strip()
+    if cls in CLASS_PROBE_SPECS:
+        errors.append("custom probe specs cannot replace built-in probe classes")
     return errors
 
 
@@ -121,7 +200,13 @@ def process_proposed_specs(events: Iterable[Any]) -> int:
         engagement_id = str(item.get("source_engagement") or item.get("engagement_id") or "")
         if not cls or not engagement_id:
             continue
-        errors = validate_proposed_spec(item)
+        normalized_hints, normalized_executor = normalize_probe_spec_lists(item)
+        normalized_item = {
+            **item,
+            "url_hint": normalized_hints,
+            "executor": normalized_executor,
+        }
+        errors = validate_proposed_spec(normalized_item)
         candidate_id = _candidate_id(cls, engagement_id)
         if candidate_id in existing:
             continue
@@ -136,6 +221,9 @@ def process_proposed_specs(events: Iterable[Any]) -> int:
                 "risk_level": str(item.get("risk_level") or "medium"),
                 "evidence_standard": str(item.get("evidence_standard") or ""),
                 "reason": str(item.get("reason") or ""),
+                "url_hint": normalized_hints,
+                "executor": normalized_executor,
+                "execution_mode": probe_spec_execution_mode(normalized_item),
                 "source_engagement": engagement_id,
                 "validation_errors": errors,
                 "status": "validated" if not errors else "invalid",
@@ -159,6 +247,8 @@ def approve_candidate(candidate_id: str) -> dict[str, Any]:
         raise ValueError("candidate has validation errors: " + "; ".join(target["validation_errors"]))
     cls = str(target.get("class") or "")
     specs = load_probe_specs()
+    if cls in CLASS_PROBE_SPECS:
+        raise ValueError(f"probe spec {cls} is a built-in class and cannot be replaced")
     if cls in specs:
         raise ValueError(f"probe spec {cls} already exists")
     specs[cls] = {
@@ -170,6 +260,13 @@ def approve_candidate(candidate_id: str) -> dict[str, Any]:
         "verdict_markers": [str(m) for m in (target.get("verdict_markers") or ())],
         "raw_patterns": [],
         "evidence_standard": str(target.get("evidence_standard") or ""),
+        "url_hint": [
+            str(hint).strip()
+            for hint in (target.get("url_hint") or ())
+            if str(hint).strip()
+        ],
+        "executor": dict(target["executor"]) if isinstance(target.get("executor"), dict) else None,
+        "execution_mode": probe_spec_execution_mode(target, spec_key=cls),
         "proposed_by": str(target.get("proposed_by") or "agent"),
         "source_engagement": str(target.get("source_engagement") or ""),
         "approved_at": datetime.now(timezone.utc).isoformat(),

@@ -154,14 +154,23 @@ export function useSkillActions({
       source_run_id: currentEngagementId,
       success_level: skillForm.successLevel,
       include_host_runs: true,
-    })) as { result?: { ready_for_review?: boolean; checks?: Array<{ passed?: boolean; detail?: string }> } };
+    })) as {
+      result?: { ready_for_review?: boolean; checks?: Array<{ passed?: boolean; detail?: string }> };
+      event?: { payload?: { qualification?: { reasons?: string[] } } };
+    };
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.skills, exact: true }),
       refreshSkillDrafts(),
     ]);
     if (!payload.result?.ready_for_review) {
-      const reason = payload.result?.checks?.find((check) => check.passed === false)?.detail;
-      setSkillNotice(L("skills.notice.draftBlocked", { reason: reason || L("skills.value.draftChecksFailed") }));
+      const reason =
+        payload.event?.payload?.qualification?.reasons?.[0]
+        || payload.result?.checks?.find((check) => check.passed === false)?.detail;
+      setSkillNotice(
+        L("skills.notice.draftStageCandidate", {
+          reason: reason || L("skills.value.draftChecksFailed"),
+        }),
+      );
       return;
     }
     setSkillNotice(L("skills.notice.draftCreated"));

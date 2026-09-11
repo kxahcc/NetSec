@@ -558,73 +558,206 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem 0.7rem;
-  align-items: baseline;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.technology-inventory-summary-copy {
+  display: grid;
+  min-width: 0;
+  gap: 0.18rem;
+}
+
+.technology-inventory-summary-copy strong {
+  color: var(--ink);
+}
+
+.technology-inventory-summary-metrics {
+  display: flex;
+  min-width: 0;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .technology-inventory-summary .badge {
   white-space: nowrap;
 }
 
-.technology-inventory-scroll {
+.technology-inventory-controls,
+.asset-inventory-controls {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  gap: 0.45rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.technology-inventory-controls .ant-input,
+.technology-inventory-controls .ant-select,
+.asset-inventory-controls .ant-input,
+.asset-inventory-controls .ant-select {
+  min-width: 170px;
+  max-width: 100%;
+}
+
+.technology-inventory-controls .ant-input {
+  flex: 1 1 250px;
+}
+
+.asset-inventory-controls .ant-input {
+  flex: 1 1 280px;
+}
+
+.technology-inventory-controls .ant-select,
+.asset-inventory-controls .ant-select {
+  flex: 0 1 190px;
+}
+
+.asset-sort-button {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  gap: 0.25rem;
+  align-items: center;
+  padding-inline: 0.35rem;
+  color: var(--muted);
+  font-weight: 700;
+  white-space: normal;
+}
+
+.asset-sort-button:hover,
+.asset-sort-button:focus-visible {
+  color: var(--ink);
+  background: rgba(37, 99, 235, 0.06);
+}
+
+.technology-inventory-pagination {
+  margin: 0;
+}
+
+.technology-inventory-groups {
+  display: grid;
+  min-width: 0;
+  gap: 0.65rem;
+}
+
+.technology-inventory-group {
   width: 100%;
   max-width: 100%;
-  overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: #fff;
 }
 
-.technology-inventory-table {
-  min-width: 780px;
-}
-
-.technology-inventory-row {
-  display: grid;
-  grid-template-columns:
-    minmax(190px, 1.25fr)
-    minmax(88px, 0.7fr)
-    minmax(80px, 0.65fr)
-    minmax(160px, 1.2fr)
-    92px
-    72px;
-  gap: 0.7rem;
-  align-items: start;
-  padding: 0.68rem 0.75rem;
-}
-
-.technology-inventory-row + .technology-inventory-row {
-  border-top: 1px solid var(--line);
-}
-
-.technology-inventory-header {
-  color: var(--muted);
-  background: #f7fafc;
-  font-size: 0.74rem;
-  font-weight: 760;
-}
-
-.technology-inventory-row > div,
-.technology-inventory-row > span {
+.technology-inventory-group-head {
+  display: flex;
   min-width: 0;
-  max-width: 100%;
+  gap: 0.65rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.65rem 0.75rem;
+  background: #f7fafc;
+  border-bottom: 1px solid var(--line);
+}
+
+.technology-inventory-group-head > div {
+  display: grid;
+  min-width: 0;
+  gap: 0.12rem;
+}
+
+.technology-inventory-group-head strong {
   overflow-wrap: anywhere;
 }
 
-.technology-inventory-primary {
-  display: grid;
-  gap: 0.2rem;
+.technology-inventory-group-head .muted {
+  font-size: 0.76rem;
 }
 
-.technology-inventory-primary strong {
+.technology-inventory-items {
+  display: grid;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.technology-inventory-item {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(180px, 1.15fr) minmax(180px, 1fr) minmax(180px, 0.9fr);
+  gap: 0.8rem;
+  align-items: start;
+  padding: 0.75rem;
+}
+
+.technology-inventory-item + .technology-inventory-item {
+  border-top: 1px solid var(--line);
+}
+
+.technology-inventory-item > div {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.technology-inventory-item-main,
+.technology-inventory-item-sources,
+.technology-inventory-item-evidence {
+  display: grid;
+  min-width: 0;
+  gap: 0.3rem;
+}
+
+.technology-inventory-item-main > strong {
+  min-width: 0;
   color: var(--ink);
   overflow-wrap: anywhere;
 }
 
+.technology-inventory-item-subline {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  gap: 0.45rem;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.technology-inventory-version,
 .technology-inventory-endpoints,
-.technology-inventory-value {
+.technology-inventory-evidence-count {
   color: var(--muted);
   font-size: 0.76rem;
   line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.technology-inventory-version {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.technology-inventory-field-label {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 760;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.technology-inventory-evidence-head {
+  display: flex;
+  min-width: 0;
+  gap: 0.45rem;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.technology-inventory-evidence-head .badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .technology-source-list {
@@ -657,6 +790,42 @@
 @media (max-width: 760px) {
   .surface-signal-strip {
     grid-template-columns: 1fr;
+  }
+
+  .technology-inventory-summary {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .technology-inventory-summary-metrics {
+    justify-content: flex-start;
+  }
+
+  .technology-inventory-controls,
+  .asset-inventory-controls {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .technology-inventory-controls .ant-input,
+  .technology-inventory-controls .ant-select,
+  .asset-inventory-controls .ant-input,
+  .asset-inventory-controls .ant-select,
+  .technology-inventory-controls .asset-sort-button,
+  .asset-inventory-controls .asset-sort-button {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .technology-inventory-item {
+    grid-template-columns: 1fr;
+    gap: 0.6rem;
+  }
+
+  .technology-inventory-item-sources,
+  .technology-inventory-item-evidence {
+    padding-top: 0.55rem;
+    border-top: 1px dashed var(--line);
   }
 }
 

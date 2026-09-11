@@ -66,6 +66,7 @@ from netsec_skill_service import (
     SkillDraftStore,
     SkillLifecycleStore,
     SkillLearningStore,
+    SkillQualification,
     SkillRunOutcome,
 )
 from netsec_knowledge_service import (
@@ -107,6 +108,7 @@ from netsec_v2_contracts import (
     ContractViolation,
     EvidenceReference,
     HostRunRecord,
+    HostRunStatus,
     AgentGraphRunRecord,
     GraphRunStatus,
     Mission,
@@ -240,6 +242,7 @@ from .operator_intake import _initial_discoveries
 from .readiness import ReadinessResponse, build_readiness_summary
 from .recovery import build_host_run_recovery_response
 from .report_lifecycle import (
+    REPORT_LIFECYCLE_EVENT_TYPES,
     ReportLifecycleListResponse,
     lifecycle_event_type,
     lifecycle_report_payload,
@@ -527,6 +530,37 @@ from .app_models import (
     _AppScopedViewCache,
 )
 from .app_helpers import bootstrap_host_session, select_skills_for_host_node, spawn_subagent_fanout
+
+# ---------------------------------------------------------------------------
+# Explicit compatibility re-exports.
+#
+# This module used to do `from .app_helpers import *`, which made every helper
+# (private names included) reachable as `netsec_control_plane.app.X` and hid
+# genuine import drift.  The wildcard import was removed deliberately; the
+# surface it created is still consumed by the test suite and by operator
+# tooling, so the names are re-exported explicitly here.  Keeping them in one
+# commented block makes the dependency visible to readers and linters, and lets
+# the later structural refactor migrate callers one module at a time without a
+# silent breakage window.
+from .app_helpers import (  # noqa: F401
+    _attack_chain_assignments,
+    _auto_forced_skill_refs,
+    _build_stage1_correlations,
+    _cve_candidates_from_mcp_payload,
+    _engagement_run_analytics_payload,
+    _find_reusable_action_request,
+    _flow_has_gate,
+    _load_module_index_profile,
+    _mcp_offline_alternative_warnings,
+    _merge_browser_session_headers,
+    _normalize_external_mcp_tool_arguments,
+    _observed_path_module,
+    _record_zap_scan_exchange,
+    _search_agent_knowledge,
+    _stale_skill_reference_warnings,
+    _validate_external_mcp_tool_arguments,
+    _validation_plan_for_finding,
+)
 from .gate_timeout import apply_gate_timeout_policy
 from .gate_policy import normalize_risk_mode
 from .agent_actions import (
@@ -5053,6 +5087,202 @@ def _supersede_legacy_template_revisions(
                     )
     return archived
 
+_TERMINAL_HOST_RUN_STATUSES: frozenset[HostRunStatus] = frozenset(
+    {
+        HostRunStatus.SUCCEEDED,
+        HostRunStatus.FAILED,
+        HostRunStatus.CANCELLED,
+        HostRunStatus.BUDGET_EXHAUSTED,
+    }
+)
+
+
+def _target_bound_evidence_ids(
+    assessment: Any,
+    *,
+    target_asset_ids: set[str],
+    target_tokens: set[str],
+    host_run_ids: set[str],
+) -> tuple[str, ...]:
+    """Evidence ids that are bound to an approved target asset or a Host run.
+
+    Unbound or unrelated-target observations must not be able to qualify a
+    whole-target Experience Skill.
+    """
+    if assessment is None:
+        return ()
+    ids: list[str] = []
+
+    def _collect(refs: Any) -> None:
+        for ref in refs or ():
+            evidence_id = str(getattr(ref, "evidence_id", "") or "")
+            if not evidence_id:
+                continue
+            binding = getattr(ref, "target_binding", None)
+            asset_id = str(getattr(binding, "asset_id", "") or "")
+            run_id = str(getattr(binding, "run_id", "") or "")
+            domain = str(getattr(binding, "domain", "") or "")
+            url = str(getattr(binding, "url", "") or "")
+            ip = str(getattr(binding, "ip", "") or "")
+            bound = (
+                bool(asset_id) and asset_id in target_asset_ids
+            ) or (
+                bool(run_id) and run_id in host_run_ids
+            ) or any(
+                token in target_tokens
+                for token in (
+                    _normalize_target_token(domain),
+                    _normalize_target_token(url),
+                    _normalize_target_token(ip),
+                )
+                if token
+            )
+            if not bound:
+                continue
+            if evidence_id not in ids:
+                ids.append(evidence_id)
+
+    _collect(getattr(assessment, "evidence_refs", ()))
+    for finding in getattr(assessment, "candidate_findings", ()) or ():
+        _collect(getattr(finding, "evidence_refs", ()))
+    return tuple(ids)
+
+
+def _normalize_target_token(value: str) -> str:
+    """Reduce an asset value or evidence binding to a comparable host token."""
+    normalized = str(value or "").strip().lower()
+    if not normalized:
+        return ""
+    if "://" in normalized:
+        normalized = normalized.split("://", 1)[1]
+    normalized = normalized.split("?", 1)[0].split("#", 1)[0]
+    if "@" in normalized:
+        normalized = normalized.rsplit("@", 1)[-1]
+    normalized = normalized.split("/", 1)[0]
+    if normalized.startswith("[") and "]" in normalized:
+        return normalized[1 : normalized.index("]")]
+    return normalized.split(":", 1)[0]
+
+
+def _target_asset_tokens(assets: tuple[Any, ...]) -> set[str]:
+    tokens: set[str] = set()
+    for asset in assets:
+        for candidate in (getattr(asset, "value", ""), getattr(asset, "normalized_value", "")):
+            token = _normalize_target_token(str(candidate or ""))
+            if token:
+                tokens.add(token)
+    return tokens
+
+
+def _final_report_ids(events: tuple[AgentEvent, ...], engagement_id: str) -> tuple[str, ...]:
+    """Report ids that reached the ``final`` lifecycle state for this Engagement."""
+    ids: list[str] = []
+    for event in events:
+        if event.event_type not in REPORT_LIFECYCLE_EVENT_TYPES:
+            continue
+        lifecycle = event.payload.get("lifecycle") if isinstance(event.payload, dict) else None
+        if not isinstance(lifecycle, dict):
+            continue
+        if str(lifecycle.get("engagement_id") or "") != engagement_id:
+            continue
+        if str(lifecycle.get("status") or "") != "final":
+            continue
+        report_id = str(lifecycle.get("report_id") or "")
+        if report_id and report_id not in ids:
+            ids.append(report_id)
+    return tuple(ids)
+
+
+def _host_report_recovery_lineage(events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
+    """Host runs that executed the report-recovery node."""
+    lineage: list[str] = []
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        node_id = str(
+            payload.get("host_stage_node")
+            or payload.get("node_id")
+            or payload.get("current_node")
+            or ""
+        )
+        if node_id != "host_report_recovery":
+            continue
+        run_id = str(event.run_id or payload.get("run_id") or "")
+        if run_id and run_id not in lineage:
+            lineage.append(run_id)
+    return tuple(lineage)
+
+
+def _engagement_skill_qualification(engagement_id: str, *, runtime: Any) -> SkillQualification:
+    """Single control-plane authority for Experience Skill eligibility.
+
+    A stage observation is auditable, but it is not a reusable whole-target
+    experience.  Publication requires the complete target workflow: every
+    approved target asset covered by the current Web assessment, no Host run
+    left active, target-bound evidence lineage, and a final report (or an
+    explicit report-recovery lineage).  ASM-only engagements may qualify
+    without Host runs; Host runs are never *required*, only bounded when they
+    exist.
+    """
+    assets = runtime.active_store.list_assets(engagement_id)
+    approved_assets = tuple(asset for asset in assets if asset.status is AssetStatus.APPROVED)
+    assessment = runtime.active_store.get_web_assessment(engagement_id)
+    assessed_ids = set(assessment.asset_ids) if assessment is not None else set()
+    covered_assets = tuple(
+        asset for asset in approved_assets if asset.asset_id in assessed_ids
+    )
+    host_runs = runtime.active_store.list_host_runs(engagement_id)
+    events = runtime.active_store.list_events(engagement_id)
+    target_asset_ids = {asset.asset_id for asset in approved_assets}
+    host_run_ids = {run.run_id for run in host_runs}
+    evidence_lineage = _target_bound_evidence_ids(
+        assessment,
+        target_asset_ids=target_asset_ids,
+        target_tokens=_target_asset_tokens(approved_assets),
+        host_run_ids=host_run_ids,
+    )
+    report_lineage = _final_report_ids(events, engagement_id)
+    recovery_lineage = _host_report_recovery_lineage(events)
+    terminal_run_ids = tuple(
+        run.run_id for run in host_runs if run.status in _TERMINAL_HOST_RUN_STATUSES
+    )
+    active_run_ids = tuple(
+        run.run_id for run in host_runs if run.status not in _TERMINAL_HOST_RUN_STATUSES
+    )
+    graph_run_ids = {
+        str(event.graph_run_id) for event in events if getattr(event, "graph_run_id", None)
+    }
+
+    reasons: list[str] = []
+    if not approved_assets:
+        reasons.append("no approved target asset exists yet")
+    elif len(covered_assets) != len(approved_assets):
+        missing = len(approved_assets) - len(covered_assets)
+        reasons.append(f"web assessment does not cover {missing} approved target asset(s)")
+    if active_run_ids:
+        reasons.append(
+            "host run(s) still active: " + ", ".join(active_run_ids[:3])
+        )
+    if not evidence_lineage:
+        reasons.append("no target-bound evidence lineage")
+    if not report_lineage and not recovery_lineage:
+        reasons.append("no final report or report-recovery lineage")
+    if not terminal_run_ids and not recovery_lineage and not graph_run_ids:
+        reasons.append("no terminal host run or graph run lineage")
+
+    eligible = not reasons
+    return SkillQualification(
+        kind="complete_target_experience" if eligible else "stage_candidate",
+        status="eligible" if eligible else "blocked",
+        reasons=tuple(reasons),
+        source_engagement_id=engagement_id,
+        covered_asset_ids=tuple(asset.asset_id for asset in covered_assets),
+        target_asset_ids=tuple(sorted(target_asset_ids)),
+        evidence_lineage=evidence_lineage,
+        report_lineage=tuple((*report_lineage, *recovery_lineage)),
+        terminal_run_ids=terminal_run_ids,
+    )
+
+
 def _record_applied_skill_outcomes(
     *,
     engagement_id: str,
@@ -5132,7 +5362,7 @@ def _skill_intelligence_source(
     task: AgentRuntimeTask,
     proposal: SkillLLMDraftProposal,
     actor_id: str,
- active_skill_draft_store, active_skill_registry, active_store) -> tuple[SkillDistillationInput, SkillDistillationRequest]:
+ runtime: Any, active_skill_draft_store, active_skill_registry, active_store) -> tuple[SkillDistillationInput, SkillDistillationRequest]:
     record = active_store.get_engagement(engagement_id)
     assessment = active_store.get_web_assessment(engagement_id)
     if assessment is None:
@@ -5156,6 +5386,7 @@ def _skill_intelligence_source(
             *active_skill_registry.list_skills(statuses=tuple(SkillStatus)),
             *active_skill_draft_store.list_drafts(),
         ),
+        qualification=_engagement_skill_qualification(engagement_id, runtime=runtime),
     )
     return source, SkillDistillationRequest(
         actor_id=actor_id,
@@ -10113,7 +10344,18 @@ def _ensure_skill_publication_action_request(
     graph_run_id: str = "",
     source_run_id: str = "", runtime
 ) -> ActionRequest:
-    record = runtime.active_skill_draft_store.get_draft_record(skill_name)
+    # Qualification is recomputed from the live Engagement at gate time so a
+    # draft that was eligible earlier (or whose manifest says so) cannot be
+    # published after its coverage/lineage changed, and a stage candidate can
+    # never open a publication gate.
+    runtime.active_store.get_engagement(engagement_id)
+    recomputed = _engagement_skill_qualification(engagement_id, runtime=runtime)
+    record = runtime.active_skill_draft_store.refresh_qualification(skill_name, recomputed)
+    if recomputed.status != "eligible":
+        raise ContractViolation(
+            f"Skill draft {skill_name} is not a complete target experience: "
+            + "; ".join(recomputed.reasons or ("qualification not established",))
+        )
     if not record.ready_for_review:
         raise ContractViolation(f"Skill draft {skill_name} is not ready for publication review")
     projection = current_mission_projection(engagement_id, runtime=runtime)
@@ -10332,6 +10574,7 @@ def _process_skill_intelligence_report(
                 task=task,
                 proposal=proposal,
                 actor_id=request.actor_id,
+                runtime=runtime,
                 active_skill_draft_store=runtime.active_skill_draft_store,
                 active_skill_registry=runtime.active_skill_registry,
                 active_store=runtime.active_store,
@@ -10356,8 +10599,10 @@ def _process_skill_intelligence_report(
                 )
             )
             return tuple(generated)
-        draft_path = str(runtime.active_skill_draft_store.save_draft(result)) if result.ready_for_review else ""
-        if draft_path:
+        # Stage candidates stay durable and auditable; only a complete target
+        # experience opens the publication gate.
+        draft_path = str(runtime.active_skill_draft_store.save_draft(result))
+        if result.ready_for_review:
             _ensure_skill_publication_action_request(
                 engagement_id,
                 result.skill.name,
@@ -10370,7 +10615,11 @@ def _process_skill_intelligence_report(
         generated.append(
             runtime.active_store.append_event(
                 engagement_id,
-                event_type="skill.llm_review_completed" if draft_path else "skill.llm_review_requires_revision",
+                event_type=(
+                    "skill.llm_review_completed"
+                    if result.ready_for_review
+                    else "skill.llm_review_stage_candidate"
+                ),
                 actor=request.actor_id,
                 run_id=task.host_run_id,
                 mission_id=task.mission_id or None,
@@ -10386,6 +10635,7 @@ def _process_skill_intelligence_report(
                     "reviewer_verdict": verdict.model_dump(mode="json"),
                     "ready_for_human_review": result.ready_for_review,
                     "draft_path": draft_path,
+                    "qualification": source.qualification.model_dump(mode="json"),
                     "checks": [check.model_dump(mode="json") for check in result.checks],
                 },
             )
@@ -12424,6 +12674,7 @@ def _distill_skill_draft_from_web_assessment(
         *runtime.active_skill_registry.list_skills(statuses=tuple(SkillStatus)),
         *runtime.active_skill_draft_store.list_drafts(),
     )
+    qualification = _engagement_skill_qualification(engagement_id, runtime=runtime)
     result = SkillDistiller().distill(
         SkillDistillationInput(
             engagement_id=engagement_id,
@@ -12434,6 +12685,7 @@ def _distill_skill_draft_from_web_assessment(
             evidence_refs=evidence_refs,
             host_runs=host_runs,
             existing_skills=existing_skills,
+            qualification=qualification,
         ),
         SkillDistillationRequest(
             actor_id=actor_id,
@@ -12444,8 +12696,11 @@ def _distill_skill_draft_from_web_assessment(
             include_host_runs=include_host_runs,
         ),
     )
-    draft_path = str(runtime.active_skill_draft_store.save_draft(result)) if result.ready_for_review else None
-    if draft_path:
+    # Stage candidates are durable too: they stay auditable and explain on the
+    # Skills page why they cannot be published yet.  Only a complete target
+    # experience opens the publication gate.
+    draft_path = str(runtime.active_skill_draft_store.save_draft(result))
+    if result.ready_for_review:
         _ensure_skill_publication_action_request(
             engagement_id,
             result.skill.name,
@@ -12457,7 +12712,11 @@ def _distill_skill_draft_from_web_assessment(
         )
     event = runtime.active_store.append_event(
         engagement_id,
-        event_type=f"{event_type_prefix}_created" if draft_path else f"{event_type_prefix}_blocked",
+        event_type=(
+            f"{event_type_prefix}_created"
+            if result.ready_for_review
+            else f"{event_type_prefix}_stage_candidate"
+        ),
         actor=actor_id,
         payload={
             "skill_name": result.skill.name,
@@ -12465,6 +12724,7 @@ def _distill_skill_draft_from_web_assessment(
             "draft_path": draft_path,
             "checks": [check.model_dump(mode="json") for check in result.checks],
             "duplicate_candidates": list(result.duplicate_candidates),
+            "qualification": qualification.model_dump(mode="json"),
         },
     )
     return SkillDraftDistillationResponse(
@@ -16503,39 +16763,11 @@ def _apply_worker_report(
                 },
             )
         )
-        # Also persist append-only outcomes in the Skill learning store.
-        try:
-            outcome_status = {
-                "completed": "succeeded",
-                "deferred": "deferred",
-                "blocked": "blocked",
-                "failed": "failed",
-                "cancelled": "cancelled",
-            }.get(updated_task.status, "deferred")
-            for skill_name in applied_skills[:16]:
-                runtime.active_skill_learning_store.record(
-                    SkillRunOutcome(
-                        signal_id=f"{task_id}:{skill_name}:{report_id}",
-                        skill_name=skill_name,
-                        skill_version="",
-                        engagement_id=engagement_id,
-                        mission_id=task.mission_id or "",
-                        run_id=task.host_run_id or "",
-                        task_id=task_id,
-                        status=outcome_status,
-                        evidence_accepted=bool(request.evidence_refs),
-                        evidence_ref_count=len(request.evidence_refs),
-                        tool_call_count=int(report_metrics.get("tool_call_count") or 0),
-                        failure_category=str(
-                            (report_metadata.get("failure_attribution") or {}).get("category") or ""
-                        ),
-                        repair_actions=tuple(
-                            str(item) for item in (report_metadata.get("repair_actions") or ())[:6]
-                        ),
-                    )
-                )
-        except Exception:  # noqa: BLE001 - learning-store writes must never fail the report.
-            pass
+        # Skill run outcomes are recorded once, by
+        # ``_process_skill_intelligence_report`` -> ``_record_applied_skill_outcomes``.
+        # The previous duplicate write here used skill_version="" and a
+        # different idempotency key, which double-counted runs and produced
+        # statistics that did not match the Skills page.
     runtime_entities = _runtime_entities_from_report_metadata(report_metadata)
     if runtime_entities:
         # G14/G36: runtime observations become auditable entity records and,
@@ -16801,10 +17033,16 @@ def _decide_action_request(
             if selected.gate_type != "skill_publication" or not skill_name:
                 raise ContractViolation("Skill publication gate is missing its immutable draft reference")
             if request.decision.value == "approve":
+                # Re-derive eligibility from the live Engagement at the moment
+                # of the human approval, not from the draft manifest.
                 skill, approved_path = runtime.active_skill_draft_store.approve_draft(
                     skill_name,
                     actor_id=request.actor_id,
                     notes=request.reason or "Approved through the Skill publication Human Gate.",
+                    qualification=_engagement_skill_qualification(
+                        selected_engagement_id,
+                        runtime=runtime,
+                    ),
                 )
                 runtime.active_skill_registry.set_enabled(skill.name, True)
                 runtime.active_store.append_event(

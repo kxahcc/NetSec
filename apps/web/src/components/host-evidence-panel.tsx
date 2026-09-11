@@ -12,6 +12,7 @@ import { toolLabel } from "./agent-conversation-labels";
 import type { HostEvidencePanelProps } from "./host-evidence-types";
 import {
   artifactKindLabel,
+  checkpointDisplayLabel,
   controlActionLabel,
   evidenceTypeLabel,
   hostEventLabel,
@@ -20,7 +21,9 @@ import {
   hostNextActionHint,
   hostNextActionSummary,
   hostNextActionTitle,
+  hostLatestProgressLabel,
   hostPhaseLabel,
+  hostStepLabel,
   hostStatusLabel,
   reasoningPatternLabel,
   stageLabel,
@@ -799,13 +802,22 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                   <h4>{L("generated.recoveryCapsule")}</h4>
                   <div className="summary-strip">
                     <span>{hostPhaseLabel(selectedHostEvidenceRecovery.session_index.latest_phase || selectedHostEvidenceRecovery.flow.latest_phase || "idle", L)}</span>
-                    <span>{L("generated.step")} {selectedHostEvidenceRecovery.session_index.latest_step_index || selectedHostEvidenceRecovery.flow.latest_step_index || 0}</span>
-                    <span>{selectedHostEvidenceRecovery.session_index.checkpoint_count || selectedHostEvidenceRecovery.flow.checkpoint_count || 0} Checkpoint</span>
+                    <span>
+                      {hostLatestProgressLabel(
+                        selectedHostEvidenceRecovery.session_index.latest_step_index || selectedHostEvidenceRecovery.flow.latest_step_index,
+                        selectedHostEvidenceRecovery.session_index.latest_phase || selectedHostEvidenceRecovery.flow.latest_phase,
+                        L,
+                      )}
+                    </span>
+                    <span>
+                      {selectedHostEvidenceRecovery.session_index.checkpoint_count || selectedHostEvidenceRecovery.flow.checkpoint_count || 0}{" "}
+                      {L("generated.checkpoint.9528cb7f")}
+                    </span>
                     <span>{selectedHostEvidenceRecovery.session_index.resume_ready ? L("generated.resumeReady") : L("generated.notReady")}</span>
                     <span>
                       {selectedHostEvidenceRecovery.session_index.source_run_id ? (
                         <>
-                          {L("generated.fork")}{" "}
+                          {L("generated.sourceRun")}:{" "}
                           <Tooltip title={selectedHostEvidenceRecovery.session_index.source_run_id}>
                             <code>{compact(selectedHostEvidenceRecovery.session_index.source_run_id, 12)}</code>
                           </Tooltip>
@@ -825,14 +837,16 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                       </thead>
                       <tbody>
                         {selectedHostEvidenceRecovery.checkpoint_summaries.length ? (
-                          selectedHostEvidenceRecovery.checkpoint_summaries.slice(-4).map((checkpoint: any) => (
+                          selectedHostEvidenceRecovery.checkpoint_summaries.slice(-4).map((checkpoint: any, index: number) => (
                             <tr key={`${selectedHostEvidenceRecovery.run_id}-${checkpoint.checkpoint_id}`}>
                               <td>
-                                <strong>{compact(checkpoint.checkpoint_id, 24)}</strong>
+                                <Tooltip title={checkpoint.checkpoint_id}>
+                                  <strong>{checkpointDisplayLabel(index + 1, L)}</strong>
+                                </Tooltip>
                                 {checkpoint.is_latest && <Badge tone="ready">{L("generated.latest.73438282")}</Badge>}
                               </td>
                               <td>
-                                {hostPhaseLabel(checkpoint.phase, L)} / {L("generated.step")} {checkpoint.step_index}
+                                {hostPhaseLabel(checkpoint.phase, L)} · {hostStepLabel(checkpoint.step_index, checkpoint.phase, L)}
                                 <div className="muted">{hostEventLabel(checkpoint.event || "checkpoint", L)}</div>
                               </td>
                               <td>{checkpoint.pending_actions.map((action: string) => controlActionLabel(action, L)).join(", ") || "-"}</td>
@@ -864,7 +878,7 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                               <td>
                                 {hostEventLabel(entry.event_type, L)}
                                 <div className="muted">
-                                  {hostPhaseLabel(entry.phase, L)} / {L("generated.step")} {entry.step_index ?? "-"}
+                                  {hostPhaseLabel(entry.phase, L)} · {hostStepLabel(entry.step_index, entry.phase, L)}
                                 </div>
                               </td>
                               <td>{compact(entry.summary, 96)}</td>

@@ -1057,6 +1057,7 @@ export const api = {
     requestJson(`/evidence-learning/${encodeURIComponent(entryId)}:approve`, { method: "POST" }),
   rejectEvidenceLearning: (entryId: string) =>
     requestJson(`/evidence-learning/${encodeURIComponent(entryId)}:reject`, { method: "POST" }),
+  probeSpecs: () => requestJson("/probe-specs"),
   probeSpecCandidates: () => requestJson("/probe-specs:candidates"),
   approveProbeSpecCandidate: (candidateId: string) =>
     requestJson(`/probe-specs:candidates/${encodeURIComponent(candidateId)}:approve`, { method: "POST" }),

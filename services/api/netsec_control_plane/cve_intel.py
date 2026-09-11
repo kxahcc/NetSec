@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -22,6 +23,7 @@ import hashlib
 
 
 CVE_INTEL_SCHEMA_VERSION = "netsec.cve_intel/1"
+CVE_ID_RE = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
 CACHE_TTL_SECONDS = 24 * 3600
 # The curated baseline and learned candidates are external data files
 # (configs/ and runtime/state/), resolved from the repository root so the code
@@ -46,6 +48,14 @@ class CveCandidate(BaseModel):
     confidence: str = "medium"
     matched_fingerprint: str = Field(default="", max_length=1200)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+    @field_validator("cve_id")
+    @classmethod
+    def _validate_cve_id(cls, value: str) -> str:
+        normalized = str(value or "").strip().upper()
+        if not CVE_ID_RE.fullmatch(normalized):
+            raise ValueError("cve_id must be a valid CVE identifier")
+        return normalized
 
 
 class CveLookupRequest(BaseModel):
@@ -97,21 +107,38 @@ class CveIntelStore:
         *,
         knowledge_lookup: Callable[[str, str], list[dict[str, Any]]] | None = None,
     ) -> CveLookupResponse:
-        key = f"{request.component.strip().lower()}|{request.version.strip()}"
+        key = (
+            f"{engagement_id}|{request.component.strip().lower()}|"
+            f"{request.version.strip()}"
+        )
+        legacy_key = f"{request.component.strip().lower()}|{request.version.strip()}"
         now = datetime.now(timezone.utc)
         with self._lock:
             document = self._read()
             cached = document.cache.get(key)
+            if cached is None:
+                # Read the pre-engagement-key cache format once for backward
+                # compatibility, but only reuse it when its candidate rows
+                # belong to this engagement.
+                cached = document.cache.get(legacy_key)
             if cached is not None:
                 checked_at = _as_utc(cached.get("checked_at"))
                 cached_ids = {str(item) for item in cached.get("candidates", ())}
-                # Evidence-derived learning can add candidates after the cache
-                # was written; a cached empty result must not hide them.
-                from .evidence_learning import evidence_learned_rows  # noqa: PLC0415
-                learned_present = bool(
-                    evidence_learned_rows(request.component.strip().lower(), request.version.strip())
-                )
-                if checked_at is not None and now - checked_at < timedelta(seconds=CACHE_TTL_SECONDS) and (cached_ids or not learned_present):
+                # Approved CVE mappings can be added after a cache entry was
+                # written.  Do not let a cached response hide a newly
+                # approved mapping; evidence patterns are intentionally not
+                # considered here because they are not CVEs.
+                cached_rows = [
+                    row
+                    for row in document.candidates
+                    if row.engagement_id == engagement_id and row.candidate_id in cached_ids
+                ]
+                cached_cve_ids = {row.cve_id for row in cached_rows}
+                newly_approved_cves = _approved_learned_cve_ids(
+                    request.component,
+                    request.version,
+                ) - cached_cve_ids
+                if checked_at is not None and now - checked_at < timedelta(seconds=CACHE_TTL_SECONDS) and not newly_approved_cves:
                     rows = list(document.candidates)
                     rows = [
                         row
@@ -195,7 +222,21 @@ class CveIntelStore:
         try:
             return _Document.model_validate(payload)
         except ValidationError:
-            return _Document(candidates=(), cache={})
+            # Older runtime state may contain malformed learning rows.  Keep
+            # valid CVE rows and discard only invalid candidates instead of
+            # making the entire cache unreadable.
+            raw_rows = payload.get("candidates") if isinstance(payload, dict) else ()
+            valid_rows: list[CveCandidate] = []
+            for raw in raw_rows if isinstance(raw_rows, list) else ():
+                try:
+                    valid_rows.append(CveCandidate.model_validate(raw))
+                except ValidationError:
+                    continue
+            raw_cache = payload.get("cache") if isinstance(payload, dict) else {}
+            return _Document(
+                candidates=tuple(valid_rows),
+                cache=raw_cache if isinstance(raw_cache, dict) else {},
+            )
 
     def _write(self, document: Any) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -300,16 +341,17 @@ def _merge_into_curated(component: str, versions: list[str], cves: list[dict[str
     target["versions"] = sorted({*existing_versions, *[str(v) for v in versions if str(v)]})
     merged_cves = list(target.get("cves") or [])
     for cve in cves:
-        if not isinstance(cve, dict) or str(cve.get("id") or "") in existing_cves:
+        cve_id = str(cve.get("id") or "").strip().upper() if isinstance(cve, dict) else ""
+        if not isinstance(cve, dict) or not CVE_ID_RE.fullmatch(cve_id) or cve_id in existing_cves:
             continue
         merged_cves.append(
             {
-                "id": str(cve.get("id") or ""),
+                "id": cve_id,
                 "severity": str(cve.get("severity") or "unknown"),
                 "summary": str(cve.get("summary") or ""),
             }
         )
-        existing_cves.add(str(cve.get("id") or ""))
+        existing_cves.add(cve_id)
     target["cves"] = merged_cves
     payload["entries"] = entries
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -331,6 +373,27 @@ def _read_learned_entries() -> list[dict[str, Any]]:
     except (OSError, json.JSONDecodeError):
         return []
     return [item for item in (payload if isinstance(payload, list) else []) if isinstance(item, dict)]
+
+
+def _approved_learned_cve_ids(component: str, version: str) -> set[str]:
+    """Return approved CVE ids matching one component/version pair."""
+    component_key = str(component or "").strip().lower()
+    version_key = str(version or "").strip()
+    ids: set[str] = set()
+    for entry in _read_learned_entries():
+        if str(entry.get("status") or "") != "approved":
+            continue
+        if str(entry.get("component") or "").strip().lower() != component_key:
+            continue
+        versions = tuple(str(item) for item in (entry.get("versions") or ()) if str(item).strip())
+        if version_key and versions and not any(_version_matches(version_key, prefix) for prefix in versions):
+            continue
+        for cve in entry.get("cves") or ():
+            if isinstance(cve, dict):
+                cve_id = str(cve.get("id") or "").strip().upper()
+                if CVE_ID_RE.fullmatch(cve_id):
+                    ids.add(cve_id)
+    return ids
 
 
 def _write_learned_entries(entries: list[dict[str, Any]]) -> None:
@@ -420,6 +483,30 @@ def lookup_cve_candidates(
     component_key = component.strip().lower()
     version_key = version.strip()
     results: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+
+    def add_candidate(item: dict[str, Any], *, source: str | None = None) -> None:
+        cve_id = str(item.get("cve_id") or "").strip().upper()
+        if not CVE_ID_RE.fullmatch(cve_id) or cve_id in seen_ids:
+            return
+        seen_ids.add(cve_id)
+        results.append(
+            {
+                "cve_id": cve_id,
+                "severity": str(item.get("severity") or "unknown"),
+                "summary": str(item.get("summary") or "")[:1200],
+                "source": str(source or item.get("source") or "local_curated"),
+                "confidence": str(item.get("confidence") or "medium"),
+                **(
+                    {
+                        "component": component_key,
+                        "version": version_key,
+                    }
+                    if source == "knowledge"
+                    else {}
+                ),
+            }
+        )
     table_rows = _load_curated_table()
     approved_learned = [
         entry for entry in _read_learned_entries() if str(entry.get("status") or "") == "approved"
@@ -440,36 +527,14 @@ def lookup_cve_candidates(
         if any(_version_matches(version_key, prefix) for prefix in row["versions"]):
             row_source = str(row.get("source") or "local_curated")
             for cve in row["cves"]:
-                results.append(
+                add_candidate(
                     {
-                        "cve_id": cve["id"],
-                        "severity": cve["severity"],
-                        "summary": cve["summary"],
-                        "source": row_source,
-                        "confidence": "medium",
-                    }
+                        "cve_id": cve.get("id"),
+                        "severity": cve.get("severity"),
+                        "summary": cve.get("summary"),
+                    },
+                    source=row_source,
                 )
-    # Evidence-derived learning: confirmed findings distilled into learned
-    # patterns under this component/version are returned so later tests reuse
-    # them (source=evidence_learned).
-    from .evidence_learning import evidence_learned_rows  # noqa: PLC0415
-    for entry in evidence_learned_rows(component_key, version_key):
-        results.append(
-            {
-                "cve_id": str(entry.get("cwe") or entry.get("category") or "learned-pattern"),
-                "severity": "low",
-                "summary": (
-                    "已沉淀模式 "
-                    + str(entry.get("category") or "")
-                    + ": "
-                    + str(entry.get("title") or "")
-                    + " "
-                    + str(entry.get("verification") or "")[:160]
-                ),
-                "source": "evidence_learned",
-                "confidence": "high",
-            }
-        )
     if knowledge_lookup is not None:
         try:
             external = knowledge_lookup(component_key, version_key)
@@ -478,17 +543,7 @@ def lookup_cve_candidates(
         for item in external if isinstance(external, (list, tuple)) else ():
             if not isinstance(item, dict) or not str(item.get("cve_id") or ""):
                 continue
-            results.append(
-                {
-                    "cve_id": str(item["cve_id"]),
-                    "severity": str(item.get("severity") or "unknown"),
-                    "summary": str(item.get("summary") or "")[:1200],
-                    "source": str(item.get("source") or "knowledge"),
-                    "confidence": str(item.get("confidence") or "low"),
-                    "component": component_key,
-                    "version": version_key,
-                }
-            )
+            add_candidate(item, source="knowledge")
     _learn_external_candidates(tuple(results))
     return tuple(results)
 

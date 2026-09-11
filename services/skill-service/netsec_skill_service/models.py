@@ -59,6 +59,28 @@ class SkillReview(BaseModel):
     notes: str | None = None
 
 
+class SkillQualification(BaseModel):
+    """Deterministic eligibility snapshot for an Experience Skill draft.
+
+    A stage observation may be useful as an auditable draft, but it is not a
+    reusable whole-target experience.  The control plane computes this
+    snapshot from the current engagement and the draft persists it so every
+    UI and publication path sees the same boundary.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["stage_candidate", "complete_target_experience"] = "stage_candidate"
+    status: Literal["blocked", "eligible"] = "blocked"
+    reasons: tuple[str, ...] = Field(default_factory=tuple)
+    source_engagement_id: str = ""
+    covered_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    target_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    evidence_lineage: tuple[str, ...] = Field(default_factory=tuple)
+    report_lineage: tuple[str, ...] = Field(default_factory=tuple)
+    terminal_run_ids: tuple[str, ...] = Field(default_factory=tuple)
+
+
 class NetSecSkill(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -78,6 +100,7 @@ class NetSecSkill(BaseModel):
     source_run_id: str | None = None
     upstream_refs: tuple[str, ...] = Field(default_factory=tuple)
     review: SkillReview = Field(default_factory=SkillReview)
+    qualification: SkillQualification = Field(default_factory=SkillQualification)
     path: str | None = None
     body: str = ""
     created_at: datetime = Field(default_factory=utc_now)

@@ -4451,9 +4451,26 @@ def test_control_plane_api_runs_independent_llm_skill_distiller_and_reviewer() -
         assert reviewed.status_code == 200
         events = client.get(f"/engagements/{engagement.engagement_id}/events").json()["events"]
         assert any(event["event_type"] == "skill.llm_distillation_proposed" for event in events)
-        assert any(event["event_type"] == "skill.llm_review_completed" for event in events)
+        # The reviewer completed, but the engagement has no complete-target
+        # lineage yet, so the result is an auditable stage candidate.
+        assert any(event["event_type"] == "skill.llm_review_stage_candidate" for event in events)
         drafts = client.get("/skills/drafts").json()["drafts"]
         assert any(draft["name"] == "web-header-validation" for draft in drafts)
+        stage_draft = next(draft for draft in drafts if draft["name"] == "web-header-validation")
+        assert stage_draft["ready_for_review"] is False
+        assert stage_draft["qualification_status"] == "blocked"
+        publication_gates = [
+            event
+            for event in events
+            if event["event_type"] == "action_request.created"
+            and str(
+                (event.get("payload") or {}).get("action_request", {}).get("gate_type")
+                or (event.get("payload") or {}).get("gate_type")
+                or ""
+            )
+            == "skill_publication"
+        ]
+        assert not publication_gates, "a stage candidate must not open a publication gate"
 
 
 def test_control_plane_api_maintenance_dispatch_does_not_execute_web_surface_agent_task() -> None:
@@ -7389,10 +7406,21 @@ def test_control_plane_api_auto_distills_skill_after_successful_web_probe(monkey
         assert response.status_code == 200
         assert drafts.status_code == 200
         assert drafts.json()["drafts"]
-        assert drafts.json()["drafts"][0]["ready_for_review"] is True
-        assert any(event["event_type"] == "skill.auto_draft_created" for event in events.json()["events"])
-        auto_draft_event = next(event for event in events.json()["events"] if event["event_type"] == "skill.auto_draft_created")
+        # A successful Web probe alone is a stage observation: it must stay
+        # auditable but must not be publishable as a whole-target experience.
+        assert drafts.json()["drafts"][0]["ready_for_review"] is False
+        assert drafts.json()["drafts"][0]["qualification_status"] == "blocked"
+        assert any(
+            event["event_type"] == "skill.auto_draft_stage_candidate"
+            for event in events.json()["events"]
+        )
+        auto_draft_event = next(
+            event
+            for event in events.json()["events"]
+            if event["event_type"] == "skill.auto_draft_stage_candidate"
+        )
         assert auto_draft_event["payload"]["draft_path"]
+        assert auto_draft_event["payload"]["qualification"]["status"] == "blocked"
         assert auto_draft_event["payload"]["skill_name"] == drafts.json()["drafts"][0]["name"]
         assert Path(auto_draft_event["payload"]["draft_path"]).exists()
 
@@ -7816,23 +7844,127 @@ def test_control_plane_api_distills_approves_and_lists_runtime_skill() -> None:
             json={"actor_id": "operator", "name": "distilled-web-admin-panel"},
         )
         drafts = client.get("/skills/drafts")
-        approved = client.post(
+        publication_gate = client.post(
+            "/engagements/eng-skill-distill-api-1/skills/drafts/distilled-web-admin-panel:request-publication",
+        )
+        blocked_approval = client.post(
             "/skills/drafts/distilled-web-admin-panel:review",
             json={"actor_id": "operator", "decision": "approve", "notes": "pytest approval"},
         )
         skills = client.get("/skills")
 
         assert draft.status_code == 200
-        assert draft.json()["result"]["ready_for_review"] is True
+        # A single Web/Stage1 observation is an auditable stage candidate; it
+        # must not be publishable as a whole-target Experience Skill.
+        assert draft.json()["result"]["ready_for_review"] is False
         assert draft.json()["draft_path"]
         assert "app.example.test" not in draft.json()["result"]["skill"]["body"]
-        assert drafts.json()["drafts"][0]["name"] == "distilled-web-admin-panel"
-        assert drafts.json()["drafts"][0]["ready_for_review"] is True
-        assert drafts.json()["drafts"][0]["checks"][2]["check_id"] == "evidence_refs"
+        assert draft.json()["event"]["event_type"] == "skill.draft_stage_candidate"
+        staged = drafts.json()["drafts"][0]
+        assert staged["name"] == "distilled-web-admin-panel"
+        assert staged["ready_for_review"] is False
+        assert staged["qualification_status"] == "blocked"
+        assert staged["checks"][2]["check_id"] == "evidence_refs"
+        assert publication_gate.status_code >= 400
+        assert blocked_approval.status_code >= 400
+        assert all(
+            skill["name"] != "distilled-web-admin-panel" for skill in skills.json()["skills"]
+        )
+
+
+def test_control_plane_api_publishes_eligible_experience_skill(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Wiring check: an eligible qualification opens the gate and publishes."""
+    import netsec_control_plane.app as control_plane_app
+    from netsec_skill_service import SkillQualification
+
+    def _eligible(engagement_id: str, *, runtime) -> SkillQualification:  # type: ignore[no-untyped-def]
+        return SkillQualification(
+            kind="complete_target_experience",
+            status="eligible",
+            source_engagement_id=engagement_id,
+        )
+
+    monkeypatch.setattr(control_plane_app, "_engagement_skill_qualification", _eligible)
+
+    with workspace_temp_dir("api-skill-publish") as temp_dir:
+        store = InMemoryControlPlaneStore()
+        store.create_engagement(
+            EngagementCreateRequest(engagement_id="eng-skill-publish-1", root_domains=("example.test",))
+        )
+        approved_root = temp_dir / "approved-skills"
+        client = TestClient(
+            create_app(
+                store=store,
+                skill_registry=SkillRegistry(root=temp_dir / "builtin-skills", extra_roots=(approved_root,)),
+                skill_draft_store=SkillDraftStore(draft_root=temp_dir / "drafts", approved_root=approved_root),
+            )
+        )
+        ingested = client.post(
+            "/engagements/eng-skill-publish-1/assets:ingest",
+            json={
+                "discoveries": [
+                    {
+                        "asset_type": "subdomain",
+                        "value": "app.example.test",
+                        "source_id": "manual-1",
+                        "source_type": "operator_manual",
+                    }
+                ]
+            },
+        )
+        asset_id = ingested.json()["assets"][0]["asset_id"]
+        client.post(
+            "/engagements/eng-skill-publish-1/assets:approve",
+            json={"asset_ids": [asset_id], "actor_id": "operator"},
+        )
+        evidence_ref = EvidenceReference(
+            evidence_id="evidence-skill-publish-1",
+            stage=EvidenceStage.WEB_ASSET,
+            target_binding=TargetBinding(asset_id=asset_id, domain="app.example.test"),
+            artifact_uri="runtime/evidence/web-surface/run/asset/httpx.json",
+            evidence_type=EvidenceType.RAW_OUTPUT,
+        )
+        store.record_web_assessment(
+            "eng-skill-publish-1",
+            asset_ids=(asset_id,),
+            web_surface=WebSurface(
+                urls=("https://app.example.test",),
+                technologies=("nginx",),
+                services=("https",),
+            ),
+            candidate_findings=(
+                CandidateFinding(
+                    finding_id="finding-skill-publish-1",
+                    title="Exposed admin panel",
+                    category="exposed-panel",
+                    severity_signal="medium",
+                    evidence_refs=(evidence_ref,),
+                ),
+            ),
+            evidence_refs=(evidence_ref,),
+        )
+
+        draft = client.post(
+            "/engagements/eng-skill-publish-1/skills:draft",
+            json={"actor_id": "operator", "name": "eligible-web-experience"},
+        )
+        gate = client.post(
+            "/engagements/eng-skill-publish-1/skills/drafts/eligible-web-experience:request-publication",
+        )
+        approved = client.post(
+            "/skills/drafts/eligible-web-experience:review",
+            json={"actor_id": "operator", "decision": "approve", "notes": "pytest approval"},
+        )
+        skills = client.get("/skills")
+
+        assert draft.status_code == 200
+        assert draft.json()["result"]["ready_for_review"] is True
+        assert draft.json()["event"]["event_type"] == "skill.draft_created"
+        assert gate.status_code == 200
         assert approved.status_code == 200
         assert approved.json()["action_request"]["status"] == "completed"
         assert any(
-            skill["name"] == "distilled-web-admin-panel"
+            skill["name"] == "eligible-web-experience"
             and skill["kind"] == "experience"
             and skill["enabled"] is True
             for skill in skills.json()["skills"]

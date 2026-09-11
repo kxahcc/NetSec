@@ -230,6 +230,46 @@ export function hostPhaseLabel(value: string | null | undefined, L: (keyOrZh: st
   return label ? L(label) : normalized.replace(/_/g, " ") || "-";
 }
 
+function parseStepIndex(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+export function hostStepLabel(
+  stepIndex: unknown,
+  phase: string | null | undefined,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const parsed = parseStepIndex(stepIndex);
+  if (parsed !== null && parsed >= 0) {
+    return `${L("generated.step")} ${parsed}`;
+  }
+  const phaseLabel = hostPhaseLabel(phase, L);
+  return phaseLabel !== "-" ? `${phaseLabel} · ${L("generated.stepIndexUnavailable")}` : L("generated.stepIndexUnavailable");
+}
+
+export function hostLatestProgressLabel(
+  stepIndex: unknown,
+  phase: string | null | undefined,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const parsed = parseStepIndex(stepIndex);
+  if (parsed !== null && parsed > 0) return hostStepLabel(parsed, phase, L);
+  const phaseLabel = hostPhaseLabel(phase || "idle", L);
+  return `${phaseLabel} · ${L("generated.notStarted")}`;
+}
+
+export function checkpointDisplayLabel(
+  index: number,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  return L("generated.checkpointNumber", { value1: index });
+}
+
 export function hostNextActionSummary(value: string | null | undefined, nodeId: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const text = String(value || "");
   const normalized = text.toLowerCase();

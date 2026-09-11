@@ -1,7 +1,13 @@
 import { Fragment, useEffect, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { Alert, Button, Checkbox, Form, Input, Pagination, Select, Space, Tooltip } from "antd";
-import { CheckOutlined } from "@ant-design/icons";
+import {
+  ArrowDownOutlined,
+  ArrowUpOutlined,
+  CheckOutlined,
+  SearchOutlined,
+  SortAscendingOutlined,
+} from "@ant-design/icons";
 import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
 import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
 import { Stage1ResultDetails } from "../../components/agent-execution-details";
@@ -134,6 +140,11 @@ type TechnologyRecord = {
   rawValues: string[];
   confidence: number;
 };
+
+type TechnologySortKey = "name" | "version" | "category" | "endpoints" | "evidence" | "confidence";
+type TechnologyEvidenceFilter = "all" | "bound" | "observation";
+type AssetSortKey = "value" | "type" | "status" | "attention" | "coverage" | "ownership" | "sources";
+type SortDirection = "asc" | "desc";
 
 const TECHNOLOGY_CATEGORY_KEYS: Record<TechnologyCategory, string> = {
   server: "generated.technologyCategoryServer",
@@ -444,6 +455,55 @@ function technologyDisplayLabel(
   return record.category === "signal" ? `${name}: ${record.version}` : `${name} v${record.version}`;
 }
 
+function effectiveAssetStatus(asset: Asset): string {
+  return asset.status === "approved" || Boolean(asset.approved_at) ? "approved" : asset.status;
+}
+
+function compareText(left: string, right: string, direction: SortDirection): number {
+  const result = left.localeCompare(right, undefined, { sensitivity: "base", numeric: true });
+  return direction === "asc" ? result : -result;
+}
+
+function compareNumber(left: number, right: number, direction: SortDirection): number {
+  const result = left - right;
+  return direction === "asc" ? result : -result;
+}
+
+function SortableAssetHeader({
+  label,
+  sortKey,
+  activeSortKey,
+  direction,
+  onChange,
+}: {
+  label: string;
+  sortKey: AssetSortKey;
+  activeSortKey: AssetSortKey;
+  direction: SortDirection;
+  onChange: (sortKey: AssetSortKey) => void;
+}) {
+  const active = sortKey === activeSortKey;
+  return (
+    <Button
+      type="text"
+      size="small"
+      className="asset-sort-button"
+      onClick={() => onChange(sortKey)}
+      icon={
+        active
+          ? direction === "asc"
+            ? <ArrowUpOutlined />
+            : <ArrowDownOutlined />
+          : <SortAscendingOutlined />
+      }
+      aria-label={label}
+      title={label}
+    >
+      {label}
+    </Button>
+  );
+}
+
 function TechnologyInventory({
   records,
   L,
@@ -451,92 +511,286 @@ function TechnologyInventory({
   records: TechnologyRecord[];
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
 }) {
+  const [technologyQuery, setTechnologyQuery] = useState("");
+  const [technologyCategoryFilter, setTechnologyCategoryFilter] = useState<"all" | TechnologyCategory>("all");
+  const [technologyEvidenceFilter, setTechnologyEvidenceFilter] = useState<TechnologyEvidenceFilter>("all");
+  const [technologySortKey, setTechnologySortKey] = useState<TechnologySortKey>("category");
+  const [technologySortDirection, setTechnologySortDirection] = useState<SortDirection>("asc");
+  const [technologyPage, setTechnologyPage] = useState(1);
+  const TECHNOLOGY_PAGE_SIZE = 12;
+  const categoryOrder: TechnologyCategory[] = [
+    "server",
+    "runtime",
+    "framework",
+    "library",
+    "platform",
+    "application",
+    "signal",
+    "other",
+  ];
+
+  useEffect(() => {
+    setTechnologyPage(1);
+  }, [
+    technologyQuery,
+    technologyCategoryFilter,
+    technologyEvidenceFilter,
+    technologySortKey,
+    technologySortDirection,
+    records.length,
+  ]);
+
   if (!records.length) return <p className="muted">{L("generated.noTechnologyObservations")}</p>;
   const evidenceBoundCount = records.filter((record) => record.evidenceCount > 0).length;
+  const observationOnlyCount = records.length - evidenceBoundCount;
+  const normalizedTechnologyQuery = technologyQuery.trim().toLowerCase();
+  const categoryRank: Record<TechnologyCategory, number> = {
+    server: 0,
+    runtime: 1,
+    framework: 2,
+    library: 3,
+    platform: 4,
+    application: 5,
+    signal: 6,
+    other: 7,
+  };
+  const filteredTechnologyRecords = records
+    .filter((record) => {
+      if (technologyCategoryFilter !== "all" && record.category !== technologyCategoryFilter) return false;
+      if (technologyEvidenceFilter === "bound" && record.evidenceCount < 1) return false;
+      if (technologyEvidenceFilter === "observation" && record.evidenceCount > 0) return false;
+      if (!normalizedTechnologyQuery) return true;
+      const haystack = [
+        record.name,
+        technologyNameLabel(record.name, L),
+        record.version,
+        record.category,
+        record.sources.join(" "),
+        record.endpoints.join(" "),
+        record.rawValues.join(" "),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(normalizedTechnologyQuery);
+    })
+    .sort((left, right) => {
+      const result =
+        technologySortKey === "name"
+          ? compareText(technologyNameLabel(left.name, L), technologyNameLabel(right.name, L), technologySortDirection)
+          : technologySortKey === "version"
+            ? compareText(left.version || "", right.version || "", technologySortDirection)
+            : technologySortKey === "category"
+              ? compareNumber(categoryRank[left.category], categoryRank[right.category], technologySortDirection)
+              : technologySortKey === "endpoints"
+                ? compareNumber(left.endpoints.length, right.endpoints.length, technologySortDirection)
+                : technologySortKey === "evidence"
+                  ? compareNumber(left.evidenceCount, right.evidenceCount, technologySortDirection)
+                  : compareNumber(left.confidence, right.confidence, technologySortDirection);
+      return result || compareText(left.name, right.name, "asc") || compareText(left.version, right.version, "asc");
+    });
+  const safeTechnologyPage = Math.min(
+    technologyPage,
+    Math.max(1, Math.ceil(filteredTechnologyRecords.length / TECHNOLOGY_PAGE_SIZE)),
+  );
+  const visibleTechnologyRecords = filteredTechnologyRecords.slice(
+    (safeTechnologyPage - 1) * TECHNOLOGY_PAGE_SIZE,
+    safeTechnologyPage * TECHNOLOGY_PAGE_SIZE,
+  );
+  const groups = categoryOrder
+    .map((category) => ({
+      category,
+      records: visibleTechnologyRecords.filter((record) => record.category === category),
+    }))
+    .filter((group) => group.records.length > 0);
   return (
     <div className="technology-inventory" role="region" aria-label={L("generated.technologyInventory")}>
       <div className="technology-inventory-summary">
-        <span className="muted">{L("generated.technologyInventorySummary", { count: records.length })}</span>
-        <Badge tone={evidenceBoundCount ? "ok" : "neutral"}>
-          {L("generated.evidence")}: {evidenceBoundCount}/{records.length}
-        </Badge>
-      </div>
-      <div className="technology-inventory-scroll">
-        <div className="technology-inventory-table">
-          <div className="technology-inventory-row technology-inventory-header" aria-hidden="true">
-            <span>{L("generated.technologies")}</span>
-            <span>{L("generated.category")}</span>
-            <span>{L("generated.version")}</span>
-            <span>{L("generated.source.b05b721c")}</span>
-            <span>{L("generated.confidence")}</span>
-            <span>{L("generated.evidence")}</span>
-          </div>
-          {records.map((record) => {
-            const confidenceTone =
-              !record.evidenceCount ? "neutral" : record.confidence >= 0.8 ? "ok" : "warn";
-            return (
-              <div className="technology-inventory-row" key={`${record.name}:${record.version}`}>
-                <div className="technology-inventory-primary">
-                  <Tooltip
-                    title={
-                      record.rawValues.length ? (
-                        <div className="technology-tooltip">
-                          <strong>{L("generated.technologyRawValue")}</strong>
-                          {record.rawValues.map((value) => <span key={value}>{value}</span>)}
-                        </div>
-                      ) : null
-                    }
-                  >
-                    <strong title={record.name}>{technologyNameLabel(record.name, L)}</strong>
-                  </Tooltip>
-                  <span className="technology-inventory-endpoints">
-                    {L("generated.observedEndpoints")}: {record.endpoints.length || "-"}
-                  </span>
-                </div>
-                <div><Badge tone="neutral">{L(TECHNOLOGY_CATEGORY_KEYS[record.category])}</Badge></div>
-                <div className="technology-inventory-value">
-                  {record.version
-                    ? record.category === "signal"
-                      ? record.version
-                      : `v${record.version}`
-                    : "-"}
-                </div>
-                <div className="technology-source-list">
-                  {record.sources.length
-                    ? record.sources.map((source) => (
-                        <Badge key={source} tone="neutral">
-                          {technologySourceLabel(source, L)}
-                        </Badge>
-                      ))
-                    : <span className="muted">-</span>}
-                </div>
-                <div>
-                  {record.evidenceCount ? (
-                    <Badge tone={confidenceTone}>{Math.round(record.confidence * 100)}%</Badge>
-                  ) : (
-                    <span className="muted">-</span>
-                  )}
-                </div>
-                <div>
-                  {record.evidenceCount ? (
-                    <Tooltip
-                      title={
-                        <div className="technology-tooltip">
-                          {record.evidenceRefs.map((reference) => <span key={reference}>{reference}</span>)}
-                        </div>
-                      }
-                    >
-                      <Badge tone="neutral">{record.evidenceCount}</Badge>
-                    </Tooltip>
-                  ) : (
-                    <span className="muted">-</span>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+        <div className="technology-inventory-summary-copy">
+          <strong>{L("generated.technologyInventory")}</strong>
+          <span className="muted">
+            {L("generated.technologyVisibleSummary", {
+              value1: filteredTechnologyRecords.length,
+              value2: records.length,
+            })}
+          </span>
+        </div>
+        <div className="technology-inventory-summary-metrics">
+          <Badge tone={evidenceBoundCount ? "ok" : "neutral"}>
+            {L("generated.technologyEvidenceBound")}: {evidenceBoundCount}
+          </Badge>
+          {observationOnlyCount ? (
+            <Badge tone="warn">
+              {L("generated.technologyObservationOnly")}: {observationOnlyCount}
+            </Badge>
+          ) : null}
         </div>
       </div>
+      <div className="technology-inventory-controls" role="search">
+        <Input
+          allowClear
+          prefix={<SearchOutlined />}
+          value={technologyQuery}
+          onChange={(event) => setTechnologyQuery(event.target.value)}
+          placeholder={L("generated.searchTechnologyObservations")}
+          aria-label={L("generated.searchTechnologyObservations")}
+        />
+        <Select
+          value={technologyCategoryFilter}
+          onChange={(value) => setTechnologyCategoryFilter(value)}
+          options={[
+            { value: "all", label: L("generated.allTechnologyCategories") },
+            ...categoryOrder.map((category) => ({
+              value: category,
+              label: L(TECHNOLOGY_CATEGORY_KEYS[category]),
+            })),
+          ]}
+          aria-label={L("generated.technologyCategoryFilter")}
+        />
+        <Select
+          value={technologyEvidenceFilter}
+          onChange={(value) => setTechnologyEvidenceFilter(value)}
+          options={[
+            { value: "all", label: L("generated.allEvidenceStates") },
+            { value: "bound", label: L("generated.technologyEvidenceBound") },
+            { value: "observation", label: L("generated.technologyObservationOnly") },
+          ]}
+          aria-label={L("generated.technologyEvidenceFilter")}
+        />
+        <Select
+          value={technologySortKey}
+          onChange={(value) => setTechnologySortKey(value)}
+          options={[
+            { value: "category", label: L("generated.sortByCategory") },
+            { value: "name", label: L("generated.sortByName") },
+            { value: "version", label: L("generated.sortByVersion") },
+            { value: "endpoints", label: L("generated.sortByObservedEndpoints") },
+            { value: "evidence", label: L("generated.sortByEvidence") },
+            { value: "confidence", label: L("generated.sortByConfidence") },
+          ]}
+          aria-label={L("generated.technologySortBy")}
+        />
+        <Button
+          type="text"
+          className="asset-sort-button"
+          onClick={() => setTechnologySortDirection((current) => current === "asc" ? "desc" : "asc")}
+          icon={technologySortDirection === "asc" ? <ArrowUpOutlined /> : <ArrowDownOutlined />}
+          title={technologySortDirection === "asc" ? L("generated.sortAscending") : L("generated.sortDescending")}
+          aria-label={technologySortDirection === "asc" ? L("generated.sortAscending") : L("generated.sortDescending")}
+        >
+          {technologySortDirection === "asc" ? L("generated.ascending") : L("generated.descending")}
+        </Button>
+      </div>
+      <div className="technology-inventory-groups">
+        {groups.map((group) => (
+          <section className="technology-inventory-group" key={group.category}>
+            <div className="technology-inventory-group-head">
+              <div>
+                <strong>{L(TECHNOLOGY_CATEGORY_KEYS[group.category])}</strong>
+                <span className="muted">
+                  {L("generated.technologyGroupCount", { count: group.records.length })}
+                </span>
+              </div>
+              <Badge tone={group.category === "signal" ? "warn" : "neutral"}>
+                {L(TECHNOLOGY_CATEGORY_KEYS[group.category])}
+              </Badge>
+            </div>
+            <div className="technology-inventory-items">
+              {group.records.map((record) => {
+                const confidenceTone =
+                  !record.evidenceCount ? "neutral" : record.confidence >= 0.8 ? "ok" : "warn";
+                return (
+                  <article className="technology-inventory-item" key={`${record.name}:${record.version}`}>
+                    <div className="technology-inventory-item-main">
+                      <Tooltip
+                        title={
+                          record.rawValues.length ? (
+                            <div className="technology-tooltip">
+                              <strong>{L("generated.technologyRawValue")}</strong>
+                              {record.rawValues.map((value) => <span key={value}>{value}</span>)}
+                            </div>
+                          ) : null
+                        }
+                      >
+                        <strong title={record.name}>{technologyNameLabel(record.name, L)}</strong>
+                      </Tooltip>
+                      <div className="technology-inventory-item-subline">
+                        {record.version ? (
+                          <span className="technology-inventory-version">
+                            {record.category === "signal" ? record.version : `v${record.version}`}
+                          </span>
+                        ) : (
+                          <span className="muted">{L("generated.technologyNoVersion")}</span>
+                        )}
+                        <Tooltip
+                          title={
+                            record.endpoints.length ? (
+                              <div className="technology-tooltip">
+                                {record.endpoints.map((endpoint) => <span key={endpoint}>{endpoint}</span>)}
+                              </div>
+                            ) : null
+                          }
+                        >
+                          <span className="technology-inventory-endpoints">
+                            {L("generated.observedEndpoints")}: {record.endpoints.length}
+                          </span>
+                        </Tooltip>
+                      </div>
+                    </div>
+                    <div className="technology-inventory-item-sources">
+                      <span className="technology-inventory-field-label">{L("generated.source.b05b721c")}</span>
+                      <div className="technology-source-list">
+                        {record.sources.length
+                          ? record.sources.map((source) => (
+                              <Badge key={source} tone="neutral">
+                                {technologySourceLabel(source, L)}
+                              </Badge>
+                            ))
+                          : <span className="muted">{L("generated.unknown")}</span>}
+                      </div>
+                    </div>
+                    <div className="technology-inventory-item-evidence">
+                      <div className="technology-inventory-evidence-head">
+                        <span className="technology-inventory-field-label">{L("generated.evidence")}</span>
+                        {record.evidenceCount ? (
+                          <Badge tone={confidenceTone}>{Math.round(record.confidence * 100)}%</Badge>
+                        ) : (
+                          <Badge tone="warn">{L("generated.technologyObservationOnly")}</Badge>
+                        )}
+                      </div>
+                      {record.evidenceCount ? (
+                        <Tooltip
+                          title={
+                            <div className="technology-tooltip">
+                              {record.evidenceRefs.map((reference) => <span key={reference}>{reference}</span>)}
+                            </div>
+                          }
+                        >
+                          <span className="technology-inventory-evidence-count">
+                            {L("generated.technologyEvidenceRefs")}: {record.evidenceCount}
+                          </span>
+                        </Tooltip>
+                      ) : (
+                        <span className="muted">{L("generated.technologyEvidencePending")}</span>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        ))}
+      </div>
+      {filteredTechnologyRecords.length > TECHNOLOGY_PAGE_SIZE ? (
+        <Pagination
+          className="technology-inventory-pagination"
+          current={safeTechnologyPage}
+          pageSize={TECHNOLOGY_PAGE_SIZE}
+          total={filteredTechnologyRecords.length}
+          onChange={setTechnologyPage}
+          showSizeChanger={false}
+          showTotal={(total, range) => `${range[0]}-${range[1]} / ${total}`}
+        />
+      ) : null}
     </div>
   );
 }
@@ -623,7 +877,9 @@ export function AssetsPage({
   const latestProbeAllFailed = Boolean(
     latestProbeCommandCount && latestProbeFailureCount >= latestProbeCommandCount,
   );
-  const wafCdnSummary = [webAssessment?.web_surface?.waf, webAssessment?.web_surface?.cdn].filter(Boolean).join(" / ") || "-";
+  const wafCdnSummary = `${L("generated.waf")}: ${webAssessment?.web_surface?.waf || L("generated.technologyNotDetected")} · ${
+    L("generated.cdn")
+  }: ${webAssessment?.web_surface?.cdn || L("generated.technologyNotDetected")}`;
   const discoverySourceSummary = (() => {
     const counts: Record<string, number> = {};
     for (const asset of assets) {
@@ -740,17 +996,70 @@ export function AssetsPage({
   const assetReviewActive = Boolean(stageSteps.find((step) => step.id === "asset_review")?.active);
   const [attentionFilter, setAttentionFilter] = useState<"all" | AttentionLevel>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [assetQuery, setAssetQuery] = useState("");
+  const [assetSortKey, setAssetSortKey] = useState<AssetSortKey>("attention");
+  const [assetSortDirection, setAssetSortDirection] = useState<SortDirection>("desc");
   const [assetPage, setAssetPage] = useState(1);
-  const filteredAssets = assets.filter((asset) => {
-    if (attentionFilter !== "all" && attentionLevel(assetAttentionScore(asset)) !== attentionFilter) {
-      return false;
-    }
-    if (statusFilter !== "all" && asset.status !== statusFilter) {
-      return false;
-    }
-    return true;
-  });
-  const ASSET_PAGE_SIZE = 100;
+  const ASSET_PAGE_SIZE = 50;
+  useEffect(() => {
+    setAssetPage(1);
+  }, [attentionFilter, statusFilter, assetQuery, assetSortKey, assetSortDirection, assets.length]);
+  const normalizedAssetQuery = assetQuery.trim().toLowerCase();
+  const statusRank: Record<string, number> = {
+    candidate: 0,
+    approved: 1,
+    active: 2,
+    stage2_ready: 3,
+    rejected: 4,
+  };
+  const coverageRank: Record<string, number> = {
+    live: 0,
+    assessed: 1,
+    probing: 2,
+    waf_blocked: 3,
+    no_response: 4,
+    uncovered: 5,
+  };
+  const filteredAssets = assets
+    .filter((asset) => {
+      if (attentionFilter !== "all" && attentionLevel(assetAttentionScore(asset)) !== attentionFilter) {
+        return false;
+      }
+      if (statusFilter !== "all" && effectiveAssetStatus(asset) !== statusFilter) {
+        return false;
+      }
+      if (!normalizedAssetQuery) return true;
+      const haystack = [
+        asset.value,
+        asset.asset_type,
+        assetTypeLabel(asset.asset_type, L),
+        effectiveAssetStatus(asset),
+        asset.ownership_confidence,
+        asset.risk_flags?.join(" "),
+        asset.sources?.map((source) => source.source_type || source.source_id).join(" "),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(normalizedAssetQuery);
+    })
+    .sort((left, right) => {
+      const result =
+        assetSortKey === "value"
+          ? compareText(left.value, right.value, assetSortDirection)
+          : assetSortKey === "type"
+            ? compareText(assetTypeLabel(left.asset_type, L), assetTypeLabel(right.asset_type, L), assetSortDirection)
+            : assetSortKey === "status"
+              ? compareNumber(statusRank[effectiveAssetStatus(left)] ?? 99, statusRank[effectiveAssetStatus(right)] ?? 99, assetSortDirection)
+              : assetSortKey === "attention"
+                ? compareNumber(assetAttentionScore(left), assetAttentionScore(right), assetSortDirection)
+                : assetSortKey === "coverage"
+                  ? compareNumber(coverageRank[left.web_coverage || "uncovered"] ?? 99, coverageRank[right.web_coverage || "uncovered"] ?? 99, assetSortDirection)
+                  : assetSortKey === "ownership"
+                    ? compareText(left.ownership_confidence || "", right.ownership_confidence || "", assetSortDirection)
+                    : compareNumber(left.sources?.length || 0, right.sources?.length || 0, assetSortDirection);
+      return result || compareText(left.value, right.value, "asc");
+    });
   const safeAssetPage = Math.min(assetPage, Math.max(1, Math.ceil(filteredAssets.length / ASSET_PAGE_SIZE)));
   const visibleAssets = filteredAssets.slice((safeAssetPage - 1) * ASSET_PAGE_SIZE, safeAssetPage * ASSET_PAGE_SIZE);
   const filteredAssetIds = filteredAssets.map((asset) => asset.asset_id);
@@ -758,6 +1067,15 @@ export function AssetsPage({
     filteredAssetIds.length && filteredAssetIds.every((assetId) => selectedAssetIds.includes(assetId)),
   );
   const someFilteredSelected = filteredAssetIds.some((assetId) => selectedAssetIds.includes(assetId));
+  const handleAssetSort = (sortKey: AssetSortKey) => {
+    if (sortKey === assetSortKey) {
+      setAssetSortDirection((current) => current === "asc" ? "desc" : "asc");
+    } else {
+      setAssetSortKey(sortKey);
+      setAssetSortDirection(sortKey === "attention" ? "desc" : "asc");
+    }
+    setAssetPage(1);
+  };
   const [recommendations, setRecommendations] = useState<Stage1RecommendationItem[]>([]);
   useEffect(() => {
     if (!engagementId) {
@@ -1342,12 +1660,22 @@ export function AssetsPage({
       </Panel>
 
       <Panel title={L("generated.assets.476cac07")} eyebrow={L("generated.inventoryEyebrow")} span="span-12">
-        <Space wrap style={{ marginBottom: 12 }}>
+        <div className="asset-inventory-controls" role="search">
+          <Input
+            allowClear
+            prefix={<SearchOutlined />}
+            value={assetQuery}
+            onChange={(event) => setAssetQuery(event.target.value)}
+            placeholder={L("generated.searchAssets")}
+            aria-label={L("generated.searchAssets")}
+          />
           <span className="muted">{L("generated.attention")}:</span>
           <Select
-            style={{ width: 150 }}
             value={attentionFilter}
-            onChange={(value) => setAttentionFilter(value)}
+            onChange={(value) => {
+              setAttentionFilter(value);
+              setAssetPage(1);
+            }}
             options={[
               { value: "all", label: L("generated.filterAll") },
               { value: "high", label: L("generated.riskHigh") },
@@ -1357,9 +1685,11 @@ export function AssetsPage({
           />
           <span className="muted">{L("generated.status")}:</span>
           <Select
-            style={{ width: 150 }}
             value={statusFilter}
-            onChange={(value) => setStatusFilter(value)}
+            onChange={(value) => {
+              setStatusFilter(value);
+              setAssetPage(1);
+            }}
             options={[
               { value: "all", label: L("generated.filterAll") },
               { value: "candidate", label: assetStatusLabel("candidate", L) },
@@ -1367,8 +1697,37 @@ export function AssetsPage({
               { value: "rejected", label: assetStatusLabel("rejected", L) },
             ]}
           />
-          <span className="muted">{L("generated.filteredCount", { value1: filteredAssets.length })}</span>
-        </Space>
+          <Select
+            value={assetSortKey}
+            onChange={(value) => {
+              setAssetSortKey(value);
+              setAssetPage(1);
+            }}
+            options={[
+              { value: "attention", label: L("generated.sortByAttention") },
+              { value: "value", label: L("generated.sortByAsset") },
+              { value: "type", label: L("generated.sortByType") },
+              { value: "status", label: L("generated.sortByStatus") },
+              { value: "coverage", label: L("generated.sortByCoverage") },
+              { value: "ownership", label: L("generated.sortByOwnership") },
+              { value: "sources", label: L("generated.sortBySources") },
+            ]}
+            aria-label={L("generated.assetSortBy")}
+          />
+          <Button
+            type="text"
+            className="asset-sort-button"
+            onClick={() => setAssetSortDirection((current) => current === "asc" ? "desc" : "asc")}
+            icon={assetSortDirection === "asc" ? <ArrowUpOutlined /> : <ArrowDownOutlined />}
+            title={assetSortDirection === "asc" ? L("generated.sortAscending") : L("generated.sortDescending")}
+            aria-label={assetSortDirection === "asc" ? L("generated.sortAscending") : L("generated.sortDescending")}
+          >
+            {assetSortDirection === "asc" ? L("generated.ascending") : L("generated.descending")}
+          </Button>
+          <span className="muted">
+            {L("generated.filteredCount", { value1: filteredAssets.length })} / {assets.length}
+          </span>
+        </div>
         <div
           className="asset-batch-actions"
           style={{
@@ -1462,13 +1821,69 @@ export function AssetsPage({
                     <span>{L("generated.select")}</span>
                   </Space>
                 </th>
-                <th>{L("generated.asset")}</th>
-                <th>{L("generated.type.169e5ba6")}</th>
-                <th>{L("generated.status")}</th>
-                <th>{L("generated.attention")}</th>
-                <th>{L("generated.webCoverage")}</th>
-                <th>{L("generated.sources")}</th>
-                <th>{L("generated.ownership.4a6ed0c0")}</th>
+                <th>
+                  <SortableAssetHeader
+                    label={L("generated.asset")}
+                    sortKey="value"
+                    activeSortKey={assetSortKey}
+                    direction={assetSortDirection}
+                    onChange={handleAssetSort}
+                  />
+                </th>
+                <th>
+                  <SortableAssetHeader
+                    label={L("generated.type.169e5ba6")}
+                    sortKey="type"
+                    activeSortKey={assetSortKey}
+                    direction={assetSortDirection}
+                    onChange={handleAssetSort}
+                  />
+                </th>
+                <th>
+                  <SortableAssetHeader
+                    label={L("generated.status")}
+                    sortKey="status"
+                    activeSortKey={assetSortKey}
+                    direction={assetSortDirection}
+                    onChange={handleAssetSort}
+                  />
+                </th>
+                <th>
+                  <SortableAssetHeader
+                    label={L("generated.attention")}
+                    sortKey="attention"
+                    activeSortKey={assetSortKey}
+                    direction={assetSortDirection}
+                    onChange={handleAssetSort}
+                  />
+                </th>
+                <th>
+                  <SortableAssetHeader
+                    label={L("generated.webCoverage")}
+                    sortKey="coverage"
+                    activeSortKey={assetSortKey}
+                    direction={assetSortDirection}
+                    onChange={handleAssetSort}
+                  />
+                </th>
+                <th>
+                  <SortableAssetHeader
+                    label={L("generated.sources")}
+                    sortKey="sources"
+                    activeSortKey={assetSortKey}
+                    direction={assetSortDirection}
+                    onChange={handleAssetSort}
+                  />
+                </th>
+                <th>
+                  <SortableAssetHeader
+                    label={L("generated.ownership.4a6ed0c0")}
+                    sortKey="ownership"
+                    activeSortKey={assetSortKey}
+                    direction={assetSortDirection}
+                    onChange={handleAssetSort}
+                  />
+                </th>
                 <th>{L("generated.risk")}</th>
                 <th>{L("generated.actions")}</th>
               </tr>
@@ -1478,6 +1893,7 @@ export function AssetsPage({
                 const expanded = expandedAssetIds.includes(asset.asset_id);
                 const attentionScore = assetAttentionScore(asset);
                 const attention = attentionLevel(attentionScore);
+                const displayStatus = effectiveAssetStatus(asset);
                 return (
                   <Fragment key={asset.asset_id}>
                     <tr>
@@ -1503,7 +1919,7 @@ export function AssetsPage({
                       </td>
                       <td>{assetTypeLabel(asset.asset_type, L)}</td>
                       <td>
-                        <Badge tone={asset.status === "approved" ? "ok" : asset.status === "rejected" ? "danger" : "warn"}>{assetStatusLabel(asset.status, L)}</Badge>
+                        <Badge tone={displayStatus === "approved" ? "ok" : displayStatus === "rejected" ? "danger" : "warn"}>{assetStatusLabel(displayStatus, L)}</Badge>
                       </td>
                       <td>
                         <Badge tone={attention === "high" ? "danger" : attention === "mid" ? "warn" : "ok"}>
@@ -1518,7 +1934,7 @@ export function AssetsPage({
                       <td>{asset.risk_flags?.slice(0, 3).map((flag) => riskFlagLabel(flag, L)).join(" / ") || "-"}</td>
                       <td>
                         <Space wrap size={4}>
-                          {asset.status === "candidate" ? (
+                          {displayStatus === "candidate" ? (
                             <>
                               <Button size="small" type="primary" onClick={() => runAction(() => approveAsset(asset.asset_id), L("generated.approveAssetsFailed"))}>
                                 {L("generated.approve.b96f0dc7")}
@@ -1528,7 +1944,7 @@ export function AssetsPage({
                               </Button>
                             </>
                           ) : null}
-                          {asset.status === "approved" ? (
+                          {displayStatus === "approved" ? (
                             <Button size="small" onClick={() => runAction(() => probeAsset(asset.asset_id), L("generated.webSurfaceProbeFailed"))}>
                               {L("generated.probeWebSurface")}
                             </Button>

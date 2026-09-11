@@ -3,6 +3,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill-service"))
 
@@ -14,6 +16,7 @@ from netsec_skill_service import (  # noqa: E402
     SkillDistiller,
     SkillDraftStore,
     SkillKind,
+    SkillQualification,
     SkillRegistry,
     SkillReview,
     SkillStatus,
@@ -52,6 +55,20 @@ def evidence_ref() -> EvidenceReference:
         artifact_uri="runtime/evidence/web-surface/run/httpx.json",
         artifact_hash="sha256:abc123",
         evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+
+
+def eligible_qualification() -> SkillQualification:
+    """A complete-target experience snapshot, as the control plane computes it."""
+    return SkillQualification(
+        kind="complete_target_experience",
+        status="eligible",
+        source_engagement_id="eng-skill-1",
+        covered_asset_ids=("asset-1",),
+        target_asset_ids=("asset-1",),
+        evidence_lineage=("evidence-web-1",),
+        report_lineage=("rpt-1",),
+        terminal_run_ids=("run-1",),
     )
 
 
@@ -134,6 +151,7 @@ def test_skill_distiller_creates_sanitized_ready_draft() -> None:
                 ),
             ),
             evidence_refs=(evidence,),
+            qualification=eligible_qualification(),
         ),
         SkillDistillationRequest(source_run_id="web-surface-1"),
     )
@@ -173,6 +191,7 @@ def test_skill_distiller_allows_stage1_workflow_draft_without_evidence_refs() ->
             web_surface=WebSurface(urls=("https://app.example.test",), services=("https",)),
             candidate_findings=(),
             evidence_refs=(),
+            qualification=eligible_qualification(),
         ),
         SkillDistillationRequest(success_level="stage1_candidate"),
     )
@@ -193,6 +212,7 @@ def test_skill_draft_store_saves_and_approves_runtime_skill(tmp_path: Path) -> N
             web_surface=WebSurface(technologies=("nginx",), services=("https",)),
             candidate_findings=(),
             evidence_refs=(evidence,),
+            qualification=eligible_qualification(),
         ),
         SkillDistillationRequest(name="distilled-web-nginx"),
     )
@@ -212,8 +232,91 @@ def test_skill_draft_store_saves_and_approves_runtime_skill(tmp_path: Path) -> N
         "target_redaction",
         "evidence_refs",
         "duplicate_detection",
+        "complete_target_qualification",
     ]
     assert approved.status is SkillStatus.APPROVED
     assert approved.review.sanitized is True
     assert approved_path.exists()
     assert [skill.name for skill in registry.list_skills()] == ["distilled-web-nginx"]
+
+
+def test_skill_distiller_keeps_stage_candidate_unpublishable() -> None:
+    """One stage observation may be auditable, never publishable."""
+    result = SkillDistiller().distill(
+        SkillDistillationInput(
+            engagement_id="eng-skill-stage",
+            risk_mode=RiskMode.MANUAL_REVIEW,
+            assets=(approved_asset(),),
+            web_surface=WebSurface(urls=("https://app.example.test",), services=("https",)),
+            candidate_findings=(),
+            evidence_refs=(evidence_ref(),),
+        ),
+        SkillDistillationRequest(success_level="stage1_candidate"),
+    )
+
+    assert result.ready_for_review is False
+    assert result.skill.qualification.status == "blocked"
+    assert result.skill.qualification.kind == "stage_candidate"
+    blocker = next(
+        check for check in result.checks if check.check_id == "complete_target_qualification"
+    )
+    assert blocker.passed is False
+    assert blocker.severity == "blocker"
+
+
+def test_skill_draft_store_keeps_stage_candidate_and_blocks_approval(tmp_path: Path) -> None:
+    result = SkillDistiller().distill(
+        SkillDistillationInput(
+            engagement_id="eng-skill-stage",
+            risk_mode=RiskMode.MANUAL_REVIEW,
+            assets=(approved_asset(),),
+            web_surface=WebSurface(technologies=("nginx",), services=("https",)),
+            candidate_findings=(),
+            evidence_refs=(evidence_ref(),),
+        ),
+        SkillDistillationRequest(name="stage-candidate-nginx"),
+    )
+    store = SkillDraftStore(draft_root=tmp_path / "drafts", approved_root=tmp_path / "approved")
+
+    draft_path = store.save_draft(result)
+    record = store.get_draft_record("stage-candidate-nginx")
+
+    assert draft_path.exists(), "stage candidates must stay auditable"
+    assert record.ready_for_review is False
+    assert record.skill.qualification.status == "blocked"
+    with pytest.raises(ValueError):
+        store.approve_draft("stage-candidate-nginx", actor_id="operator")
+
+
+def test_skill_draft_store_refresh_qualification_gates_publication(tmp_path: Path) -> None:
+    """A stale manifest must not keep a draft publishable after re-check."""
+    result = SkillDistiller().distill(
+        SkillDistillationInput(
+            engagement_id="eng-skill-refresh",
+            risk_mode=RiskMode.MANUAL_REVIEW,
+            assets=(approved_asset(),),
+            web_surface=WebSurface(technologies=("nginx",), services=("https",)),
+            candidate_findings=(),
+            evidence_refs=(evidence_ref(),),
+            qualification=eligible_qualification(),
+        ),
+        SkillDistillationRequest(name="refresh-qualification-nginx"),
+    )
+    store = SkillDraftStore(draft_root=tmp_path / "drafts", approved_root=tmp_path / "approved")
+    store.save_draft(result)
+    assert store.get_draft_record("refresh-qualification-nginx").ready_for_review is True
+
+    refreshed = store.refresh_qualification(
+        "refresh-qualification-nginx",
+        SkillQualification(
+            kind="stage_candidate",
+            status="blocked",
+            reasons=("host run(s) still active: run-2",),
+            source_engagement_id="eng-skill-refresh",
+        ),
+    )
+
+    assert refreshed.ready_for_review is False
+    assert refreshed.skill.qualification.reasons == ("host run(s) still active: run-2",)
+    with pytest.raises(ValueError):
+        store.approve_draft("refresh-qualification-nginx", actor_id="operator")

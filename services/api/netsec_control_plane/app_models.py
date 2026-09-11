@@ -1578,6 +1578,14 @@ class SkillDraftSummary(SkillSummary):
     duplicate_candidates: tuple[str, ...] = Field(default_factory=tuple)
     redacted_targets: tuple[str, ...] = Field(default_factory=tuple)
     manifest_path: str | None = None
+    qualification_kind: Literal["stage_candidate", "complete_target_experience"] = "stage_candidate"
+    qualification_status: Literal["blocked", "eligible"] = "blocked"
+    qualification_reasons: tuple[str, ...] = Field(default_factory=tuple)
+    covered_asset_count: int = Field(default=0, ge=0)
+    target_asset_count: int = Field(default=0, ge=0)
+    evidence_lineage_count: int = Field(default=0, ge=0)
+    report_lineage_count: int = Field(default=0, ge=0)
+    terminal_run_ids: tuple[str, ...] = Field(default_factory=tuple)
 
 class SkillDraftListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")

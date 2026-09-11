@@ -363,12 +363,67 @@ export function SkillBoardPanel({
       ),
     },
     {
+      title: L("skills.column.qualification"),
+      key: "qualification",
+      width: 260,
+      render: (_, draft) => {
+        const eligible = draft.qualification_status === "eligible";
+        const reasons = draft.qualification_reasons || [];
+        return (
+          <Flex vertical gap={4}>
+            <Space size={4} wrap>
+              <Tag color={eligible ? "green" : "gold"}>
+                {eligible
+                  ? L("skills.qualification.complete")
+                  : L("skills.qualification.stage")}
+              </Tag>
+              <Tag color={eligible ? "green" : "default"}>
+                {eligible
+                  ? L("skills.qualification.eligible")
+                  : L("skills.qualification.blocked")}
+              </Tag>
+            </Space>
+            <Typography.Text type="secondary">
+              {L("skills.qualification.coverage", {
+                value1: draft.covered_asset_count,
+                value2: draft.target_asset_count,
+              })}
+              {" · "}
+              {L("skills.qualification.lineage", {
+                value1: draft.evidence_lineage_count,
+                value2: draft.report_lineage_count,
+              })}
+            </Typography.Text>
+            {eligible ? null : (
+              <Tooltip
+                title={
+                  <div className="skill-tooltip">
+                    <strong>{L("skills.qualification.reasons")}</strong>
+                    {reasons.length ? (
+                      reasons.map((reason) => <span key={reason}>{reason}</span>)
+                    ) : (
+                      <span>{L("skills.qualification.stageHint")}</span>
+                    )}
+                  </div>
+                }
+              >
+                <Typography.Text type="warning" ellipsis>
+                  {reasons[0] || L("skills.qualification.stageHint")}
+                </Typography.Text>
+              </Tooltip>
+            )}
+          </Flex>
+        );
+      },
+    },
+    {
       title: L("skills.column.checks"),
       key: "checks",
       width: 210,
       render: (_, draft) => {
         const blockers = draft.checks.filter((check) => !check.passed && check.severity === "blocker");
-        return blockers.length ? (
+        const publishable = draft.ready_for_review && draft.qualification_status === "eligible";
+        return blockers.length || !publishable ? (
           <Tag color="red">{L("skills.check.blocked", { count: blockers.length })}</Tag>
         ) : (
           <Tag color="green" icon={<CheckCircleOutlined />}>
@@ -412,7 +467,16 @@ export function SkillBoardPanel({
               runAction(() => reviewSkillDraft(draft.name, "approve"), L("skills.error.review"))
             }
           >
-            <Button type="primary" icon={<CheckCircleOutlined />} disabled={!draft.ready_for_review}>
+            <Button
+              type="primary"
+              icon={<CheckCircleOutlined />}
+              disabled={!draft.ready_for_review || draft.qualification_status !== "eligible"}
+              title={
+                draft.qualification_status === "eligible"
+                  ? undefined
+                  : L("skills.qualification.stageHint")
+              }
+            >
               {L("skills.action.approve")}
             </Button>
           </Popconfirm>

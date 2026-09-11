@@ -69,6 +69,14 @@ interface ProbeSpecCandidate {
   category?: string;
   cwe?: string;
   evidence_standard?: string;
+  url_hint?: string[];
+  executor?: {
+    kind?: string;
+    method?: string;
+    response_markers?: string[];
+    status_codes?: number[];
+  } | null;
+  execution_mode?: string;
   reason?: string;
   source_engagement?: string;
   validation_errors?: string[];
@@ -76,16 +84,18 @@ interface ProbeSpecCandidate {
   created_at?: string;
 }
 
-interface CapabilityRow {
-  key: string;
-  kind: "evidence" | "probeSpec";
-  id: string;
+interface ProbeSpecCatalogEntry {
+  class?: string;
   category?: string;
   cwe?: string;
-  title: string;
-  status: string;
-  invalid?: boolean;
-  detail: Record<string, string | string[] | undefined>;
+  title?: string;
+  probe_template?: string;
+  verdict_markers?: string[];
+  evidence_standard?: string;
+  url_hint?: string[];
+  executor?: ProbeSpecCandidate["executor"];
+  execution_mode?: string;
+  builtin?: boolean;
 }
 
 const BUILTIN_PAYLOAD_CLASSES = [
@@ -303,7 +313,8 @@ export function IntelligenceGovernancePanel() {
   const [payloadFilter, setPayloadFilter] = useState<StatusFilterValue>("all");
   const [selectedCveKeys, setSelectedCveKeys] = useState<React.Key[]>([]);
   const [selectedPayloadKeys, setSelectedPayloadKeys] = useState<React.Key[]>([]);
-  const [capabilityFilter, setCapabilityFilter] = useState<StatusFilterValue>("all");
+  const [evidenceFilter, setEvidenceFilter] = useState<StatusFilterValue>("all");
+  const [probeFilter, setProbeFilter] = useState<StatusFilterValue>("all");
 
   const cveQuery = useQuery({
     queryKey: ["intel", "learned-cves"],
@@ -323,6 +334,11 @@ export function IntelligenceGovernancePanel() {
   const probeSpecQuery = useQuery({
     queryKey: ["intel", "probe-spec-candidates"],
     queryFn: () => api.probeSpecCandidates() as Promise<{ entries: ProbeSpecCandidate[] }>,
+    refetchOnWindowFocus: true,
+  });
+  const probeCatalogQuery = useQuery({
+    queryKey: ["intel", "probe-spec-catalog"],
+    queryFn: () => api.probeSpecs() as Promise<{ specs: Record<string, ProbeSpecCatalogEntry> }>,
     refetchOnWindowFocus: true,
   });
 
@@ -473,34 +489,30 @@ export function IntelligenceGovernancePanel() {
       : allPayloadEntries.filter((e) =>
           payloadFilter === "approved" ? (e.status || "candidate") === "approved" : (e.status || "candidate") !== "approved",
         );
-  const capabilityRows: CapabilityRow[] = [
-    ...(evidenceQuery.data?.entries || []).map((e) => ({
-      key: "ev:" + e.entry_id,
-      id: e.entry_id,
-      kind: "evidence" as const,
-      category: e.category,
-      cwe: e.cwe,
-      title: e.title || e.category || "-",
-      status: e.status || "candidate",
-      detail: { verification: e.verification, source: e.source_engagement },
-    })),
-    ...(probeSpecQuery.data?.entries || []).map((p) => ({
-      key: "ps:" + p.candidate_id,
-      id: p.candidate_id,
-      kind: "probeSpec" as const,
-      category: p.category,
-      cwe: p.cwe,
-      title: p.class || "-",
-      status: p.status || "candidate",
-      invalid: !!(p.validation_errors && p.validation_errors.length),
-      detail: { markers: p.verdict_markers, template: p.probe_template, reason: p.reason, source: p.source_engagement, errors: p.validation_errors },
-    })),
-  ];
-  const capabilityCandidates = capabilityRows.filter((r) => r.status !== "approved");
-  const capabilityFiltered =
-    capabilityFilter === "all"
-      ? capabilityRows
-      : capabilityRows.filter((r) => (capabilityFilter === "approved" ? r.status === "approved" : r.status !== "approved"));
+  const evidenceEntries = evidenceQuery.data?.entries || [];
+  const evidenceCandidates = evidenceEntries.filter((entry) => (entry.status || "candidate") !== "approved");
+  const evidenceFiltered =
+    evidenceFilter === "all"
+      ? evidenceEntries
+      : evidenceEntries.filter((entry) =>
+          evidenceFilter === "approved"
+            ? (entry.status || "candidate") === "approved"
+            : (entry.status || "candidate") !== "approved",
+        );
+  const probeCandidates = probeSpecQuery.data?.entries || [];
+  const probeFiltered =
+    probeFilter === "all"
+      ? probeCandidates
+      : probeCandidates.filter((entry) =>
+          probeFilter === "approved"
+            ? (entry.status || "candidate") === "approved"
+            : (entry.status || "candidate") !== "approved",
+        );
+  const probeCatalogEntries = Object.entries(probeCatalogQuery.data?.specs || {}).map(([key, value]) => ({
+    key,
+    ...value,
+    class: value.class || key,
+  }));
 
   const cveColumns: ColumnsType<LearnedCveEntry> = useMemo(
     () => [
@@ -595,92 +607,212 @@ export function IntelligenceGovernancePanel() {
     [approvePayload, rejectPayload],
   );
 
-  function kindLabel(kind: string): string {
-    return kind === "probeSpec" ? L("intel.kind.probeSpec") : L("intel.kind.evidence");
+  function executionModeLabel(mode: string | undefined): string {
+    if (mode === "builtin_deterministic") return L("intel.executionBuiltin");
+    if (mode === "bounded_http_marker") return L("intel.executionBounded");
+    return L("intel.executionGuidance");
   }
 
-  async function approveCapability(kind: string, id: string) {
+  function executionModeColor(mode: string | undefined): string {
+    if (mode === "builtin_deterministic") return "green";
+    if (mode === "bounded_http_marker") return "blue";
+    return "gold";
+  }
+
+  async function approveEvidence(id: string) {
     try {
-      if (kind === "probeSpec") {
-        await api.approveProbeSpecCandidate(id);
-      } else {
-        await api.approveEvidenceLearning(id);
-      }
-      message.success(L("intel.approvedCve"));
-      void evidenceQuery.refetch();
-      void probeSpecQuery.refetch();
+      await api.approveEvidenceLearning(id);
+      message.success(L("intel.approvedEvidence"));
+      refresh();
     } catch (e) {
       message.error(String(e));
     }
   }
 
-  async function rejectCapability(kind: string, id: string) {
+  async function rejectEvidence(id: string) {
     try {
-      if (kind === "probeSpec") {
-        await api.rejectProbeSpecCandidate(id);
-      } else {
-        await api.rejectEvidenceLearning(id);
-      }
-      message.success(L("intel.rejectedCve"));
-      void evidenceQuery.refetch();
-      void probeSpecQuery.refetch();
+      await api.rejectEvidenceLearning(id);
+      message.success(L("intel.rejectedCandidate"));
+      refresh();
     } catch (e) {
       message.error(String(e));
     }
   }
 
-  const capabilityColumns: ColumnsType<CapabilityRow> = [
+  async function approveProbe(id: string) {
+    try {
+      await api.approveProbeSpecCandidate(id);
+      message.success(L("intel.approvedProbe"));
+      refresh();
+    } catch (e) {
+      message.error(String(e));
+    }
+  }
+
+  async function rejectProbe(id: string) {
+    try {
+      await api.rejectProbeSpecCandidate(id);
+      message.success(L("intel.rejectedCandidate"));
+      refresh();
+    } catch (e) {
+      message.error(String(e));
+    }
+  }
+
+  const evidenceColumns: ColumnsType<EvidenceLearningEntry> = [
     {
-      title: L("intel.col.kind"),
-      dataIndex: "kind", sorter: (a, b) => a.kind.localeCompare(b.kind),
-      width: 120,
-      render: (v: string) => <Tag color={v === "probeSpec" ? "purple" : "cyan"}>{kindLabel(v)}</Tag>,
+      title: L("intel.col.component"),
+      key: "component",
+      sorter: (a, b) => (a.component || "").localeCompare(b.component || ""),
+      width: 180,
+      render: (_, row) => (
+        <Space orientation="vertical" size={2}>
+          <Typography.Text strong>{row.component || L("intel.noSummary")}</Typography.Text>
+          <Space size={2} wrap>
+            {(row.versions || []).map((version) => (
+              <Tag key={version} color="purple">{version}</Tag>
+            ))}
+          </Space>
+        </Space>
+      ),
     },
-    { title: L("intel.col.category"), dataIndex: "category", sorter: (a, b) => (a.category || "").localeCompare(b.category || ""), width: 150, render: (v: string) => (v ? <Tag color="blue">{v}</Tag> : "-") },
-    { title: L("intel.col.cwe"), dataIndex: "cwe", sorter: (a, b) => (a.cwe || "").localeCompare(b.cwe || ""), width: 100, render: (v: string) => (v ? <Tag color="orange">{v}</Tag> : "-") },
-    { title: L("intel.col.title"), dataIndex: "title", sorter: (a, b) => (a.title || "").localeCompare(b.title || ""), ellipsis: { showTitle: true } },
+    {
+      title: L("intel.col.category"),
+      dataIndex: "category",
+      sorter: (a, b) => (a.category || "").localeCompare(b.category || ""),
+      width: 150,
+      render: (value: string) => value ? <Tag color="blue">{value}</Tag> : "-",
+    },
+    {
+      title: L("intel.col.cwe"),
+      dataIndex: "cwe",
+      sorter: (a, b) => (a.cwe || "").localeCompare(b.cwe || ""),
+      width: 105,
+      render: (value: string) => value ? <Tag color="orange">{value}</Tag> : "-",
+    },
+    {
+      title: L("intel.col.title"),
+      dataIndex: "title",
+      sorter: (a, b) => (a.title || "").localeCompare(b.title || ""),
+      ellipsis: { showTitle: true },
+    },
     {
       title: L("intel.col.status"),
-      dataIndex: "status", sorter: (a, b) => (a.status || "").localeCompare(b.status || ""),
+      dataIndex: "status",
+      sorter: (a, b) => (a.status || "").localeCompare(b.status || ""),
       width: 100,
-      render: (v: string) => (
-        <Tag color={v === "approved" ? "green" : v === "invalid" ? "red" : "gold"}>
-          {v === "approved" ? L("intel.approved") : v === "invalid" ? L("intel.invalid") : L("intel.candidate")}
+      render: (value: string) => (
+        <Tag color={statusColor(value)}>
+          {value === "approved" ? L("intel.approved") : L("intel.candidate")}
         </Tag>
       ),
     },
     {
       title: L("intel.col.actions"),
       key: "actions",
-      width: 170,
-      render: (_, row) =>
-        row.status === "approved" ? (
-          <Tag color="green">{L("intel.approved")}</Tag>
-        ) : (
-          <Space>
-            <Popconfirm title={L("intel.approveConfirm")} onConfirm={() => void approveCapability(row.kind, row.id)}>
-              <Button size="small" type="primary" icon={<CheckOutlined />} disabled={row.invalid}>
-                {L("intel.approve")}
-              </Button>
-            </Popconfirm>
-            <Popconfirm title={L("intel.rejectConfirm")} onConfirm={() => void rejectCapability(row.kind, row.id)}>
-              <Button size="small" danger icon={<CloseOutlined />}>
-                {L("intel.reject")}
-              </Button>
-            </Popconfirm>
-          </Space>
-        ),
+      width: 150,
+      render: (_, row) => actionButtons(row.entry_id, row.status, approveEvidence, rejectEvidence, L),
     },
   ];
-  async function rejectProbeSpec(candidateId: string) {
-    try {
-      await api.rejectProbeSpecCandidate(candidateId);
-      message.success(L("intel.rejectedCve"));
-      void probeSpecQuery.refetch();
-    } catch (e) {
-      message.error(String(e));
-    }
-  }
+
+  const probeColumns: ColumnsType<ProbeSpecCandidate> = [
+    {
+      title: L("intel.col.class"),
+      dataIndex: "class",
+      sorter: (a, b) => a.class.localeCompare(b.class),
+      width: 190,
+      render: (value: string) => <Typography.Text code>{value}</Typography.Text>,
+    },
+    {
+      title: L("intel.col.category"),
+      dataIndex: "category",
+      sorter: (a, b) => (a.category || "").localeCompare(b.category || ""),
+      width: 145,
+      render: (value: string) => value ? <Tag color="blue">{value}</Tag> : "-",
+    },
+    {
+      title: L("intel.executionMode"),
+      dataIndex: "execution_mode",
+      sorter: (a, b) => (a.execution_mode || "").localeCompare(b.execution_mode || ""),
+      width: 180,
+      render: (value: string) => <Tag color={executionModeColor(value)}>{executionModeLabel(value)}</Tag>,
+    },
+    {
+      title: L("intel.col.status"),
+      dataIndex: "status",
+      sorter: (a, b) => (a.status || "").localeCompare(b.status || ""),
+      width: 100,
+      render: (value: string, row) => (
+        <Tag color={row.validation_errors?.length ? "red" : statusColor(value)}>
+          {row.validation_errors?.length ? L("intel.invalid") : value === "approved" ? L("intel.approved") : L("intel.candidate")}
+        </Tag>
+      ),
+    },
+    {
+      title: L("intel.col.actions"),
+      key: "actions",
+      width: 150,
+      render: (_, row) => row.status === "approved" ? (
+        <Tag color="green">{L("intel.approved")}</Tag>
+      ) : (
+        <Space>
+          <Popconfirm title={L("intel.approveConfirm")} onConfirm={() => void approveProbe(row.candidate_id)}>
+            <Button size="small" type="primary" icon={<CheckOutlined />} disabled={!!row.validation_errors?.length}>
+              {L("intel.approve")}
+            </Button>
+          </Popconfirm>
+          <Popconfirm title={L("intel.rejectConfirm")} onConfirm={() => void rejectProbe(row.candidate_id)}>
+            <Button size="small" danger icon={<CloseOutlined />}>
+              {L("intel.reject")}
+            </Button>
+          </Popconfirm>
+        </Space>
+      ),
+    },
+  ];
+
+  const probeCatalogColumns: ColumnsType<ProbeSpecCatalogEntry & { key: string }> = [
+    {
+      title: L("intel.col.class"),
+      dataIndex: "class",
+      sorter: (a, b) => (a.class || "").localeCompare(b.class || ""),
+      width: 190,
+      render: (value: string) => <Typography.Text code>{value}</Typography.Text>,
+    },
+    {
+      title: L("intel.col.category"),
+      dataIndex: "category",
+      sorter: (a, b) => (a.category || "").localeCompare(b.category || ""),
+      width: 145,
+      render: (value: string) => value ? <Tag color="blue">{value}</Tag> : "-",
+    },
+    {
+      title: L("intel.col.cwe"),
+      dataIndex: "cwe",
+      sorter: (a, b) => (a.cwe || "").localeCompare(b.cwe || ""),
+      width: 105,
+      render: (value: string) => value ? <Tag color="orange">{value}</Tag> : "-",
+    },
+    {
+      title: L("intel.executionMode"),
+      dataIndex: "execution_mode",
+      sorter: (a, b) => (a.execution_mode || "").localeCompare(b.execution_mode || ""),
+      width: 180,
+      render: (value: string) => <Tag color={executionModeColor(value)}>{executionModeLabel(value)}</Tag>,
+    },
+    {
+      title: L("intel.col.builtin"),
+      dataIndex: "builtin",
+      width: 90,
+      render: (value: boolean) => <Tag color={value ? "cyan" : "green"}>{value ? L("intel.builtin") : L("intel.custom")}</Tag>,
+    },
+    {
+      title: L("intel.col.evidenceStandard"),
+      dataIndex: "evidence_standard",
+      ellipsis: { showTitle: true },
+      render: (value: string) => value || L("intel.noSummary"),
+    },
+  ];
 
   const cveRowSelection = {
     selectedRowKeys: selectedCveKeys,
@@ -698,8 +830,12 @@ export function IntelligenceGovernancePanel() {
   const [cvePageSize, setCvePageSize] = useState(8);
   const [payloadPage, setPayloadPage] = useState(1);
   const [payloadPageSize, setPayloadPageSize] = useState(8);
-  const [capabilityPage, setCapabilityPage] = useState(1);
-  const [capabilityPageSize, setCapabilityPageSize] = useState(8);
+  const [evidencePage, setEvidencePage] = useState(1);
+  const [evidencePageSize, setEvidencePageSize] = useState(8);
+  const [probePage, setProbePage] = useState(1);
+  const [probePageSize, setProbePageSize] = useState(8);
+  const [probeCatalogPage, setProbeCatalogPage] = useState(1);
+  const [probeCatalogPageSize, setProbeCatalogPageSize] = useState(8);
   const cvePagination = useMemo(
     () => ({
       current: cvePage,
@@ -731,20 +867,50 @@ export function IntelligenceGovernancePanel() {
     [payloadPage, payloadPageSize, L],
   );
 
-  const capabilityPagination = useMemo(
+  const evidencePagination = useMemo(
     () => ({
-      current: capabilityPage,
-      pageSize: capabilityPageSize,
+      current: evidencePage,
+      pageSize: evidencePageSize,
       showSizeChanger: true,
       pageSizeOptions: [8, 20, 50, 100],
       showTotal: (total: number) => L("intel.totalCount", { count: total }),
-      onChange: (page: number) => setCapabilityPage(page),
+      onChange: (page: number) => setEvidencePage(page),
       onShowSizeChange: (_: number, size: number) => {
-        setCapabilityPageSize(size);
-        setCapabilityPage(1);
+        setEvidencePageSize(size);
+        setEvidencePage(1);
       },
     }),
-    [capabilityPage, capabilityPageSize, L],
+    [evidencePage, evidencePageSize, L],
+  );
+  const probePagination = useMemo(
+    () => ({
+      current: probePage,
+      pageSize: probePageSize,
+      showSizeChanger: true,
+      pageSizeOptions: [8, 20, 50, 100],
+      showTotal: (total: number) => L("intel.totalCount", { count: total }),
+      onChange: (page: number) => setProbePage(page),
+      onShowSizeChange: (_: number, size: number) => {
+        setProbePageSize(size);
+        setProbePage(1);
+      },
+    }),
+    [probePage, probePageSize, L],
+  );
+  const probeCatalogPagination = useMemo(
+    () => ({
+      current: probeCatalogPage,
+      pageSize: probeCatalogPageSize,
+      showSizeChanger: true,
+      pageSizeOptions: [8, 20, 50, 100],
+      showTotal: (total: number) => L("intel.totalCount", { count: total }),
+      onChange: (page: number) => setProbeCatalogPage(page),
+      onShowSizeChange: (_: number, size: number) => {
+        setProbeCatalogPageSize(size);
+        setProbeCatalogPage(1);
+      },
+    }),
+    [probeCatalogPage, probeCatalogPageSize, L],
   );
 
   return (
@@ -949,54 +1115,112 @@ export function IntelligenceGovernancePanel() {
         )}
       </Card>
 
+      <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+        {L("intel.capabilityDesc")}
+      </Typography.Paragraph>
+
       <Card
-        title={L("intel.title.capabilityLearning")}
+        title={L("intel.title.evidence")}
         extra={
           <Space wrap>
-            <StatusFilter value={capabilityFilter} onChange={setCapabilityFilter} L={L} />
-            <Button size="small" icon={<ReloadOutlined />} onClick={() => { void evidenceQuery.refetch(); void probeSpecQuery.refetch(); }}>
+            <StatusFilter value={evidenceFilter} onChange={setEvidenceFilter} L={L} />
+            <Button size="small" icon={<ReloadOutlined />} onClick={refresh}>
               {L("intel.refresh")}
             </Button>
           </Space>
         }
       >
-        <Typography.Paragraph type="secondary">{L("intel.capabilityDesc")}</Typography.Paragraph>
+        <Typography.Paragraph type="secondary">
+          {L("intel.evidenceDesc")}
+        </Typography.Paragraph>
         <div style={{ marginBottom: 12 }}>
           <StatsBar
-            total={capabilityRows.length}
-            candidates={capabilityCandidates.length}
-            approved={capabilityRows.length - capabilityCandidates.length}
+            total={evidenceEntries.length}
+            candidates={evidenceCandidates.length}
+            approved={evidenceEntries.length - evidenceCandidates.length}
             L={L}
           />
         </div>
-        {capabilityFiltered.length ? (
+        {evidenceFiltered.length ? (
           <Table
-            rowKey="key"
+            rowKey="entry_id"
             size="small"
-            columns={capabilityColumns}
-            dataSource={capabilityFiltered}
-            pagination={capabilityPagination}
+            scroll={{ x: 900 }}
+            columns={evidenceColumns}
+            dataSource={evidenceFiltered}
+            pagination={evidencePagination}
             expandable={{
               expandedRowRender: (row) => (
-                <div style={{ padding: "4px 8px" }}>
-                  <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
-                    {L("intel.col.markers")}: {Array.isArray(row.detail.markers) ? row.detail.markers.join(", ") : row.detail.markers || "-"}
+                <div style={{ padding: "4px 8px", maxWidth: 920 }}>
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 6 }}>
+                    {L("intel.col.verification")}: {row.verification || L("intel.noSummary")}
                   </Typography.Paragraph>
-                  <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
-                    {L("intel.col.verification")}: {row.detail.verification || "-"}
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 6 }}>
+                    {L("intel.col.source")}: {row.source_engagement || L("intel.noSummary")}
                   </Typography.Paragraph>
-                  <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
-                    {L("intel.col.title")}: {row.detail.template || "-"}
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 0, wordBreak: "break-word" }}>
+                    {L("intel.col.evidenceRefs")}: {(row.evidence_refs || []).join(", ") || L("intel.noSummary")}
                   </Typography.Paragraph>
-                  <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
-                    {L("intel.col.reason")}: {row.detail.reason || "-"}
+                </div>
+              ),
+            }}
+          />
+        ) : (
+          <Empty description={L("intel.emptyEvidence")} />
+        )}
+      </Card>
+
+      <Card
+        title={L("intel.title.probeSpecs")}
+        extra={
+          <Space wrap>
+            <StatusFilter value={probeFilter} onChange={setProbeFilter} L={L} />
+            <Button size="small" icon={<ReloadOutlined />} onClick={refresh}>
+              {L("intel.refresh")}
+            </Button>
+          </Space>
+        }
+      >
+        <Typography.Paragraph type="secondary">
+          {L("intel.probeSpecDesc")}
+        </Typography.Paragraph>
+        {probeFiltered.length ? (
+          <Table
+            rowKey="candidate_id"
+            size="small"
+            scroll={{ x: 900 }}
+            columns={probeColumns}
+            dataSource={probeFiltered}
+            pagination={probePagination}
+            expandable={{
+              expandedRowRender: (row) => (
+                <div style={{ padding: "4px 8px", maxWidth: 920 }}>
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 6, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                    {L("intel.col.title")}: {row.probe_template || L("intel.noSummary")}
+                  </Typography.Paragraph>
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 6, wordBreak: "break-word" }}>
+                    {L("intel.col.markers")}: {(row.verdict_markers || []).join(", ") || L("intel.noSummary")}
+                  </Typography.Paragraph>
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 6, wordBreak: "break-word" }}>
+                    {L("intel.col.evidenceStandard")}: {row.evidence_standard || L("intel.noSummary")}
+                  </Typography.Paragraph>
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 6, wordBreak: "break-word" }}>
+                    {L("intel.col.urlHints")}: {(row.url_hint || []).join(", ") || L("intel.noSummary")}
+                  </Typography.Paragraph>
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 6, wordBreak: "break-word" }}>
+                    {L("intel.col.executor")}: {row.executor
+                      ? `${row.executor.kind || "-"} / ${row.executor.method || "GET"} / ${(row.executor.response_markers || []).join(", ")}`
+                      : L("intel.noExecutor")}
+                  </Typography.Paragraph>
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 6 }}>
+                    {L("intel.col.reason")}: {row.reason || L("intel.noSummary")}
                   </Typography.Paragraph>
                   <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                    {L("intel.col.source")}: {row.detail.source || "-"}
+                    {L("intel.col.source")}: {row.source_engagement || L("intel.noSummary")}
                   </Typography.Paragraph>
-                  {Array.isArray(row.detail.errors) && row.detail.errors.length ? (
-                    <Typography.Paragraph type="danger" style={{ marginBottom: 0 }}>
-                      {row.detail.errors.join("; ")}
+                  {row.validation_errors?.length ? (
+                    <Typography.Paragraph type="danger" style={{ marginBottom: 0, marginTop: 6 }}>
+                      {L("intel.col.validation")}: {row.validation_errors.join("; ")}
                     </Typography.Paragraph>
                   ) : null}
                 </div>
@@ -1004,7 +1228,45 @@ export function IntelligenceGovernancePanel() {
             }}
           />
         ) : (
-          <Empty description={L("intel.emptyCapability")} />
+          <Empty description={L("intel.emptyProbeSpecs")} />
+        )}
+      </Card>
+
+      <Card title={L("intel.probeCatalog")}>
+        <Typography.Paragraph type="secondary">
+          {L("intel.probeCatalogDesc")}
+        </Typography.Paragraph>
+        {probeCatalogEntries.length ? (
+          <Table
+            rowKey="key"
+            size="small"
+            scroll={{ x: 950 }}
+            columns={probeCatalogColumns}
+            dataSource={probeCatalogEntries}
+            pagination={probeCatalogPagination}
+            expandable={{
+              expandedRowRender: (row) => (
+                <div style={{ padding: "4px 8px", maxWidth: 920 }}>
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 6, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                    {L("intel.col.title")}: {row.title || L("intel.noSummary")}
+                  </Typography.Paragraph>
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 6, wordBreak: "break-word" }}>
+                    {L("intel.col.markers")}: {(row.verdict_markers || []).join(", ") || L("intel.noSummary")}
+                  </Typography.Paragraph>
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 6, wordBreak: "break-word" }}>
+                    {L("intel.col.urlHints")}: {(row.url_hint || []).join(", ") || L("intel.noSummary")}
+                  </Typography.Paragraph>
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 0, wordBreak: "break-word" }}>
+                    {L("intel.col.executor")}: {row.executor
+                      ? `${row.executor.kind || "-"} / ${row.executor.method || "GET"} / ${(row.executor.response_markers || []).join(", ")}`
+                      : L("intel.noExecutor")}
+                  </Typography.Paragraph>
+                </div>
+              ),
+            }}
+          />
+        ) : (
+          <Empty description={L("intel.emptyProbeSpecs")} />
         )}
       </Card>
     </Space>

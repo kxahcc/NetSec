@@ -504,4 +504,12 @@ export interface SkillDraftSummary extends SkillSummary {
   duplicate_candidates: string[];
   redacted_targets: string[];
   manifest_path?: string | null;
+  qualification_kind: "stage_candidate" | "complete_target_experience";
+  qualification_status: "blocked" | "eligible";
+  qualification_reasons: string[];
+  covered_asset_count: number;
+  target_asset_count: number;
+  evidence_lineage_count: number;
+  report_lineage_count: number;
+  terminal_run_ids: string[];
 }
