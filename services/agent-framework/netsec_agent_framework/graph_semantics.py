@@ -195,7 +195,12 @@ def next_node(node_id: str, state: NetSecAgentGlobalState) -> str:
     if node_id == "evidence_judge":
         if any("repair_host" in item for item in state.blockers):
             return "host_pentest"
-        if state.evidence_refs:
+        # Distillation is about what the run learned, so it must be reachable
+        # whenever the run produced evidence.  Gating on the top-level
+        # ``state.evidence_refs`` alone skipped it for Host-led runs, whose
+        # accepted evidence lives on the Host run: those runs finished with no
+        # skill draft and no recorded reason why.
+        if state.evidence_refs or state.host_run_ids:
             return "skill_distiller"
         return "report_recovery"
     if node_id == "skill_distiller":
