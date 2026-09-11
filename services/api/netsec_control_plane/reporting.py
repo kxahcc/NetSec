@@ -1507,31 +1507,64 @@ def _vulnerability_findings_section(
     auth_gated_paths: frozenset[str] = frozenset(),
 ) -> ReportSection:
     zh = response_language == "zh-CN"
-    rows: list[dict[str, Any]] = []
-    seen: set[tuple[str, str]] = set()
+    # A finding's identity is (category family, normalised target, channel) --
+    # NOT the model-authored title.  The old key included `title` and took the
+    # proof stage from `proof_refs[0]`, so a single command-injection channel
+    # surfaced as seven separate findings purely because the model reworded the
+    # title once per proof ("… rce", "… rce uid33 readback", "… cmd injection").
+    # Rows describing the same channel now collapse, and the deepest proof stage
+    # reported for that channel wins instead of each stage becoming its own row.
+    _category_families = {
+        "rce": "command_injection",
+        "os_command_injection": "command_injection",
+        "cmdi": "command_injection",
+        "sql_injection": "sqli",
+        "blind_sqli": "sqli",
+        "blind_sql_injection": "sqli",
+        "reflected_xss": "xss",
+        "stored_xss": "xss",
+        "dom_xss": "xss",
+        "lfi": "path_traversal",
+        "file_inclusion": "path_traversal",
+        "directory_traversal": "path_traversal",
+        "cross_site_request_forgery": "csrf",
+        "insecure_direct_object_reference": "idor",
+    }
+    _stage_depth = {"l3": 1, "candidate": 1, "l4": 2, "command": 3, "l5": 4}
+
+    def _category_family(category: str) -> str:
+        key = str(category or "").strip().lower().replace("-", "_")
+        return _category_families.get(key, key)
+
+    def _normalised_target(target: str) -> str:
+        return str(target or "").strip().lower().rstrip("/")
+
+    def _channel_key(row: dict[str, Any]) -> str:
+        param = str(row.get("param") or "").strip().lower()
+        return f"{_normalised_target(str(row.get('target') or ''))}#{param}"
+
+    best: dict[tuple[str, str, str], tuple[int, dict[str, Any]]] = {}
+    order: list[tuple[str, str, str]] = []
     for row in host_validation_findings:
         if str(row.get("status") or "").lower() not in {"completed", "succeeded", "confirmed", "ok"}:
             continue
         if not str(row.get("title") or "").strip():
             continue
-        # Host validation rows that did not match an ASM candidate have empty
-        # category/target; dedupe on (category, target, title) so two L5 impact
-        # refs (e.g. SQLi readback + command-injection readback) both surface.
-        # Include the proof stage (L3/command primitive/L4/L5) in the dedupe
-        # key so the same channel confirmed at different validation depths
-        # (e.g. L4 control + L5 impact for default credentials) both surface;
-        # identical rows from the same stage are still collapsed.
-        proof_stage = str((row.get("proof_refs") or [""])[0]).lower()
         key = (
-            str(row.get("category") or "").lower(),
-            str(row.get("target") or "").lower(),
-            str(row.get("title") or "").lower(),
-            proof_stage,
+            _category_family(str(row.get("category") or "")),
+            _normalised_target(str(row.get("target") or "")),
+            _channel_key(row),
         )
-        if key in seen:
-            continue
-        seen.add(key)
-        rows.append(_host_finding_row(row, response_language))
+        stage = str((row.get("proof_refs") or [""])[0]).lower().split("/", 1)[0]
+        depth = _stage_depth.get(stage, 0)
+        if key not in best:
+            order.append(key)
+            best[key] = (depth, row)
+        elif depth > best[key][0]:
+            best[key] = (depth, row)
+    rows: list[dict[str, Any]] = [
+        _host_finding_row(best[key][1], response_language) for key in order
+    ]
     # A candidate whose class+target is already covered by a confirmed host
     # finding is a redundant hypothesis; drop it so the report does not show
     # the same vulnerability twice (confirmed + candidate).

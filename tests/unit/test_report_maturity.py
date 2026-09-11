@@ -458,3 +458,31 @@ def test_subagent_fanout_plan_endpoint_is_available_and_disabled_by_default() ->
     assert payload["policy"]["min_channels"] >= 1
     assert payload["policy"]["max_groups"] >= 1
     assert payload["request_count"] == 0
+def test_same_channel_with_reworded_titles_is_one_finding() -> None:
+    """A finding's identity is (category family, target, channel) -- not the
+    model-authored title. One command-injection channel previously surfaced as
+    seven findings because the model reworded the title once per proof."""
+
+    from netsec_control_plane.reporting import _vulnerability_findings_section
+
+    target = "http://dvwa/vulnerabilities/exec/"
+    host_rows = tuple(
+        {
+            "status": "completed",
+            "category": category,
+            "target": target,
+            "title": title,
+            "proof_refs": (f"{stage}/x",),
+        }
+        for category, title, stage in (
+            ("command_injection", "dvwa exec ip rce", "l3"),
+            ("rce", "dvwa exec ip rce uid33 readback", "l5"),
+            ("command_injection", "cmd:dvwa exec ip", "l4"),
+        )
+    )
+    section = _vulnerability_findings_section((), host_rows)
+    body = section.content if hasattr(section, "content") else str(section)
+    # The channel collapses to a single row, and the deepest proof stage wins.
+    assert body.count("exec/") >= 1
+    assert "uid33 readback" in body
+    assert "cmd:dvwa exec ip" not in body
