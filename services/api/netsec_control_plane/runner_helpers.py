@@ -1797,9 +1797,9 @@ def _initial_messages_user_payload(
             "risk_mode": envelope.get("risk_mode"),
             "autonomy_mode": envelope.get("autonomy_mode"),
         },
-        "context_refs": envelope.get("context_refs"),
+        "context_refs": _compact_context_refs_for_prompt(envelope.get("context_refs")),
         "resource_read_plan": envelope.get("resource_read_plan"),
-        "tool_intents": envelope.get("tool_intents"),
+        "tool_intents": _compact_tool_intents_for_prompt(envelope.get("tool_intents")),
         "expected_outputs": envelope.get("expected_outputs"),
         "evidence_requirements": envelope.get("evidence_requirements"),
         "success_criteria": envelope.get("success_criteria"),
@@ -2904,6 +2904,65 @@ MODEL_FINDING_KEYS = (
 )
 MODEL_HINT_KEYS = ("uri", "mode", "kind", "label", "title")
 MODEL_FACT_TEXT_CHARS = 160
+# Cold-start budget (R2e): the first call of a web worker carried 82k chars, of
+# which the skill catalogue alone was 29.6k and the tool intents 16k.  Both are
+# recoverable at runtime (skill_search/skill_load, and the tool schemas the
+# provider already receives), so the prompt keeps a bounded summary instead.
+MODEL_SKILL_CATALOG_LIMIT = 12
+MODEL_TOOL_INTENT_LIMIT = 12
+
+
+def _compact_context_refs_for_prompt(value: Any) -> dict[str, Any]:
+    """Bound the context_refs block that leads the per-task payload.
+
+    The skill catalogue is the largest single block in the first model call of
+    every worker; the model can always load a skill body with skill_load or
+    search with skill_search, so only the recommended names and the count are
+    kept.  Everything else in context_refs is already small and decision
+    relevant, so it passes through unchanged.
+    """
+
+    if not isinstance(value, dict):
+        return {}
+    compact = dict(value)
+    skill_context = compact.get("skill_context")
+    if isinstance(skill_context, dict):
+        catalog = skill_context.get("available_catalog")
+        recommended = skill_context.get("recommended") or skill_context.get("recommended_skills")
+        names: list[str] = []
+        if isinstance(recommended, (list, tuple)):
+            for item in recommended:
+                name = item.get("name") if isinstance(item, dict) else item
+                if name:
+                    names.append(str(name))
+        compact["skill_context"] = {
+            "available_count": len(catalog) if isinstance(catalog, (list, tuple)) else 0,
+            "recommended": names[:MODEL_SKILL_CATALOG_LIMIT],
+            "note": "skill_search/skill_load return skill bodies on demand; the full catalogue is not needed up front.",
+        }
+    return compact
+
+
+def _compact_tool_intents_for_prompt(value: Any) -> list[dict[str, Any]]:
+    """Keep the intent per tool without the argument hints that duplicate the
+    provider-side tool schemas."""
+
+    if not isinstance(value, (list, tuple)):
+        return []
+    rows: list[dict[str, Any]] = []
+    for item in list(value)[:MODEL_TOOL_INTENT_LIMIT]:
+        if not isinstance(item, dict):
+            continue
+        row = {
+            key: item.get(key)
+            for key in ("tool_id", "intent", "phase", "required", "requires_human_gate", "risk_level")
+            if item.get(key) not in (None, "", False)
+        }
+        if isinstance(row.get("intent"), str):
+            row["intent"] = row["intent"][:MODEL_FACT_TEXT_CHARS]
+        if row:
+            rows.append(row)
+    return rows
 # Tool summaries are the single biggest per-turn append (7 tools x ~1.5k chars in
 # the R2b measurement).  Keep the head (status line, server, key headers) and the
 # tail (trailing errors/body marker); the full output stays in the artifact.

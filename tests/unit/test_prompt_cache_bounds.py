@@ -26,6 +26,48 @@ def _messages(*contents: str) -> list[dict[str, object]]:
     return [{"role": "user", "content": content} for content in contents]
 
 
+def test_context_refs_skill_catalog_is_summarised() -> None:
+    """R2e: the skill catalogue alone was 29.6k chars of the first model call.
+    The prompt keeps counts and recommended names; bodies load on demand."""
+
+    from netsec_control_plane.runner_helpers import (
+        _compact_context_refs_for_prompt,
+        _compact_tool_intents_for_prompt,
+    )
+
+    context_refs = {
+        "scope": {"engagement_id": "eng-1"},
+        "skill_context": {
+            "available_catalog": [
+                {"name": f"skill-{index}", "description": "d" * 500, "kind": "plugin"} for index in range(139)
+            ],
+            "recommended": [{"name": f"skill-{index}"} for index in range(20)],
+        },
+    }
+    compact = _compact_context_refs_for_prompt(context_refs)
+    assert compact["scope"] == {"engagement_id": "eng-1"}
+    skill_context = compact["skill_context"]
+    assert skill_context["available_count"] == 139
+    assert skill_context["recommended"] == [f"skill-{index}" for index in range(12)]
+    assert len(json.dumps(skill_context, ensure_ascii=False)) < 400
+
+    intents = [
+        {
+            "tool_id": f"tool-{index}",
+            "intent": "i" * 400,
+            "phase": "web_surface",
+            "required": True,
+            "argument_hints": {"a": "b" * 400},
+        }
+        for index in range(30)
+    ]
+    compact_intents = _compact_tool_intents_for_prompt(intents)
+    assert len(compact_intents) == 12
+    assert "argument_hints" not in compact_intents[0]
+    assert len(compact_intents[0]["intent"]) == 160
+    assert compact_intents[0]["required"] is True
+
+
 def test_initial_messages_share_a_cross_role_prefix() -> None:
     """Role switches inside one engagement must reuse the cached prefix: the
     role-independent policy leads the prompt, so two roles differ only later."""
