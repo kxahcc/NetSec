@@ -757,7 +757,14 @@ export function EvidenceExplorerPanel({
                   {stageLabel(ref.stage, L)} · {targetBindingLabel(ref.target_binding, L)}
                 </small>
               </div>
-              <Badge tone="info">{(() => { const number = evidenceNumber.get(ref.evidence_id); return number ? `证据 ${number}` : "-"; })()}</Badge>
+              <Badge tone="info">
+                {(() => {
+                  const number = evidenceNumber.get(ref.evidence_id);
+                  return number
+                    ? L("generated.evidenceNumber", { value1: number })
+                    : L("generated.evidenceUnnumbered");
+                })()}
+              </Badge>
               <Badge tone={confidenceTone(ref.confidence)}>{Math.round(Number(ref.confidence || 0) * 100)}%</Badge>
             </div>
             {(() => {
@@ -775,8 +782,12 @@ export function EvidenceExplorerPanel({
             </div>
             <div className="evidence-ref-meta muted">
               <span>{ref.observed_at ? new Date(ref.observed_at).toLocaleString() : "-"}</span>
-              <span>Evidence {compact(ref.evidence_id, 22)}</span>
-              <span>{compact(ref.artifact_uri, 48)}</span>
+              <span title={ref.evidence_id}>
+                {L("generated.evidenceReference")}: {compact(ref.evidence_id, 22)}
+              </span>
+              <span title={ref.artifact_uri}>
+                {L("generated.evidenceArtifact")}: {compact(ref.artifact_uri, 48)}
+              </span>
             </div>
             <Space wrap>
               <Button size="small" onClick={() => openDetail(ref)}>
@@ -820,11 +831,11 @@ export function EvidenceExplorerPanel({
               <span>{detail.observed_at ? new Date(detail.observed_at).toLocaleString() : "-"}</span>
             </div>
             <p className="muted">
-              Evidence {detail.evidence_id}
+              {L("generated.evidenceReference")}: {detail.evidence_id}
               <br />
-              {detail.artifact_uri}
+              {L("generated.evidenceArtifact")}: {detail.artifact_uri}
               <br />
-              {detail.artifact_hash || "-"}
+              {L("generated.evidenceHash")}: {detail.artifact_hash || "-"}
             </p>
             {content.busy ? <Alert type="info" showIcon message={L("generated.loadingEvidence")} /> : null}
             {content.error ? <Alert type="error" showIcon message={content.error} /> : null}

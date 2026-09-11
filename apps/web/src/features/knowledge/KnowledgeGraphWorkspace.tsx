@@ -156,7 +156,7 @@ export function KnowledgeGraphWorkspace() {
     <section className="panel span-12 knowledge-graph-workspace">
       <div className="product-toolbar">
         <div>
-          <p className="eyebrow">Knowledge Graph</p>
+          <p className="eyebrow">{t("knowledge.graph.eyebrow")}</p>
           <h2>{t("knowledge.graph.title")}</h2>
         </div>
         <Space wrap>

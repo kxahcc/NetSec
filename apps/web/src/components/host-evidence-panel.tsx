@@ -180,7 +180,7 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                 fontSize: 12,
               }}
             >
-              <strong style={{ marginRight: 4 }}>Run Agent</strong>
+              <strong style={{ marginRight: 4 }}>{L("generated.runAgentLabel")}</strong>
               <Badge tone={runtimeTaskTone(runAgentTask.status)}>
                 {hostStatusLabel(runAgentTask.status, L)}
               </Badge>

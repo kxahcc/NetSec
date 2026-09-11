@@ -70,6 +70,13 @@ interface TaskCenterPageProps {
   runAction: RunAction;
   shortStatusLabel: (status?: string) => string;
   sessionCockpitProps: SessionCockpitCardProps;
+  /** False until the project catalog has answered at least once; avoids
+   *  rendering an authoritative-looking empty state during a control-plane
+   *  restart or the first load. */
+  engagementCatalogLoaded?: boolean;
+  /** False until the mission catalog has answered; project task counts depend
+   *  on it. */
+  missionsLoaded?: boolean;
 }
 
 export function TaskCenterPage({
@@ -99,6 +106,8 @@ export function TaskCenterPage({
   runAction,
   shortStatusLabel,
   sessionCockpitProps,
+  engagementCatalogLoaded = true,
+  missionsLoaded = true,
 }: TaskCenterPageProps) {
   const queryClient = useQueryClient();
   const [missionTypeFilter, setMissionTypeFilter] = useState<"all" | "web_asset" | "host_pentest" | "proj">("all");
@@ -110,6 +119,11 @@ export function TaskCenterPage({
     refetchInterval: 5000,
   });
   const engagements = engagementsData?.engagements || [];
+  // Project and mission catalogs load independently; while either has not
+  // answered yet the page must say it is still syncing instead of rendering
+  // "0 任务 / 暂无项目", which reads as real state and made operators think
+  // their projects had disappeared after a control-plane restart.
+  const catalogSyncing = engagementsData === undefined || !engagementCatalogLoaded || !missionsLoaded;
   const leftProjects = engagements.filter((project) => {
     if (missionTypeFilter !== "all" && missionTypeFilter !== "proj") {
       if (
@@ -285,11 +299,14 @@ export function TaskCenterPage({
         title={L("generated.agentMissions")}
         description={L("generated.eachItemIsAnIndependentAgentMissionWithPauseResumeForkAnd")}
         metrics={[
-          { label: L("generated.missions"), value: String(missions.length) },
-          { label: L("generated.projects"), value: String(engagements.length) },
-          { label: L("generated.running"), value: String(runningCount) },
-          { label: L("generated.needsReview.a45e4822"), value: String(waitingCount) },
-          { label: L("generated.currentGates"), value: String(selectedMissionPendingRequests.length) },
+          { label: L("generated.missions"), value: catalogSyncing ? "—" : String(missions.length) },
+          { label: L("generated.projects"), value: catalogSyncing ? "—" : String(engagements.length) },
+          { label: L("generated.running"), value: catalogSyncing ? "—" : String(runningCount) },
+          { label: L("generated.needsReview.a45e4822"), value: catalogSyncing ? "—" : String(waitingCount) },
+          {
+            label: L("generated.currentGates"),
+            value: catalogSyncing ? "—" : String(selectedMissionPendingRequests.length),
+          },
         ]}
         actions={
           <Space>
@@ -358,7 +375,9 @@ export function TaskCenterPage({
                 })}
               </div>
             ) : (
-              <Empty>{L("generated.noProjectsYet")}</Empty>
+              <Empty>
+                {catalogSyncing ? L("generated.syncingProjectCatalog") : L("generated.noProjectsYet")}
+              </Empty>
             )}
           </div>
           <div className="task-center-detail">

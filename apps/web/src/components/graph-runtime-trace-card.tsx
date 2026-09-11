@@ -45,7 +45,7 @@ export function GraphRuntimeTraceCard({
     <section className={`inspector-card graph-runtime-trace-card ${compactMode ? "compact" : ""}`}>
       <div className="inspector-head">
         <div>
-          <p className="eyebrow">Graph Runtime</p>
+          <p className="eyebrow">{L("generated.graphRuntimeTrace")}</p>
           <h3>{L("generated.checkpointResumeAndFork")}</h3>
         </div>
         <Badge tone={latestRun ? runtimeTaskTone(latestRun.status) : "neutral"}>

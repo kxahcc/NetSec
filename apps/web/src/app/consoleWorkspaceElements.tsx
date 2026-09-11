@@ -357,6 +357,8 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         missionDetail={ctx.missionDetail}
         selectedMissionId={ctx.selectedMissionId}
         selectedConversationId={ctx.selectedConversationId}
+        engagementCatalogLoaded={ctx.engagementCatalogLoaded}
+        missionsLoaded={ctx.missionsLoaded}
         actionRequests={ctx.actionRequests}
         agentGraphRuns={ctx.agentFrameworkRuns}
         latestAgentGraphRun={ctx.agentFrameworkRuns[0] || null}

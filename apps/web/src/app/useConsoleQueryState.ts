@@ -375,6 +375,9 @@ export function useConsoleQueryState({
     mcpConnectorConfig: pickNullable(mcpConnectors.data, null),
     engagements: pickList(engagements.data, [], (value) => value?.engagements || []),
     engagementCatalogLoaded,
+    // Project task counts are derived from the mission catalog; consumers use
+    // this to distinguish "no missions" from "catalog not loaded yet".
+    missionsLoaded: missions.data !== undefined,
     // Navigation must not treat a freshly created conversation as missing
     // while its engagement-scoped catalog is still in flight. Consumers use
     // this signal to distinguish an authoritative empty response from the

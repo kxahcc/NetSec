@@ -697,7 +697,7 @@ export function KnowledgeDocumentWorkspace() {
     <section className="panel span-12 knowledge-document-workspace">
       <div className="product-toolbar knowledge-document-toolbar">
         <div>
-          <p className="eyebrow">Knowledge</p>
+          <p className="eyebrow">{t("knowledge.eyebrow")}</p>
           <h2>{t("knowledge.documents.title")}</h2>
           <p className="muted">{t("knowledge.documents.subtitle")}</p>
         </div>
