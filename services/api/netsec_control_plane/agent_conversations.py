@@ -138,6 +138,37 @@ def build_agent_conversation_summaries(
         )
         title = renamed_titles.get(session.session_id, title)
         summary = _conversation_summary(root_task, snapshot.current_phase)
+        # Single projection (see host_phase): the conversation must report where
+        # the Host run actually is.  Previously the phase came from whatever phase
+        # the root task happened to carry, and the status straight from the runtime
+        # session -- so a run whose validation nodes had completed could still
+        # render host_context_bootstrap (or "running") on one surface while the
+        # task centre showed "paused" on another.
+        conversation_phase = root_task.phase if root_task and root_task.phase else snapshot.current_phase
+        conversation_status = (
+            session.status
+            if session.status == "paused"
+            else ("waiting_user" if pending_action_count else session.status)
+        )
+        host_run = host_runs_by_id.get(host_run_id)
+        if host_run is not None:
+            from .app_helpers import _host_stage_latest_node_execution
+            from .host_phase import project_host_run_phase
+
+            latest_node_id, latest_node_status = _host_stage_latest_node_execution(tuple(events))
+            run_status = str(getattr(host_run.status, "value", host_run.status) or "")
+            conversation_phase, _phase_source = project_host_run_phase(
+                run_status=run_status,
+                node_tasks=(
+                    ({"node_id": latest_node_id, "status": latest_node_status},)
+                    if latest_node_id
+                    else ()
+                ),
+                recorded_phase=conversation_phase,
+            )
+            settled = str(run_status).strip().lower()
+            if settled in {"succeeded", "cancelled", "failed"}:
+                conversation_status = "completed" if settled == "succeeded" else settled
         conversations.append(
             AgentConversationSummary(
                 conversation_id=session.session_id,
@@ -155,8 +186,8 @@ def build_agent_conversation_summaries(
                 conversation_type="branch" if is_branch else "primary",
                 title=title,
                 summary=summary,
-                status=session.status if session.status == "paused" else ("waiting_user" if pending_action_count else session.status),
-                current_phase=root_task.phase if root_task and root_task.phase else snapshot.current_phase,
+                status=conversation_status,
+                current_phase=conversation_phase,
                 is_branch=is_branch,
                 branch_id=root_task.branch_id if root_task else "",
                 source_session_id=source_session_id,
