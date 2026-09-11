@@ -135,9 +135,24 @@ class SubagentFanoutPolicy:
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any] | None) -> "SubagentFanoutPolicy":
         source = dict(value or {})
+
+        def _bound(key: str, default: int, *, allow_zero: bool) -> int:
+            raw = source.get(key)
+            if raw is None or raw == "":
+                return default
+            try:
+                parsed = int(raw)
+            except (TypeError, ValueError):
+                return default
+            return max(0, parsed) if allow_zero else max(1, parsed)
+
+        # ``min_channels=0`` is the documented "do not fan out" switch that
+        # ``should_fan_out`` checks for.  Coercing it to the default with
+        # ``int(raw or 2)`` made that switch unreachable: the fan-out could not be
+        # turned off through configuration at all.
         return cls(
-            min_channels=max(1, int(source.get("min_channels") or 2)),
-            max_groups=max(1, int(source.get("max_groups") or 4)),
+            min_channels=_bound("min_channels", 2, allow_zero=True),
+            max_groups=_bound("max_groups", 4, allow_zero=False),
         )
 
 
