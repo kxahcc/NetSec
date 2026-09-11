@@ -3069,18 +3069,16 @@ def _prompt_prefix_diagnostics(
     diagnostics: dict[str, Any] = {
         "prompt_sha": hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16],
         "prompt_chars": len(prompt),
-        # Groups calls of different roles inside one engagement by the shared
-        # policy prefix; equal values prove cross-worker cache reuse.
-        "shared_head_sha": hashlib.sha256(
-            prompt[:PROMPT_SHARED_HEAD_CHARS].encode("utf-8")
-        ).hexdigest()[:16],
-        # Hash of the leading system message: offline analysis groups calls by
-        # this value to measure cross-worker prefix reuse inside an engagement.
-        "system_sha": hashlib.sha256(sys_text.encode("utf-8")).hexdigest()[:16],
         "head": {
             "sha": hashlib.sha256(prompt[:head_sample].encode("utf-8")).hexdigest()[:16],
             "chars": head_sample,
             "stable": False,
+            # Groups calls by the shared policy prefix, which proves cross-worker
+            # cache reuse; system_sha covers the whole leading system message.
+            "shared_sha": hashlib.sha256(
+                prompt[:PROMPT_SHARED_HEAD_CHARS].encode("utf-8")
+            ).hexdigest()[:16],
+            "system_sha": hashlib.sha256(sys_text.encode("utf-8")).hexdigest()[:16],
         },
     }
     previous = previous_prompt or ""

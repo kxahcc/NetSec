@@ -156,6 +156,106 @@ def test_model_facing_projection_limits_list_length() -> None:
     assert _compact_model_facing_list(None, keys=MODEL_FACT_KEYS, limit=2) == []
 
 
+def _web_surface_envelope(task_id: str = "task-1") -> dict[str, object]:
+    """A production-shaped envelope: big skill catalogue + tool intents."""
+
+    return {
+        "schema_version": "netsec.agent_node_execution_envelope/1",
+        "objective": "Probe the approved web surface and record candidate findings.",
+        "system_prompt": "You are the Web Asset Intelligence worker.",
+        "risk_mode": "manual_review",
+        "response_language": "zh-CN",
+        "target": {"value": "http://192.168.78.1:9100/login.php"},
+        "task_prompt": "Stage1 adaptive Web surface agent",
+        "context_refs": {
+            "task": {"task_id": task_id},
+            "scope": {"engagement_id": "eng-1", "target_asset_ids": ["asset-url"]},
+            "skill_context": {
+                "available_catalog": [
+                    {"name": f"skill-{index}", "description": "d" * 400, "kind": "plugin"} for index in range(139)
+                ],
+                "recommended": [{"name": "wstg-inpv-05"}, {"name": "file-upload-validation"}],
+            },
+            "context_plan": {"fingerprint": "f" * 64, "query_focus": ["read the deterministic web surface"]},
+        },
+        "tool_intents": [
+            {
+                "tool_id": f"tool-{index}",
+                "intent": "i" * 300,
+                "phase": "web_surface",
+                "required": index < 3,
+                "argument_hints": {"url": "http://192.168.78.1:9100/login.php"},
+            }
+            for index in range(30)
+        ],
+        "node_output_contract": {"principle": "Return one compact JSON object only.", "keys": ["status", "summary"]},
+    }
+
+
+def test_initial_prompt_stays_within_the_cold_start_budget() -> None:
+    """Guard the R2e/R2f cold-start trim: a standard web_surface first call must
+    stay inside its budget so a future change cannot silently re-inflate it."""
+
+    from netsec_control_plane.runner_helpers import _initial_messages_parts
+
+    task = {
+        "task_id": "task-1",
+        "agent_role": "web_asset_intelligence",
+        "worker_kind": "web_surface",
+        "phase": "web_surface",
+    }
+    messages, dynamic = _initial_messages_parts(envelope=_web_surface_envelope(), task=task)
+    total = sum(len(str(message["content"])) for message in (*messages, *dynamic))
+    assert total <= 45_000, total
+
+
+def test_reclaimed_task_rebuilds_the_same_prefix() -> None:
+    """Claim amortization invariant: a second claim of the same task must
+    reproduce the previous claim's initial messages byte for byte, so the
+    provider prefix cache survives the claim boundary."""
+
+    from netsec_control_plane.runner_helpers import (
+        _initial_messages_parts,
+    )
+    from netsec_control_plane.agent_worker_runner import (
+        _PERSISTED_TRANSCRIPT_KEY,
+        _load_persisted_tool_loop_turns,
+    )
+
+    task = {
+        "task_id": "task-1",
+        "agent_role": "web_asset_intelligence",
+        "worker_kind": "web_surface",
+        "phase": "web_surface",
+    }
+    envelope = _web_surface_envelope()
+    first_messages, first_dynamic = _initial_messages_parts(envelope=envelope, task=task)
+    first = [
+        json.dumps(message, ensure_ascii=False, separators=(",", ":"))
+        for message in (*first_messages, *first_dynamic)
+    ]
+
+    # The worker appends one assistant turn and one tool observation, and the
+    # runner persists them for the next claim.
+    turns = [
+        {"role": "assistant", "content": "probe", "tool_calls": []},
+        {"role": "tool", "tool_call_id": "call-1", "content": "HTTP/1.1 200 OK"},
+    ]
+    task = {**task, "metadata": {_PERSISTED_TRANSCRIPT_KEY: turns}}
+    persisted = _load_persisted_tool_loop_turns(task)
+    assert persisted == turns
+
+    second_messages, second_dynamic = _initial_messages_parts(envelope=envelope, task=task)
+    second = [
+        json.dumps(message, ensure_ascii=False, separators=(",", ":"))
+        for message in (*second_messages, *second_dynamic)
+    ]
+    assert second == first
+
+    rebuilt = [*second, *(json.dumps(turn, ensure_ascii=False, separators=(",", ":")) for turn in persisted)]
+    assert rebuilt[: len(first)] == first
+
+
 def test_prompt_prefix_diagnostics_classifies_appended_turn() -> None:
     """A turn appended at the end keeps the whole previous prompt as prefix."""
 
@@ -224,7 +324,7 @@ def test_shared_head_hash_proves_cross_role_reuse() -> None:
 
     web, _ = _prompt_prefix_diagnostics(build("web_asset_intelligence", "web_surface"), None)
     knowledge, _ = _prompt_prefix_diagnostics(build("knowledge", "knowledge_retriever"), None)
-    assert web["shared_head_sha"] == knowledge["shared_head_sha"]
+    assert web["head"]["shared_sha"] == knowledge["head"]["shared_sha"]
     assert web["prompt_sha"] != knowledge["prompt_sha"]
 
 
