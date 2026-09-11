@@ -2101,6 +2101,21 @@ def _initial_messages_parts(
         for key in ("execution_policy", "interaction_style", "node_tool_discipline", "instruction_hierarchy")
         if key in user
     }
+    # Role-independent policy leads the prompt so a role switch inside the same
+    # engagement still reuses the cached prefix (R2/H20 showed cross-worker
+    # prefix resets as the single largest cache-miss bucket).  The role-specific
+    # system prompt and node discipline follow, so only the tail diverges.
+    shared_policy = {
+        key: stable_policy.pop(key)
+        for key in ("instruction_hierarchy", "execution_policy", "interaction_style")
+        if key in stable_policy
+    }
+    if shared_policy:
+        system = (
+            json.dumps(redact_secrets(shared_policy), ensure_ascii=False, default=str)
+            + "\n\n"
+            + system
+        )
     stable_user = {key: value for key, value in user.items() if key not in _DYNAMIC_USER_KEYS}
     dynamic_user = {key: value for key, value in user.items() if key in _DYNAMIC_USER_KEYS}
     messages = [
@@ -2979,6 +2994,11 @@ def _prompt_prefix_diagnostics(
     """
 
     prompt = json.dumps(messages, ensure_ascii=False, separators=(",", ":"))
+    sys_text = ""
+    for message in messages:
+        if isinstance(message, dict) and str(message.get("role") or "") == "system":
+            sys_text = str(message.get("content") or "")
+            break
     head_sample = min(PROMPT_HEAD_SAMPLE_CHARS, len(prompt))
     # Keep the top-level shape small: the control plane stores event metadata
     # through _compact_mapping_for_event, which keeps only the first eight keys
@@ -2987,6 +3007,9 @@ def _prompt_prefix_diagnostics(
     diagnostics: dict[str, Any] = {
         "prompt_sha": hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16],
         "prompt_chars": len(prompt),
+        # Hash of the leading system message: offline analysis groups calls by
+        # this value to measure cross-worker prefix reuse inside an engagement.
+        "system_sha": hashlib.sha256(sys_text.encode("utf-8")).hexdigest()[:16],
         "head": {
             "sha": hashlib.sha256(prompt[:head_sample].encode("utf-8")).hexdigest()[:16],
             "chars": head_sample,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -23,6 +24,43 @@ from netsec_control_plane.runner_helpers import (
 
 def _messages(*contents: str) -> list[dict[str, object]]:
     return [{"role": "user", "content": content} for content in contents]
+
+
+def test_initial_messages_share_a_cross_role_prefix() -> None:
+    """Role switches inside one engagement must reuse the cached prefix: the
+    role-independent policy leads the prompt, so two roles differ only later."""
+
+    from netsec_control_plane.runner_helpers import _initial_messages_parts
+
+    def build(agent_role: str, worker_kind: str) -> list[dict[str, object]]:
+        envelope = {
+            "schema_version": "netsec.agent_node_execution_envelope/1",
+            "objective": "Probe the approved web surface.",
+            "system_prompt": f"You are the {agent_role} worker.",
+            "risk_mode": "manual_review",
+            "response_language": "zh-CN",
+            "target": {"value": "http://192.168.78.1:9100/login.php"},
+            "task_prompt": f"{worker_kind} task prompt",
+        }
+        task = {"task_id": "task-1", "agent_role": agent_role, "worker_kind": worker_kind, "phase": "web_surface"}
+        messages, _ = _initial_messages_parts(envelope=envelope, task=task)
+        return messages
+
+    web = build("web_asset_intelligence", "web_surface")
+    knowledge = build("knowledge", "knowledge_retriever")
+
+    first = json.dumps(web, ensure_ascii=False, separators=(",", ":"))
+    second = json.dumps(knowledge, ensure_ascii=False, separators=(",", ":"))
+    shared = 0
+    for left, right in zip(first, second):
+        if left != right:
+            break
+        shared += 1
+    # The role-independent policy prefix is what both roles reuse; it must be a
+    # meaningful slice, not just the serialization boilerplate.
+    assert shared >= 2000, shared
+    assert str(web[0]["content"]).startswith("{")
+    assert "instruction_hierarchy" in str(web[0]["content"])
 
 
 def test_bounded_summary_keeps_head_and_tail() -> None:
