@@ -1532,7 +1532,7 @@ def _vulnerability_findings_section(
     }
     _stage_depth = {"l3": 1, "candidate": 1, "l4": 2, "command": 3, "l5": 4}
 
-    def _category_family(category: str) -> str:
+    def _finding_category_family(category: str) -> str:
         key = str(category or "").strip().lower().replace("-", "_")
         return _category_families.get(key, key)
 
@@ -1551,7 +1551,7 @@ def _vulnerability_findings_section(
         if not str(row.get("title") or "").strip():
             continue
         key = (
-            _category_family(str(row.get("category") or "")),
+            _finding_category_family(str(row.get("category") or "")),
             _normalised_target(str(row.get("target") or "")),
             _channel_key(row),
         )
@@ -1575,6 +1575,7 @@ def _vulnerability_findings_section(
         target = _normalized_report_url(str(row.get("target") or ""))
         if target:
             confirmed_cover.setdefault(target, []).append(_category_family(str(row.get("category") or "")))
+    seen: set[tuple[str, str]] = set()
     for finding in candidate_findings:
         key = (str(getattr(finding, "category", "") or "").lower(), str(getattr(finding, "url", "") or "").lower())
         if key in seen:
