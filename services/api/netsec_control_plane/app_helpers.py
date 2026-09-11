@@ -5759,7 +5759,9 @@ def _build_agent_prompt_brief(
         access_strategy_guidance,
         parallel_validation_guidance,
         f"Relevant knowledge: {top_knowledge_sources}.",
-        f"Visible callable tools: {top_tool_names}.",
+        f"This phase's recommended tools: {top_tool_names}. That list is a curated subset of the "
+        "registry, not the limit of your capability: use tool_search to find any other registered "
+        "tool by intent, tool_detail for its schema, and tool_call to invoke it by name.",
         f"Autonomy envelope: {guidance_policy.autonomy_mode}.",
         f"Allowed transitions: {'; '.join(guidance_policy.allowed_state_transitions[:3])}.",
         f"Response language policy: {language_instruction}",
