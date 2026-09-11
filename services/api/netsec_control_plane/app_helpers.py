@@ -7051,6 +7051,28 @@ def _host_stage_loaded_skill_names(
     return tuple(_dedupe_preserve_order(_skill_name_from_ref(name) for name in cleaned))
 
 
+def _evidence_stage_count(refs: Iterable[Any], stage: str) -> int:
+    """Count evidence refs belonging to one ``EvidenceStage``.
+
+    Every ``EvidenceReference`` already carries its stage, and Stage 1 (web
+    asset) evidence is a different measurement from Stage 2 (host pentest)
+    evidence.  Publishing only a single engagement-level total is what made the
+    counts look contradictory across pages: an engagement total, a host-run total
+    and a workspace-fact count are not the same quantity.
+    """
+
+    wanted = str(stage or "").strip().lower()
+    if not wanted:
+        return 0
+    total = 0
+    for ref in refs:
+        value = getattr(ref, "stage", "")
+        value = getattr(value, "value", value)
+        if str(value or "").strip().lower() == wanted:
+            total += 1
+    return total
+
+
 def _host_stage_skill_refs(
     host_run: HostRunRecord,
     events: tuple[AgentEvent, ...],
@@ -10601,6 +10623,11 @@ def _build_flow_state(
             "approved_unassessed_asset_count": len(approved_unassessed),
             "candidate_finding_count": len(candidate_findings),
             "evidence_ref_count": len(evidence_refs),
+            # Stage 1 and Stage 2 evidence are separate measurements; a single
+            # engagement-level total reads as a contradiction next to the host-run
+            # and workspace-fact counts, so publish the split explicitly.
+            "evidence_web_asset_count": _evidence_stage_count(evidence_refs, "web_asset"),
+            "evidence_host_pentest_count": _evidence_stage_count(evidence_refs, "host_pentest"),
             "host_run_count": len(host_runs),
             "prepared_host_run_count": len(prepared_runs),
             "running_host_run_count": len(running_runs),
