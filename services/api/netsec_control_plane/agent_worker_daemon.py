@@ -792,6 +792,15 @@ class AgentWorkerDaemon:
                 # and stage-1 lanes share the remaining slots up to max_parallel.
                 claim_tasks = tasks
             else:
+                # Finished projects keep only closure work (project-level
+                # evidence judge / report recovery); never-claimed lane
+                # materialisations are retired so the project stops looking
+                # "open" in runtime accounting and projections.
+                self._supersede_finished_engagement_lane_tasks(
+                    client,
+                    engagement_id=engagement_id,
+                    tasks=tasks,
+                )
                 claim_tasks = tuple(task for task in tasks if _is_closure_task(task))
             # has_ready must reflect what this poll can actually claim; stale
             # ready tasks on structurally finished projects (e.g. a failed run's
@@ -860,6 +869,57 @@ class AgentWorkerDaemon:
             )
             runs = sum(1 for future in self._run_futures.values() if not future.done())
         return lanes + runs
+
+    def _supersede_finished_engagement_lane_tasks(
+        self,
+        client: UrlLibJsonHttpClient,
+        *,
+        engagement_id: str,
+        tasks: tuple[Any, ...],
+    ) -> int:
+        """Cancel never-claimed lane materialisations on a finished engagement.
+
+        A completed project can still carry ready/planned Stage-1 lane tasks
+        that were materialised but never claimed.  They are already excluded
+        from claiming, yet they keep the project's open-task accounting,
+        runtime metrics and projections noisy (and made sessions look pausable).
+        Closure tasks (evidence judge / report recovery) are preserved, running
+        or leased tasks are never touched, and cancelling makes the sweep
+        idempotent because the task is no longer ready on the next poll.
+        """
+        cancelled = 0
+        for task in tuple(tasks)[:200]:
+            if cancelled >= 20:
+                break
+            if not isinstance(task, dict):
+                continue
+            if str(task.get("status") or "") not in {"ready", "planned"}:
+                continue
+            if _is_closure_task(task):
+                continue
+            lease = task.get("lease") if isinstance(task.get("lease"), dict) else {}
+            if str(lease.get("status") or "") == "active":
+                continue
+            task_id = str(task.get("task_id") or "")
+            if not task_id:
+                continue
+            try:
+                client.post_json(
+                    (
+                        f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/"
+                        f"tasks/{quote(task_id, safe='')}:update"
+                    ),
+                    {
+                        "status": "cancelled",
+                        "summary": "Superseded: the engagement reached a terminal Host run.",
+                        "actor_id": "embedded_agent_worker",
+                        "metadata": {"superseded_by": "engagement_completed"},
+                    },
+                )
+                cancelled += 1
+            except Exception:  # noqa: BLE001 - hygiene is best-effort per poll
+                continue
+        return cancelled
 
     def _dispatch_report_writer_task(
         self,

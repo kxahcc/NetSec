@@ -335,3 +335,40 @@ def test_claimable_run_agent_matches_host_run_scope() -> None:
         ),
     )
     assert claimed is not None and claimed.task_id == "run-agent"
+
+
+def test_finished_engagement_sweep_cancels_only_unclaimed_lane_tasks():
+    """已完成项目只保留收尾任务，未认领的 lane 物化任务要被幂等清理。"""
+    from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
+        AgentWorkerDaemon,
+        AgentWorkerDaemonConfig,
+    )
+
+    class _Client:
+        def __init__(self) -> None:
+            self.posts: list[tuple[str, dict]] = []
+
+        def post_json(self, path: str, payload: dict) -> dict:
+            self.posts.append((path, payload))
+            return {}
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane"))
+    client = _Client()
+    tasks = (
+        {"task_id": "lane-ready", "status": "ready"},
+        {"task_id": "lane-planned", "status": "planned"},
+        {"task_id": "lane-running", "status": "running", "lease": {"status": "active"}},
+        {"task_id": "closure-judge", "status": "ready", "worker_kind": "evidence_judge"},
+        {"task_id": "already-done", "status": "completed"},
+    )
+
+    cancelled = daemon._supersede_finished_engagement_lane_tasks(
+        client,
+        engagement_id="eng-finished",
+        tasks=tasks,
+    )
+
+    assert cancelled == 2
+    updated = {path.rsplit("/", 1)[-1] for path, _payload in client.posts}
+    assert updated == {"lane-ready:update", "lane-planned:update"}
+    assert all(payload["status"] == "cancelled" for _path, payload in client.posts)
