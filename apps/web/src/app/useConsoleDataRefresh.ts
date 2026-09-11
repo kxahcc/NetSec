@@ -118,6 +118,10 @@ export function useConsoleDataRefresh({
         healthPayload &&
         currentEngagementId &&
         engagementCatalog &&
+        // Same guard as the lifecycle fallback: a transiently empty catalog
+        // (control-plane restart) must not be treated as "this project no
+        // longer exists" and reset the operator's scope.
+        engagementCatalog.engagements.length > 0 &&
         !engagementCatalog.engagements.some((item) => item.engagement_id === currentEngagementId)
       ) {
         // Validate persisted identity only after a fresh catalog fetch. Doing
@@ -200,7 +204,11 @@ export function useConsoleDataRefresh({
         queryClient,
         netsecQueryKeys.global.engagements,
       );
-      if (engagementCatalog && !engagementCatalog.engagements.some((item) => item.engagement_id === engagementId)) {
+      if (
+        engagementCatalog &&
+        engagementCatalog.engagements.length > 0 &&
+        !engagementCatalog.engagements.some((item) => item.engagement_id === engagementId)
+      ) {
         remoteState.resetEngagementWorkspace();
         localState.setCurrentEngagementId("");
         localState.setSelectedMissionId("");

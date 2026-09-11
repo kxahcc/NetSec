@@ -138,6 +138,12 @@ export function useConsoleLifecycleEffects({
     // placeholder.  Pages that need a specific mission resolve it from the
     // mission catalog themselves.
     if (currentEngagementId && engagements.some((engagement) => engagement.engagement_id === currentEngagementId)) return;
+    // An empty catalog is not proof that the selected project disappeared: a
+    // control-plane restart can briefly answer with no engagements. Falling
+    // back to the "newest project" here silently reset the operator's scope and
+    // jumped the report / deep-test pages onto another project's ASM/Host
+    // mission. Wait for a non-empty catalog instead.
+    if (!engagements.length) return;
 
     setSelectedConversationId("");
     setSelectedMissionId("");
