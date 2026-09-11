@@ -3307,6 +3307,31 @@ def _agent_context_request_with_intake_defaults(
         update["response_language"] = default_response_language
     return request.model_copy(update=update) if update else request
 
+def _agent_context_request_with_engagement_language(
+    request: AgentContextRequest,
+    events: tuple[AgentEvent, ...],
+) -> AgentContextRequest:
+    """Apply the response language recorded when the engagement was created.
+
+    Engagements created through ``POST /engagements`` (the Scope page) never
+    produce an operator-intake plan, so without this fallback every worker
+    answered in the platform default (``en-US``) even when the operator
+    created the run from a Chinese console.  Engagements that do have an intake
+    plan keep using the plan-derived language, and callers that set the field
+    explicitly are never overridden.
+    """
+
+    if "response_language" in set(getattr(request, "model_fields_set", set())):
+        return request
+    for event in reversed(events):
+        if event.event_type != "engagement.created":
+            continue
+        language = str((event.payload or {}).get("response_language") or "")
+        if language in {"zh-CN", "en-US"}:
+            return request.model_copy(update={"response_language": language})
+        break
+    return request
+
 def _bounded_int(value: Any, *, minimum: int, maximum: int, fallback: int) -> int:
     try:
         parsed = int(value)
@@ -3637,6 +3662,8 @@ def _build_agent_context_response_impl(
     events = store.list_events(engagement_id)
     intake_history = _operator_intake_history_response(engagement_id, events)
     effective_request = _agent_context_request_with_intake_defaults(request, intake_history.latest_plan)
+    if intake_history.latest_plan is None:
+        effective_request = _agent_context_request_with_engagement_language(effective_request, events)
     assets = store.list_assets(engagement_id)
     host_runs = store.list_host_runs(engagement_id)
     assessment = store.get_web_assessment(engagement_id)

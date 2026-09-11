@@ -19,6 +19,7 @@ import { WorkspaceOverview } from "../../components/product-workspace";
 import { Panel } from "../../components/ui";
 import { phaseLabel } from "../../components/agent-conversation-labels";
 import { useAuth } from "../../features/auth/auth-context";
+import { useI18n } from "../../i18n";
 import { api } from "../../api";
 import type { EngagementSummary, LayeredQuotas, QuotaStateResponse } from "../../types";
 
@@ -114,6 +115,7 @@ export function ScopePage({
   const [createLabProfileName, setCreateLabProfileName] = useState("");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
+  const { responseLanguage } = useI18n();
 
   async function handleCreate() {
     setCreateError("");
@@ -147,6 +149,10 @@ export function ScopePage({
         roe_notes: createRoeNotes.trim(),
         objectives: createObjectives.trim(),
         lab_profile_content: createLabProfileContent.trim(),
+        // The console language is the operator's expectation for this
+        // engagement: agent summaries, next actions and report narrative are
+        // authored in it from the first worker turn.
+        response_language: responseLanguage,
       })) as EngagementSummary;
       await selectExistingEngagement(payload.engagement_id);
     } catch (error) {

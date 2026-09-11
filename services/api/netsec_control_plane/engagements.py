@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from netsec_v2_contracts import LayeredQuotas, RiskMode, ScopePolicySnapshot
 from netsec_web_intel_agent import normalize_asset_value
 from netsec_v2_contracts import AssetType
+from .localization import ResponseLanguage
 
 
 class EngagementCreateRequest(BaseModel):
@@ -38,6 +39,10 @@ class EngagementCreateRequest(BaseModel):
     lab_profile_ref: str = Field(default="", max_length=500)
     lab_profile_content: str = Field(default="", max_length=200_000)
     demo_mode: bool = False
+    # Operator language for this engagement.  Worker prompts, agent summaries
+    # and operator-facing next actions are authored in this language, so it is
+    # captured at creation time instead of relying on the platform default.
+    response_language: ResponseLanguage = "en-US"
 
     @field_validator("root_domains", "root_urls", "cidrs", "asns", "denied_patterns")
     @classmethod

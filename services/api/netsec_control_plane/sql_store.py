@@ -306,7 +306,10 @@ class SqlControlPlaneStore:
                 record.engagement_id,
                 event_type="engagement.created",
                 actor="control_plane",
-                payload={"scope_snapshot": scope_snapshot.model_dump(mode="json")},
+                payload={
+                    "scope_snapshot": scope_snapshot.model_dump(mode="json"),
+                    "response_language": request.response_language,
+                },
             )
         return record
 

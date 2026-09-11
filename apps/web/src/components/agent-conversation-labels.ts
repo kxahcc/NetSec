@@ -352,6 +352,7 @@ export function statusLabel(value: string | null | undefined, L: (keyOrZh: strin
     interrupted: L("generated.interrupted.f2acde95"),
     idle: L("generated.idle"),
     skipped: L("generated.skipped"),
+    handoff_ready: L("generated.hostHandoffReady"),
   };
   return labels[value || ""] || cleanText(value || "-");
 }

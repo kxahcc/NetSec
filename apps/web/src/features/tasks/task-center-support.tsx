@@ -333,6 +333,12 @@ export function runtimeNextActionLabel(value: string | undefined, L: (keyOrZh: s
   if (normalized.includes("web surface") || normalized.includes("web/api")) {
     return L("generated.continueWebApiSurfaceAssessmentAndReviewCandidates");
   }
+  // Platform-authored loop bookkeeping: the control plane writes this exact
+  // sentence on every tool-loop turn and it is not model output, so the UI
+  // renders the localized form instead of the raw English payload.
+  if (normalized.startsWith("continue the llm tool loop")) {
+    return L("generated.platformNextActionLlmToolLoop");
+  }
   if (normalized.includes("waiting") || normalized.includes("await")) return L("task.next.waiting");
   if (normalized.includes("blocked")) return L("task.next.blocked");
   const raw = String(value);

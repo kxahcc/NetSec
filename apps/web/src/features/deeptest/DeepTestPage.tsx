@@ -124,6 +124,28 @@ function statusLabel(status: string | undefined, L: Localizer): string {
   return L(CHANNEL_STATUS_KEYS[status || ""] || "generated.deepTestStatusUnknown");
 }
 
+const MAX_CHANNEL_LABEL_CHARS = 120;
+const OPERATOR_NODE_ID = /^operator\.[a-z0-9_.]+/i;
+const HANDOFF_RUN_ID = /handoff_[0-9a-f]{8,}/i;
+
+/**
+ * Channel rows are keyed by whatever identity the projection could derive:
+ * a target URL, a candidate finding, or - when a tool action is not bound to
+ * any target - the owning Host run / runtime task.  Raw runtime task ids are
+ * internal coordinates, so they are replaced with a readable label and kept
+ * available through the element title for audit.
+ */
+function channelDisplayLabel(channel: ChannelRow, L: Localizer): string {
+  const raw = String(channel.label || channel.channel_id || "").trim();
+  if (!raw) return "-";
+  if (/^https?:\/\//i.test(raw)) {
+    return raw.length > MAX_CHANNEL_LABEL_CHARS ? `${raw.slice(0, MAX_CHANNEL_LABEL_CHARS)}…` : raw;
+  }
+  if (OPERATOR_NODE_ID.test(raw)) return L("generated.deepTestChannelInternalTask");
+  if (HANDOFF_RUN_ID.test(raw)) return L("generated.deepTestChannelHostRun");
+  return raw.length > MAX_CHANNEL_LABEL_CHARS ? `${raw.slice(0, MAX_CHANNEL_LABEL_CHARS)}…` : raw;
+}
+
 function statusColor(status: string | undefined): string {
   switch (status) {
     case "validated":
@@ -679,7 +701,12 @@ export function DeepTestPage({
             {channels.slice((channelPage - 1) * CHANNEL_PAGE_SIZE, channelPage * CHANNEL_PAGE_SIZE).map((channel) => (
               <div className="task-row-card" key={channel.channel_id}>
                 <div>
-                  <div className="data-card-label">{channel.label || channel.channel_id}</div>
+                  <div
+                    className="data-card-label"
+                    title={String(channel.label || channel.channel_id || "")}
+                  >
+                    {channelDisplayLabel(channel, L)}
+                  </div>
                   <div className="muted">
                     {L("generated.deepTestChannelSummary", {
                       attempts: channel.attempt_count ?? 0,

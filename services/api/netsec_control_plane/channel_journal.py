@@ -380,15 +380,17 @@ class ChannelJournalStore:
 
         touched: dict[str, ChannelEntry] = {}
         host_run_id = str(metadata.get("host_run_id") or task.get("host_run_id") or "").strip()
-        task_id = str(task.get("task_id") or "").strip()
         for envelope in tool_result_envelopes:
             if not isinstance(envelope, dict):
                 continue
             channel_id, kind, label, target, finding_id = _channel_identity_from_envelope(
                 envelope,
                 host_run_id=host_run_id,
-                task_id=task_id,
             )
+            if not channel_id:
+                # Not bound to a target, candidate finding or Host run: the
+                # action belongs to the worker runtime, not to a test channel.
+                continue
             self.ensure(
                 engagement_id,
                 channel_id=channel_id,
@@ -428,8 +430,9 @@ class ChannelJournalStore:
             channel_id, kind, label, target, finding_id = _channel_identity_from_verdict(
                 verdict,
                 host_run_id=host_run_id,
-                task_id=task_id,
             )
+            if not channel_id:
+                continue
             self.ensure(
                 engagement_id,
                 channel_id=channel_id,
@@ -637,7 +640,6 @@ def _channel_identity_from_envelope(
     envelope: dict[str, Any],
     *,
     host_run_id: str,
-    task_id: str,
 ) -> tuple[str, Literal["web", "host"], str, str, str]:
     arguments = envelope.get("request_arguments") if isinstance(envelope.get("request_arguments"), dict) else {}
     target = ""
@@ -666,15 +668,20 @@ def _channel_identity_from_envelope(
         return channel_id, "web", target, target, finding_id
     if finding_id:
         return finding_id, "web", finding_id, "", finding_id
-    fallback = host_run_id or task_id or f"channel_{uuid4().hex}"
-    return fallback, "host", fallback, "", finding_id
+    # No target and no candidate finding: the tool action (resource read,
+    # knowledge retrieval, handoff preparation, ...) is not bound to a test
+    # channel.  Keep one stable Host-run channel when the run is known, and
+    # otherwise report the empty channel id so the caller skips projection
+    # instead of minting a channel per internal runtime task id.
+    if host_run_id:
+        return host_run_id, "host", "", "", ""
+    return "", "host", "", "", ""
 
 
 def _channel_identity_from_verdict(
     verdict: dict[str, Any],
     *,
     host_run_id: str,
-    task_id: str,
 ) -> tuple[str, Literal["web", "host"], str, str, str]:
     finding_id = str(verdict.get("channel_finding_id") or verdict.get("finding_id") or "").strip()
     target = str(verdict.get("channel_url") or verdict.get("url") or "").strip()
@@ -683,8 +690,9 @@ def _channel_identity_from_verdict(
         return channel_id, "web", target, target, finding_id
     if finding_id:
         return finding_id, "web", finding_id, "", finding_id
-    fallback = host_run_id or task_id or f"channel_{uuid4().hex}"
-    return fallback, "host", fallback, "", finding_id
+    if host_run_id:
+        return host_run_id, "host", "", "", ""
+    return "", "host", "", "", ""
 
 
 def _attempt_status_for_envelope(envelope: dict[str, Any]) -> Literal["completed", "failed", "suppressed", "skipped", "waiting_user", "waiting_agent"]:

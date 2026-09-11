@@ -37,3 +37,48 @@ def test_agent_context_golden_shape() -> None:
     assert payload["agent_role"] in {"supervisor", "web_asset_intelligence", "host_pentest"}
     for key in ("current_phase", "flow_state", "web_assessment", "conversation_memory", "tool_catalog", "context_fingerprint"):
         assert key in payload, key
+
+
+def test_engagement_creation_language_drives_worker_prompt_language() -> None:
+    """Engagements created without an intake plan keep the operator language.
+
+    The Scope page creates engagements through ``POST /engagements`` and never
+    produces an operator-intake plan.  Before this contract the worker prompt
+    fell back to the platform default, so a Chinese console produced English
+    agent summaries and next actions for the whole run.
+    """
+
+    store = InMemoryControlPlaneStore()
+    store.create_engagement(
+        EngagementCreateRequest(
+            engagement_id="eng-ctx-lang-zh",
+            root_domains=("example.test",),
+            response_language="zh-CN",
+        )
+    )
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-ctx-lang-default", root_domains=("example.test",))
+    )
+    client = TestClient(create_app(store=store))
+
+    zh = client.post(
+        "/engagements/eng-ctx-lang-zh/agent-context",
+        json={"agent_role": "auto", "explicit_goal": "Read-only context smoke."},
+    )
+    assert zh.status_code == 200, zh.text
+    assert zh.json()["prompt_brief"]["response_language"] == "zh-CN"
+
+    default = client.post(
+        "/engagements/eng-ctx-lang-default/agent-context",
+        json={"agent_role": "auto", "explicit_goal": "Read-only context smoke."},
+    )
+    assert default.status_code == 200, default.text
+    assert default.json()["prompt_brief"]["response_language"] == "en-US"
+
+    # An explicit per-request language always wins over the engagement default.
+    explicit = client.post(
+        "/engagements/eng-ctx-lang-zh/agent-context",
+        json={"agent_role": "auto", "explicit_goal": "Read-only context smoke.", "response_language": "en-US"},
+    )
+    assert explicit.status_code == 200, explicit.text
+    assert explicit.json()["prompt_brief"]["response_language"] == "en-US"

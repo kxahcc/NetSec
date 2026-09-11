@@ -124,6 +124,58 @@ def test_channel_journal_projects_tool_loop_turn_idempotently(tmp_path: Path) ->
     assert entry is not None and len(entry.attempts) == 2
 
 
+def test_channel_journal_does_not_mint_channels_from_internal_task_ids(tmp_path: Path) -> None:
+    """Unbound runtime actions must not become test channels.
+
+    A tool-loop envelope without a target URL or candidate finding is worker
+    bookkeeping (resource read, knowledge retrieval, handoff preparation ...).
+    Projecting it under the internal runtime task id used to create phantom
+    channels that leaked internal identifiers into the deep-test board and the
+    worker prompt; the projection now skips it, or attaches it to the single
+    Host-run channel when that run is known.
+    """
+
+    store = ChannelJournalStore(tmp_path / "channel-journal.json")
+    unbound = {
+        "envelope_id": "env-1",
+        "tool_id": "resource_read",
+        "status": "completed",
+        "summary": "read evidence resource",
+        "request_arguments": {},
+    }
+    assert (
+        store.project_tool_loop_turn(
+            "eng-1",
+            task={
+                "task_id": "operator.web_asset_intelligence.skill_loader.Recommend_Web_Asset_Skills.abc123",
+                "host_run_id": "",
+            },
+            metadata={},
+            tool_result_envelopes=(unbound,),
+            turn_index=1,
+            status="running",
+            summary="loop",
+            next_action="continue",
+        )
+        == ()
+    )
+    assert store.list("eng-1") == ()
+
+    touched = store.project_tool_loop_turn(
+        "eng-1",
+        task={"task_id": "host-task-1", "host_run_id": "hr-1"},
+        metadata={"host_run_id": "hr-1"},
+        tool_result_envelopes=(unbound,),
+        turn_index=2,
+        status="running",
+        summary="loop",
+        next_action="continue",
+    )
+    assert [entry.channel_id for entry in touched] == ["hr-1"]
+    assert touched[0].kind == "host"
+    assert touched[0].target == ""
+
+
 def test_channel_journal_difficulty_marks_intractable_after_budget_exhausted(tmp_path: Path) -> None:
     store = ChannelJournalStore(tmp_path / "channel-journal.json")
     entry = store.ensure("eng-1", channel_id="10.0.0.5:445", kind="host")
