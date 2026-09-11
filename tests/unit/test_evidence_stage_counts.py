@@ -44,3 +44,51 @@ def test_an_unknown_or_missing_stage_counts_nothing() -> None:
 
     assert _evidence_stage_count(refs, "") == 0
     assert _evidence_stage_count(refs, "web_asset") == 0
+
+
+def _event(judgements) -> object:
+    return type("E", (), {"payload": {"evidence_judgements": judgements}})()
+
+
+def test_lifecycle_counts_separate_the_stages() -> None:
+    """observed / judged / accepted are stages of one pipeline, not competing
+    totals -- publishing only the first is what made the numbers look
+    contradictory across pages."""
+
+    from netsec_control_plane.app_helpers import _evidence_lifecycle_counts
+
+    refs = (_ref("web_asset"), _ref("host_pentest"))
+    events = (
+        _event(
+            [
+                {
+                    "ref": "ev_1",
+                    "level": "l5",
+                    "status": "accepted",
+                    "information_source": "observation",
+                },
+                {
+                    "ref": "ev_2",
+                    "level": "l5",
+                    "status": "needs_evidence",
+                    "information_source": "observation",
+                },
+            ]
+        ),
+    )
+
+    assert _evidence_lifecycle_counts(events, refs) == {
+        "observed": 2,
+        "judged": 2,
+        "accepted": 1,
+    }
+
+
+def test_without_judgements_nothing_is_accepted() -> None:
+    from netsec_control_plane.app_helpers import _evidence_lifecycle_counts
+
+    assert _evidence_lifecycle_counts((), (_ref("web_asset"),)) == {
+        "observed": 1,
+        "judged": 0,
+        "accepted": 0,
+    }

@@ -7051,6 +7051,48 @@ def _host_stage_loaded_skill_names(
     return tuple(_dedupe_preserve_order(_skill_name_from_ref(name) for name in cleaned))
 
 
+def _evidence_lifecycle_counts(
+    events: tuple[AgentEvent, ...],
+    evidence_refs: tuple[Any, ...],
+) -> dict[str, int]:
+    """Count the evidence stages that are derivable at this level.
+
+    ``observed`` is the raw target-bound reference set the Tool Runtime produced;
+    ``judged`` is how many Evidence Judge decisions exist; ``accepted`` is how many
+    distinct references passed that gate.  These are stages of one pipeline, not
+    competing totals -- publishing only ``observed`` is what made one page's "8"
+    look like a contradiction next to another page's "3" instead of two stages of
+    the same run.
+    """
+
+    judgements: list[dict[str, Any]] = []
+    for event in events:
+        payload = event.payload if isinstance(getattr(event, "payload", None), dict) else {}
+        for judgement in payload.get("evidence_judgements") or ():
+            if isinstance(judgement, dict):
+                judgements.append(judgement)
+    # Reuse the exact acceptance gate rather than a parallel rule: the level set
+    # is taken from the judgements themselves so the filter is the same one the
+    # Host stage applies.
+    levels = tuple(
+        sorted(
+            {
+                str(judgement.get("level") or judgement.get("evidence_level") or "").strip().lower()
+                for judgement in judgements
+                if str(judgement.get("level") or judgement.get("evidence_level") or "").strip()
+            }
+        )
+    )
+    accepted = (
+        _host_stage_accepted_evidence_judgement_refs(tuple(judgements), levels) if levels else ()
+    )
+    return {
+        "observed": len(tuple(evidence_refs)),
+        "judged": len(judgements),
+        "accepted": len(accepted),
+    }
+
+
 def _evidence_stage_count(refs: Iterable[Any], stage: str) -> int:
     """Count evidence refs belonging to one ``EvidenceStage``.
 
@@ -10605,6 +10647,7 @@ def _build_flow_state(
     else:
         total_llm_tokens, uncached_llm_tokens = _llm_token_usage_from_events(events)
         estimated_cost_usd = _llm_cost_usd_from_events(events)
+    _evidence_lifecycle = _evidence_lifecycle_counts(events, evidence_refs)
     result = FlowStateResponse(
         engagement_id=engagement_id,
         current_phase=current_phase,
@@ -10628,6 +10671,12 @@ def _build_flow_state(
             # and workspace-fact counts, so publish the split explicitly.
             "evidence_web_asset_count": _evidence_stage_count(evidence_refs, "web_asset"),
             "evidence_host_pentest_count": _evidence_stage_count(evidence_refs, "host_pentest"),
+            # Lifecycle, not a second opinion on the same number: observed is what
+            # the tool runtime produced, judged is how many examiner decisions
+            # exist, accepted is how many references cleared that gate.
+            "evidence_observed_count": _evidence_lifecycle["observed"],
+            "evidence_judged_count": _evidence_lifecycle["judged"],
+            "evidence_accepted_count": _evidence_lifecycle["accepted"],
             "host_run_count": len(host_runs),
             "prepared_host_run_count": len(prepared_runs),
             "running_host_run_count": len(running_runs),
