@@ -553,7 +553,8 @@ export function DeepTestPage({
         onSelectEngagement={onSelectEngagement}
       />
 
-      <Panel title={L("generated.deepTestJudgement")} eyebrow={L("generated.deepTestJudgementHint")} span="span-12">
+      <Panel title={L("generated.deepTestJudgement")} eyebrow={L("deepTest.eyebrow.judgement")} span="span-12">
+        <p className="muted">{L("generated.deepTestJudgementHint")}</p>
         {proofChannels.length === 0 && judgementEvents.length === 0 ? (
           <Typography.Text type="secondary">{L("generated.deepTestNoJudgement")}</Typography.Text>
         ) : (
@@ -576,12 +577,13 @@ export function DeepTestPage({
           </Space>
         )}
       </Panel>
-      <Panel title={L("generated.deepTestAnalyticsTitle")} eyebrow={L("generated.deepTestAnalyticsHint")} span="span-12">
-
+      <Panel title={L("generated.deepTestAnalyticsTitle")} eyebrow={L("deepTest.eyebrow.analytics")} span="span-12">
+        <p className="muted">{L("generated.deepTestAnalyticsHint")}</p>
         <DeepTestAnalytics L={L} llm={filteredLlm} toolCosts={filteredToolCosts} />
       </Panel>
 
-      <Panel title={L("generated.deepTestTrafficTools")} eyebrow={L("deepTest.workflow")} span="span-8">
+      <Panel title={L("generated.deepTestTrafficTools")} eyebrow={L("deepTest.eyebrow.workbench")} span="span-8">
+        <p className="muted">{L("deepTest.workflow")}</p>
         {channels.length === 0 && exchanges.length === 0 ? (
           <Alert
             type="info"
@@ -715,7 +717,7 @@ export function DeepTestPage({
         ) : null}
       </Panel>
 
-      <Panel title={L("generated.deepTestChannelState")} eyebrow={L("generated.deepTestSteerHint")} span="span-4">
+      <Panel title={L("generated.deepTestChannelState")} eyebrow={L("deepTest.eyebrow.steer")} span="span-4">
         <p className="muted">{L("deepTest.hint.channelSteer")}</p>
         <div className="panel-actions-stack">
           <Input
@@ -809,7 +811,8 @@ export function DeepTestPage({
         )}
       </Panel>
 
-      <Panel title={L("generated.deepTestGraph")} eyebrow={L("generated.deepTestGraphHint")} span="span-4">
+      <Panel title={L("generated.deepTestGraph")} eyebrow={L("deepTest.eyebrow.graph")} span="span-4">
+        <p className="muted">{L("generated.deepTestGraphHint")}</p>
         <div className="muted">
           {L("generated.deepTestGraphSummary", { nodes: nodes.length, edges: edges.length })}
         </div>
@@ -832,7 +835,8 @@ export function DeepTestPage({
         />
       ) : null}
 
-      <Panel title={L("generated.deepTestSpanTree")} eyebrow={L("generated.deepTestSpanTreeHint")} span="span-7">
+      <Panel title={L("generated.deepTestSpanTree")} eyebrow={L("deepTest.eyebrow.spans")} span="span-7">
+        <p className="muted">{L("generated.deepTestSpanTreeHint")}</p>
         {!spans.tools?.length ? (
           <Empty>{L("generated.deepTestNoSpans")}</Empty>
         ) : (
@@ -875,7 +879,7 @@ export function DeepTestPage({
         )}
       </Panel>
 
-      <Panel title={L("generated.deepTestPlaybookRegression")} eyebrow={L("generated.deepTestPlaybookRegressionHint")} span="span-5">
+      <Panel title={L("generated.deepTestPlaybookRegression")} eyebrow={L("deepTest.eyebrow.playbook")} span="span-5">
         <p className="muted">{L("deepTest.hint.playbook")}</p>
         <h3>{L("generated.deepTestPlaybooks")}</h3>
         {playbooks.length === 0 ? (

@@ -22,6 +22,17 @@ const HOOK_ACTIONS = ["notify", "pause", "auto_approve", "script"] as const;
 const SCHEDULE_ACTIONS = ["rescan", "report", "custom"] as const;
 const NOTIFICATION_CHANNELS = ["desktop", "webhook", "email"] as const;
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const EVENT_ID_SUFFIX = /\s*\(evt_[0-9a-f]+\)\s*$/i;
+
+/**
+ * Outbox messages carry the internal event id in parentheses; the console
+ * shows the readable part and keeps the raw message in the element title.
+ */
+function compactMessage(value: string): string {
+  const text = String(value || "").trim();
+  const stripped = text.replace(EVENT_ID_SUFFIX, "");
+  return stripped.length > 90 ? `${stripped.slice(0, 90)}…` : stripped;
+}
 
 function governanceOptionLabel(
   prefix: "hookAction" | "scheduleAction" | "channel",
@@ -379,7 +390,7 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
                   <tr key={index}>
                     <td>{item.event_type}</td>
                     <td title={item.channel}>{governanceOptionLabel("channel", item.channel, L)}</td>
-                    <td>{item.message}</td>
+                    <td title={item.message}>{compactMessage(item.message)}</td>
                   </tr>
                 ))}
               </tbody>

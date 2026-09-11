@@ -135,6 +135,13 @@ export const REVIEW_ZH: Record<string, string> = {
   "governance.error.secretValueRequired": "请填写密钥值。",
 
   // Deep-test workbench: workflow and per-card usage hints.
+  "deepTest.eyebrow.judgement": "判定反馈",
+  "deepTest.eyebrow.analytics": "运行分析",
+  "deepTest.eyebrow.workbench": "手工验证",
+  "deepTest.eyebrow.steer": "通道结论",
+  "deepTest.eyebrow.graph": "关系图",
+  "deepTest.eyebrow.spans": "链路回放",
+  "deepTest.eyebrow.playbook": "剧本与回归",
   "deepTest.workflow": "顺序：① 模板 → ② 重放 → ③ 差分模糊 → ④ 记录结论",
   "deepTest.hint.template": "模板 = 一条可复用的 HTTP 请求（方法 + URL + 可选 body），重放与差分模糊都基于模板。",
   "deepTest.hint.replay": "重放 = 用已保存模板再发一次请求，可按需覆盖方法与 body，响应会进入交换历史。",
@@ -312,6 +319,13 @@ export const REVIEW_EN: Record<string, string> = {
   "governance.error.secretValueRequired": "Enter the secret value.",
 
   "deepTest.workflow": "Order: (1) template, (2) replay, (3) fuzz, (4) record verdict",
+  "deepTest.eyebrow.judgement": "Judgement",
+  "deepTest.eyebrow.analytics": "Analytics",
+  "deepTest.eyebrow.workbench": "Manual validation",
+  "deepTest.eyebrow.steer": "Channel verdict",
+  "deepTest.eyebrow.graph": "Relationship graph",
+  "deepTest.eyebrow.spans": "Span replay",
+  "deepTest.eyebrow.playbook": "Playbooks & regression",
   "deepTest.hint.template": "A template is one reusable HTTP request (method + URL + optional body); replay and fuzzing both build on it.",
   "deepTest.hint.replay": "Replay sends a saved template again, optionally overriding method and body; responses land in the exchange history.",
   "deepTest.hint.intruder": "Differential fuzzing iterates payloads at an insertion point and matches a regex to spot anomalies.",
