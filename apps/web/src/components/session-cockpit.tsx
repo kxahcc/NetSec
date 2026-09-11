@@ -433,7 +433,7 @@ function observationSummaryText(value: string, L: (keyOrZh: string, params?: Rec
   } catch {
     // The stored envelope is often truncated to a bounded length, so it is not
     // always valid JSON; pull the readable field out of the truncated prefix.
-    const match = /"(?:thought_summary|summary|message|error)"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(text);
+    const match = /"(?:thought_summary|summary|message|error)"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(text);
     if (match) {
       const decoded = match[1].replace(/\\n/g, " ").replace(/\\"/g, '"').replace(/\\\\/g, "\\").trim();
       if (decoded) return decoded;
