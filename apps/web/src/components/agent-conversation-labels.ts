@@ -669,15 +669,70 @@ export function actionTypeLabel(value: string | null | undefined, L: (keyOrZh: s
     resume: L("generated.resume"),
     fork: L("generated.fork"),
     inspect: L("generated.inspect.62c826a6"),
-    inspect_host_runtime: L("agent.repair.hostEvidenceReview"),
+    inspect_host_runtime: L("conversation.action.title.inspect_host_runtime"),
     install_or_configure_kali_tool: L("generated.localToolEnvironmentRepair"),
-    repair_runtime_environment: L("generated.localToolEnvironmentRepair"),
-    review_operator_gate: L("generated.reviewOperatorGates"),
-    retry_runtime_task: L("generated.retryAndContinue"),
+    repair_runtime_environment: L("conversation.action.title.repair_runtime_environment"),
+    repair_model_provider: L("conversation.action.title.repair_model_provider"),
+    adjust_runtime_quota: L("conversation.action.title.adjust_runtime_quota"),
+    review_scope_or_policy: L("conversation.action.title.review_scope_or_policy"),
+    review_operator_gate: L("conversation.action.title.review_operator_gate"),
+    repair_knowledge_or_skill_context: L("conversation.action.title.repair_knowledge_or_skill_context"),
+    collect_or_review_evidence: L("conversation.action.title.collect_or_review_evidence"),
+    retry_runtime_task: L("conversation.action.title.retry_runtime_task"),
     host_runtime: L("generated.hostPentest"),
   };
   return labels[normalized] || cleanText(normalized.replace(/[_-]+/g, " ")) || "-";
 }
+
+const ACTION_GUIDANCE_KEYS: Record<string, string> = {
+  inspect_host_runtime: "conversation.action.guidance.inspect_host_runtime",
+  repair_runtime_environment: "conversation.action.guidance.repair_runtime_environment",
+  install_or_configure_kali_tool: "conversation.action.guidance.repair_runtime_environment",
+  repair_model_provider: "conversation.action.guidance.repair_model_provider",
+  adjust_runtime_quota: "conversation.action.guidance.adjust_runtime_quota",
+  review_scope_or_policy: "conversation.action.guidance.review_scope_or_policy",
+  review_operator_gate: "conversation.action.guidance.review_operator_gate",
+  repair_knowledge_or_skill_context: "conversation.action.guidance.repair_knowledge_or_skill_context",
+  collect_or_review_evidence: "conversation.action.guidance.collect_or_review_evidence",
+  retry_runtime_task: "conversation.action.guidance.retry_runtime_task",
+};
+
+/**
+ * Operator guidance for an action candidate.  The control plane authors this
+ * text in English (it is stored with the action event), so known action types
+ * render their localized guidance and unknown ones fall back to the payload.
+ */
+export function actionGuidanceLabel(
+  actionType: string | null | undefined,
+  fallback: string,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const key = ACTION_GUIDANCE_KEYS[String(actionType || "").toLowerCase()];
+  return key ? L(key) : cleanText(fallback);
+}
+
+export function actionTitleLabel(
+  actionType: string | null | undefined,
+  fallback: string,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const normalized = String(actionType || "").toLowerCase();
+  if (!normalized || !(normalized in ACTION_TYPE_KEYS)) return cleanText(fallback);
+  return actionTypeLabel(normalized, L);
+}
+
+const ACTION_TYPE_KEYS = new Set([
+  "inspect_host_runtime",
+  "install_or_configure_kali_tool",
+  "repair_runtime_environment",
+  "repair_model_provider",
+  "adjust_runtime_quota",
+  "review_scope_or_policy",
+  "review_operator_gate",
+  "repair_knowledge_or_skill_context",
+  "collect_or_review_evidence",
+  "retry_runtime_task",
+]);
 
 export function failureCategoryLabel(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const labels: Record<string, string> = {

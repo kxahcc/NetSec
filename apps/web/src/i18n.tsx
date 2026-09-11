@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 
 import { GENERATED_EN, GENERATED_ZH } from "./locales/generated";
 import { RUNTIME_KNOWLEDGE_EN, RUNTIME_KNOWLEDGE_ZH } from "./locales/runtimeKnowledge";
+import { REVIEW_EN, REVIEW_ZH } from "./locales/reviewLabels";
 
 export type Locale = "zh-CN" | "en-US";
 export type Localizer = (
@@ -16,6 +17,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
   "zh-CN": {
     ...GENERATED_ZH,
     ...RUNTIME_KNOWLEDGE_ZH,
+    ...REVIEW_ZH,
     "app.title": "NetSec Agent V2",
     "scope.createTitle": "新建测试目标",
     "scope.createEyebrow": "新建项目",
@@ -1557,7 +1559,8 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
   },
   "en-US": {
     ...GENERATED_EN,
-    ...RUNTIME_KNOWLEDGE_EN,
+   ...RUNTIME_KNOWLEDGE_EN,
+    ...REVIEW_EN,
     "app.title": "NetSec Agent V2",
     "scope.createTitle": "Create test target",
     "scope.createEyebrow": "New project",

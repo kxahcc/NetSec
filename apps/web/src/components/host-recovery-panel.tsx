@@ -167,7 +167,7 @@ export function RunRecoveryPanel(props: HostRecoveryPanelProps) {
                     value={recoveryCheckpointInput}
                     onChange={(event) => setRecoveryCheckpointInput(event.target.value)}
                     placeholder={L("generated.latestOrCheckpoint0001")}
-                    aria-label="Checkpoint"
+                    aria-label={L("runtime.graph.checkpointShort")}
                   />
                   <Button type="primary" onClick={() => runAction(prepareResumeHostRun, L("generated.resumeMissionFailed"))}>
                     {L("generated.resumeFromCheckpoint")}

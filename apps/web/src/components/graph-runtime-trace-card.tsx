@@ -70,7 +70,7 @@ export function GraphRuntimeTraceCard({
             </span>
             <span>
               <strong>{checkpointCount}</strong>
-              Checkpoint
+              {L("runtime.graph.checkpointShort")}
             </span>
           </div>
 
@@ -135,7 +135,8 @@ export function GraphRuntimeTraceCard({
                 <p key={run.run_id}>
                   <strong>{compact(run.run_id, 24)}</strong>
                   <span>
-                    {statusLabel(run.status, L)} · {compact(run.current_node || "-", 28)} · {run.checkpoint_count} cp
+                    {statusLabel(run.status, L)} · {graphNodeLabel(run.current_node, L)} · {run.checkpoint_count}{" "}
+                    {L("runtime.graph.checkpointShort")}
                   </span>
                 </p>
               ))}
@@ -183,6 +184,19 @@ function statusLabel(value: string, L: LFn): string {
   };
   const label = labels[String(value || "").toLowerCase()];
   return label ? L(label) : compact(value || "-", 24);
+}
+
+/**
+ * Graph run history carries the raw LangGraph node name (`report_recovery`).
+ * Known nodes get a readable, localized label; unknown ones fall back to a
+ * humanized token so the diagnostics view never shows a bare identifier.
+ */
+function graphNodeLabel(value: string | null | undefined, L: LFn): string {
+  const raw = String(value || "").trim();
+  if (!raw) return "-";
+  const label = L(`runtime.graph.node.${raw.toLowerCase()}`);
+  if (label && label !== `runtime.graph.node.${raw.toLowerCase()}`) return label;
+  return raw.replace(/[_-]+/g, " ");
 }
 
 function gateLabel(value: string, L: LFn): string {

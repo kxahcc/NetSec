@@ -146,6 +146,23 @@ function channelDisplayLabel(channel: ChannelRow, L: Localizer): string {
   return raw.length > MAX_CHANNEL_LABEL_CHARS ? `${raw.slice(0, MAX_CHANNEL_LABEL_CHARS)}…` : raw;
 }
 
+/**
+ * Built-in playbooks and regression cases keep English names in their config
+ * files; the console shows a localized label for the known ids and falls back
+ * to the configured name for operator-added entries.
+ */
+function playbookDisplayName(playbookId: string, fallback: string, L: Localizer): string {
+  const key = `deepTest.playbook.${playbookId}`;
+  const label = L(key);
+  return label && label !== key ? label : fallback || playbookId;
+}
+
+function regressionCaseDisplayName(caseId: string, fallback: string, L: Localizer): string {
+  const key = `deepTest.regression.${caseId}`;
+  const label = L(key);
+  return label && label !== key ? label : fallback || caseId;
+}
+
 function statusColor(status: string | undefined): string {
   switch (status) {
     case "validated":
@@ -661,7 +678,7 @@ export function DeepTestPage({
           </section>
         </div>
         {toolResult ? (
-          <details className="deeptest-result" open>
+          <details className="deeptest-result">
             <summary>{L("generated.deepTestToolResult")}</summary>
             <pre className="tool-result-preview">{JSON.stringify(toolResult, null, 2).slice(0, 4000)}</pre>
           </details>
@@ -835,7 +852,9 @@ export function DeepTestPage({
           <Space orientation="vertical" style={{ width: "100%" }}>
             {playbooks.map((playbook) => (
               <Space key={playbook.playbook_id} wrap>
-                <Tag color="blue">{playbook.name}</Tag>
+                <Tag color="blue" title={playbook.playbook_id}>
+                  {playbookDisplayName(playbook.playbook_id, playbook.name, L)}
+                </Tag>
                 <Button
                   size="small"
                   onClick={() =>
@@ -845,8 +864,12 @@ export function DeepTestPage({
                         context: { url: engagementId },
                         actor_id: "operator",
                       });
-                      setGovernanceMessage(`Playbook ${playbook.name} started`);
-                    }, "Run playbook")
+                      setGovernanceMessage(
+                        L("deepTest.playbookStarted", {
+                          name: playbookDisplayName(playbook.playbook_id, playbook.name, L),
+                        }),
+                      );
+                    }, L("generated.deepTestRunPlaybook"))
                   }
                 >
                   {L("generated.deepTestRunPlaybook")}
@@ -862,7 +885,7 @@ export function DeepTestPage({
           <Space orientation="vertical" style={{ width: "100%" }}>
             {regressionCases.map((caseRow) => (
               <Space key={caseRow.case_id} wrap>
-                <Tag>{caseRow.name}</Tag>
+                <Tag title={caseRow.case_id}>{regressionCaseDisplayName(caseRow.case_id, caseRow.name, L)}</Tag>
                 <Button
                   size="small"
                   onClick={() =>
@@ -872,10 +895,18 @@ export function DeepTestPage({
                         engagement_id: engagementId,
                         actor_id: "operator",
                       });
+                      const evaluation =
+                        (result as { evaluation?: { passed?: boolean; missing?: string[] } }).evaluation || {};
+                      const name = regressionCaseDisplayName(caseRow.case_id, caseRow.name, L);
                       setGovernanceMessage(
-                        `Regression ${caseRow.case_id}: ${JSON.stringify((result as { evaluation?: { passed?: boolean; missing?: string[] } }).evaluation || {})}`,
+                        evaluation.passed
+                          ? L("deepTest.regressionPassed", { name })
+                          : L("deepTest.regressionFailed", {
+                              name,
+                              count: (evaluation.missing || []).length,
+                            }),
                       );
-                    }, "Run regression")
+                    }, L("generated.deepTestRunRegression"))
                   }
                 >
                   {L("generated.deepTestRunRegression")}

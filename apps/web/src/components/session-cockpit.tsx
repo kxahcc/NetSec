@@ -9,6 +9,7 @@ import {
 import { Button, Space } from "antd";
 
 import { Badge } from "./ui";
+import { actionGuidanceLabel, actionTitleLabel } from "./agent-conversation-labels";
 import { useI18n } from "../i18n";
 import { actionStatusTone, compact, runtimeTaskTone } from "../ui-format";
 import type { AgentRuntimeSession, AgentRuntimeSessionCockpitResponse, AgentRuntimeTask } from "../types";
@@ -173,17 +174,17 @@ export function SessionCockpitCard({
           </div>
         </div>
         <p className="muted">
-          {L("generated.modelRoute.efd5d8e6")} {compact(cockpit.context_connectors.model_route || cockpit.session.model_route || "default", 80)} · Knowledge{" "}
+          {L("generated.modelRoute.efd5d8e6")} {compact(cockpit.context_connectors.model_route || cockpit.session.model_route || "default", 80)} · {L("generated.knowledge.09bc0958")}{" "}
           {contextModeLabel(cockpit.context_connectors.knowledge_default, L)} / {L("generated.networkContext")}{" "}
-          {networkModeLabel(cockpit.context_connectors.network_context_default, L)} / Skills{" "}
+          {networkModeLabel(cockpit.context_connectors.network_context_default, L)} / {L("generated.skills.93f1aa3e")}{" "}
           {contextModeLabel(cockpit.context_connectors.skill_loading_default, L)}
         </p>
         {cockpit.context_connectors.operator_goal ? (
           <p className="muted">{L("generated.goal")}{compact(cockpit.context_connectors.operator_goal, 220)}</p>
         ) : null}
         <div className="summary-strip">
-          <span>{cockpit.context_connectors.active_knowledge_source_count} Knowledge</span>
-          <span>{cockpit.context_connectors.approved_skill_count} Skills</span>
+          <span>{cockpit.context_connectors.active_knowledge_source_count} {L("generated.knowledge.09bc0958")}</span>
+          <span>{cockpit.context_connectors.approved_skill_count} {L("generated.skills.93f1aa3e")}</span>
           <span>{cockpit.context_connectors.retrieved_knowledge_ref_count} {L("generated.retrievedRefs")}</span>
           <span>{cockpit.context_connectors.loaded_skill_ref_count} {L("generated.loadedSkills.e5fa60ae")}</span>
         </div>
@@ -233,9 +234,12 @@ export function SessionCockpitCard({
         <ul className="compact-list">
           {cockpit.actions.slice(0, 3).map((action) => (
             <li key={action.action_id}>
-              <Badge tone={actionStatusTone(action.status)}>{statusLabel(action.status, L)}</Badge> <strong>{compact(action.title, 80)}</strong>
+              <Badge tone={actionStatusTone(action.status)}>{statusLabel(action.status, L)}</Badge>{" "}
+              <strong title={action.title}>{compact(actionTitleLabel(action.action_type, action.title, L), 80)}</strong>
               <br />
-              <span className="muted">{compact(action.operator_action, 180)}</span>
+              <span className="muted" title={action.operator_action}>
+                {compact(actionGuidanceLabel(action.action_type, action.operator_action, L), 180)}
+              </span>
             </li>
           ))}
         </ul>
@@ -319,6 +323,7 @@ function navigationTargetLabel(
     skills: "generated.skills.93f1aa3e",
     report: "generated.report",
     recovery: "generated.recovery.21c2af82",
+    session_branch: "session.cockpit.branchCheckpoint",
   };
   const label = labels[targetId];
   return label ? L(label) : fallback || targetId.replace(/_/g, " ");
@@ -338,6 +343,7 @@ function navigationTargetReason(
     skills: "generated.reviewOrLoadSkillsForThisTask",
     report: "generated.openTheCurrentReportAndEvidenceAppendix",
     recovery: "generated.openCheckpointRecoveryAndForkControls",
+    session_branch: "session.cockpit.branchCheckpointReason",
   };
   const reason = reasons[targetId];
   return reason ? L(reason) : fallback;
@@ -392,6 +398,11 @@ function statusLabel(value: string | null | undefined, L: (keyOrZh: string, para
     ready: "generated.ready.a30bca2a",
     running: "generated.running.145ef09c",
     waiting_user: "generated.waitingUser",
+    awaiting_user: "session.cockpit.actionStatus.awaiting_user",
+    ready_for_retry: "session.cockpit.actionStatus.ready_for_retry",
+    proposed: "session.cockpit.actionStatus.proposed",
+    superseded: "session.cockpit.actionStatus.superseded",
+    rejected: "session.cockpit.actionStatus.rejected",
     blocked: "generated.blocked.7beb71d1",
     deferred: "generated.deferred.10120c46",
     completed: "generated.completed.522d802f",
