@@ -405,9 +405,10 @@ def test_httpx_jsonl_parser_extracts_boundary_relations_and_screenshot_hints() -
     assert ("belongs_to_asn", "asn:as64500") in relation_pairs
     assert parsed.web_surface.cdn == "CloudFront"
     assert parsed.web_surface.waf == "AWS WAF"
-    assert "cdn-provider:CloudFront" in parsed.web_surface.technologies
-    assert "waf-provider:AWS WAF" in parsed.web_surface.technologies
-    assert "favicon:12345" in parsed.web_surface.technologies
+    # CDN/WAF belong to their dedicated fields: the technology inventory must
+    # stay a technology list (no "cdn-provider:"/"waf-provider:" pseudo tokens),
+    # while boundary signals such as the ASN org stay out of it too.
+    assert not any(token.startswith(("cdn-provider:", "waf-provider:", "asn-org:")) for token in parsed.web_surface.technologies)
     assert parsed.screenshot_hints == ("runtime/screenshots/app.png",)
 
 

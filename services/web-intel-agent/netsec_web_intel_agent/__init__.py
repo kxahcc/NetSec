@@ -39,6 +39,12 @@ from .passive_discovery import (
     passive_seed_from_scope,
 )
 from .passive_runner import LocalPassiveCommandRunner, PassiveToolAvailability, PassiveToolExecutionPolicy
+from .technology import (
+    TechnologyToken,
+    canonical_product,
+    normalize_technology_tokens,
+    split_technology_token,
+)
 from .web_surface import (
     LocalWebSurfaceCommandRunner,
     NucleiSafeTemplatePolicy,
@@ -72,6 +78,10 @@ from .web_surface import (
 
 __all__ = [
     "AmassPassiveConnector",
+    "TechnologyToken",
+    "canonical_product",
+    "normalize_technology_tokens",
+    "split_technology_token",
     "DiscoveredAsset",
     "BoundaryAssessment",
     "is_subdomain",

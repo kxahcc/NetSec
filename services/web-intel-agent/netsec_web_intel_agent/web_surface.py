@@ -15,6 +15,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .technology import normalize_technology_tokens
+
 from netsec_v2_contracts import (
     Asset,
     AssetRelation,
@@ -1304,6 +1306,9 @@ def parse_httpx_jsonl(stdout: str) -> ParsedWebSurfaceResult:
             technologies.append(webserver.strip())
         title = document.get("title")
         if isinstance(title, str) and title.strip():
+            # Page titles are context, not technology tokens; keep them as a
+            # signal so the inventory stays a technology list (and the title is
+            # still recorded on the observation).
             technologies.append(f"title:{title.strip()[:80]}")
         for favicon_value in _extract_named_values(document, ("favicon", "favicon_hash", "favicon-mmh3", "favicon_mmh3")):
             technologies.append(f"favicon:{favicon_value}")
@@ -1334,15 +1339,29 @@ def parse_httpx_jsonl(stdout: str) -> ParsedWebSurfaceResult:
             )
         screenshot_hints.extend(_extract_screenshot_hints(document))
         if url:
+            # Per-observation tokens are canonicalised as well, so the service
+            # table shows the same name/version pairs as the inventory.
+            observation_technologies, _observation_signals = normalize_technology_tokens(
+                (*(tech_values if isinstance(tech_values, list) else ()), webserver if isinstance(webserver, str) else "")
+            )
             service_observations.append(
                 _service_observation_from_url(
                     normalized_url,
                     source_tool="httpx",
                     status_code=_coerce_status_code(document),
                     title=_coerce_str(document.get("title")),
-                    technologies=_coerce_technology_tuple(tech_values),
+                    technologies=observation_technologies,
                 )
             )
+    # Canonicalise every collected token once: name/version pairs for the
+    # technology inventory, and non-technology signals (title/favicon/CDN/WAF)
+    # kept out of that list.
+    technologies, technology_signals = normalize_technology_tokens(technologies)
+    for signal, values in technology_signals.items():
+        if signal == "cdn":
+            cdn_values.extend(values)
+        elif signal == "waf":
+            waf_values.extend(values)
     return ParsedWebSurfaceResult(
         web_surface=WebSurface(
             urls=tuple(_dedupe(urls)),
@@ -1351,7 +1370,7 @@ def parse_httpx_jsonl(stdout: str) -> ParsedWebSurfaceResult:
             admin_interfaces=tuple(_dedupe(admin_interfaces)),
             login_interfaces=tuple(_dedupe(login_interfaces)),
             exposure_signals=tuple(_dedupe(exposure_signals)),
-            technologies=tuple(_dedupe(technologies)),
+            technologies=tuple(technologies),
             security_headers=dict(security_headers),
             waf=", ".join(_dedupe(waf_values)) or None,
             cdn=", ".join(_dedupe(cdn_values)) or None,
@@ -1418,11 +1437,10 @@ def parse_wafw00f_output(stdout: str) -> ParsedWebSurfaceResult:
         document = json.loads(stdout)
     except json.JSONDecodeError:
         detected = _best_effort_keyword(stdout, ("cloudflare", "akamai", "imperva", "sucuri", "aws", "azure"))
-        technologies = (f"waf-provider:{detected}",) if detected else ()
-        return ParsedWebSurfaceResult(web_surface=WebSurface(waf=detected, technologies=technologies))
+        # The WAF belongs to the dedicated field; it is not a technology token.
+        return ParsedWebSurfaceResult(web_surface=WebSurface(waf=detected))
     waf = _extract_named_value(document, ("waf", "firewall", "detected_by", "manufacturer"))
-    technologies = (f"waf-provider:{waf}",) if waf else ()
-    return ParsedWebSurfaceResult(web_surface=WebSurface(waf=waf, technologies=technologies))
+    return ParsedWebSurfaceResult(web_surface=WebSurface(waf=waf))
 
 
 def parse_cdncheck_output(stdout: str) -> ParsedWebSurfaceResult:
@@ -1436,7 +1454,6 @@ def parse_cdncheck_output(stdout: str) -> ParsedWebSurfaceResult:
         cdn = _extract_named_value(document, ("cdn", "provider", "matched"))
         if cdn:
             cdn_values.append(cdn)
-            technologies.append(f"cdn-provider:{cdn}")
         asn_result = _extract_asn_targets(document)
         technologies.extend(asn_result.technology_tokens)
         relation_hints.extend(asn_result.relation_hints)
@@ -1444,7 +1461,7 @@ def parse_cdncheck_output(stdout: str) -> ParsedWebSurfaceResult:
         detected = _best_effort_keyword(stdout, ("cloudflare", "akamai", "fastly", "cloudfront", "azure", "google"))
         if detected:
             cdn_values.append(detected)
-            technologies.append(f"cdn-provider:{detected}")
+    technologies, _signals = normalize_technology_tokens(technologies)
     return ParsedWebSurfaceResult(
         web_surface=WebSurface(
             cdn=", ".join(_dedupe(cdn_values)) or None,
@@ -1950,7 +1967,7 @@ def _coerce_status_code(document: dict[str, Any]) -> int | None:
 
 
 def _coerce_technology_tuple(value: object) -> tuple[str, ...]:
-    if not isinstance(value, list):
+    if not isinstance(value, (list, tuple)):
         return ()
     return tuple(_dedupe(str(item) for item in value if str(item).strip()))
 

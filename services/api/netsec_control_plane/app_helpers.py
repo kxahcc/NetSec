@@ -133,6 +133,7 @@ from netsec_web_intel_agent import (
     WebSurfaceProbeProfile,
     WebSurfaceProbeRunResult,
     WebSurfaceProbeWorker,
+    normalize_technology_tokens,
 )
 
 from .agent_actions import (
@@ -782,6 +783,13 @@ def _merge_contract_rows(existing: Iterable[Any], incoming: Iterable[Any], *, ke
     return tuple(merged.values())
 
 def _merge_agent_web_surfaces(current: WebSurface, incoming: WebSurface) -> WebSurface:
+    # Model-authored assessment rows spell the same component in several ways
+    # ("Apache 2.4.25", "Apache/2.4.25 (Debian)").  Canonicalise before merging
+    # so the inventory shows a name/version pair instead of raw strings, and so
+    # two spellings of one component do not become two entries.
+    merged_technologies, _technology_signals = normalize_technology_tokens(
+        (*current.technologies, *incoming.technologies)
+    )
     return WebSurface(
         urls=_dedupe_preserve_order((*current.urls, *incoming.urls)),
         observed_paths=_dedupe_preserve_order((*current.observed_paths, *incoming.observed_paths)),
@@ -789,7 +797,7 @@ def _merge_agent_web_surfaces(current: WebSurface, incoming: WebSurface) -> WebS
         admin_interfaces=_dedupe_preserve_order((*current.admin_interfaces, *incoming.admin_interfaces)),
         login_interfaces=_dedupe_preserve_order((*current.login_interfaces, *incoming.login_interfaces)),
         exposure_signals=_dedupe_preserve_order((*current.exposure_signals, *incoming.exposure_signals)),
-        technologies=_dedupe_preserve_order((*current.technologies, *incoming.technologies)),
+        technologies=merged_technologies,
         waf=incoming.waf or current.waf,
         cdn=incoming.cdn or current.cdn,
         services=_dedupe_preserve_order((*current.services, *incoming.services)),
