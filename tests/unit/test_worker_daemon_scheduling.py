@@ -32,6 +32,38 @@ class _BudgetPauseFakeClient:
         return {}
 
 
+def test_idle_daemon_reports_free_slots_from_capacity():
+    """free_slots must reflect real capacity, not stay at its initial 0.
+
+    The per-engagement claim path only refreshed free_slots when an engagement
+    reached the claim stage, so a freshly started daemon whose engagements are
+    all paused reported ``free_slots=0`` while completely idle.
+    """
+    from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
+        AgentWorkerDaemon,
+        AgentWorkerDaemonConfig,
+    )
+
+    class _StatusClient:
+        def get_json(self, path: str) -> dict:
+            return {"model": {"configured": True}}
+
+        def post_json(self, path: str, payload: dict) -> dict:
+            return {}
+
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(
+            control_plane_url="http://control-plane",
+            max_parallel_tasks_per_engagement=4,
+        )
+    )
+
+    daemon._poll_once(_StatusClient())
+
+    assert daemon._state_value("free_slots") == 4
+    assert daemon._in_flight_worker_count() == 0
+
+
 def test_budget_exhaustion_pauses_pool_once():
     from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
         AgentWorkerDaemon,

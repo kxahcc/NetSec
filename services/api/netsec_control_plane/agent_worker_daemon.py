@@ -424,9 +424,27 @@ class AgentWorkerDaemon:
         status_payload = client.get_json("/system/status")
         model = status_payload.get("model") if isinstance(status_payload.get("model"), dict) else {}
         model_configured = bool(model.get("configured"))
+        # Publish remaining worker capacity once per poll.  The per-engagement
+        # path only refreshed it when an engagement actually reached the claim
+        # stage, so a freshly started daemon sitting on paused engagements
+        # reported ``free_slots=0`` while it was in fact completely idle --
+        # misleading for operators and for health-based monitoring.
+        (
+            _poll_max_tasks,
+            poll_max_parallel,
+            _poll_max_turns,
+            _poll_max_total_turns,
+        ) = load_agent_runtime_limits(
+            self.config.agent_runtime_config_path,
+            fallback_max_tasks=self.config.max_tasks_per_engagement,
+            fallback_max_parallel=self.config.max_parallel_tasks_per_engagement,
+            fallback_max_turns=self.config.max_turns_per_task,
+            fallback_max_total_turns=self.config.max_total_turns_per_task,
+        )
         self._set_state(
             status="running" if model_configured else "waiting_for_model",
             poll_count=self._state_value("poll_count") + 1,
+            free_slots=max(0, poll_max_parallel - self._in_flight_worker_count()),
         )
         if not model_configured:
             return
@@ -830,6 +848,18 @@ class AgentWorkerDaemon:
         # caller can reuse them for idle graph advance without a second HTTP
         # round-trip (and without cross-poll stale-cache bugs).
         return completed, tasks
+
+    def _in_flight_worker_count(self) -> int:
+        """Number of worker futures currently in flight across engagements."""
+        with self._pool_lock:
+            lanes = sum(
+                1
+                for futures in self._engagement_futures.values()
+                for future in futures
+                if not future.done()
+            )
+            runs = sum(1 for future in self._run_futures.values() if not future.done())
+        return lanes + runs
 
     def _dispatch_report_writer_task(
         self,
