@@ -2872,18 +2872,25 @@ def _prompt_prefix_diagnostics(
     """
 
     prompt = json.dumps(messages, ensure_ascii=False, separators=(",", ":"))
+    head_sample = min(PROMPT_HEAD_SAMPLE_CHARS, len(prompt))
+    # Keep the top-level shape small: the control plane stores event metadata
+    # through _compact_mapping_for_event, which keeps only the first eight keys
+    # of a nested mapping.  Everything essential therefore lives in the first
+    # eight entries (excerpt and head are nested mappings of their own).
     diagnostics: dict[str, Any] = {
         "prompt_sha": hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16],
         "prompt_chars": len(prompt),
-        "head_sha": hashlib.sha256(prompt[:PROMPT_HEAD_SAMPLE_CHARS].encode("utf-8")).hexdigest()[:16],
-        "message_count": len(messages),
+        "head": {
+            "sha": hashlib.sha256(prompt[:head_sample].encode("utf-8")).hexdigest()[:16],
+            "chars": head_sample,
+            "stable": False,
+        },
     }
     previous = previous_prompt or ""
     if not previous:
         diagnostics["prefix_chars"] = 0
         diagnostics["prefix_ratio"] = 0.0
         diagnostics["prev_prompt_chars"] = 0
-        diagnostics["head_stable"] = False
         diagnostics["divergence"] = "first_call"
         return diagnostics, prompt
 
@@ -2896,15 +2903,18 @@ def _prompt_prefix_diagnostics(
     diagnostics["prev_prompt_chars"] = len(previous)
     head_sample = min(PROMPT_HEAD_SAMPLE_CHARS, len(prompt), len(previous))
     tolerance = PROMPT_APPEND_TOLERANCE_CHARS
-    diagnostics["head_stable"] = shared >= max(0, head_sample - tolerance)
+    diagnostics["head"]["chars"] = head_sample
+    diagnostics["head"]["stable"] = shared >= max(0, head_sample - tolerance)
     if shared >= max(0, len(previous) - tolerance) and len(prompt) >= len(previous):
         diagnostics["divergence"] = "appended"
     elif shared < max(0, head_sample - tolerance):
         diagnostics["divergence"] = "head_changed"
     else:
         diagnostics["divergence"] = "middle_changed"
-    diagnostics["prev_excerpt"] = previous[max(0, shared - PROMPT_EXCERPT_CHARS) : shared + PROMPT_EXCERPT_CHARS]
-    diagnostics["next_excerpt"] = prompt[max(0, shared - PROMPT_EXCERPT_CHARS) : shared + PROMPT_EXCERPT_CHARS]
+    diagnostics["excerpt"] = {
+        "prev": previous[max(0, shared - PROMPT_EXCERPT_CHARS) : shared + PROMPT_EXCERPT_CHARS],
+        "next": prompt[max(0, shared - PROMPT_EXCERPT_CHARS) : shared + PROMPT_EXCERPT_CHARS],
+    }
     return diagnostics, prompt
 def _normalize_model_deferred_status(
     normalized: dict[str, Any],

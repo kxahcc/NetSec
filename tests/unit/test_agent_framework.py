@@ -6974,6 +6974,15 @@ def test_agent_worker_runner_recorded_replay_executes_multi_turn_tool_loop(tmp_p
     assert history_payload["turns"][3]["metadata"]["usage"]["completion_tokens"] == 140
 
     events = client.get("/engagements/eng-agent-worker-replay-1/events").json()["events"]
+    # R1: every model call records a bounded fingerprint of the exact request so
+    # cache misses can be attributed offline (no extra model cost).
+    model_calls = [event for event in events if event["event_type"] == "agent_runtime.model_call_completed"]
+    prefixes = [event["payload"]["metadata"]["prompt_prefix"] for event in model_calls]
+    assert len(prefixes) >= 4
+    assert prefixes[0]["divergence"] == "first_call"
+    assert prefixes[1]["prefix_chars"] > 0
+    assert prefixes[1]["prefix_ratio"] > 0
+    assert len({entry["prompt_sha"] for entry in prefixes}) == len(prefixes)
     assert any(event["event_type"] == "agent_runtime.resource_read" for event in events)
     native_tool_lifecycle = [
         event["payload"]["tool_id"]

@@ -31,7 +31,7 @@ def test_prompt_prefix_diagnostics_classifies_appended_turn() -> None:
     diagnostics, _ = _prompt_prefix_diagnostics(extended, serialized)
     assert diagnostics["divergence"] == "appended"
     assert diagnostics["prefix_ratio"] > 0.5
-    assert diagnostics["head_stable"] is True
+    assert diagnostics["head"]["stable"] is True
 
 
 def test_prompt_prefix_diagnostics_flags_head_and_middle_changes() -> None:
@@ -44,8 +44,8 @@ def test_prompt_prefix_diagnostics_flags_head_and_middle_changes() -> None:
     head_changed = _messages("CHANGED system prompt " * 60, "task")
     diagnostics, _ = _prompt_prefix_diagnostics(head_changed, serialized)
     assert diagnostics["divergence"] == "head_changed"
-    assert diagnostics["head_stable"] is False
-    assert diagnostics["next_excerpt"]
+    assert diagnostics["head"]["stable"] is False
+    assert diagnostics["excerpt"]["next"]
 
     middle_changed = _messages("stable system prompt " * 60, "different task")
     diagnostics, _ = _prompt_prefix_diagnostics(middle_changed, serialized)
