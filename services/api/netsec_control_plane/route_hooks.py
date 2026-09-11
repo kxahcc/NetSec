@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
 from .hooks import HookRule
 # NOTE: no names from the wildcard imports are used by this module.
 
@@ -26,6 +28,14 @@ def register_hooks_routes(
             enabled=bool(request.get("enabled", True)),
         )
         return {"hook": active_hook_registry.upsert(rule).__dict__}
+    @app.put("/hooks")
+    def upsert_hook_without_id() -> dict[str, Any]:
+        # A missing id makes the Web client call PUT /hooks/ (no path id).
+        # Answer with an actionable 400 instead of a bare 405.
+        raise StarletteHTTPException(
+            status_code=400,
+            detail="hook_id is required: fill the Hook ID field (PUT /hooks/{hook_id})",
+        )
     @app.delete("/hooks/{hook_id}")
     def delete_hook(hook_id: str) -> dict[str, Any]:
         _require_admin()

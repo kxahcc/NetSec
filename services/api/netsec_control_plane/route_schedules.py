@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
 from .agent_runtime import (
     AgentRuntimeTaskCreateRequest,
 )
@@ -35,6 +37,13 @@ def register_schedules_routes(
             enabled=bool(request.get("enabled", True)),
         )
         return {"schedule": active_schedule_registry.upsert(rule).__dict__}
+    @app.put("/schedules")
+    def upsert_schedule_without_id() -> dict[str, Any]:
+        # Missing id -> the Web client calls PUT /schedules/ (no path id).
+        raise StarletteHTTPException(
+            status_code=400,
+            detail="schedule_id is required: fill the Schedule ID field (PUT /schedules/{schedule_id})",
+        )
     @app.delete("/schedules/{schedule_id}")
     def delete_schedule(schedule_id: str) -> dict[str, Any]:
         _require_admin()

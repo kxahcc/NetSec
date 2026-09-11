@@ -556,7 +556,11 @@ export function TaskCenterPage({
       ) : null}
 
       {isAdmin ? (
-      <AdvancedSection title={L("generated.developerDiagnostics")} description={L("generated.inspectRawLanggraphCheckpointsRuntimeSchedulingAndSessionRecoveryState")} className="span-12 runtime-advanced-section">
+      <AdvancedSection
+        title={L("generated.developerDiagnostics")}
+        description={`${L("runtime.diagnostics.intro")} ${L("generated.inspectRawLanggraphCheckpointsRuntimeSchedulingAndSessionRecoveryState")}`}
+        className="span-12 runtime-advanced-section"
+      >
         <GraphRuntimeTraceCard L={L} latestRun={latestAgentGraphRun} runs={agentGraphRuns} onOpenGates={onOpenCockpit} />
         <SessionCockpitCard {...sessionCockpitProps} />
       </AdvancedSection>

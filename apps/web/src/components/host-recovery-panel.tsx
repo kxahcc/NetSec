@@ -80,6 +80,7 @@ export function RunRecoveryPanel(props: HostRecoveryPanelProps) {
         >
           {hostRunRecovery ? (
             <>
+              <p className="muted">{L("host.recovery.whenToUse")}</p>
               <div className="summary-strip">
                 <span>{hostPhaseLabel(hostRunRecovery.session_index.latest_phase || hostRunRecovery.flow.latest_phase || "idle", L)}</span>
                 <span>
@@ -189,12 +190,15 @@ export function RunRecoveryPanel(props: HostRecoveryPanelProps) {
                     : ""}
                 </p>
                 <Space className="host-recovery-actions" wrap>
-                  <Input
-                    value={recoveryCheckpointInput}
-                    onChange={(event) => setRecoveryCheckpointInput(event.target.value)}
-                    placeholder={L("generated.latestOrCheckpoint0001")}
-                    aria-label={L("runtime.graph.checkpointShort")}
-                  />
+                  <label className="host-recovery-checkpoint-field">
+                    <span>{L("host.recovery.checkpointInputLabel")}</span>
+                    <Input
+                      value={recoveryCheckpointInput}
+                      onChange={(event) => setRecoveryCheckpointInput(event.target.value)}
+                      placeholder={L("generated.latestOrCheckpoint0001")}
+                      aria-label={L("runtime.graph.checkpointShort")}
+                    />
+                  </label>
                   <Button type="primary" onClick={() => runAction(prepareResumeHostRun, L("generated.resumeMissionFailed"))}>
                     {L("generated.resumeFromCheckpoint")}
                   </Button>

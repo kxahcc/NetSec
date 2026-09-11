@@ -5,6 +5,8 @@ import time
 from typing import Any
 from fastapi import Query
 from fastapi.responses import StreamingResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
 from .notifications import (
     NotificationRule,
 )
@@ -36,6 +38,13 @@ def register_notifications_routes(
             rate_limit_per_hour=int(request.get("rate_limit_per_hour") or 10),
         )
         return {"rule": active_notification_registry.upsert(rule).__dict__}
+    @app.put("/notifications/rules")
+    def upsert_notification_rule_without_id() -> dict[str, Any]:
+        # Missing id -> the Web client calls PUT /notifications/rules/ (no path id).
+        raise StarletteHTTPException(
+            status_code=400,
+            detail="rule_id is required: fill the Rule ID field (PUT /notifications/rules/{rule_id})",
+        )
     @app.delete("/notifications/rules/{rule_id}")
     def delete_notification_rule(rule_id: str) -> dict[str, Any]:
         _require_admin()

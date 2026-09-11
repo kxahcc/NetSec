@@ -581,7 +581,7 @@ export function DeepTestPage({
         <DeepTestAnalytics L={L} llm={filteredLlm} toolCosts={filteredToolCosts} />
       </Panel>
 
-      <Panel title={L("generated.deepTestTrafficTools")} eyebrow={L("generated.deepTestTrafficToolsEyebrow")} span="span-8">
+      <Panel title={L("generated.deepTestTrafficTools")} eyebrow={L("deepTest.workflow")} span="span-8">
         {channels.length === 0 && exchanges.length === 0 ? (
           <Alert
             type="info"
@@ -594,23 +594,33 @@ export function DeepTestPage({
         <div className="deeptest-tool-grid">
           <section className="deeptest-tool">
             <h4>{L("generated.deepTestCreateTemplate")}</h4>
+            <p className="muted">{L("deepTest.hint.template")}</p>
             <p className="muted">{L("generated.deepTestCreateTemplateHint")}</p>
             <Space orientation="vertical" style={{ width: "100%" }}>
-              <Select
-                value={templateForm.method}
-                onChange={(method) => setTemplateForm((value) => ({ ...value, method }))}
-                options={["GET", "POST", "PUT", "PATCH", "DELETE"].map((item) => ({ value: item, label: item }))}
-              />
-              <Input
-                placeholder={L("generated.deepTestUrlPlaceholder")}
-                value={templateForm.url}
-                onChange={(event) => setTemplateForm((value) => ({ ...value, url: event.target.value }))}
-              />
-              <Input
-                placeholder={L("generated.deepTestBodyPlaceholder")}
-                value={templateForm.body}
-                onChange={(event) => setTemplateForm((value) => ({ ...value, body: event.target.value }))}
-              />
+              <label className="deeptest-field">
+                <span>{L("deepTest.field.method")}</span>
+                <Select
+                  value={templateForm.method}
+                  onChange={(method) => setTemplateForm((value) => ({ ...value, method }))}
+                  options={["GET", "POST", "PUT", "PATCH", "DELETE"].map((item) => ({ value: item, label: item }))}
+                />
+              </label>
+              <label className="deeptest-field">
+                <span>{L("deepTest.field.url")}</span>
+                <Input
+                  placeholder={L("generated.deepTestUrlPlaceholder")}
+                  value={templateForm.url}
+                  onChange={(event) => setTemplateForm((value) => ({ ...value, url: event.target.value }))}
+                />
+              </label>
+              <label className="deeptest-field">
+                <span>{L("deepTest.field.body")}</span>
+                <Input
+                  placeholder={L("generated.deepTestBodyPlaceholder")}
+                  value={templateForm.body}
+                  onChange={(event) => setTemplateForm((value) => ({ ...value, body: event.target.value }))}
+                />
+              </label>
               <Button type="primary" loading={creatingTemplate} onClick={createTemplate}>
                 {L("generated.deepTestCreateTemplate")}
               </Button>
@@ -619,25 +629,35 @@ export function DeepTestPage({
 
           <section className="deeptest-tool">
             <h4>{L("generated.deepTestReplay")}</h4>
+            <p className="muted">{L("deepTest.hint.replay")}</p>
             <p className="muted">{L("generated.deepTestReplayHint")}</p>
             <Space orientation="vertical" style={{ width: "100%" }}>
-              <Select
-                placeholder={L("generated.deepTestTemplatePlaceholder")}
-                value={replayForm.template_id || undefined}
-                onChange={(template_id) => setReplayForm((value) => ({ ...value, template_id }))}
-                options={templateOptions}
-                allowClear
-              />
-              <Input
-                placeholder={L("generated.deepTestMethodOverridePlaceholder")}
-                value={replayForm.method}
-                onChange={(event) => setReplayForm((value) => ({ ...value, method: event.target.value }))}
-              />
-              <Input
-                placeholder={L("generated.deepTestBodyOverridePlaceholder")}
-                value={replayForm.body_override}
-                onChange={(event) => setReplayForm((value) => ({ ...value, body_override: event.target.value }))}
-              />
+              <label className="deeptest-field">
+                <span>{L("generated.deepTestTemplatePlaceholder")}</span>
+                <Select
+                  placeholder={L("generated.deepTestTemplatePlaceholder")}
+                  value={replayForm.template_id || undefined}
+                  onChange={(template_id) => setReplayForm((value) => ({ ...value, template_id }))}
+                  options={templateOptions}
+                  allowClear
+                />
+              </label>
+              <label className="deeptest-field">
+                <span>{L("generated.deepTestMethodOverridePlaceholder")}</span>
+                <Input
+                  placeholder={L("generated.deepTestMethodOverridePlaceholder")}
+                  value={replayForm.method}
+                  onChange={(event) => setReplayForm((value) => ({ ...value, method: event.target.value }))}
+                />
+              </label>
+              <label className="deeptest-field">
+                <span>{L("generated.deepTestBodyOverridePlaceholder")}</span>
+                <Input
+                  placeholder={L("generated.deepTestBodyOverridePlaceholder")}
+                  value={replayForm.body_override}
+                  onChange={(event) => setReplayForm((value) => ({ ...value, body_override: event.target.value }))}
+                />
+              </label>
               <Button loading={replaying} onClick={runReplay}>
                 {L("generated.deepTestReplay")}
               </Button>
@@ -646,31 +666,44 @@ export function DeepTestPage({
 
           <section className="deeptest-tool">
             <h4>{L("generated.deepTestIntruder")}</h4>
+            <p className="muted">{L("deepTest.hint.intruder")}</p>
             <p className="muted">{L("generated.deepTestIntruderHint")}</p>
             <Space orientation="vertical" style={{ width: "100%" }}>
-              <Select
-                placeholder={L("generated.deepTestTemplatePlaceholder")}
-                value={intruderForm.template_id || undefined}
-                onChange={(template_id) => setIntruderForm((value) => ({ ...value, template_id }))}
-                options={templateOptions}
-                allowClear
-              />
-              <Input
-                placeholder={L("generated.deepTestInsertionPointPlaceholder")}
-                value={intruderForm.insertion_point}
-                onChange={(event) => setIntruderForm((value) => ({ ...value, insertion_point: event.target.value }))}
-              />
-              <Input
-                placeholder={L("generated.deepTestRegexPlaceholder")}
-                value={intruderForm.regex}
-                onChange={(event) => setIntruderForm((value) => ({ ...value, regex: event.target.value }))}
-              />
-              <Input.TextArea
-                rows={2}
-                placeholder={L("generated.deepTestPayloadsPlaceholder")}
-                value={intruderForm.payloads}
-                onChange={(event) => setIntruderForm((value) => ({ ...value, payloads: event.target.value }))}
-              />
+              <label className="deeptest-field">
+                <span>{L("generated.deepTestTemplatePlaceholder")}</span>
+                <Select
+                  placeholder={L("generated.deepTestTemplatePlaceholder")}
+                  value={intruderForm.template_id || undefined}
+                  onChange={(template_id) => setIntruderForm((value) => ({ ...value, template_id }))}
+                  options={templateOptions}
+                  allowClear
+                />
+              </label>
+              <label className="deeptest-field">
+                <span>{L("deepTest.field.insertionPoint")}</span>
+                <Input
+                  placeholder={L("generated.deepTestInsertionPointPlaceholder")}
+                  value={intruderForm.insertion_point}
+                  onChange={(event) => setIntruderForm((value) => ({ ...value, insertion_point: event.target.value }))}
+                />
+              </label>
+              <label className="deeptest-field">
+                <span>{L("deepTest.field.payloads")}</span>
+                <Input.TextArea
+                  rows={2}
+                  placeholder={L("generated.deepTestPayloadsPlaceholder")}
+                  value={intruderForm.payloads}
+                  onChange={(event) => setIntruderForm((value) => ({ ...value, payloads: event.target.value }))}
+                />
+              </label>
+              <label className="deeptest-field">
+                <span>{L("deepTest.field.regex")}</span>
+                <Input
+                  placeholder={L("generated.deepTestRegexPlaceholder")}
+                  value={intruderForm.regex}
+                  onChange={(event) => setIntruderForm((value) => ({ ...value, regex: event.target.value }))}
+                />
+              </label>
               <Button type="primary" loading={intruding} onClick={runIntruder}>
                 {L("generated.deepTestRunIntruder")}
               </Button>
@@ -686,6 +719,7 @@ export function DeepTestPage({
       </Panel>
 
       <Panel title={L("generated.deepTestChannelState")} eyebrow={L("generated.deepTestSteerHint")} span="span-4">
+        <p className="muted">{L("deepTest.hint.channelSteer")}</p>
         <div className="panel-actions-stack">
           <Input
             placeholder={L("generated.deepTestSteerChannelPlaceholder")}
@@ -845,6 +879,7 @@ export function DeepTestPage({
       </Panel>
 
       <Panel title={L("generated.deepTestPlaybookRegression")} eyebrow={L("generated.deepTestPlaybookRegressionHint")} span="span-5">
+        <p className="muted">{L("deepTest.hint.playbook")}</p>
         <h4>{L("generated.deepTestPlaybooks")}</h4>
         {playbooks.length === 0 ? (
           <Empty>{L("generated.deepTestNoPlaybooks")}</Empty>

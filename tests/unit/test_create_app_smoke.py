@@ -16,7 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 from netsec_control_plane import InMemoryControlPlaneStore, create_app
 
 
-_EXPECTED_ROUTE_COUNT = 401
+# Guards and hooks also register three "missing id" 400 handlers
+# (PUT /hooks, /schedules, /notifications/rules).
+_EXPECTED_ROUTE_COUNT = 404
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure
