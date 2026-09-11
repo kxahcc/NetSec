@@ -104,9 +104,10 @@ def probe_spec_execution_mode(
 ) -> str:
     """Describe the actual post-approval capability of one probe spec.
 
-    A probe template is useful model guidance but is not executable code.
-    Only the explicitly validated, read-only ``http_marker`` adapter is
-    eligible for deterministic system-side execution.
+    A probe template is useful model guidance but is not executable code.  Only
+    explicitly validated adapters are eligible for deterministic system-side
+    execution: the read-only ``http_marker`` and the declarative ``http_sequence``
+    (which is read-only unless it declares ``allow_write: true``).
     """
     if spec_key in CLASS_PROBE_SPECS:
         return "builtin_deterministic"

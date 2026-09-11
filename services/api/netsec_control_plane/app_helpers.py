@@ -6091,7 +6091,13 @@ def _host_run_capability_probe_pass(
         for url in discover_class_urls(events, key):
             candidates.setdefault(key, set()).add(url)
     for key, spec in specs.items():
-        if probe_spec_execution_mode(spec, spec_key=key) != "bounded_http_marker":
+        # Every data-declared executable mode gets URL discovery, not just the
+        # single-marker one: excluding http_sequence here would leave the new
+        # primitive reachable in code but invisible to the model.
+        if probe_spec_execution_mode(spec, spec_key=key) not in {
+            "bounded_http_marker",
+            "http_sequence",
+        }:
             continue
         for url in discover_spec_urls(events, key, spec):
             candidates.setdefault(key, set()).add(url)
