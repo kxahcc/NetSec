@@ -61,6 +61,14 @@ export function getSessionDisplayStatus({
   cockpitHasActiveLease?: boolean;
   missionStatus?: string;
 }): string {
+  // A terminal Mission is the strongest signal for the conversation the
+  // operator opened: the ASM mission of a project is `completed` even while a
+  // sibling Host run of the same project is paused, and the shared supervisor
+  // session carries that pause. Mission terminal state therefore wins before
+  // any session/task pause projection.
+  if (["completed", "failed", "cancelled", "canceled"].includes(missionStatus)) {
+    return missionStatus;
+  }
   if (waitingForUser) return "waiting_user";
 
   const sessionStatus = session?.status || "";
@@ -76,7 +84,7 @@ export function getSessionDisplayStatus({
 
   // A paused/terminal Mission must win over an idle supervisor/root session
   // that otherwise projects as "ready".
-  if (["paused", "completed", "failed", "cancelled", "canceled", "waiting_user"].includes(missionStatus)) {
+  if (["paused", "waiting_user"].includes(missionStatus)) {
     return missionStatus;
   }
   // A running Mission with an idle root session still reads "running".
