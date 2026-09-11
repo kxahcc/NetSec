@@ -4304,6 +4304,10 @@ def _post_model_call_event(
     """Emit progress without making observability a Worker failure boundary."""
 
     route = route_meta or {}
+    # Same contract as the tool-loop turn: lifecycle telemetry may be emitted
+    # before the first turn (provider resolution failures), so clamp to the
+    # minimum the control plane accepts instead of failing the report itself.
+    turn_index = max(1, safe_int(turn_index, default=1))
     try:
         client.post_json(
             f"{task_path}/model-call:record",
@@ -4410,6 +4414,12 @@ def _post_tool_loop_turn(
     metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     bounded_tool_calls = tuple(_bounded_model_tool_call(item) for item in tool_calls)
+    # The tool-loop contract requires turn_index >= 1.  Failure paths that run
+    # before the first turn (subagent TTL/token budget exhaustion) used to send
+    # 0, which the control plane rejected with HTTP 422 -- the failure report
+    # itself failed, the task was marked failed with a misleading
+    # model_provider error and the retry loop repeated the same mistake.
+    turn_index = max(1, safe_int(turn_index, default=1))
     task_metadata_for_meta = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
     if bool(task_metadata_for_meta.get("host_stage_run_agent")):
         # Run-level cumulative token accounting lives on the persistent

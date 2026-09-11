@@ -779,6 +779,60 @@ def test_agent_worker_suppresses_identical_failed_call_without_invoking_tool_run
     assert "identical tool call" in observation["content"]
 
 
+def test_worker_telemetry_clamps_turn_index_before_the_first_turn() -> None:
+    """Failure paths that run before turn 1 (subagent TTL/token budget) used to
+    send turn_index=0, which the control plane rejects with HTTP 422 -- the
+    failure report itself failed and the task retried the same mistake."""
+
+    class _RecordingHttp:
+        def __init__(self) -> None:
+            self.posts: list[tuple[str, dict]] = []
+
+        def post_json(self, path: str, payload: dict) -> dict:
+            self.posts.append((path, payload))
+            return {}
+
+    http = _RecordingHttp()
+    config = agent_worker_runner_module.AgentWorkerRunnerConfig(
+        control_plane_url="http://testserver",
+        engagement_id="eng-turn-index-1",
+        actor_id="agent_worker_test",
+    )
+    task_path = "/engagements/eng-turn-index-1/agent-runtime/tasks/task-1"
+    agent_worker_runner_module._post_tool_loop_turn(
+        http,
+        config,
+        task_path=task_path,
+        task={"task_id": "task-1", "metadata": {}},
+        lease_id="lease-1",
+        worker_id="worker-1",
+        holder_id="holder-1",
+        execution_id="exec-1",
+        turn_index=0,
+        llm_message={"role": "assistant", "content": "subagent budget exhausted"},
+        status="failed",
+        summary="subagent budget exhausted",
+        next_action="respawn a focused subagent",
+        update_task=True,
+        release_lease=True,
+    )
+    assert http.posts[-1][1]["turn_index"] == 1
+
+    agent_worker_runner_module._post_model_call_event(
+        http,
+        config,
+        task_path=task_path,
+        execution_id="exec-1",
+        turn_index=0,
+        status="failed",
+        provider_meta={"provider": "deepseek", "model": "deepseek-v4-flash"},
+        failure_stage="model_provider_resolution",
+        error_type="HTTPError",
+        error_message="provider resolution failed",
+    )
+    assert http.posts[-1][1]["turn_index"] == 1
+
+
 def test_model_call_event_carries_prompt_prefix_diagnostics() -> None:
     """The cache-prefix fingerprint must reach the persisted model-call record,
     which is what R1 uses to attribute cache misses offline."""
