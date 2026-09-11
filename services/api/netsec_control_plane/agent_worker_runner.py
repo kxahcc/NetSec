@@ -87,6 +87,10 @@ from .runner_helpers import (
     _classify_model_call_failure,
     _compact_context_plan,
     _compact_message_history_for_budget,
+    _compact_model_facing_list,
+    MODEL_FACT_KEYS,
+    MODEL_FINDING_KEYS,
+    MODEL_HINT_KEYS,
     _default_runner_id,
     _direct_model_tools,
     _direct_tool_names,
@@ -3277,24 +3281,40 @@ class _TaskToolRuntime(
                     "status": output.status,
                     # Bound the per-turn new content tightly: every new token
                     # is a cache miss, and long summaries dominated the misses.
-                    "summary": _bounded_text(str(output.summary or ""), 1200),
+                    "summary": _bounded_text(str(output.summary or ""), 700),
                     "envelope_id": envelope.envelope_id,
                     "information_source": envelope.information_source,
                     "observation_evidence_refs": [
                         ref.evidence_id for ref in envelope.evidence_refs[:6]
                     ],
-                    "resource_hints": [
-                        hint.model_dump(mode="json") if hasattr(hint, "model_dump") else hint
-                        for hint in envelope.resource_hints[:2]
-                    ],
-                    "key_facts": [
-                        fact.model_dump(mode="json") if hasattr(fact, "model_dump") else fact
-                        for fact in envelope.key_facts[:5]
-                    ],
-                    "parsed_findings_preview": [
-                        finding.model_dump(mode="json") if hasattr(finding, "model_dump") else finding
-                        for finding in envelope.parsed_findings_preview[:4]
-                    ],
+                    # R2 measured every appended token as a cache miss; the full
+                    # envelopes stay in the evidence store, the transcript keeps
+                    # only the decision-relevant projection.
+                    "resource_hints": _compact_model_facing_list(
+                        [
+                            hint.model_dump(mode="json") if hasattr(hint, "model_dump") else hint
+                            for hint in envelope.resource_hints[:2]
+                        ],
+                        keys=MODEL_HINT_KEYS,
+                        limit=2,
+                        text_chars=220,
+                    ),
+                    "key_facts": _compact_model_facing_list(
+                        [
+                            fact.model_dump(mode="json") if hasattr(fact, "model_dump") else fact
+                            for fact in envelope.key_facts[:5]
+                        ],
+                        keys=MODEL_FACT_KEYS,
+                        limit=4,
+                    ),
+                    "parsed_findings_preview": _compact_model_facing_list(
+                        [
+                            finding.model_dump(mode="json") if hasattr(finding, "model_dump") else finding
+                            for finding in envelope.parsed_findings_preview[:4]
+                        ],
+                        keys=MODEL_FINDING_KEYS,
+                        limit=2,
+                    ),
                     "failure_class": envelope.failure_class,
                     "warnings": list(envelope.warnings)[:3],
                 },

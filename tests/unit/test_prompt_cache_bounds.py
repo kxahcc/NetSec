@@ -7,9 +7,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contr
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane.runner_helpers import (
+    MODEL_FACT_KEYS,
+    MODEL_FINDING_KEYS,
+    MODEL_HINT_KEYS,
     _bounded_assistant_message,
     _bound_turn_messages,
     _bound_user_message,
+    _compact_model_facing_list,
+    _compact_model_facing_mapping,
     _message_content,
     _prompt_prefix_diagnostics,
 )
@@ -17,6 +22,43 @@ from netsec_control_plane.runner_helpers import (
 
 def _messages(*contents: str) -> list[dict[str, object]]:
     return [{"role": "user", "content": content} for content in contents]
+
+
+def test_model_facing_projection_drops_unknown_keys_and_bounds_text() -> None:
+    """R2 showed the per-turn delta drives the cache-miss bill, so facts and
+    findings are projected onto a whitelist with bounded text."""
+
+    fact = {
+        "type": "parsed_finding_preview",
+        "finding_id": "finding:1",
+        "title": "T" * 400,
+        "severity": "high",
+        "raw_stdout": "S" * 5000,
+        "artifact_refs": [{"artifact_uri": "a" * 900}],
+    }
+    compact = _compact_model_facing_mapping(fact, keys=MODEL_FACT_KEYS)
+    assert compact["finding_id"] == "finding:1"
+    assert compact["severity"] == "high"
+    assert len(compact["title"]) == 160
+    assert "raw_stdout" not in compact
+    assert "artifact_refs" not in compact
+    assert sum(len(str(value)) for value in compact.values()) < 400
+
+
+def test_model_facing_projection_limits_list_length() -> None:
+    findings = [
+        {"finding_id": f"finding:{index}", "title": "x" * 300, "severity": "medium"}
+        for index in range(6)
+    ]
+    compact = _compact_model_facing_list(findings, keys=MODEL_FINDING_KEYS, limit=2)
+    assert len(compact) == 2
+    assert [row["finding_id"] for row in compact] == ["finding:0", "finding:1"]
+
+    hints = [{"uri": "netsec://a", "mode": "head", "blob": "y" * 2000}]
+    compact_hints = _compact_model_facing_list(hints, keys=MODEL_HINT_KEYS, limit=2, text_chars=64)
+    assert compact_hints == [{"uri": "netsec://a", "mode": "head"}]
+
+    assert _compact_model_facing_list(None, keys=MODEL_FACT_KEYS, limit=2) == []
 
 
 def test_prompt_prefix_diagnostics_classifies_appended_turn() -> None:

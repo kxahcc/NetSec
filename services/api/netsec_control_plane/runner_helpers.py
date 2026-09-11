@@ -2851,6 +2851,98 @@ PROMPT_EXCERPT_CHARS = 60
 # so a pure append always differs in the last couple of characters.
 PROMPT_APPEND_TOLERANCE_CHARS = 3
 
+# Whitelists for the model-facing projection of tool observations.  Every token
+# appended to the transcript is a cache miss on the next call, so the model sees
+# only the decision-relevant slice of each fact/finding/hint while the full
+# envelope stays untouched in the evidence/artifact stores for judge/report.
+MODEL_FACT_KEYS = (
+    "type",
+    "tool_id",
+    "status",
+    "returncode",
+    "finding_id",
+    "id",
+    "title",
+    "severity",
+    "confidence",
+    "target",
+    "url",
+    "service",
+    "port",
+    "summary",
+    "note",
+)
+MODEL_FINDING_KEYS = (
+    "finding_id",
+    "id",
+    "finding_type",
+    "type",
+    "title",
+    "severity",
+    "confidence",
+    "target",
+    "url",
+    "cwe",
+    "cve_id",
+    "evidence_ref_count",
+    "summary",
+)
+MODEL_HINT_KEYS = ("uri", "mode", "kind", "label", "title")
+MODEL_FACT_TEXT_CHARS = 160
+
+
+def _compact_model_facing_mapping(
+    value: Any,
+    *,
+    keys: tuple[str, ...],
+    text_chars: int = MODEL_FACT_TEXT_CHARS,
+) -> dict[str, Any]:
+    """Project one observation dict onto the keys the model actually needs.
+
+    Unknown keys are dropped (they remain in the stored envelope) and strings
+    are bounded, so a single fact can no longer add kilobytes to every
+    subsequent model request.
+    """
+
+    if not isinstance(value, dict):
+        return {}
+    compact: dict[str, Any] = {}
+    for key in keys:
+        if key not in value:
+            continue
+        item = value[key]
+        if item is None or item == "":
+            continue
+        if isinstance(item, str):
+            compact[key] = item[:text_chars]
+        elif isinstance(item, (int, float, bool)):
+            compact[key] = item
+        elif isinstance(item, (list, tuple)):
+            compact[key] = [
+                str(child)[:text_chars] if isinstance(child, str) else child
+                for child in list(item)[:8]
+            ]
+        else:
+            compact[key] = str(item)[:text_chars]
+    return compact
+
+
+def _compact_model_facing_list(
+    value: Any,
+    *,
+    keys: tuple[str, ...],
+    limit: int,
+    text_chars: int = MODEL_FACT_TEXT_CHARS,
+) -> list[dict[str, Any]]:
+    if not isinstance(value, (list, tuple)):
+        return []
+    rows: list[dict[str, Any]] = []
+    for item in list(value)[:limit]:
+        compact = _compact_model_facing_mapping(item, keys=keys, text_chars=text_chars)
+        if compact:
+            rows.append(compact)
+    return rows
+
 
 def _prompt_prefix_diagnostics(
     messages: list[dict[str, Any]],
