@@ -6,9 +6,11 @@ from netsec_web_intel_agent import (
 )
 
 from typing import Any
+from .app_models import (
+    PassiveToolAvailabilityResponse,
+    WebSurfaceToolAvailabilityResponse,
+)
 
-from .app_helpers import *  # noqa: F403,F405
-from .app_models import *  # noqa: F403,F405
 
 
 def register_web_intel_routes(

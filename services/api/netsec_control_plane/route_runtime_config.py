@@ -27,10 +27,9 @@ from .system_config import (
     SearchIndexConfigCheckRequest,
     SystemConfigUpdate,
 )
+# NOTE: no names from the wildcard imports are used by this module.
 
 
-from .app_helpers import *  # noqa: F403,F405
-from .app_models import *  # noqa: F403,F405
 
 
 def register_runtime_config_routes(

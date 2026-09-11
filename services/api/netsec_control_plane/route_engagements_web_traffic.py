@@ -23,10 +23,12 @@ from .web_traffic import (
     run_intruder,
     url_allowed_by_scope,
 )
+from .app_helpers import (
+    _merge_browser_session_headers,
+    _project_web_traffic_channel_attempt,
+)
 
 
-from .app_helpers import *  # noqa: F403,F405
-from .app_models import *  # noqa: F403,F405
 
 
 def register_engagement_web_traffic_routes(

@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from .app_helpers import *  # noqa: F403,F405
-from .app_models import *  # noqa: F403,F405
 from .hooks import HookRule
+# NOTE: no names from the wildcard imports are used by this module.
 
 
 def register_hooks_routes(

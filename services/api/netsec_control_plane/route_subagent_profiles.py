@@ -13,9 +13,10 @@ from .subagent_profile_config import (
 )
 
 from typing import Any
+from .app_helpers import (
+    _subagent_profile_registry,
+)
 
-from .app_helpers import *  # noqa: F403,F405
-from .app_models import *  # noqa: F403,F405
 
 
 def register_subagent_profiles_routes(

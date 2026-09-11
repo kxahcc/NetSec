@@ -29,6 +29,9 @@ from .proxy_bridge import (
     ProxyStartRequest,
     send_raw_tcp,
 )
+from .app_helpers import (
+    _record_zap_scan_exchange,
+)
 
 
 class TcpSendRawRequest(BaseModel):
@@ -37,8 +40,6 @@ class TcpSendRawRequest(BaseModel):
     data: str = Field(default="", max_length=8192)
 
 
-from .app_helpers import *  # noqa: F403,F405,E402
-from .app_models import *  # noqa: F403,F405,E402
 
 
 def register_engagement_zap_proxy_routes(
