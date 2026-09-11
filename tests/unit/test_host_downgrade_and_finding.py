@@ -1,6 +1,6 @@
 ﻿import pytest
 
-from netsec_control_plane.app import _downgrade_action_parts
+from netsec_control_plane.app_helpers import _downgrade_action_parts
 from netsec_control_plane.reporting import (
     _clean_host_validation_summary,
     _host_validation_poc,

@@ -35,7 +35,9 @@ from netsec_control_plane.agent_runtime import (  # noqa: E402
     AgentRuntimeTaskLease,
     sweep_expired_task_leases,
 )
-from netsec_control_plane.app import _flow_has_gate, _host_agent_environment, _normalize_evidence_judgements  # noqa: E402
+from netsec_control_plane.app_helpers import _flow_has_gate
+from netsec_control_plane.app_helpers import _normalize_evidence_judgements
+from netsec_control_plane.app import _host_agent_environment
 from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults, ModelProviderUpdate, ModelRoleProfileUpdate  # noqa: E402
 from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore, MCPToolSchemaImportRequest  # noqa: E402
 from netsec_control_plane.mcp_probe import MCPConnectorProbeResponse, MCPConnectorProbeRequest, MCPDiscoveredToolSchema  # noqa: E402
@@ -694,7 +696,7 @@ def test_runtime_task_knowledge_enabled_resolves_intent_and_explicit_override() 
         AgentRuntimeTaskCreateRequest,
         task_from_create_request,
     )
-    from netsec_control_plane.app import _runtime_task_knowledge_enabled
+    from netsec_control_plane.app_helpers import _runtime_task_knowledge_enabled
 
     store = InMemoryControlPlaneStore()
     client = TestClient(create_app(store=store))
@@ -6907,7 +6909,7 @@ def test_control_plane_resource_read_assets_uri(tmp_path: Path) -> None:
 
 
 def test_auto_forced_skill_refs_maps_coverage_and_findings() -> None:
-    from netsec_control_plane.app import _auto_forced_skill_refs
+    from netsec_control_plane.app_helpers import _auto_forced_skill_refs
 
     refs = _auto_forced_skill_refs(
         web_coverage_values=("live", "waf_blocked"),
@@ -6931,7 +6933,7 @@ def test_auto_forced_skill_refs_maps_coverage_and_findings() -> None:
 def test_search_agent_knowledge_falls_back_to_registry_when_catalog_empty() -> None:
     from types import SimpleNamespace
 
-    from netsec_control_plane.app import _search_agent_knowledge
+    from netsec_control_plane.app_helpers import _search_agent_knowledge
 
     class FakeCatalog:
         def search(self, query: object, **kwargs: object) -> SimpleNamespace:
@@ -6972,7 +6974,7 @@ def test_builtin_knowledge_files_load_in_registry() -> None:
 
 
 def test_build_flow_state_accepts_unmeasured_approved_assets() -> None:
-    from netsec_control_plane.app import _build_flow_state
+    from netsec_control_plane.app_helpers import _build_flow_state
 
     store = InMemoryControlPlaneStore()
     engagement = store.create_engagement(
@@ -10639,7 +10641,7 @@ def test_control_plane_api_open_mode_select_gate_materializes_targets(tmp_path: 
 def test_mcp_argument_normalization_strips_unknown_keys_and_aliases() -> None:
     """Agent arguments like {product, version} must map to schema keyword and
     drop unknown keys instead of reaching the MCP server as -32602."""
-    from netsec_control_plane.app import _normalize_external_mcp_tool_arguments
+    from netsec_control_plane.app_helpers import _normalize_external_mcp_tool_arguments
 
     class FakeSchema:
         input_schema = {

@@ -5,13 +5,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
-
-from netsec_control_plane.app import (  # noqa: E402
+from netsec_control_plane.app_helpers import (  # noqa: E402
     _cve_candidates_from_mcp_payload,
     _validate_external_mcp_tool_arguments,
 )
-
-
 class _FakeToolSchema:
     def __init__(self, input_schema: dict) -> None:
         self.input_schema = input_schema

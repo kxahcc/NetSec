@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
-from netsec_control_plane.app import _record_zap_scan_exchange  # noqa: E402
+from netsec_control_plane.app_helpers import _record_zap_scan_exchange
 from netsec_control_plane.channel_journal import ChannelJournalStore  # noqa: E402
 from netsec_control_plane.http_exchanges import HttpExchangeStore  # noqa: E402
 

@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
-from netsec_control_plane.app import _stateful_event_signature  # noqa: E402
+from netsec_control_plane.app_helpers import _stateful_event_signature
 from netsec_v2_contracts import AgentEvent  # noqa: E402
 
 

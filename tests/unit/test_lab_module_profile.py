@@ -2,7 +2,7 @@
 """Regression tests for index-root derivation and lab module profile data."""
 import yaml
 
-from netsec_control_plane.app import _load_module_index_profile
+from netsec_control_plane.app_helpers import _load_module_index_profile
 
 
 def test_lab_module_profile_has_no_per_target_aliases():

@@ -8,7 +8,7 @@ deterministic completion layer. No target-specific branches are allowed.
 import re
 
 from netsec_control_plane.agent_worker_runner import _proof_channel_module_key
-from netsec_control_plane.app import _observed_path_module, _probe_class_hints
+from netsec_control_plane.app_helpers import _observed_path_module, _probe_class_hints
 from netsec_control_plane.evidence_signals import (
     _MODULE_KEYWORD_HINTS,
     _module_key,

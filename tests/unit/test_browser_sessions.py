@@ -12,7 +12,7 @@ from netsec_control_plane.browser_sessions import (  # noqa: E402
     BrowserSessionStore,
     detect_challenge,
 )
-from netsec_control_plane.app import (  # noqa: E402
+from netsec_control_plane.app_helpers import (  # noqa: E402
     _merge_browser_session_headers,
 )
 from netsec_control_plane.spa_snapshot import (  # noqa: E402

@@ -534,35 +534,15 @@ from .app_models import (
 from .app_helpers import bootstrap_host_session, select_skills_for_host_node, spawn_subagent_fanout
 
 # ---------------------------------------------------------------------------
-# Explicit compatibility re-exports.
+# Compatibility re-exports: retired.
 #
-# This module used to do `from .app_helpers import *`, which made every helper
-# (private names included) reachable as `netsec_control_plane.app.X` and hid
-# genuine import drift.  The wildcard import was removed deliberately; the
-# surface it created is still consumed by the test suite and by operator
-# tooling, so the names are re-exported explicitly here.  Keeping them in one
-# commented block makes the dependency visible to readers and linters, and lets
-# the later structural refactor migrate callers one module at a time without a
-# silent breakage window.
-from .app_helpers import (  # noqa: F401
-    _attack_chain_assignments,
-    _auto_forced_skill_refs,
-    _build_stage1_correlations,
-    _cve_candidates_from_mcp_payload,
-    _engagement_run_analytics_payload,
-    _find_reusable_action_request,
-    _flow_has_gate,
-    _load_module_index_profile,
-    _mcp_offline_alternative_warnings,
-    _merge_browser_session_headers,
-    _normalize_external_mcp_tool_arguments,
-    _observed_path_module,
-    _record_zap_scan_exchange,
-    _search_agent_knowledge,
-    _stale_skill_reference_warnings,
-    _validate_external_mcp_tool_arguments,
-    _validation_plan_for_finding,
-)
+# When the wildcard `from .app_helpers import *` was removed, the private names
+# it had leaked were re-exported here by name so callers would not break.  Those
+# callers have since been migrated to import from the module that defines the
+# name (`scripts/migrate_app_reexport_callers.py` performed the migration), so
+# the block is gone and `netsec_control_plane.app` no longer advertises
+# app_helpers' private surface as its own.
+# ---------------------------------------------------------------------------
 from .gate_timeout import apply_gate_timeout_policy
 from .gate_policy import normalize_risk_mode
 from .agent_actions import (

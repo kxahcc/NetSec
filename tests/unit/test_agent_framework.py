@@ -56,7 +56,7 @@ from netsec_agent_framework.langchain_adapters import (  # noqa: E402
 )
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
 from netsec_control_plane import agent_worker_runner as agent_worker_runner_module  # noqa: E402
-from netsec_control_plane.app import _approved_host_gate_ids_from_action_request  # noqa: E402
+from netsec_control_plane.app_helpers import _approved_host_gate_ids_from_action_request
 from netsec_control_plane.agent_framework_bridge import (  # noqa: E402
     _auto_resolve_candidate_assets,
     _engagement_has_probing_web_assets,
@@ -423,7 +423,7 @@ def test_auto_resolve_candidate_assets_rejects_private_ip_leak() -> None:
 
 
 def test_stage1_validation_plans_and_correlations() -> None:
-    from netsec_control_plane.app import (
+    from netsec_control_plane.app_helpers import (  # noqa: E402
         _build_stage1_correlations,
         _validation_plan_for_finding,
         _with_validation_plans,
@@ -498,7 +498,7 @@ def test_stage1_validation_plans_and_correlations() -> None:
 
 
 def test_stage2_attack_chain_assignments_and_scheduler_ordering() -> None:
-    from netsec_control_plane.app import _attack_chain_assignments
+    from netsec_control_plane.app_helpers import _attack_chain_assignments
     from netsec_control_plane.host_scheduler import GraphHostRunExecutor, HostRunScheduler
     from netsec_v2_contracts import (
         AttackPath,
@@ -2266,7 +2266,7 @@ def test_normalize_web_existence_refs_and_confirmed_verdict_fallback() -> None:
 
 
 def test_host_stage_refs_from_events_extracts_fanout_subagent_results() -> None:
-    from netsec_control_plane.app import _host_stage_refs_from_events
+    from netsec_control_plane.app_helpers import _host_stage_refs_from_events
     from netsec_v2_contracts import AgentEvent
 
     event = AgentEvent(
@@ -2290,7 +2290,7 @@ def test_host_stage_refs_from_events_extracts_fanout_subagent_results() -> None:
 
 
 def test_host_stage_refs_from_events_extracts_web_refs() -> None:
-    from netsec_control_plane.app import _host_stage_refs_from_events
+    from netsec_control_plane.app_helpers import _host_stage_refs_from_events
     from netsec_v2_contracts import AgentEvent
 
     event = AgentEvent(

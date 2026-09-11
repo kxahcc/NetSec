@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
-from netsec_control_plane.app import _engagement_run_analytics_payload  # noqa: E402
+from netsec_control_plane.app_helpers import _engagement_run_analytics_payload
 from netsec_control_plane.app_helpers import _llm_usage_from_ledger  # noqa: E402
 from netsec_control_plane.store import ModelUsageRecord  # noqa: E402
 from netsec_v2_contracts import AgentEvent  # noqa: E402

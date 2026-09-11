@@ -224,7 +224,7 @@ def test_waiting_user_and_local_environment_keep_human_boundary() -> None:
 def test_find_reusable_scope_amendment_matches_by_candidate_asset_ids() -> None:
     from netsec_v2_contracts import ActionRequest, ActionRequestStatus
 
-    from netsec_control_plane.app import _find_reusable_action_request
+    from netsec_control_plane.app_helpers import _find_reusable_action_request
 
     action_request = ActionRequest(
         action_request_id="ar-1",

@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
 
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore, ServerSettings, create_app  # noqa: E402
-from netsec_control_plane.app import (  # noqa: E402
+from netsec_control_plane.app_helpers import (  # noqa: E402
     _mcp_offline_alternative_warnings,
     _stale_skill_reference_warnings,
 )
