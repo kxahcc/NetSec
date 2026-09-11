@@ -485,6 +485,7 @@ __all__ = [
     '_host_stage_service_refs',
     '_host_stage_service_refs_from_tool_envelopes',
     '_host_stage_skill_refs',
+    '_host_stage_loaded_skill_names',
     '_host_stage_status',
     '_host_stage_target_label',
     '_host_stage_tool_loop_summary',
@@ -6970,6 +6971,85 @@ def _host_stage_knowledge_refs(
                     refs.extend(_strings_from_any(source.get("source_id")))
                     refs.extend(_strings_from_any(hit.get("source_id")))
     return _dedupe_preserve_order(refs)
+
+def _skill_names_from_skill_load_calls(
+    events: tuple[AgentEvent, ...],
+    run_id: str,
+) -> list[str]:
+    """Skill names the agent actually loaded through the ``skill_load`` tool.
+
+    The "loaded skills" projection never looked at the recorded tool calls, so a
+    run that loaded its skills through the tool reported zero loaded skills while
+    the tool-call telemetry showed two.
+    """
+
+    names: list[str] = []
+    for event in events:
+        if event.run_id not in {None, "", run_id}:
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        calls = payload.get("tool_calls")
+        if not isinstance(calls, (list, tuple)):
+            continue
+        for call in calls:
+            if not isinstance(call, dict):
+                continue
+            function = call.get("function") if isinstance(call.get("function"), dict) else {}
+            tool_name = str(function.get("name") or call.get("tool_id") or "").strip()
+            if tool_name != "skill_load":
+                continue
+            arguments = function.get("arguments") if function else call.get("arguments")
+            if isinstance(arguments, str):
+                try:
+                    arguments = json.loads(arguments)
+                except Exception:  # noqa: BLE001 - a malformed call yields no name
+                    arguments = {}
+            if not isinstance(arguments, dict):
+                continue
+            for key in ("name", "skill_name", "skill", "skill_ref"):
+                value = str(arguments.get(key) or "").strip()
+                if value:
+                    names.append(value)
+                    break
+    return names
+
+
+def _host_stage_loaded_skill_names(
+    host_run: HostRunRecord,
+    events: tuple[AgentEvent, ...],
+    recovery: HostRunRecoveryResponse,
+) -> tuple[str, ...]:
+    """Skills the run actually loaded -- not the ones merely suggested to it.
+
+    ``_host_stage_skill_refs`` unions handoff refs, recommended skills and several
+    payload keys; presenting that as "loaded skills" made the number meaningless
+    in both directions (suggestions counted as loads, real loads missed).
+    """
+
+    names: list[str] = []
+    for item in recovery.session_index.loaded_skills or ():
+        if isinstance(item, dict):
+            for key in ("name", "skill_name", "skill_ref"):
+                value = str(item.get(key) or "").strip()
+                if value:
+                    names.append(value)
+                    break
+        else:
+            value = str(item or "").strip()
+            if value:
+                names.append(value)
+    names.extend(_skill_names_from_skill_load_calls(events, host_run.run_id))
+    for event in events:
+        if event.run_id not in {None, "", host_run.run_id}:
+            continue
+        if "skill" not in str(event.event_type or ""):
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        names.extend(_strings_from_any(payload.get("loaded_skill_refs")))
+        names.extend(_strings_from_any(payload.get("loaded_skill_names")))
+    cleaned = [str(name).strip() for name in names if str(name).strip()]
+    return tuple(_dedupe_preserve_order(_skill_name_from_ref(name) for name in cleaned))
+
 
 def _host_stage_skill_refs(
     host_run: HostRunRecord,

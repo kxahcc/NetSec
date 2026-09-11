@@ -430,6 +430,7 @@ from .app_helpers import (
     _host_stage_selected_resume_checkpoint,
     _host_stage_service_refs,
     _host_stage_skill_refs,
+    _host_stage_loaded_skill_names,
     _host_stage_status,
     _host_stage_target_label,
     _host_stage_tool_loop_summary,
@@ -472,7 +473,6 @@ from .app_helpers import (
     _runtime_task_knowledge_enabled,
     _select_events_after_cursor,
     _service_refs_from_tool_result_envelopes,
-    _skill_name_from_ref,
     _stable_host_stage_ref,
     _stable_task_id,
     _stage1_action_lineage,
@@ -8112,7 +8112,7 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
         tool_result_resource_refs=tool_result_resource_refs,
         knowledge_refs=knowledge_refs,
         skill_refs=skill_refs,
-        loaded_skill_names=tuple(_skill_name_from_ref(ref) for ref in skill_refs),
+        loaded_skill_names=_host_stage_loaded_skill_names(host_run, events, recovery),
         tool_manifest_hashes=_dedupe_preserve_order(tool_manifest_hashes),
         pending_gate_ids=_dedupe_preserve_order(
             (
