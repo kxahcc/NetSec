@@ -1475,6 +1475,15 @@ def _build_core_services(
     )
     active_test_identity_store = TestIdentityStore(active_settings.test_identities_path)
     active_channel_journal_store = ChannelJournalStore(active_settings.channel_journal_path)
+    # The channel journal is rewritten in full on every tool-loop mutation, so
+    # rows for deleted engagements are pure overhead for every later run.
+    # Prune them once per process start; deletion also prunes incrementally.
+    try:
+        active_channel_journal_store.prune(
+            {record.engagement_id for record in active_store.list_engagements()}
+        )
+    except Exception:  # noqa: BLE001 - maintenance must never block startup
+        pass
     active_canary_store = CanaryStore(active_settings.canaries_path)
     active_web_traffic_store = WebTrafficStore(active_settings.web_traffic_path)
     active_poc_store = PoCStore(active_settings.poc_contracts_path)

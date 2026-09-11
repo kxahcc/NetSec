@@ -124,6 +124,27 @@ def test_channel_journal_projects_tool_loop_turn_idempotently(tmp_path: Path) ->
     assert entry is not None and len(entry.attempts) == 2
 
 
+def test_channel_journal_prune_drops_deleted_engagements_only(tmp_path: Path) -> None:
+    """The journal is rewritten in full on every mutation, so rows for deleted
+    engagements are pure overhead for later runs; prune keeps live rows."""
+
+    path = tmp_path / "channel-journal.json"
+    store = ChannelJournalStore(path)
+    store.ensure("eng-live", channel_id="https://app.example.test/a", kind="web", target="https://app.example.test/a")
+    store.ensure("eng-deleted", channel_id="https://app.example.test/b", kind="web", target="https://app.example.test/b")
+    before = path.stat().st_size
+
+    result = store.prune({"eng-live"})
+
+    assert result == {"removed_entries": 1, "kept_entries": 1, "removed_engagements": 1}
+    assert [entry.engagement_id for entry in store.list("eng-live")] == ["eng-live"]
+    assert store.list("eng-deleted") == ()
+    assert path.stat().st_size < before
+
+    # Idempotent: a second prune with the same keep set is a no-op.
+    assert store.prune({"eng-live"}) == {"removed_entries": 0, "kept_entries": 1, "removed_engagements": 0}
+
+
 def test_channel_journal_does_not_mint_channels_from_internal_task_ids(tmp_path: Path) -> None:
     """Unbound runtime actions must not become test channels.
 

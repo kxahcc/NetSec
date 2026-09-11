@@ -185,6 +185,33 @@ class ChannelJournalStore:
             None,
         )
 
+    def prune(self, keep_engagement_ids: set[str]) -> dict[str, int]:
+        """Drop journal rows whose engagement no longer exists.
+
+        The journal is a per-channel planning aid that is rewritten in full on
+        every mutation, so rows for deleted/archived engagements are pure
+        overhead: they inflate the file (tens of MB after a few dozen runs) and
+        every tool-loop turn pays the read/write cost.  Only rows whose
+        engagement id is not in ``keep_engagement_ids`` are removed.
+        """
+
+        with self._lock:
+            document = self._read()
+            rows = list(document.entries)
+            kept = [row for row in rows if row.engagement_id in keep_engagement_ids]
+            removed = len(rows) - len(kept)
+            if removed <= 0:
+                return {"removed_entries": 0, "kept_entries": len(rows), "removed_engagements": 0}
+            removed_engagements = {row.engagement_id for row in rows} - {
+                row.engagement_id for row in kept
+            }
+            self._write(document.model_copy(update={"entries": tuple(kept)}))
+            return {
+                "removed_entries": removed,
+                "kept_entries": len(kept),
+                "removed_engagements": len(removed_engagements),
+            }
+
     def ensure(
         self,
         engagement_id: str,

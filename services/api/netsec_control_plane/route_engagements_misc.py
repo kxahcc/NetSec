@@ -681,6 +681,18 @@ def register_engagement_misc_routes(
                 payload={"error": f"{type(exc).__name__}: {exc}"[:1200]},
             )
         result = active_store.delete_engagement(engagement_id, actor_id=actor_id, reason=reason)
+        # Drop this engagement's channel-journal rows immediately: the journal
+        # is rewritten in full on every mutation, so orphan rows would slow the
+        # next runs down for no benefit.
+        try:
+            active_channel_journal_store.prune(
+                {
+                    record.engagement_id
+                    for record in active_store.list_engagements()
+                }
+            )
+        except Exception:  # noqa: BLE001 - cleanup is best-effort
+            pass
         return EngagementDeleteResponse(
             engagement_id=engagement_id,
             deleted=result.deleted,
