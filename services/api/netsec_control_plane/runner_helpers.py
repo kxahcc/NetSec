@@ -2862,6 +2862,9 @@ def _localized(envelope: dict[str, Any], zh: str, en: str) -> str:
 
 PROMPT_HEAD_SAMPLE_CHARS = 8000
 PROMPT_EXCERPT_CHARS = 60
+# Short head hash used to prove cross-worker prefix reuse: the role-independent
+# policy leads the prompt, so two different roles must agree on this slice.
+PROMPT_SHARED_HEAD_CHARS = 4000
 # Serializing an extra turn replaces the previous trailing "]}" with ",{...}]",
 # so a pure append always differs in the last couple of characters.
 PROMPT_APPEND_TOLERANCE_CHARS = 3
@@ -3066,6 +3069,11 @@ def _prompt_prefix_diagnostics(
     diagnostics: dict[str, Any] = {
         "prompt_sha": hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16],
         "prompt_chars": len(prompt),
+        # Groups calls of different roles inside one engagement by the shared
+        # policy prefix; equal values prove cross-worker cache reuse.
+        "shared_head_sha": hashlib.sha256(
+            prompt[:PROMPT_SHARED_HEAD_CHARS].encode("utf-8")
+        ).hexdigest()[:16],
         # Hash of the leading system message: offline analysis groups calls by
         # this value to measure cross-worker prefix reuse inside an engagement.
         "system_sha": hashlib.sha256(sys_text.encode("utf-8")).hexdigest()[:16],

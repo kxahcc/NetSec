@@ -202,6 +202,32 @@ def test_prompt_prefix_diagnostics_is_stable_for_identical_prompts() -> None:
     assert diagnostics["divergence"] == "appended"
 
 
+def test_shared_head_hash_proves_cross_role_reuse() -> None:
+    """Two different roles share the policy prefix, so their shared_head_sha
+    must match while their full prompt hashes differ."""
+
+    from netsec_control_plane.runner_helpers import _initial_messages_parts
+
+    def build(agent_role: str, worker_kind: str) -> list[dict[str, object]]:
+        envelope = {
+            "schema_version": "netsec.agent_node_execution_envelope/1",
+            "objective": "Probe the approved web surface.",
+            "system_prompt": f"You are the {agent_role} worker with its own instructions.",
+            "risk_mode": "manual_review",
+            "response_language": "zh-CN",
+            "target": {"value": "http://192.168.78.1:9100/login.php"},
+            "task_prompt": f"{worker_kind} task prompt",
+        }
+        task = {"task_id": "task-1", "agent_role": agent_role, "worker_kind": worker_kind, "phase": "web_surface"}
+        messages, _ = _initial_messages_parts(envelope=envelope, task=task)
+        return messages
+
+    web, _ = _prompt_prefix_diagnostics(build("web_asset_intelligence", "web_surface"), None)
+    knowledge, _ = _prompt_prefix_diagnostics(build("knowledge", "knowledge_retriever"), None)
+    assert web["shared_head_sha"] == knowledge["shared_head_sha"]
+    assert web["prompt_sha"] != knowledge["prompt_sha"]
+
+
 def test_bounded_assistant_message_truncates_reasoning_keeps_tool_calls() -> None:
     message = {
         "role": "assistant",
