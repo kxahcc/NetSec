@@ -2084,6 +2084,13 @@ _DYNAMIC_USER_KEYS = frozenset(
         "tool_intents",
         "node_output_contract",
         "channel_journal",
+        # ``task_prompt`` is assembled per context plan and carries the current
+        # phase, this phase's recommended tool list, the relevant-knowledge refs
+        # and the skill-catalog preview -- all of which change as the node or the
+        # claim advances.  Left in the stable prefix it invalidated the whole
+        # append-only transcript on every node change, which is exactly the
+        # cache-prefix loss the volatile-block reordering set out to remove.
+        "task_prompt",
     }
 )
 

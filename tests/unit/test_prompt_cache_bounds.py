@@ -274,6 +274,32 @@ def test_reclaimed_task_rebuilds_the_same_prefix() -> None:
     assert tail[: len(persisted)] == _serialize(persisted)
 
 
+def test_task_prompt_is_volatile_not_part_of_the_cache_prefix() -> None:
+    """``task_prompt`` carries the current phase, the phase's recommended tool
+    list and the relevant-knowledge refs, so it changes as the node or claim
+    advances. Left in the stable prefix it invalidated the whole append-only
+    transcript on every node change -- the very loss the volatile-block
+    reordering removes."""
+
+    from netsec_control_plane.runner_helpers import _initial_messages_parts
+
+    envelope = {
+        "system_prompt": "worker",
+        "node_phase": "web_surface_assessment",
+        "task_prompt": (
+            "Current phase: web_surface_assessment. "
+            "This phase's recommended tools: curl_http_probe."
+        ),
+    }
+    task = {"task_id": "t1", "worker_kind": "web_surface", "metadata": {}}
+    stable, dynamic = _initial_messages_parts(envelope=envelope, task=task)
+
+    stable_blob = "".join(str(message.get("content") or "") for message in stable)
+    dynamic_blob = "".join(str(message.get("content") or "") for message in dynamic)
+    assert "This phase's recommended tools" not in stable_blob
+    assert "This phase's recommended tools" in dynamic_blob
+
+
 def test_volatile_block_does_not_invalidate_transcript() -> None:
     """Claim-boundary invariant: the persisted transcript leads the tail.
 
