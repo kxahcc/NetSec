@@ -95,3 +95,123 @@ def test_approve_writes_yaml_and_reject_removes(tmp_registry):
     cid2 = next(c["candidate_id"] for c in reg.list_candidates() if c["class"] == "ssrf_probe")
     reg.reject_candidate(cid2)
     assert not any(c["class"] == "ssrf_probe" for c in reg.list_candidates())
+
+
+def _executable_spec():
+    return dict(
+        _valid_spec(),
+        **{
+            "class": "graphql_introspection_http",
+            "verdict_markers": ["GRAPHQL_INTROSPECTION_HTTP_CONFIRMED"],
+            "url_hint": ["/graphql", "graphql"],
+            "executor": {
+                "kind": "http_marker",
+                # The bounded adapter is read-only by design: GET/HEAD only.
+                "method": "GET",
+                "response_markers": ["__schema"],
+                "status_codes": [200],
+            },
+        },
+    )
+
+
+def test_executor_keeps_only_bounded_http_adapter(tmp_registry):
+    """executor 不能变成任意命令执行；只用 http_marker + GET/HEAD 白名单。"""
+    spec = _executable_spec()
+    spec["executor"]["kind"] = "shell"
+    assert any("executor.kind" in error for error in reg.validate_proposed_spec(spec))
+
+    spec = _executable_spec()
+    spec["executor"]["method"] = "DELETE"
+    assert any("GET or HEAD" in error for error in reg.validate_proposed_spec(spec))
+
+    spec = _executable_spec()
+    spec["executor"]["response_markers"] = []
+    assert any("response_markers" in error for error in reg.validate_proposed_spec(spec))
+
+    spec = _executable_spec()
+    spec["url_hint"] = []
+    assert any("url_hint" in error for error in reg.validate_proposed_spec(spec))
+
+    builtin = dict(_valid_spec(), **{"class": "dom_xss"})
+    assert any("built-in" in error for error in reg.validate_proposed_spec(builtin))
+
+
+def test_executable_specs_preserve_hints_and_expose_execution_mode(tmp_registry):
+    """url_hint/executor 经候选清洗、YAML 持久化到 API 行都不丢失。"""
+    reg.process_proposed_specs([_FakeEvent({"proposed_probe_specs": [_executable_spec()]})])
+    candidate = reg.list_candidates()[0]
+    assert candidate["url_hint"] == ["/graphql", "graphql"]
+    assert candidate["execution_mode"] == "bounded_http_marker"
+
+    reg.approve_candidate(candidate["candidate_id"])
+    stored = reg.load_probe_specs()["graphql_introspection_http"]
+    assert stored["url_hint"] == ["/graphql", "graphql"]
+    assert stored["executor"]["kind"] == "http_marker"
+    assert stored["execution_mode"] == "bounded_http_marker"
+
+    merged = reg.merged_probe_specs()
+    assert reg.probe_spec_execution_mode(merged["graphql_introspection_http"]) == "bounded_http_marker"
+    for builtin in ("weak_session", "dom_xss", "setup_unauth"):
+        assert reg.probe_spec_execution_mode(merged[builtin], spec_key=builtin) == "builtin_deterministic"
+
+
+def test_guidance_only_specs_are_never_executed(tmp_registry, monkeypatch):
+    """没有可执行适配器的规格只能给 Agent 指导，系统不得自动运行。"""
+    from netsec_control_plane import capability_probe_executor as cpe
+
+    def _fail_http(*_args, **_kwargs):  # pragma: no cover - must never be called
+        raise AssertionError("guidance-only spec must not open a connection")
+
+    monkeypatch.setattr(cpe, "_http_open", _fail_http)
+    reg.process_proposed_specs([_FakeEvent({"proposed_probe_specs": [_valid_spec()]})])
+    reg.approve_candidate(reg.list_candidates()[0]["candidate_id"])
+
+    outcome = cpe.run_class_probe(
+        "graphql_introspection",
+        "http://target/graphql",
+        base_url="http://target",
+    )
+
+    assert outcome.ok is False
+    assert "guidance-only" in outcome.summary
+
+
+def test_bounded_http_marker_spec_is_executed_with_bounded_adapter(tmp_registry, monkeypatch):
+    from netsec_control_plane import capability_probe_executor as cpe
+
+    calls: list[tuple[str, str]] = []
+
+    def _fake_http(url, *, method=None, **_kwargs):
+        calls.append((str(method), url))
+        return 200, [], "<html>__schema { queryType }</html>"
+
+    monkeypatch.setattr(cpe, "_http_open", _fake_http)
+    reg.process_proposed_specs([_FakeEvent({"proposed_probe_specs": [_executable_spec()]})])
+    reg.approve_candidate(reg.list_candidates()[0]["candidate_id"])
+
+    outcome = cpe.run_class_probe(
+        "graphql_introspection_http",
+        "http://target/graphql",
+        base_url="http://target",
+    )
+
+    assert calls == [("GET", "http://target/graphql")]
+    assert outcome.ok is True
+    assert "GRAPHQL_INTROSPECTION_HTTP_CONFIRMED" in outcome.markers
+
+
+def test_discover_spec_urls_matches_url_hints(tmp_registry):
+    from netsec_control_plane import capability_probe_executor as cpe
+
+    events = [
+        _FakeEvent({"summary": "observed http://target/graphql and http://target/login"}),
+        _FakeEvent({"summary": "noise http://target/other"}),
+    ]
+    spec = reg.normalize_probe_spec_lists(_executable_spec())[1] is not None
+    hints, executor = reg.normalize_probe_spec_lists(_executable_spec())
+    assert spec is True and executor is not None
+
+    found = cpe.discover_spec_urls(events, "graphql_introspection_http", {"url_hint": hints})
+
+    assert found == ["http://target/graphql"]

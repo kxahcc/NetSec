@@ -490,7 +490,18 @@ def discover_spec_urls(
     ]
     if not hints:
         return []
-    blob = "\n".join(json.dumps(e, ensure_ascii=False, default=str) for e in events)
+    # Serialize the event payload rather than relying on ``str(event)``: real
+    # events are pydantic models whose repr is not guaranteed to stay stable,
+    # and fake/simple objects in tests may not serialize at all.
+    def _event_text(event: Any) -> str:
+        payload = event.get("payload") if isinstance(event, dict) else getattr(event, "payload", None)
+        if isinstance(payload, dict):
+            return json.dumps(payload, ensure_ascii=False, default=str)
+        if isinstance(event, dict):
+            return json.dumps(event, ensure_ascii=False, default=str)
+        return str(event)
+
+    blob = "\n".join(_event_text(event) for event in events)
     found: list[str] = []
     for match in re.finditer(r"https?://[^\s\x22\x27<>]+", blob):
         url = match.group(0).rstrip(".,;:)]}>")

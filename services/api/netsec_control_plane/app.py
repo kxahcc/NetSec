@@ -4285,7 +4285,18 @@ def _host_stage_guidance(
         component, version = "", ""
         if host_run is not None:
             for svc in (getattr(getattr(host_run, "handoff", None), "service_findings", None) or ()):
-                for tech in (getattr(svc, "technologies", None) or ()):
+                # Handoff service findings are persisted as plain dicts; an
+                # attribute-only read silently returned nothing, which meant
+                # approved evidence patterns never reached the Host model.
+                if isinstance(svc, dict):
+                    techs = svc.get("technologies") or svc.get("technology") or svc.get("tech_stack")
+                else:
+                    techs = (
+                        getattr(svc, "technologies", None)
+                        or getattr(svc, "technology", None)
+                        or getattr(svc, "tech_stack", None)
+                    )
+                for tech in (techs or ()):
                     m = re.match(r"^([^:/\s]+)(?:[ /:]v?([0-9][0-9.]+))?", str(tech), re.I)
                     if m and m.group(1):
                         component = m.group(1).lower()
