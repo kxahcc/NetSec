@@ -29,7 +29,12 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from .probe_specs import CLASS_PROBE_SPECS
-from .probe_spec_registry import merged_probe_specs, probe_spec_execution_mode
+from .probe_spec_registry import (
+    SEQUENCE_MAX_STEPS,
+    SEQUENCE_METHODS,
+    merged_probe_specs,
+    probe_spec_execution_mode,
+)
 
 _UA = "Mozilla/5.0 (X11; Linux x86_64) NetSec-CapabilityProbe/1"
 
@@ -366,6 +371,173 @@ def probe_dom_xss(
     )
 
 
+_SEQUENCE_READ_ONLY_METHODS = frozenset({"GET", "HEAD"})
+
+
+def _expand_sequence_template(text: str, channel_url: str, captured: dict[str, str]) -> str:
+    """Substitute ``{channel_url}`` and ``{captured:name}`` placeholders."""
+
+    out = str(text or "").replace("{channel_url}", str(channel_url or "").rstrip("/"))
+    for name, value in captured.items():
+        out = out.replace(f"{{captured:{name}}}", str(value))
+    return out
+
+
+def _capture_from_response(rule: Any, text: str) -> str:
+    """Extract one capture value from a response body using a declared rule."""
+
+    pattern = ""
+    if isinstance(rule, str):
+        pattern = rule
+    elif isinstance(rule, dict):
+        pattern = str(rule.get("regex") or "")
+    if not pattern:
+        return ""
+    match = re.search(pattern, text, re.I | re.S)
+    if not match:
+        return ""
+    if match.groups():
+        return str(match.group(1))
+    return str(match.group(0))
+
+
+def _sequence_assertion_holds(rule: Any, responses: list[dict[str, Any]], captured: dict[str, str]) -> tuple[bool, str]:
+    """Evaluate one ``{step, op, value}`` assertion against the executed steps."""
+
+    if not isinstance(rule, dict):
+        return False, "assertion must be a mapping"
+    try:
+        index = int(rule.get("step") or 0)
+    except (TypeError, ValueError):
+        return False, "assertion has a non-numeric step"
+    if index < 1 or index > len(responses):
+        return False, f"assertion references step {index} which did not execute"
+    response = responses[index - 1]
+    op = str(rule.get("op") or "contains").strip().lower()
+    expected = _expand_sequence_template(str(rule.get("value") or ""), response.get("url") or "", captured)
+    haystack = str(response.get("body") or "")
+    status = int(response.get("status") or 0)
+    if op == "contains":
+        return expected in haystack, f"step{index} body contains {expected!r}"
+    if op == "not_contains":
+        return expected not in haystack, f"step{index} body excludes {expected!r}"
+    if op == "equals":
+        return haystack.strip() == expected.strip(), f"step{index} body equals the expected text"
+    if op in {"status", "status_in"}:
+        try:
+            wanted = {int(expected)}
+        except (TypeError, ValueError):
+            wanted = set()
+        if not wanted:
+            raw = rule.get("value")
+            wanted = {int(item) for item in (raw if isinstance(raw, (list, tuple)) else ()) if str(item).isdigit()}
+        return status in wanted, f"step{index} status {status} in {sorted(wanted)}"
+    if op == "resource_absent":
+        return haystack.strip() == "", f"step{index} returned no body"
+    return False, f"unsupported assertion op {op!r}"
+
+
+def probe_http_sequence(
+    spec_key: str,
+    channel_url: str,
+    spec: dict[str, Any],
+) -> ProbeOutcome:
+    """Execute a declarative multi-step HTTP sequence.
+
+    The generic primitive behind every class whose confirmation needs more than
+    one read-only marker: write-then-read-back (stored XSS, file upload),
+    no-token state change (CSRF), failure counting (brute force), header plus
+    inline-execution differences (CSP).  A new class is a data entry declaring
+    ``steps`` and ``assertions``; this implementation is never extended per class.
+
+    Safety: every declared step must be an allowed method, and a sequence that
+    performs any write must set ``allow_write: true``.  A sequence that declares
+    ``requires: [readback]`` must actually finish with a read-only step.
+    """
+
+    executor = spec.get("executor") if isinstance(spec, dict) else None
+    if not isinstance(executor, dict) or executor.get("kind") != "http_sequence":
+        return ProbeOutcome(spec_key, channel_url, False, [], "probe spec is not an http_sequence")
+
+    steps = [step for step in (executor.get("steps") or ()) if isinstance(step, dict)]
+    if not steps:
+        return ProbeOutcome(spec_key, channel_url, False, [], "http_sequence declares no steps")
+    if len(steps) > SEQUENCE_MAX_STEPS:
+        return ProbeOutcome(
+            spec_key, channel_url, False, [], f"http_sequence exceeds {SEQUENCE_MAX_STEPS} steps"
+        )
+
+    methods = [str(step.get("method") or "GET").strip().upper() for step in steps]
+    unsupported = sorted({method for method in methods if method not in SEQUENCE_METHODS})
+    if unsupported:
+        return ProbeOutcome(
+            spec_key, channel_url, False, [], f"http_sequence uses unsupported method(s) {unsupported}"
+        )
+    writes = any(method not in _SEQUENCE_READ_ONLY_METHODS for method in methods)
+    if writes and not bool(executor.get("allow_write")):
+        return ProbeOutcome(
+            spec_key,
+            channel_url,
+            False,
+            [],
+            "http_sequence performs a write without allow_write: true",
+        )
+    requires = {str(item).strip().lower() for item in (executor.get("requires") or ())}
+    if "readback" in requires and methods[-1] not in _SEQUENCE_READ_ONLY_METHODS:
+        return ProbeOutcome(
+            spec_key,
+            channel_url,
+            False,
+            [],
+            "http_sequence requires a readback but does not finish with a read-only step",
+        )
+
+    captured: dict[str, str] = {}
+    responses: list[dict[str, Any]] = []
+    jar = http.cookiejar.CookieJar()
+    for step in steps:
+        method = str(step.get("method") or "GET").strip().upper()
+        url = _expand_sequence_template(str(step.get("url") or channel_url), channel_url, captured)
+        body = step.get("body")
+        if isinstance(body, dict):
+            body = {
+                str(key): _expand_sequence_template(str(value), channel_url, captured)
+                for key, value in body.items()
+            }
+        status, _headers, text = _http_open(url, method=method, data=body, cookie_jar=jar, timeout=15.0)
+        for name, rule in (step.get("capture") or {}).items():
+            value = _capture_from_response(rule, text)
+            if value:
+                captured[str(name)] = value
+        responses.append({"method": method, "url": url, "status": status, "body": text})
+
+    assertions = [rule for rule in (executor.get("assertions") or ()) if isinstance(rule, dict)]
+    if not assertions:
+        return ProbeOutcome(spec_key, channel_url, False, [], "http_sequence declares no assertions")
+    evaluations = [_sequence_assertion_holds(rule, responses, captured) for rule in assertions]
+    confirmed = all(holds for holds, _ in evaluations)
+    marker = f"{spec_key.upper()}_CONFIRMED"
+    markers = [marker] if confirmed else []
+    failures = [note for holds, note in evaluations if not holds]
+    summary = (
+        f"{spec_key} http_sequence: {len(steps)} step(s); "
+        f"{sum(1 for holds, _ in evaluations if holds)}/{len(evaluations)} assertion(s) held"
+    )
+    return ProbeOutcome(
+        spec_key=spec_key,
+        channel_url=channel_url,
+        ok=confirmed,
+        markers=markers,
+        summary=summary,
+        artifact_text=(
+            f"{summary}\n"
+            f"steps={json.dumps([{k: r[k] for k in ('method', 'url', 'status')} for r in responses], ensure_ascii=False)}\n"
+            f"failed={json.dumps(failures, ensure_ascii=False)[:1000]}\n"
+            f"captured={json.dumps(sorted(captured), ensure_ascii=False)}"
+        ),
+    )
+
+
 def probe_bounded_http_marker(
     spec_key: str,
     channel_url: str,
@@ -552,7 +724,10 @@ def run_class_probe(
             return ProbeOutcome(spec_key, channel_url, False, [], "no usable cookie jar or credentials to authenticate DOM XSS probe")
         jar_path = _write_netscape_jar(jar, str(Path(cookie_jar_dir) / "capability_dom_jar.txt"))
         return probe_dom_xss(channel_url, base_url=base_url, cookie_jar_path=jar_path, browser_script=browser_script)
-    if probe_spec_execution_mode(spec, spec_key=spec_key) == "bounded_http_marker":
+    execution_mode = probe_spec_execution_mode(spec, spec_key=spec_key)
+    if execution_mode == "http_sequence":
+        return probe_http_sequence(spec_key, channel_url, spec)
+    if execution_mode == "bounded_http_marker":
         return probe_bounded_http_marker(spec_key, channel_url, spec)
     return ProbeOutcome(
         spec_key,

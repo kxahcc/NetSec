@@ -29,8 +29,44 @@ CANDIDATES_PATH = _PROJECT_ROOT / "runtime" / "state" / "probe-spec-candidates.j
 _CLASS_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
 _MARKER_RE = re.compile(r"^[A-Z][A-Z0-9_]{2,63}$")
 _DANGEROUS = ("rm -rf", "DROP TABLE", "--force", "format c:")
-_SAFE_EXECUTOR_KINDS = {"http_marker"}
+_SAFE_EXECUTOR_KINDS = {"http_marker", "http_sequence"}
 _SAFE_HTTP_METHODS = {"GET", "HEAD"}
+# Canonical bounds for the multi-step primitive, shared with its executor.
+SEQUENCE_METHODS = frozenset({"GET", "HEAD", "POST", "PUT"})
+SEQUENCE_MAX_STEPS = 12
+
+
+def _http_sequence_spec_errors(executor: dict[str, Any]) -> list[str]:
+    """Validate a declarative multi-step probe before it can ever be approved.
+
+    A read-only sequence (GET/HEAD only) is as safe to auto-execute as an
+    http_marker.  A sequence that performs any write must declare
+    ``allow_write: true`` so authorising it is an explicit act, and a sequence
+    that declares ``requires: [readback]`` must actually finish with a read-only
+    step -- otherwise it would assert against its own write response and call
+    that confirmation.
+    """
+
+    errors: list[str] = []
+    steps = [step for step in (executor.get("steps") or ()) if isinstance(step, dict)]
+    if not steps:
+        errors.append("http_sequence executor requires steps")
+    if len(steps) > SEQUENCE_MAX_STEPS:
+        errors.append(f"http_sequence allows at most {SEQUENCE_MAX_STEPS} steps")
+    methods = [str(step.get("method") or "GET").strip().upper() for step in steps]
+    for method in methods:
+        if method not in SEQUENCE_METHODS:
+            errors.append(f"http_sequence does not allow method {method}")
+    if any(method not in _SAFE_HTTP_METHODS for method in methods) and not bool(
+        executor.get("allow_write")
+    ):
+        errors.append("http_sequence with a write step requires allow_write: true")
+    requires = {str(item).strip().lower() for item in (executor.get("requires") or ())}
+    if "readback" in requires and methods and methods[-1] not in _SAFE_HTTP_METHODS:
+        errors.append("http_sequence with requires: [readback] must finish with a GET or HEAD step")
+    if not [rule for rule in (executor.get("assertions") or ()) if isinstance(rule, dict)]:
+        errors.append("http_sequence executor requires assertions")
+    return errors
 
 
 def normalize_probe_spec_lists(item: dict[str, Any]) -> tuple[list[str], dict[str, Any] | None]:
@@ -77,6 +113,12 @@ def probe_spec_execution_mode(
     executor = spec.get("executor") if isinstance(spec, dict) else None
     if isinstance(executor, dict) and executor.get("kind") == "http_marker":
         return "bounded_http_marker"
+    # The generic multi-step primitive: write-then-read-back, no-token state
+    # change, failure counting, header-plus-execution differences.  A new class
+    # is a spec entry declaring steps and assertions; the executor implements the
+    # primitive once, so adding a class never means adding a code path.
+    if isinstance(executor, dict) and executor.get("kind") == "http_sequence":
+        return "http_sequence"
     return "guidance_only"
 
 
@@ -147,20 +189,23 @@ def validate_proposed_spec(item: dict[str, Any]) -> list[str]:
     if executor is not None:
         kind = str(executor.get("kind") or "").strip()
         if kind not in _SAFE_EXECUTOR_KINDS:
-            errors.append("executor.kind must be http_marker")
-        method = str(executor.get("method") or "GET").strip().upper()
-        if method not in _SAFE_HTTP_METHODS:
-            errors.append("http_marker executor only permits GET or HEAD")
-        markers_to_match = executor.get("response_markers") or ()
-        if not isinstance(markers_to_match, (list, tuple)) or not markers_to_match:
-            errors.append("http_marker executor requires response_markers")
-        elif any(not str(marker).strip() or len(str(marker)) > 160 for marker in markers_to_match):
-            errors.append("response_markers must be short non-empty literal strings")
-        status_codes = executor.get("status_codes") or [200]
-        if not isinstance(status_codes, (list, tuple)) or not status_codes:
-            errors.append("http_marker executor requires status_codes")
-        elif any(not isinstance(code, int) or code < 100 or code > 599 for code in status_codes):
-            errors.append("status_codes must contain HTTP status integers")
+            errors.append("executor.kind must be http_marker or http_sequence")
+        elif kind == "http_sequence":
+            errors.extend(_http_sequence_spec_errors(executor))
+        else:
+            method = str(executor.get("method") or "GET").strip().upper()
+            if method not in _SAFE_HTTP_METHODS:
+                errors.append("http_marker executor only permits GET or HEAD")
+            markers_to_match = executor.get("response_markers") or ()
+            if not isinstance(markers_to_match, (list, tuple)) or not markers_to_match:
+                errors.append("http_marker executor requires response_markers")
+            elif any(not str(marker).strip() or len(str(marker)) > 160 for marker in markers_to_match):
+                errors.append("response_markers must be short non-empty literal strings")
+            status_codes = executor.get("status_codes") or [200]
+            if not isinstance(status_codes, (list, tuple)) or not status_codes:
+                errors.append("http_marker executor requires status_codes")
+            elif any(not isinstance(code, int) or code < 100 or code > 599 for code in status_codes):
+                errors.append("status_codes must contain HTTP status integers")
         if not url_hints:
             errors.append("executable probe specs require at least one url_hint")
     cls = str(item.get("class") or "").strip()
