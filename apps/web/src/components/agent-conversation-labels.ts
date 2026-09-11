@@ -524,6 +524,12 @@ export function nextActionLabel(value: string, L: (keyOrZh: string, params?: Rec
   if (normalized.includes("operator continued runtime session")) {
     return L("generated.theSessionHasResumedFromItsSavedState");
   }
+  // Platform-authored loop bookkeeping (not model output): the control plane
+  // writes this sentence on every tool-loop turn, so the console renders the
+  // localized form instead of the raw English payload.
+  if (normalized.includes("continue the llm tool loop")) {
+    return L("generated.platformNextActionLlmToolLoop");
+  }
   if (normalized.includes("continue the session") && normalized.includes("operator")) {
     return L("generated.continueTheCurrentSessionWhenReadyOrForkItToExploreAn");
   }
