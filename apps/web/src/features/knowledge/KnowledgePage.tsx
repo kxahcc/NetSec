@@ -88,7 +88,7 @@ export function KnowledgePage({
   return (
     <>
       <WorkspaceOverview
-        eyebrow="Knowledge"
+        eyebrow={L("knowledge.eyebrow")}
         title={L("generated.knowledgeBaseAndNetworkCitations")}
         description={L("generated.knowledgeIsConnectedToAgentContextByDefaultUseThisPageFor")}
         metrics={[

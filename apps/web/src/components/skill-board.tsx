@@ -523,7 +523,7 @@ export function SkillBoardPanel({
   ];
 
   return (
-    <Panel title={L("skills.title")} eyebrow="Skills" span="span-12">
+    <Panel title={L("skills.title")} eyebrow={L("skills.eyebrow")} span="span-12">
       {skillNotice ? <Alert type="info" showIcon title={skillNotice} className="skill-notice" /> : null}
       <Tabs
         items={[

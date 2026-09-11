@@ -1412,6 +1412,25 @@ tr:last-child td {
   padding-right: 0.12rem;
 }
 
+/* Task/project rows must never widen the list: long project or channel names
+   ellipsize inside the column instead of producing a horizontal scrollbar. */
+.product-scroll-list > *,
+.task-row-card > * {
+  min-width: 0;
+}
+
+.product-scroll-list .task-row-card,
+.product-scroll-list .compact-list-item {
+  overflow-x: hidden;
+}
+
+.product-scroll-list .data-card-label,
+.product-scroll-list .muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .product-scroll-list.compact {
   max-height: 360px;
 }

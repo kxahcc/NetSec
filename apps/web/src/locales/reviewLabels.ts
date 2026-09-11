@@ -134,6 +134,7 @@ export const REVIEW_ZH: Record<string, string> = {
   "governance.error.secretNameRequired": "请填写密钥名称。",
   "governance.error.secretValueRequired": "请填写密钥值。",
   "governance.error.idPattern": "只允许字母、数字、下划线与中划线，1–64 字，且以字母或数字开头。",
+  "skills.eyebrow": "技能",
 
   // Deep-test workbench: workflow and per-card usage hints.
   "deepTest.eyebrow.judgement": "判定反馈",
@@ -319,6 +320,7 @@ export const REVIEW_EN: Record<string, string> = {
   "governance.error.secretNameRequired": "Enter the secret name.",
   "governance.error.secretValueRequired": "Enter the secret value.",
   "governance.error.idPattern": "Letters, digits, underscore and hyphen only, 1-64 chars, starting with a letter or digit.",
+  "skills.eyebrow": "Skills",
 
   "deepTest.workflow": "Order: (1) template, (2) replay, (3) fuzz, (4) record verdict",
   "deepTest.eyebrow.judgement": "Judgement",

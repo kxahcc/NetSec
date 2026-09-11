@@ -20,7 +20,7 @@ export function SkillsPage({
   return (
     <>
       <WorkspaceOverview
-        eyebrow="Skills"
+        eyebrow={L("skills.eyebrow")}
         title={L("skills.page.title")}
         description={L("skills.page.description")}
         metrics={[
