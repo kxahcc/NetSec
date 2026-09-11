@@ -802,50 +802,8 @@
   }
 }
 
-/* Governance & automation: labelled fields and modals.  Typography and colour
-   come from the shared settings/design tokens so the domain matches every
-   other settings section instead of inventing its own scale. */
-.settings-governance .governance-steps {
-  margin: 0;
-}
-
-.settings-governance .governance-field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.28rem;
-  min-width: 0;
-}
-
-.settings-governance .governance-field-label {
-  font-size: 0.8rem;
-  font-weight: 680;
-  color: var(--ink);
-}
-
-.settings-governance .governance-field-hint {
-  font-size: 0.74rem;
-  line-height: 1.45;
-  color: var(--muted);
-  word-break: break-word;
-}
-
-.settings-governance .governance-field .ant-input,
-.settings-governance .governance-field .ant-select {
-  width: 100%;
-}
-
-.settings-governance .governance-field-error {
-  font-size: 0.74rem;
-  line-height: 1.45;
-  color: var(--danger);
-}
-
-.settings-governance .governance-dialog {
-  display: grid;
-  gap: 0.9rem;
-  padding-top: 0.35rem;
-}
-
+/* Governance & automation.  Fields and dialogs use the app-wide Form/Modal
+   conventions, so only the two table-specific affordances need styling. */
 .settings-governance .governance-row-action {
   width: 1%;
   white-space: nowrap;
