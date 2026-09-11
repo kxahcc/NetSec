@@ -372,3 +372,63 @@ def test_finished_engagement_sweep_cancels_only_unclaimed_lane_tasks():
     updated = {path.rsplit("/", 1)[-1] for path, _payload in client.posts}
     assert updated == {"lane-ready:update", "lane-planned:update"}
     assert all(payload["status"] == "cancelled" for _path, payload in client.posts)
+
+
+class _PausedPoolClient:
+    def __init__(self, *, paused: bool) -> None:
+        self.paused = paused
+        self.puts: list[tuple[str, dict]] = []
+
+    def get_json(self, path: str) -> dict:
+        if path.endswith("/agent-runtime/worker-pool"):
+            return {"policy": {"enabled": True, "paused": self.paused}}
+        if "/agent-runtime" in path:
+            return {"tasks": []}
+        return {}
+
+    def post_json(self, path: str, payload: dict) -> dict:
+        return {}
+
+    def put_json(self, path: str, payload: dict) -> dict:
+        self.puts.append((path, payload))
+        return {}
+
+
+def test_finished_engagement_clears_a_stale_worker_pool_pause():
+    """终态项目的残留暂停必须被清除，否则收尾路径永远被挡住。"""
+    from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
+        AgentWorkerDaemon,
+        AgentWorkerDaemonConfig,
+    )
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane"))
+    finished = _PausedPoolClient(paused=True)
+
+    daemon._run_engagement_workers(
+        finished,
+        engagement_id="eng-finished-pool",
+        structurally_finished=True,
+    )
+
+    assert finished.puts, "a finished engagement must clear the stale pause"
+    assert finished.puts[0][1]["paused"] is False
+
+
+def test_active_engagement_keeps_its_worker_pool_pause():
+    """运行中的暂停必须被尊重，不能被终态逻辑误清除。"""
+    from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
+        AgentWorkerDaemon,
+        AgentWorkerDaemonConfig,
+    )
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane"))
+    active = _PausedPoolClient(paused=True)
+
+    completed, tasks = daemon._run_engagement_workers(
+        active,
+        engagement_id="eng-active-pool",
+        structurally_finished=False,
+    )
+
+    assert active.puts == []
+    assert completed == [] and tasks == ()

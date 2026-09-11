@@ -317,6 +317,8 @@ class AgentWorkerDaemon:
         # polls (the old code retried every ~600s forever).
         self._host_run_terminal_latched: set[str] = set()
         self._budget_paused_engagements: set[str] = set()
+        # Finished engagements whose stale worker-pool pause was already cleared.
+        self._finished_pool_resumed: set[str] = set()
         # Paused/disabled worker pools are short-circuited for a full TTL so
         # the daemon does not hammer archived engagements every poll cycle.
         self._last_pool_policy: dict[str, tuple[bool, bool, float]] = {}
@@ -641,10 +643,22 @@ class AgentWorkerDaemon:
             )
             return [], ()
         if not bool(policy.get("enabled", True)) or bool(policy.get("paused", False)):
-            # Operator paused/disabled the runtime worker pool (e.g. from the
-            # cockpit pause control). The embedded daemon must honor it too:
-            # paused sessions/tasks stay queued until explicitly resumed.
-            return [], ()
+            if (
+                structurally_finished
+                and bool(policy.get("enabled", True))
+                and bool(policy.get("paused", False))
+                and self._resume_finished_engagement_pool(client, engagement_id)
+            ):
+                # A pause only describes an in-flight run.  On a finished
+                # engagement it is leftover state that also blocks the
+                # idempotent report-writer fallback and the leftover-lane
+                # sweep, so it is cleared once and this poll continues.
+                policy = {**policy, "paused": False}
+            else:
+                # Operator paused/disabled the runtime worker pool (e.g. from
+                # the cockpit pause control). The embedded daemon must honor it
+                # too: paused sessions/tasks stay queued until resumed.
+                return [], ()
         try:
             snapshot = client.get_json(
                 f"/engagements/{quote(engagement_id, safe='')}/agent-runtime?lightweight=1"
@@ -1758,6 +1772,34 @@ class AgentWorkerDaemon:
     def _state_value(self, key: str) -> int:
         with self._lock:
             return int(getattr(self._state, key, 0) or 0)
+
+    def _resume_finished_engagement_pool(self, client: Any, engagement_id: str) -> bool:
+        """Clear a stale worker-pool pause on a structurally finished project.
+
+        A pause only describes an in-flight run.  Once every Host run is
+        terminal the pause is leftover state: it blocks the idempotent
+        report-writer fallback and the leftover-lane sweep, and it was part of
+        why completed baselines kept surfacing paused projections.  The clear is
+        latched so a failing control plane cannot be hammered every poll.
+        """
+        if engagement_id in self._finished_pool_resumed:
+            return False
+        self._finished_pool_resumed.add(engagement_id)
+        try:
+            client.put_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/worker-pool",
+                {
+                    "actor_id": "embedded_agent_worker",
+                    "enabled": True,
+                    "paused": False,
+                    "reason": "auto-resumed: engagement finished (all Host runs terminal)",
+                    "notes": "Cleared a stale pause left over from an in-flight run.",
+                },
+            )
+        except Exception:  # noqa: BLE001 - hygiene is best-effort per poll
+            self._finished_pool_resumed.discard(engagement_id)
+            return False
+        return True
 
     def _pause_engagement_on_budget_exhaustion(
         self,
