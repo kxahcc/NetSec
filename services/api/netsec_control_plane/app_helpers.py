@@ -321,7 +321,6 @@ from .reporting import EngagementReportResponse
 
 __all__ = [
     '_ACCEPTED_EVIDENCE_JUDGEMENT_STATUSES',
-    '_DEFAULT_MODULE_INDEX_WORDLIST',
     '_DOWNGRADE_OK_MODULE_KEYS',
     '_ENGAGEMENT_CLAIM_LOCKS',
     '_ENGAGEMENT_CLAIM_LOCKS_GUARD',
@@ -6075,9 +6074,9 @@ def _host_run_capability_probe_pass(
             for key_name in ("finding_id", "title", "url", "category", "channel_type")
         ).lower()
         key = _proof_channel_module_key(str(ch.get("finding_id") or ch.get("title") or ""))
-        if "weak" in blob or "weak_id" in blob or "session" in blob:
+        if "weak" in blob or "session" in blob:
             key = "weak_session"
-        elif "xss_d" in blob or "xssd" in blob or "dom" in blob:
+        elif "dom" in blob:
             key = "dom_xss"
         elif "setup" in blob or "install" in blob:
             key = "setup_unauth"
@@ -6119,8 +6118,8 @@ def _host_run_capability_probe_pass(
         # Common language-level module names (not per-target profile aliases):
         # observed index hrefs are the first source; these only backfill
         # well-known generic naming conventions.
-        "weak_session": ("weak", "weak_id", "weak_session", "weak_session_ids", "session", "sessions"),
-        "dom_xss": ("xss_d", "xss-d", "dom", "dom_xss"),
+        "weak_session": ("weak", "weak_session", "session", "sessions"),
+        "dom_xss": ("dom", "dom_xss", "dom-xss"),
         "setup_unauth": ("setup", "install", "setup.php", "install.php"),
     }
     for key, suffixes in _GENERIC_CLASS_SUFFIXES.items():
@@ -6560,11 +6559,14 @@ def _host_stage_attack_channels(
             if pos >= 0:
                 index_urls.append(str(p).strip().rstrip("/")[: pos + len(suffix)])
     _lab_profile = _host_lab_profile_ref(host_run)
-    # Deterministic module seeding must not depend on a selected lab profile:
-    # the generic OWASP wordlist is the baseline and a per-project lab profile
-    # only adds/overrides entries. Without this fallback a real target with no
-    # lab profile got no module-index seeding at all.
-    profile = {**_DEFAULT_MODULE_INDEX_WORDLIST, **_load_module_index_profile(_lab_profile)}
+    # Module-name seeding is per-project *data* (configs/lab-module-profiles.yaml
+    # or an operator-supplied profile), never a code constant.  A hardcoded
+    # wordlist fabricated one framework's module names on every target that
+    # happened to expose an index: pure noise on a real engagement, and it hid
+    # the coverage gap instead of exposing it.  With no profile selected the
+    # candidates come from what the target itself links (module_index_href) and
+    # from content discovery.
+    profile = _load_module_index_profile(_lab_profile)
     profile_require_children = _module_profile_requires_observed_children(_lab_profile)
     for index_url in sorted(set(index_urls)):
         if not index_url:
@@ -6609,10 +6611,16 @@ def _host_stage_attack_channels(
             url = f"{index_url}/{href_name}/"
             if url.lower() in seen_urls:
                 continue
-            module = _observed_path_module("/" + href_name + "/")
-            if not module:
-                continue
-            category, hint = module
+            # A module the target itself links from an index page is a real
+            # surface candidate even when the vocabulary above does not
+            # recognise the name. Dropping it here is precisely what made
+            # coverage depend on knowing a framework's module names in advance;
+            # keep it as ``unclassified`` and let the agent determine the class
+            # from the target's own behaviour.
+            category, hint = _observed_path_module("/" + href_name + "/") or (
+                "unclassified",
+                href_name,
+            )
             fid = f"candidate:module-href-{href_name}"
             if fid.lower() in seen_finding_ids:
                 continue
@@ -6782,53 +6790,59 @@ def spawn_subagent_fanout(
     return spawned
 
 
-_DEFAULT_MODULE_INDEX_WORDLIST: dict[str, tuple[str, str]] = {
-    "brute": ("brute_force", "brute"),
-    "captcha": ("captcha", "captcha"),
-    "commandi": ("command_injection", "exec"),
-    "csrf": ("csrf", "csrf"),
-    "csp": ("csp", "csp"),
-    "exec": ("command_injection", "exec"),
-    "fi": ("path_traversal", "fi"),
-    "javascript": ("xss", "javascript_src"),
-    "open_redirect": ("open_redirect", "open_redirect"),
-    "sqli": ("sqli", "sqli"),
-    "sqli_blind": ("sqli", "sqli_blind"),
-    "upload": ("file_upload", "upload"),
-    "xss_r": ("xss", "xss_r"),
-    "xss_s": ("xss", "xss_s"),
-    "xss_d": ("xss", "xss_dom"),
-}
-
 def _observed_path_module(low_path: str) -> tuple[str, str] | None:
-    """Map an observed module path to (category, module_hint)."""
+    """Classify an observed path or module name into ``(category, module_hint)``.
+
+    The token table is **universal web-vulnerability vocabulary** ("sqli", "xss",
+    "upload", "csrf", "traversal", ...), not any one framework's module layout,
+    so it classifies a real target exactly as well as a lab framework.  It is
+    deliberately only a *hint* layer: callers that read the target's own index
+    links must fall back to an ``unclassified`` candidate rather than dropping an
+    unrecognised name, because an unknown name is a gap in this table, not
+    evidence that the path is uninteresting.
+    """
+
     rules = (
-        (("sqli_blind",), ("sqli", "sqli_blind")),
-        (("sqli",), ("sqli", "sqli")),
-        (("xss_s",), ("xss", "xss_s")),
-        (("xss_r",), ("xss", "xss_r")),
-        (("xss_d", "dom"), ("xss", "xss_dom")),
-        (("commandi", "/exec/"), ("command_injection", "exec")),
-        (("/csrf",), ("csrf", "csrf")),
-        (("/fi/", "file-inclusion"), ("path_traversal", "fi")),
-        (("/upload",), ("file_upload", "upload")),
-        (("/captcha",), ("captcha", "captcha")),
-        (("/brute",), ("brute_force", "brute")),
-        (("weak_session", "weak_id"), ("weak_session", "weak_session_ids")),
-        (("open_redirect",), ("open_redirect", "open_redirect")),
+        (("sqli", "sql-injection", "sql_injection", "sqlmap"), ("sqli", "sqli")),
+        (("dom-xss", "dom_xss", "xss-dom"), ("xss", "xss_dom")),
+        (("xss", "cross-site-scripting"), ("xss", "xss")),
+        (
+            ("command", "cmd", "exec", "rce", "shell", "code-injection"),
+            ("command_injection", "exec"),
+        ),
+        (("csrf", "cross-site-request-forgery"), ("csrf", "csrf")),
+        (("csp", "content-security-policy"), ("csp", "csp")),
+        (
+            ("traversal", "lfi", "rfi", "file-inclusion", "file_inclusion", "include"),
+            ("path_traversal", "path_traversal"),
+        ),
+        (("upload",), ("file_upload", "upload")),
+        (("captcha",), ("captcha", "captcha")),
+        (("brute", "bruteforce", "brute-force"), ("brute_force", "brute")),
+        # "weak" is the generic English marker for a weak-identifier finding; it
+        # keeps entries like "<framework>/weak_id/" classifiable without naming
+        # that framework, which is the whole point of this table.
+        (("weak", "session-fixation", "session-fixation-id"), ("weak_session", "weak_session")),
+        (("redirect",), ("open_redirect", "open_redirect")),
         (("javascript",), ("xss", "javascript_src")),
-        (("csp",), ("csp", "csp")),
-        (("phpinfo",), ("info_disclosure", "phpinfo")),
-        (("setup",), ("access_control", "setup")),
-        (("config.inc.php", "/config/"), ("info_disclosure", "config")),
-        (("security.php",), ("access_control", "security")),
+        (("phpinfo", "server-status", "server-info"), ("info_disclosure", "phpinfo")),
+        (("setup", "installer", "install"), ("access_control", "setup")),
+        (("config", ".env", "backup", "phpmyadmin", "directory-listing"), ("info_disclosure", "config")),
     )
     for tokens, output in rules:
         if any(token in low_path for token in tokens):
             return output
-    if low_path.rstrip("/") == "/vulnerabilities" or low_path.startswith("/vulnerabilities/"):
+    stripped = low_path.rstrip("/")
+    if stripped and stripped.rsplit("/", 1)[-1] in _INDEX_ROOT_SUFFIXES:
         return ("security_misconfiguration", "autoindex")
     return None
+
+
+# Directory names that conventionally expose a browsable listing of sub-modules.
+# This is a *path-shape* heuristic (it decides which observed pages are treated
+# as module indexes), not a module vocabulary: the module names themselves always
+# come from the target's own links or from content discovery.
+_INDEX_ROOT_SUFFIXES = ("vulnerabilities", "challenges", "modules", "labs", "vulns")
 
 def _l3_ref_to_attack_channel(ref_id: str, observed_paths: list[str]) -> dict[str, Any] | None:
     """Turn an L3 candidate ref (candidate:dvwa-sqli-blind-...) into a
@@ -6851,46 +6865,14 @@ def _l3_ref_to_attack_channel(ref_id: str, observed_paths: list[str]) -> dict[st
     token = re.sub(r"-[0-9a-f]{6,}$", "", token)
     if not token or token in {"candidate", "finding", "work-order"}:
         return None
-    all_rules = (
-        (("sqli", "blind"), ("sqli", "sqli_blind")),
-        (("xss", "stored"), ("xss", "xss_s")),
-        (("xss", "reflect"), ("xss", "xss_r")),
-        (("xss", "echo"), ("xss", "xss_r")),
-    )
-    any_rules = (
-        (("sqli",), ("sqli", "sqli")),
-        (("xss", "dom"), ("xss", "xss_dom")),
-        (("command", "cmdi", "rce", "exec"), ("command_injection", "exec")),
-        (("csrf",), ("csrf", "csrf")),
-        (("lfi", "file-inclusion", "path-traversal"), ("path_traversal", "fi")),
-        (("upload",), ("file_upload", "upload")),
-        (("brute",), ("brute_force", "brute")),
-        (("csp",), ("csp", "csp")),
-        (("phpinfo", "php-info"), ("info_disclosure", "phpinfo")),
-        (("weak-session", "weak-id", "weak_id"), ("weak_session", "weak_session_ids")),
-        (("captcha",), ("captcha", "captcha")),
-        (("open-redirect", "redirect"), ("open_redirect", "open_redirect")),
-        (("config", "backup"), ("info_disclosure", "config")),
-        (("autoindex", "directory"), ("security_misconfiguration", "autoindex")),
-        (("header",), ("security_misconfiguration", "headers")),
-        (("security-level",), ("security_misconfiguration", "security_level")),
-        (("credential", "auth", "login"), ("auth", "login")),
-        (("setup",), ("access_control", "setup")),
-    )
-    category = "other"
-    module_hint = ""
-    for tokens, output in all_rules:
-        if all(term in token for term in tokens):
-            category, module_hint = output
-            break
-    else:
-        for tokens, output in any_rules:
-            if any(term in token for term in tokens):
-                category, module_hint = output
-                break
-    url = ""
-    if module_hint:
-        url = _observed_url_for_module(module_hint, observed_paths)
+    # Classify the ref name with the same universal vocabulary used for observed
+    # paths, so a target-derived ref ("candidate:sql-injection-checkout-1c2cbb02")
+    # produces a channel exactly like a framework-derived one.  The previous
+    # all_rules/any_rules tables listed one framework's module names, so a real
+    # target's own naming silently fell through to category "other" with no url.
+    classified = _observed_path_module("/" + token + "/")
+    category, module_hint = classified if classified else ("other", "")
+    url = _observed_url_for_module(module_hint, observed_paths) if module_hint else ""
     return {
         "finding_id": name,
         "title": raw,
@@ -6905,38 +6887,26 @@ def _l3_ref_to_attack_channel(ref_id: str, observed_paths: list[str]) -> dict[st
     }
 
 def _observed_url_for_module(module_hint: str, observed_paths: list[str]) -> str:
-    """Map a module hint to the first observed path that plausibly hosts it."""
-    rules = (
-        ("sqli_blind", ("sqli_blind",), ()),
-        ("sqli", ("sqli",), ("blind",)),
-        ("xss_s", ("xss_s",), ()),
-        ("xss_r", ("xss_r",), ()),
-        ("xss_dom", ("xss_d", "dom"), ()),
-        ("exec", ("/exec/", "commandi"), ()),
-        ("csrf", ("/csrf",), ()),
-        ("fi", ("/fi/", "file"), ()),
-        ("upload", ("/upload",), ()),
-        ("brute", ("/brute",), ()),
-        ("csp", ("csp",), ()),
-        ("phpinfo", ("phpinfo",), ()),
-        ("weak_session_ids", ("weak_session", "weak_id"), ()),
-        ("captcha", ("captcha",), ()),
-        ("open_redirect", ("open_redirect",), ()),
-        ("config", ("config.inc.php.bak", "/config/"), ()),
-        ("autoindex", ("/vulnerabilities/",), ()),
-        ("headers", ("login",), ()),
-        ("security_level", ("login",), ()),
-        ("login", ("login",), ()),
-        ("setup", ("setup",), ()),
-    )
-    for hint, include_tokens, exclude_tokens in rules:
-        if hint != module_hint:
-            continue
-        for path in observed_paths:
-            low = path.lower()
-            if any(token in low for token in include_tokens) and not any(token in low for token in exclude_tokens):
-                return path
+    """Return the first observed path that classifies as ``module_hint``.
+
+    Uses the same universal vocabulary as ``_observed_path_module`` instead of a
+    second, hand-maintained token table.  The previous table listed one
+    framework's module names verbatim, so on any other target the hint produced
+    in one direction could not be resolved back to a URL in the other -- the
+    channel silently lost its url.
+    """
+
+    wanted = str(module_hint or "").strip().lower()
+    if not wanted:
         return ""
+    for path in observed_paths:
+        classified = _observed_path_module(str(path).lower())
+        if not classified:
+            continue
+        category, hint = classified
+        if wanted in (hint, category):
+            return path
+    return ""
     return ""
 
 def _evidence_refs_from_payload(payload: dict[str, Any]) -> tuple[EvidenceReference, ...]:
@@ -9299,9 +9269,9 @@ def _probe_class_hints(channels: Iterable[Any]) -> str:
             str(ch.get(key) or "")
             for key in ("title", "url", "finding_id", "category", "channel_type")
         ).lower()
-        if any(token in blob for token in ("weak", "weak_id", "session")):
+        if any(token in blob for token in ("weak", "session")):
             keys.add("weak_session")
-        if any(token in blob for token in ("dom", "xss_d", "javascript")):
+        if any(token in blob for token in ("dom", "javascript")):
             keys.add("dom_xss")
         if any(token in blob for token in ("setup", "install")):
             keys.add("setup_unauth")

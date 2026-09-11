@@ -38,8 +38,14 @@ def _env(summary, command, tool_id):
 
 
 def test_weak_id_path_maps_to_weak_session_channel():
-    assert _observed_path_module("/vulnerabilities/weak_id/") == ("weak_session", "weak_session_ids")
-    assert _observed_path_module("/vulnerabilities/weak_session_ids/") == ("weak_session", "weak_session_ids")
+    """A weak-identifier module classifies from generic vocabulary: the table must
+    recognise "<framework>/weak_id/" without naming that framework."""
+
+    assert _observed_path_module("/vulnerabilities/weak_id/") == ("weak_session", "weak_session")
+    assert _observed_path_module("/vulnerabilities/weak_session_ids/") == (
+        "weak_session",
+        "weak_session",
+    )
 
 
 def test_weak_id_module_keys_are_canonicalized():
@@ -55,10 +61,10 @@ def test_artifact_keyword_hints_cover_three_classes():
 
 def test_probe_class_hints_render_from_channels():
     hints = _probe_class_hints([
-        {"title": "/vulnerabilities/weak_id/", "url": "http://x/weak_id/"},
-        {"title": "xss_d", "url": "http://x/xss_d/"},
-        {"title": "setup", "url": "http://x/setup.php"},
-    ])
+            {"title": "/vulnerabilities/weak_id/", "url": "http://x/weak_id/"},
+            {"title": "/app/dom-xss/", "url": "http://x/dom-xss/"},
+            {"title": "setup", "url": "http://x/setup.php"},
+        ])
     assert "weak_session" in hints and "WEAK_SESSION_CONFIRMED" in hints
     assert "dom_xss" in hints and "DOM_XSS_CONFIRMED" in hints
     assert "setup_unauth" in hints and "SETUP_UNAUTH_CONFIRMED" in hints
