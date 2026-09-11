@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 from netsec_control_plane.host_phase import (  # noqa: E402
     BOOTSTRAP_PHASE,
     project_host_run_phase,
+    settle_host_phase,
 )
 
 
@@ -86,3 +87,37 @@ def test_projection_is_a_function_of_its_inputs_only() -> None:
         "recorded_phase": "host_context_bootstrap",
     }
     assert project_host_run_phase(**kwargs) == project_host_run_phase(**kwargs)
+
+
+def test_a_completed_node_still_advances_the_phase() -> None:
+    """The framework state used to advance ``phase`` only for in-flight node
+    statuses, so the moment a node reported ``completed`` the projection reverted
+    to the evidence-derived fallback and the run looked stuck at bootstrap."""
+
+    assert (
+        settle_host_phase(
+            run_status="running",
+            latest_node_id="l5_impact_validation",
+            fallback_phase=BOOTSTRAP_PHASE,
+        )
+        == "l5_impact_validation"
+    )
+
+
+def test_terminal_run_keeps_its_settled_phase() -> None:
+    assert (
+        settle_host_phase(
+            run_status="succeeded",
+            latest_node_id="web_access_validation",
+            fallback_phase="host_report_recovery",
+        )
+        == "host_report_recovery"
+    )
+
+
+def test_fallback_is_used_when_no_node_has_run() -> None:
+    assert (
+        settle_host_phase(run_status="running", fallback_phase="l1_service_recheck")
+        == "l1_service_recheck"
+    )
+    assert settle_host_phase(run_status="prepared") == BOOTSTRAP_PHASE

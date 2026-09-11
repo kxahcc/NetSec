@@ -176,6 +176,7 @@ from .conversation_memory import (
     build_conversation_memory_snapshot,
 )
 from .context_planner import _required_tool_ids
+from .host_phase import settle_host_phase
 from .hooks import HookRegistry, dispatch_hooks
 from .schedules import ScheduleRegistry
 from .worker_registry import WorkerRegistry
@@ -8013,15 +8014,16 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
         else {}
     )
     tool_loop_summary = _host_stage_tool_loop_summary(host_events)
-    if latest_node_id and latest_node_status in {
-        "waiting_user",
-        "waiting_worker",
-        "deferred",
-        "blocked",
-        "failed",
-        "running",
-    }:
-        phase = latest_node_id
+    # Single projection (see host_phase): whatever the run has actually reached
+    # wins over the evidence-derived fallback.  A *completed* node still counts --
+    # previously only in-flight statuses advanced the phase, so the moment a node
+    # finished the value reverted and the run looked stuck at
+    # host_context_bootstrap even though its validation nodes had already run.
+    phase = settle_host_phase(
+        run_status=str(getattr(host_run.status, "value", host_run.status) or ""),
+        latest_node_id=latest_node_id,
+        fallback_phase=phase,
+    )
     if pending_action_request is not None:
         phase = str(
             pending_action_request.get("node_id")

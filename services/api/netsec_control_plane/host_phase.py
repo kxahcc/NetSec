@@ -94,3 +94,30 @@ def project_host_run_phase(
         return recorded, "recorded"
 
     return BOOTSTRAP_PHASE, "default"
+
+
+def settle_host_phase(
+    *,
+    run_status: str = "",
+    latest_node_id: str = "",
+    fallback_phase: str = "",
+) -> str:
+    """Return the phase a run has actually reached.
+
+    This is the wiring entry point for a consumer that only knows the latest node
+    execution.  The bug it fixes: the framework state advanced ``phase`` only for
+    *non-terminal* node statuses, so the moment a node reported ``completed`` the
+    projection reverted to the evidence-derived fallback -- which is why a run
+    that had already executed its validation nodes still rendered
+    ``host_context_bootstrap``.  A finished node is progress, not a reason to
+    rewind.
+    """
+
+    if str(run_status or "").strip().lower() in TERMINAL_RUN_STATUSES:
+        # Terminal state outranks runtime projection: keep whatever the run
+        # settled on rather than jumping back to an in-flight node.
+        return str(fallback_phase or "").strip() or str(latest_node_id or "").strip() or BOOTSTRAP_PHASE
+    node_id = str(latest_node_id or "").strip()
+    if node_id:
+        return node_id
+    return str(fallback_phase or "").strip() or BOOTSTRAP_PHASE
