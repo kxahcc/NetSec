@@ -15,6 +15,7 @@ import {
   Space,
   Table,
   Tag,
+  Tooltip,
   Typography,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
@@ -561,6 +562,14 @@ export function IntelligenceGovernancePanel() {
           <Tag color={statusColor(v)}>{v === "approved" ? L("intel.approved") : L("intel.candidate")}</Tag>
         ),
       },
+      {
+        title: L("intel.col.source"),
+        dataIndex: "source",
+        sorter: (a, b) => (a.source || "").localeCompare(b.source || ""),
+        width: 130,
+        render: (v: string) =>
+          v ? <Tag color="geekblue">{v}</Tag> : <Typography.Text type="secondary">-</Typography.Text>,
+      },
       { title: L("intel.col.learnedAt"), dataIndex: "learned_at", sorter: (a, b) => (a.learned_at || "").localeCompare(b.learned_at || ""), width: 150, render: (v: string) => formatTime(v) },
       {
         title: L("intel.col.actions"),
@@ -595,6 +604,14 @@ export function IntelligenceGovernancePanel() {
         render: (v: string) => (
           <Tag color={statusColor(v)}>{v === "approved" ? L("intel.approved") : L("intel.candidate")}</Tag>
         ),
+      },
+      {
+        title: L("intel.col.verifiedSource"),
+        dataIndex: "source",
+        sorter: (a, b) => (a.source || "").localeCompare(b.source || ""),
+        width: 150,
+        render: (v: string) =>
+          v ? <Tag color="geekblue">{v}</Tag> : <Typography.Text type="secondary">-</Typography.Text>,
       },
       { title: L("intel.col.learnedAt"), dataIndex: "learned_at", sorter: (a, b) => (a.learned_at || "").localeCompare(b.learned_at || ""), width: 150, render: (v: string) => formatTime(v) },
       {
@@ -695,6 +712,16 @@ export function IntelligenceGovernancePanel() {
       dataIndex: "title",
       sorter: (a, b) => (a.title || "").localeCompare(b.title || ""),
       ellipsis: { showTitle: true },
+    },
+    {
+      title: L("intel.col.reuseScope"),
+      key: "reuseScope",
+      width: 190,
+      render: () => (
+        <Tooltip title={L("intel.reuseScopeEvidenceHint")}>
+          <Tag color="cyan">{L("intel.reuseScopeEvidence")}</Tag>
+        </Tooltip>
+      ),
     },
     {
       title: L("intel.col.status"),

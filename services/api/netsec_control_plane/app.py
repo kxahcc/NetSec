@@ -351,6 +351,7 @@ from .app_helpers import (
     _readiness_cache,
     _SAFE_RUNTIME_DISPATCH_WORKERS,
     _action_request_effective_asset_ids,
+    _accepted_evidence_ids_from_judgements,
     _agent_runtime_cache_lock,
     _append_web_repair_action_candidates,
     _apply_action_request_control_plane_effects,
@@ -5204,6 +5205,55 @@ def _final_report_ids(events: tuple[AgentEvent, ...], engagement_id: str) -> tup
     return tuple(ids)
 
 
+def _accepted_evidence_ids(
+    events: tuple[AgentEvent, ...],
+    engagement_id: str,
+) -> set[str]:
+    """Evidence ids the Evidence Judge accepted, plus ids cited by final reports.
+
+    A whole-target Experience Skill must be distilled from *accepted* evidence,
+    not from raw observations.  Judgements arrive on worker reports; the final
+    report is the other authoritative promotion surface.
+    """
+    judgements: list[dict[str, Any]] = []
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        raw = metadata.get("evidence_judgements") or payload.get("evidence_judgements")
+        if isinstance(raw, list):
+            judgements.extend(item for item in raw if isinstance(item, dict))
+    accepted = set(_accepted_evidence_ids_from_judgements(tuple(judgements)))
+    for report_id in _final_report_ids(events, engagement_id):
+        report = lifecycle_report_payload(events, report_id)
+        accepted |= _evidence_ids_in_payload(report)
+    return accepted
+
+
+def _evidence_ids_in_payload(node: Any) -> set[str]:
+    """Collect evidence ids referenced anywhere inside a report snapshot."""
+    ids: set[str] = set()
+
+    def _walk(value: Any) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key in {"evidence_id", "evidence_ref_id"} and isinstance(item, str) and item.strip():
+                    ids.add(item.strip())
+                elif key == "evidence_refs" and isinstance(item, (list, tuple)):
+                    for ref in item:
+                        if isinstance(ref, str) and ref.strip():
+                            ids.add(ref.strip())
+                        elif isinstance(ref, dict) and str(ref.get("evidence_id") or "").strip():
+                            ids.add(str(ref["evidence_id"]).strip())
+                else:
+                    _walk(item)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                _walk(item)
+
+    _walk(node)
+    return ids
+
+
 def _host_report_recovery_lineage(events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
     """Host runs that executed the report-recovery node."""
     lineage: list[str] = []
@@ -5253,6 +5303,10 @@ def _engagement_skill_qualification(engagement_id: str, *, runtime: Any) -> Skil
     )
     report_lineage = _final_report_ids(events, engagement_id)
     recovery_lineage = _host_report_recovery_lineage(events)
+    accepted_ids = _accepted_evidence_ids(events, engagement_id)
+    accepted_lineage = tuple(
+        evidence_id for evidence_id in evidence_lineage if evidence_id in accepted_ids
+    )
     terminal_run_ids = tuple(
         run.run_id for run in host_runs if run.status in _TERMINAL_HOST_RUN_STATUSES
     )
@@ -5275,6 +5329,10 @@ def _engagement_skill_qualification(engagement_id: str, *, runtime: Any) -> Skil
         )
     if not evidence_lineage:
         reasons.append("no target-bound evidence lineage")
+    elif not accepted_lineage:
+        reasons.append(
+            "no evidence-judge-accepted (or final-report-cited) evidence is bound to the distilled target"
+        )
     if not report_lineage and not recovery_lineage:
         reasons.append("no final report or report-recovery lineage")
     if not terminal_run_ids and not recovery_lineage and not graph_run_ids:

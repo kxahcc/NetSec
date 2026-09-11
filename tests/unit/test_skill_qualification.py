@@ -97,7 +97,10 @@ def _host_run(run_id: str, status: HostRunStatus) -> HostRunRecord:
     )
 
 
-def _final_report_event(report_id: str = "rpt-1") -> AgentEvent:
+def _final_report_event(
+    report_id: str = "rpt-1",
+    evidence_ids: tuple[str, ...] = ("ev-1",),
+) -> AgentEvent:
     return AgentEvent(
         event_id=f"event-{report_id}",
         engagement_id=ENGAGEMENT_ID,
@@ -109,7 +112,13 @@ def _final_report_event(report_id: str = "rpt-1") -> AgentEvent:
                 "engagement_id": ENGAGEMENT_ID,
                 "report_id": report_id,
                 "status": "final",
-            }
+            },
+            "report": {
+                "report_id": report_id,
+                "findings": [
+                    {"finding_id": "f-1", "evidence_refs": list(evidence_ids)},
+                ],
+            },
         },
     )
 
@@ -187,6 +196,29 @@ def test_active_host_run_blocks_qualification() -> None:
     assert qualification.status == "blocked"
     assert any("still active" in reason for reason in qualification.reasons)
     assert qualification.terminal_run_ids == ()
+
+
+def test_recovery_lineage_without_accepted_evidence_is_blocked() -> None:
+    """只靠 report-recovery lineage 不足以发布：证据必须已被接受。"""
+    recovery = AgentEvent(
+        event_id="event-recovery-1",
+        engagement_id=ENGAGEMENT_ID,
+        graph_run_id="graph-run-1",
+        event_type="host_stage.node_executed",
+        actor="embedded_agent_worker",
+        run_id="run-recovery-1",
+        payload={"host_stage_node": "host_report_recovery"},
+    )
+
+    qualification = _qualification(
+        assets=(_asset(),),
+        assessment=_assessment(),
+        host_runs=(_host_run("run-recovery-1", HostRunStatus.SUCCEEDED),),
+        events=(recovery,),
+    )
+
+    assert qualification.status == "blocked"
+    assert any("evidence-judge-accepted" in reason for reason in qualification.reasons)
 
 
 def test_incomplete_coverage_and_unbound_evidence_block_qualification() -> None:
