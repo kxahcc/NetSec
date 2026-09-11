@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PlusOutlined, DeleteOutlined, ReloadOutlined } from "@ant-design/icons";
-import { Alert, Button, Input, Modal, Popconfirm, Select, Space, Tag, Tooltip } from "antd";
+import { Alert, Button, Form, Input, Modal, Popconfirm, Select, Space, Tag } from "antd";
 
 import { api } from "../../api";
 import type { RunAction } from "../tasks/task-center-support";
@@ -15,7 +15,7 @@ type GovernancePanelProps = {
 /**
  * Hook actions, schedule actions and notification channels are machine values
  * stored in the governance store.  The console renders the localized label and
- * keeps the raw value in the option value / element title so scripts and API
+ * keeps the raw value as the option value / element title so scripts and API
  * callers keep their exact contract.
  */
 const HOOK_ACTIONS = ["notify", "pause", "auto_approve", "script"] as const;
@@ -44,40 +44,8 @@ function governanceOptionLabel(
   return label && label !== key ? label : value;
 }
 
-/** One labelled control; `error` switches it to the invalid state in place. */
-function Field({
-  label,
-  hint,
-  error,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  error?: string;
-  children: ReactNode;
-}) {
-  return (
-    <label className="governance-field">
-      <span className="governance-field-label">{label}</span>
-      {children}
-      {error ? (
-        <span className="governance-field-error">{error}</span>
-      ) : hint ? (
-        <span className="governance-field-hint">{hint}</span>
-      ) : null}
-    </label>
-  );
-}
-
-function SectionHeader({
-  title,
-  subtitle,
-  action,
-}: {
-  title: string;
-  subtitle: string;
-  action?: ReactNode;
-}) {
+/** Section header matching the settings domain pattern (h3 + one-line purpose). */
+function SectionHeader({ title, subtitle, action }: { title: string; subtitle: string; action?: ReactNode }) {
   return (
     <div className="settings-section-head">
       <div>
@@ -90,16 +58,12 @@ function SectionHeader({
 }
 
 export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
-  const [hookForm, setHookForm] = useState({ hook_id: "", event_patterns: "agent_runtime.", actions: "notify" });
-  const [scheduleForm, setScheduleForm] = useState({ schedule_id: "", cron: "0 3 * * 0", action: "rescan" });
-  const [notifyForm, setNotifyForm] = useState({
-    rule_id: "",
-    event_types: "agent_runtime.worker_reported:failed",
-    channel: "desktop",
-    webhook_url: "",
-  });
-  const [secretForm, setSecretForm] = useState({ name: "", value: "" });
+  const [hookFormInstance] = Form.useForm();
+  const [scheduleFormInstance] = Form.useForm();
+  const [ruleFormInstance] = Form.useForm();
+  const [secretFormInstance] = Form.useForm();
   const [dialog, setDialog] = useState<"" | "hook" | "schedule" | "rule" | "secret">("");
+  const [saving, setSaving] = useState(false);
   const [discovery, setDiscovery] = useState<{ endpoints?: { base_url: string; models: string[] }[] } | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -117,135 +81,128 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
     window.setTimeout(() => setMessage(""), 4000);
   };
 
-  const closeDialog = () => {
-    setDialog("");
-  };
+  const closeDialog = () => setDialog("");
 
   const openDialog = (kind: "hook" | "schedule" | "rule" | "secret") => {
-    if (kind === "hook") setHookForm({ hook_id: "", event_patterns: "agent_runtime.", actions: "notify" });
-    if (kind === "schedule") setScheduleForm({ schedule_id: "", cron: "0 3 * * 0", action: "rescan" });
+    if (kind === "hook") hookFormInstance.setFieldsValue({ hook_id: "", event_patterns: "agent_runtime.", actions: "notify" });
+    if (kind === "schedule") scheduleFormInstance.setFieldsValue({ schedule_id: "", cron: "0 3 * * 0", action: "rescan" });
     if (kind === "rule")
-      setNotifyForm({ rule_id: "", event_types: "agent_runtime.worker_reported:failed", channel: "desktop", webhook_url: "" });
-    if (kind === "secret") setSecretForm({ name: "", value: "" });
+      ruleFormInstance.setFieldsValue({
+        rule_id: "",
+        event_types: "agent_runtime.worker_reported:failed",
+        channel: "desktop",
+        webhook_url: "",
+      });
+    if (kind === "secret") secretFormInstance.setFieldsValue({ name: "", value: "" });
     setDialog(kind);
   };
 
-  // Validation runs live so the primary button stays disabled until the form is
-  // valid; the message only appears after the operator tried to submit.
-  const hookIdError = !ID_PATTERN.test(hookForm.hook_id.trim()) ? L("governance.error.hookIdRequired") : "";
-  const hookPatternError = hookForm.event_patterns.trim() ? "" : L("governance.error.eventPatternsRequired");
-  const hookError = hookIdError || hookPatternError;
-  const scheduleIdError = !ID_PATTERN.test(scheduleForm.schedule_id.trim())
-    ? L("governance.error.scheduleIdRequired")
-    : "";
-  const cronError = scheduleForm.cron.trim().split(/\s+/).length === 5 ? "" : L("governance.error.cronInvalid");
-  const scheduleError = scheduleIdError || cronError;
-  const ruleIdError = !ID_PATTERN.test(notifyForm.rule_id.trim()) ? L("governance.error.ruleIdRequired") : "";
-  const ruleEventError = notifyForm.event_types.trim() ? "" : L("governance.error.eventTypesRequired");
-  const ruleError = ruleIdError || ruleEventError;
-  const secretNameError = secretForm.name.trim() ? "" : L("governance.error.secretNameRequired");
-  const secretValueError = secretForm.value ? "" : L("governance.error.secretValueRequired");
-  const secretError = secretNameError || secretValueError;
+  /** Run a mutation with a busy flag so the modal footer shows progress. */
+  const guarded = async (label: string, work: () => Promise<void>): Promise<void> => {
+    setSaving(true);
+    try {
+      await runAction(work, label);
+    } finally {
+      setSaving(false);
+    }
+  };
 
-  const submitHook = () =>
-    runAction(async () => {
-      await api.upsertHook(hookForm.hook_id.trim(), {
-        event_patterns: hookForm.event_patterns.split(",").map((item) => item.trim()).filter(Boolean),
-        actions: [hookForm.actions],
+  const submitHook = (values: { hook_id: string; event_patterns: string; actions: string }) =>
+    guarded(L("governance.saveHook"), async () => {
+      await api.upsertHook(values.hook_id.trim(), {
+        event_patterns: values.event_patterns.split(",").map((item) => item.trim()).filter(Boolean),
+        actions: [values.actions],
       });
       await hooksQuery.refetch();
       flash(L("governance.hookSaved"));
       closeDialog();
-    }, L("governance.saveHook"));
+    });
 
-  const submitSchedule = () =>
-    runAction(async () => {
-      await api.upsertSchedule(scheduleForm.schedule_id.trim(), {
-        cron: scheduleForm.cron.trim(),
-        action: scheduleForm.action,
-      });
+  const submitSchedule = (values: { schedule_id: string; cron: string; action: string }) =>
+    guarded(L("governance.saveSchedule"), async () => {
+      await api.upsertSchedule(values.schedule_id.trim(), { cron: values.cron.trim(), action: values.action });
       await schedulesQuery.refetch();
       flash(L("governance.scheduleSaved"));
       closeDialog();
-    }, L("governance.saveSchedule"));
+    });
 
-  const submitRule = () =>
-    runAction(async () => {
-      await api.upsertNotificationRule(notifyForm.rule_id.trim(), {
-        event_types: notifyForm.event_types.split(",").map((item) => item.trim()).filter(Boolean),
-        channel: notifyForm.channel,
-        webhook_url: notifyForm.webhook_url,
+  const submitRule = (values: { rule_id: string; event_types: string; channel: string; webhook_url?: string }) =>
+    guarded(L("governance.saveRule"), async () => {
+      await api.upsertNotificationRule(values.rule_id.trim(), {
+        event_types: values.event_types.split(",").map((item) => item.trim()).filter(Boolean),
+        channel: values.channel,
+        webhook_url: values.webhook_url || "",
       });
       await notifyQuery.refetch();
       flash(L("governance.ruleSaved"));
       closeDialog();
-    }, L("governance.saveRule"));
+    });
 
-  const submitSecret = () =>
-    runAction(async () => {
-      await api.upsertSecret(secretForm.name.trim(), secretForm.value);
+  const submitSecret = (values: { name: string; value: string }) =>
+    guarded(L("governance.saveSecret"), async () => {
+      await api.upsertSecret(values.name.trim(), values.value);
       await secretsQuery.refetch();
       flash(L("governance.secretSaved"));
       closeDialog();
-    }, L("governance.saveSecret"));
+    });
 
   const discoverModels = () =>
-    runAction(async () => {
+    guarded(L("governance.discoverEndpoints"), async () => {
       const result = (await api.modelDiscovery()) as { endpoints?: { base_url: string; models: string[] }[] };
       setDiscovery(result);
-    }, L("governance.discoverEndpoints"));
+    });
 
   const deleteHook = (hookId: string) =>
-    runAction(async () => {
+    guarded(L("governance.deleteHook"), async () => {
       await api.deleteHook(hookId);
       await hooksQuery.refetch();
       flash(L("governance.hookDeleted", { name: hookId }));
-    }, L("governance.deleteHook"));
+    });
 
   const deleteSchedule = (scheduleId: string) =>
-    runAction(async () => {
+    guarded(L("governance.deleteSchedule"), async () => {
       await api.deleteSchedule(scheduleId);
       await schedulesQuery.refetch();
       flash(L("governance.scheduleDeleted", { name: scheduleId }));
-    }, L("governance.deleteSchedule"));
+    });
 
   const deleteRule = (ruleId: string) =>
-    runAction(async () => {
+    guarded(L("governance.deleteRule"), async () => {
       await api.deleteNotificationRule(ruleId);
       await notifyQuery.refetch();
       flash(L("governance.ruleDeleted", { name: ruleId }));
-    }, L("governance.deleteRule"));
+    });
 
   const deleteSecret = (name: string) =>
-    runAction(async () => {
+    guarded(L("governance.deleteSecret"), async () => {
       await api.deleteSecret(name);
       await secretsQuery.refetch();
       flash(L("governance.secretDeleted", { name }));
-    }, L("governance.deleteSecret"));
+    });
 
   const checkSchedules = () =>
-    runAction(async () => {
+    guarded(L("governance.checkNow"), async () => {
       await api.checkSchedules();
       flash(L("governance.scheduleCheckDone"));
-    }, L("governance.checkNow"));
+    });
 
   const rotateSecrets = () =>
-    runAction(async () => {
+    guarded(L("governance.rotateKey"), async () => {
       await api.rotateSecrets();
       flash(L("governance.secretsRotated"));
-    }, L("governance.rotateKey"));
+    });
 
   const runRetention = (dryRun: boolean) =>
-    runAction(async () => {
+    guarded(dryRun ? L("governance.retentionDryRun") : L("governance.runRetention"), async () => {
       await api.runRetention(dryRun);
       flash(dryRun ? L("governance.retentionDryRunDone") : L("governance.retentionCleaned"));
-    }, dryRun ? L("governance.retentionDryRun") : L("governance.runRetention"));
+    });
 
   const rollbackConfig = (snapshotId: string) =>
-    runAction(async () => {
+    guarded(L("governance.rollback"), async () => {
       await api.rollbackConfig(snapshotId);
       flash(L("governance.configRolledBack"));
-    }, L("governance.rollback"));
+    });
 
   const hooks = (hooksQuery.data as { hooks?: { hook_id: string; event_patterns: string[]; actions: string[] }[] } | undefined)?.hooks;
   const schedules = (schedulesQuery.data as { schedules?: { schedule_id: string; cron: string; action: string }[] } | undefined)?.schedules;
@@ -274,9 +231,7 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
             <table>
               <thead><tr><th>{L("governance.id")}</th><th>{L("governance.patterns")}</th><th>{L("governance.actions")}</th><th /></tr></thead>
               <tbody>
-                {!hooks?.length ? (
-                  <tr><td colSpan={4} className="muted">{L("governance.empty.hooksCta")}</td></tr>
-                ) : null}
+                {!hooks?.length ? <tr><td colSpan={4} className="muted">{L("governance.empty.hooksCta")}</td></tr> : null}
                 {hooks?.map((hook) => (
                   <tr key={hook.hook_id}>
                     <td>{hook.hook_id}</td>
@@ -289,9 +244,9 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
                         title={L("governance.confirmDelete", { name: hook.hook_id })}
                         okText={L("governance.delete")}
                         cancelText={L("common.cancel")}
-                        onConfirm={() => deleteHook(hook.hook_id)}
+                        onConfirm={() => void deleteHook(hook.hook_id)}
                       >
-                        <Button size="small" danger icon={<DeleteOutlined />} />
+                        <Button size="small" danger icon={<DeleteOutlined />} aria-label={L("governance.delete")} />
                       </Popconfirm>
                     </td>
                   </tr>
@@ -306,21 +261,19 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
             title={L("generated.schedulesTitle")}
             subtitle={L("governance.subtitle.schedules")}
             action={
-              <Space wrap>
-                <Button icon={<ReloadOutlined />} onClick={checkSchedules}>{L("governance.checkNow")}</Button>
+              <>
+                <Button icon={<ReloadOutlined />} onClick={() => void checkSchedules()}>{L("governance.checkNow")}</Button>
                 <Button type="primary" icon={<PlusOutlined />} onClick={() => openDialog("schedule")}>
                   {L("governance.addSchedule")}
                 </Button>
-              </Space>
+              </>
             }
           />
           <div className="table-shell compact-table">
             <table>
               <thead><tr><th>{L("governance.id")}</th><th>{L("governance.cron")}</th><th>{L("governance.action")}</th><th /></tr></thead>
               <tbody>
-                {!schedules?.length ? (
-                  <tr><td colSpan={4} className="muted">{L("governance.empty.schedulesCta")}</td></tr>
-                ) : null}
+                {!schedules?.length ? <tr><td colSpan={4} className="muted">{L("governance.empty.schedulesCta")}</td></tr> : null}
                 {schedules?.map((schedule) => (
                   <tr key={schedule.schedule_id}>
                     <td>{schedule.schedule_id}</td>
@@ -331,9 +284,9 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
                         title={L("governance.confirmDelete", { name: schedule.schedule_id })}
                         okText={L("governance.delete")}
                         cancelText={L("common.cancel")}
-                        onConfirm={() => deleteSchedule(schedule.schedule_id)}
+                        onConfirm={() => void deleteSchedule(schedule.schedule_id)}
                       >
-                        <Button size="small" danger icon={<DeleteOutlined />} />
+                        <Button size="small" danger icon={<DeleteOutlined />} aria-label={L("governance.delete")} />
                       </Popconfirm>
                     </td>
                   </tr>
@@ -357,9 +310,7 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
             <table>
               <thead><tr><th>{L("governance.id")}</th><th>{L("governance.events")}</th><th>{L("governance.channel")}</th><th /></tr></thead>
               <tbody>
-                {!rules?.length ? (
-                  <tr><td colSpan={4} className="muted">{L("governance.empty.rulesCta")}</td></tr>
-                ) : null}
+                {!rules?.length ? <tr><td colSpan={4} className="muted">{L("governance.empty.rulesCta")}</td></tr> : null}
                 {rules?.map((rule) => (
                   <tr key={rule.rule_id}>
                     <td>{rule.rule_id}</td>
@@ -370,9 +321,9 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
                         title={L("governance.confirmDelete", { name: rule.rule_id })}
                         okText={L("governance.delete")}
                         cancelText={L("common.cancel")}
-                        onConfirm={() => deleteRule(rule.rule_id)}
+                        onConfirm={() => void deleteRule(rule.rule_id)}
                       >
-                        <Button size="small" danger icon={<DeleteOutlined />} />
+                        <Button size="small" danger icon={<DeleteOutlined />} aria-label={L("governance.delete")} />
                       </Popconfirm>
                     </td>
                   </tr>
@@ -403,19 +354,19 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
             title={L("generated.secretsTitle")}
             subtitle={L("governance.subtitle.secrets")}
             action={
-              <Space wrap>
+              <>
                 <Popconfirm
                   title={L("governance.confirmRotate")}
                   okText={L("governance.rotateKey")}
                   cancelText={L("common.cancel")}
-                  onConfirm={rotateSecrets}
+                  onConfirm={() => void rotateSecrets()}
                 >
                   <Button>{L("governance.rotateKey")}</Button>
                 </Popconfirm>
                 <Button type="primary" icon={<PlusOutlined />} onClick={() => openDialog("secret")}>
                   {L("governance.saveSecret")}
                 </Button>
-              </Space>
+              </>
             }
           />
           <div>
@@ -426,7 +377,7 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
                 title={L("governance.confirmDelete", { name })}
                 okText={L("governance.delete")}
                 cancelText={L("common.cancel")}
-                onConfirm={() => deleteSecret(name)}
+                onConfirm={() => void deleteSecret(name)}
               >
                 <Tag className="governance-secret-tag">{name}</Tag>
               </Popconfirm>
@@ -437,17 +388,17 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
         <section className="settings-domain-section">
           <SectionHeader title={L("generated.retentionConfigAuditTitle")} subtitle={L("governance.subtitle.retention")} />
           <Space wrap>
-            <Button onClick={() => runRetention(true)}>{L("governance.retentionDryRun")}</Button>
+            <Button onClick={() => void runRetention(true)}>{L("governance.retentionDryRun")}</Button>
             <Popconfirm
               title={L("governance.confirmRunRetention")}
               okText={L("governance.runRetention")}
               cancelText={L("common.cancel")}
-              onConfirm={() => runRetention(false)}
+              onConfirm={() => void runRetention(false)}
             >
               <Button danger>{L("governance.runRetention")}</Button>
             </Popconfirm>
           </Space>
-          <div className="table-shell compact-table" style={{ marginTop: 12 }}>
+          <div className="table-shell compact-table">
             <table>
               <thead><tr><th>{L("governance.snapshot")}</th><th>{L("governance.path")}</th><th /></tr></thead>
               <tbody>
@@ -461,7 +412,7 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
                         title={L("governance.confirmRollback", { name: snapshot.snapshot_id })}
                         okText={L("governance.rollback")}
                         cancelText={L("common.cancel")}
-                        onConfirm={() => rollbackConfig(snapshot.snapshot_id)}
+                        onConfirm={() => void rollbackConfig(snapshot.snapshot_id)}
                       >
                         <Button size="small">{L("governance.rollback")}</Button>
                       </Popconfirm>
@@ -478,7 +429,7 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
             title={L("generated.localModelDiscoveryTitle")}
             subtitle={L("governance.subtitle.discovery")}
             action={
-              <Button icon={<ReloadOutlined />} onClick={discoverModels}>
+              <Button icon={<ReloadOutlined />} onClick={() => void discoverModels()}>
                 {L("governance.discoverEndpoints")}
               </Button>
             }
@@ -504,171 +455,160 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
 
       <Modal
         open={dialog === "hook"}
+        width={460}
         title={L("governance.addHook")}
         okText={L("governance.addHook")}
         cancelText={L("common.cancel")}
-        okButtonProps={{ disabled: Boolean(hookError) }}
-        onOk={submitHook}
+        confirmLoading={saving}
+        onOk={() => hookFormInstance.submit()}
         onCancel={closeDialog}
         destroyOnHidden
       >
-        <div className="governance-dialog">
-          <Field
+        <Form form={hookFormInstance} layout="vertical" onFinish={submitHook}>
+          <Form.Item
+            name="hook_id"
             label={L("governance.field.hookId")}
-            hint={L("governance.field.hookIdHint")}
-            error={hookForm.hook_id.trim() ? hookError : ""}
+            extra={L("governance.field.hookIdHint")}
+            rules={[
+              { required: true, message: L("governance.error.hookIdRequired") },
+              { pattern: ID_PATTERN, message: L("governance.error.idPattern") },
+            ]}
           >
-            <Input
-              status={hookForm.hook_id.trim() && hookError ? "error" : ""}
-              value={hookForm.hook_id}
-              onChange={(event) => setHookForm({ ...hookForm, hook_id: event.target.value })}
-            />
-          </Field>
-          <Field
+            <Input placeholder="notify-on-worker-failure" autoComplete="off" />
+          </Form.Item>
+          <Form.Item
+            name="event_patterns"
             label={L("governance.field.eventPatterns")}
-            hint={L("governance.field.eventPatternsHint")}
-            error={hookPatternError}
+            extra={L("governance.field.eventPatternsHint")}
+            rules={[{ required: true, message: L("governance.error.eventPatternsRequired") }]}
           >
-            <Input
-              status={hookPatternError ? "error" : ""}
-              value={hookForm.event_patterns}
-              onChange={(event) => setHookForm({ ...hookForm, event_patterns: event.target.value })}
-            />
-          </Field>
-          <Field label={L("governance.field.hookAction")}>
-            <Select
-              value={hookForm.actions}
-              onChange={(actions) => setHookForm({ ...hookForm, actions })}
-              options={HOOK_ACTIONS.map((item) => ({ value: item, label: governanceOptionLabel("hookAction", item, L) }))}
-            />
-          </Field>
-        </div>
+            <Input placeholder="agent_runtime.worker_reported:failed" autoComplete="off" />
+          </Form.Item>
+          <Form.Item name="actions" label={L("governance.field.hookAction")}>
+            <Select options={HOOK_ACTIONS.map((item) => ({ value: item, label: governanceOptionLabel("hookAction", item, L) }))} />
+          </Form.Item>
+        </Form>
       </Modal>
 
       <Modal
         open={dialog === "schedule"}
+        width={460}
         title={L("governance.addSchedule")}
         okText={L("governance.addSchedule")}
         cancelText={L("common.cancel")}
-        okButtonProps={{ disabled: Boolean(scheduleError) }}
-        onOk={submitSchedule}
+        confirmLoading={saving}
+        onOk={() => scheduleFormInstance.submit()}
         onCancel={closeDialog}
         destroyOnHidden
       >
-        <div className="governance-dialog">
-          <Field
+        <Form form={scheduleFormInstance} layout="vertical" onFinish={submitSchedule}>
+          <Form.Item
+            name="schedule_id"
             label={L("governance.field.scheduleId")}
-            hint={L("governance.field.scheduleIdHint")}
-            error={scheduleForm.schedule_id.trim() ? scheduleIdError : ""}
+            extra={L("governance.field.scheduleIdHint")}
+            rules={[
+              { required: true, message: L("governance.error.scheduleIdRequired") },
+              { pattern: ID_PATTERN, message: L("governance.error.idPattern") },
+            ]}
           >
-            <Input
-              status={scheduleIdError && scheduleForm.schedule_id.trim() ? "error" : ""}
-              value={scheduleForm.schedule_id}
-              onChange={(event) => setScheduleForm({ ...scheduleForm, schedule_id: event.target.value })}
-            />
-          </Field>
-          <Field
+            <Input placeholder="weekly-rescan" autoComplete="off" />
+          </Form.Item>
+          <Form.Item
+            name="cron"
             label={L("governance.field.cron")}
-            hint={L("governance.field.cronHint")}
-            error={cronError}
+            extra={L("governance.field.cronHint")}
+            rules={[
+              { required: true, message: L("governance.error.cronInvalid") },
+              {
+                validator: async (_rule, value: string) =>
+                  String(value || "").trim().split(/\s+/).length === 5
+                    ? undefined
+                    : Promise.reject(new Error(L("governance.error.cronInvalid"))),
+              },
+            ]}
           >
-            <Input
-              status={cronError ? "error" : ""}
-              value={scheduleForm.cron}
-              onChange={(event) => setScheduleForm({ ...scheduleForm, cron: event.target.value })}
-            />
-          </Field>
-          <Field label={L("governance.field.scheduleAction")}>
-            <Select
-              value={scheduleForm.action}
-              onChange={(action) => setScheduleForm({ ...scheduleForm, action })}
-              options={SCHEDULE_ACTIONS.map((item) => ({ value: item, label: governanceOptionLabel("scheduleAction", item, L) }))}
-            />
-          </Field>
-        </div>
+            <Input placeholder="0 3 * * 0" autoComplete="off" />
+          </Form.Item>
+          <Form.Item name="action" label={L("governance.field.scheduleAction")}>
+            <Select options={SCHEDULE_ACTIONS.map((item) => ({ value: item, label: governanceOptionLabel("scheduleAction", item, L) }))} />
+          </Form.Item>
+        </Form>
       </Modal>
 
       <Modal
         open={dialog === "rule"}
+        width={460}
         title={L("governance.addRule")}
         okText={L("governance.addRule")}
         cancelText={L("common.cancel")}
-        okButtonProps={{ disabled: Boolean(ruleError) }}
-        onOk={submitRule}
+        confirmLoading={saving}
+        onOk={() => ruleFormInstance.submit()}
         onCancel={closeDialog}
         destroyOnHidden
       >
-        <div className="governance-dialog">
-          <Field
+        <Form form={ruleFormInstance} layout="vertical" onFinish={submitRule}>
+          <Form.Item
+            name="rule_id"
             label={L("governance.field.ruleId")}
-            hint={L("governance.field.ruleIdHint")}
-            error={notifyForm.rule_id.trim() ? ruleIdError : ""}
+            extra={L("governance.field.ruleIdHint")}
+            rules={[
+              { required: true, message: L("governance.error.ruleIdRequired") },
+              { pattern: ID_PATTERN, message: L("governance.error.idPattern") },
+            ]}
           >
-            <Input
-              status={ruleIdError && notifyForm.rule_id.trim() ? "error" : ""}
-              value={notifyForm.rule_id}
-              onChange={(event) => setNotifyForm({ ...notifyForm, rule_id: event.target.value })}
-            />
-          </Field>
-          <Field
+            <Input placeholder="notify-on-worker-failure" autoComplete="off" />
+          </Form.Item>
+          <Form.Item
+            name="event_types"
             label={L("governance.field.eventTypes")}
-            hint={L("governance.field.eventTypesHint")}
-            error={ruleEventError}
+            extra={L("governance.field.eventTypesHint")}
+            rules={[{ required: true, message: L("governance.error.eventTypesRequired") }]}
           >
-            <Input
-              status={ruleEventError ? "error" : ""}
-              value={notifyForm.event_types}
-              onChange={(event) => setNotifyForm({ ...notifyForm, event_types: event.target.value })}
-            />
-          </Field>
-          <Field label={L("governance.field.channel")}>
-            <Select
-              value={notifyForm.channel}
-              onChange={(channel) => setNotifyForm({ ...notifyForm, channel })}
-              options={NOTIFICATION_CHANNELS.map((item) => ({ value: item, label: governanceOptionLabel("channel", item, L) }))}
-            />
-          </Field>
-          {notifyForm.channel === "webhook" ? (
-            <Field label={L("governance.field.webhookUrl")}>
-              <Input
-                value={notifyForm.webhook_url}
-                onChange={(event) => setNotifyForm({ ...notifyForm, webhook_url: event.target.value })}
-              />
-            </Field>
-          ) : null}
-        </div>
+            <Input placeholder="agent_runtime.worker_reported:failed" autoComplete="off" />
+          </Form.Item>
+          <Form.Item name="channel" label={L("governance.field.channel")}>
+            <Select options={NOTIFICATION_CHANNELS.map((item) => ({ value: item, label: governanceOptionLabel("channel", item, L) }))} />
+          </Form.Item>
+          <Form.Item noStyle shouldUpdate={(prev, next) => prev.channel !== next.channel}>
+            {({ getFieldValue }) =>
+              getFieldValue("channel") === "webhook" ? (
+                <Form.Item name="webhook_url" label={L("governance.field.webhookUrl")}>
+                  <Input placeholder="https://example.internal/hooks/netsec" autoComplete="off" />
+                </Form.Item>
+              ) : null
+            }
+          </Form.Item>
+        </Form>
       </Modal>
 
       <Modal
         open={dialog === "secret"}
+        width={460}
         title={L("governance.saveSecret")}
         okText={L("governance.saveSecret")}
         cancelText={L("common.cancel")}
-        okButtonProps={{ disabled: Boolean(secretError) }}
-        onOk={submitSecret}
+        confirmLoading={saving}
+        onOk={() => secretFormInstance.submit()}
         onCancel={closeDialog}
         destroyOnHidden
       >
-        <div className="governance-dialog">
-          <Field
+        <Form form={secretFormInstance} layout="vertical" onFinish={submitSecret}>
+          <Form.Item
+            name="name"
             label={L("governance.field.secretName")}
-            hint={L("governance.field.secretNameHint")}
-            error={secretForm.name.trim() ? secretNameError : ""}
+            extra={L("governance.field.secretNameHint")}
+            rules={[{ required: true, message: L("governance.error.secretNameRequired") }]}
           >
-            <Input
-              status={secretNameError && secretForm.name.trim() ? "error" : ""}
-              value={secretForm.name}
-              onChange={(event) => setSecretForm({ ...secretForm, name: event.target.value })}
-            />
-          </Field>
-          <Field label={L("governance.field.secretValue")} error={secretForm.value ? secretValueError : ""}>
-            <Input.Password
-              status={secretValueError && secretForm.value ? "error" : ""}
-              value={secretForm.value}
-              onChange={(event) => setSecretForm({ ...secretForm, value: event.target.value })}
-            />
-          </Field>
-        </div>
+            <Input placeholder="internal_api_token" autoComplete="off" />
+          </Form.Item>
+          <Form.Item
+            name="value"
+            label={L("governance.field.secretValue")}
+            rules={[{ required: true, message: L("governance.error.secretValueRequired") }]}
+          >
+            <Input.Password autoComplete="new-password" />
+          </Form.Item>
+        </Form>
       </Modal>
     </div>
   );
