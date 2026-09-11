@@ -41,6 +41,63 @@ def _channels(host_run, store) -> list[dict]:
     return list(_host_stage_attack_channels(host_run, (), store=store))
 
 
+def _channels_with_events(host_run, store, events) -> list[dict]:
+    return list(_host_stage_attack_channels(host_run, events, store=store))
+
+
+def test_a_target_with_its_own_layout_yields_candidates_without_a_lab_profile():
+    """Proof of non-dependence, end to end: no lab profile, no conventional index
+    path name, no framework vocabulary in play. The candidates come only from the
+    links the target itself advertises, read from a real bounded stdout artifact.
+
+    This is the counterpart to the unit-level vocabulary tests: it drives the
+    real href extractor and the real index-root detection, so it proves the
+    generic path stands on its own rather than merely asserting that a fallback
+    branch exists.
+    """
+
+    index_url = "http://target.example/app"
+    artifact = Path("artifacts") / "pytest-index-href-proof" / "app.stdout.txt"
+    artifact.parent.mkdir(parents=True, exist_ok=True)
+    artifact.write_text(
+        "<html><body>"
+        '<a href="sql-injection/">SQL</a>'
+        '<a href="path-traversal/">Traversal</a>'
+        '<a href="checkout-reviews/">Reviews</a>'
+        "</body></html>",
+        encoding="utf-8",
+    )
+    try:
+        events = [
+            SimpleNamespace(
+                event_type="agent_runtime.tool_result_recorded",
+                run_id="run-modules",
+                payload={
+                    "tool_result_envelopes": [
+                        {
+                            "command": f"curl -sS -L {index_url}/",
+                            "artifact_refs": [{"artifact_uri": str(artifact)}],
+                        }
+                    ]
+                }
+            )
+        ]
+        channels = _channels_with_events(_host_run(lab_profile_ref=""), _store(()), events)
+    finally:
+        artifact.unlink()
+        artifact.parent.rmdir()
+
+    href = {
+        ch["finding_id"]: ch
+        for ch in channels
+        if ch.get("source") == "module_index_href"
+    }
+    assert href["candidate:module-href-sql-injection"]["category"] == "sqli"
+    assert href["candidate:module-href-path-traversal"]["category"] == "path_traversal"
+    # A name this vocabulary has never seen is still a candidate.
+    assert href["candidate:module-href-checkout-reviews"]["category"] == "unclassified"
+
+
 def test_module_vocabulary_is_generic_not_framework_specific():
     """The classification table is universal web vocabulary, so it classifies a
     real target exactly as well as a lab framework."""

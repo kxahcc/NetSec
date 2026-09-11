@@ -6538,15 +6538,16 @@ def _host_stage_attack_channels(
     # happened to enumerate that run. The model must confirm, refute, or
     # downgrade every seeded module; nonexistent paths are refuted with 404
     # evidence.
+    index_suffixes = tuple(f"/{suffix}" for suffix in _INDEX_ROOT_SUFFIXES)
     index_urls = [
         str(ch.get("url") or "").strip().rstrip("/")
         for ch in channels
-        if str(ch.get("url") or "").strip().rstrip("/").endswith(("/vulnerabilities", "/challenges", "/modules"))
+        if str(ch.get("url") or "").strip().rstrip("/").endswith(index_suffixes)
     ]
     index_urls.extend(
         str(p).strip().rstrip("/")
         for p in observed_paths
-        if str(p).strip().rstrip("/").endswith(("/vulnerabilities", "/challenges", "/modules"))
+        if str(p).strip().rstrip("/").endswith(index_suffixes)
     )
     # Derive the index root from observed child paths (e.g. /vulnerabilities/xss_d/
     # proves the /vulnerabilities/ index exists), so lab module seeding does not
@@ -6554,10 +6555,15 @@ def _host_stage_attack_channels(
     # root suffix; entries themselves stay data-driven via the module profile.
     for p in observed_paths:
         low = str(p).strip().rstrip("/").lower()
-        for suffix in ("/vulnerabilities", "/challenges", "/modules"):
+        for suffix in index_suffixes:
             pos = low.find(suffix + "/")
             if pos >= 0:
                 index_urls.append(str(p).strip().rstrip("/")[: pos + len(suffix)])
+    # Content-derived index roots: any page the agent actually fetched whose
+    # links advertise several child directories. This is what lets a target whose
+    # layout is not one of the conventional index paths still produce
+    # candidates, without depending on a lab profile.
+    index_urls.extend(_observed_index_roots(events))
     _lab_profile = _host_lab_profile_ref(host_run)
     # Module-name seeding is per-project *data* (configs/lab-module-profiles.yaml
     # or an operator-supplied profile), never a code constant.  A hardcoded
@@ -9221,41 +9227,84 @@ def _module_profile_requires_observed_children(profile_path: str = "") -> bool:
         pass
     return False
 
-def _module_index_href_names(index_url: str, events: Iterable[Any]) -> list[str]:
-    """Extract module names from an observed module-index page's links.
+_INDEX_HREF_RE = re.compile(r'href=["\']([a-z0-9_.-]+)/["\']', re.I)
+_URL_IN_COMMAND_RE = re.compile(r'https?://[^\s"\']+', re.I)
+_INDEX_ROOT_MIN_CHILDREN = 2
 
-    Reads the bounded stdout artifact of tool envelopes that fetched the index
-    (e.g. /vulnerabilities/) and returns href="name/" entries. This adapts to
-    whatever module layout the target actually exposes."""
-    index_low = str(index_url or "").strip().rstrip("/").lower()
-    if not index_low:
-        return []
-    found: list[str] = []
-    seen: set[str] = set()
-    href_re = re.compile(r'href=["\']([a-z0-9_.-]+)/["\']', re.I)
+
+def _tool_envelope_command(env: Any) -> str:
+    """Flatten a tool envelope's command into a searchable string."""
+
+    if not isinstance(env, dict):
+        return ""
+    cmd = env.get("command")
+    if isinstance(cmd, list):
+        return " ".join(str(part) for part in cmd)
+    return str(cmd or "")
+
+
+def _iter_stdout_artifacts(events: Iterable[Any]) -> "Iterable[tuple[str, str]]":
+    """Yield ``(command, stdout_body)`` for every bounded stdout artifact."""
+
     for event in events:
-        payload = event.payload if isinstance(event.payload, dict) else {}
+        payload = event.payload if isinstance(getattr(event, "payload", None), dict) else {}
         for env in payload.get("tool_result_envelopes") or ():
             if not isinstance(env, dict):
                 continue
-            cmd = env.get("command")
-            if isinstance(cmd, list):
-                cmd = " ".join(str(x) for x in cmd)
-            if index_low not in str(cmd or "").lower():
-                continue
+            command = _tool_envelope_command(env)
             for artifact in (env.get("artifact_refs") or ()):
                 if not isinstance(artifact, dict) or not artifact.get("artifact_uri"):
                     continue
                 uri = str(artifact["artifact_uri"])
                 if not uri.endswith(".stdout.txt"):
                     continue
-                body = artifact_stdout(uri).lower()
-                for match in href_re.finditer(body):
-                    name = match.group(1)
-                    if name and name not in seen and re.fullmatch(r"[a-z0-9_.-]+", name):
-                        seen.add(name)
-                        found.append(name)
+                yield command, artifact_stdout(uri)
+
+
+def _module_index_href_names(index_url: str, events: Iterable[Any]) -> list[str]:
+    """Extract module names from an observed module-index page's links.
+
+    Reads the bounded stdout artifact of the tool envelope that fetched the page
+    and returns its ``href="name/"`` children, so the candidate set adapts to
+    whatever module layout the target actually exposes."""
+
+    index_low = str(index_url or "").strip().rstrip("/").lower()
+    if not index_low:
+        return []
+    found: list[str] = []
+    seen: set[str] = set()
+    for command, body in _iter_stdout_artifacts(events):
+        if index_low not in command.lower():
+            continue
+        for match in _INDEX_HREF_RE.finditer(body.lower()):
+            name = match.group(1)
+            if name and name not in seen:
+                seen.add(name)
+                found.append(name)
     return found
+
+
+def _observed_index_roots(events: Iterable[Any]) -> list[str]:
+    """Return URLs whose fetched page links to several child directories.
+
+    Generic index detection: rather than recognising a framework's index path
+    names, treat any page the agent actually fetched that advertises more than
+    one child directory as a module index.  Without this, a target whose layout
+    is not one of the conventional index paths never reaches the href path at
+    all, which is what made coverage depend on a lab profile.
+    """
+
+    roots: list[str] = []
+    seen: set[str] = set()
+    for command, body in _iter_stdout_artifacts(events):
+        if len(_INDEX_HREF_RE.findall(body.lower())) < _INDEX_ROOT_MIN_CHILDREN:
+            continue
+        for url in _URL_IN_COMMAND_RE.findall(command):
+            candidate = url.strip().rstrip("/")
+            if candidate and candidate not in seen:
+                seen.add(candidate)
+                roots.append(candidate)
+    return roots
 
 def _probe_class_hints(channels: Iterable[Any]) -> str:
     """Render class probe templates (from the declarative registry) for the
