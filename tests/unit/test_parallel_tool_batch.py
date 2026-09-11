@@ -24,8 +24,18 @@ def test_parallel_batch_ineligible_for_single_call() -> None:
     assert _parallel_tool_batch_eligible((_call("resource_read"),)) is False
 
 
+def test_parallel_batch_eligible_for_read_only_http_probes() -> None:
+    """An HTTP probe, a fingerprint and a bounded content sweep do not change
+    target state. Treating them as mutating meant a batch containing any probe
+    was executed one call at a time, so the contract's "batch 3-8 independent
+    calls per turn" instruction was not actually true."""
+
+    calls = (_call("curl_http_probe"), _call("httpx_probe"), _call("whatweb_fingerprint"))
+    assert _parallel_tool_batch_eligible(calls) is True
+
+
 def test_parallel_batch_ineligible_when_any_call_mutates() -> None:
-    calls = (_call("resource_read"), _call("curl_http_probe"))
+    calls = (_call("curl_http_probe"), _call("hydra_wordlist_brute"))
     assert _parallel_tool_batch_eligible(calls) is False
 
 

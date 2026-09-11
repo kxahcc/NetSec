@@ -328,6 +328,7 @@ MAX_RESOURCE_READS_PER_TASK = 15
 ROUTE_HEALTH_REGISTRY = RouteHealthRegistry()
 _PARALLEL_SAFE_TOOL_IDS = frozenset(
     {
+        # Metadata / control tools.
         "resource_read",
         "tool_search",
         "tool_detail",
@@ -341,9 +342,33 @@ _PARALLEL_SAFE_TOOL_IDS = frozenset(
         "knowledge_get_chunk",
         "knowledge_get_section",
         "knowledge_verify_citation",
+        # Read-only target probes.  These were previously excluded, which meant a
+        # batch containing a single probe was never parallelised: the operating
+        # contract asks for 3-8 calls per turn while the executor ran them one at
+        # a time.  Parallelism is gated on the call being non-mutating, not on it
+        # being a metadata tool -- an HTTP GET, a fingerprint or a bounded content
+        # sweep does not change target state.  Mutating or intrusive adapters
+        # (sqlmap/hydra/zap_active_scan/upload/webshell/...) stay serial.
+        "curl_http_probe",
+        "httpx_probe",
+        "whatweb_fingerprint",
+        "wafw00f",
+        "nuclei_fingerprint",
+        "nuclei_safe_templates",
+        "ffuf_content_discovery",
+        "gobuster_content_discovery",
+        "feroxbuster_content_discovery",
+        "dns_resolver",
+        "subfinder_passive",
+        "amass_passive",
+        "zap_status",
+        "zap_spider",
+        "zap_findings",
     }
 )
-_PARALLEL_TOOL_MAX_WORKERS = 3
+# The operating contract tells the model to batch 3-8 independent calls per turn;
+# three workers silently made that instruction only partly true.
+_PARALLEL_TOOL_MAX_WORKERS = 6
 _STALL_PROGRESS_THRESHOLD = 3
 _REPLAN_FAILED_TURNS_THRESHOLD = 2
 _STAGE1_OBSERVATION_WORKERS = frozenset(

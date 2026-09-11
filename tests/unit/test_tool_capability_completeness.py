@@ -30,6 +30,10 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _apply_node_tool_preference,
 )
 from netsec_control_plane.runner_helpers import _initial_messages_system  # noqa: E402
+from netsec_control_plane.runner_helpers import (  # noqa: E402
+    _PARALLEL_TOOL_MAX_WORKERS,
+    _parallel_tool_batch_eligible,
+)
 
 SPECIALIST_TOOLS = (
     "sqlmap_safe_probe",
@@ -47,6 +51,41 @@ FORBIDDEN_EXEMPLARS = ("curl", "sqlmap", "ffuf", "nuclei", "zap", "hydra", "what
 
 def _tool(name: str) -> dict:
     return {"type": "function", "function": {"name": name, "parameters": {}}}
+
+
+def _call(name: str) -> dict:
+    return {"id": f"call-{name}", "function": {"name": name, "arguments": "{}"}}
+
+
+def test_read_only_probes_are_batch_parallelizable() -> None:
+    """The contract asks for 3-8 independent calls per turn, so a batch of
+    read-only probes has to actually run in parallel. Gating parallelism on
+    "is a metadata tool" made every probe batch serial, which is why one
+    acceptance run issued 39 separate HTTP probes."""
+
+    probes = (
+        "curl_http_probe",
+        "httpx_probe",
+        "whatweb_fingerprint",
+        "ffuf_content_discovery",
+    )
+    assert _parallel_tool_batch_eligible(tuple(_call(name) for name in probes))
+
+    # Mutating or intrusive adapters stay serial, and a lone call is never a batch.
+    assert not _parallel_tool_batch_eligible(
+        (_call("curl_http_probe"), _call("sqlmap_safe_probe"))
+    )
+    assert not _parallel_tool_batch_eligible(
+        (_call("zap_active_scan"), _call("hydra_wordlist_brute"))
+    )
+    assert not _parallel_tool_batch_eligible((_call("curl_http_probe"),))
+
+
+def test_parallel_worker_pool_covers_the_advertised_batch_size() -> None:
+    """The prompt advertises batching 3-8 calls; a three-worker pool silently
+    made that instruction only partly true."""
+
+    assert _PARALLEL_TOOL_MAX_WORKERS >= 6
 
 
 def _task(host_run_agent: bool = False) -> dict:
