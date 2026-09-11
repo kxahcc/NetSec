@@ -1203,8 +1203,8 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     "host.nextAction.l4_control_validation": "评估当前证据是否足以支持有限且可回退的 L5 影响验证。",
     "host.nextAction.l5_impact_validation": "停止主动验证，提交 Evidence Judge 并生成报告草稿。",
     "host.nextAction.host_evidence_judge": "校准证据等级；证据不足时进入反思修复，成立时进入报告恢复。",
-    "host.nextAction.host_repair_reflection": "按失败归因选择重试、换工具、补充上下文或从 Checkpoint 分叉。",
-    "host.nextAction.host_checkpoint_resume": "选择可恢复 Checkpoint，并在用户确认后继续或创建独立分支。",
+    "host.nextAction.host_repair_reflection": "按失败归因选择重试、换工具、补充上下文或从检查点分叉。",
+    "host.nextAction.host_checkpoint_resume": "选择可恢复的检查点，并在用户确认后继续或创建独立分支。",
     "host.nextAction.host_report_recovery": "汇总已验证证据、未完成事项和恢复信息，形成可审核报告。",
 
     "notice.ready": "就绪。",
