@@ -76,7 +76,7 @@ export const REVIEW_ZH: Record<string, string> = {
   "governance.empty.schedules": "暂无定时任务。",
   "governance.empty.rules": "暂无通知规则。",
   "governance.empty.outbox": "暂无通知记录。",
-  "governance.empty.secrets": "暂无已保存密钥。",
+  "governance.empty.secrets": "还没有密钥。点右上角「保存密钥」添加。",
   "governance.empty.snapshots": "暂无配置快照。",
 
   // Governance: readable field labels, examples and validation messages.
@@ -119,9 +119,9 @@ export const REVIEW_ZH: Record<string, string> = {
   "governance.subtitle.secrets": "加密保存、供 Hook 或脚本按名称引用的密钥。",
   "governance.subtitle.retention": "先试运行确认范围，再执行清理；下方快照可回滚配置。",
   "governance.subtitle.discovery": "扫描本机可用的 OpenAI 兼容端点。",
-  "governance.empty.hooksCta": "还没有 Hook。点右上角「新增 Hook」创建第一条。",
-  "governance.empty.schedulesCta": "还没有定时任务。点右上角「新增定时任务」创建第一条。",
-  "governance.empty.rulesCta": "还没有通知规则。点右上角「新增规则」创建第一条。",
+  "governance.empty.hooksCta": "还没有 Hook。点右上角「添加 Hook」创建第一条。",
+  "governance.empty.schedulesCta": "还没有定时任务。点右上角「添加定时任务」创建第一条。",
+  "governance.empty.rulesCta": "还没有通知规则。点右上角「添加规则」创建第一条。",
   "governance.empty.discovery": "点右上角「发现本地 OpenAI 兼容端点」开始扫描。",
   "governance.confirmDelete": "确认删除 {name}？",
   "governance.confirmRollback": "确认回滚到快照 {name}？",
