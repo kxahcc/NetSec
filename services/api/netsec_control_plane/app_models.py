@@ -1172,6 +1172,11 @@ class AgentRuntimeSessionCockpitResponse(BaseModel):
     context_connectors: AgentRuntimeSessionCockpitContextConnectors = Field(default_factory=AgentRuntimeSessionCockpitContextConnectors)
     navigation_targets: tuple[AgentRuntimeSessionCockpitNavigationTarget, ...] = Field(default_factory=tuple)
     next_action: str = ""
+    # The projected Host phase and where it came from, so the cockpit and the
+    # session list cannot disagree about where a Host run actually is.  Empty for
+    # non-Host sessions.
+    host_phase: str = ""
+    phase_source: str = ""
     warnings: tuple[str, ...] = Field(default_factory=tuple)
     evidence_count: int = 0
     report_id: str = ""

@@ -176,7 +176,7 @@ from .conversation_memory import (
     build_conversation_memory_snapshot,
 )
 from .context_planner import _required_tool_ids
-from .host_phase import settle_host_phase
+from .host_phase import project_host_run_phase, settle_host_phase
 from .hooks import HookRegistry, dispatch_hooks
 from .schedules import ScheduleRegistry
 from .worker_registry import WorkerRegistry
@@ -12795,6 +12795,38 @@ def _distill_skill_draft_from_web_assessment(
     )
 
 
+def _cockpit_host_phase(
+    engagement_id: str,
+    *,
+    session: Any,
+    events: tuple[Any, ...],
+    runtime: Any,
+) -> tuple[str, str]:
+    """Project a Host session's phase through the single authority.
+
+    The cockpit let the UI read the phase straight off the session and focus
+    task, which are runtime projections -- so the task centre could show a
+    different phase from the conversation for the same run. Returns
+    ``(phase, source)``; ``("", "")`` for a session that is not a Host run.
+    """
+
+    host_run_id = str(getattr(session, "host_run_id", "") or "")
+    if not host_run_id:
+        return "", ""
+    try:
+        host_run = runtime.active_store.get_host_run(engagement_id, host_run_id)
+    except Exception:  # noqa: BLE001 - a projection must not fail the cockpit
+        return "", ""
+    if host_run is None:
+        return "", ""
+    node_id, node_status = _host_stage_latest_node_execution(tuple(events))
+    return project_host_run_phase(
+        run_status=str(getattr(host_run.status, "value", host_run.status) or ""),
+        node_tasks=({"node_id": node_id, "status": node_status},) if node_id else (),
+        recorded_phase=str(getattr(session, "phase", "") or ""),
+    )
+
+
 def _runtime_session_cockpit_response(
     engagement_id: str,
     *,
@@ -12903,8 +12935,16 @@ def _runtime_session_cockpit_response(
         action_candidates=action_candidates,
         graph_run=graph_run,
     )
+    host_phase, phase_source = _cockpit_host_phase(
+        engagement_id,
+        session=session,
+        events=events,
+        runtime=runtime,
+    )
     return AgentRuntimeSessionCockpitResponse(
         engagement_id=engagement_id,
+        host_phase=host_phase,
+        phase_source=phase_source,
         session=session,
         root_task=root_task,
         focus_task=focus,
