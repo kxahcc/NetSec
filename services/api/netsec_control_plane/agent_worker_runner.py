@@ -705,6 +705,34 @@ def _is_run_agent_task(task: dict[str, Any]) -> bool:
     return bool((task.get("metadata") or {}).get("host_stage_run_agent"))
 
 
+def _apply_node_tool_preference(
+    tools: list[dict[str, Any]],
+    task: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Reorder a node's tool payload without removing anything from it.
+
+    A Host node's tool policy exists to steer attention, not to amputate
+    capability: a validation node should reach for its scanners, a coordination
+    node should not.  The previous implementation *filtered* the payload, so a
+    node's policy could render an entire tool class uncallable -- host runs then
+    executed the validation nodes ~40 times and never once invoked an injection
+    scanner.  Out-of-focus tools now sort last instead of disappearing.
+    """
+
+    deprioritized = _node_blocked_tool_prefixes(task)
+    if not deprioritized:
+        return tools
+
+    def _is_deprioritized(tool: dict[str, Any]) -> bool:
+        name = str((tool.get("function") or {}).get("name") or "")
+        return any(name.startswith(prefix) for prefix in deprioritized)
+
+    return [
+        *[tool for tool in tools if not _is_deprioritized(tool)],
+        *[tool for tool in tools if _is_deprioritized(tool)],
+    ]
+
+
 def _claim_tail_messages(
     task: dict[str, Any],
     dynamic_messages: list[dict[str, Any]],
@@ -829,16 +857,10 @@ def _assemble_claimed_task_messages_and_tools(
             duplicate_tool_names,
         )
     tools = deduped_tools
-    blocked_prefixes = _node_blocked_tool_prefixes(task)
-    if blocked_prefixes:
-        tools = [
-            tool
-            for tool in tools
-            if not any(
-                str((tool.get("function") or {}).get("name") or "").startswith(prefix)
-                for prefix in blocked_prefixes
-            )
-        ]
+    # Capability completeness: a node's tool policy steers attention (see
+    # _apply_node_tool_preference) and must never remove a tool from the payload.
+    # Anything the payload cap trims stays reachable via tool_search/tool_call.
+    tools = _apply_node_tool_preference(tools, task)
     first_llm_turn = 1
     tool_schema_hash = _tool_schema_fingerprint(tools)
     recorded_schema_hash = str((task.get("metadata") or {}).get("tool_schema_hash") or "")

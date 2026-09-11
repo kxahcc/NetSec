@@ -100,12 +100,13 @@ def test_supervisor_prompt_actively_guides_parallel_decomposition() -> None:
         envelope={"system_prompt": "test", "node_phase": "web_enumeration"},
         task={"task_id": "task.supervisor", "worker_kind": "supervisor", "metadata": {}},
     )
-    stable_policy = json.loads(messages[1]["content"])
     user_payload = json.loads(messages[2]["content"])
     assert "multi_agent_strategy" in user_payload
     assert "agent_spawn" in user_payload["multi_agent_strategy"]
     assert "agent_wait" in user_payload["multi_agent_strategy"]
-    assert "agent_coordination" in stable_policy["execution_policy"]
+    # execution_policy is role-independent policy, so it leads the system
+    # message rather than the per-task payload.
+    assert "agent_coordination" in messages[0]["content"]
 
 
 def test_regular_worker_keeps_coordination_tools_but_no_master_strategy() -> None:
@@ -113,10 +114,11 @@ def test_regular_worker_keeps_coordination_tools_but_no_master_strategy() -> Non
         envelope={"system_prompt": "test", "node_phase": "web_enumeration"},
         task={"task_id": "task.web", "worker_kind": "web_surface", "metadata": {}},
     )
-    stable_policy = json.loads(messages[1]["content"])
     user_payload = json.loads(messages[2]["content"])
     assert "multi_agent_strategy" not in user_payload
-    assert "agent_coordination" in stable_policy["execution_policy"]
+    # execution_policy is role-independent policy, so it leads the system
+    # message rather than the per-task payload.
+    assert "agent_coordination" in messages[0]["content"]
 
 
 def test_supervisor_tool_ranking_prioritizes_coordination_tools() -> None:

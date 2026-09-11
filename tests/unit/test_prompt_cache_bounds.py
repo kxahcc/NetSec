@@ -470,7 +470,10 @@ def test_initial_messages_include_efficiency_contract() -> None:
     assert "Operating contract" in system
     assert "3-8 INDEPENDENT tool calls" in system
     assert "never re-read an artifact" in system.lower()
-    assert "never re-query" in system.lower()
+    # The contract must point at the registry rather than name one tool: the
+    # function list is a phase recommendation, not the full capability set.
+    assert "tool_search" in system
+    assert "tool_call" in system
 
 
 def test_initial_messages_parts_split_stable_and_dynamic() -> None:

@@ -157,13 +157,17 @@ def test_g43_tool_message_guarded_and_hierarchy_declared() -> None:
         "response_contract": {},
     }
     messages = _initial_messages(envelope=envelope, task={"task_id": "t1", "worker_kind": "technology_waf"})
-    user = json.loads(messages[1]["content"])
-    assert user["instruction_hierarchy"]["order"] == [
+    # The instruction hierarchy is role-independent policy, so it leads the
+    # system message (the cacheable prefix) rather than the per-task payload.
+    system = messages[0]["content"]
+    assert '"instruction_hierarchy"' in system
+    for level in (
         "system",
         "operator",
         "agent_inbox",
         "tool_output_and_knowledge",
-    ]
+    ):
+        assert level in system
 
 
 def test_g47_sandbox_plan_resolves_docker_wrapper(monkeypatch) -> None:

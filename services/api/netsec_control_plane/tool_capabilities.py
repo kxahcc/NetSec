@@ -597,7 +597,13 @@ def _build_platform_tool_inventory(
                 category=tool.category,
                 binary=tool.binary,
                 availability=availability,  # type: ignore[arg-type]
-                callable=tool.visible_to_llm and availability in {"available", "internal"},
+                # `callable` means "the runtime can execute this tool", which is
+                # purely an availability question.  `visible_to_llm` only decides
+                # whether the tool ships in the direct function list; a tool that
+                # is absent from that list is still reachable through
+                # tool_search/tool_detail/tool_call, so it must not be reported
+                # as unusable.
+                callable=availability in {"available", "internal"},
                 visible_to_llm=tool.visible_to_llm,
                 resolved_path=resolved_path,
                 tool_ids=(tool.id,),

@@ -1606,28 +1606,30 @@ def _node_tool_discipline(task: dict[str, Any]) -> str:
     node_id = str((task.get("metadata") or {}).get("host_stage_node") or "")
     disciplines = {
         "host_context_bootstrap": (
-            "This node only loads context and confirms the handoff. Do not run probes; "
-            "emit the bootstrap contract immediately."
+            "This node's deliverable is the bootstrap contract: load context, confirm the "
+            "handoff, emit it. Ad-hoc probing belongs to the validation nodes, so keep this "
+            "node short -- but use any tool you genuinely need to establish context."
         ),
         "web_attack_channel_review": (
-            "This node ONLY binds every handed-off attack channel into concrete validation "
-            "work orders. Do not run probes. Finish in at most 2 model turns with the "
-            "work_order JSON; missing information goes into repair_actions, not into probes."
+            "This node's deliverable is one concrete validation work order per handed-off "
+            "attack channel. Bind them all in at most 2 model turns; open questions become "
+            "repair_actions. Deep probing belongs to the validation nodes."
         ),
         "l1_service_recheck": (
-            "Reconfirm only what the handoff lacks. Run at most 1-2 bounded probes (nmap/curl) "
-            "when a port/service fact is genuinely missing, then emit the contract."
+            "This node's deliverable is the service contract. Reconfirm what the handoff "
+            "lacks with the right bounded probe for the fact that is missing, then emit it."
         ),
         "l2_hypothesis_generation": (
-            "Generate hypotheses from existing observations, Knowledge and Skills. Do not "
-            "re-enumerate the target; at most one focused knowledge/skill read, then emit work orders."
+            "This node's deliverable is hypotheses plus work orders, derived from existing "
+            "observations, Knowledge and Skills. Re-enumeration belongs to the validation nodes."
         ),
         "host_evidence_judge": (
-            "Judge the provided evidence refs only. Do not probe. Missing judgements default "
-            "to needs_evidence and do not promote anything."
+            "This node's deliverable is the judgement of the provided evidence refs. Missing "
+            "judgements default to needs_evidence and promote nothing."
         ),
         "host_report_recovery": (
-            "Summarize the run from persisted state and evidence. Do not probe; emit the summary contract."
+            "This node's deliverable is the run summary, reconstructed from persisted state "
+            "and evidence."
         ),
     }
     return disciplines.get(node_id, "")
@@ -1652,19 +1654,22 @@ def _initial_messages_system(envelope: dict[str, Any], task: dict[str, Any]) -> 
         + (
             "Operating contract (always apply):\n"
             "- Batch 3-8 INDEPENDENT tool calls in ONE model response per turn "
-            "(all curl request pairs, all resource_reads, all cve/knowledge checks "
-            "you can decide now); never emit one probe and wait - each extra turn "
+            "(every independent probe, artifact read and intelligence lookup you "
+            "can decide now); never emit one probe and wait - each extra turn "
             "re-sends the whole transcript and is pure cache-miss/cost.\n"
             "- Never re-read an artifact/tool envelope you already read this node; "
             "its content is in the observation context. A resource_read that says "
             "'already read multiple times' means move on, do not retry.\n"
-            "- Use the exposed direct tool names directly; tool_search/tool_detail "
-            "are only for the long tail of unexposed tools, never re-query a tool "
-            "already listed in the schema.\n"
-            "- After fingerprinting versioned components, call cve_lookup and "
-            "knowledge_search for the observed stack before concluding; generic "
-            "probes retrieve only when evidence is insufficient; do not retrieve "
-            "when target-bound evidence already answers the decision."
+            "- The function list carries THIS PHASE'S RECOMMENDED tools, not your "
+            "full capability. Whenever a purpose-built specialist tool exists for "
+            "the job, use it instead of hand-rolling raw requests. Search the full "
+            "registry by intent with tool_search, inspect it with tool_detail, and "
+            "invoke any registered tool by name with tool_call - do not assume an "
+            "unlisted tool is unavailable.\n"
+            "- After fingerprinting versioned components, look up the observed "
+            "stack in the intelligence and knowledge sources before concluding; "
+            "generic probes retrieve only when evidence is insufficient; do not "
+            "retrieve when target-bound evidence already answers the decision."
         )
     )
 
@@ -1680,8 +1685,10 @@ def _initial_messages_system(envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "你是本 Host Run 的持久 Run Agent（有界编排者）。你拥有该 Run 的 checkpoint、租约与滚动上下文，"
                 "负责串行推进当前节点并准备下一个节点；节点任务只是投影，不要等待其他 worker 领取它们。"
                 "每一轮都要基于已积累的观察与证据推进：先确认当前节点目标与已完成证据，再决定下一步工具或收尾；"
-                "每一轮聚焦推进一个子任务：用 3-6 个相关专业工具一次覆盖（如 sqlmap 一次跑完整注入点、ffuf 一次目录枚举、curl 一次对比请求对），"
-                "避免逐条手搓；已读过的 artifact 直接引用观察上下文，不要重复 resource_read；required 工具直接使用，不要反复 tool_search；"
+                "每一轮聚焦推进一个子任务：把该子任务里彼此独立的探测一次性批量发出（3-6 个），避免逐条手搓；"
+                "只要能完成这个动作，就优先用专用工具而不是原始请求；函数表只是本阶段的推荐集，"
+                "用 tool_search 按意图检索全部已注册工具、用 tool_call 按名调用，不要因为没有列在函数表里就当作不可用；"
+                "已读过的 artifact 直接引用观察上下文，不要重复读取；"
                 "已确认/已充分验证的通道不要再重复探测，证据足够就直接收尾产出契约。"
                 "收尾必须产出当前节点的结构化契约（含 evidence_judgements/repair_actions），不得因为单次工具"
                 "失败或一次 404/超时就把通道判死，登录墙/API/盲注类通道必须走登录处理链或替代工具后再下结论。"
@@ -1693,10 +1700,11 @@ def _initial_messages_system(envelope: dict[str, Any], task: dict[str, Any]) -> 
                 "lease and rolling context and advance nodes serially; node tasks are UI projections, never wait for "
                 "another worker to claim them. Each turn advances the current node from accumulated observations and "
                 "evidence: confirm the node goal and completed evidence before choosing the next tool or concluding. "
-                "Focus each turn on one subtask with 3-6 relevant specialist tools at once (e.g. sqlmap for an "
-                "injection point, ffuf for a directory sweep, curl for a request pair), avoid per-item hand "
-                "checks; do not re-read artifacts already in the observation context; use required tools "
-                "directly instead of repeated tool_search; do not re-verify already confirmed channels -- "
+                "Focus each turn on one subtask and fire its independent probes as one batch of 3-6 calls; "
+                "prefer a purpose-built specialist tool whenever one can perform the action; the function list "
+                "is only this phase's recommended set, so search the full registry by intent with tool_search and "
+                "invoke any registered tool by name with tool_call; do not re-read artifacts already in the "
+                "observation context; do not re-verify already confirmed channels -- "
                 "conclude as soon as evidence is sufficient."
                 "Finish only by emitting the node's structured contract (including evidence_judgements/repair_actions); "
                 "do not refute a channel on a single 404/timeout - login walls, APIs and blind-injection channels "
