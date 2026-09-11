@@ -2341,8 +2341,49 @@ def _sessions_from_tasks(
         statuses = {task.status for task in (effective_tasks or session_tasks)}
         session_paused = _session_is_explicitly_paused(events, session_id)
         host_run = next((r for r in host_runs if str(r.run_id) == str(root_task.host_run_id)), None) if root_task.host_run_id else None
-        host_run_paused = host_run is not None and str(getattr(getattr(host_run, "status", None), "value", "")) == "paused"
-        if session_paused or host_run_paused or pool_paused:
+        host_run_status = (
+            str(getattr(getattr(host_run, "status", None), "value", "")) if host_run is not None else ""
+        )
+        host_run_paused = host_run_status == "paused"
+        # Terminal state wins over any pause intent.  A session whose tasks are
+        # all finished must never be projected as "paused" just because an
+        # operator pause (or a budget-gate pool pause) was the latest control
+        # event: completed baselines were showing up as paused in the task
+        # centre and the conversation view long after their Host run
+        # succeeded.
+        terminal_statuses = {"completed", "cancelled"}
+        terminal_tasks = bool(statuses) and statuses <= terminal_statuses
+        # "Planned" leftover tasks are never-claimed materialisations; they are
+        # not work in flight, so they must not keep a finished session looking
+        # pausable.  Anything genuinely actionable (running/ready/deferred/
+        # blocked/waiting_*) still falls through to the pause projection.
+        settled = bool(statuses) and statuses <= {"completed", "cancelled", "planned"}
+        # Once the engagement has a successful Host run, leftover *ready* lane
+        # materialisations are historical noise: the daemon never claims them
+        # again (the project is structurally finished), so they must not keep a
+        # finished baseline projected as paused.  A task that is actually
+        # running still wins, and engagements whose Host run never succeeded
+        # are unaffected.
+        engagement_completed = any(
+            str(getattr(getattr(run, "status", None), "value", "")) == "succeeded"
+            for run in host_runs
+        )
+        if (
+            host_run_status == "succeeded"
+            or terminal_tasks
+            or settled
+            or (
+                engagement_completed
+                and "running" not in statuses
+                and "failed" not in statuses
+            )
+        ):
+            status: Literal["planned", "active", "paused", "completed", "failed"] = "completed"
+        elif host_run_status == "failed" or (
+            statuses and statuses <= (terminal_statuses | {"failed"}) and "failed" in statuses
+        ):
+            status = "failed"
+        elif session_paused or host_run_paused or pool_paused:
             status: Literal["planned", "active", "paused", "completed", "failed"] = "paused"
         elif "running" in statuses or "ready" in statuses:
             status: Literal["planned", "active", "paused", "completed", "failed"] = "active"
@@ -2353,10 +2394,6 @@ def _sessions_from_tasks(
             # not an operator pause; keep the session "active" so the mission
             # does not flicker to "paused" while workers are still advancing.
             status = "active"
-        elif statuses and statuses <= {"completed"}:
-            status = "completed"
-        elif "failed" in statuses:
-            status = "failed"
         else:
             status = "planned"
         sessions.append(

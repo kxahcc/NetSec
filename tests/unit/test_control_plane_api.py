@@ -2694,6 +2694,90 @@ def test_control_plane_api_controls_runtime_session_and_rejects_internal_worker_
     assert any(".supervisor.main" in item["session_id"] and not item["is_branch"] for item in conversation_rows)
 
 
+def test_terminal_session_is_not_projected_as_paused_by_a_late_pause() -> None:
+    """Completed work must not be re-labelled "paused" by stale pause intent.
+
+    The v1-final and other completed baselines kept showing "paused" in the
+    task centre and the conversation view because an operator/budget pause was
+    the latest session-control event even though every task had finished.
+    """
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-terminal-pause-precedence-1", root_domains=("example.test",))
+    )
+    engagement_id = engagement.engagement_id
+    discovered = store.ingest_discovered_assets(
+        engagement_id,
+        (
+            DiscoveredAsset(
+                asset_type=AssetType.SUBDOMAIN,
+                value="www.example.test",
+                source_id="manual-1",
+                source_type="operator_manual",
+            ),
+        ),
+    )
+    asset_id = discovered.assets[0].asset_id
+    store.approve_assets(engagement_id, (asset_id,), actor_id="operator")
+    record = store.get_engagement(engagement_id)
+    host_run = store.create_host_run(
+        HostRunRecord(
+            run_id="terminal-pause-1",
+            engagement_id=engagement_id,
+            handoff=PentestHandoff(
+                handoff_id="handoff-terminal-pause-1",
+                source_package_id="pkg-terminal-pause-1",
+                target=PentestTarget(asset_id=asset_id, host="www.example.test"),
+                approved_asset_ids=(asset_id,),
+                scope_snapshot=record.scope_snapshot,
+                run_isolation=RunIsolation(
+                    run_namespace="terminal-pause-1",
+                    evidence_namespace="evidence-terminal-pause-1",
+                    approval_queue_id="approval-terminal-pause-1",
+                ),
+            ),
+        ),
+        actor="operator",
+    )
+    store.update_host_run(
+        host_run.model_copy(
+            update={
+                "status": HostRunStatus.SUCCEEDED,
+                "completed_at": datetime.now(timezone.utc),
+            }
+        ),
+        event_type="host_run.succeeded",
+        actor="operator",
+    )
+
+    client = TestClient(create_app(store=store))
+    created = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "Completed worker",
+            "objective": "Finish, then accept a late operator pause.",
+            "actor_id": "operator",
+        },
+    ).json()["task"]
+    session_id = created["session_id"]
+
+    client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{created['task_id']}:update",
+        json={"status": "completed", "summary": "done", "actor_id": "operator"},
+    )
+    paused = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/sessions/{session_id}:pause",
+        json={"actor_id": "operator", "reason": "late pause after completion"},
+    )
+    assert paused.status_code == 200
+
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    session = next(item for item in runtime["sessions"] if item["session_id"] == session_id)
+    assert session["status"] == "completed"
+
+
 def test_control_plane_api_conversation_message_retries_terminal_worker_task() -> None:
     client = TestClient(create_app())
     engagement_id = "eng-conversation-retry-1"
