@@ -214,8 +214,14 @@ def validate_proposed_spec(item: dict[str, Any]) -> list[str]:
                 errors.append("http_marker executor requires status_codes")
             elif any(not isinstance(code, int) or code < 100 or code > 599 for code in status_codes):
                 errors.append("status_codes must contain HTTP status integers")
-        if not url_hints:
-            errors.append("executable probe specs require at least one url_hint")
+        # A page-level class has no name to guess: it declares
+        # ``url_source: observed_pages`` and runs against every page the run
+        # actually observed.  Requiring a url_hint there forced authors to invent
+        # path keywords, which is the "guess by name" pattern being removed.
+        if not url_hints and str(item.get("url_source") or "").strip().lower() != "observed_pages":
+            errors.append(
+                "executable probe specs require url_hint or url_source: observed_pages"
+            )
     cls = str(item.get("class") or "").strip()
     if cls in CLASS_PROBE_SPECS:
         errors.append("custom probe specs cannot replace built-in probe classes")

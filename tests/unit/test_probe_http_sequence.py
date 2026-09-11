@@ -207,3 +207,44 @@ def test_proposal_validation_rejects_a_write_without_a_readback() -> None:
         )
     )
     assert any("readback" in error for error in errors)
+
+
+def test_a_page_level_spec_discovers_pages_without_keyword_hints() -> None:
+    """A page-level check (missing header, inline script) has no name to guess at,
+    so it targets the pages the run actually observed. ``url_hint`` used to be
+    mandatory, which forced authors to invent path keywords."""
+
+    from netsec_control_plane.capability_probe_executor import discover_spec_urls
+
+    events = [
+        {
+            "payload": {
+                "tool_result_envelopes": [
+                    {"summary": "fetched http://t/app/index.php and http://t/static/app.js"},
+                ]
+            }
+        }
+    ]
+    urls = discover_spec_urls(events, "csp_missing", {"url_source": "observed_pages"})
+
+    assert "http://t/app/index.php" in urls
+    # A bundle is not a page: it has no response-headers check to make.
+    assert "http://t/static/app.js" not in urls
+
+
+def test_a_page_level_spec_may_omit_url_hint_at_approval() -> None:
+    from netsec_control_plane.probe_spec_registry import validate_proposed_spec
+
+    proposal = _proposal(
+        {
+            "kind": "http_sequence",
+            "steps": [{"method": "GET", "url": "{channel_url}"}],
+            "assertions": [
+                {"step": 1, "source": "header", "name": "content-security-policy", "op": "absent"}
+            ],
+        }
+    )
+    proposal["url_hint"] = []
+    proposal["url_source"] = "observed_pages"
+
+    assert validate_proposed_spec(proposal) == []

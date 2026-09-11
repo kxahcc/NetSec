@@ -706,18 +706,46 @@ def discover_class_urls(events: Iterable[Any], spec_key: str) -> list[str]:
     return found
 
 
+_PAGE_SUFFIXES = (".php", ".html", ".htm", ".asp", ".aspx", ".jsp", ".jspx", ".do", ".action")
+
+
+def _is_page_url(url: str) -> bool:
+    """True when a URL looks like a browsable document rather than an asset."""
+
+    path = urllib.parse.urlsplit(url).path.casefold()
+    if not path or path.endswith("/"):
+        return True
+    last = path.rsplit("/", 1)[-1]
+    if "." not in last:
+        return True
+    return last.endswith(_PAGE_SUFFIXES)
+
+
 def discover_spec_urls(
     events: Iterable[Any],
     spec_key: str,
     spec: dict[str, Any],
 ) -> list[str]:
-    """Find observed URLs matching an approved spec's path hints."""
+    """Find observed URLs this spec's probe should run against.
+
+    Two ways to name candidates, which compose:
+
+    * ``url_hint`` -- path fragments, for a class that lives at recognisable
+      paths; and
+    * ``url_source: observed_pages`` -- every HTTP page the run actually
+      observed, for a class whose check is page-level (a missing security header,
+      an inline script) and therefore has no name to guess at.
+
+    ``url_hint`` used to be mandatory, which forced page-level classes to invent
+    path keywords -- the "guess by name rather than by behaviour" pattern.
+    """
     hints = [
         str(hint).strip().casefold().strip("/")
         for hint in (spec.get("url_hint") or ())
         if str(hint).strip()
     ]
-    if not hints:
+    observed_pages = str(spec.get("url_source") or "").strip().lower() == "observed_pages"
+    if not hints and not observed_pages:
         return []
     # Serialize the event payload rather than relying on ``str(event)``: real
     # events are pydantic models whose repr is not guaranteed to stay stable,
@@ -735,7 +763,11 @@ def discover_spec_urls(
     for match in re.finditer(r"https?://[^\s\x22\x27<>]+", blob):
         url = match.group(0).rstrip(".,;:)]}>")
         path = urllib.parse.urlsplit(url).path.casefold().strip("/")
-        if any(hint in path or hint in url.casefold() for hint in hints):
+        if observed_pages and _is_page_url(url):
+            if url not in found:
+                found.append(url)
+            continue
+        if hints and any(hint in path or hint in url.casefold() for hint in hints):
             if url not in found:
                 found.append(url)
     return found
