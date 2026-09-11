@@ -113,6 +113,7 @@ from .runner_helpers import (
     _normalize_model_deferred_status,
     _parallel_tool_batch_eligible,
     _parse_final_model_content,
+    _prompt_prefix_diagnostics,
     _provider_from_status,
     _recorded_replay_context,
     _reflection_directive_message,
@@ -1041,6 +1042,9 @@ def _run_claimed_task_impl(
     last_turn_index = 0
     failed_call_attempts: dict[str, int] = {}
     pending_reflection: dict[str, Any] | None = None
+    # Serialized prompt of the previous model call in this claim, used for
+    # cache-prefix diagnostics (see _prompt_prefix_diagnostics).
+    previous_prompt_serialized: str | None = None
     steering_cursor = _latest_engagement_event_cursor(client, config.engagement_id)
 
     trace.stage = "approved_tool_replay"
@@ -1454,6 +1458,14 @@ def _run_claimed_task_impl(
                 raise _AgentWorkerStreamInterrupted(reason=interrupt_reason or "agent_message")
             stream_chunks: list[LLMStreamChunk] = []
             result: LLMResult | None = None
+            # Cache-prefix diagnostics for this exact request.  Comparing the
+            # serialized prompt with the previous call of the same worker tells
+            # us whether a cache miss came from a changed head, an inserted
+            # block, or just the appended turn - measured offline, no extra cost.
+            prompt_diagnostics, previous_prompt_serialized = _prompt_prefix_diagnostics(
+                messages,
+                previous_prompt_serialized,
+            )
             stream_call = getattr(provider, "chat_stream", None)
             pending_text: list[str] = []
             pending_since = time.monotonic()
@@ -1769,6 +1781,7 @@ def _run_claimed_task_impl(
                 error_type=type(exc).__name__,
                 error_message=safe_error,
                 retryable=retryable_model_error,
+                metadata={"prompt_prefix": prompt_diagnostics},
                 summary=_localized(
                     envelope,
                     f"模型调用失败：{type(exc).__name__}: {safe_error}",
@@ -1910,6 +1923,7 @@ def _run_claimed_task_impl(
             duration_ms=max(0, round((time.perf_counter() - model_call_started) * 1000)),
             usage=usage,
             cache_status=_model_cache_status(usage),
+            metadata={"prompt_prefix": prompt_diagnostics},
             summary=_localized(
                 envelope,
                 f"第 {turn_index} 轮模型调用完成，返回 {len(tool_calls)} 个工具请求。",

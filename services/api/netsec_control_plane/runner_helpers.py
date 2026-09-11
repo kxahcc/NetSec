@@ -2843,6 +2843,69 @@ def _localized(envelope: dict[str, Any], zh: str, en: str) -> str:
     """Localize platform-authored feedback without changing technical identifiers."""
 
     return zh if str(envelope.get("response_language") or "en-US") == "zh-CN" else en
+
+
+PROMPT_HEAD_SAMPLE_CHARS = 8000
+PROMPT_EXCERPT_CHARS = 60
+# Serializing an extra turn replaces the previous trailing "]}" with ",{...}]",
+# so a pure append always differs in the last couple of characters.
+PROMPT_APPEND_TOLERANCE_CHARS = 3
+
+
+def _prompt_prefix_diagnostics(
+    messages: list[dict[str, Any]],
+    previous_prompt: str | None,
+) -> tuple[dict[str, Any], str]:
+    """Fingerprint the request that is about to be sent so cache-prefix loss can
+    be attributed without another model call.
+
+    Providers bill a prompt as cached only for the byte prefix that matches a
+    previous request.  Recording, per call, (a) the hash of the whole request,
+    (b) the hash of the stable head, and (c) how many leading characters are
+    shared with the previous request of this worker, tells us whether a miss
+    came from a changed head, from an inserted block in the middle, or simply
+    from the new turn appended at the end.
+
+    Returns ``(diagnostics, serialized_prompt)``; the caller keeps the
+    serialized prompt in memory as the baseline for the next call.  Nothing is
+    written to disk here beyond the bounded diagnostics dict.
+    """
+
+    prompt = json.dumps(messages, ensure_ascii=False, separators=(",", ":"))
+    diagnostics: dict[str, Any] = {
+        "prompt_sha": hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16],
+        "prompt_chars": len(prompt),
+        "head_sha": hashlib.sha256(prompt[:PROMPT_HEAD_SAMPLE_CHARS].encode("utf-8")).hexdigest()[:16],
+        "message_count": len(messages),
+    }
+    previous = previous_prompt or ""
+    if not previous:
+        diagnostics["prefix_chars"] = 0
+        diagnostics["prefix_ratio"] = 0.0
+        diagnostics["prev_prompt_chars"] = 0
+        diagnostics["head_stable"] = False
+        diagnostics["divergence"] = "first_call"
+        return diagnostics, prompt
+
+    limit = min(len(previous), len(prompt))
+    shared = 0
+    while shared < limit and previous[shared] == prompt[shared]:
+        shared += 1
+    diagnostics["prefix_chars"] = shared
+    diagnostics["prefix_ratio"] = round(shared / limit, 4) if limit else 0.0
+    diagnostics["prev_prompt_chars"] = len(previous)
+    head_sample = min(PROMPT_HEAD_SAMPLE_CHARS, len(prompt), len(previous))
+    tolerance = PROMPT_APPEND_TOLERANCE_CHARS
+    diagnostics["head_stable"] = shared >= max(0, head_sample - tolerance)
+    if shared >= max(0, len(previous) - tolerance) and len(prompt) >= len(previous):
+        diagnostics["divergence"] = "appended"
+    elif shared < max(0, head_sample - tolerance):
+        diagnostics["divergence"] = "head_changed"
+    else:
+        diagnostics["divergence"] = "middle_changed"
+    diagnostics["prev_excerpt"] = previous[max(0, shared - PROMPT_EXCERPT_CHARS) : shared + PROMPT_EXCERPT_CHARS]
+    diagnostics["next_excerpt"] = prompt[max(0, shared - PROMPT_EXCERPT_CHARS) : shared + PROMPT_EXCERPT_CHARS]
+    return diagnostics, prompt
 def _normalize_model_deferred_status(
     normalized: dict[str, Any],
     *,

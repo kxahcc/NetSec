@@ -11,7 +11,58 @@ from netsec_control_plane.runner_helpers import (
     _bound_turn_messages,
     _bound_user_message,
     _message_content,
+    _prompt_prefix_diagnostics,
 )
+
+
+def _messages(*contents: str) -> list[dict[str, object]]:
+    return [{"role": "user", "content": content} for content in contents]
+
+
+def test_prompt_prefix_diagnostics_classifies_appended_turn() -> None:
+    """A turn appended at the end keeps the whole previous prompt as prefix."""
+
+    base = _messages("system", "task")
+    diagnostics, serialized = _prompt_prefix_diagnostics(base, None)
+    assert diagnostics["divergence"] == "first_call"
+    assert diagnostics["prefix_chars"] == 0
+
+    extended = _messages("system", "task", "observation")
+    diagnostics, _ = _prompt_prefix_diagnostics(extended, serialized)
+    assert diagnostics["divergence"] == "appended"
+    assert diagnostics["prefix_ratio"] > 0.5
+    assert diagnostics["head_stable"] is True
+
+
+def test_prompt_prefix_diagnostics_flags_head_and_middle_changes() -> None:
+    """Cache loss is attributed to the head when the stable preamble changes
+    and to the middle when only an inserted block diverges."""
+
+    base = _messages("stable system prompt " * 60, "task")
+    _, serialized = _prompt_prefix_diagnostics(base, None)
+
+    head_changed = _messages("CHANGED system prompt " * 60, "task")
+    diagnostics, _ = _prompt_prefix_diagnostics(head_changed, serialized)
+    assert diagnostics["divergence"] == "head_changed"
+    assert diagnostics["head_stable"] is False
+    assert diagnostics["next_excerpt"]
+
+    middle_changed = _messages("stable system prompt " * 60, "different task")
+    diagnostics, _ = _prompt_prefix_diagnostics(middle_changed, serialized)
+    assert diagnostics["divergence"] in {"middle_changed", "head_changed"}
+    assert diagnostics["prev_prompt_chars"] == len(serialized)
+    assert diagnostics["prompt_chars"] > 0
+
+
+def test_prompt_prefix_diagnostics_is_stable_for_identical_prompts() -> None:
+    """Identical requests report a full prefix match (maximum cache reuse)."""
+
+    prompt = _messages("system", "task", "turn")
+    _, serialized = _prompt_prefix_diagnostics(prompt, None)
+    diagnostics, second = _prompt_prefix_diagnostics(prompt, serialized)
+    assert second == serialized
+    assert diagnostics["prefix_ratio"] == 1.0
+    assert diagnostics["divergence"] == "appended"
 
 
 def test_bounded_assistant_message_truncates_reasoning_keeps_tool_calls() -> None:

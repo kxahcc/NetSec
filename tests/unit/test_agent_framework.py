@@ -779,6 +779,40 @@ def test_agent_worker_suppresses_identical_failed_call_without_invoking_tool_run
     assert "identical tool call" in observation["content"]
 
 
+def test_model_call_event_carries_prompt_prefix_diagnostics() -> None:
+    """The cache-prefix fingerprint must reach the persisted model-call record,
+    which is what R1 uses to attribute cache misses offline."""
+
+    class _RecordingHttp:
+        def __init__(self) -> None:
+            self.posts: list[tuple[str, dict]] = []
+
+        def post_json(self, path: str, payload: dict) -> dict:
+            self.posts.append((path, payload))
+            return {}
+
+    http = _RecordingHttp()
+    prefix = {"prompt_sha": "abc123", "prefix_chars": 4096, "divergence": "appended"}
+    assert agent_worker_runner_module._post_model_call_event(
+        http,
+        agent_worker_runner_module.AgentWorkerRunnerConfig(
+            control_plane_url="http://testserver",
+            engagement_id="eng-prefix-1",
+            actor_id="agent_worker_test",
+        ),
+        task_path="/engagements/eng-prefix-1/agent-runtime/tasks/task-prefix-1",
+        execution_id="exec-prefix-1",
+        turn_index=2,
+        status="completed",
+        provider_meta={"provider": "deepseek", "model": "deepseek-v4-flash"},
+        usage={"prompt_tokens": 100, "prompt_cache_hit_tokens": 90, "prompt_cache_miss_tokens": 10},
+        metadata={"prompt_prefix": prefix},
+    )
+    path, payload = http.posts[-1]
+    assert path.endswith("/model-call:record")
+    assert payload["metadata"]["prompt_prefix"] == prefix
+
+
 def test_agent_worker_failure_report_falls_back_to_lease_release() -> None:
     class _FailingReportHttp:
         def __init__(self) -> None:
