@@ -717,7 +717,7 @@ export function actionTitleLabel(
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
 ): string {
   const normalized = String(actionType || "").toLowerCase();
-  if (!normalized || !(normalized in ACTION_TYPE_KEYS)) return cleanText(fallback);
+  if (!normalized || !ACTION_TYPE_KEYS.has(normalized)) return cleanText(fallback);
   return actionTypeLabel(normalized, L);
 }
 
