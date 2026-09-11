@@ -81,7 +81,7 @@ export const REVIEW_ZH: Record<string, string> = {
 
   // Governance: readable field labels, examples and validation messages.
   "governance.field.hookId": "Hook ID（自定义标识）",
-  "governance.field.hookIdHint": "字母/数字/下划线，1–64 字。示例：notify-on-verifier-failure",
+  "governance.field.hookIdHint": "示例：notify-on-worker-failure",
   "governance.field.eventPatterns": "事件模式（逗号分隔）",
   "governance.field.eventPatternsHint": "示例：agent_runtime.worker_reported:failed, action_request.created。留空默认 agent_runtime.",
   "governance.field.hookAction": "触发动作",
@@ -266,7 +266,7 @@ export const REVIEW_EN: Record<string, string> = {
   "governance.empty.snapshots": "No config snapshots yet.",
 
   "governance.field.hookId": "Hook ID (identifier you choose)",
-  "governance.field.hookIdHint": "Letters/digits/underscore, 1-64 chars. Example: notify-on-verifier-failure",
+  "governance.field.hookIdHint": "Example: notify-on-worker-failure",
   "governance.field.eventPatterns": "Event patterns (comma separated)",
   "governance.field.eventPatternsHint": "Example: agent_runtime.worker_reported:failed, action_request.created. Defaults to agent_runtime.",
   "governance.field.hookAction": "Action",
