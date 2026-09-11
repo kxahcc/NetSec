@@ -588,7 +588,12 @@ h3 {
 }
 
 .mission-card-main {
-  min-width: 0;
+  /* A readable floor, not 0: with `overflow-wrap: anywhere` a min-width of 0
+     lets this column shrink to a single character, which is how a
+     "Host · <url>" title ended up 45px wide and 168px tall next to its action
+     buttons. The parent already wraps, so a floor of 320px simply moves the
+     column onto its own line when it cannot share the row. */
+  min-width: min(320px, 100%);
   flex: 1 1 520px;
   display: flex;
   flex-direction: column;
