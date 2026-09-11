@@ -51,14 +51,21 @@ class ProbeOutcome:
     artifact_uri: str = ""
 
 
-def _http_open(
+def _http_request(
     url: str,
     *,
     data: dict[str, str] | bytes | None = None,
     method: str | None = None,
     cookie_jar: http.cookiejar.CookieJar | None = None,
     timeout: float = 15.0,
-) -> tuple[int, list[str], str]:
+) -> tuple[int, dict[str, str], list[str], str]:
+    """Perform one request and return ``(status, headers, set_cookies, body)``.
+
+    ``headers`` keeps every response header (lower-cased) so declarative probes
+    can assert on header *absence* -- a missing ``Content-Security-Policy`` is
+    not observable in the body at all.
+    """
+
     opener = (
         urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cookie_jar))
         if cookie_jar is not None
@@ -77,11 +84,37 @@ def _http_open(
     try:
         resp = opener.open(req, timeout=timeout)
     except urllib.error.HTTPError as exc:
-        return exc.code, list(exc.headers.get_all("Set-Cookie") or ()), (exc.read() or b"").decode("utf-8", errors="replace")
+        body = (exc.read() or b"").decode("utf-8", errors="replace")
+        return (
+            exc.code,
+            {str(k).lower(): str(v) for k, v in (exc.headers.items() if exc.headers else ())},
+            list(exc.headers.get_all("Set-Cookie") or ()) if exc.headers else [],
+            body,
+        )
     except Exception as exc:  # noqa: BLE001 - best-effort probe
-        return 0, [], f"{type(exc).__name__}: {exc}"
-    headers = list(resp.headers.get_all("Set-Cookie") or ())
-    return resp.status, headers, resp.read().decode("utf-8", errors="replace")
+        return 0, {}, [], f"{type(exc).__name__}: {exc}"
+    return (
+        resp.status,
+        {str(k).lower(): str(v) for k, v in resp.headers.items()},
+        list(resp.headers.get_all("Set-Cookie") or ()),
+        resp.read().decode("utf-8", errors="replace"),
+    )
+
+
+def _http_open(
+    url: str,
+    *,
+    data: dict[str, str] | bytes | None = None,
+    method: str | None = None,
+    cookie_jar: http.cookiejar.CookieJar | None = None,
+    timeout: float = 15.0,
+) -> tuple[int, list[str], str]:
+    """Backwards-compatible wrapper: ``(status, set_cookies, body)``."""
+
+    status, _headers, set_cookies, body = _http_request(
+        url, data=data, method=method, cookie_jar=cookie_jar, timeout=timeout
+    )
+    return status, set_cookies, body
 
 
 def _extract_form_fields(html: str, url: str) -> tuple[str, dict[str, str]]:
@@ -417,6 +450,26 @@ def _sequence_assertion_holds(rule: Any, responses: list[dict[str, Any]], captur
     expected = _expand_sequence_template(str(rule.get("value") or ""), response.get("url") or "", captured)
     haystack = str(response.get("body") or "")
     status = int(response.get("status") or 0)
+    source = str(rule.get("source") or "body").strip().lower()
+    if source == "header":
+        # Header assertions exist because some classes are only observable in the
+        # response headers: a missing Content-Security-Policy never appears in the
+        # body, so a body-only check could not tell "absent" from "not checked".
+        name = str(rule.get("name") or "").strip().lower()
+        if not name:
+            return False, "header assertion requires a header name"
+        actual = str((response.get("headers") or {}).get(name) or "")
+        if op in {"absent", "not_present"}:
+            return actual == "", f"step{index} header {name} absent"
+        if op in {"present", "exists"}:
+            return actual != "", f"step{index} header {name} present"
+        if op == "contains":
+            return expected.lower() in actual.lower(), f"step{index} header {name} contains {expected!r}"
+        if op == "not_contains":
+            return expected.lower() not in actual.lower(), (
+                f"step{index} header {name} excludes {expected!r}"
+            )
+        return False, f"unsupported header assertion op {op!r}"
     if op == "contains":
         return expected in haystack, f"step{index} body contains {expected!r}"
     if op == "not_contains":
@@ -504,12 +557,16 @@ def probe_http_sequence(
                 str(key): _expand_sequence_template(str(value), channel_url, captured)
                 for key, value in body.items()
             }
-        status, _headers, text = _http_open(url, method=method, data=body, cookie_jar=jar, timeout=15.0)
+        status, headers, _set_cookies, text = _http_request(
+            url, method=method, data=body, cookie_jar=jar, timeout=15.0
+        )
         for name, rule in (step.get("capture") or {}).items():
             value = _capture_from_response(rule, text)
             if value:
                 captured[str(name)] = value
-        responses.append({"method": method, "url": url, "status": status, "body": text})
+        responses.append(
+            {"method": method, "url": url, "status": status, "headers": headers, "body": text}
+        )
 
     assertions = [rule for rule in (executor.get("assertions") or ()) if isinstance(rule, dict)]
     if not assertions:

@@ -43,12 +43,12 @@ def test_http_sequence_is_recognised_as_a_data_declared_execution_mode() -> None
 
 
 def test_http_sequence_confirms_write_then_readback(monkeypatch) -> None:
-    def fake_open(url, *, data=None, method=None, cookie_jar=None, timeout=15.0):
+    def fake_request(url, *, data=None, method=None, cookie_jar=None, timeout=15.0):
         if str(method or "").upper() == "POST":
-            return 200, [], "<html>stored</html>"
-        return 200, [], f"<html>{TOKEN}</html>"
+            return 200, {}, [], "<html>stored</html>"
+        return 200, {}, [], f"<html>{TOKEN}</html>"
 
-    monkeypatch.setattr(executor, "_http_open", fake_open)
+    monkeypatch.setattr(executor, "_http_request", fake_request)
     outcome = executor.probe_http_sequence("stored_xss", "http://target/app", _spec())
 
     assert outcome.ok is True
@@ -56,14 +56,59 @@ def test_http_sequence_confirms_write_then_readback(monkeypatch) -> None:
 
 
 def test_http_sequence_fails_when_the_marker_never_comes_back(monkeypatch) -> None:
-    def fake_open(url, *, data=None, method=None, cookie_jar=None, timeout=15.0):
-        return 200, [], "<html>nothing persisted here</html>"
+    def fake_request(url, *, data=None, method=None, cookie_jar=None, timeout=15.0):
+        return 200, {}, [], "<html>nothing persisted here</html>"
 
-    monkeypatch.setattr(executor, "_http_open", fake_open)
+    monkeypatch.setattr(executor, "_http_request", fake_request)
     outcome = executor.probe_http_sequence("stored_xss", "http://target/app", _spec())
 
     assert outcome.ok is False
     assert outcome.markers == []
+
+
+def test_http_sequence_asserts_on_response_headers(monkeypatch) -> None:
+    """A missing Content-Security-Policy never shows up in the body, so header
+    assertions are the only way that class can be confirmed or refuted."""
+
+    def fake_request(url, *, data=None, method=None, cookie_jar=None, timeout=15.0):
+        return 200, {"content-type": "text/html"}, [], "<html><script>alert(1)</script></html>"
+
+    monkeypatch.setattr(executor, "_http_request", fake_request)
+    missing = executor.probe_http_sequence(
+        "csp_missing",
+        "http://target/app",
+        {
+            "executor": {
+                "kind": "http_sequence",
+                "steps": [{"method": "GET", "url": "{channel_url}"}],
+                "assertions": [
+                    {"step": 1, "source": "header", "name": "content-security-policy", "op": "absent"},
+                    {"step": 1, "op": "contains", "value": "<script>"},
+                ],
+            }
+        },
+    )
+    assert missing.ok is True
+    assert "CSP_MISSING_CONFIRMED" in missing.markers
+
+    def fake_with_header(url, *, data=None, method=None, cookie_jar=None, timeout=15.0):
+        return 200, {"content-security-policy": "default-src 'self'"}, [], "<html></html>"
+
+    monkeypatch.setattr(executor, "_http_request", fake_with_header)
+    present = executor.probe_http_sequence(
+        "csp_missing",
+        "http://target/app",
+        {
+            "executor": {
+                "kind": "http_sequence",
+                "steps": [{"method": "GET", "url": "{channel_url}"}],
+                "assertions": [
+                    {"step": 1, "source": "header", "name": "content-security-policy", "op": "absent"}
+                ],
+            }
+        },
+    )
+    assert present.ok is False
 
 
 def test_http_sequence_refuses_a_write_without_allow_write() -> None:

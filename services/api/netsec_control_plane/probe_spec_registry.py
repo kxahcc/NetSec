@@ -109,17 +109,24 @@ def probe_spec_execution_mode(
     execution: the read-only ``http_marker`` and the declarative ``http_sequence``
     (which is read-only unless it declares ``allow_write: true``).
     """
+    executor = spec.get("executor") if isinstance(spec, dict) else None
+    # A declared executor wins over the built-in fallback.  Key membership used
+    # to short-circuit to builtin_deterministic, which meant a built-in class
+    # could never be expressed as data even when it declared its own executor --
+    # adding a class then required new code by construction.
+    if isinstance(executor, dict):
+        kind = str(executor.get("kind") or "").strip()
+        if kind == "http_marker":
+            return "bounded_http_marker"
+        # The generic multi-step primitive: write-then-read-back, no-token state
+        # change, failure counting, header-plus-execution differences.  A new
+        # class is a spec entry declaring steps and assertions; the executor
+        # implements the primitive once, so adding a class never means adding a
+        # code path.
+        if kind == "http_sequence":
+            return "http_sequence"
     if spec_key in CLASS_PROBE_SPECS:
         return "builtin_deterministic"
-    executor = spec.get("executor") if isinstance(spec, dict) else None
-    if isinstance(executor, dict) and executor.get("kind") == "http_marker":
-        return "bounded_http_marker"
-    # The generic multi-step primitive: write-then-read-back, no-token state
-    # change, failure counting, header-plus-execution differences.  A new class
-    # is a spec entry declaring steps and assertions; the executor implements the
-    # primitive once, so adding a class never means adding a code path.
-    if isinstance(executor, dict) and executor.get("kind") == "http_sequence":
-        return "http_sequence"
     return "guidance_only"
 
 
