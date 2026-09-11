@@ -705,6 +705,24 @@ def _is_run_agent_task(task: dict[str, Any]) -> bool:
     return bool((task.get("metadata") or {}).get("host_stage_run_agent"))
 
 
+def _claim_tail_messages(
+    task: dict[str, Any],
+    dynamic_messages: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Order one claim's message tail so the provider prefix survives the claim.
+
+    The persisted transcript is append-only, so putting it first makes a new
+    claim's prompt a byte-for-byte extension of the previous claim's prompt and
+    the provider can serve it from cache.  The volatile per-claim block (node
+    contract, host stage guidance, agent inbox, contract correction) changes
+    whenever the node advances or the channel workbench refreshes; it can never
+    be cached, but it must not be allowed to invalidate the transcript behind
+    it.  Guarded by ``test_volatile_block_does_not_invalidate_transcript``.
+    """
+
+    return [*_load_persisted_tool_loop_turns(task), *dynamic_messages]
+
+
 def _bound_persisted_turns(turns: list[dict[str, Any]], max_tokens: int) -> list[dict[str, Any]]:
     """Bound persisted turns to a token ceiling while staying append-only.
 
@@ -781,17 +799,23 @@ def _assemble_claimed_task_messages_and_tools(
     )
     if _agent_inbox_messages_from_task(task):
         _clear_agent_inbox(client, config, task_path=task_path, task=task)
-    # The dynamic suffix (node/context/contract) changes per node, but stays
-    # byte-stable within a node, so it must sit at a FIXED offset right after
-    # the stable prefix and BEFORE the append-only turns. Placing it after the
-    # turns would shift its offset every turn and defeat prefix caching.
-    messages.extend(dynamic_messages)
     # The persistent run-agent orchestrator reuses its accumulated tool-loop
-    # transcript across claims. Re-append the previously persisted turns so
-    # the provider prefix cache sees the same bytes on every claim instead of a
-    # freshly rebuilt transcript (which was the reason host_pentest cache-hit
-    # rate plateaued around 78% instead of climbing toward 90%+).
-    messages.extend(_load_persisted_tool_loop_turns(task))
+    # transcript across claims. Re-append the previously persisted turns so the
+    # provider prefix cache sees the same bytes on every claim instead of a
+    # freshly rebuilt transcript.
+    #
+    # The transcript is append-only, so a new claim's prompt extends the previous
+    # claim's prompt byte-for-byte and the provider can serve essentially all of
+    # it from cache -- but only while nothing volatile sits in front of it.
+    # Per-claim context (node contract, host stage guidance, agent inbox, contract
+    # correction) is volatile: it changes whenever the node advances or the
+    # channel workbench is refreshed, so it can never be cached wherever it sits.
+    # It must therefore go AFTER the transcript rather than before it. The old
+    # order put it first, so every change dragged the whole cached transcript out
+    # of the shared prefix: measured on eng_v2d_accept_20260911_dvwa_full, 20
+    # claim boundaries re-billed 520,417 characters of already-seen transcript,
+    # about 58% of that run's uncached tokens.
+    messages.extend(_claim_tail_messages(task, dynamic_messages))
     tools = native_tool_runtime_model_tools(include_knowledge=True)
     if config.dynamic_bootstrap_tools:
         tools.extend(_direct_model_tools(envelope=envelope, registry=runtime.registry, cap=64))

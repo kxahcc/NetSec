@@ -252,8 +252,81 @@ def test_reclaimed_task_rebuilds_the_same_prefix() -> None:
     ]
     assert second == first
 
-    rebuilt = [*second, *(json.dumps(turn, ensure_ascii=False, separators=(",", ":")) for turn in persisted)]
-    assert rebuilt[: len(first)] == first
+    # The runner composes a claim as [stable head, persisted transcript, volatile
+    # block]; see test_volatile_block_does_not_invalidate_transcript.
+    from netsec_control_plane.agent_worker_runner import _claim_tail_messages
+
+    def _serialize(messages: list[dict]) -> list[str]:
+        return [
+            json.dumps(message, ensure_ascii=False, separators=(",", ":"))
+            for message in messages
+        ]
+
+    head = _serialize(second_messages)
+    tail = _serialize(_claim_tail_messages(task, second_dynamic))
+    rebuilt = [*head, *tail]
+
+    # The head is byte-stable across claims, so it is the shared prefix...
+    assert rebuilt[: len(head)] == head
+    assert head == _serialize(first_messages)
+    # ...and the persisted transcript leads the volatile block, so the provider
+    # can serve it from cache on the next claim.
+    assert tail[: len(persisted)] == _serialize(persisted)
+
+
+def test_volatile_block_does_not_invalidate_transcript() -> None:
+    """Claim-boundary invariant: the persisted transcript leads the tail.
+
+    The transcript is append-only, so it belongs directly before the new turn:
+    then a new claim's prompt is a byte-for-byte extension of the previous
+    claim's prompt and the provider can serve it from cache.  The volatile
+    per-claim block (node contract, host guidance, inbox, correction prompt)
+    changes whenever the node advances or the channel workbench refreshes; it
+    can never be cached, but it must not be able to invalidate the bytes that
+    follow it.  Measured on eng_v2d_accept_20260911_dvwa_full, leading with the
+    volatile block re-billed 520,417 characters of already-seen transcript
+    across 20 claim boundaries.
+    """
+
+    from netsec_control_plane.agent_worker_runner import (
+        _PERSISTED_TRANSCRIPT_KEY,
+        _claim_tail_messages,
+    )
+
+    turns = [
+        {"role": "assistant", "content": "probe", "tool_calls": []},
+        {"role": "tool", "tool_call_id": "call-1", "content": "HTTP/1.1 200 OK"},
+    ]
+    task = {"task_id": "task-1", "metadata": {_PERSISTED_TRANSCRIPT_KEY: turns}}
+
+    def _serialize(messages: list[dict]) -> str:
+        return "".join(
+            json.dumps(message, ensure_ascii=False, separators=(",", ":"))
+            for message in messages
+        )
+
+    def _shared_prefix(left: str, right: str) -> int:
+        limit = min(len(left), len(right))
+        shared = 0
+        while shared < limit and left[shared] == right[shared]:
+            shared += 1
+        return shared
+
+    before = _claim_tail_messages(task, [{"role": "user", "content": '{"node":"a"}'}])
+    after = _claim_tail_messages(task, [{"role": "user", "content": '{"node":"b"}'}])
+
+    assert before[: len(turns)] == turns
+    assert after[: len(turns)] == turns
+    transcript_chars = len(_serialize(turns))
+    assert _shared_prefix(_serialize(before), _serialize(after)) >= transcript_chars
+
+    # Counterfactual: with the volatile block first, changing it would wipe the
+    # transcript out of the shared prefix -- the defect this guards against.
+    volatile_first = [
+        _serialize([{"role": "user", "content": '{"node":"a"}'}, *turns]),
+        _serialize([{"role": "user", "content": '{"node":"b"}'}, *turns]),
+    ]
+    assert _shared_prefix(*volatile_first) < transcript_chars
 
 
 def test_prompt_prefix_diagnostics_classifies_appended_turn() -> None:
