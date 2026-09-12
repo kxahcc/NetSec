@@ -167,7 +167,6 @@ def register_system_routes(
     # slowed every other request.  Twenty seconds of staleness on a status page
     # (and on the worker daemon's readiness read) is invisible to operators.
     system_status_cache_max_age_seconds = 20.0
-    system_status_build_lock = threading.Lock()
     system_status_build_gate = asyncio.Lock()
     _cached_stage = _make_stage_cache()
 
