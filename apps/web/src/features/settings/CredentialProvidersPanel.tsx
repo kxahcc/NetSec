@@ -1,4 +1,4 @@
-import { Button, Input, Space, Switch, Tag, Typography } from "antd";
+import { Button, Input, Space, Switch, Tag, Tooltip, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
@@ -134,14 +134,16 @@ export function CredentialProvidersPanel({
                 // as well as configured; the switch writes the operator's
                 // choice and pushes it into the adapter's environment straight
                 // away, so no file edit and no restart are needed.
-                <Space size={4}>
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {provider.enabled
-                      ? t("settings.mcp.localIntegrationEnabled")
-                      : t("settings.mcp.localIntegrationDisabled")}
-                  </Typography.Text>
+                <Tooltip
+                  title={
+                    provider.enabled
+                      ? t("settings.mcp.localIntegrationDisableHint")
+                      : t("settings.mcp.localIntegrationEnableHint")
+                  }
+                >
                   <Switch
                     size="small"
+                    aria-label={t("settings.mcp.localIntegrationToggle")}
                     checked={Boolean(provider.enabled)}
                     loading={busy === `${provider.provider_id}:enable`}
                     onChange={(checked) =>
@@ -158,7 +160,7 @@ export function CredentialProvidersPanel({
                       }, t("settings.mcp.providerCheckFailed"))
                     }
                   />
-                </Space>
+                </Tooltip>
               ) : null}
               {provider.source_url ? (
                 <Typography.Link href={provider.source_url} target="_blank" rel="noreferrer">
