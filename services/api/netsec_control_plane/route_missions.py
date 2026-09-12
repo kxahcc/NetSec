@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Literal
 from fastapi import Query, Request
@@ -32,6 +34,7 @@ from .app_helpers import (
     _mission_conversation_id,
     _mission_knowledge_selection,
     engagement_fanout_map,
+    time_list_projection,
 )
 from .app_models import (
     EngagementSkillSelectionRequest,
@@ -73,6 +76,7 @@ def register_missions_routes(
         cached = missions_view_cache.get(cache_key)
         if cached is not None:
             return cached
+        projection_started = time.monotonic()
         records = active_store.list_engagements(owner_user_id=owner)
 
         def _visible_missions(record: Any) -> tuple[Any, ...]:
@@ -84,6 +88,11 @@ def register_missions_routes(
             missions=tuple(sorted(missions, key=lambda item: (item.updated_at, item.created_at), reverse=True))
         )
         missions_view_cache.set(cache_key, result)
+        time_list_projection(
+            "missions",
+            projection_started,
+            detail=f"engagements={len(records)} missions={len(result.missions)}",
+        )
         return result
     @app.get("/engagements/{engagement_id}/missions", response_model=MissionListResponse)
     def list_engagement_missions(engagement_id: str) -> MissionListResponse:

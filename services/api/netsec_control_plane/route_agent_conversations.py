@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from fastapi import Query, Request
@@ -7,7 +9,7 @@ from .agent_conversations import (
     AgentConversationListResponse,
     build_agent_conversation_summaries_from_projection,
 )
-from .app_helpers import engagement_fanout_map
+from .app_helpers import engagement_fanout_map, time_list_projection
 # NOTE: no names from the wildcard imports are used by this module.
 
 
@@ -37,6 +39,7 @@ def register_agent_conversations_routes(
             cached = conversations_view_cache.get(cache_key)
             if cached is not None:
                 return cached
+        projection_started = time.monotonic()
         records = active_store.list_engagements(owner_user_id=owner)
 
         def _conversation_summaries(record: Any) -> tuple[Any, ...]:
@@ -58,6 +61,11 @@ def register_agent_conversations_routes(
         )
         if not include_archived:
             conversations_view_cache.set(cache_key, result)
+        time_list_projection(
+            "agent_conversations",
+            projection_started,
+            detail=f"engagements={len(records)} conversations={len(result.conversations)}",
+        )
         return result
     @app.get(
         "/engagements/{engagement_id}/agent-conversations",

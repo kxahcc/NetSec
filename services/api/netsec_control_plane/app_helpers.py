@@ -13,6 +13,8 @@ import importlib.util
 
 import json
 
+import logging
+
 import os
 
 import re
@@ -6038,6 +6040,31 @@ def _build_agent_prompt_brief(
         recommended_actions=flow_state.recommended_actions,
         citations=knowledge_hits,
     )
+
+LIST_PROJECTION_SLOW_SECONDS = 2.0
+
+_slow_projection_logger = logging.getLogger("netsec.control_plane.slow")
+
+
+def time_list_projection(stage: str, started_at: float, *, detail: str = "") -> float:
+    """P4: name the slow stage instead of leaving an unexplained 20s poll.
+
+    The Web console polls the list routes every few seconds; two samples during
+    the 2026-09-13 run showed ``/engagements`` taking >20s and >25s with no
+    stage attribution.  Every projection now reports its own elapsed time when
+    it crosses the threshold, so the next occurrence is a located fact.
+    """
+
+    elapsed = time.monotonic() - started_at
+    if elapsed >= LIST_PROJECTION_SLOW_SECONDS:
+        _slow_projection_logger.warning(
+            "slow list projection stage=%s seconds=%.2f %s",
+            stage,
+            elapsed,
+            detail,
+        )
+    return elapsed
+
 
 def _agent_context_fingerprint(payload: dict[str, Any]) -> str:
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")).encode("utf-8")

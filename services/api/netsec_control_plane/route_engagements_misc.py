@@ -96,6 +96,7 @@ from .app_helpers import (
     _successful_web_surface_asset_ids,
     engagement_fanout_map,
     build_engagement_agent_tool_catalog,
+    time_list_projection,
 )
 from .app_models import (
     ActionRequestProposalRequest,
@@ -515,6 +516,7 @@ def register_engagement_misc_routes(
         cached = engagements_view_cache.get(cache_key)
         if cached is not None:
             return cached
+        projection_started = time.monotonic()
         try:
             model_provider = active_model_config_store.get_role_status("host_pentest")
         except ValueError:
@@ -535,6 +537,11 @@ def register_engagement_misc_routes(
         summaries = engagement_fanout_map(_build_engagement_summary, records)
         result = EngagementListResponse(engagements=summaries)
         engagements_view_cache.set(cache_key, result)
+        time_list_projection(
+            "engagements",
+            projection_started,
+            detail=f"engagements={len(summaries)}",
+        )
         return result
     @app.post("/engagements", response_model=EngagementResponse)
     def create_engagement(request: Request, body: EngagementCreateRequest) -> EngagementResponse:
