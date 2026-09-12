@@ -3467,6 +3467,31 @@ _engagement_tool_catalog_cache: dict[tuple[Any, ...], tuple[float, AgentToolCapa
 _engagement_tool_catalog_cache_lock = threading.Lock()
 
 
+# Product list routes fan out over engagements (build one summary/projection per
+# engagement).  Each worker immediately needs a PostgreSQL connection, so a
+# *per-request* ``ThreadPoolExecutor(max_workers=8)`` let one request claim eight
+# connections at once and bypass the AnyIO thread bound entirely -- a burst from
+# a dozen open console tabs then exhausted the pool and produced
+# "QueuePool limit ... reached" 500s.  One shared, small pool keeps the total
+# fan-out concurrency (and therefore peak connection demand) bounded no matter
+# how many list requests arrive together.
+_ENGAGEMENT_FANOUT_POOL_LIMIT = 6
+
+_engagement_fanout_pool = ThreadPoolExecutor(
+    max_workers=_ENGAGEMENT_FANOUT_POOL_LIMIT,
+    thread_name_prefix="netsec-fanout",
+)
+
+
+def engagement_fanout_map(call: Any, records: Any) -> tuple[Any, ...]:
+    """Map one per-engagement builder over records on the shared fan-out pool."""
+
+    records = tuple(records)
+    if len(records) <= 1:
+        return tuple(call(record) for record in records)
+    return tuple(_engagement_fanout_pool.map(call, records))
+
+
 def _path_mtime_signature(path: str) -> str:
     """Return a cheap change signal for a config file the catalog reads.
 

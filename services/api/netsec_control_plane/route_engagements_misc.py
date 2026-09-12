@@ -94,6 +94,7 @@ from .app_helpers import (
     _stage1_action_lineage,
     _strings_from_any,
     _successful_web_surface_asset_ids,
+    engagement_fanout_map,
     build_engagement_agent_tool_catalog,
 )
 from .app_models import (
@@ -531,8 +532,7 @@ def register_engagement_misc_routes(
                 usage_ledger=active_store.list_model_usage(record.engagement_id),
             )
 
-        with ThreadPoolExecutor(max_workers=max(1, min(8, len(records) or 1))) as pool:
-            summaries = tuple(pool.map(_build_engagement_summary, records))
+        summaries = engagement_fanout_map(_build_engagement_summary, records)
         result = EngagementListResponse(engagements=summaries)
         engagements_view_cache.set(cache_key, result)
         return result

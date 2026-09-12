@@ -7,6 +7,7 @@ from .agent_conversations import (
     AgentConversationListResponse,
     build_agent_conversation_summaries_from_projection,
 )
+from .app_helpers import engagement_fanout_map
 # NOTE: no names from the wildcard imports are used by this module.
 
 
@@ -44,8 +45,7 @@ def register_agent_conversations_routes(
                 include_archived=include_archived,
             )
 
-        with ThreadPoolExecutor(max_workers=max(1, min(8, len(records) or 1))) as pool:
-            per_engagement = tuple(pool.map(_conversation_summaries, records))
+        per_engagement = engagement_fanout_map(_conversation_summaries, records)
         conversations = [item for group in per_engagement for item in group]
         result = AgentConversationListResponse(
             conversations=tuple(

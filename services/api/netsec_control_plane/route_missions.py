@@ -31,6 +31,7 @@ from .app_helpers import (
     _mission_conversation_graph_run_id,
     _mission_conversation_id,
     _mission_knowledge_selection,
+    engagement_fanout_map,
 )
 from .app_models import (
     EngagementSkillSelectionRequest,
@@ -77,8 +78,7 @@ def register_missions_routes(
         def _visible_missions(record: Any) -> tuple[Any, ...]:
             return _visible_mission_list(record.engagement_id)
 
-        with ThreadPoolExecutor(max_workers=max(1, min(8, len(records) or 1))) as pool:
-            per_engagement = tuple(pool.map(_visible_missions, records))
+        per_engagement = engagement_fanout_map(_visible_missions, records)
         missions = tuple(mission for group in per_engagement for mission in group)
         result = MissionListResponse(
             missions=tuple(sorted(missions, key=lambda item: (item.updated_at, item.created_at), reverse=True))
