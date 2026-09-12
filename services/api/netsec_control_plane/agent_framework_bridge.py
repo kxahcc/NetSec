@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import threading
 import ipaddress
 import json
@@ -1642,23 +1641,21 @@ def _task_specs_for_graph_node(
             )
             for spec in specs
         ]
-    env_benchmark = os.environ.get("NETSEC_BENCHMARK_MODE", "").strip().lower() in {"1", "true", "yes"}
-    benchmark_mode = env_benchmark
-    try:
-        engagement = store.get_engagement(global_state.engagement_id)
-        benchmark_mode = bool(engagement.scope_snapshot.benchmark_mode) or env_benchmark
-    except Exception:  # noqa: BLE001 - missing/invalid engagement falls back to env default
-        benchmark_mode = env_benchmark
-    if benchmark_mode:
-        # Benchmark/???? runs concentrate tokens in the main agent:
-        # knowledge/skill retrieval workers are intermediate overhead, not
-        # target evidence. The main agent still calls cve_lookup/knowledge/
-        # skill tools on demand when it actually needs them.
-        specs = [
-            spec
-            for spec in specs
-            if spec.worker_kind not in {"knowledge_retriever", "skill_loader"}
-        ]
+    # Benchmark mode deliberately does NOT change which workers materialize.
+    #
+    # It used to drop the ``knowledge_retriever``/``skill_loader`` Host
+    # enrichment specs to "concentrate tokens in the main agent".  Those two
+    # workers are the mechanism that refreshes cited Knowledge for the handoff
+    # and attaches approved Skills before the proof loop advances - exactly the
+    # capability whose absence showed up as "Host probed without using Skills or
+    # the knowledge base".  Dropping them made a benchmark run a *different*
+    # system from the product, so its numbers could not describe product
+    # behaviour, and the saving is small next to the proof-loop cost.  Cost is
+    # bounded where it belongs: the per-run budgets (including the per-subagent
+    # token/TTL budget) and the deterministic batching contract.  A benchmark
+    # engagement therefore differs from a normal engagement only by the closure
+    # protocol it declares (proof-channel submission plus machine verdict),
+    # which is what an oracle benchmark actually needs.
     return tuple(specs)
 
 

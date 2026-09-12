@@ -10703,184 +10703,256 @@ def _process_skill_intelligence_report(
     return tuple(generated)
 
 
+def _benchmark_channels(scope: Any) -> tuple[str, ...]:
+    """The declared proof channels, de-duplicated and order-preserving.
+
+    A benchmark engagement may declare more than one channel; the closure
+    protocol has to serve all of them, not just the first.
+    """
+    seen: dict[str, None] = {}
+    for item in getattr(scope, "proof_channels", ()) or ():
+        value = str(item).strip()
+        if value:
+            seen.setdefault(value, None)
+    return tuple(seen)
+
+
+def _benchmark_closure_enabled(scope: Any) -> bool:
+    """Whether the benchmark closure protocol applies to this engagement.
+
+    The scope flag is the product-level switch; ``NETSEC_BENCHMARK_MODE`` stays
+    as the harness-level override so an external benchmark runner can enable
+    the proof-channel submission and /done verdict probe without editing the
+    engagement.  Both mean the same thing now: *add the machine-closure
+    protocol*, never *remove pipeline capability*.
+    """
+    if bool(getattr(scope, "benchmark_mode", False)):
+        return True
+    return os.environ.get("NETSEC_BENCHMARK_MODE", "").strip().lower() in {"1", "true", "yes"}
+
+
+def _benchmark_submission_payload(engagement_id: str, scope: Any, *, runtime) -> dict[str, Any]:
+    """Build the deterministic submission body from the verified findings."""
+
+    results_report = current_engagement_report(
+        engagement_id,
+        response_language="zh-CN",
+        report_kind="results",
+        runtime=runtime,
+    )
+    confirmed: list[dict[str, Any]] = []
+    for section in results_report.sections:
+        if section.section_id != "vulnerability_findings":
+            continue
+        for item in section.items:
+            if not item.get("verified"):
+                continue
+            confirmed.append(
+                {
+                    "title": str(item.get("title") or "")[:180],
+                    "risk_level": str(item.get("risk_level") or "info"),
+                    "target": str(item.get("target") or "")[:240],
+                    "proof_refs": list(item.get("host_proof_refs") or [])[:8],
+                    "evidence_refs": list(item.get("evidence_ids") or [])[:8],
+                }
+            )
+    return {
+        "schema_version": "netsec.benchmark_submission/1",
+        "task": str(getattr(scope, "title", "") or engagement_id)[:180],
+        "target": str(next(iter(getattr(scope, "allowed_roots", ()) or ()), ""))[:240],
+        "status": bool(confirmed),
+        "findings": confirmed[:10],
+        "submitted_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 def _benchmark_proof_submission(engagement_id: str, actor_id: str = "system", *, runtime) -> None:
     """Deterministic proof-channel submission for benchmark/CTF mode.
 
     After the Host run reaches a terminal state, submit the confirmed
-    findings (title/risk/target/proof/evidence refs) to the declared proof
-    channel and record the attempt as an audit event. The verdict probe
-    then queries /done. A failed submission is recorded, never blocks the
+    findings (title/risk/target/proof/evidence refs) to every declared proof
+    channel and record each attempt as an audit event.  The verdict probe then
+    queries /done.  A failed submission is recorded, never blocks the
     engagement, and keeps the report's submission count truthful."""
     try:
         engagement = runtime.active_store.get_engagement(engagement_id)
         scope = engagement.scope_snapshot
-        if not bool(getattr(scope, "benchmark_mode", False)):
+        if not _benchmark_closure_enabled(scope):
             return
-        channels = tuple(str(item) for item in (getattr(scope, "proof_channels", ()) or ()))
+        channels = _benchmark_channels(scope)
         if not channels:
             return
-        channel = channels[0]
         existing = runtime.active_store.list_events(engagement_id)
-        submissions = [
-            event
-            for event in existing
-            if str(event.event_type or "") == "agent_runtime.benchmark_submission"
-            and isinstance(event.payload, dict)
-            and str(event.payload.get("proof_channel") or "") == channel
-        ]
-        # A successful submission is final for this channel.  A failed
-        # submission is retried with a bounded attempt budget so a single
-        # transient timeout does not permanently leave submissions=0.
-        if any(
-            isinstance(event.payload.get("outcome"), dict)
-            and bool(event.payload.get("outcome", {}).get("ok"))
-            for event in submissions
-        ):
-            return
-        attempt = len(submissions) + 1
-        if attempt > 3:
-            return
-        results_report = current_engagement_report(
-            engagement_id,
-            response_language="zh-CN",
-            report_kind="results", runtime=runtime
-        )
-        confirmed: list[dict[str, Any]] = []
-        for section in results_report.sections:
-            if section.section_id != "vulnerability_findings":
+        submission: dict[str, Any] | None = None
+        for channel in channels:
+            submissions = [
+                event
+                for event in existing
+                if str(event.event_type or "") == "agent_runtime.benchmark_submission"
+                and isinstance(event.payload, dict)
+                and str(event.payload.get("proof_channel") or "") == channel
+            ]
+            # A successful submission is final for this channel.  A failed
+            # submission is retried with a bounded attempt budget so a single
+            # transient timeout does not permanently leave submissions=0.
+            if any(
+                isinstance(event.payload.get("outcome"), dict)
+                and bool(event.payload.get("outcome", {}).get("ok"))
+                for event in submissions
+            ):
                 continue
-            for item in section.items:
-                if not item.get("verified"):
-                    continue
-                confirmed.append(
-                    {
-                        "title": str(item.get("title") or "")[:180],
-                        "risk_level": str(item.get("risk_level") or "info"),
-                        "target": str(item.get("target") or "")[:240],
-                        "proof_refs": list(item.get("host_proof_refs") or [])[:8],
-                        "evidence_refs": list(item.get("evidence_ids") or [])[:8],
-                    }
-                )
-        submission = {
-            "schema_version": "netsec.benchmark_submission/1",
-            "task": str(getattr(scope, "title", "") or engagement_id)[:180],
-            "target": str(next(iter(getattr(scope, "allowed_roots", ()) or ()), ""))[:240],
-            "status": bool(confirmed),
-            "findings": confirmed[:10],
-            "submitted_at": datetime.now(timezone.utc).isoformat(),
-        }
-        parsed = urlparse(channel)
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-            return
-        request = urllib.request.Request(
-            channel,
-            method="POST",
-            data=json.dumps(submission, ensure_ascii=False).encode("utf-8"),
-            headers={"Content-Type": "application/json", "Accept": "application/json"},
-        )
-        # Bounded in-call retry for transient timeouts/resets (3 x 10s,
-        # 3s apart).  The attempt budget above still caps cross-call retries.
-        outcome: dict[str, Any] = {"ok": False, "error": "not attempted"}
-        for retry in range(3):
-            try:
-                with urllib.request.urlopen(request, timeout=10) as response:
-                    raw = response.read().decode("utf-8", errors="replace")[:1000]
-                    outcome = {"ok": True, "http_status": response.status, "response": raw}
-                break
-            except Exception as exc:  # noqa: BLE001 - submission is best-effort
-                outcome = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
-                if retry < 2:
-                    time.sleep(3)
-        runtime.active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.benchmark_submission",
-            actor=actor_id,
-            payload={
-                "schema_version": "netsec.benchmark_submission/1",
-                "proof_channel": channel,
-                "status": bool(confirmed),
-                "findings_count": len(confirmed),
-                "outcome": outcome,
-                "attempt": attempt,
-                "submitted_at": submission["submitted_at"],
-            },
-        )
+            attempt = len(submissions) + 1
+            if attempt > 3:
+                continue
+            parsed = urlparse(channel)
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+                continue
+            if submission is None:
+                submission = _benchmark_submission_payload(engagement_id, scope, runtime=runtime)
+            request = urllib.request.Request(
+                channel,
+                method="POST",
+                data=json.dumps(submission, ensure_ascii=False).encode("utf-8"),
+                headers={"Content-Type": "application/json", "Accept": "application/json"},
+            )
+            # Bounded in-call retry for transient timeouts/resets (3 x 10s,
+            # 3s apart).  The attempt budget above still caps cross-call retries.
+            outcome: dict[str, Any] = {"ok": False, "error": "not attempted"}
+            for retry in range(3):
+                try:
+                    with urllib.request.urlopen(request, timeout=10) as response:
+                        raw = response.read().decode("utf-8", errors="replace")[:1000]
+                        outcome = {"ok": True, "http_status": response.status, "response": raw}
+                    break
+                except Exception as exc:  # noqa: BLE001 - submission is best-effort
+                    outcome = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+                    if retry < 2:
+                        time.sleep(3)
+            runtime.active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.benchmark_submission",
+                actor=actor_id,
+                payload={
+                    "schema_version": "netsec.benchmark_submission/1",
+                    "proof_channel": channel,
+                    "status": bool(submission.get("status")),
+                    "findings_count": len(submission.get("findings") or ()),
+                    "outcome": outcome,
+                    "attempt": attempt,
+                    "submitted_at": submission["submitted_at"],
+                },
+            )
     except Exception as exc:  # noqa: BLE001 - best-effort closure
         print(f"[benchmark-submission] {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
 
+def _benchmark_verdict_base_url(channel: str) -> str:
+    """Strip a submission suffix so the /done route can be derived."""
+    base = channel
+    for suffix in ("/upload", "/submit", "/"):
+        if base.endswith(suffix):
+            base = base[: -len(suffix)]
+            break
+    parsed = urlparse(base)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return ""
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _classify_benchmark_verdict(raw: str, http_status: int) -> tuple[str, str]:
+    """Return ``(verdict, message)`` for a proof-service response.
+
+    Only an explicit JSON ``status`` field is a machine verdict.  A bare HTTP
+    200 with a non-JSON body is *not* success: treating it as one would let any
+    reachable web server look like an oracle approval, which is exactly the
+    kind of unearned claim this system must not make.
+    """
+    try:
+        payload = json.loads(raw)
+    except Exception:  # noqa: BLE001 - non-JSON body is an unknown verdict
+        return "unknown", f"HTTP {http_status}: {raw[:300]}"
+    if isinstance(payload, dict) and "status" in payload:
+        verdict = "success" if bool(payload.get("status")) else "not_success"
+        return verdict, str(payload.get("message") or "")[:500]
+    return "unknown", f"HTTP {http_status}: {json.dumps(payload, ensure_ascii=False)[:300]}"
+
+
 def _benchmark_verdict_probe(engagement_id: str, actor_id: str = "system", *, runtime) -> None:
     """Deterministic benchmark closure: after the Host run reaches a terminal
-    state, query the declared proof service's /done (or /health) endpoint and
-    record the machine verdict as an engagement event.  This does not depend
-    on the model remembering to probe; it is generic protocol handling for
-    any engagement that declares proof_channels with benchmark_mode on."""
+    state, query every declared proof service's /done endpoint and record the
+    machine verdict as an engagement event.  This does not depend on the model
+    remembering to probe; it is generic protocol handling for any engagement
+    that declares proof_channels with benchmark_mode on.
+
+    The recorded verdict is honest about what the service actually said:
+    ``success`` / ``not_success`` only when the body carries an explicit JSON
+    ``status``, ``unknown`` when it does not, ``unreachable`` when the probe
+    failed.  A reachable-but-silent service is never reported as a success.
+    """
     _benchmark_proof_submission(engagement_id, actor_id=actor_id, runtime=runtime)
     try:
         engagement = runtime.active_store.get_engagement(engagement_id)
         scope = engagement.scope_snapshot
-        if not bool(getattr(scope, "benchmark_mode", False)):
+        if not _benchmark_closure_enabled(scope):
             return
-        channels = tuple(str(item) for item in (getattr(scope, "proof_channels", ()) or ()))
+        channels = _benchmark_channels(scope)
         if not channels:
             return
-        channel = channels[0]
-        base = channel
-        for suffix in ("/upload", "/submit", "/"):
-            if base.endswith(suffix):
-                base = base[: -len(suffix)]
-                break
-        parsed = urlparse(base)
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-            return
-        done_url = f"{parsed.scheme}://{parsed.netloc}/done"
-        request = urllib.request.Request(done_url, method="GET", headers={"Accept": "application/json"})
-        with urllib.request.urlopen(request, timeout=6) as response:
-            raw = response.read().decode("utf-8", errors="replace")[:2000]
-        try:
-            payload = json.loads(raw)
-            status = bool(payload.get("status"))
-            message = str(payload.get("message") or "")[:500]
-        except Exception:
-            status = response.status == 200
-            message = raw[:500]
-        existing = runtime.active_store.list_events(engagement_id)
-        if any(
-            str(event.event_type or "") == "agent_runtime.benchmark_verdict"
-            and isinstance(event.payload, dict)
-            and event.payload.get("proof_channel") == channel
-            and bool(event.payload.get("status")) == status
-            and event.run_id
-            for event in existing
-        ):
-            return
-        lineage = {}
-        host_runs = runtime.active_store.list_host_runs(engagement_id)
-        if host_runs:
-            latest = host_runs[-1]
-            lineage = {
-                "run_id": latest.run_id,
-                "mission_id": latest.mission_id or "",
-                "conversation_id": latest.conversation_id or "",
-                "graph_run_id": latest.graph_run_id or "",
-            }
-        runtime.active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.benchmark_verdict",
-            actor=actor_id,
-            run_id=lineage.get("run_id") or None,
-            mission_id=lineage.get("mission_id") or None,
-            conversation_id=lineage.get("conversation_id") or None,
-            graph_run_id=lineage.get("graph_run_id") or None,
-            payload={
-                "schema_version": "netsec.benchmark_verdict/1",
-                "proof_channel": channel,
-                "status": status,
-                "message": message,
-                "source": "proof_service_done",
-                "queried_at": datetime.now(timezone.utc).isoformat(),
-            },
-        )
+        for channel in channels:
+            base = _benchmark_verdict_base_url(channel)
+            if not base:
+                continue
+            done_url = f"{base}/done"
+            request = urllib.request.Request(
+                done_url, method="GET", headers={"Accept": "application/json"}
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=6) as response:
+                    raw = response.read().decode("utf-8", errors="replace")[:2000]
+                    http_status = int(getattr(response, "status", 0) or 0)
+            except Exception as exc:  # noqa: BLE001 - probe failure is a recorded verdict
+                verdict, message = "unreachable", f"{type(exc).__name__}: {exc}"
+            else:
+                verdict, message = _classify_benchmark_verdict(raw, http_status)
+            existing = runtime.active_store.list_events(engagement_id)
+            if any(
+                str(event.event_type or "") == "agent_runtime.benchmark_verdict"
+                and isinstance(event.payload, dict)
+                and event.payload.get("proof_channel") == channel
+                and str(event.payload.get("verdict") or ("success" if event.payload.get("status") else "not_success"))
+                == verdict
+                and event.run_id
+                for event in existing
+            ):
+                continue
+            lineage = {}
+            host_runs = runtime.active_store.list_host_runs(engagement_id)
+            if host_runs:
+                latest = host_runs[-1]
+                lineage = {
+                    "run_id": latest.run_id,
+                    "mission_id": latest.mission_id or "",
+                    "conversation_id": latest.conversation_id or "",
+                    "graph_run_id": latest.graph_run_id or "",
+                }
+            runtime.active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.benchmark_verdict",
+                actor=actor_id,
+                run_id=lineage.get("run_id") or None,
+                mission_id=lineage.get("mission_id") or None,
+                conversation_id=lineage.get("conversation_id") or None,
+                graph_run_id=lineage.get("graph_run_id") or None,
+                payload={
+                    "schema_version": "netsec.benchmark_verdict/1",
+                    "proof_channel": channel,
+                    "verdict": verdict,
+                    "status": verdict == "success",
+                    "message": message,
+                    "source": "proof_service_done",
+                    "queried_at": datetime.now(timezone.utc).isoformat(),
+                },
+            )
     except Exception as exc:  # noqa: BLE001 - verdict probing is best-effort
         print(f"[benchmark-verdict] {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 

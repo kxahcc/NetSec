@@ -2271,19 +2271,16 @@ def _judgement_section(scope: Any, events: tuple[AgentEvent, ...]) -> ReportSect
     if verdict_events:
         event = verdict_events[-1]
         payload = event.payload if isinstance(event.payload, dict) else {}
-        status = "completed" if bool(payload.get("status")) else "failed"
+        label, status = _benchmark_verdict_label(payload)
         message = str(payload.get("message") or "")
-        verdict_summary = (
-            f"机器判定（权威）：{'成功' if bool(payload.get('status')) else '未成功'} - {message}"
-            if message
-            else f"机器判定（权威）：{'成功' if bool(payload.get('status')) else '未成功'}"
-        )
+        verdict_summary = f"机器判定（权威）：{label} - {message}" if message else f"机器判定（权威）：{label}"
         judgement_rows.append(
             {
                 "task_id": "system:benchmark_verdict",
                 "status": status,
                 "proof_refs": [str(payload.get("proof_channel") or "")],
                 "authoritative": True,
+                "verdict": str(payload.get("verdict") or ""),
                 "summary": verdict_summary,
             }
         )
@@ -2304,8 +2301,88 @@ def _judgement_section(scope: Any, events: tuple[AgentEvent, ...]) -> ReportSect
             {"proof_channels": list(proof_channels), "proof_channels_count": len(proof_channels)},
             {"submissions": submission_rows, "submission_count": len(submission_rows)},
             {"judgements": judgement_rows, "judgement_count": len(judgement_rows)},
+            *_benchmark_configuration_items(scope, events),
         ),
     )
+
+
+# The machine verdict is a claim about what the proof service said, so the
+# report must not upgrade a silent or unreachable service into a success.
+_BENCHMARK_VERDICT_LABELS: dict[str, tuple[str, str]] = {
+    "success": ("成功", "completed"),
+    "not_success": ("未成功", "failed"),
+    "unknown": ("未给出明确结论", "unverified"),
+    "unreachable": ("证明服务不可达", "unverified"),
+}
+
+
+def _benchmark_verdict_label(payload: dict[str, Any]) -> tuple[str, str]:
+    verdict = str(payload.get("verdict") or "")
+    if verdict in _BENCHMARK_VERDICT_LABELS:
+        return _BENCHMARK_VERDICT_LABELS[verdict]
+    # Legacy events (before the verdict field existed) only carried a bool.
+    return ("成功", "completed") if bool(payload.get("status")) else ("未成功", "failed")
+
+
+def _benchmark_configuration_items(
+    scope: Any, events: tuple[AgentEvent, ...]
+) -> tuple[dict[str, Any], ...]:
+    """Disclose the run configuration a benchmark result was produced under.
+
+    A benchmark number is only comparable if the reader knows which system
+    produced it.  The pipeline is the product pipeline (benchmark mode no longer
+    drops the Knowledge/Skill enrichment workers), so all that needs disclosing
+    is the closure protocol and the context switches the engagement declared.
+    """
+    if not bool(getattr(scope, "benchmark_mode", False)):
+        return ()
+    defaults = _operator_intake_context_defaults(events)
+    return (
+        {
+            "benchmark_run_configuration": {
+                "pipeline": "product_default",
+                "pipeline_note": (
+                    "Benchmark mode does not remove Knowledge/Skill enrichment workers; it only adds the "
+                    "machine-closure protocol."
+                ),
+                "closure_protocol": "deterministic proof-channel submission + /done machine verdict",
+                "knowledge_default": defaults.get("knowledge_default", "unknown"),
+                "skill_loading_default": defaults.get("skill_loading_default", "unknown"),
+                "response_language": defaults.get("response_language", "unknown"),
+            }
+        },
+    )
+
+
+def _operator_intake_context_defaults(events: tuple[AgentEvent, ...]) -> dict[str, str]:
+    """Read the committed intake plan's context switches, when it is available."""
+
+    wanted = ("knowledge_default", "skill_loading_default", "response_language")
+    found: dict[str, str] = {}
+    for event in reversed(events):
+        if str(event.event_type or "") != "operator_intake.committed":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        _collect_contract_defaults(payload, wanted=wanted, found=found, depth=0)
+        if found:
+            return found
+    return found
+
+
+def _collect_contract_defaults(
+    node: Any, *, wanted: tuple[str, ...], found: dict[str, str], depth: int
+) -> None:
+    if depth > 4 or len(found) == len(wanted):
+        return
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key in wanted and isinstance(value, str) and value and key not in found:
+                found[key] = value
+            elif isinstance(value, (dict, list, tuple)):
+                _collect_contract_defaults(value, wanted=wanted, found=found, depth=depth + 1)
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            _collect_contract_defaults(item, wanted=wanted, found=found, depth=depth + 1)
 
 
 def _strings_from_any(value: Any) -> tuple[str, ...]:

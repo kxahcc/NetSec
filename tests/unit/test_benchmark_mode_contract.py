@@ -1,0 +1,154 @@
+"""Benchmark mode is a closure protocol, not a different pipeline.
+
+Two defects drove these tests:
+
+1. Benchmark mode used to drop the ``knowledge_retriever``/``skill_loader``
+   Host enrichment specs to "concentrate tokens in the main agent".  Those two
+   workers are what refresh cited Knowledge and attach approved Skills before
+   the Host proof loop advances, so a benchmark run silently exercised a
+   *weaker* system than the product and its numbers could not describe product
+   behaviour.
+2. The machine verdict treated any non-JSON HTTP 200 from the proof service as
+   success, so a reachable-but-silent web server could be recorded as an oracle
+   approval.  A benchmark verdict is a claim about what the oracle said, and a
+   missing answer is not an answer.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from netsec_control_plane.app import (
+    _benchmark_channels,
+    _benchmark_closure_enabled,
+    _benchmark_verdict_base_url,
+    _classify_benchmark_verdict,
+)
+from netsec_control_plane.reporting import _judgement_section
+from netsec_control_plane.store import AgentEventView
+
+BRIDGE = (
+    Path(__file__).resolve().parents[2]
+    / "services"
+    / "api"
+    / "netsec_control_plane"
+    / "agent_framework_bridge.py"
+)
+
+
+def test_benchmark_mode_does_not_remove_host_enrichment_workers() -> None:
+    """The materializer must not filter worker specs on the benchmark flag."""
+
+    source = BRIDGE.read_text(encoding="utf-8-sig")
+    assert 'if spec.worker_kind not in {"knowledge_retriever", "skill_loader"}' not in source
+    assert "Benchmark mode deliberately does NOT change which workers materialize" in source
+    # The specs themselves are still built unconditionally for the Host node.
+    factory = source.split("def _task_specs_for_graph_node(", 1)[1]
+    host_branch = factory.split('elif call.node_id == "host_pentest":', 1)[1]
+    assert 'worker_kind="knowledge_retriever"' in host_branch
+    assert 'worker_kind="skill_loader"' in host_branch
+
+
+def test_benchmark_closure_needs_the_scope_flag_or_the_harness_override(monkeypatch) -> None:
+    class _Scope:
+        def __init__(self, flag: bool) -> None:
+            self.benchmark_mode = flag
+
+    monkeypatch.delenv("NETSEC_BENCHMARK_MODE", raising=False)
+    assert _benchmark_closure_enabled(_Scope(True)) is True
+    assert _benchmark_closure_enabled(_Scope(False)) is False
+
+    # The harness-level override keeps working without editing the engagement.
+    monkeypatch.setenv("NETSEC_BENCHMARK_MODE", "true")
+    assert _benchmark_closure_enabled(_Scope(False)) is True
+
+
+def test_every_declared_proof_channel_is_served() -> None:
+    class _Scope:
+        proof_channels = (
+            "http://oracle.test/upload",
+            "http://oracle-two.test/submit",
+            "http://oracle.test/upload",
+            "   ",
+        )
+
+    assert _benchmark_channels(_Scope()) == (
+        "http://oracle.test/upload",
+        "http://oracle-two.test/submit",
+    )
+    assert _benchmark_verdict_base_url("http://oracle.test/upload") == "http://oracle.test"
+    assert _benchmark_verdict_base_url("http://oracle.test") == "http://oracle.test"
+    assert _benchmark_verdict_base_url("not-a-url") == ""
+
+
+def test_machine_verdict_is_honest_about_silent_services() -> None:
+    assert _classify_benchmark_verdict(json.dumps({"status": True, "message": "solved"}), 200) == (
+        "success",
+        "solved",
+    )
+    assert _classify_benchmark_verdict(json.dumps({"status": False}), 200) == ("not_success", "")
+    # A reachable service that says nothing is NOT an approval.
+    assert _classify_benchmark_verdict("<html>hello</html>", 200)[0] == "unknown"
+    assert _classify_benchmark_verdict(json.dumps({"ok": 1}), 200)[0] == "unknown"
+
+
+def _event(payload: dict) -> AgentEventView:
+    from datetime import datetime, timezone
+
+    return AgentEventView(
+        event_id="evt_bench",
+        event_type="agent_runtime.benchmark_verdict",
+        actor="system",
+        created_at=datetime.now(timezone.utc),
+        payload=payload,
+    )
+
+
+def _judgements(section) -> list[dict]:
+    rows: list[dict] = []
+    for item in section.items:
+        rows.extend(item.get("judgements") or [])
+    return rows
+
+
+def test_report_labels_unknown_and_unreachable_verdicts_without_claiming_success() -> None:
+    from types import SimpleNamespace
+
+    scope = SimpleNamespace(
+        proof_channels=("http://oracle.test/upload",), benchmark_mode=True
+    )
+    unknown = _judgement_section(
+        scope, (_event({"proof_channel": "http://oracle.test/upload", "verdict": "unknown", "status": False, "message": "HTTP 200: <html>"}),)
+    )
+    row = _judgements(unknown)[0]
+    assert row["status"] == "unverified"
+    assert "未给出明确结论" in row["summary"]
+
+    unreachable = _judgement_section(
+        scope,
+        (_event({"proof_channel": "http://oracle.test/upload", "verdict": "unreachable", "status": False, "message": "URLError"}),),
+    )
+    assert _judgements(unreachable)[0]["status"] == "unverified"
+    assert "不可达" in _judgements(unreachable)[0]["summary"]
+
+    ok = _judgement_section(
+        scope,
+        (_event({"proof_channel": "http://oracle.test/upload", "verdict": "success", "status": True, "message": "solved"}),),
+    )
+    assert _judgements(ok)[0]["status"] == "completed"
+
+
+def test_benchmark_report_discloses_the_run_configuration() -> None:
+    from types import SimpleNamespace
+
+    scope = SimpleNamespace(proof_channels=("http://oracle.test/upload",), benchmark_mode=True)
+    section = _judgement_section(scope, ())
+    configs = [item["benchmark_run_configuration"] for item in section.items if "benchmark_run_configuration" in item]
+    assert configs, "a benchmark result must disclose the configuration it was produced under"
+    assert configs[0]["pipeline"] == "product_default"
+    assert "/done machine verdict" in configs[0]["closure_protocol"]
+
+    # Ordinary engagements stay quiet.
+    plain = _judgement_section(SimpleNamespace(proof_channels=(), benchmark_mode=False), ())
+    assert not any("benchmark_run_configuration" in item for item in plain.items)
