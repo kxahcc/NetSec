@@ -246,11 +246,17 @@ class SkillRegistry:
         # probes one path per indexed entry, so the first /system/status after
         # a restart paid 13s of cold-cache ``stat`` calls.  The snapshot below
         # is validated by ``_catalog_root_signature`` before it is trusted.
-        self._catalog_cache_path = (
-            Path(catalog_cache_path)
-            if catalog_cache_path is not None
-            else Path("runtime/state/skill-catalog-cache.json")
-        )
+        # Only the process-wide library registry (constructed without an
+        # explicit root) shares the deployed sidecar.  A registry built around
+        # one root -- a disposable test tree, a per-run directory -- keeps its
+        # catalog in memory, so a temporary root can never leave an entry
+        # behind in the runtime state that every later start would reload.
+        if catalog_cache_path is not None:
+            self._catalog_cache_path: Path | None = Path(catalog_cache_path)
+        elif root is None:
+            self._catalog_cache_path = Path("runtime/state/skill-catalog-cache.json")
+        else:
+            self._catalog_cache_path = None
 
     def _overlay_root(self) -> Path | None:
         user_id = _ACTIVE_USER_OVERLAY.get()
@@ -667,6 +673,8 @@ class SkillRegistry:
         return tuple(loaded), snapshotable
 
     def _read_catalog_cache(self) -> dict[str, Any]:
+        if self._catalog_cache_path is None:
+            return {}
         try:
             payload = json.loads(self._catalog_cache_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
@@ -676,6 +684,8 @@ class SkillRegistry:
         return payload
 
     def _load_persisted_catalog(self, root: Path, signature: list[list[Any]]) -> tuple[NetSecSkill, ...] | None:
+        if self._catalog_cache_path is None:
+            return None
         payload = self._read_catalog_cache()
         roots = payload.get("roots")
         entry = roots.get(str(root)) if isinstance(roots, dict) else None
@@ -696,10 +706,15 @@ class SkillRegistry:
         signature: list[list[Any]],
         skills: tuple[NetSecSkill, ...],
     ) -> None:
+        if self._catalog_cache_path is None:
+            return
         try:
             payload = self._read_catalog_cache()
             roots = payload.get("roots")
             roots = dict(roots) if isinstance(roots, dict) else {}
+            # Drop entries whose root no longer exists, so a removed collection
+            # (or a disposable root) cannot accumulate in the sidecar forever.
+            roots = {name: value for name, value in roots.items() if Path(name).exists()}
             roots[str(root)] = {
                 "signature": signature,
                 "skills": [skill.model_dump(mode="json") for skill in skills],

@@ -132,3 +132,14 @@ def test_skill_catalog_snapshot_uses_index_signature_for_vendor_collection(tmp_p
     third, third_scans = _counting_registry(skills_root, cache_path)
     assert third.list_skills()[0].summary == "Vendor updated."
     assert len(third_scans) == 1, "a rewritten index must invalidate the snapshot"
+
+
+def test_explicit_root_registry_keeps_its_catalog_in_memory(tmp_path: Path) -> None:
+    """A disposable root must not leave an entry in the deployed sidecar."""
+
+    _write_skill(tmp_path / "skills", "alpha")
+    registry = SkillRegistry(tmp_path / "skills")
+
+    assert registry._catalog_cache_path is None
+    assert [skill.name for skill in registry.list_skills()] == ["alpha"]
+    assert not (tmp_path / "runtime" / "state" / "skill-catalog-cache.json").exists()
