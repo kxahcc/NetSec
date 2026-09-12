@@ -11,6 +11,7 @@ import type { ModelProviderCapabilityCatalog, ModelProviderCheckResponse, RoleMo
 import { providerFamilyLabel, shortStatusLabel, type ApiProviderPreset } from "./settings-support";
 import type { L10n, McpConnectorForm, RoleModelForm, RunAction, SettingsPageProps } from "./settings-types";
 import { SettingsFormGrid } from "./SettingsFormGrid";
+import { CredentialProvidersPanel } from "./CredentialProvidersPanel";
 
 type ProviderPresetMap = Map<string, ApiProviderPreset>;
 
@@ -325,6 +326,7 @@ export function McpConnectorFormPanel({
   const ready = connector?.availability === "configured";
   return (
     <Form layout="vertical" size="large" component="div" className="settings-antd-form">
+      <CredentialProvidersPanel t={t} runAction={runAction} />
       {connector ? (
         <>
           <Descriptions size="small" column={{ xs: 1, sm: 3 }}>

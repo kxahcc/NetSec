@@ -843,3 +843,25 @@
   align-items: center;
   gap: 0.4rem;
 }
+
+/* Service (provider) list: same card rhythm as the connector credential rows,
+   with the two explicit checks and their results on the same line. */
+.credential-providers {
+  margin-bottom: 1rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+  border-radius: 10px;
+  background: var(--ant-color-fill-quaternary, #fafafa);
+}
+
+.credential-provider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+}
+
+.credential-provider-row:first-of-type {
+  border-top: none;
+}

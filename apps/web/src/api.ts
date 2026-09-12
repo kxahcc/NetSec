@@ -1039,6 +1039,9 @@ export const api = {
     }),
   deleteSecret: (name: string) => requestJson(`/secrets/${encodeURIComponent(name)}`, { method: "DELETE" }),
   rotateSecrets: () => requestJson("/secrets:rotate", { method: "POST" }),
+  credentialProviders: () => requestJson("/credential-providers"),
+  checkCredentialProvider: (providerId: string, kind: "reachable" | "usable") =>
+    requestJson(`/credential-providers/${encodeURIComponent(providerId)}:check?kind=${kind}`, { method: "POST" }),
   runRetention: (dryRun: boolean) =>
     requestJson(`/retention:run?dry_run=${dryRun}`, { method: "POST" }),
   configAudit: () => requestJson("/config/audit"),

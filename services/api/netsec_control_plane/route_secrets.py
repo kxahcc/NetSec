@@ -7,6 +7,8 @@ from typing import Any
 from netsec_v2_contracts import ContractViolation
 from .mcp_secrets import MCP_SECRET_SPECS, mirror_secret, mirror_secret_store, unmirror_secret
 from .secret_store import normalize_owner
+from .credential_providers import PROVIDERS, provider_rows
+from .provider_checks import check_reachability, check_usability
 
 
 def register_secrets_routes(
@@ -90,3 +92,57 @@ def register_secrets_routes(
         mirror_summary = mirror_secret_store(active_secret_store)
         _audit_governance("secret.rotated", {**result, "mcp_dotenv": mirror_summary})
         return {**result, "mcp_dotenv": mirror_summary}
+
+    @app.get("/credential-providers")
+    def list_credential_providers() -> dict[str, Any]:
+        """The service list an operator configures: state, keys, where to get them."""
+
+        _require_admin()
+        configured = set(active_secret_store.list_names())
+        rows = provider_rows(configured=tuple(configured))
+        for row in rows:
+            row["keys"] = [
+                {
+                    "name": name,
+                    "configured": name in configured,
+                    "required": name in (row.get("required_keys") or ()),
+                }
+                for name in (row.get("keys") or ())
+            ]
+        return {"providers": rows, "public_sources": _public_sources()}
+
+    @app.post("/credential-providers/{provider_id}:check")
+    def check_credential_provider(provider_id: str, kind: str = "reachable") -> dict[str, Any]:
+        """Reachability or usability for one provider.
+
+        ``reachable`` asks whether the service answers; ``usable`` asks whether
+        the configured key is accepted.  The two are separate because they fail
+        for different reasons, and a provider without a built-in probe says so
+        instead of reporting a verified key it never verified.
+        """
+
+        _require_admin()
+        if provider_id not in PROVIDERS:
+            raise ContractViolation(f"unknown credential provider {provider_id}")
+        if kind not in {"reachable", "usable"}:
+            raise ContractViolation("kind must be 'reachable' or 'usable'")
+        if kind == "reachable":
+            result = check_reachability(provider_id)
+        else:
+            values: dict[str, str] = {}
+            for name in PROVIDERS[provider_id].keys:
+                try:
+                    values[name] = active_secret_store.get_secret(name)
+                except Exception:  # noqa: BLE001 - an absent key is a valid state
+                    values[name] = ""
+            result = check_usability(provider_id, values)
+        _audit_governance("credential_provider.checked", result)
+        return result
+
+
+def _public_sources() -> list[dict[str, Any]]:
+    return [
+        {"provider_id": provider.provider_id, "label": provider.label, "purpose": provider.purpose}
+        for provider in PROVIDERS.values()
+        if provider.public
+    ]
