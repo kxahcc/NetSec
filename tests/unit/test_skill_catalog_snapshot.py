@@ -47,7 +47,7 @@ def _frontmatter(name: str, *, summary: str = "Snapshot regression Skill.") -> s
 
 def _write_skill(root: Path, name: str, *, summary: str = "Snapshot regression Skill.") -> Path:
     directory = root / name
-    directory.mkdir(parents=True)
+    directory.mkdir(parents=True, exist_ok=True)
     path = directory / "SKILL.md"
     path.write_text(f"---\n{_frontmatter(name, summary=summary)}---\n# {name}\n", encoding="utf-8")
     return path

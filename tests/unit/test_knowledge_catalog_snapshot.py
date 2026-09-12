@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
 
-from netsec_knowledge_service import KnowledgeCatalogStore, KnowledgeStatus  # noqa: E402
+from netsec_knowledge_service import KnowledgeCatalogStore, KnowledgeRegistry, KnowledgeStatus  # noqa: E402
 from netsec_knowledge_service import registry as knowledge_registry  # noqa: E402
 
 
@@ -43,6 +43,7 @@ def _store(runtime_root: Path, cache_path: Path) -> KnowledgeCatalogStore:
         runtime_root=runtime_root,
         index_snapshot_path=runtime_root / "INDEX.json",
         catalog_cache_path=cache_path,
+        registry=KnowledgeRegistry(root=runtime_root),
     )
 
 
