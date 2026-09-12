@@ -827,7 +827,9 @@ def _build_platform_tool_inventory(
                 registered=bool(integration_ids),
                 callable=enabled and bool(integration_ids),
                 visible_to_llm=enabled and bool(integration_ids),
-                resolved_path=address or None,
+                # The address is the row's "binary" (what the runtime talks to);
+                # repeating it as resolved_path printed it twice in the table.
+                resolved_path=None,
                 tool_ids=integration_ids,
                 phases=("web_enumeration", "validation"),
                 risk_level=str(integration["risk_level"]),
