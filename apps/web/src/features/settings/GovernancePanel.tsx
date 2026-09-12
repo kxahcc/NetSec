@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PlusOutlined, DeleteOutlined, ReloadOutlined } from "@ant-design/icons";
-import { Alert, Button, Form, Input, Modal, Popconfirm, Select, Space, Tag } from "antd";
+import { Alert, AutoComplete, Button, Form, Input, Modal, Popconfirm, Select, Space, Tag } from "antd";
 
 import { api } from "../../api";
 import type { RunAction } from "../tasks/task-center-support";
@@ -209,6 +209,8 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
   const rules = (notifyQuery.data as { rules?: { rule_id: string; event_types: string[]; channel: string }[] } | undefined)?.rules;
   const outbox = (outboxQuery.data as { notifications?: { event_type: string; channel: string; message: string }[] } | undefined)?.notifications;
   const secrets = (secretsQuery.data as { secrets?: string[] } | undefined)?.secrets;
+  const credentialSpecs =
+    (secretsQuery.data as { specs?: { name: string; label: string; required: boolean }[] } | undefined)?.specs || [];
   const snapshots = (auditQuery.data as { snapshots?: { snapshot_id: string; path: string }[] } | undefined)?.snapshots;
 
   return (
@@ -599,7 +601,21 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
             extra={L("governance.field.secretNameHint")}
             rules={[{ required: true, message: L("governance.error.secretNameRequired") }]}
           >
-            <Input placeholder="internal_api_token" autoComplete="off" />
+            {/* Known credentials are offered with their purpose so an operator
+                does not have to recall an exact env-var name; free text still
+                works for anything not in the registry. */}
+            <AutoComplete
+              options={credentialSpecs.map((spec) => ({
+                value: spec.name,
+                label: `${spec.name} · ${spec.label}${spec.required ? "" : ` · ${L("settings.mcp.credentialOptional")}`}`,
+              }))}
+              filterOption={(input, option) =>
+                String(option?.value || "").toLowerCase().includes(input.toLowerCase()) ||
+                String(option?.label || "").toLowerCase().includes(input.toLowerCase())
+              }
+            >
+              <Input placeholder="internal_api_token" autoComplete="off" />
+            </AutoComplete>
           </Form.Item>
           <Form.Item
             name="value"

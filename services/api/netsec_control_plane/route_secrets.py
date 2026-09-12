@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from netsec_v2_contracts import ContractViolation
-from .mcp_secrets import mirror_secret, mirror_secret_store, unmirror_secret
+from .mcp_secrets import MCP_SECRET_SPECS, mirror_secret, mirror_secret_store, unmirror_secret
 from .secret_store import normalize_owner
 
 
@@ -24,6 +24,21 @@ def register_secrets_routes(
             "secrets": list(active_secret_store.list_names(owner=scope)),
             "owner": scope,
             "owners": list(active_secret_store.list_owners()),
+            # The known credential names with their plain-language purpose, so
+            # the console can offer a list with explanations instead of asking
+            # an operator to type an exact environment-variable name from
+            # memory.  One registry, read by the MCP panel and this one.
+            "specs": [
+                {
+                    "name": name,
+                    "label": str(spec.get("label") or name),
+                    "required": str(spec.get("required", "true")).lower() == "true",
+                    "purpose": str(spec.get("purpose") or ""),
+                    "source_url": str(spec.get("source_url") or ""),
+                    "connectors": str(spec.get("connectors") or ""),
+                }
+                for name, spec in MCP_SECRET_SPECS.items()
+            ],
         }
     @app.put("/secrets/{name}")
     def set_secret(name: str, request: dict[str, Any]) -> dict[str, Any]:
