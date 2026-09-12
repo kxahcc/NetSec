@@ -3481,6 +3481,26 @@ def _path_mtime_signature(path: str) -> str:
         return "missing"
 
 
+def _engagement_catalog_version(store: ControlPlaneStore, engagement_id: str) -> str:
+    """Cheap cache signal for one Engagement's catalog inputs.
+
+    The store's global mutation version changes whenever *any* Engagement
+    appends a state-changing event, which during a run made every catalog cache
+    entry miss.  The per-Engagement ledger aggregate only moves when this
+    Engagement actually changed; stores without it fall back to the global
+    counter (correct, just coarser).
+    """
+
+    reader = getattr(store, "event_ledger_signature", None)
+    if callable(reader):
+        try:
+            event_count, latest_sequence = reader(engagement_id)
+            return f"ledger:{int(event_count)}:{int(latest_sequence)}"
+        except Exception:  # noqa: BLE001 - fall back to the coarse counter.
+            pass
+    return f"mutation:{int(store.mutation_version)}"
+
+
 def build_engagement_agent_tool_catalog(
     engagement_id: str,
     request: Any,
@@ -3522,7 +3542,7 @@ def build_engagement_agent_tool_catalog(
         bool(getattr(request, "include_unregistered", True)),
         str(tools_path),
         str(mcp_servers_path),
-        int(store.mutation_version),
+        _engagement_catalog_version(store, engagement_id),
         _path_mtime_signature(tools_path),
         _path_mtime_signature(mcp_servers_path),
     )
