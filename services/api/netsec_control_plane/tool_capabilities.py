@@ -126,6 +126,27 @@ _WEB_ASSET_REQUIRED_CATALOG_IDS = frozenset(
     }
 )
 
+# Port/service enumeration phases must always advertise the scanners.  Without
+# this the catalog cap (32/64/80) truncated the alphabetically-late nmap_* and
+# rustscan/masscan/fscan rows for the supervisor role, so the model planned
+# enumeration phases without seeing a single port scanner and fell back to
+# http-only probing.
+_HOST_ENUMERATION_PHASE_TOOL_IDS = frozenset(
+    {
+        "nmap_scan",
+        "nmap_service_scan",
+        "nmap_host_discovery",
+        "nmap_ping_sweep",
+        "rustscan_fast_ports",
+        "masscan_fast_ports",
+        "fscan_intranet_enum",
+    }
+)
+
+_HOST_ENUMERATION_PHASES = frozenset(
+    {"target_confirmation", "port_discovery", "service_enumeration"}
+)
+
 
 def _dedupe_strings(values: Any) -> list[str]:
     return dedupe_strings(values, none_as_string=True)
@@ -385,6 +406,8 @@ def build_agent_tool_catalog(
         else frozenset()
     )
     required = set(required_tool_ids or ()) | _DEFAULT_REQUIRED_CATALOG_IDS | role_required
+    if current_phase in _HOST_ENUMERATION_PHASES and agent_role != "web_asset_intelligence":
+        required |= _HOST_ENUMERATION_PHASE_TOOL_IDS
     registered_tools = _registry_capabilities(
         registry,
         agent_role=agent_role,
