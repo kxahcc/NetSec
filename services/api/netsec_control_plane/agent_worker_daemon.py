@@ -818,7 +818,7 @@ class AgentWorkerDaemon:
                 claim_tasks = tuple(task for task in tasks if _is_closure_task(task))
             # has_ready must reflect what this poll can actually claim; stale
             # ready tasks on structurally finished projects (e.g. a failed run's
-            # run-agent) are deliberately excluded and must not block the DVWA
+            # run-agent) are deliberately excluded and must not block the project
             # preflight gate.
             has_ready = any(_is_real_ready_task(task) for task in claim_tasks)
             specs = plan_worker_submissions(
@@ -1894,7 +1894,7 @@ def _is_closure_task(task: dict[str, Any]) -> bool:
     the project-level Evidence Judge and report recovery are part of the normal
     completion chain: they promote validated tool evidence into confirmed
     findings and close the report.  Blocking them (observed after the finished
-    short-circuit landed) left L4/L5-validated DVWA findings out of the report.
+    short-circuit landed) left L4/L5-validated findings out of the report.
     """
     if not isinstance(task, dict):
         return False

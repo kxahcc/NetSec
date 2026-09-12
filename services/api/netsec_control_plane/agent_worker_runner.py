@@ -840,7 +840,7 @@ def _assemble_claimed_task_messages_and_tools(
     # channel workbench is refreshed, so it can never be cached wherever it sits.
     # It must therefore go AFTER the transcript rather than before it. The old
     # order put it first, so every change dragged the whole cached transcript out
-    # of the shared prefix: measured on eng_v2d_accept_20260911_dvwa_full, 20
+    # of the shared prefix: measured on a full acceptance run, 20
     # claim boundaries re-billed 520,417 characters of already-seen transcript,
     # about 58% of that run's uncached tokens.
     messages.extend(_claim_tail_messages(task, dynamic_messages))

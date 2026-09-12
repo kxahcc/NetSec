@@ -164,8 +164,8 @@ function canonicalTechnologyName(value: string): string {
     [/^basehttp(?:\s+server)?$/i, "BaseHTTP"],
     [/^node(?:\.js)?$/i, "Node.js"],
     [/^python$/i, "Python"],
-    [/^vulnpy$/i, "VulnPy"],
-    [/^dvwa$/i, "DVWA"],
+    // Display aliases are generic normalisations only: a product name from one
+    // particular lab must never be hard-coded here.
     [/^title signal$/i, "Page title signal"],
     [/^waf provider signal$/i, "WAF provider signal"],
     [/^cdn provider signal$/i, "CDN provider signal"],
@@ -188,7 +188,7 @@ function technologyCategory(name: string): TechnologyCategory {
   if (/laravel|django|rails|spring|express|flask|symfony|wordpress|drupal|react|vue|angular/.test(value)) return "framework";
   if (/jquery|bootstrap|lodash|axios|graphql|swagger|openapi|webpack/.test(value)) return "library";
   if (/debian|ubuntu|linux|windows|freebsd|alpine|unix/.test(value)) return "platform";
-  if (/dvwa|vulnpy|application|app\b/.test(value)) return "application";
+  if (/application|app\b/.test(value)) return "application";
   return "other";
 }
 

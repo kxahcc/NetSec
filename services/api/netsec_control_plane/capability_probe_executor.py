@@ -273,7 +273,7 @@ def _numeric_monotonic(values: list[str]) -> bool:
         except ValueError:
             nums.append(None)
     # The first generation often emits an initial opaque marker before the
-    # sequential series starts (DVWA: hash-like value then 1,2,3,...). Accept
+    # sequential series starts (some targets emit a hash-like value, then 1,2,3,...). Accept
     # any suffix of >=5 strictly incrementing integers.
     for start in range(len(nums) - 4):
         seq = nums[start:]

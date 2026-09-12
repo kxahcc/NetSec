@@ -2091,7 +2091,7 @@ def _extract_thought_summary_from_broken_json(text: str) -> str:
 
 
 def _ref_human_label(ref: str) -> str:
-    """Turn 'l4_control:dvwa-login-default-credential' into a readable label."""
+    """Turn 'l4_control:<target>-login-default-credential' into a readable label."""
     label = str(ref or "").strip()
     for prefix in ("l5_impact:", "l4_control:", "command_primitive:", "l3_candidate:", "candidate:", "work_order:", "finding:"):
         if label.startswith(prefix):

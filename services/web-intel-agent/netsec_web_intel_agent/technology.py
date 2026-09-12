@@ -197,7 +197,7 @@ def split_technology_token(raw: str) -> TechnologyToken:
     if bracket:
         name = canonical_product(bracket.group("name"))
         value = bracket.group("value").strip()
-        # ``Apache[2.4.25]`` carries the version; ``Title[DVWA v1.10]`` carries
+        # ``Apache[2.4.25]`` carries the version; ``Title[<product> v1.10]`` carries
         # a product *and* version, which is the most valuable signal of all.
         if _is_version(value):
             return TechnologyToken(name, value.lstrip("vV"), token)

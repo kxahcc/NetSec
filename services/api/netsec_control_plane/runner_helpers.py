@@ -658,7 +658,7 @@ def _node_output_contract_base() -> dict[str, Any]:
             "must_retrieve": (
                 "After fingerprinting versioned components: run cve_lookup and knowledge_search for the "
                 "observed stack before concluding the node. Also call knowledge_graph_expand on the "
-                "observed technology/product/CVE entities (e.g. dvwa, apache, php) to surface related "
+                "observed technology/product/CVE entities (e.g. wordpress, apache, php) to surface related "
                 "attack techniques, associated vulnerabilities and tool mappings from the reviewed "
                 "knowledge graph - cve_lookup covers curated CVE rows, while graph expansion covers "
                 "entity-to-technique relationships. When cve_lookup returns no candidates or an error, "

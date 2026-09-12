@@ -6454,7 +6454,7 @@ def bootstrap_host_session(
         return ""
     if not authed:
         return ""
-    jar_path = "/tmp/dvwa_authed_session.txt"
+    jar_path = "/tmp/netsec_authed_session.txt"
     _write_netscape_jar(jar, jar_path)
     store.append_event(
         engagement_id,
@@ -6671,10 +6671,10 @@ def _host_stage_attack_channels(
             }
         )
     # Include every L3 candidate discovered during the run (module-level
-    # hypotheses such as candidate:dvwa-sqli-blind-...). Without them the
+    # hypotheses such as candidate:<target>-sqli-blind-...). Without them the
     # L4/L5 workbench only lists Stage-1 handoff channels and the model never
-    # issues verdicts for the remaining modules (observed: DVWA stored XSS /
-    # CSRF / LFI / upload / CSP were probed but never confirmed because they
+    # issues verdicts for the remaining modules (observed: stored XSS / CSRF /
+    # LFI / upload / CSP were probed but never confirmed because they
     # were absent from attack_channels).
     seen_finding_ids = {str(ch.get("finding_id") or "").strip().lower() for ch in channels}
     observed_paths: list[str] = []
@@ -7046,7 +7046,7 @@ def _observed_path_module(low_path: str) -> tuple[str, str] | None:
 _INDEX_ROOT_SUFFIXES = ("vulnerabilities", "challenges", "modules", "labs", "vulns")
 
 def _l3_ref_to_attack_channel(ref_id: str, observed_paths: list[str]) -> dict[str, Any] | None:
-    """Turn an L3 candidate ref (candidate:dvwa-sqli-blind-...) into a
+    """Turn an L3 candidate ref (candidate:<target>-sqli-blind-...) into a
     validation channel with a derived category/url, so proof-loop nodes carry
     every module discovered during the run.
 
@@ -9671,7 +9671,7 @@ def _probe_class_hints(channels: Iterable[Any]) -> str:
     return " ".join(parts)
 
 def _host_stage_finding_token(value: str) -> str:
-    """Normalize a finding id (candidate:dvwa-sqli-1c2cbb02 -> dvwa-sqli)."""
+    """Normalize a finding id (candidate:<target>-sqli-1c2cbb02 -> <target>-sqli)."""
     t = str(value or "").strip().lower()
     for prefix in ("candidate:", "finding:", "work_order:"):
         if t.startswith(prefix):

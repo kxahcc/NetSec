@@ -4228,8 +4228,8 @@ def _host_stage_guidance(
         return {"feedback": "", "workbench": {}}
     # Detect endpoints the model probed but never registered as channels.
     # Without registration the probed surface never reaches L4/L5 or the
-    # report (observed: DVWA /vulnerabilities/sqli|exec|upload were tested
-    # with tools, but only config-class ASM candidates were handed off).
+    # report (observed: real modules were tested with tools, but only
+    # config-class ASM candidates were handed off).
     registered_urls = {str(item.get("url") or "").rstrip("/") for item in channels}
     probed_urls: list[str] = []
     for item in recent_tools:
@@ -5097,7 +5097,7 @@ def _supersede_legacy_template_revisions(
                 # The Report Writer's mature revisions are also created by
                 # system/embedded_agent_worker, so created_by alone is not
                 # sufficient -- archiving them would make results/audit
-                # mature families supersede each other (observed in DVWA
+                # mature families supersede each other (observed in a regression
                 # regression run after B1).
                 if "Report Writer Agent" in review_notes:
                     continue
