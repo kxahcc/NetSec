@@ -83,7 +83,7 @@ def _spec(
     auth: str = "none",
     header_name: str = "",
     key_refs: tuple[str, ...] = (),
-    required_keys: tuple[str, ...] = (),
+    required_keys: tuple[str, ...] | None = None,
     expect_statuses: tuple[int, ...] = (200,),
     unknown_statuses: tuple[int, ...] = (404, 405),
     body_must_match: str = "",
@@ -99,7 +99,10 @@ def _spec(
         auth=auth,
         header_name=header_name,
         key_refs=key_refs,
-        required_keys=required_keys or key_refs,
+        # An explicit empty tuple means "this probe works without a credential"
+        # (NVD answers unauthenticated, rate-limited).  Only ``None`` inherits
+        # "every referenced key is required".
+        required_keys=key_refs if required_keys is None else required_keys,
         expect_statuses=expect_statuses,
         unknown_statuses=unknown_statuses,
         body_must_match=body_must_match,

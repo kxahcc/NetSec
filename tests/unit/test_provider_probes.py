@@ -129,3 +129,24 @@ def test_every_declared_probe_names_a_real_provider() -> None:
 
     for provider_id in provider_checks.BUILTIN_PROBES:
         assert provider_id in PROVIDERS, f"{provider_id} has a probe but is not a service"
+
+
+def test_nvd_probes_without_a_key_because_it_answers_unauthenticated(monkeypatch) -> None:
+    """A keyless-but-usable service must not be reported as "no key".
+
+    NVD answers without a credential (rate-limited) and a configured key only
+    raises the limit, so its probe runs either way.
+    """
+
+    captured: dict[str, object] = {}
+    _stub_get(monkeypatch, status=200, body='{"vulnerabilities":[]}', capture=captured)
+
+    result = provider_checks.check_usability("nvd", {})
+
+    assert result["status"] == "usable"
+    assert "apiKey" not in captured["headers"]
+
+    with_key: dict[str, object] = {}
+    _stub_get(monkeypatch, status=200, body='{"vulnerabilities":[]}', capture=with_key)
+    assert provider_checks.check_usability("nvd", {"NVD_API_KEY": "k"})["status"] == "usable"
+    assert with_key["headers"]["apiKey"] == "k"
