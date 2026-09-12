@@ -62,6 +62,36 @@ def _timed_stage(label: str, call: Any) -> Any:
             _LOGGER.warning("system/status stage %s took %.2fs", label, elapsed)
 
 
+def _make_stage_cache() -> Any:
+    """App-scoped short-TTL cache for the expensive /system/status stages.
+
+    The endpoint itself is a 5s-TTL projection, but several of its stages cost
+    seconds each (knowledge catalog enumeration, MCP status aggregation, the
+    runtime configuration snapshot).  Recomputing all of them every five
+    seconds kept a core busy continuously, which then slowed every other
+    request -- the projection was feeding its own contention.  Each stage now
+    has its own TTL, so a refresh usually re-reads cached parts.  The cache is
+    created per app instance: a module-level cache would leak between the
+    independently constructed apps used by tests and embedded daemons.
+    """
+
+    entries: dict[str, tuple[float, Any]] = {}
+    lock = threading.Lock()
+
+    def cached(label: str, max_age_seconds: float, call: Any) -> Any:
+        now = time.monotonic()
+        with lock:
+            entry = entries.get(label)
+            if entry is not None and now - entry[0] <= max_age_seconds:
+                return entry[1]
+        value = _timed_stage(label, call)
+        with lock:
+            entries[label] = (time.monotonic(), value)
+        return value
+
+    return cached
+
+
 def register_system_routes(
     app: Any,
     *,
@@ -87,6 +117,7 @@ def register_system_routes(
     system_status_cache: dict[str, tuple[float, dict[str, Any]]] = {}
     system_status_cache_lock = threading.Lock()
     system_status_cache_max_age_seconds = 5.0
+    _cached_stage = _make_stage_cache()
 
     def _build_system_status() -> dict[str, Any]:
         """Global first-run status before an engagement exists.
@@ -100,8 +131,9 @@ def register_system_routes(
         model_provider_status = active_model_config_store.get_status()
         model_capability = model_provider_capability(model_provider_status)
         role_statuses = active_model_config_store.list_role_statuses()
-        knowledge_entries = _timed_stage(
+        knowledge_entries = _cached_stage(
             "knowledge_catalog",
+            15.0,
             lambda: active_knowledge_catalog_store.list_catalog(
                 statuses=tuple(KnowledgeStatus),
                 include_expired=True,
@@ -113,11 +145,12 @@ def register_system_routes(
         except Exception as exc:
             skill_draft_count = 0
             skill_draft_error = str(exc)
-        passive_tools = _timed_stage("passive_tools", lambda: LocalPassiveCommandRunner().inspect_tools())
-        web_tools = _timed_stage("web_tools", lambda: LocalWebSurfaceCommandRunner().inspect_tools())
-        mcp_status = _timed_stage("mcp_connectors", active_mcp_connector_store.response)
-        tool_inventory = _timed_stage(
+        passive_tools = _cached_stage("passive_tools", 30.0, lambda: LocalPassiveCommandRunner().inspect_tools())
+        web_tools = _cached_stage("web_tools", 30.0, lambda: LocalWebSurfaceCommandRunner().inspect_tools())
+        mcp_status = _cached_stage("mcp_connectors", 15.0, active_mcp_connector_store.response)
+        tool_inventory = _cached_stage(
             "tool_inventory",
+            10.0,
             lambda: build_platform_tool_inventory(
                 tools_path=active_settings.tools_path,
                 mcp_servers_path=active_mcp_connector_store.catalog_path(),
@@ -126,12 +159,13 @@ def register_system_routes(
         )
         embedding_config = active_settings.knowledge_embedding
         knowledge_schema = (
-            _timed_stage("knowledge_schema", active_knowledge_sql_store.schema_status)
+            _cached_stage("knowledge_schema", 30.0, active_knowledge_sql_store.schema_status)
             if active_knowledge_sql_store is not None
             else None
         )
-        database_status = _timed_stage(
+        database_status = _cached_stage(
             "database_runtime_status",
+            15.0,
             lambda: database_runtime_status(
                 active_settings.database_url,
                 engine=getattr(active_store, "engine", None),
@@ -172,11 +206,12 @@ def register_system_routes(
         if skill_draft_error:
             warnings.append("skill_draft_store_has_invalid_entries")
         agent_worker_status = _timed_stage("agent_worker_status", _agent_worker_status_snapshot)
-        skills_approved = _timed_stage(
+        skills_approved = _cached_stage(
             "skill_registry",
+            15.0,
             lambda: active_skill_registry.list_skills(statuses=(SkillStatus.APPROVED,)),
         )
-        configuration_snapshot = _timed_stage("configuration", runtime_config_snapshot)
+        configuration_snapshot = _cached_stage("configuration", 30.0, runtime_config_snapshot)
         return {
             "schema_version": "netsec.system_status/2",
             "generated_at": datetime.now(timezone.utc).isoformat(),
