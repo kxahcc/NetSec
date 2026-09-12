@@ -78,6 +78,7 @@ def _make_stage_cache() -> Any:
     """
 
     entries: dict[str, tuple[float, Any]] = {}
+    build_locks: dict[str, threading.Lock] = {}
     lock = threading.Lock()
 
     def cached(label: str, max_age_seconds: float, call: Any) -> Any:
@@ -86,10 +87,20 @@ def _make_stage_cache() -> Any:
             entry = entries.get(label)
             if entry is not None and now - entry[0] <= max_age_seconds:
                 return entry[1]
-        value = _timed_stage(label, call)
-        with lock:
-            entries[label] = (time.monotonic(), value)
-        return value
+            # Single-flight per stage: a cold stage used to be rebuilt once per
+            # concurrent caller (the startup warm-up and the first console
+            # request both paid the same multi-second scan).  Waiting callers
+            # now reuse the build that is already running.
+            label_lock = build_locks.setdefault(label, threading.Lock())
+        with label_lock:
+            with lock:
+                entry = entries.get(label)
+                if entry is not None and time.monotonic() - entry[0] <= max_age_seconds:
+                    return entry[1]
+            value = _timed_stage(label, call)
+            with lock:
+                entries[label] = (time.monotonic(), value)
+            return value
 
     return cached
 

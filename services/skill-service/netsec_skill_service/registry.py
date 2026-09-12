@@ -25,6 +25,95 @@ SKILL_RESOURCE_MAX_FILES = 256
 SKILL_RESOURCE_IGNORED_PARTS = frozenset({".git", "__pycache__", "node_modules"})
 SKILL_INDEX_FILENAME = "index.json"
 SKILL_INDEX_SCHEMA_VERSION = "netsec.skill_index/1"
+SKILL_CATALOG_CACHE_SCHEMA = "netsec.skill_catalog_cache/1"
+
+
+def _file_stat(path: Path) -> os.stat_result | None:
+    """Stat ``path`` only when it is a regular file."""
+
+    try:
+        if not path.is_file():
+            return None
+        return path.stat()
+    except OSError:
+        return None
+
+
+def _catalog_root_signature(root: Path) -> list[list[Any]]:
+    """Cheap change probe for one curated Skill catalog root.
+
+    The probe is deliberately metadata-only, because the scan it guards is a
+    cold-filesystem problem rather than a CPU problem: resolving the
+    index-backed CyberStrike collection costs one existence probe per indexed
+    entry (measured 8047 ``is_file()`` calls, 13s on a cold page cache) even
+    though the whole catalog walk opens 12 files.
+
+    What the probe covers:
+
+    * adding/removing ``<root>/<name>`` moves the root directory mtime;
+    * adding/removing ``<root>/<group>/<name>`` moves the group mtime;
+    * editing ``<name>/SKILL.md`` is caught by its own mtime/size;
+    * an ``index.json`` is authoritative for its subtree, so it is recorded by
+      mtime/size instead of stat-ing the thousands of nested SKILL.md files.
+
+    A root holding a Skill deeper than this probe can see is never snapshotted
+    (see ``_scan_catalog_skills``), so the signature is only trusted for
+    library shapes it fully describes.
+    """
+
+    try:
+        root_stat = root.stat()
+    except OSError:
+        return []
+    signature: list[list[Any]] = [["root", root_stat.st_mtime_ns]]
+    root_index = _file_stat(root / SKILL_INDEX_FILENAME)
+    if root_index is not None:
+        signature.append(["root-index", root_index.st_mtime_ns, root_index.st_size])
+    root_skill = _file_stat(root / "SKILL.md")
+    if root_skill is not None:
+        signature.append(["root-skill", root_skill.st_mtime_ns, root_skill.st_size])
+    try:
+        children = sorted(root.iterdir(), key=lambda item: item.name)
+    except OSError:
+        return []
+    for child in children:
+        if child.name.startswith(".") or child.name in SKILL_RESOURCE_IGNORED_PARTS:
+            continue
+        if not child.is_dir():
+            continue
+        try:
+            child_mtime = child.stat().st_mtime_ns
+        except OSError:
+            continue
+        row: list[Any] = ["dir", child.name, child_mtime]
+        child_index = _file_stat(child / SKILL_INDEX_FILENAME)
+        if child_index is not None:
+            row += ["index", child_index.st_mtime_ns, child_index.st_size]
+            signature.append(row)
+            continue
+        child_skill = _file_stat(child / "SKILL.md")
+        if child_skill is not None:
+            row += ["skill", child_skill.st_mtime_ns, child_skill.st_size]
+        signature.append(row)
+        try:
+            grandchildren = sorted(child.iterdir(), key=lambda item: item.name)
+        except OSError:
+            continue
+        for grandchild in grandchildren:
+            if grandchild.name.startswith(".") or grandchild.name in SKILL_RESOURCE_IGNORED_PARTS:
+                continue
+            if not grandchild.is_dir():
+                continue
+            try:
+                grandchild_mtime = grandchild.stat().st_mtime_ns
+            except OSError:
+                continue
+            sub_row: list[Any] = ["sub", child.name, grandchild.name, grandchild_mtime]
+            sub_skill = _file_stat(grandchild / "SKILL.md")
+            if sub_skill is not None:
+                sub_row += [sub_skill.st_mtime_ns, sub_skill.st_size]
+            signature.append(sub_row)
+    return signature
 
 
 @dataclass(frozen=True)
@@ -127,6 +216,7 @@ class SkillRegistry:
         availability_store: SkillAvailabilityStore | None = None,
         plugin_root: str | Path | None = None,
         user_root: str | Path | None = None,
+        catalog_cache_path: str | Path | None = None,
     ) -> None:
         if root is None:
             roots = (default_runtime_approved_skills_root(), default_skills_root(), *tuple(Path(item) for item in extra_roots))
@@ -151,6 +241,16 @@ class SkillRegistry:
         self._overlay_total_cache: dict[str, int] = {}
         self._full_library_build_lock = threading.Lock()
         self._full_library_cache_path = Path("runtime/state/skill-library-cache.json")
+        # The curated catalog used to be re-derived on every process start.
+        # That walk is cheap, but resolving an index-backed vendor collection
+        # probes one path per indexed entry, so the first /system/status after
+        # a restart paid 13s of cold-cache ``stat`` calls.  The snapshot below
+        # is validated by ``_catalog_root_signature`` before it is trusted.
+        self._catalog_cache_path = (
+            Path(catalog_cache_path)
+            if catalog_cache_path is not None
+            else Path("runtime/state/skill-catalog-cache.json")
+        )
 
     def _overlay_root(self) -> Path | None:
         user_id = _ACTIVE_USER_OVERLAY.get()
@@ -514,7 +614,30 @@ class SkillRegistry:
         return tuple(ranked[: max(1, min(max_results, 50))])
 
     def _catalog_skills(self, root: Path) -> tuple[NetSecSkill, ...]:
+        """Load one root's curated catalog, reusing an on-disk snapshot.
+
+        A cold start re-reads this projection before the console can render
+        anything.  The snapshot is keyed by ``_catalog_root_signature``, so a
+        matching signature is served without touching the thousands of files
+        under an index-backed collection, while any add/remove/edit the
+        signature can see forces a fresh scan.
+        """
+
+        signature = _catalog_root_signature(root)
+        if signature:
+            persisted = self._load_persisted_catalog(root, signature)
+            if persisted is not None:
+                return persisted
+        skills, snapshotable = self._scan_catalog_skills(root)
+        if signature and snapshotable:
+            self._persist_catalog(root, signature, skills)
+        return skills
+
+    def _scan_catalog_skills(self, root: Path) -> tuple[tuple[NetSecSkill, ...], bool]:
+        """Walk one root and report whether the cheap signature covers it."""
+
         loaded: list[NetSecSkill] = []
+        snapshotable = True
         for current_dir, dir_names, file_names in os.walk(root):
             current = Path(current_dir)
             dir_names[:] = sorted(
@@ -526,6 +649,11 @@ class SkillRegistry:
                 loaded.extend(self._load_skill_index(current / SKILL_INDEX_FILENAME))
                 dir_names[:] = []
                 continue
+            if len(current.relative_to(root).parts) >= 3:
+                # ``_catalog_root_signature`` only describes two directory
+                # levels; a Skill found below that could change without the
+                # signature noticing, so this root must keep rescanning.
+                snapshotable = False
             if "SKILL.md" not in file_names:
                 continue
             skill_path = current / "SKILL.md"
@@ -534,7 +662,53 @@ class SkillRegistry:
             except (OSError, ValueError, TypeError, yaml.YAMLError):
                 continue
             loaded.append(skill)
-        return tuple(loaded)
+        return tuple(loaded), snapshotable
+
+    def _read_catalog_cache(self) -> dict[str, Any]:
+        try:
+            payload = json.loads(self._catalog_cache_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+        if not isinstance(payload, dict) or payload.get("schema_version") != SKILL_CATALOG_CACHE_SCHEMA:
+            return {}
+        return payload
+
+    def _load_persisted_catalog(self, root: Path, signature: list[list[Any]]) -> tuple[NetSecSkill, ...] | None:
+        payload = self._read_catalog_cache()
+        roots = payload.get("roots")
+        entry = roots.get(str(root)) if isinstance(roots, dict) else None
+        if not isinstance(entry, dict) or entry.get("signature") != signature:
+            return None
+        try:
+            return tuple(
+                NetSecSkill.model_validate(row)
+                for row in entry.get("skills", ())
+                if isinstance(row, dict)
+            )
+        except (ValueError, TypeError):
+            return None
+
+    def _persist_catalog(
+        self,
+        root: Path,
+        signature: list[list[Any]],
+        skills: tuple[NetSecSkill, ...],
+    ) -> None:
+        try:
+            payload = self._read_catalog_cache()
+            roots = payload.get("roots")
+            roots = dict(roots) if isinstance(roots, dict) else {}
+            roots[str(root)] = {
+                "signature": signature,
+                "skills": [skill.model_dump(mode="json") for skill in skills],
+            }
+            next_payload = {"schema_version": SKILL_CATALOG_CACHE_SCHEMA, "roots": roots}
+            self._catalog_cache_path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self._catalog_cache_path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(next_payload, ensure_ascii=False), encoding="utf-8")
+            os.replace(temporary, self._catalog_cache_path)
+        except Exception:  # noqa: BLE001 - cache persistence is best-effort.
+            pass
 
     def _load_skill_metadata(self, skill_path: Path) -> NetSecSkill:
         stat = skill_path.stat()

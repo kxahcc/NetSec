@@ -22,7 +22,11 @@ setsid nohup .venv/bin/python -m netsec_control_plane \
   --interaction-callback-ldap-port 1389 \
   > /tmp/netsec_cp.log 2>&1 < /dev/null &
 
-for _ in $(seq 1 25); do
+# The control plane finishes its cold-cache warm-up inside the Uvicorn startup
+# hook, so /health only answers once the projections are ready.  A first start
+# after a cold-cache change rebuilds the on-disk catalogs and needs longer than
+# the old 25s window; every later restart is fast.
+for _ in $(seq 1 180); do
   sleep 1
   if curl -sf -m 3 http://127.0.0.1:8000/health > /tmp/netsec_cp_health.json 2>/dev/null; then
     echo "control plane healthy: $(head -c 160 /tmp/netsec_cp_health.json)"
@@ -30,6 +34,6 @@ for _ in $(seq 1 25); do
   fi
 done
 
-echo "control plane did NOT become healthy within 25s; last log lines:"
+echo "control plane did NOT become healthy within 180s; last log lines:"
 tail -n 25 /tmp/netsec_cp.log
 exit 1

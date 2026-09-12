@@ -4,8 +4,10 @@ import hashlib
 import difflib
 import json
 import logging
+import os
 import re
 import shutil
+import threading
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from datetime import datetime, timezone
 from pathlib import Path
@@ -52,6 +54,9 @@ from .rag_graph import build_knowledge_rag_graph
 from .rag_pipeline import KnowledgeBaseRetriever, KnowledgeRerankCompressor, build_knowledge_rag_retriever
 
 
+KNOWLEDGE_CATALOG_CACHE_SCHEMA = "netsec.knowledge_catalog_cache/1"
+
+
 class KnowledgeCatalogStore:
     """Runtime-editable knowledge catalog built around Markdown sources.
 
@@ -66,6 +71,7 @@ class KnowledgeCatalogStore:
         index_snapshot_path: str | Path | None = None,
         registry: KnowledgeRegistry | None = None,
         sql_store: KnowledgeSqlCatalogStore | None = None,
+        catalog_cache_path: str | Path | None = None,
         embedding_provider: KnowledgeEmbeddingProvider | None = None,
         embedding_batch_size: int = 32,
         search_index: OpenSearchKnowledgeIndex | None = None,
@@ -78,6 +84,23 @@ class KnowledgeCatalogStore:
         self.index_snapshot_path = (
             Path(index_snapshot_path) if index_snapshot_path is not None else self.runtime_root / "INDEX.json"
         )
+        # ``list_catalog`` is a status-page projection, but building it from
+        # scratch re-reads and re-chunks the whole Markdown corpus (measured
+        # 15.7s) and re-parses the multi-megabyte INDEX.json snapshot.  The
+        # sidecar caches the parsed sources behind the registry's metadata-only
+        # signature, plus the snapshot's own generated_at behind its stat.
+        self.catalog_cache_path = (
+            Path(catalog_cache_path)
+            if catalog_cache_path is not None
+            else self.runtime_root.parent / "state" / "knowledge-catalog-cache.json"
+        )
+        self._catalog_lock = threading.RLock()
+        self._catalog_cache_key: tuple[int, int] | None = None
+        self._catalog_cache_payload: dict[str, Any] = {}
+        self._catalog_sources_signature: tuple[tuple[str, int, int], ...] | None = None
+        self._catalog_sources_cache: tuple[tuple[KnowledgeSource, int], ...] | None = None
+        self._reindexed_at_key: tuple[int, int] | None = None
+        self._reindexed_at_value: datetime | None = None
         self.registry = registry or KnowledgeRegistry()
         self.sql_store = sql_store
         self.embedding_provider = embedding_provider
@@ -99,9 +122,10 @@ class KnowledgeCatalogStore:
         owner: str | None = None,
     ) -> tuple[KnowledgeCatalogEntry, ...]:
         reindexed_at = self._last_reindexed_at()
+        index_snapshot_path = str(self.index_snapshot_path) if self.index_snapshot_path.exists() else None
         entries: list[KnowledgeCatalogEntry] = []
         now = _utc_now()
-        for source, chunks in self.registry.iter_documents():
+        for source, chunk_count in self._catalog_sources():
             if source.status not in statuses:
                 continue
             if owner and not source_owner_allowed(source.owner, owner):
@@ -111,14 +135,107 @@ class KnowledgeCatalogStore:
             entries.append(
                 KnowledgeCatalogEntry(
                     source=source,
-                    chunk_count=len(chunks),
+                    chunk_count=chunk_count,
                     markdown_path=source.path or "",
                     managed=_is_relative_to(Path(source.path or ""), self.runtime_root),
-                    index_snapshot_path=str(self.index_snapshot_path) if self.index_snapshot_path.exists() else None,
+                    index_snapshot_path=index_snapshot_path,
                     reindexed_at=reindexed_at,
                 )
             )
         return tuple(sorted(entries, key=lambda item: (item.source.status.value, item.source.source_id)))
+
+    def _catalog_sources(self) -> tuple[tuple[KnowledgeSource, int], ...]:
+        """Parsed sources for the catalog, reused while the files are unchanged.
+
+        Only the parsed projection is cached: every request still re-applies
+        the status/TTL/owner filters and re-sorts, so the cache can never hide
+        a source from a caller that asks for a different slice.
+        """
+
+        signature = self.registry.document_signature()
+        with self._catalog_lock:
+            if signature and self._catalog_sources_signature == signature and self._catalog_sources_cache is not None:
+                return self._catalog_sources_cache
+            if signature:
+                persisted = self._load_catalog_sources(signature)
+                if persisted is not None:
+                    self._catalog_sources_signature = signature
+                    self._catalog_sources_cache = persisted
+                    return persisted
+            documents = self.registry.iter_documents()
+            sources = tuple((source, len(chunks)) for source, chunks in documents)
+            if signature:
+                self._catalog_sources_signature = signature
+                self._catalog_sources_cache = sources
+                self._persist_catalog_sources(signature, sources)
+            return sources
+
+    def _read_catalog_cache(self) -> dict[str, Any]:
+        try:
+            cache_stat = self.catalog_cache_path.stat()
+        except OSError:
+            return {}
+        key = (cache_stat.st_mtime_ns, cache_stat.st_size)
+        with self._catalog_lock:
+            if self._catalog_cache_key == key:
+                return self._catalog_cache_payload
+        try:
+            payload = json.loads(self.catalog_cache_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+        if not isinstance(payload, dict) or payload.get("schema_version") != KNOWLEDGE_CATALOG_CACHE_SCHEMA:
+            return {}
+        with self._catalog_lock:
+            self._catalog_cache_key = key
+            self._catalog_cache_payload = payload
+        return payload
+
+    def _load_catalog_sources(
+        self,
+        signature: tuple[tuple[str, int, int], ...],
+    ) -> tuple[tuple[KnowledgeSource, int], ...] | None:
+        payload = self._read_catalog_cache()
+        if [list(row) for row in signature] != payload.get("signature"):
+            return None
+        rows = payload.get("sources")
+        if not isinstance(rows, list):
+            return None
+        try:
+            sources = tuple(
+                (KnowledgeSource.model_validate(row["source"]), int(row.get("chunk_count") or 0))
+                for row in rows
+                if isinstance(row, dict) and isinstance(row.get("source"), dict)
+            )
+        except (ValueError, TypeError, KeyError):
+            return None
+        return sources or None
+
+    def _persist_catalog_sources(
+        self,
+        signature: tuple[tuple[str, int, int], ...],
+        sources: tuple[tuple[KnowledgeSource, int], ...],
+    ) -> None:
+        try:
+            index_signature = self._index_snapshot_signature()
+            reindexed_at = self._last_reindexed_at()
+            payload = {
+                "schema_version": KNOWLEDGE_CATALOG_CACHE_SCHEMA,
+                "signature": [list(row) for row in signature],
+                "index_snapshot": {
+                    "signature": list(index_signature) if index_signature else None,
+                    "reindexed_at": reindexed_at.isoformat() if reindexed_at is not None else None,
+                },
+                "sources": [
+                    {"source": source.model_dump(mode="json"), "chunk_count": chunk_count}
+                    for source, chunk_count in sources
+                ],
+            }
+            self.catalog_cache_path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.catalog_cache_path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            os.replace(temporary, self.catalog_cache_path)
+        except Exception:  # noqa: BLE001 - cache persistence is best-effort.
+            pass
 
     def search(
         self,
@@ -868,22 +985,62 @@ class KnowledgeCatalogStore:
         )
 
     def _last_reindexed_at(self) -> datetime | None:
-        if not self.index_snapshot_path.exists():
+        key = self._index_snapshot_signature()
+        if key is None:
             return None
+        with self._catalog_lock:
+            if self._reindexed_at_key == key:
+                return self._reindexed_at_value
+        # The INDEX.json snapshot is tens of megabytes; parsing it on every
+        # catalog read cost 0.6-0.8s per TTL cycle.  Its generated_at only
+        # changes when the snapshot is rewritten, so the parsed value is
+        # cached in-process and mirrored into the sidecar for the next cold
+        # start.
+        cached = self._read_catalog_cache().get("index_snapshot")
+        if (
+            isinstance(cached, dict)
+            and isinstance(cached.get("signature"), list)
+            and [key[0], key[1]] == cached.get("signature")
+        ):
+            raw = cached.get("reindexed_at")
+            value = _parse_iso_datetime(raw) if isinstance(raw, str) else None
+            with self._catalog_lock:
+                self._reindexed_at_key = key
+                self._reindexed_at_value = value
+            return value
+        value = self._parse_index_snapshot_generated_at()
+        with self._catalog_lock:
+            self._reindexed_at_key = key
+            self._reindexed_at_value = value
+        return value
+
+    def _index_snapshot_signature(self) -> tuple[int, int] | None:
+        try:
+            snapshot_stat = self.index_snapshot_path.stat()
+        except OSError:
+            return None
+        return (snapshot_stat.st_mtime_ns, snapshot_stat.st_size)
+
+    def _parse_index_snapshot_generated_at(self) -> datetime | None:
         try:
             payload = json.loads(self.index_snapshot_path.read_text(encoding="utf-8"))
-            value = payload.get("generated_at")
-            if isinstance(value, str):
-                return datetime.fromisoformat(value.replace("Z", "+00:00"))
         except (ValueError, OSError, json.JSONDecodeError):
             return None
-        return None
+        value = payload.get("generated_at")
+        return _parse_iso_datetime(value) if isinstance(value, str) else None
 
 
 def knowledge_to_markdown(source: KnowledgeSource, body: str) -> str:
     payload = source.model_dump(mode="json", exclude={"path"})
     frontmatter = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True).strip()
     return f"---\n{frontmatter}\n---\n{body.strip()}\n"
+
+
+def _parse_iso_datetime(value: str) -> datetime | None:
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
 
 def _build_embedding_map(

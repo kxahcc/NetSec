@@ -20,6 +20,8 @@ from uuid import uuid4
 from types import SimpleNamespace
 from functools import partial
 
+import anyio
+
 from fastapi import Body, FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -18155,6 +18157,17 @@ def create_app(
             daemon=True,
         )
         knowledge_reindex_thread.start()
+        # Warm the cold-cache projections before Uvicorn starts serving.  The
+        # first console request after a restart used to race a background
+        # thread for the same filesystem scan and cost 46s; running the warm-up
+        # in the startup hook means no request is ever served from a cold
+        # projection.  A failure here must never block startup.
+        warm_cold_start = getattr(app.state, "warm_cold_start", None)
+        if callable(warm_cold_start):
+            try:
+                await anyio.to_thread.run_sync(warm_cold_start)
+            except Exception:  # noqa: BLE001 - warm-up must never be fatal
+                pass
         try:
             yield
         finally:
@@ -19629,19 +19642,12 @@ def create_app(
     _mount_operator_console(app)
 
     if enable_background_services:
-        # Warm the expensive read projections a console page needs, so the first
-        # request after a restart does not pay for every cold cache at once
-        # (measured before: the first /system/status needed ~20s and the burst of
-        # reconnecting tabs made it worse).  Runs in a daemon thread and never
-        # fails startup.
+        # Warm the expensive read projections a console page needs, so no
+        # request ever pays for every cold cache at once (measured before: the
+        # first /system/status after a restart took 46s, 29.5s of it the cold
+        # knowledge catalog and 13.0s the cold Skill catalog).  Called from the
+        # lifespan startup hook, i.e. before the port serves, and never fatal.
         def _warm_expensive_projections() -> None:
-            import time as _time
-
-            # Start immediately (the server is already accepting health checks at
-            # this point) instead of waiting: the cold knowledge-catalog read is
-            # the single most expensive stage, and finishing it before the
-            # reconnecting console tabs arrive is what keeps the first page fast.
-            _time.sleep(0.5)
             status_warmer = getattr(app.state, "system_status_warm", None)
             if callable(status_warmer):
                 try:
@@ -19673,11 +19679,7 @@ def create_app(
             except Exception:  # noqa: BLE001 - never fatal
                 pass
 
-        threading.Thread(
-            target=_warm_expensive_projections,
-            name="netsec-projection-warmup",
-            daemon=True,
-        ).start()
+        app.state.warm_cold_start = _warm_expensive_projections
 
 
 
