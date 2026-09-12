@@ -99,7 +99,7 @@ def register_secrets_routes(
 
         _require_admin()
         configured = set(active_secret_store.list_names())
-        rows = provider_rows(configured=tuple(configured))
+        rows = list(provider_rows(configured=tuple(configured)))
         # Local tools (ZAP / Metasploit / Burp) belong in the same list: they are
         # services too, they ship with working local defaults, and their secrets
         # live in the same store.
