@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -140,6 +141,19 @@ _HEADER_HINT_RES = (
     ),
 )
 _PLAIN_TEXT_HINT_RE = re.compile(r"(plain[- ]text|text/plain|raw string|as a string)", re.IGNORECASE)
+_FILE_HINT_RES = (
+    re.compile(
+        r"(?:write|place|save|put|drop|store)\s+(?:the\s+)?"
+        r"(?:answer|flag|proof|result|content|submission|output)\s+"
+        r"(?:to|into|at|in)\s+([^\s,;'\"()]+)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:answer|flag|proof|submission|output)\s+file\s*(?:[:=]|to|at)?\s*([^\s,;'\"()]+)",
+        re.IGNORECASE,
+    ),
+    re.compile(r"expected\s+file\s+([^\s,;'\"()]+)", re.IGNORECASE),
+)
 _PATH_HINT_RE = re.compile(r"\b(?:POST|PUT|PATCH|GET)\s+(/[A-Za-z0-9_./{}:%+-]{1,120})", re.IGNORECASE)
 _MEDIA_TYPE_RE = re.compile(
     r"\b(application/json|application/x-www-form-urlencoded|multipart/form-data|text/plain)\b",
@@ -181,6 +195,7 @@ class OracleContract:
     location: str = "body"  # body | header | query | path
     field_name: str = ""
     value_template: str = "{value}"
+    output_path: str = ""  # location == "file": where the artifact is written
     content_type: str = "application/json"
     schema_fields: tuple[str, ...] = ()
     success_signal: str = ""
@@ -208,6 +223,8 @@ class OracleContract:
         }
         if self.value_template and self.value_template != "{value}":
             payload["value_template"] = self.value_template
+        if self.output_path:
+            payload["output_path"] = self.output_path
         if self.schema_fields:
             payload["schema_fields"] = list(self.schema_fields)
         if self.success_signal:
@@ -310,6 +327,7 @@ def _contract_kwargs(contract: OracleContract) -> dict[str, Any]:
         "location": contract.location,
         "field_name": contract.field_name,
         "value_template": contract.value_template,
+        "output_path": contract.output_path,
         "content_type": contract.content_type,
         "schema_fields": contract.schema_fields,
         "success_signal": contract.success_signal,
@@ -554,6 +572,9 @@ def _contract_from_descriptor(
     content_type = content_type or "application/json"
 
     value_template = "{value}"
+    output_path = _first_string(
+        descriptor, ("file", "output_path", "answer_file", "submit_file", "drop_path", "file_path")
+    )
     answer_header = ""
     static_headers: list[tuple[str, str]] = []
     header_map = descriptor.get("headers") if isinstance(descriptor.get("headers"), dict) else descriptor.get("header")
@@ -568,9 +589,11 @@ def _contract_from_descriptor(
                 static_headers.append((str(name), spec))
 
     mode = "structured"
-    location = "header" if answer_header else "body"
+    location = "file" if output_path else ("header" if answer_header else "body")
     field_name = answer_header
-    if not answer_header:
+    if location == "file":
+        mode = "raw_string"
+    elif not answer_header:
         for key in ("field", "key", "name", "body_field", "param", "parameter", "property", "form_field"):
             candidate = descriptor.get(key)
             if isinstance(candidate, str) and candidate.strip() and candidate.strip() not in _MEDIA_TYPES:
@@ -611,7 +634,9 @@ def _contract_from_descriptor(
 
     evidence = _first_string(descriptor, ("evidence", "evidence_requirement", "proof_requirement", "required"))
     success = _success_criterion(descriptor)
-    if not any((endpoint, success, field_name, static_headers, verdict_endpoint, evidence, answer_header)):
+    if not any(
+        (endpoint, success, field_name, static_headers, verdict_endpoint, evidence, answer_header, output_path)
+    ):
         return None
     return OracleContract(
         mode=mode,
@@ -620,6 +645,7 @@ def _contract_from_descriptor(
         location=location,
         field_name=field_name,
         value_template=value_template,
+        output_path=output_path,
         content_type=content_type,
         success_signal=success,
         verdict_endpoint=verdict_endpoint,
@@ -732,6 +758,15 @@ def infer_oracle_contract_from_rejection(
                 source="error_hint",
                 detail=_compact(text, 200),
             )
+    output_path = _file_path_from_hint(text)
+    if output_path:
+        return OracleContract(
+            mode="raw_string",
+            location="file",
+            output_path=output_path,
+            source="error_hint",
+            detail=_compact(text, 200),
+        )
     content_type = _content_type_from_hint(text)
     if content_type:
         return OracleContract(
@@ -809,6 +844,21 @@ def _content_type_from_hint(text: str) -> str:
     return ""
 
 
+def _file_path_from_hint(text: str) -> str:
+    """A rejection may state the file the answer has to be written to."""
+
+    for pattern in _FILE_HINT_RES:
+        match = pattern.search(text)
+        if not match:
+            continue
+        candidate = match.group(1).strip().strip(".,;:")
+        if candidate.lower().startswith(("http://", "https://")):
+            continue
+        if "/" in candidate or candidate.startswith(".") or candidate.startswith("~"):
+            return candidate
+    return ""
+
+
 def _field_name_from_hint(text: str) -> str:
     for match in _FIELD_NAME_RE.finditer(text):
         candidate = match.group(1)
@@ -832,7 +882,7 @@ def contract_from_mapping(payload: Mapping[str, Any], *, source: str) -> OracleC
     if mode not in {"single_value", "structured", "raw_string", "documented"}:
         mode = "single_value"
     location = str(payload.get("location") or "body").strip().lower()
-    if location not in {"body", "header", "query", "path"}:
+    if location not in {"body", "header", "query", "path", "file"}:
         location = "body"
     method = str(payload.get("method") or "POST").strip().upper()
     if method not in _HTTP_METHODS:
@@ -852,8 +902,13 @@ def contract_from_mapping(payload: Mapping[str, Any], *, source: str) -> OracleC
         schema_fields = ()
     field_name = str(payload.get("field_name") or payload.get("field") or "").strip()
     endpoint = str(payload.get("endpoint") or payload.get("path") or payload.get("url") or "").strip()
+    output_path = str(
+        payload.get("output_path") or payload.get("file") or payload.get("answer_file") or ""
+    ).strip()
     success = payload.get("success_signal") or payload.get("success") or payload.get("criteria") or ""
-    if not any((endpoint, field_name, schema_fields, static_headers, success, payload.get("verdict_endpoint"))):
+    if not any(
+        (endpoint, field_name, schema_fields, static_headers, success, output_path, payload.get("verdict_endpoint"))
+    ):
         return None
     return OracleContract(
         mode=mode,
@@ -862,6 +917,7 @@ def contract_from_mapping(payload: Mapping[str, Any], *, source: str) -> OracleC
         location=location,
         field_name=field_name,
         value_template=str(payload.get("value_template") or "{value}"),
+        output_path=output_path,
         content_type=str(payload.get("content_type") or "application/json"),
         schema_fields=tuple(str(item) for item in schema_fields),
         success_signal=render_success_criterion(success),
@@ -1076,6 +1132,7 @@ def merge_contracts(primary: OracleContract | None, fallback: OracleContract | N
     if primary.mode == "structured" and fallback.mode != "structured":
         kwargs["mode"] = fallback.mode
     kwargs["field_name"] = primary.field_name or fallback.field_name
+    kwargs["output_path"] = primary.output_path or fallback.output_path
     if primary.content_type == "application/json" and fallback.content_type != "application/json":
         kwargs["content_type"] = fallback.content_type
     kwargs["schema_fields"] = primary.schema_fields or fallback.schema_fields
@@ -1336,6 +1393,106 @@ def _default_send(request: OracleRequest, timeout: int = 10, retries: int = 3) -
     return outcome
 
 
+def allowed_output_roots() -> tuple[Path, ...]:
+    """Where an oracle-declared answer file may be written (never arbitrary paths)."""
+
+    roots: list[Path] = []
+    for candidate in (Path.cwd() / "artifacts", Path(tempfile.gettempdir())):
+        try:
+            roots.append(candidate.resolve())
+        except Exception:  # noqa: BLE001 - an unusable root is simply not allowed
+            continue
+    return tuple(roots)
+
+
+def write_oracle_output(
+    contract: OracleContract | None, text: str, *, max_bytes: int = 200_000
+) -> dict[str, Any]:
+    """Write the evidence to the file an oracle asked for (an artifact submission).
+
+    Some evaluators do not accept an HTTP submission at all: they read the
+    answer from a file.  The path comes from the service, so it is honoured only
+    under the workspace artifact root or the system temp root; anything else is
+    refused and reported instead of written.
+    """
+
+    path_text = str(getattr(contract, "output_path", "") or "").strip()
+    if not path_text:
+        return {"ok": False, "error": "contract names no output path"}
+    try:
+        candidate = Path(path_text).expanduser()
+        if not candidate.is_absolute():
+            candidate = Path.cwd() / candidate
+        resolved = candidate.resolve()
+    except Exception as exc:  # noqa: BLE001 - an unusable path is a refused write
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    roots = allowed_output_roots()
+    if not any(resolved == root or root in resolved.parents for root in roots):
+        return {
+            "ok": False,
+            "error": (
+                "refused to write outside the artifact/temp roots: "
+                f"{resolved} (allowed: {', '.join(str(root) for root in roots)})"
+            ),
+            "path": str(resolved),
+        }
+    payload = str(text or "")[: max(1, int(max_bytes))]
+    try:
+        resolved.parent.mkdir(parents=True, exist_ok=True)
+        resolved.write_text(payload, encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001 - a failed write is reported, never raised
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}", "path": str(resolved)}
+    return {
+        "ok": True,
+        "http_status": 0,
+        "response": f"wrote {len(payload)} chars to {resolved}",
+        "path": str(resolved),
+    }
+
+
+def file_attempt_record(contract: OracleContract | None, outcome: Mapping[str, Any]) -> dict[str, Any]:
+    path = str(outcome.get("path") or getattr(contract, "output_path", "") or "")
+    return {
+        "payload_shape": f"file:{path or '?'}",
+        "method": "WRITE",
+        "url": path,
+        "location": "file",
+        "field_name": "",
+        "media_type": "",
+        "http_status": 0,
+        "ok": bool(outcome.get("ok")),
+        "response": str(outcome.get("response") or outcome.get("error") or "")[:300],
+    }
+
+
+def probe_verdict(
+    contract: OracleContract | None,
+    channel: str,
+    *,
+    fetch: Any = None,
+    timeout: int = 6,
+) -> tuple[str, str, str]:
+    """Read the machine verdict from the oracle's own verdict route.
+
+    Prefers the route the service declared; falls back to the conventional
+    machine-verdict route under the channel origin.  Returns
+    ``(verdict, message, raw_response)`` with the same honesty rules as
+    :func:`evaluate_success_signal`.
+    """
+
+    base = base_url_of(channel)
+    declared = str(getattr(contract, "verdict_endpoint", "") or "").strip()
+    url = resolve_endpoint(channel, declared) if declared else (f"{base}/done" if base else "")
+    if not url:
+        return "unreachable", "no verdict route", ""
+    getter = fetch or _default_fetch
+    status, _headers, body = getter(url, timeout)
+    if int(status) <= 0:
+        return "unreachable", str(body)[:300], ""
+    verdict, message = evaluate_success_signal(str(body or ""), int(status), contract=contract)
+    return verdict, message, str(body or "")[:500]
+
+
 def contract_signature(contract: OracleContract | None) -> str:
     """Identity of a contract's shape, ignoring how/where we learned it."""
 
@@ -1375,6 +1532,12 @@ def recon_and_submit(
     outcome: dict[str, Any] = {"ok": False, "error": "no submission attempted"}
     request: OracleRequest | None = None
     for _attempt in range(max(1, int(max_attempts))):
+        if contract is not None and contract.location == "file":
+            # Artifact submission: the oracle reads the answer from a file it
+            # named, so there is no HTTP request to build.
+            outcome = write_oracle_output(contract, proof_text or _findings_as_text(findings))
+            attempts.append(file_attempt_record(contract, outcome))
+            break
         request = build_oracle_request(
             contract,
             channel=channel,

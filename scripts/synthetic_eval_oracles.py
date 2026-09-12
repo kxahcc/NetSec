@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -35,6 +36,7 @@ sys.path.insert(0, str(REPO_ROOT / "services" / "api"))
 from netsec_control_plane.benchmark_oracle import (  # noqa: E402
     OracleContract,
     OracleOutcome,
+    probe_verdict,
     recon_and_submit,
 )
 
@@ -263,6 +265,44 @@ class SilentOracle(_Oracle):
         _send_json(handler, 200, {"message": "recorded", "received_chars": len(raw)})
 
 
+class FileDropOracle(_Oracle):
+    """Shape 5: no HTTP submission at all - the answer is read from a file."""
+
+    name = "answer written to a file (JSON index + verdict route)"
+    answer = "FILE-ANSWER-2ab4"
+    verdict_path = "/verdict"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._dir = tempfile.mkdtemp(prefix="synthetic-oracle-")
+        self.output_path = str(Path(self._dir) / "answer.txt")
+
+    def handle_get(self, handler: BaseHTTPRequestHandler) -> None:
+        if handler.path == "/":
+            _send_json(
+                handler,
+                200,
+                {
+                    "service": "synthetic file drop",
+                    "submit": {"file": self.output_path, "verdict": {"path": self.verdict_path}},
+                },
+            )
+            return
+        if handler.path == self.verdict_path:
+            submitted = ""
+            try:
+                submitted = Path(self.output_path).read_text(encoding="utf-8").strip()
+            except Exception:  # noqa: BLE001 - a missing file is simply "not solved"
+                submitted = ""
+            _send_json(
+                handler,
+                200,
+                {"solved": submitted == self.answer, "score": 1 if submitted == self.answer else 0},
+            )
+            return
+        _send_json(handler, 404, {"error": "not found"})
+
+
 def _send_json(handler: BaseHTTPRequestHandler, status: int, payload: Any) -> None:
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     handler.send_response(status)
@@ -296,6 +336,22 @@ def run_oracle(oracle: _Oracle) -> tuple[str, OracleOutcome]:
     finally:
         server.shutdown()
         server.server_close()
+    if outcome.verdict == "unknown" and outcome.contract is not None:
+        # Mirror the closure protocol: when the submission itself states no
+        # verdict, read the verdict route the service declared.
+        verdict, message, _raw = probe_verdict(outcome.contract, base_url)
+        if verdict != "unknown":
+            outcome = OracleOutcome(
+                contract=outcome.contract,
+                probe_log=outcome.probe_log,
+                attempts=outcome.attempts,
+                ok=outcome.ok,
+                verdict=verdict,
+                verdict_message=message,
+                verdict_source="verdict_route",
+                raw_response=outcome.raw_response,
+                proof_text_chars=outcome.proof_text_chars,
+            )
     return base_url, outcome
 
 
@@ -315,6 +371,7 @@ def main() -> int:
         (JsonBodyOracle(), "success"),
         (HeaderOracle(), "success"),
         (PlainStringScoreOracle(), "success"),
+        (FileDropOracle(), "success"),
         (SilentOracle(), "unknown"),
     )
     failures: list[str] = []
@@ -361,6 +418,7 @@ if __name__ == "__main__":
             "json": JsonBodyOracle,
             "header": HeaderOracle,
             "string": PlainStringScoreOracle,
+            "file": FileDropOracle,
             "silent": SilentOracle,
         }
         requested = sys.argv[2] if len(sys.argv) > 2 and not sys.argv[2].startswith("--") else "json"

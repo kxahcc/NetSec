@@ -268,7 +268,7 @@ export function ScopePage({
                     </Tooltip>} style={{ gridColumn: "1 / -1" }}>
                   <Input.TextArea
                     rows={3}
-                    placeholder={"http://192.168.78.1:19390/\nhttps://example.com/app"}
+                    placeholder={"http://<主机>:<端口>/路径\nhttps://app.example.com/login"}
                     value={targetUrls}
                     onChange={(event) => setTargetUrls(event.target.value)}
                   />
@@ -298,7 +298,7 @@ export function ScopePage({
                     </Tooltip>} style={{ gridColumn: "1 / -1" }}>
                   <Input.TextArea
                     rows={2}
-                    placeholder={"http://127.0.0.1:9000"}
+                    placeholder={"http://<提交入口地址>（例如 https://judge.example.com/submit）"}
                     value={proofChannels}
                     onChange={(event) => setProofChannels(event.target.value)}
                   />
