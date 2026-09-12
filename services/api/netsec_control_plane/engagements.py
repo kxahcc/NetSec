@@ -80,8 +80,10 @@ def _looks_like_truncated_ip(value: str) -> bool:
 
 
 def _is_domain_name(value: str) -> bool:
-    candidate = value.strip().rstrip(".")
-    if not candidate or len(candidate) > 253 or candidate != value.strip():
+    # Case and a trailing root dot are normal spellings (the snapshot normalises
+    # both), so they must not be treated as malformed.
+    candidate = value.strip().rstrip(".").lower()
+    if not candidate or len(candidate) > 253:
         return False
     labels = candidate.split(".")
     # A canonical root domain needs at least one dot and an alphabetic TLD; a
@@ -156,17 +158,16 @@ def target_shape_problems(
                 f"例如 http://{value}/ 或 https://{value}:8443/。"
             )
     for value in root_domains:
-        if _is_bare_ip(value):
-            problems.append(
-                f"'{value}' 是裸 IP：请改给带 scheme 与端口的 URL（如 http://{value}:9100/）"
-                f"或 CIDR（{value}/32）；裸 IP 不能作为唯一目标。"
-            )
-        elif _looks_like_truncated_ip(value):
+        # A bare IP is a supported direct-host target (the Host flow takes an
+        # exact /32), so it is a warning, not an error -- see
+        # target_shape_warnings().  A truncated IP or a malformed domain, by
+        # contrast, was never usable: it only looked like authorization.
+        if _looks_like_truncated_ip(value):
             problems.append(
                 f"'{value}' 不是规范域名或 IP：看起来是被截断的 IP，请给出完整 URL（scheme+host+端口）"
                 f"或 CIDR。"
             )
-        elif not _is_domain_name(value):
+        elif not _is_bare_ip(value) and not _is_domain_name(value):
             problems.append(
                 f"'{value}' 不是规范域名：域名必须是点分 labels（如 example.com）；"
                 f"单标签主机请用 URL 形式，网段请用 CIDR 形式。"
@@ -180,15 +181,42 @@ def target_shape_problems(
     for value in asns:
         if not _is_asn(value):
             problems.append(f"'{value}' 不是规范 ASN：请给出 AS15169 或 15169 形式。")
-    provided = bool(root_domains or root_urls or cidrs or asns)
-    if provided and root_domains and not root_urls and not cidrs and not asns and all(
-        _is_bare_ip(value) for value in root_domains
-    ):
-        problems.append(
-            "裸 IP 不能作为唯一目标：请补充端口或 scheme（例如 http://192.168.78.1:9100/login.php），"
-            "否则只会枚举出极少数资产。"
-        )
     return tuple(dict.fromkeys(problems))
+
+
+def target_shape_warnings(
+    *,
+    root_domains: tuple[str, ...] = (),
+    root_urls: tuple[str, ...] = (),
+    cidrs: tuple[str, ...] = (),
+    asns: tuple[str, ...] = (),
+) -> tuple[str, ...]:
+    """P3 hints that do not block a legitimate flow (e.g. direct-host testing).
+
+    A bare IP is allowed -- the Host flow targets an exact /32 -- but when it is
+    the *only* target the operator gets told what that costs: the Web surface
+    (the thing Stage 1 enumerates) has no scheme and no port, so the asset list
+    stays tiny.  The recorded run authorized
+    ``['192.168.78.1','192.168.78.1/32','78.1']`` and enumerated 4 assets while
+    the usable entry point was ``http://192.168.78.1:9100/login.php``.
+    """
+
+    hints: list[str] = []
+    bare_roots = tuple(value for value in root_domains if _is_bare_ip(value))
+    host_only = bare_roots and len(bare_roots) == len(root_domains)
+    # The intake path turns an exact IP target into a single-host CIDR, so a
+    # /32-only scope is the same situation and deserves the same hint.
+    host_route_cidrs = bool(cidrs) and all(
+        str(value).endswith(("/32", "/128")) for value in cidrs
+    )
+    if not root_urls and not asns and (host_only or (host_route_cidrs and not root_domains)):
+        sample = bare_roots[0] if bare_roots else str(cidrs[0]).split("/")[0]
+        hints.append(
+            f"目标只给了裸 IP（{sample}）：建议补充端口或 scheme"
+            f"（例如 http://{sample}:9100/）或明确网段（CIDR），"
+            "否则 Web surface / Stage 1 只能枚举出极少数资产。"
+        )
+    return tuple(dict.fromkeys(hints))
 
 
 def create_scope_policy_snapshot(request: EngagementCreateRequest) -> ScopePolicySnapshot:

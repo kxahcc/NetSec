@@ -16,7 +16,7 @@ from netsec_web_intel_agent import DiscoveredAsset, PassiveDiscoveryProfile, Web
 from netsec_web_intel_agent.domains import is_subdomain, registrable_domain
 from netsec_agent_framework import AgentIntakeRoute, AgentIntakeTargetHint, LLMIntakeRouter, route_operator_intake
 
-from .engagements import EngagementCreateRequest, target_shape_problems
+from .engagements import EngagementCreateRequest, target_shape_problems, target_shape_warnings
 from .localization import ResponseLanguage, response_language_instruction
 from .model_config import ModelAgentRole, RoleModelProviderStatus
 
@@ -278,7 +278,7 @@ def build_operator_intake_plan(
     # P3: the authorization must name canonical targets.  A host-only root or a
     # truncated IP ("78.1") looks like scope but yields a handful of assets, so
     # the plan carries a readable blocker instead of committing it.
-    shape_problems = list(
+    blockers.extend(
         target_shape_problems(
             root_domains=root_domains,
             root_urls=root_urls,
@@ -286,15 +286,16 @@ def build_operator_intake_plan(
             asns=asns,
         )
     )
-    if targets and all(target.target_type in {"ip", "service"} for target in targets) and not (
-        root_domains or root_urls
-    ):
-        shape_problems.append(
-            "目标只给了裸 IP/服务：请给出带 scheme 与端口的 URL（例如 "
-            "http://192.168.78.1:9100/login.php）或明确网段（CIDR），"
-            "否则 Stage 1 只能枚举出极少数资产。"
+    # A bare-IP-only request is a legitimate direct-host flow, so it is a
+    # warning the operator reads before committing, not a blocker.
+    warnings.extend(
+        target_shape_warnings(
+            root_domains=root_domains,
+            root_urls=root_urls,
+            cidrs=cidrs,
+            asns=asns,
         )
-    blockers.extend(shape_problems)
+    )
     engagement_request = EngagementCreateRequest(
         # Planning a natural-language request creates a fresh user task by
         # default. The Web client passes this planned ID back to commit as an

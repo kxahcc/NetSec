@@ -26,6 +26,7 @@ from netsec_control_plane.engagements import (  # noqa: E402
     EngagementCreateRequest,
     create_scope_policy_snapshot,
     target_shape_problems,
+    target_shape_warnings,
 )
 from netsec_control_plane.operator_intake import (  # noqa: E402
     OperatorIntakeRequest,
@@ -36,12 +37,20 @@ from netsec_control_plane.operator_intake import (  # noqa: E402
 )
 
 
-def test_bare_ip_root_is_rejected_with_an_actionable_hint() -> None:
-    problems = target_shape_problems(root_domains=("192.168.78.1",))
-    assert problems
-    joined = " ".join(problems)
+def test_bare_ip_only_target_warns_with_an_actionable_hint() -> None:
+    # Direct-host testing of an exact IP is a supported flow, so it is a hint
+    # the operator reads, not a hard rejection.
+    assert target_shape_problems(root_domains=("192.168.78.1",)) == ()
+    hints = target_shape_warnings(root_domains=("192.168.78.1",))
+    assert hints
+    joined = " ".join(hints)
     assert "裸 IP" in joined
     assert "9100" in joined or "端口" in joined
+    # With an explicit URL/CIDR alongside it there is nothing to warn about.
+    assert target_shape_warnings(
+        root_domains=("192.168.78.1",),
+        root_urls=("http://192.168.78.1:9100/login.php",),
+    ) == ()
 
 
 def test_truncated_ip_root_is_rejected() -> None:
@@ -72,7 +81,7 @@ def test_canonical_targets_are_accepted() -> None:
     assert "192.168.78.0/24" in snapshot.allowed_roots
 
 
-def test_non_canonical_scope_can_not_be_created() -> None:
+def test_truncated_root_can_not_be_created_but_bare_ip_still_can() -> None:
     with pytest.raises(ValueError) as error:
         create_scope_policy_snapshot(
             EngagementCreateRequest(
@@ -82,7 +91,13 @@ def test_non_canonical_scope_can_not_be_created() -> None:
             )
         )
     message = str(error.value)
-    assert "192.168.78.1" in message and "78.1" in message
+    assert "78.1" in message
+
+    # The supported direct-host flow (exact IP) must keep working.
+    snapshot = create_scope_policy_snapshot(
+        EngagementCreateRequest(engagement_id="eng-shape-ip", root_domains=("10.10.10.5",))
+    )
+    assert "10.10.10.5" in snapshot.allowed_roots
 
 
 def test_url_target_keeps_its_origin_as_the_scope_root() -> None:
@@ -101,12 +116,12 @@ def test_url_target_keeps_its_origin_as_the_scope_root() -> None:
     assert (cidrs, asns) == ((), ())
 
 
-def test_intake_plan_blocks_a_bare_ip_only_request() -> None:
+def test_intake_plan_warns_about_a_bare_ip_only_request() -> None:
     plan = build_operator_intake_plan(
         OperatorIntakeRequest(
             message="测一下 192.168.78.1",
             explicit_targets=("192.168.78.1",),
         )
     )
-    assert plan.blockers
-    assert any("裸 IP" in blocker and ("端口" in blocker or "scheme" in blocker) for blocker in plan.blockers)
+    assert not [blocker for blocker in plan.blockers if "192.168.78.1" in blocker]
+    assert any("裸 IP" in warning for warning in plan.warnings)
