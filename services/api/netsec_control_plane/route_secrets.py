@@ -6,6 +6,7 @@ from typing import Any
 
 from netsec_v2_contracts import ContractViolation
 from .mcp_secrets import mirror_secret, mirror_secret_store, unmirror_secret
+from .secret_store import normalize_owner
 
 
 def register_secrets_routes(
@@ -16,35 +17,56 @@ def register_secrets_routes(
     _audit_governance: Any,
 ) -> None:
     @app.get("/secrets")
-    def list_secrets() -> dict[str, Any]:
+    def list_secrets(owner: str = "") -> dict[str, Any]:
         _require_admin()
-        return {"secrets": list(active_secret_store.list_names())}
+        scope = normalize_owner(owner)
+        return {
+            "secrets": list(active_secret_store.list_names(owner=scope)),
+            "owner": scope,
+            "owners": list(active_secret_store.list_owners()),
+        }
     @app.put("/secrets/{name}")
     def set_secret(name: str, request: dict[str, Any]) -> dict[str, Any]:
         _require_admin()
         value = str(request.get("value") or "")
         if not value:
             raise ContractViolation("secret value is required")
-        active_secret_store.set_secret(name, value)
+        # Owner scope: empty means the global/default scope, which is what an
+        # installation without authentication always resolves to.  A named scope
+        # is the same code path, so enabling authentication later changes no
+        # structure and needs no migration.
+        scope = normalize_owner(request.get("owner"))
+        active_secret_store.set_secret(name, value, owner=scope)
         # A key the operator saved here must reach the process that needs it.
         # The encrypted store is authoritative; the MCP launcher reads its own
         # plaintext dotenv, so mirror it (no-op for non-MCP secret names).
-        mirrored_to_mcp = mirror_secret(name, value)
+        mirrored_to_mcp = mirror_secret(name, value) if not scope else False
         _audit_governance(
             "secret.updated",
-            {"name": name, "encrypted": True, "mcp_dotenv_mirrored": mirrored_to_mcp},
+            {"name": name, "encrypted": True, "owner": scope, "mcp_dotenv_mirrored": mirrored_to_mcp},
             actor=str(request.get("actor_id") or "operator"),
         )
-        return {"name": name, "encrypted": True, "mcp_dotenv_mirrored": mirrored_to_mcp}
+        return {
+            "name": name,
+            "encrypted": True,
+            "owner": scope,
+            "mcp_dotenv_mirrored": mirrored_to_mcp,
+        }
     @app.delete("/secrets/{name}")
-    def delete_secret(name: str) -> dict[str, Any]:
+    def delete_secret(name: str, owner: str = "") -> dict[str, Any]:
         _require_admin()
-        deleted = active_secret_store.delete(name)
-        removed_from_mcp = unmirror_secret(name)
+        scope = normalize_owner(owner)
+        deleted = active_secret_store.delete(name, owner=scope)
+        removed_from_mcp = unmirror_secret(name) if not scope else False
         _audit_governance(
-            "secret.deleted", {"name": name, "mcp_dotenv_updated": removed_from_mcp}
+            "secret.deleted", {"name": name, "owner": scope, "mcp_dotenv_updated": removed_from_mcp}
         )
-        return {"name": name, "deleted": deleted, "mcp_dotenv_updated": removed_from_mcp}
+        return {
+            "name": name,
+            "deleted": deleted,
+            "owner": scope,
+            "mcp_dotenv_updated": removed_from_mcp,
+        }
     @app.post("/secrets:rotate")
     def rotate_secrets() -> dict[str, Any]:
         _require_admin()

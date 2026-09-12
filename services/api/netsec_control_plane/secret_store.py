@@ -12,6 +12,18 @@ from cryptography.fernet import Fernet, InvalidToken
 SECRET_STORE_SCHEMA = "netsec.secret_store/1"
 
 
+def normalize_owner(owner: str | None) -> str:
+    """Return the scope key for a credential owner.
+
+    The empty string is the global/default scope, so authentication being off
+    (everyone is the default admin) and a real per-user scope use exactly the
+    same code path: only the key differs.  This keeps model credentials,
+    MCP credentials and tool credentials on one owner rule instead of three.
+    """
+
+    return str(owner or "").strip()
+
+
 class SecretStore:
     """Encrypted-at-rest secret store with key rotation and audit events.
 
@@ -25,6 +37,7 @@ class SecretStore:
         self.directory = Path(directory)
         self.data_path = self.directory / "encrypted.json"
         self.key_path = self.directory / ".master.key"
+        self.owner_directory = self.directory / "owners"
         self.directory.mkdir(parents=True, exist_ok=True)
         self._fernet = self._load_or_create_key()
         self._set_private_permissions(self.data_path)
@@ -45,21 +58,31 @@ class SecretStore:
         except OSError:
             pass
 
-    def _document(self) -> dict[str, Any]:
-        if not self.data_path.exists():
+    def owner_path(self, owner: str | None = None) -> Path:
+        """Path of one scope's document; the default scope keeps its old path."""
+
+        scope = normalize_owner(owner)
+        if not scope:
+            return self.data_path
+        safe = "".join(character if character.isalnum() or character in "-_." else "_" for character in scope)
+        return self.owner_directory / f"encrypted.{safe or 'scope'}.json"
+
+    def _document(self, owner: str | None = None) -> dict[str, Any]:
+        path = self.owner_path(owner)
+        if not path.exists():
             return {"schema_version": SECRET_STORE_SCHEMA, "secrets": {}, "key_id": "v1"}
         try:
-            return json.loads(self.data_path.read_text(encoding="utf-8"))
+            return json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return {"schema_version": SECRET_STORE_SCHEMA, "secrets": {}, "key_id": "v1"}
 
-    def set_secret(self, name: str, value: str) -> None:
-        document = self._document()
+    def set_secret(self, name: str, value: str, *, owner: str | None = None) -> None:
+        document = self._document(owner)
         document["secrets"][name] = self._fernet.encrypt(str(value).encode("utf-8")).decode("ascii")
-        self._write(document)
+        self._write(document, owner)
 
-    def get_secret(self, name: str) -> str:
-        document = self._document()
+    def get_secret(self, name: str, *, owner: str | None = None) -> str:
+        document = self._document(owner)
         token = document.get("secrets", {}).get(name)
         if not token:
             raise KeyError(name)
@@ -68,36 +91,58 @@ class SecretStore:
         except InvalidToken as exc:
             raise ValueError(f"secret {name} could not be decrypted with the current key") from exc
 
-    def list_names(self) -> tuple[str, ...]:
-        return tuple(sorted(self._document().get("secrets", {}).keys()))
+    def list_names(self, *, owner: str | None = None) -> tuple[str, ...]:
+        return tuple(sorted(self._document(owner).get("secrets", {}).keys()))
 
-    def has_secret(self, name: str) -> bool:
-        return name in self._document().get("secrets", {})
+    def has_secret(self, name: str, *, owner: str | None = None) -> bool:
+        return name in self._document(owner).get("secrets", {})
 
-    def delete(self, name: str) -> bool:
-        document = self._document()
+    def list_owners(self) -> tuple[str, ...]:
+        """Every non-default scope that holds credentials."""
+
+        if not self.owner_directory.exists():
+            return ()
+        owners = []
+        for path in sorted(self.owner_directory.glob("encrypted.*.json")):
+            name = path.name[len("encrypted.") : -len(".json")]
+            owners.append(name)
+        return tuple(owners)
+
+    def delete(self, name: str, *, owner: str | None = None) -> bool:
+        document = self._document(owner)
         secrets = dict(document.get("secrets", {}))
         if name not in secrets:
             return False
         secrets.pop(name, None)
         document["secrets"] = secrets
-        self._write(document)
+        self._write(document, owner)
         return True
 
     def rotate(self, *, keep_old_keys: int = 3) -> dict[str, Any]:
-        """Rotate the master key, re-encrypting every secret with the new key."""
+        """Rotate the master key, re-encrypting every secret in every scope."""
 
-        old_document = self._document()
-        secrets = dict(old_document.get("secrets", {}))
+        documents: list[tuple[str, dict[str, Any]]] = [("", self._document())]
+        documents.extend((owner, self._document(owner)) for owner in self.list_owners())
+        old_fernet = self._fernet
         new_key = Fernet.generate_key()
         new_fernet = Fernet(new_key)
-        reencrypted: dict[str, str] = {}
-        for name, token in secrets.items():
-            try:
-                plaintext = self._fernet.decrypt(token.encode("ascii")).decode("utf-8")
-            except InvalidToken:
-                continue
-            reencrypted[name] = new_fernet.encrypt(plaintext.encode("utf-8")).decode("ascii")
+
+        def _reencrypt(source: dict[str, str]) -> dict[str, str]:
+            reencrypted: dict[str, str] = {}
+            for name, token in source.items():
+                try:
+                    plaintext = old_fernet.decrypt(token.encode("ascii")).decode("utf-8")
+                except InvalidToken:
+                    continue
+                reencrypted[name] = new_fernet.encrypt(plaintext.encode("utf-8")).decode("ascii")
+            return reencrypted
+
+        # Re-encrypt every scope with the OLD key before the store switches to
+        # the new one; doing it after the switch silently drops every secret the
+        # new key cannot read.
+        rewritten = [
+            (owner, _reencrypt(dict(document.get("secrets", {})))) for owner, document in documents
+        ]
         archive = self.directory / "keys"
         archive.mkdir(parents=True, exist_ok=True)
         old_keys = sorted(archive.glob("*.key"))
@@ -112,19 +157,24 @@ class SecretStore:
         self.key_path.write_bytes(new_key)
         self._set_private_permissions(self.key_path)
         self._fernet = new_fernet
-        self._write(
-            {
-                "schema_version": SECRET_STORE_SCHEMA,
-                "secrets": reencrypted,
-                "key_id": f"rotated-{datetime.now(timezone.utc).isoformat()}",
-            }
-        )
+        for owner, secrets in rewritten:
+            self._write(
+                {
+                    "schema_version": SECRET_STORE_SCHEMA,
+                    "secrets": secrets,
+                    "key_id": f"rotated-{datetime.now(timezone.utc).isoformat()}",
+                },
+                owner,
+            )
         return {
             "rotated": True,
-            "secret_count": len(reencrypted),
+            "secret_count": sum(len(secrets) for _owner, secrets in rewritten),
+            "scopes": len(rewritten),
             "archived_keys": len(list(archive.glob("*.key"))),
         }
 
-    def _write(self, document: dict[str, Any]) -> None:
-        self.data_path.write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
-        self._set_private_permissions(self.data_path)
+    def _write(self, document: dict[str, Any], owner: str | None = None) -> None:
+        path = self.owner_path(owner)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
+        self._set_private_permissions(path)

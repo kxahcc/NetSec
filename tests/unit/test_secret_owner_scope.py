@@ -1,0 +1,55 @@
+"""Credential ownership uses one rule for model, MCP and tool keys.
+
+Authentication is currently off, so every request is the default admin and
+resolves to the global scope (``owner=""``).  The same code path must serve a
+named scope, so enabling authentication later changes no structure and needs no
+migration - and the default scope keeps its original file path.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+from netsec_control_plane.secret_store import SecretStore, normalize_owner  # noqa: E402
+
+
+def test_default_scope_keeps_its_path_and_named_scopes_are_isolated(tmp_path: Path) -> None:
+    store = SecretStore(tmp_path)
+    assert store.owner_path() == tmp_path / "encrypted.json"
+    assert store.owner_path("") == store.owner_path(None)
+
+    store.set_secret("SHODAN_API_KEY", "global-value")
+    store.set_secret("SHODAN_API_KEY", "alice-value", owner="alice")
+
+    assert store.get_secret("SHODAN_API_KEY") == "global-value"
+    assert store.get_secret("SHODAN_API_KEY", owner="alice") == "alice-value"
+    assert store.list_names() == ("SHODAN_API_KEY",)
+    assert store.list_names(owner="alice") == ("SHODAN_API_KEY",)
+    assert store.list_owners() == ("alice",)
+    assert (tmp_path / "encrypted.json").exists()
+    assert (tmp_path / "owners" / "encrypted.alice.json").exists()
+
+    assert store.delete("SHODAN_API_KEY", owner="alice") is True
+    assert store.list_names(owner="alice") == ()
+    assert store.get_secret("SHODAN_API_KEY") == "global-value", "one scope must not delete another"
+
+
+def test_rotation_covers_every_scope(tmp_path: Path) -> None:
+    store = SecretStore(tmp_path)
+    store.set_secret("GITHUB_TOKEN", "global-token")
+    store.set_secret("GITHUB_TOKEN", "alice-token", owner="alice")
+
+    result = store.rotate()
+
+    assert result is not None
+    assert store.get_secret("GITHUB_TOKEN") == "global-token"
+    assert store.get_secret("GITHUB_TOKEN", owner="alice") == "alice-token"
+
+
+def test_owner_names_are_normalized() -> None:
+    assert normalize_owner(None) == ""
+    assert normalize_owner("  ") == ""
+    assert normalize_owner(" alice ") == "alice"
