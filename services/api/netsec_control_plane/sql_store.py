@@ -207,9 +207,14 @@ class SqlControlPlaneStore:
             # Size the pool for the real concurrency, keep connections warm with
             # pre-ping, and fail fast instead of stalling a whole page load.
             engine_options = {
-                "pool_size": 10,
-                "max_overflow": 20,
-                "pool_timeout": 10,
+                # AnyIO runs at most 40 sync handlers at once (its default
+                # thread limiter), and the Agent worker daemon plus the
+                # knowledge threads use the same store.  Sizing the pool just
+                # above that bound means a burst of console tabs can no longer
+                # exhaust it and turn into "QueuePool limit ... reached" 500s.
+                "pool_size": 15,
+                "max_overflow": 30,
+                "pool_timeout": 15,
                 "pool_recycle": 1800,
                 "pool_pre_ping": True,
             }
