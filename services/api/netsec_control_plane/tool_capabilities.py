@@ -11,7 +11,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from .mcp_secrets import tool_credential_status
+from .credential_providers import tool_credential_verdict
 from agent.core.common import dedupe_strings
 
 from agent.core.tool_discovery import (
@@ -1019,22 +1019,17 @@ def _external_mcp_tool_capability_from_schema(
     input_keys = tuple(_dict(input_schema.get("properties")).keys())
     # Credential verdict for this specific tool: a connector whose server is
     # approved can still have tools that need a token nobody configured.
-    credential = (
-        tool_credential_status(
-            schema.server_id, schema.tool_name, schema.description or schema.notes or ""
-        )
-        if allowed
-        else {"mode": "unknown", "missing_required": [], "missing_optional": []}
+    verdict = tool_credential_verdict(
+        schema.server_id, schema.tool_name, schema.description or schema.notes or ""
     )
-    missing_credentials = tuple(
-        (*credential.get("missing_required", ()), *credential.get("missing_optional", ()))
-    )
-    credential_mode = str(credential.get("mode") or "unknown")
+    missing_required = list(verdict.required) if verdict.mode == "blocked" else []
+    missing_credentials = tuple(verdict.missing)
+    credential_mode = verdict.mode if allowed else "unknown"
     credential_missing_reason: str | None = None
     if allowed and credential_mode == "blocked":
         credential_missing_reason = (
             "Missing required credential(s): "
-            + ", ".join(credential.get("missing_required") or ())
+            + ", ".join(name for name in missing_required if name)
         )
     return AgentToolCapability(
         tool_id=f"external_mcp:{schema.server_id}:{schema.tool_name}",
