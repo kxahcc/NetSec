@@ -523,6 +523,26 @@ def _local_usability(provider_id: str, keys: dict[str, str]) -> dict[str, Any]:
                 return _result(provider_id, "usable", "failed", f"{type(exc).__name__}: {exc}")
         accepted = '"result":true' in body.replace(" ", "") or '"result": true' in body
         return _result(provider_id, "usable", "usable" if accepted else "failed", f"auth.login {body[:120]}")
+    if tool_id == "burp" and address:
+        # The Burp REST API (the same client the adapters use) answers
+        # ``GET /burp/status``.  Probing it is what turns "已启用但不知道行不行"
+        # into a real verdict: reachable+usable when Burp is running, and a
+        # clear failure when it is not.
+        key = keys.get("NETSEC_BURP_API_KEY") or str(config.get("api_key") or "")
+        url = address.rstrip("/") + "/burp/status"
+        headers = {"Accept": "application/json"}
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        try:
+            status, body = _get(url, headers)
+        except urllib.error.HTTPError as exc:
+            detail = f"HTTP {exc.code}"
+            if exc.code in {401, 403}:
+                detail += " (Burp rejected the API key)"
+            return _result(provider_id, "usable", "failed", detail)
+        except Exception as exc:  # noqa: BLE001 - a refused connection is the answer
+            return _result(provider_id, "usable", "failed", f"{type(exc).__name__}: {exc}")
+        return _result(provider_id, "usable", "usable" if status == 200 else "failed", f"HTTP {status} {body[:120]}")
     return _result(
         provider_id,
         "usable",
