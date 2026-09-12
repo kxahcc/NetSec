@@ -180,13 +180,6 @@ def _skill_name_from_summary(summary: str) -> str:
         return str(skill.get("name") or "").strip()
     except Exception:  # noqa: BLE001 - display-only best effort
         return ""
-def _skill_name_from_summary(summary: str) -> str:
-    try:
-        data = json.loads(summary)
-        skill = data.get("skill") or {}
-        return str(skill.get("name") or "").strip()
-    except Exception:  # noqa: BLE001 - display-only best effort
-        return ""
 
 
 def build_mission_control_projection(
