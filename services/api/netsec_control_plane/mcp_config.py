@@ -178,6 +178,10 @@ class MCPConnectorStatus(MCPConnectorDocument):
     # purpose, where to obtain it, whether it is currently present, and whether
     # the connector can work without it.  Names only - never a value.
     credentials: tuple[dict[str, object], ...] = Field(default_factory=tuple)
+    # The services this connector's tools depend on, aggregated from the same
+    # provider registry the Credentials page edits, so the MCP page can answer
+    # "what does this server need and is it ready?" without a second source.
+    services: tuple[dict[str, object], ...] = Field(default_factory=tuple)
 
 
 class MCPToolSchemaStatus(MCPToolSchemaDocument):
@@ -556,7 +560,44 @@ class LocalMCPConnectorConfigStore:
             source=source,
             checks=checks,
             credentials=tuple(dict(row) for row in connector_credential_rows(connector.server_id)),
+            services=self._service_rows_for(connector.server_id),
         )
+
+    def _service_rows_for(self, server_id: str) -> tuple[dict[str, object], ...]:
+        """Aggregate this connector's tools into the services they depend on."""
+
+        from .credential_providers import PROVIDERS, tool_credential_verdict
+
+        schemas = [schema for schema in self.get_document_with_source()[0].tool_schemas if schema.server_id == server_id]
+        aggregated: dict[str, dict[str, object]] = {}
+        for schema in schemas:
+            verdict = tool_credential_verdict(schema.server_id, schema.tool_name, schema.description or "")
+            for provider_id in verdict.providers or ():
+                provider = PROVIDERS.get(provider_id)
+                if provider is None or provider.public:
+                    continue
+                row = aggregated.setdefault(
+                    provider_id,
+                    {
+                        "provider_id": provider_id,
+                        "label": provider.label,
+                        "source_url": provider.source_url,
+                        "tool_count": 0,
+                        "state": "ready",
+                        "missing_keys": [],
+                    },
+                )
+                row["tool_count"] = int(row["tool_count"]) + 1
+                missing = list(row["missing_keys"])
+                for key in verdict.missing:
+                    if key not in missing:
+                        missing.append(key)
+                row["missing_keys"] = missing
+                if verdict.mode == "blocked":
+                    row["state"] = "blocked"
+                elif verdict.mode == "degraded" and row["state"] != "blocked":
+                    row["state"] = "degraded"
+        return tuple(aggregated.values())
 
     def _tool_status_for(
         self,

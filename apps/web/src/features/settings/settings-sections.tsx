@@ -10,6 +10,7 @@ import {
   McpConnectorFormPanel,
   McpConnectorList,
   McpToolCatalogPanel,
+  McpServiceCatalog,
   RoleAdvancedFields,
   RoleProfileSummary,
   getBackendOptions,
@@ -466,6 +467,15 @@ export function McpConnectorSettings({
                     mcpProbeResult={mcpProbeResult}
                   />
                 ),
+              },
+              {
+                // The tools inside one MCP depend on services (NVD, Shodan, ...);
+                // this tab answers "what does this server need, and is it ready?"
+                // without leaving the MCP page.
+                key: "services",
+                label: t("settings.mcp.servicesTab"),
+                disabled: !selectedMcpConnectorId,
+                children: <McpServiceCatalog t={t} L={L} connector={selectedConnector} />,
               },
             ]}
           />

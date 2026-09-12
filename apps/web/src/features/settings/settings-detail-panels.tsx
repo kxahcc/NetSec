@@ -353,6 +353,59 @@ function parseMcpCommandJson(value: string): string[] {
   }
 }
 
+/**
+ * The services one MCP depends on, with their live state.
+ *
+ * A connector is not the unit an operator configures a key for: several
+ * connectors share a service (Shodan serves tools in both cve and osint).  This
+ * tab answers, without leaving the MCP page, what this server needs and whether
+ * it is ready - the state comes from the same registry the Credentials page
+ * edits, so the two views can never disagree.
+ */
+export function McpServiceCatalog({
+  t,
+  L,
+  connector,
+}: {
+  t: SettingsPageProps["t"];
+  L: (key: string, params?: Record<string, string | number | boolean>) => string;
+  connector: SettingsPageProps["mcpConnectors"][number] | null;
+}) {
+  const services = connector?.services || [];
+  if (!connector) return <Empty>{t("settings.mcp.selectServerFirst")}</Empty>;
+  if (!services.length) return <Empty>{t("settings.mcp.servicesEmpty")}</Empty>;
+  const tone: Record<string, string> = { ready: "green", degraded: "orange", blocked: "red", disabled: "default" };
+  const label: Record<string, string> = {
+    ready: t("settings.mcp.providerReady"),
+    degraded: t("settings.mcp.providerDegraded"),
+    blocked: t("settings.mcp.providerBlocked"),
+    disabled: t("settings.mcp.providerDisabled"),
+  };
+  return (
+    <div className="credential-providers">
+      {services.map((service) => (
+        <div key={service.provider_id} className="credential-provider-row">
+          <div className="connector-credential-head">
+            <Typography.Text strong>{service.label}</Typography.Text>
+            <Tag color={tone[service.state] || "default"}>{label[service.state] || service.state}</Tag>
+            <Tag>{L("settings.mcp.serviceToolsCount", { count: service.tool_count })}</Tag>
+            {service.source_url ? (
+              <Typography.Link href={service.source_url} target="_blank" rel="noreferrer">
+                {t("settings.mcp.credentialSource")}
+              </Typography.Link>
+            ) : null}
+          </div>
+          {service.missing_keys?.length ? (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {L("settings.mcp.serviceMissingKeys", { keys: service.missing_keys.join(", ") })}
+            </Typography.Text>
+          ) : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function McpToolCatalogPanel({
   L,
   t,

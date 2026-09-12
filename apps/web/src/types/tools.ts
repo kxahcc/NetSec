@@ -302,6 +302,17 @@ export interface MCPConnectorStatus extends AgentExternalMCPServerStatus {
   checks: MCPConnectorValidationCheck[];
   /** One row per credential this connector consumes. Names only, never values. */
   credentials?: MCPConnectorCredentialRow[];
+  /** The services this connector's tools depend on, with their live state. */
+  services?: MCPConnectorServiceRow[];
+}
+
+export interface MCPConnectorServiceRow {
+  provider_id: string;
+  label: string;
+  state: "ready" | "degraded" | "blocked" | "disabled";
+  tool_count: number;
+  missing_keys: string[];
+  source_url: string;
 }
 
 export interface MCPConnectorCredentialRow {
