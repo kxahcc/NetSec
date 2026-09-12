@@ -22,6 +22,7 @@ __pycache__/
 /docs/v1/
 /docs/v2/
 /docs/v3/
+/docs/interview/
 
 # NetSec Agent V2 runtime/generated state
 /data/
