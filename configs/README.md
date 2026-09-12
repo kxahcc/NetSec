@@ -8,6 +8,7 @@
 | `tool-registry.yaml` | Reviewed native Tool Runtime manifest: tool IDs, input contracts, phases, risk metadata, parsers, retries, and local binary dependencies. | Read-only product manifest |
 | `lab-module-profiles.yaml` | Per-project lab module-index profile (module sub-paths + default credentials). NOT loaded by default; selected/uploaded per engagement at task creation (Strix-style optional instruction file). | Reviewed seed (operator selects/loads per project) |
 | `probe-specs.yaml` | Spec-driven deterministic capability probes (class / VERDICT markers / evidence standard). | Read-only product default |
+| `provider-probes.yaml` | Declared usability probes for credential services (endpoint + auth shape). A service with no declaration is reported as `unknown`, never green. | Read-only product default (operator override in `runtime/config/provider-probes.yaml`) |
 | `subagent-profiles.yaml` | Sub-agent role profiles (role, tools, input/output contracts, model hints). | Read-only product default |
 | `passive-commands.yaml` | Declarative allowlist for the deterministic passive-discovery bootstrap channel (subfinder/amass/dns_resolver command shapes, timeouts, fallback hints). | Read-only product default |
 | `regression-suite.yaml` | Real-lab regression manifest: expected finding categories, evidence standard, cost/time/token budgets per case (DVWA/WordPress/API). | Read-only product default |

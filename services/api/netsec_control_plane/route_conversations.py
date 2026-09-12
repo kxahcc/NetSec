@@ -262,8 +262,14 @@ def register_conversations_routes(
             raise ContractViolation(f"conversation {conversation_id} has no durable checkpoint to fork")
         if not conversation.runtime_session_id:
             raise ContractViolation(f"conversation {conversation_id} has no runtime session to branch")
-        return fork_engagement_agent_runtime_session(
+        result = fork_engagement_agent_runtime_session(
             engagement_id,
             conversation.runtime_session_id,
             request.model_copy(update={"checkpoint_id": checkpoint_id}),
         )
+        # A fork adds a conversation to the product catalogs; the list caches
+        # are fixed-key TTL caches, so the new branch must invalidate them or
+        # the operator keeps seeing the pre-fork sidebar.
+        conversations_view_cache.invalidate()
+        missions_view_cache.invalidate()
+        return result

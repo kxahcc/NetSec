@@ -12,7 +12,7 @@ type ProviderRow = {
   label: string;
   purpose: string;
   source_url: string;
-  state: "ready" | "degraded" | "blocked";
+  state: "ready" | "degraded" | "blocked" | "disabled" | "unverified";
   configured: boolean;
   keys: ProviderKey[];
 };
@@ -22,6 +22,38 @@ const STATE_TONE: Record<string, string> = {
   ready: "green",
   degraded: "orange",
   blocked: "red",
+  // A disabled local tool (Burp by default) is not a missing credential and
+  // must not be painted as one.
+  disabled: "default",
+  unverified: "gold",
+};
+
+const STATE_LABEL_KEY: Record<string, string> = {
+  ready: "settings.mcp.providerReady",
+  degraded: "settings.mcp.providerDegraded",
+  blocked: "settings.mcp.providerBlocked",
+  disabled: "settings.mcp.providerDisabled",
+  unverified: "settings.mcp.providerUnverified",
+};
+
+// "exists" and "works" are different facts: a configured-but-rejected key is a
+// failure, an undeclared probe is unknown, and a missing key is neither.
+const CHECK_TONE: Record<string, string> = {
+  ok: "green",
+  usable: "green",
+  failed: "red",
+  no_key: "orange",
+  unknown: "default",
+  disabled: "default",
+};
+
+const CHECK_LABEL_KEY: Record<string, string> = {
+  ok: "settings.mcp.checkStatusOk",
+  usable: "settings.mcp.checkStatusUsable",
+  failed: "settings.mcp.checkStatusFailed",
+  no_key: "settings.mcp.checkStatusNoKey",
+  unknown: "settings.mcp.checkStatusUnknown",
+  disabled: "settings.mcp.checkStatusDisabled",
 };
 
 /**
@@ -74,11 +106,7 @@ export function CredentialProvidersPanel({
             <div className="connector-credential-head">
               <Typography.Text strong>{provider.label}</Typography.Text>
               <Tag color={STATE_TONE[provider.state] || "default"}>
-                {provider.state === "ready"
-                  ? t("settings.mcp.providerReady")
-                  : provider.state === "degraded"
-                    ? t("settings.mcp.providerDegraded")
-                    : t("settings.mcp.providerBlocked")}
+                {t(STATE_LABEL_KEY[provider.state] || "settings.mcp.providerUnverified")}
               </Tag>
               {provider.source_url ? (
                 <Typography.Link href={provider.source_url} target="_blank" rel="noreferrer">
@@ -134,8 +162,9 @@ export function CredentialProvidersPanel({
                 if (!result) return null;
                 const label = kind === "reachable" ? t("settings.mcp.checkReachable") : t("settings.mcp.checkUsable");
                 return (
-                  <Tag key={kind} color={result.status === "ok" || result.status === "usable" ? "green" : result.status === "unknown" ? "default" : "red"}>
-                    {label}: {result.status} {result.detail ? `· ${result.detail.slice(0, 60)}` : ""}
+                  <Tag key={kind} color={CHECK_TONE[result.status] || "default"}>
+                    {label}: {t(CHECK_LABEL_KEY[result.status] || "settings.mcp.checkStatusUnknown")}
+                    {result.detail ? ` · ${result.detail.slice(0, 80)}` : ""}
                   </Tag>
                 );
               })}

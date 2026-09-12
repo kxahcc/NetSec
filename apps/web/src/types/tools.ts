@@ -309,7 +309,7 @@ export interface MCPConnectorStatus extends AgentExternalMCPServerStatus {
 export interface MCPConnectorServiceRow {
   provider_id: string;
   label: string;
-  state: "ready" | "degraded" | "blocked" | "disabled";
+  state: "ready" | "degraded" | "blocked" | "disabled" | "unverified";
   tool_count: number;
   missing_keys: string[];
   source_url: string;

@@ -374,12 +374,19 @@ export function McpServiceCatalog({
   const services = connector?.services || [];
   if (!connector) return <Empty>{t("settings.mcp.selectServerFirst")}</Empty>;
   if (!services.length) return <Empty>{t("settings.mcp.servicesEmpty")}</Empty>;
-  const tone: Record<string, string> = { ready: "green", degraded: "orange", blocked: "red", disabled: "default" };
+  const tone: Record<string, string> = {
+    ready: "green",
+    degraded: "orange",
+    blocked: "red",
+    disabled: "default",
+    unverified: "gold",
+  };
   const label: Record<string, string> = {
     ready: t("settings.mcp.providerReady"),
     degraded: t("settings.mcp.providerDegraded"),
     blocked: t("settings.mcp.providerBlocked"),
     disabled: t("settings.mcp.providerDisabled"),
+    unverified: t("settings.mcp.providerUnverified"),
   };
   return (
     <div className="credential-providers">

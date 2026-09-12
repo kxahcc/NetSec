@@ -34,9 +34,12 @@ export function ToolRuntimeSettings({
       builtins: items.filter((item) => item.layer === "agent_builtin" || item.layer === "platform_service"),
       adapters: items.filter((item) => item.layer === "native_adapter"),
       kali: items.filter((item) => item.layer === "kali_binary"),
+      externalMcp: items.filter((item) => item.layer === "external_mcp"),
     }),
     [items],
   );
+  const missingKali = useMemo(() => groups.kali.filter((item) => item.availability === "missing"), [groups.kali]);
+  const unregisteredKali = useMemo(() => groups.kali.filter((item) => !item.registered), [groups.kali]);
 
   const columns: TableColumnsType<PlatformToolInventoryItem> = [
     {
@@ -140,7 +143,12 @@ export function ToolRuntimeSettings({
       <div className="settings-mini-metrics">
         <span>{metric(metrics, "builtin_callable")}/{metric(metrics, "builtin_total")} {L("settings.tools.builtins")}</span>
         <span>{metric(metrics, "adapter_callable")}/{metric(metrics, "adapter_total")} {L("settings.tools.adapters")}</span>
-        <span>{metric(metrics, "kali_detected")}/{metric(metrics, "kali_known")} {L("settings.tools.kaliDetected")}</span>
+        <span>
+          {metric(metrics, "kali_registered")}/{metric(metrics, "kali_known")} {L("settings.tools.toolCatalog")}
+        </span>
+        <span>
+          {metric(metrics, "external_mcp_callable")}/{metric(metrics, "external_mcp_total")} {L("settings.tools.externalMcp")}
+        </span>
       </div>
 
       {inventoryQuery.isError ? (
@@ -158,15 +166,50 @@ export function ToolRuntimeSettings({
       <Tabs
         className="tool-inventory-tabs"
         items={[
-          { key: "builtins", label: `${L("settings.tools.builtins")} (${groups.builtins.length})`, children: table(groups.builtins) },
-          { key: "adapters", label: `${L("settings.tools.adapters")} (${groups.adapters.length})`, children: table(groups.adapters) },
           {
             key: "kali",
-            label: `${L("settings.tools.kaliBinaries")} (${groups.kali.length})`,
+            label: `${L("settings.tools.toolCatalog")} (${groups.kali.length})`,
             children: (
               <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
-                <Alert type="info" showIcon title={L("settings.tools.kaliBinaryNotice")} />
+                <Alert type="info" showIcon title={L("settings.tools.toolCatalogNotice")} />
+                {missingKali.length ? (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    title={L("settings.tools.toolCatalogMissing", { count: String(missingKali.length) })}
+                    description={missingKali
+                      .map((item) => `${item.binary || item.item_id}${item.repair_hint ? ` — ${item.repair_hint}` : ""}`)
+                      .join("\n")}
+                  />
+                ) : null}
+                {unregisteredKali.length ? (
+                  <Alert
+                    type="info"
+                    showIcon
+                    title={L("settings.tools.toolCatalogUnregistered", { count: String(unregisteredKali.length) })}
+                    description={unregisteredKali.map((item) => item.binary || item.item_id).join("、")}
+                  />
+                ) : null}
                 {table(groups.kali)}
+              </Space>
+            ),
+          },
+          { key: "adapters", label: `${L("settings.tools.adapters")} (${groups.adapters.length})`, children: table(groups.adapters) },
+          { key: "builtins", label: `${L("settings.tools.builtins")} (${groups.builtins.length})`, children: table(groups.builtins) },
+          {
+            key: "externalMcp",
+            label: `${L("settings.tools.externalMcp")} (${metric(metrics, "external_mcp_server_count")} / ${metric(metrics, "external_mcp_total")})`,
+            children: (
+              <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
+                <Alert
+                  type="info"
+                  showIcon
+                  title={L("settings.tools.mcpServerBoundaryNotice")}
+                  description={L("settings.tools.mcpCatalogReadOnly")}
+                />
+                {groups.externalMcp.length ? table(groups.externalMcp) : (
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={L("settings.tools.noMcpServers")} />
+                )}
               </Space>
             ),
           },

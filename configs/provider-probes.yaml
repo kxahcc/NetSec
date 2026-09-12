@@ -1,0 +1,42 @@
+# Usability probes for credential services ("does this key actually work?").
+#
+# Reachability ("can the host answer at all") is probed from a fixed table in
+# the control plane.  Usability needs the *vendor's* authentication shape, so
+# it is declared data: a service with no declaration is reported as `unknown`
+# -- never as a green `usable`, and never as a red `failed`.
+#
+# Built-in declarations live in
+# services/api/netsec_control_plane/provider_checks.py:BUILTIN_PROBES.  This
+# file (and its runtime twin, runtime/config/provider-probes.yaml, which wins)
+# overrides them without a code change.  Every field is optional and inherits
+# from the built-in entry when present.
+#
+# Fields
+#   url               probe endpoint (required for a new service)
+#   method            GET (default) or POST
+#   auth              none | bearer | header | query | basic | basic_token
+#   header_name       header name for auth=header, query parameter for auth=query
+#   key_refs          secret names this probe consumes, in order
+#                     (auth=basic: [user, password]; auth=basic_token: [key])
+#   required_keys     subset of key_refs that must be present (default: all)
+#   expect_statuses   statuses that mean "the credential worked" (default: [200])
+#   unknown_statuses  statuses that mean "the declared endpoint shape is wrong",
+#                     reported as unknown instead of failed (default: [404, 405])
+#   body_must_match   regex that must appear in the body (absence => unknown)
+#   body_fail_match   regex that means the service explicitly rejected the key
+#   body              request body for method: POST
+#   enabled: false    remove a built-in probe
+#
+# Example -- confirm the shape against the vendor's own docs before declaring.
+#
+# probes:
+#   attackerkb:
+#     url: https://api.attackerkb.com/v1/topics?size=1
+#     auth: basic_token
+#     key_refs: [ATTACKERKB_API_KEY]
+#     notes: AttackerKB authenticates with a personal API key as the Basic user.
+#
+#   shodan:
+#     enabled: false
+
+probes: {}

@@ -8,72 +8,349 @@ pretending the key was verified.
 
 from __future__ import annotations
 
+import base64
 import json
+import re
+import urllib.parse
 import urllib.error
 import urllib.request
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-from typing import Any, Callable
+from pathlib import Path
+from typing import Any
 
 _TIMEOUT = 8
 
 
-def _get(url: str, headers: dict[str, str] | None = None, timeout: int = _TIMEOUT):
-    request = urllib.request.Request(url, method="GET", headers=headers or {})
+def _get(
+    url: str,
+    headers: dict[str, str] | None = None,
+    timeout: int = _TIMEOUT,
+    *,
+    method: str = "GET",
+    data: bytes | None = None,
+):
+    request = urllib.request.Request(url, method=method, headers=headers or {}, data=data)
     with urllib.request.urlopen(request, timeout=timeout) as response:
         body = response.read().decode("utf-8", errors="replace")[:600]
         return int(getattr(response, "status", 0) or 0), body
 
 
-def _nvd(keys: dict[str, str]) -> tuple[str, str]:
-    headers = {"Accept": "application/json"}
-    if keys.get("NVD_API_KEY"):
-        headers["apiKey"] = keys["NVD_API_KEY"]
-    status, _ = _get(
-        "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=CVE-2021-41773",
-        headers,
+@dataclass(frozen=True)
+class ProbeSpec:
+    """How to prove that a configured credential actually works.
+
+    The shape is data, not code, so a new service can declare its own probe
+    without touching the check runner -- and so an operator can correct a
+    drifted vendor endpoint from ``runtime/config/provider-probes.yaml``
+    instead of editing the control plane.
+
+    ``auth`` is one of:
+
+    * ``none``   - no credential is sent (a public read that still proves the
+      service answered).
+    * ``bearer`` - ``Authorization: Bearer <key>``.
+    * ``header`` - ``<header_name>: <key>``.
+    * ``query``  - ``<header_name>=<key>`` appended to the URL query string.
+    * ``basic``  - HTTP Basic with ``key_refs[0]`` as the user and
+      ``key_refs[1]`` as the password (Censys-style API ID + Secret pairs).
+    * ``basic_token`` - HTTP Basic with the single key as the user and an empty
+      password (the common "personal API key" shape).
+
+    ``unknown_statuses`` exists so an endpoint-shape mismatch (404/405) is
+    reported as *unknown* rather than as a rejected credential: a wrong path
+    must never make a good key look bad.
+    """
+
+    url: str
+    method: str = "GET"
+    auth: str = "none"
+    header_name: str = ""
+    key_refs: tuple[str, ...] = ()
+    required_keys: tuple[str, ...] = ()
+    expect_statuses: tuple[int, ...] = (200,)
+    unknown_statuses: tuple[int, ...] = (404, 405)
+    body_must_match: str = ""
+    body_fail_match: str = ""
+    body: bytes | None = None
+    header_extra: tuple[tuple[str, str], ...] = ()
+    notes: str = ""
+
+
+def _spec(
+    url: str,
+    *,
+    auth: str = "none",
+    header_name: str = "",
+    key_refs: tuple[str, ...] = (),
+    required_keys: tuple[str, ...] = (),
+    expect_statuses: tuple[int, ...] = (200,),
+    unknown_statuses: tuple[int, ...] = (404, 405),
+    body_must_match: str = "",
+    body_fail_match: str = "",
+    method: str = "GET",
+    body: bytes | None = None,
+    header_extra: tuple[tuple[str, str], ...] = (),
+    notes: str = "",
+) -> ProbeSpec:
+    return ProbeSpec(
+        url=url,
+        method=method,
+        auth=auth,
+        header_name=header_name,
+        key_refs=key_refs,
+        required_keys=required_keys or key_refs,
+        expect_statuses=expect_statuses,
+        unknown_statuses=unknown_statuses,
+        body_must_match=body_must_match,
+        body_fail_match=body_fail_match,
+        body=body,
+        header_extra=header_extra,
+        notes=notes,
     )
-    return ("usable" if status == 200 else "failed"), f"HTTP {status}"
 
 
-def _github(keys: dict[str, str]) -> tuple[str, str]:
-    token = keys.get("GITHUB_TOKEN", "")
-    if not token:
-        return "no_key", "GITHUB_TOKEN is not configured"
-    status, body = _get("https://api.github.com/rate_limit", {"Authorization": f"Bearer {token}"})
-    return ("usable" if status == 200 else "failed"), f"HTTP {status} {body[:120]}"
-
-
-def _shodan(keys: dict[str, str]) -> tuple[str, str]:
-    key = keys.get("SHODAN_API_KEY", "")
-    if not key:
-        return "no_key", "SHODAN_API_KEY is not configured"
-    status, body = _get(f"https://api.shodan.io/api-info?key={key}")
-    return ("usable" if status == 200 else "failed"), f"HTTP {status} {body[:120]}"
-
-
-def _virustotal(keys: dict[str, str]) -> tuple[str, str]:
-    key = keys.get("VT_API_KEY", "")
-    if not key:
-        return "no_key", "VT_API_KEY is not configured"
-    status, body = _get("https://www.virustotal.com/api/v3/users/current", {"x-apikey": key})
-    return ("usable" if status == 200 else "failed"), f"HTTP {status} {body[:120]}"
-
-
-def _securitytrails(keys: dict[str, str]) -> tuple[str, str]:
-    key = keys.get("ST_API_KEY", "")
-    if not key:
-        return "no_key", "ST_API_KEY is not configured"
-    status, body = _get("https://api.securitytrails.com/v1/ping", {"APIKEY": key})
-    return ("usable" if status in {200, 204} else "failed"), f"HTTP {status} {body[:120]}"
-
-
-USABLE_PROBES: dict[str, Callable[[dict[str, str]], tuple[str, str]]] = {
-    "nvd": _nvd,
-    "github": _github,
-    "shodan": _shodan,
-    "virustotal": _virustotal,
-    "securitytrails": _securitytrails,
+# Built-in probes.  A service with no entry here reports ``unknown`` for
+# usability -- never a green "usable" and never a red "failed", because the
+# control plane has no evidence either way.
+BUILTIN_PROBES: dict[str, ProbeSpec] = {
+    # NVD answers without a key (rate-limited); a configured key is attached
+    # when present, so the probe verifies the key without requiring one.
+    "nvd": _spec(
+        "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=CVE-2021-41773",
+        auth="header",
+        header_name="apiKey",
+        key_refs=("NVD_API_KEY",),
+        required_keys=(),
+        header_extra=(("Accept", "application/json"),),
+    ),
+    "github": _spec(
+        "https://api.github.com/rate_limit",
+        auth="bearer",
+        key_refs=("GITHUB_TOKEN",),
+        header_extra=(("Accept", "application/vnd.github+json"),),
+    ),
+    "shodan": _spec(
+        "https://api.shodan.io/api-info",
+        auth="query",
+        header_name="key",
+        key_refs=("SHODAN_API_KEY",),
+    ),
+    "virustotal": _spec(
+        "https://www.virustotal.com/api/v3/users/current",
+        auth="header",
+        header_name="x-apikey",
+        key_refs=("VT_API_KEY",),
+    ),
+    "securitytrails": _spec(
+        "https://api.securitytrails.com/v1/ping",
+        auth="header",
+        header_name="APIKEY",
+        key_refs=("ST_API_KEY",),
+        expect_statuses=(200, 204),
+    ),
+    # Censys pairs an API ID with a Secret over HTTP Basic on the v2 account
+    # route -- the shape the CENSYS_API_ID/CENSYS_API_SECRET pair belongs to.
+    "censys": _spec(
+        "https://search.censys.io/api/v2/account",
+        auth="basic",
+        key_refs=("CENSYS_API_ID", "CENSYS_API_SECRET"),
+    ),
+    # VulnCheck issues a single bearer token for the v3 index API.
+    "vulncheck": _spec(
+        "https://api.vulncheck.com/v3/index/vulncheck-kev?limit=1",
+        auth="bearer",
+        key_refs=("VULNCHECK_API_KEY",),
+    ),
+    # Vulners answers 200 with an error document for a rejected apiKey, so the
+    # verdict is "failed only on explicit evidence of failure" and otherwise
+    # trusts the HTTP 200.
+    "vulners": _spec(
+        "https://vulners.com/api/v3/search/lucene/",
+        auth="query",
+        header_name="apiKey",
+        key_refs=("VULNERS_API_KEY",),
+        method="POST",
+        body=json.dumps({"query": "type:cve", "size": 1}).encode("utf-8"),
+        header_extra=(("Content-Type", "application/json"),),
+        body_fail_match=r'"result"\s*:\s*"error"|invalid\s*api\s*key',
+        notes="Vulners returns HTTP 200 even for a rejected key; only an explicit error body is a failure.",
+    ),
+    # AttackerKB is intentionally undeclared: the account authenticates with a
+    # pair of values, and the single ATTACKERKB_API_KEY modelling cannot be
+    # proven correct from the control plane.  Declare it in
+    # runtime/config/provider-probes.yaml once the account shape is confirmed.
 }
+
+
+def _provider_probe_override_paths() -> tuple[Path, Path]:
+    repo_root = Path(__file__).resolve().parents[3]
+    defaults = repo_root / "configs" / "provider-probes.yaml"
+    runtime = repo_root / "runtime" / "config" / "provider-probes.yaml"
+    return defaults, runtime
+
+
+_PROBE_OVERRIDE_CACHE: tuple[float, dict[str, Any]] | None = None
+
+
+def _load_probe_overrides(*, force: bool = False) -> dict[str, Any]:
+    """Merge operator probe declarations over the built-in table.
+
+    Both files are optional.  A declaration with ``enabled: false`` removes a
+    built-in probe, which is how an operator says "stop guessing about this
+    service" without shipping a code change.
+    """
+
+    import yaml
+
+    global _PROBE_OVERRIDE_CACHE
+    defaults_path, runtime_path = _provider_probe_override_paths()
+    signature = tuple(
+        (str(path), path.stat().st_mtime_ns if path.exists() else 0)
+        for path in (defaults_path, runtime_path)
+    )
+    if not force and _PROBE_OVERRIDE_CACHE is not None and _PROBE_OVERRIDE_CACHE[0] == signature:
+        return _PROBE_OVERRIDE_CACHE[1]
+    merged: dict[str, Any] = {}
+    for path in (defaults_path, runtime_path):
+        if not path.exists():
+            continue
+        try:
+            payload = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except (OSError, ValueError):
+            continue
+        probes = payload.get("probes") if isinstance(payload, dict) else None
+        if isinstance(probes, dict):
+            merged.update({str(key): value for key, value in probes.items()})
+    _PROBE_OVERRIDE_CACHE = (signature, merged)
+    return merged
+
+
+def _coerce_overridden_spec(provider_id: str, raw: Any) -> ProbeSpec | None:
+    if raw is False or raw is None:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    if raw.get("enabled") is False:
+        return None
+    base = BUILTIN_PROBES.get(provider_id, ProbeSpec(url=""))
+    url = str(raw.get("url") or base.url or "")
+    if not url:
+        return None
+
+    def _int_tuple(value: Any, fallback: tuple[int, ...]) -> tuple[int, ...]:
+        if value is None:
+            return fallback
+        if isinstance(value, int):
+            return (int(value),)
+        if isinstance(value, (list, tuple)):
+            try:
+                return tuple(int(item) for item in value)
+            except (TypeError, ValueError):
+                return fallback
+        return fallback
+
+    def _str_tuple(value: Any, fallback: tuple[str, ...]) -> tuple[str, ...]:
+        if value is None:
+            return fallback
+        if isinstance(value, str):
+            return tuple(item.strip() for item in value.split(",") if item.strip())
+        if isinstance(value, (list, tuple)):
+            return tuple(str(item).strip() for item in value if str(item).strip())
+        return fallback
+
+    body_text = raw.get("body")
+    return replace(
+        base,
+        url=url,
+        method=str(raw.get("method") or base.method or "GET").upper(),
+        auth=str(raw.get("auth") or base.auth or "none"),
+        header_name=str(raw.get("header_name") or base.header_name or ""),
+        key_refs=_str_tuple(raw.get("key_refs"), base.key_refs),
+        required_keys=_str_tuple(raw.get("required_keys"), base.required_keys),
+        expect_statuses=_int_tuple(raw.get("expect_statuses"), base.expect_statuses),
+        unknown_statuses=_int_tuple(raw.get("unknown_statuses"), base.unknown_statuses),
+        body_must_match=str(raw.get("body_must_match") or base.body_must_match or ""),
+        body_fail_match=str(raw.get("body_fail_match") or base.body_fail_match or ""),
+        body=body_text.encode("utf-8") if isinstance(body_text, str) else base.body,
+        notes=str(raw.get("notes") or base.notes or ""),
+        header_extra=base.header_extra,
+    )
+
+
+def probe_spec_for(provider_id: str) -> ProbeSpec | None:
+    """Return the effective usability probe for a provider, if one is declared."""
+
+    overrides = _load_probe_overrides()
+    if provider_id in overrides:
+        return _coerce_overridden_spec(provider_id, overrides[provider_id])
+    return BUILTIN_PROBES.get(provider_id)
+
+
+def _probe_unavailable_keys(spec: ProbeSpec, keys: dict[str, str]) -> tuple[str, ...]:
+    return tuple(name for name in spec.required_keys if not str(keys.get(name) or "").strip())
+
+
+def _apply_probe_auth(
+    spec: ProbeSpec,
+    keys: dict[str, str],
+    url: str,
+    headers: dict[str, str],
+) -> tuple[str, dict[str, str]]:
+    auth = (spec.auth or "none").lower()
+    if auth == "none":
+        return url, headers
+    if auth == "bearer":
+        token = str(keys.get(spec.key_refs[0], "") if spec.key_refs else "").strip()
+        headers["Authorization"] = f"Bearer {token}"
+        return url, headers
+    if auth == "header":
+        value = str(keys.get(spec.key_refs[0], "") if spec.key_refs else "").strip()
+        headers[spec.header_name or "Authorization"] = value
+        return url, headers
+    if auth == "query":
+        value = str(keys.get(spec.key_refs[0], "") if spec.key_refs else "").strip()
+        separator = "&" if urllib.parse.urlparse(url).query else "?"
+        return f"{url}{separator}{urllib.parse.quote(spec.header_name or 'key', safe='')}={urllib.parse.quote(value, safe='')}", headers
+    if auth == "basic":
+        user = str(keys.get(spec.key_refs[0], "") if len(spec.key_refs) > 0 else "").strip()
+        password = str(keys.get(spec.key_refs[1], "") if len(spec.key_refs) > 1 else "").strip()
+        token = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
+        headers["Authorization"] = f"Basic {token}"
+        return url, headers
+    if auth == "basic_token":
+        user = str(keys.get(spec.key_refs[0], "") if spec.key_refs else "").strip()
+        token = base64.b64encode(f"{user}:".encode("utf-8")).decode("ascii")
+        headers["Authorization"] = f"Basic {token}"
+        return url, headers
+    return url, headers
+
+
+def _run_probe(spec: ProbeSpec, keys: dict[str, str]) -> tuple[str, str]:
+    missing = _probe_unavailable_keys(spec, keys)
+    if missing:
+        return "no_key", f"{', '.join(missing)} is not configured"
+    headers = {"Accept": "application/json", **dict(spec.header_extra)}
+    url, headers = _apply_probe_auth(spec, keys, spec.url, headers)
+    try:
+        status, body = _get(url, headers, method=spec.method, data=spec.body)
+    except urllib.error.HTTPError as exc:
+        if exc.code in spec.unknown_statuses:
+            return (
+                "unknown",
+                f"HTTP {exc.code}: the declared probe endpoint shape did not match this service",
+            )
+        detail = f"HTTP {exc.code}"
+        if exc.code in {401, 403}:
+            detail += " (credential rejected)"
+        return "failed", detail
+    if spec.body_fail_match and re.search(spec.body_fail_match, body, re.IGNORECASE | re.DOTALL):
+        return "failed", f"HTTP {status} (service rejected the credential)"
+    if spec.body_must_match and not re.search(
+        spec.body_must_match, body, re.IGNORECASE | re.DOTALL
+    ):
+        return "unknown", f"HTTP {status} but the declared response marker was absent"
+    return ("usable" if status in spec.expect_statuses else "failed"), f"HTTP {status} {body[:120]}" if body else f"HTTP {status}"
 
 REACHABLE_TARGETS: dict[str, str] = {
     "nvd": "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=CVE-2021-41773",
@@ -107,22 +384,26 @@ def check_reachability(provider_id: str) -> dict[str, Any]:
 def check_usability(provider_id: str, keys: dict[str, str]) -> dict[str, Any]:
     if provider_id.startswith("local:"):
         return _local_usability(provider_id, keys)
-    probe = USABLE_PROBES.get(provider_id)
-    if probe is None:
+    try:
+        spec = probe_spec_for(provider_id)
+    except Exception as exc:  # noqa: BLE001 - a broken override must not hide the check
         return _result(
             provider_id,
             "usable",
             "unknown",
-            "no built-in usability probe; provide one in the connector declaration to verify this key",
+            f"probe declaration could not be read: {type(exc).__name__}: {exc}"[:200],
+        )
+    if spec is None:
+        return _result(
+            provider_id,
+            "usable",
+            "unknown",
+            "no usability probe is declared for this service; declare one in "
+            "configs/provider-probes.yaml or runtime/config/provider-probes.yaml to verify the key",
         )
     try:
-        verdict, detail = probe(keys)
-    except urllib.error.HTTPError as exc:
-        detail = f"HTTP {exc.code}"
-        if exc.code in {401, 403}:
-            detail += " (credential rejected)"
-        return _result(provider_id, "usable", "failed", detail)
-    except Exception as exc:  # noqa: BLE001 - network failure is the answer
+        verdict, detail = _run_probe(spec, keys)
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
         return _result(provider_id, "usable", "failed", f"{type(exc).__name__}: {exc}")
     return _result(provider_id, "usable", verdict, detail)
 
