@@ -309,14 +309,25 @@ def test_subagent_completion_contract_injected_into_context() -> None:
         "metadata": {"subagent_result_schema": schema},
     }
     messages = _initial_messages(envelope=envelope, task=task)
-    user = json.loads(messages[2]["content"])
+    user = {
+        key: value
+        for message in messages
+        if message["role"] == "user"
+        for key, value in json.loads(message["content"]).items()
+    }
     contract = user["subagent_completion_contract"]
     assert contract["schema"] == schema
     assert "agent_finish" in contract["instruction"]
     assert "control plane validates" in contract["instruction"]
 
     plain = _initial_messages(envelope=envelope, task={"worker_kind": "subagent"})
-    assert json.loads(plain[2]["content"])["subagent_completion_contract"] is None
+    plain_user = {
+        key: value
+        for message in plain
+        if message["role"] == "user"
+        for key, value in json.loads(message["content"]).items()
+    }
+    assert plain_user["subagent_completion_contract"] is None
 
 
 def test_subagent_completion_contract_rejects_nonconforming_finish() -> None:
@@ -777,7 +788,12 @@ def test_parent_context_is_structured_and_injected_into_child() -> None:
         envelope={"agent_role": "subagent", "node_id": "subagent", "node_phase": "subagent", "system_prompt": "worker", "task_prompt": "", "response_contract": {}},
         task=task_with_context,
     )
-    user = json.loads(messages[2]["content"])
+    user = {
+        key: value
+        for message in messages
+        if message["role"] == "user"
+        for key, value in json.loads(message["content"]).items()
+    }
     assert user["parent_context"]["task_book"] == "validate the login channel"
     assert user["parent_context"]["parent_known"][0]["summary"] == "login wall detected at /login"
 

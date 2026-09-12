@@ -167,6 +167,98 @@ def claim_boundaries(calls: list[dict]) -> list[dict]:
     return boundaries
 
 
+def predict_append_only(calls: list[dict]) -> dict:
+    """Predict the next run's reuse under the append-only claim contract.
+
+    The new assembly emits, per call, exactly ``previous prompt bytes + the new
+    bytes``: inside a claim that is the new turn, and at a claim boundary it is
+    the claim's own volatile block (node contract / work order / task prompt)
+    followed by its turns.  Because the volatile block is persisted with the
+    durable transcript, the previous request's bytes are a prefix of the current
+    one -- so the prediction only needs the recorded prompt lengths:
+
+        predicted_cached_chars(call) = min(previous prompt chars, this prompt chars)
+        predicted_uncached_chars     = max(0, this prompt chars - previous prompt chars)
+
+    This is a prediction, not a measurement: it assumes the provider still holds
+    the previous request's prefix and that the transcript was not trimmed to fit
+    (a trim drops the oldest bytes and costs one boundary, which the recorded
+    length sequence already shows as a shrinking prompt).
+    """
+
+    by_task: dict[str, list[dict]] = defaultdict(list)
+    for call in calls:
+        by_task[call["task_id"] or "(unattributed)"].append(call)
+    for rows in by_task.values():
+        rows.sort(key=lambda row: row["seq"])
+
+    rows_out: list[dict] = []
+    for task_id, rows in by_task.items():
+        previous: dict | None = None
+        for row in rows:
+            if not row["prompt_chars"]:
+                continue
+            if previous is None:
+                rows_out.append(
+                    {
+                        "task_id": task_id,
+                        "role": row["role"],
+                        "turn": row["turn"],
+                        "prompt_chars": row["prompt_chars"],
+                        "prev_chars": 0,
+                        "predicted_cached_chars": 0,
+                        "predicted_uncached_chars": row["prompt_chars"],
+                        "kind": "cold_start",
+                    }
+                )
+            else:
+                predicted_cached = min(previous["prompt_chars"], row["prompt_chars"])
+                predicted_uncached = max(0, row["prompt_chars"] - predicted_cached)
+                rows_out.append(
+                    {
+                        "task_id": task_id,
+                        "role": row["role"],
+                        "turn": row["turn"],
+                        "prompt_chars": row["prompt_chars"],
+                        "prev_chars": previous["prompt_chars"],
+                        "predicted_cached_chars": predicted_cached,
+                        "predicted_uncached_chars": predicted_uncached,
+                        "kind": (
+                            "claim_boundary" if row["turn"] == 1 else "appended_turn"
+                        ),
+                    }
+                )
+            previous = row
+
+    total_prompt = sum(row["prompt_chars"] for row in rows_out)
+    total_cached = sum(row["predicted_cached_chars"] for row in rows_out)
+    same_role_pairs = [
+        row
+        for row in rows_out
+        if row["prev_chars"] and row["predicted_cached_chars"] >= row["prev_chars"] - 1
+    ]
+    adjacent_pairs = [row for row in rows_out if row["prev_chars"]]
+    return {
+        "calls": len(rows_out),
+        "predicted_prompt_chars": total_prompt,
+        "predicted_cached_chars": total_cached,
+        "predicted_hit_rate": round(total_cached / total_prompt, 4) if total_prompt else None,
+        "predicted_append_pairs": len(same_role_pairs),
+        "adjacent_pairs": len(adjacent_pairs),
+        "predicted_append_share": (
+            round(len(same_role_pairs) / len(adjacent_pairs), 4) if adjacent_pairs else None
+        ),
+        "predicted_uncached_chars_per_call": (
+            round(
+                sum(row["predicted_uncached_chars"] for row in rows_out) / len(rows_out), 1
+            )
+            if rows_out
+            else None
+        ),
+        "detail": rows_out,
+    }
+
+
 def analyse(calls: list[dict]) -> dict:
     by_task: dict[str, list[dict]] = defaultdict(list)
     for call in calls:
@@ -256,6 +348,14 @@ def main() -> int:
         action="store_true",
         help="print per-task execution boundaries and the transcript bytes re-billed",
     )
+    parser.add_argument(
+        "--predict-append",
+        action="store_true",
+        help=(
+            "predict the next run's reuse under the append-only claim contract "
+            "(no model calls, read-only)"
+        ),
+    )
     args = parser.parse_args()
 
     try:
@@ -268,6 +368,37 @@ def main() -> int:
     report = analyse(calls)
     report["engagement_id"] = args.engagement
     report["total_events"] = len(events)
+    report["predicted_append_only"] = predict_append_only(calls)
+
+    if args.predict_append:
+        prediction = report["predicted_append_only"]
+        if args.json:
+            print(json.dumps({"engagement_id": args.engagement, **prediction}, ensure_ascii=False, indent=2))
+            return 0
+        print(f"engagement                    : {args.engagement}")
+        print(f"calls                         : {prediction['calls']}")
+        print(
+            f"predicted cached / prompt     : {prediction['predicted_cached_chars']:,} / "
+            f"{prediction['predicted_prompt_chars']:,}  "
+            f"(hit {prediction['predicted_hit_rate']:.1%})"
+        )
+        print(
+            f"predicted append pairs        : {prediction['predicted_append_pairs']} / "
+            f"{prediction['adjacent_pairs']}  "
+            f"({prediction['predicted_append_share']:.1%})"
+        )
+        print(
+            f"predicted uncached chars/call : "
+            f"{prediction['predicted_uncached_chars_per_call']:,.0f}"
+        )
+        print(f"{'#':>3} {'role':<20} {'turn':>4} {'kind':<15} {'prompt':>9} {'cached':>9} {'uncached':>9}")
+        for index, row in enumerate(prediction["detail"], start=1):
+            print(
+                f"{index:>3} {row['role'][:20]:<20} {row['turn']:>4} {row['kind']:<15} "
+                f"{row['prompt_chars']:>9,} {row['predicted_cached_chars']:>9,} "
+                f"{row['predicted_uncached_chars']:>9,}"
+            )
+        return 0
 
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))

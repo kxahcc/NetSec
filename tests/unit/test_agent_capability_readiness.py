@@ -100,7 +100,12 @@ def test_supervisor_prompt_actively_guides_parallel_decomposition() -> None:
         envelope={"system_prompt": "test", "node_phase": "web_enumeration"},
         task={"task_id": "task.supervisor", "worker_kind": "supervisor", "metadata": {}},
     )
-    user_payload = json.loads(messages[2]["content"])
+    user_payload = {
+        key: value
+        for message in messages
+        if message["role"] == "user"
+        for key, value in json.loads(message["content"]).items()
+    }
     assert "multi_agent_strategy" in user_payload
     assert "agent_spawn" in user_payload["multi_agent_strategy"]
     assert "agent_wait" in user_payload["multi_agent_strategy"]

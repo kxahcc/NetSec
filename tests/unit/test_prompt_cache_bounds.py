@@ -560,3 +560,226 @@ def test_run_agent_drops_per_claim_ephemeral_context() -> None:
     assert "tool_intents" not in dynamic_user
     assert "channel_journal" not in dynamic_user
     assert "node" in dynamic_user
+
+
+def _node_claim_envelope(node_id: str, contract_key: str) -> dict:
+    return {
+        "system_prompt": "You are the host_pentest worker.",
+        "node_id": node_id,
+        "node_title": node_id,
+        "node_phase": node_id,
+        "objective": "Advance the Host proof-loop.",
+        "expected_outputs": [{"key": contract_key, "description": f"{contract_key} contract"}],
+        "success_criteria": [f"{contract_key} is bound"],
+        "evidence_requirements": [f"{contract_key} carries evidence"],
+        "task_prompt": f"Work the {node_id} node.",
+    }
+
+
+def _claim_prompt(envelope: dict, task: dict, transcript: list[dict]) -> tuple[str, str]:
+    from netsec_control_plane.agent_worker_runner import _claim_tail_messages
+    from netsec_control_plane.runner_helpers import _initial_messages_parts
+
+    prefix, dynamic = _initial_messages_parts(envelope=envelope, task=task)
+    messages = [*prefix, *transcript, *dynamic]
+    prompt = "".join(
+        json.dumps(message, ensure_ascii=False, separators=(",", ":")) for message in messages
+    )
+    stable_span = "".join(
+        json.dumps(message, ensure_ascii=False, separators=(",", ":")) for message in [*prefix, *transcript]
+    )
+    return prompt, stable_span
+
+
+def test_claim_prefix_is_byte_stable_across_nodes() -> None:
+    """P0 contract: two claims that differ only in node and work order must share
+    an identical prefix, and the divergence must fall inside the volatile tail.
+
+    Measured on eng_v2d_accept_20260913_dvwa_full_r1: the node contract sat in
+    the prefix, so every node change cost the whole ~108k-character transcript
+    (cross-claim cache credit 19%-28%) while same-node claims reused 91%-99.7%.
+    """
+
+    from netsec_control_plane.runner_helpers import (
+        _PROMPT_SEGMENT_TRANSCRIPT,
+        _PROMPT_SEGMENT_VOLATILE,
+        _prompt_prefix_diagnostics,
+        prompt_segment_names,
+    )
+
+    task = {
+        "task_id": "task.host",
+        "worker_kind": "host_pentest",
+        "objective": "Execute the current Host proof-loop node with the Agent Worker.",
+        "metadata": {"host_stage_run_agent": True},
+    }
+    transcript = [
+        {"role": "assistant", "content": "probe", "tool_calls": []},
+        *[
+            {
+                "role": "tool",
+                "tool_call_id": f"call-{index}",
+                "content": f"HTTP/1.1 200 OK observation {index} " + "x" * 4000,
+            }
+            for index in range(3)
+        ],
+    ]
+    first, stable_span = _claim_prompt(
+        _node_claim_envelope("web_existence_validation", "web_existence_refs"), task, transcript
+    )
+    second, _ = _claim_prompt(
+        _node_claim_envelope("web_access_validation", "web_access_refs"), task, transcript
+    )
+
+    shared = 0
+    limit = min(len(first), len(second))
+    while shared < limit and first[shared] == second[shared]:
+        shared += 1
+
+    # The prefix AND the durable transcript are byte-identical; only the
+    # volatile tail (node contract / task prompt) differs.
+    assert len(stable_span) <= shared < len(stable_span) + 200, (shared, len(stable_span))
+    assert shared < len(first)
+    assert json.dumps(transcript[-1], ensure_ascii=False, separators=(",", ":")) in first
+    assert "web_existence_refs" in first and "web_access_refs" not in first
+    assert "web_access_refs" in second and "web_existence_refs" not in second
+
+    # The segmentation names the divergence location, and the leading segments
+    # are all marked stable.
+    names = prompt_segment_names(
+        [
+            {"role": "system", "content": "policy"},
+            {"role": "user", "content": "{}"},
+            {"role": "user", "content": '{"task_id":"t","worker_kind":"host_pentest"}'},
+            *transcript,
+            {"role": "user", "content": '{"node":{"node_id":"x"}}'},
+        ]
+    )
+    assert names[:3] == ("stable_prefix", "stable_prefix", "scope_block")
+    assert names[3] == _PROMPT_SEGMENT_TRANSCRIPT
+    assert names[-1] == _PROMPT_SEGMENT_VOLATILE
+
+    diagnostics, serialized = _prompt_prefix_diagnostics(
+        [
+            {"role": "system", "content": "policy"},
+            {"role": "user", "content": '{"task_id":"t"}'},
+            *transcript,
+            {"role": "user", "content": '{"node":{"node_id":"a"}}'},
+        ],
+        None,
+        segments=names[:4] + (names[-1],),
+    )
+    segments = diagnostics["head"]["segments"]
+    assert segments["stable_prefix"]["stable"] is True
+    assert segments["scope_block"]["stable"] is True
+    assert segments["durable_transcript"]["stable"] is True
+    assert segments[_PROMPT_SEGMENT_VOLATILE]["stable"] is False
+    assert segments["stable_prefix"]["chars"] > 0
+
+    # Claim-boundary ratio against the previous claim's prompt: because the
+    # volatile block is persisted with the transcript, claim N+1 is a byte
+    # extension of claim N -- the whole previous prompt is credited.
+    previous_claim = [
+        {"role": "system", "content": "policy"},
+        {"role": "user", "content": '{"task_id":"t"}'},
+        *transcript,
+        {"role": "user", "content": '{"node":{"node_id":"a"},"task_prompt":"first node"}'},
+    ]
+    next_claim = [
+        *previous_claim,
+        {"role": "user", "content": '{"node":{"node_id":"b"},"task_prompt":"second node"}'},
+    ]
+    boundary, _ = _prompt_prefix_diagnostics(
+        next_claim,
+        json.dumps(previous_claim, ensure_ascii=False, separators=(",", ":")),
+        segments=prompt_segment_names(next_claim),
+        baseline_kind="previous_claim",
+    )
+    ratio = boundary["prefix_ratio"]
+    assert ratio >= 0.99, ratio
+    assert boundary["divergence"] == "appended"
+
+
+def test_volatile_payload_can_not_be_assembled_into_the_prefix(monkeypatch) -> None:
+    """判定即契约: a classification mistake must fail the assembly, not silently
+    re-bill the transcript on every node change."""
+
+    import pytest
+
+    from netsec_control_plane import runner_helpers
+
+    with pytest.raises(runner_helpers.PromptSegmentContractError) as error:
+        runner_helpers.assert_prompt_segment_contract(
+            [{"role": "user", "content": json.dumps({"expected_outputs": [{"key": "x"}]})}]
+        )
+    assert "expected_outputs" in str(error.value)
+
+    # A key that is both claim-invariant and volatile is a table mistake: it is
+    # classified volatile, so assembling it into the prefix must raise.
+    monkeypatch.setattr(
+        runner_helpers,
+        "_SCOPE_USER_KEYS",
+        frozenset({*runner_helpers._SCOPE_USER_KEYS, "node"}),
+    )
+    with pytest.raises(runner_helpers.PromptSegmentContractError):
+        runner_helpers._initial_messages_parts(
+            envelope={"system_prompt": "worker", "node_id": "n1", "node_phase": "n1"},
+            task={
+                "task_id": "task.host",
+                "worker_kind": "host_pentest",
+                "objective": "probe",
+                "metadata": {"host_stage_run_agent": True},
+            },
+        )
+
+
+def test_claim_boundary_prompt_is_an_append_of_the_previous_claim() -> None:
+    """The durable transcript carries the claim's volatile block, so claim N+1
+    extends claim N byte for byte (the property the provider cache needs)."""
+
+    from netsec_control_plane.agent_worker_runner import (
+        _claim_tail_messages,
+        _load_persisted_tool_loop_turns,
+    )
+    from netsec_control_plane.runner_helpers import _initial_messages_parts
+
+    task = {
+        "task_id": "task.host",
+        "worker_kind": "host_pentest",
+        "objective": "probe",
+        "metadata": {"host_stage_run_agent": True},
+    }
+    envelope = _node_claim_envelope("web_access_validation", "web_access_refs")
+    prefix, dynamic = _initial_messages_parts(envelope=envelope, task=task)
+
+    def _serialize(messages: list[dict]) -> str:
+        return "".join(
+            json.dumps(message, ensure_ascii=False, separators=(",", ":")) for message in messages
+        )
+
+    # Persistence starts at the volatile block, exactly as the runner does.
+    vol_1 = "volatile-block-node-1"
+    dynamic_1 = [{"role": "user", "content": json.dumps({"node": vol_1})}]
+    turns_1 = [
+        {"role": "assistant", "content": "probe", "tool_calls": []},
+        {"role": "tool", "tool_call_id": "c1", "content": "200"},
+    ]
+    persisted_1 = [*dynamic_1, *turns_1]
+    claim_1 = _serialize([*prefix, *persisted_1])
+
+    import netsec_control_plane.agent_worker_runner as runner
+
+    task_2 = {
+        **task,
+        "metadata": {
+            "host_stage_run_agent": True,
+            runner._PERSISTED_TRANSCRIPT_KEY: persisted_1,
+        },
+    }
+    persisted_loaded = _load_persisted_tool_loop_turns(task_2)
+    assert persisted_loaded == persisted_1
+
+    dynamic_2 = [{"role": "user", "content": json.dumps({"node": "volatile-block-node-2"})}]
+    claim_2 = _serialize([*prefix, *_claim_tail_messages(task_2, dynamic_2)])
+    assert claim_2.startswith(claim_1)
+    assert claim_2[len(claim_1) :].startswith(json.dumps(dynamic_2[0], ensure_ascii=False, separators=(",", ":")))

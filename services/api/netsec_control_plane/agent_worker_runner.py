@@ -119,6 +119,7 @@ from .runner_helpers import (
     _parallel_tool_batch_eligible,
     _parse_final_model_content,
     _prompt_prefix_diagnostics,
+    prompt_segment_names,
     _provider_from_status,
     _recorded_replay_context,
     _reflection_directive_message,
@@ -776,7 +777,13 @@ def _persist_run_agent_transcript(
     turn_start: int,
     max_context_tokens: int,
 ) -> None:
-    """Persist the run-agent's newly appended turns for the next claim."""
+    """Persist the claim's volatile block plus its new turns for the next claim.
+
+    ``turn_start`` points at the claim's own volatile block (not merely at the
+    first model-generated turn), so the next claim's prompt is a byte-for-byte
+    extension of this one and the provider prefix cache survives the claim
+    boundary even when the Host stage advanced to a new node.
+    """
     if not _is_run_agent_task(task):
         return
     new_turns = list(messages[turn_start:])
@@ -843,7 +850,30 @@ def _assemble_claimed_task_messages_and_tools(
     # of the shared prefix: measured on a full acceptance run, 20
     # claim boundaries re-billed 520,417 characters of already-seen transcript,
     # about 58% of that run's uncached tokens.
+    # The durable transcript is append-only, and the volatile per-claim block of
+    # THIS claim is persisted with it at the end of the claim (see
+    # _persist_run_agent_transcript).  That makes the next claim's prompt a
+    # byte-for-byte extension of this claim's prompt -- the provider prefix
+    # cache then covers everything except the new claim's own bytes.
+    persisted_turns = _load_persisted_tool_loop_turns(task)
+    claim_prefix_messages = list(messages)
+    claim_baseline_prompt = (
+        json.dumps(
+            [*claim_prefix_messages, *persisted_turns],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        if persisted_turns
+        else None
+    )
     messages.extend(_claim_tail_messages(task, dynamic_messages))
+    assembly = {
+        # Index where this claim's own volatile block starts; persistence must
+        # begin there so the next claim sees the block appended to the
+        # transcript instead of re-sent ahead of it.
+        "persist_from": len(claim_prefix_messages) + len(persisted_turns),
+        "baseline_prompt": claim_baseline_prompt,
+    }
     tools = native_tool_runtime_model_tools(include_knowledge=True)
     if config.dynamic_bootstrap_tools:
         tools.extend(_direct_model_tools(envelope=envelope, registry=runtime.registry, cap=64))
@@ -892,7 +922,7 @@ def _assemble_claimed_task_messages_and_tools(
             },
         )
         first_llm_turn += 1
-    return messages, tools, first_llm_turn, tool_schema_hash, task
+    return messages, tools, first_llm_turn, tool_schema_hash, task, assembly
 
 
 def _claim_task_and_resolve_provider(client: Any, config: AgentWorkerRunnerConfig, runner_id: str, task: dict[str, Any], trace: Any) -> tuple:
@@ -1061,7 +1091,14 @@ def _run_claimed_task_impl(
                 graph_run_id=str(task.get("graph_run_id") or ""),
             )
     trace.stage = "prompt_assembly"
-    messages, tools, first_llm_turn, tool_schema_hash, task = _assemble_claimed_task_messages_and_tools(
+    (
+        messages,
+        tools,
+        first_llm_turn,
+        tool_schema_hash,
+        task,
+        prompt_assembly,
+    ) = _assemble_claimed_task_messages_and_tools(
         envelope,
         task,
         config,
@@ -1074,6 +1111,10 @@ def _run_claimed_task_impl(
         execution_id,
     )
     transcript_turn_start = len(messages)
+    # Persistence starts at this claim's own volatile block, so the block is
+    # replayed as part of the append-only transcript instead of being re-sent
+    # ahead of it (which would break the prefix on every node change).
+    transcript_persist_from = int(prompt_assembly.get("persist_from") or transcript_turn_start)
     total_tool_calls = 0
     total_tool_seconds = 0.0
     total_envelopes = 0
@@ -1093,9 +1134,13 @@ def _run_claimed_task_impl(
     last_turn_index = 0
     failed_call_attempts: dict[str, int] = {}
     pending_reflection: dict[str, Any] | None = None
-    # Serialized prompt of the previous model call in this claim, used for
-    # cache-prefix diagnostics (see _prompt_prefix_diagnostics).
-    previous_prompt_serialized: str | None = None
+    # Serialized prompt the next call's prefix is measured against (see
+    # _prompt_prefix_diagnostics).  A run-agent claim starts from the previous
+    # claim's final prompt, reconstructed as [claim prefix, durable transcript]
+    # -- under the append-only contract that IS the previous prompt, so a claim
+    # boundary is measured as an append instead of an unmeasured first call.
+    previous_prompt_serialized: str | None = prompt_assembly.get("baseline_prompt")
+    baseline_kind = "previous_claim" if previous_prompt_serialized else "none"
     steering_cursor = _latest_engagement_event_cursor(client, config.engagement_id)
 
     trace.stage = "approved_tool_replay"
@@ -1516,7 +1561,10 @@ def _run_claimed_task_impl(
             prompt_diagnostics, previous_prompt_serialized = _prompt_prefix_diagnostics(
                 messages,
                 previous_prompt_serialized,
+                segments=prompt_segment_names(messages),
+                baseline_kind=baseline_kind,
             )
+            baseline_kind = "previous_call"
             stream_call = getattr(provider, "chat_stream", None)
             pending_text: list[str] = []
             pending_since = time.monotonic()
@@ -1785,7 +1833,7 @@ def _run_claimed_task_impl(
                 task_path,
                 task,
                 messages,
-                transcript_turn_start,
+                transcript_persist_from,
                 safe_int(provider_meta.get("max_context_tokens"), default=131072),
             )
             return AgentWorkerTaskSummary(
@@ -1909,7 +1957,7 @@ def _run_claimed_task_impl(
                 task_path,
                 task,
                 messages,
-                transcript_turn_start,
+                transcript_persist_from,
                 safe_int(provider_meta.get("max_context_tokens"), default=131072),
             )
             return AgentWorkerTaskSummary(
@@ -2869,7 +2917,7 @@ def _run_claimed_task_impl(
         task_path,
         task,
         messages,
-        transcript_turn_start,
+        transcript_persist_from,
         safe_int(provider_meta.get("max_context_tokens"), default=131072),
     )
 

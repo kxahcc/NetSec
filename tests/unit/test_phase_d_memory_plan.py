@@ -167,7 +167,12 @@ def test_g13_worker_prompt_includes_memory_and_project_memory() -> None:
         "project_memory": [{"id": "rules", "title": "Rules", "content": "stay in scope"}],
     }
     messages = _initial_messages(envelope=envelope, task={"worker_kind": "web_surface"})
-    user = json.loads(messages[2]["content"])
+    user = {
+        key: value
+        for message in messages
+        if message["role"] == "user"
+        for key, value in json.loads(message["content"]).items()
+    }
     assert user["conversation_memory"][0]["summary"] == "previous segment"
     assert user["project_memory"][0]["summary"] == "stay in scope"
 
@@ -242,6 +247,11 @@ def test_memory_chain_reaches_real_llm_prompt() -> None:
             envelope=envelope,
             task={"worker_kind": "web_surface", "task_id": task_id},
         )
-        user = json.loads(messages[2]["content"])
+        user = {
+            key: value
+            for message in messages
+            if message["role"] == "user"
+            for key, value in json.loads(message["content"]).items()
+        }
         assert user["project_memory"][0]["summary"] == "**Never** test outside approved scope."
         assert any("Login wall needs challenge solving" in row["summary"] for row in user["conversation_memory"])

@@ -2363,7 +2363,14 @@ def test_host_stage_refs_from_events_extracts_web_refs() -> None:
 
     contract = _node_output_contract(envelope=envelope, task=task)
     messages = _initial_messages(envelope=envelope, task=task)
-    user_payload = json.loads(messages[2]["content"])
+    # The node contract now rides in the volatile tail (after the durable
+    # transcript), so read the union of every user payload the model sees.
+    user_payload = {
+        key: value
+        for message in messages
+        if message["role"] == "user"
+        for key, value in json.loads(message["content"]).items()
+    }
 
     assert contract["input_evidence_refs"] == ["ev-input-1", "ev-input-2"]
     assert contract["cardinality"].startswith("Return exactly one")

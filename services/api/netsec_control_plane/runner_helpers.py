@@ -2103,14 +2103,64 @@ def _initial_messages_user_payload(
     return user
 
 
+# --- prompt segment contract ------------------------------------------------
+#
+# A claim's prompt is composed of exactly three segments, and the provider
+# prefix cache only credits the leading bytes that match an earlier request:
+#
+#   stable_prefix   bytes that must be identical for every claim of the same
+#                   role/run: the role-independent policy, the role system
+#                   prompt, and the claim-invariant policy extras;
+#   scope_block     the engagement/run/target binding (task id, worker kind,
+#                   objective, target) -- identical for every claim of a task,
+#                   allowed to change between tasks;
+#   volatile_tail   everything the current claim decides: the node, the node
+#                   output contract, the work order / context refs, budgets,
+#                   test identities, task_prompt and contract notes.
+#
+# The classification below IS the contract: a key listed as volatile may never
+# be emitted inside the prefix region, and the assembler raises
+# ``PromptSegmentContractError`` (recorded by the worker as a failed claim)
+# instead of silently paying a full cache miss on every node change.
+#
+# Measured on eng_v2d_accept_20260913_dvwa_full_r1: the node output contract
+# (``expected_outputs``/``success_criteria``/``evidence_requirements``) sat in
+# the prefix message, so every node change broke the byte prefix at ~22k of a
+# ~108k-character prompt (cross-claim cache credit 19%-28%) while claims that
+# kept the same node reused 91%-99.7% of the same prompt.
+_PROMPT_SEGMENT_STABLE_PREFIX = "stable_prefix"
+_PROMPT_SEGMENT_SCOPE = "scope_block"
+_PROMPT_SEGMENT_TRANSCRIPT = "durable_transcript"
+_PROMPT_SEGMENT_VOLATILE = "volatile_tail"
+
+_STABLE_USER_KEYS = frozenset(
+    {
+        "instruction_hierarchy",
+        "execution_policy",
+        "interaction_style",
+        "multi_agent_strategy",
+    }
+)
+
+_SCOPE_USER_KEYS = frozenset(
+    {
+        "task_id",
+        "worker_kind",
+        "objective",
+        "target",
+    }
+)
+
 _DYNAMIC_USER_KEYS = frozenset(
     {
+        # Per-claim orchestration state.
         "node",
         "context_refs",
         "resource_read_plan",
         "tool_intents",
-        "node_output_contract",
         "channel_journal",
+        "conversation_memory",
+        "project_memory",
         # ``task_prompt`` is assembled per context plan and carries the current
         # phase, this phase's recommended tool list, the relevant-knowledge refs
         # and the skill-catalog preview -- all of which change as the node or the
@@ -2118,8 +2168,114 @@ _DYNAMIC_USER_KEYS = frozenset(
         # append-only transcript on every node change, which is exactly the
         # cache-prefix loss the volatile-block reordering set out to remove.
         "task_prompt",
+        # Node contract: every one of these is re-derived from the node the
+        # claim is advancing, so they change whenever the node changes.
+        "node_output_contract",
+        "node_tool_discipline",
+        "expected_outputs",
+        "evidence_requirements",
+        "success_criteria",
+        "failure_categories",
+        "tool_loop_policy",
+        "eval_report_contract",
+        "direct_tool_names",
+        "subagent_completion_contract",
+        "parent_context",
+        # Claim-scoped facts: budget burns down, operator identities register
+        # mid-run, and the required-key contract follows the node.
+        "budget",
+        "test_identities",
+        "response_format",
+        "tool_catalog_refresh_note",
+        "contract_repair_context",
     }
 )
+
+class PromptSegmentContractError(RuntimeError):
+    """A volatile segment was about to be emitted inside the cache prefix."""
+
+    def __init__(self, message: str, *, segment: str, keys: tuple[str, ...]) -> None:
+        super().__init__(message)
+        self.segment = segment
+        self.keys = keys
+
+
+def prompt_payload_segment(payload: dict[str, Any]) -> str:
+    """Classify one user payload by the volatility of the keys it carries.
+
+    Volatility wins: a key that is both listed as claim-invariant and listed as
+    volatile is treated as volatile, so a table mistake fails the assembly
+    loudly instead of shipping per-claim bytes inside the cache prefix.  Unknown
+    keys default to volatile for the same reason.
+    """
+
+    segment = _PROMPT_SEGMENT_STABLE_PREFIX
+    for key in payload:
+        if key in _DYNAMIC_USER_KEYS:
+            return _PROMPT_SEGMENT_VOLATILE
+        if key in _STABLE_USER_KEYS:
+            continue
+        if key in _SCOPE_USER_KEYS:
+            segment = _PROMPT_SEGMENT_SCOPE
+            continue
+        return _PROMPT_SEGMENT_VOLATILE
+    return segment
+
+
+def prompt_message_segment(message: dict[str, Any]) -> str:
+    if str(message.get("role") or "") == "system":
+        return _PROMPT_SEGMENT_STABLE_PREFIX
+    content = message.get("content")
+    if not isinstance(content, str):
+        return _PROMPT_SEGMENT_VOLATILE
+    try:
+        payload = json.loads(content)
+    except (TypeError, ValueError):
+        return _PROMPT_SEGMENT_VOLATILE
+    if not isinstance(payload, dict):
+        return _PROMPT_SEGMENT_VOLATILE
+    return prompt_payload_segment(payload)
+
+
+def _prompt_payload_or_none(content: str) -> dict[str, Any] | None:
+    try:
+        payload = json.loads(content)
+    except (TypeError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def prompt_segment_contract_violation(
+    prefix_messages: list[dict[str, Any]],
+) -> tuple[int, tuple[str, ...]] | None:
+    """Locate the first volatile message inside the cache prefix, if any."""
+
+    for index, message in enumerate(prefix_messages):
+        if prompt_message_segment(message) != _PROMPT_SEGMENT_VOLATILE:
+            continue
+        content = message.get("content")
+        payload = _prompt_payload_or_none(content) if isinstance(content, str) else None
+        keys = tuple(sorted(str(key) for key in payload)) if payload else ()
+        return index, keys
+    return None
+
+
+def assert_prompt_segment_contract(prefix_messages: list[dict[str, Any]]) -> None:
+    """判定即契约: refuse to assemble a prefix that carries volatile content."""
+
+    violation = prompt_segment_contract_violation(prefix_messages)
+    if violation is None:
+        return
+    index, keys = violation
+    raise PromptSegmentContractError(
+        (
+            f"prompt segment '{_PROMPT_SEGMENT_VOLATILE}' was assembled inside the "
+            f"cache prefix at message {index} (keys: {', '.join(keys) or 'unparsed'}); "
+            "volatile per-claim content must follow the durable transcript"
+        ),
+        segment=_PROMPT_SEGMENT_VOLATILE,
+        keys=keys,
+    )
 
 
 def _initial_messages_parts(
@@ -2165,7 +2321,7 @@ def _initial_messages_parts(
     # as fresh uncached input each time.
     stable_policy = {
         key: user.pop(key)
-        for key in ("execution_policy", "interaction_style", "node_tool_discipline", "instruction_hierarchy")
+        for key in ("execution_policy", "interaction_style", "instruction_hierarchy", "multi_agent_strategy")
         if key in user
     }
     # Role-independent policy leads the prompt so a role switch inside the same
@@ -2183,16 +2339,24 @@ def _initial_messages_parts(
             + "\n\n"
             + system
         )
-    stable_user = {key: value for key, value in user.items() if key not in _DYNAMIC_USER_KEYS}
-    dynamic_user = {key: value for key, value in user.items() if key in _DYNAMIC_USER_KEYS}
+    scope_user = {key: value for key, value in user.items() if key in _SCOPE_USER_KEYS}
+    dynamic_user = {
+        key: value
+        for key, value in user.items()
+        if key not in _STABLE_USER_KEYS and key not in _SCOPE_USER_KEYS
+    }
     messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": json.dumps(redact_secrets(stable_policy), ensure_ascii=False, default=str)},
-        {"role": "user", "content": json.dumps(redact_secrets(stable_user), ensure_ascii=False, default=str)},
+        {"role": "user", "content": json.dumps(redact_secrets(scope_user), ensure_ascii=False, default=str)},
     ]
     dynamic_messages = [
         {"role": "user", "content": json.dumps(redact_secrets(dynamic_user), ensure_ascii=False, default=str)},
     ]
+    # 判定即契约: the two prefix user payloads must be provably claim-invariant.
+    # Anything the classifier calls volatile raises here instead of silently
+    # invalidating the durable transcript on the next node change.
+    assert_prompt_segment_contract(messages)
     task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
     contract_failure_count = safe_int(task_metadata.get("contract_failure_count"), default=0)
     contract_retry_summary = str(task_metadata.get("contract_retry_summary") or "").strip()
@@ -3106,6 +3270,9 @@ def _compact_model_facing_list(
 def _prompt_prefix_diagnostics(
     messages: list[dict[str, Any]],
     previous_prompt: str | None,
+    *,
+    segments: tuple[str, ...] = (),
+    baseline_kind: str = "previous_call",
 ) -> tuple[dict[str, Any], str]:
     """Fingerprint the request that is about to be sent so cache-prefix loss can
     be attributed without another model call.
@@ -3117,12 +3284,19 @@ def _prompt_prefix_diagnostics(
     came from a changed head, from an inserted block in the middle, or simply
     from the new turn appended at the end.
 
+    ``segments`` names each message by prompt segment (stable_prefix /
+    scope_block / durable_transcript / volatile_tail).  Each segment is
+    fingerprinted with its own sha, character count and stability flag so a
+    cross-claim regression can be attributed to one segment instead of the
+    whole head.
+
     Returns ``(diagnostics, serialized_prompt)``; the caller keeps the
     serialized prompt in memory as the baseline for the next call.  Nothing is
     written to disk here beyond the bounded diagnostics dict.
     """
 
     prompt = json.dumps(messages, ensure_ascii=False, separators=(",", ":"))
+    segment_report = _prompt_segment_report(messages, segments)
     sys_text = ""
     for message in messages:
         if isinstance(message, dict) and str(message.get("role") or "") == "system":
@@ -3146,6 +3320,8 @@ def _prompt_prefix_diagnostics(
                 prompt[:PROMPT_SHARED_HEAD_CHARS].encode("utf-8")
             ).hexdigest()[:16],
             "system_sha": hashlib.sha256(sys_text.encode("utf-8")).hexdigest()[:16],
+            "segments": segment_report,
+            "baseline_kind": baseline_kind,
         },
     }
     previous = previous_prompt or ""
@@ -3178,6 +3354,53 @@ def _prompt_prefix_diagnostics(
         "next": prompt[max(0, shared - PROMPT_EXCERPT_CHARS) : shared + PROMPT_EXCERPT_CHARS],
     }
     return diagnostics, prompt
+
+
+def _prompt_segment_report(
+    messages: list[dict[str, Any]],
+    segments: tuple[str, ...],
+) -> dict[str, Any]:
+    """Per-segment ``sha + chars + stable`` for the prompt about to be sent."""
+
+    if not segments:
+        return {}
+    report: dict[str, Any] = {}
+    for index, message in enumerate(messages):
+        chunk = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
+        name = segments[index] if index < len(segments) else _PROMPT_SEGMENT_VOLATILE
+        length = len(chunk) + (1 if index else 0)
+        digest = hashlib.sha256(chunk.encode("utf-8")).hexdigest()[:16]
+        entry = report.get(name)
+        if entry is None:
+            report[name] = {
+                "sha": digest,
+                "chars": length,
+                "stable": name != _PROMPT_SEGMENT_VOLATILE,
+                "messages": 1,
+            }
+        else:
+            entry["sha"] = hashlib.sha256(
+                (str(entry["sha"]) + digest).encode("utf-8")
+            ).hexdigest()[:16]
+            entry["chars"] = int(entry["chars"]) + length
+            entry["messages"] = int(entry["messages"]) + 1
+    return report
+
+
+def prompt_segment_names(messages: list[dict[str, Any]]) -> tuple[str, ...]:
+    """Segment label per message, for the assembly diagnostics.
+
+    Derived from each message itself (not from a positional list) so a
+    sanitizer that drops an orphan tool message cannot mislabel the rest.
+    """
+
+    names: list[str] = []
+    for message in messages:
+        if str(message.get("role") or "") in {"assistant", "tool"}:
+            names.append(_PROMPT_SEGMENT_TRANSCRIPT)
+        else:
+            names.append(prompt_message_segment(message))
+    return tuple(names)
 def _normalize_model_deferred_status(
     normalized: dict[str, Any],
     *,
