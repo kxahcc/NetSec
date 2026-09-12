@@ -81,6 +81,31 @@ def test_a_saved_mcp_key_is_mirrored_into_the_launcher_dotenv(tmp_path: Path) ->
     assert configured_secret_names(path=secret_file) == ("SHODAN_API_KEY",)
 
 
+def test_secret_path_does_not_depend_on_the_process_cwd(monkeypatch, tmp_path: Path) -> None:
+    """A cwd-relative mirror is how "configured in the console" silently drifts
+    from "present in the file the connector launcher reads"."""
+
+    import os
+
+    from netsec_control_plane.mcp_secrets import mcp_secret_path
+
+    monkeypatch.delenv("NETSEC_MCP_SECRET_FILE", raising=False)
+    monkeypatch.delenv("NETSEC_PROJECT_DIR", raising=False)
+    resolved_from_repo = mcp_secret_path()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    assert mcp_secret_path() == resolved_from_repo
+    assert mcp_secret_path() != tmp_path / "runtime" / "secrets" / "mcp-connectors.env"
+
+    # Documented overrides still win, and the launcher exports the one it reads.
+    monkeypatch.setenv("NETSEC_MCP_SECRET_FILE", str(tmp_path / "explicit.env"))
+    assert mcp_secret_path() == tmp_path / "explicit.env"
+    monkeypatch.delenv("NETSEC_MCP_SECRET_FILE")
+    monkeypatch.setenv("NETSEC_PROJECT_DIR", str(tmp_path / "project"))
+    assert mcp_secret_path() == tmp_path / "project" / "runtime" / "secrets" / "mcp-connectors.env"
+    assert os.environ["NETSEC_PROJECT_DIR"] == str(tmp_path / "project")
+
+
 def test_startup_sync_makes_preexisting_console_keys_effective(tmp_path: Path) -> None:
     secret_file = tmp_path / "mcp-connectors.env"
     store = _Store({"GITHUB_TOKEN": "ghp_old", "VT_API_KEY": "vt_key"})

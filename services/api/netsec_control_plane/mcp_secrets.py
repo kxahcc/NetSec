@@ -203,13 +203,32 @@ def connector_credential_rows(
 
 
 def mcp_secret_path(path: str | os.PathLike[str] | None = None) -> Path:
-    """Resolve the launcher's dotenv path (override, repo default, or explicit)."""
+    """Resolve the launcher's dotenv path from a stable anchor, never from cwd.
+
+    The launcher derives its directory from the script's own location, so a
+    ``Path.cwd()``-based default only matched when the control plane happened to
+    be started from the repository root.  Any other start (a manual
+    ``python -m netsec_control_plane`` from ``$HOME``, a future systemd unit
+    without ``WorkingDirectory``, a different ``NETSEC_PROJECT_DIR``) would
+    mirror the key to a second file while the launcher kept reading the first -
+    the console says "configured" and the connector still has no token.  The
+    anchor is therefore the package location (same repository root the launcher
+    computes), with the documented overrides taking precedence.
+    """
 
     if path is not None:
         return Path(path)
     override = os.environ.get(MCP_SECRET_ENV_OVERRIDE, "").strip()
     if override:
         return Path(override)
+    project_dir = os.environ.get("NETSEC_PROJECT_DIR", "").strip()
+    if project_dir:
+        return Path(project_dir) / "runtime" / "secrets" / MCP_SECRET_FILE_NAME
+    # services/api/netsec_control_plane/mcp_secrets.py -> repository root
+    repo_root = Path(__file__).resolve().parents[3]
+    candidate = repo_root / "runtime" / "secrets" / MCP_SECRET_FILE_NAME
+    if repo_root.exists():
+        return candidate
     return Path.cwd().resolve() / "runtime" / "secrets" / MCP_SECRET_FILE_NAME
 
 

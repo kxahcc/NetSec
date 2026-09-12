@@ -10,6 +10,9 @@ CONNECTOR_ID="$1"
 shift
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 SECRET_FILE="${NETSEC_MCP_SECRET_FILE:-$REPO_DIR/runtime/secrets/mcp-connectors.env}"
+# The control plane resolves the same path from its own package location, so
+# export it: the only reader becomes the only source of truth for the path.
+export NETSEC_MCP_SECRET_FILE="$SECRET_FILE"
 
 case "$CONNECTOR_ID" in
   github-security)
