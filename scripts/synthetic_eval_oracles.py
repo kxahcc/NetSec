@@ -79,7 +79,7 @@ class _Oracle:
         _send_json(handler, 404, {"error": "no such route"})
 
     # -- server lifecycle --------------------------------------------------
-    def start(self) -> tuple[ThreadingHTTPServer, str]:
+    def start(self, port: int = 0) -> tuple[ThreadingHTTPServer, str]:
         oracle = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -96,7 +96,7 @@ class _Oracle:
                 body = self.rfile.read(length) if length else b""
                 oracle.handle_post(self, body)
 
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server = ThreadingHTTPServer(("127.0.0.1", int(port)), Handler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         host, port = server.server_address[:2]
@@ -353,4 +353,34 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) >= 2 and sys.argv[1] == "--serve":
+        # Serve one oracle in the foreground so an operator can point a real
+        # engagement's proof_channels at it and watch the closure protocol.
+        #   python scripts/synthetic_eval_oracles.py --serve header [--port 9001]
+        by_name = {
+            "json": JsonBodyOracle,
+            "header": HeaderOracle,
+            "string": PlainStringScoreOracle,
+            "silent": SilentOracle,
+        }
+        requested = sys.argv[2] if len(sys.argv) > 2 and not sys.argv[2].startswith("--") else "json"
+        chosen = by_name.get(requested)
+        if chosen is None:
+            print(f"unknown oracle {requested!r}; choose from {', '.join(sorted(by_name))}")
+            raise SystemExit(2)
+        port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 0
+        oracle = chosen()
+        server, base_url = oracle.start(port)
+        print(f"{oracle.name} listening on {base_url} (answer is known to the fixture only)")
+        try:
+            while True:
+                import time
+
+                time.sleep(3600)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.shutdown()
+            server.server_close()
+        raise SystemExit(0)
     raise SystemExit(main())
