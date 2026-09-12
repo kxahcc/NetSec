@@ -560,8 +560,50 @@ export function nextActionLabel(value: string, L: (keyOrZh: string, params?: Rec
   if (normalized.includes("re-read the worker report") && normalized.includes("same task/asset/host-run")) {
     return L("agent.repair.recheckSameHostTask");
   }
+  // The control plane writes operator-facing recovery/repair guidance in
+  // English and appends runtime facts ("Worker reported: ...", "Suggested next
+  // action: ...") to the same string.  The console shows those runtime facts in
+  // their own fields, so each rule below matches the stable guidance prefix and
+  // returns the localized operator instruction instead of the raw sentence.
+  for (const [needle, key] of PLATFORM_RECOVERY_RULES) {
+    if (normalized.includes(needle)) return L(key);
+  }
   return cleanText(value);
 }
+
+const PLATFORM_RECOVERY_RULES: Array<[string, string]> = [
+  ["check the selected role model route", "runtime.recovery.modelRoute"],
+  ["retry the same runtime task or fork a new task from the runtime board", "runtime.recovery.runtimeRetry"],
+  [
+    "the control plane did not finish task context assembly",
+    "runtime.recovery.contextAssembly",
+  ],
+  ["inspect the compact execution envelope", "runtime.recovery.promptAssembly"],
+  ["inspect the approved tool gate", "runtime.recovery.approvedToolReplay"],
+  ["inspect the provider response contract", "runtime.recovery.modelResponse"],
+  ["open host run/recovery details", "runtime.recovery.hostRuntime"],
+  [
+    "repair or configure the local kali/tool/runtime dependency",
+    "runtime.recovery.localEnvironment",
+  ],
+  [
+    "repair model provider, api key, route or token budget settings",
+    "runtime.recovery.modelProvider",
+  ],
+  ["review active quotas, scheduler capacity", "runtime.recovery.quotaCapacity"],
+  ["review asset ownership, scope snapshot", "runtime.recovery.scopePolicy"],
+  ["make the requested operator decision", "runtime.recovery.operatorGate"],
+  ["update or reload knowledge/skill sources", "runtime.recovery.knowledgeSkill"],
+  ["open evidence explorer and the worker report", "runtime.recovery.evidenceGap"],
+  [
+    "the platform already auto-corrected the worker output contract",
+    "runtime.recovery.outputContract",
+  ],
+  [
+    "review the runtime report and choose retry, fork, or manual completion",
+    "runtime.recovery.runtimeReport",
+  ],
+];
 
 export function runtimeTaskTitleLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const raw = cleanText(value || "");

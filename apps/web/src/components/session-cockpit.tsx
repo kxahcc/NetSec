@@ -9,7 +9,7 @@ import {
 import { Button, Space } from "antd";
 
 import { Badge } from "./ui";
-import { actionGuidanceLabel, actionTitleLabel } from "./agent-conversation-labels";
+import { actionGuidanceLabel, actionTitleLabel, nextActionLabel } from "./agent-conversation-labels";
 import { useI18n } from "../i18n";
 import { actionStatusTone, compact, runtimeTaskTone } from "../ui-format";
 import type { AgentRuntimeSession, AgentRuntimeSessionCockpitResponse, AgentRuntimeTask } from "../types";
@@ -391,7 +391,12 @@ function runtimeGuidanceText(value: string, L: (keyOrZh: string, params?: Record
     const state = /Runtime context window is\s+([^;]+)/i.exec(text)?.[1] || "";
     return L("runtime.guidance.contextWindow", { state: state || L("generated.needsAttention") });
   }
-  return text;
+  // The platform and the model also write free-form next-action sentences that
+  // this function does not enumerate.  Falling straight through to the raw
+  // value printed those in English next to an otherwise Chinese console; the
+  // shared next-action table already knows most of them, and returns the text
+  // unchanged when it does not.
+  return nextActionLabel(text, L);
 }
 
 /**
