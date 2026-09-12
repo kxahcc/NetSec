@@ -10132,11 +10132,27 @@ def current_mission_projection_with_events(engagement_id: str, *, active_model_c
     assets = active_store.list_assets(engagement_id)
     assessment = active_store.get_web_assessment(engagement_id)
     host_runs = active_store.list_host_runs(engagement_id)
-    event_views = active_store.list_recent_event_views(engagement_id, limit=600)
     now = time.monotonic()
-    signature = hashlib.sha256(
-        (_stateful_event_signature(event_views) + "|" + _host_runs_signature(host_runs)).encode("utf-8")
-    ).hexdigest()[:24]
+    host_signature = _host_runs_signature(host_runs)
+    # The projection cache is validated on every read, so its change signal must
+    # be cheap.  Reading the last 600 event *views* per Engagement per polling
+    # cycle was the single largest recurring cost on the console (the whole
+    # ledger of every project, JSON-decoded, several times a minute).  A
+    # two-column index aggregate answers "did anything change" instead.
+    ledger_signature_reader = getattr(active_store, "event_ledger_signature", None)
+    if callable(ledger_signature_reader):
+        try:
+            event_count, latest_sequence = ledger_signature_reader(engagement_id)
+            signature = f"{int(event_count)}:{int(latest_sequence)}|{host_signature}"
+        except Exception:  # noqa: BLE001 - fall back to the exact signature below.
+            signature = ""
+    else:
+        signature = ""
+    if not signature:
+        event_views = active_store.list_recent_event_views(engagement_id, limit=600)
+        signature = hashlib.sha256(
+            (_stateful_event_signature(event_views) + "|" + host_signature).encode("utf-8")
+        ).hexdigest()[:24]
     with _mission_projection_cache_lock:
         cached = _mission_projection_cache.get(engagement_id)
         if (

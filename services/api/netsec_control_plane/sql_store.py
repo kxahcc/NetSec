@@ -198,6 +198,7 @@ class SqlControlPlaneStore:
             connect_args = {"timeout": 15, "check_same_thread": False}
             poolclass = NullPool
         else:
+            _enable_fast_json_decoding()
             # Server deployments run FastAPI sync handlers on the AnyIO worker
             # pool plus the Agent worker daemon and SSE streams.  SQLAlchemy's
             # default pool (5 + 10 overflow) was exhausted by ordinary console
@@ -817,6 +818,34 @@ class SqlControlPlaneStore:
                 ).scalar_one()
             )
 
+    def event_ledger_signature(self, engagement_id: str) -> tuple[int, int]:
+        """Return ``(event_count, latest_sequence_id)`` for one Engagement.
+
+        Both aggregates come from the ``(engagement_id, sequence_id)`` index, so
+        a projection cache can decide "nothing changed" without reading (and
+        JSON-decoding) the last few hundred event rows.
+        """
+
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, engagement_id)
+            row = conn.execute(
+                select(func.count(), func.max(events.c.sequence_id))
+                .select_from(events)
+                .where(events.c.engagement_id == engagement_id)
+            ).one()
+        return int(row[0] or 0), int(row[1] or 0)
+
+    def event_ledger_signatures(self) -> dict[str, tuple[int, int]]:
+        """Batch form of :meth:`event_ledger_signature` for every Engagement."""
+
+        with self.engine.begin() as conn:
+            rows = conn.execute(
+                select(events.c.engagement_id, func.count(), func.max(events.c.sequence_id))
+                .select_from(events)
+                .group_by(events.c.engagement_id)
+            ).all()
+        return {str(row[0]): (int(row[1] or 0), int(row[2] or 0)) for row in rows}
+
     def list_model_usage(self, engagement_id: str | None = None) -> tuple[ModelUsageRecord, ...]:
         """Return the durable model-usage ledger, optionally scoped to one engagement.
 
@@ -1356,6 +1385,34 @@ def create_control_plane_store(database_url: str | None = None) -> ControlPlaneS
     if database_url:
         return SqlControlPlaneStore(database_url)
     return InMemoryControlPlaneStore()
+
+
+_FAST_JSON_DECODING_ENABLED = False
+
+
+def _enable_fast_json_decoding() -> None:
+    """Decode PostgreSQL ``json`` columns with orjson instead of the stdlib.
+
+    Every event payload is JSON.  Profiling the console showed ``json.decoder``
+    at ~20% of process CPU while the control plane served ordinary polling, and
+    psycopg's default loader is the pure-Python decoder.  Registering orjson is
+    process-wide and purely an implementation swap: the parsed value is the
+    same Python object graph.
+    """
+
+    global _FAST_JSON_DECODING_ENABLED
+    if _FAST_JSON_DECODING_ENABLED:
+        return
+    _FAST_JSON_DECODING_ENABLED = True
+    try:
+        import orjson
+        from psycopg.types.json import set_json_loads
+    except Exception:  # noqa: BLE001 - the stdlib decoder is a valid fallback.
+        return
+    try:
+        set_json_loads(orjson.loads)
+    except Exception:  # noqa: BLE001 - never fail startup over a decode optimization.
+        return
 
 
 def _coerce_datetime(value: Any) -> datetime:

@@ -359,6 +359,16 @@ class ControlPlaneStore(Protocol):
 
     def count_events(self, engagement_id: str) -> int: ...
 
+    def event_ledger_signature(self, engagement_id: str) -> tuple[int, int]:
+        """Cheap change signal for one Engagement's event ledger.
+
+        ``(event_count, latest_sequence_id)`` reads two index-only aggregates
+        instead of the last few hundred event rows (which cost a JSON decode per
+        stateful event).  Projection caches use it to decide whether a rebuild
+        is needed at all.
+        """
+        ...
+
     def list_model_usage(self, engagement_id: str | None = None) -> tuple[ModelUsageRecord, ...]: ...
 
     def list_approvals(self, engagement_id: str) -> tuple[ApprovalDecision, ...]: ...
@@ -785,6 +795,10 @@ class InMemoryControlPlaneStore:
             )
             for index, event in enumerate(events)
         )
+
+    def event_ledger_signature(self, engagement_id: str) -> tuple[int, int]:
+        events = self.list_events(engagement_id)
+        return len(events), len(events)
 
     def list_events_after(
         self,
