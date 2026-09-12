@@ -104,6 +104,13 @@ _TOOL_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = tuple(
         (r"^(cwe_|cvss_parse)", "cwe", "none"),
         (r"^(circl_|cve_list_sources|exploit_search)", "cve-public", "none"),
         (r"^(msf_check|nuclei_check)", "local-tooling", "none"),
+        # Public OSINT families (no credential): enumerated so that an
+        # unrecognised tool is never mistaken for a public source below.
+        (
+            r"^(dns_|whois_|bgp_|geoip_|crtsh|wayback|hackertarget|m365_|osint_|asn_|reverse_ip)",
+            "public-osint",
+            "none",
+        ),
     )
 )
 
@@ -215,7 +222,11 @@ def tool_credential_verdict(
         # Says it needs a credential but never names one: do not claim ready.
         return ToolCredentialVerdict(tool_id, (), (), (), (), "unverified", "unclassified")
 
-    return ToolCredentialVerdict(tool_id, ("public-osint",), (), (), (), "ready", "public")
+    # Nothing matched and nothing was named.  The previous revision called this
+    # a public source and marked it ready - which is how a brand-new MCP server's
+    # tools silently looked available.  An unclassified tool is unverified until
+    # somebody (the operator, or a future rule) declares what it needs.
+    return ToolCredentialVerdict(tool_id, (), (), (), (), "unverified", "unclassified")
 
 
 def provider_rows(

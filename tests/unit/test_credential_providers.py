@@ -100,6 +100,34 @@ def test_a_tool_that_only_claims_to_need_a_credential_is_not_ready() -> None:
     assert verdict.mode != "ready"
 
 
+def test_an_unclassified_tool_is_unverified_not_a_public_source() -> None:
+    """The last silent-availability hole: unknown means unknown.
+
+    A brand-new MCP server whose tool matches no rule and names no credential
+    used to be labelled a public source and shown as ready.  Unknown tools are
+    now unverified until an operator or a rule declares what they need, while
+    the genuinely public families stay ready.
+    """
+
+    unknown = _verdict("brand-new-server", "frobnicate", "Does something unspecified.")
+    assert unknown.mode == "unverified"
+    assert unknown.source == "unclassified"
+    assert unknown.providers == ()
+
+    for server, tool in (
+        ("osint", "dns_lookup"),
+        ("osint", "whois_domain"),
+        ("osint", "crtsh_search"),
+        ("osint", "wayback_urls"),
+        ("osint", "m365_tenant"),
+        ("cve", "kev_search"),
+        ("cve", "cwe_lookup"),
+    ):
+        verdict = _verdict(server, tool)
+        assert verdict.mode == "ready", f"{server}/{tool} is a public source"
+        assert verdict.source == "public"
+
+
 def test_provider_rows_report_state_and_where_to_get_keys() -> None:
     rows = {row["provider_id"]: row for row in provider_rows(configured=("GITHUB_TOKEN",))}
     assert rows["github"]["state"] == "ready"
