@@ -206,6 +206,110 @@ def check_completion(
     return (not blockers, tuple(blockers))
 
 
+CONFIRMED_TERMINAL = "confirmed"
+REFUTED_TERMINAL = "refuted"
+UNRESOLVED_TERMINAL = "unresolved"
+
+
+def channel_terminal_states(
+    state: WorkspaceState,
+    definitions: Mapping[str, Any],
+) -> dict[str, Any]:
+    """P2 invariant: every opened validation channel must land on a terminal state.
+
+    The recorded acceptance run left 32 candidate channels against 11 evidence
+    refs, so "how many channels never reached a verdict" was not expressible at
+    all.  Each channel now resolves to exactly one of:
+
+      * ``confirmed``  - validated to the required depth AND carrying a
+        target-bound evidence ref;
+      * ``refuted``    - a bounded attempt refuted it (with its reason);
+      * ``unresolved`` - everything else, WITH the concrete reason it is not
+        terminal (missing depth, missing evidence, still candidate, ...).
+
+    ``missing_terminal_state_count`` is therefore zero by construction; it is
+    reported explicitly so a future regression that drops a channel from the
+    projection becomes visible instead of silently shrinking the denominator.
+    """
+
+    coverage_depth = state.coverage_depth or str(
+        definitions.get("default_coverage_depth") or "standard"
+    )
+    rows: list[dict[str, Any]] = []
+    for channel in state.channels.values():
+        required = (
+            channel.required_depth
+            if channel.required_depth and channel.required_depth != VALIDATION_NONE
+            else required_depth_for(definitions, coverage_depth, channel.category)
+        )
+        evidence_refs = [str(ref) for ref in (channel.evidence_refs or []) if str(ref).strip()]
+        reason = ""
+        terminal = UNRESOLVED_TERMINAL
+        if channel.status == CONFIRMED:
+            if not evidence_refs:
+                reason = "confirmed_without_evidence_ref"
+            elif _validation_depth_rank(channel.validation_depth) < _validation_depth_rank(required):
+                reason = (
+                    f"validation_depth {channel.validation_depth or VALIDATION_NONE} "
+                    f"below required {required or VALIDATION_NONE}"
+                )
+            else:
+                terminal = CONFIRMED_TERMINAL
+        elif channel.status == REFUTED:
+            if evidence_refs:
+                terminal = REFUTED_TERMINAL
+            else:
+                reason = "refuted_without_evidence_ref"
+        elif channel.status == DEGRADED:
+            reason = channel.degraded_reason or "degraded_without_reason"
+        else:
+            reason = f"channel_status {channel.status or CANDIDATE} is not a verdict"
+            if _validation_depth_rank(channel.validation_depth) < _validation_depth_rank(required):
+                reason += (
+                    f"; validation_depth {channel.validation_depth or VALIDATION_NONE} "
+                    f"below required {required or VALIDATION_NONE}"
+                )
+        rows.append(
+            {
+                "channel_id": channel.channel_id,
+                "category": channel.category,
+                "target": channel.target,
+                "status": channel.status,
+                "validation_depth": channel.validation_depth,
+                "required_depth": required,
+                "terminal_state": terminal,
+                "terminal_reason": reason,
+                "evidence_ref": evidence_refs[0] if evidence_refs else "",
+                "evidence_ref_count": len(evidence_refs),
+                "attempt_count": channel.attempt_count,
+                "last_error": channel.last_error,
+            }
+        )
+    rows.sort(key=lambda row: (row["terminal_state"], row["channel_id"]))
+    missing = [row["channel_id"] for row in rows if not row["terminal_state"]]
+    without_evidence = [
+        row["channel_id"]
+        for row in rows
+        if row["terminal_state"] in {CONFIRMED_TERMINAL, REFUTED_TERMINAL}
+        and not row["evidence_ref"]
+    ]
+    return {
+        "channels": rows,
+        "channel_count": len(rows),
+        "confirmed": sum(1 for row in rows if row["terminal_state"] == CONFIRMED_TERMINAL),
+        "refuted": sum(1 for row in rows if row["terminal_state"] == REFUTED_TERMINAL),
+        "unresolved": sum(1 for row in rows if row["terminal_state"] == UNRESOLVED_TERMINAL),
+        "missing_terminal_state_count": len(missing),
+        "missing_terminal_state": missing,
+        "terminal_without_evidence": without_evidence,
+        "coverage_depth": coverage_depth,
+    }
+
+
+def _validation_depth_rank(value: Any) -> int:
+    return _VALIDATION_DEPTH_RANK.get(str(value or VALIDATION_NONE).strip().lower(), 0)
+
+
 def evaluate_state(
     state: WorkspaceState,
     definitions: Mapping[str, Any],
@@ -485,10 +589,12 @@ def workspace_completion_advisory_from_state(
             ),
         ]
     snapshot = evaluate_state(state, definitions)
+    terminal_states = channel_terminal_states(state, definitions)
     return {
         "ready": ready,
         "phase": snapshot.phase,
         "legal_next_phases": list(snapshot.legal_next_phases),
         "blockers": list(blockers),
         "registration_problems": registration_problems,
+        "channel_terminal_states": terminal_states,
     }

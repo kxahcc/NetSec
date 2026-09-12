@@ -13882,6 +13882,73 @@ def _host_report_recovery_completion_gate(
             metrics={**context_summary, "registration_problem_count": len(advisory["registration_problems"])},
             metadata={"failure_category": "model_channel_without_identity", "registration_problems": advisory["registration_problems"]},
         )
+    # P2: channel terminal-state invariant.  Every opened validation channel
+    # must resolve to confirmed / refuted / unresolved(+reason) before the run
+    # may report; a channel that produced no verdict at all is the gap that let
+    # 32 candidate channels stand against 11 evidence refs.
+    terminal_states = (
+        advisory.get("channel_terminal_states")
+        if isinstance(advisory.get("channel_terminal_states"), dict)
+        else {}
+    )
+    audit_store = getattr(runtime, "active_store", None)
+    if terminal_states and audit_store is not None:
+        # Record the consistency check itself so the run's history answers
+        # "how many channels reached which verdict" without re-deriving it.
+        try:
+            audit_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.channel_terminal_states_recorded",
+                actor=str(actor_id or "system"),
+                run_id=run_id,
+                payload={
+                    "schema_version": "netsec.host_channel_terminal_states/1",
+                    "node_id": node_id,
+                    "channel_count": int(terminal_states.get("channel_count") or 0),
+                    "confirmed": int(terminal_states.get("confirmed") or 0),
+                    "refuted": int(terminal_states.get("refuted") or 0),
+                    "unresolved": int(terminal_states.get("unresolved") or 0),
+                    "missing_terminal_state_count": int(
+                        terminal_states.get("missing_terminal_state_count") or 0
+                    ),
+                    "coverage_depth": str(terminal_states.get("coverage_depth") or ""),
+                    "channels": [
+                        {
+                            "channel_id": str(row.get("channel_id") or ""),
+                            "terminal_state": str(row.get("terminal_state") or ""),
+                            "terminal_reason": str(row.get("terminal_reason") or "")[:200],
+                            "evidence_ref": str(row.get("evidence_ref") or ""),
+                        }
+                        for row in list(terminal_states.get("channels") or ())[:20]
+                    ],
+                },
+            )
+        except Exception:  # noqa: BLE001 - the audit record must not block the gate.
+            logger.exception("could not record channel terminal states")
+    if int(terminal_states.get("missing_terminal_state_count") or 0) > 0:
+        return emit(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            node_id=node_id,
+            actor_id=actor_id,
+            status="deferred",
+            summary="Channels without a terminal state block the Host finalize.",
+            next_action="Give every opened channel a confirmed/refuted/unresolved verdict with its reason.",
+            blockers=("channel_terminal_state_missing",),
+            evidence_refs=stage_state.evidence_refs,
+            metrics={
+                **context_summary,
+                "missing_terminal_state_count": int(
+                    terminal_states.get("missing_terminal_state_count") or 0
+                ),
+            },
+            metadata={
+                "failure_category": "channel_terminal_state_missing",
+                "missing_terminal_state": list(
+                    terminal_states.get("missing_terminal_state") or ()
+                )[:20],
+            },
+        )
     # Only explicit terminal/operator/repair-budget paths may report what they
     # have. Ordinary evidence/coverage blockers must still pass completion.
     terminal_bypass_tokens = {

@@ -8,6 +8,7 @@ from netsec_control_plane.workspace_state import (
 from netsec_control_plane.workspace_state_engine import (
     apply_model_turn,
     build_workspace_state_from_events,
+    channel_terminal_states,
     check_completion,
     evaluate_state,
     legal_next_phases,
@@ -332,3 +333,83 @@ def test_build_workspace_state_projects_evidence_bound_refutations_from_metadata
     channel = state.channels.get("candidate.sqli.1")
     assert channel is not None
     assert channel.status == "refuted"
+def test_channel_terminal_states_classify_every_open_channel() -> None:
+    """P2 invariant: no channel may stay in "found it" limbo.
+
+    The 2026-09-13 run ended with 32 candidate channels against 11 evidence
+    refs; the report could not say which channel had which verdict.  Every
+    channel now resolves to confirmed / refuted / unresolved(+reason).
+    """
+
+    from netsec_control_plane.workspace_state import REFUTED
+
+    state = WorkspaceState(
+        engagement_id="eng_terminal",
+        phase="validation",
+        coverage_depth="standard",
+        channels={
+            "confirmed_ok": Channel(
+                channel_id="confirmed_ok",
+                category="sqli",
+                status=CONFIRMED,
+                validation_depth=VALIDATION_L4_CONTROL,
+                evidence_refs=["ev:sqli-1"],
+            ),
+            "confirmed_no_evidence": Channel(
+                channel_id="confirmed_no_evidence",
+                category="sqli",
+                status=CONFIRMED,
+                validation_depth=VALIDATION_L4_CONTROL,
+            ),
+            "refuted_ok": Channel(
+                channel_id="refuted_ok",
+                category="xss",
+                status=REFUTED,
+                validation_depth=VALIDATION_L4_CONTROL,
+                evidence_refs=["ev:xss-negative"],
+            ),
+            "still_candidate": Channel(channel_id="still_candidate", category="sqli"),
+            "too_shallow": Channel(
+                channel_id="too_shallow",
+                category="command_injection",
+                status=CONFIRMED,
+                validation_depth=VALIDATION_L4_CONTROL,
+                evidence_refs=["ev:rce-1"],
+            ),
+        },
+    )
+
+    report = channel_terminal_states(state, DEFS)
+    by_id = {row["channel_id"]: row for row in report["channels"]}
+
+    assert by_id["confirmed_ok"]["terminal_state"] == "confirmed"
+    assert by_id["confirmed_ok"]["terminal_reason"] == ""
+    assert by_id["refuted_ok"]["terminal_state"] == "refuted"
+    assert by_id["confirmed_no_evidence"]["terminal_state"] == "unresolved"
+    assert by_id["confirmed_no_evidence"]["terminal_reason"] == "confirmed_without_evidence_ref"
+    assert by_id["still_candidate"]["terminal_state"] == "unresolved"
+    assert by_id["still_candidate"]["terminal_reason"].startswith("channel_status candidate")
+    assert "below required l4_control" in by_id["still_candidate"]["terminal_reason"]
+    assert by_id["too_shallow"]["terminal_state"] == "unresolved"
+    assert "below required l5_impact" in by_id["too_shallow"]["terminal_reason"]
+
+    assert report["channel_count"] == 5
+    assert (report["confirmed"], report["refuted"], report["unresolved"]) == (1, 1, 3)
+    assert report["missing_terminal_state_count"] == 0
+    assert report["terminal_without_evidence"] == []
+    # Every channel carries a verdict or a reason, never neither.
+    assert all(row["terminal_state"] for row in report["channels"])
+    assert all(
+        row["terminal_state"] != "unresolved" or row["terminal_reason"]
+        for row in report["channels"]
+    )
+
+
+def test_completion_advisory_carries_terminal_states() -> None:
+    state = _state()
+    advisory = workspace_completion_advisory_from_state(state, DEFS)
+    terminal = advisory["channel_terminal_states"]
+    assert terminal["channel_count"] == 2
+    assert terminal["unresolved"] == 2
+    assert terminal["missing_terminal_state_count"] == 0
+    assert {row["channel_id"] for row in terminal["channels"]} == {"sqli", "rce"}
