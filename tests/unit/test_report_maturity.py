@@ -520,3 +520,84 @@ def test_signal_confirmed_findings_are_not_labelled_as_host_verified() -> None:
     )
     assert host_row["provenance"] == "host_verified"
     assert "L5" in host_row["test_tool"]
+def test_confirmed_finding_without_evidence_is_downgraded() -> None:
+    """P5: no "confirmed" finding without a target-bound evidence ref.
+
+    The recorded run projected 6 channels to ``confirmed_without_evidence_ref``
+    and 7 to ``refuted_without_evidence_ref``; the report must state a verdict
+    the evidence supports instead of repeating the model's claim.
+    """
+
+    from netsec_control_plane.reporting import (
+        _host_finding_row,
+        _host_finding_verification,
+    )
+
+    claimed = {
+        "finding_id": "finding_xss_1",
+        "title": "Stored XSS",
+        "category": "stored_xss",
+        "status": "completed",
+        "target": "http://target.test/guestbook",
+        "proof_refs": ["l5/impact-1"],
+        "evidence_refs": [],
+    }
+    verified, reason = _host_finding_verification(claimed)
+    assert (verified, reason) == (False, "confirmed_without_evidence_ref")
+    row = _host_finding_row(claimed, "zh-CN")
+    assert row["verified"] is False
+    assert row["status"] == "candidate"
+    assert row["downgrade_reason"] == "confirmed_without_evidence_ref"
+    assert "降级" in row["downgrade_reason_label"]
+
+    shallow = {**claimed, "evidence_refs": ["ev_tool_1"], "proof_refs": ["l3/candidate-1"]}
+    verified, reason = _host_finding_verification(shallow)
+    assert (verified, reason) == (False, "evidence_level_below_confirmation")
+
+    backed = {**claimed, "evidence_refs": ["ev_tool_1"], "proof_refs": ["l5/impact-1"]}
+    verified, reason = _host_finding_verification(backed)
+    assert (verified, reason) == (True, "")
+    assert _host_finding_row(backed, "zh-CN")["verified"] is True
+
+
+def test_report_header_states_the_deduped_category_count() -> None:
+    """P5: the header must state the category count *after* dedup."""
+
+    from datetime import datetime, timezone
+
+    from netsec_control_plane.reporting import (
+        EngagementReportResponse,
+        ReportSection,
+        _markdown_report,
+    )
+
+    report = EngagementReportResponse(
+        engagement_id="eng-report-header",
+        report_id="rpt_header_1",
+        document_id="doc_header_1",
+        generated_at=datetime.now(timezone.utc),
+        title="Header check",
+        executive_summary="summary",
+        safety_boundary=("scope is limited to the authorized target",),
+        source_sha256="deadbeef",
+        markdown_sha256="",
+        metrics={
+            "deduped_category_count": 3,
+            "verified_finding_count": 2,
+            "downgraded_finding_count": 1,
+        },
+        sections=(
+            ReportSection(
+                section_id="vulnerability_findings",
+                title="Vulnerability findings",
+                summary="3 findings across 3 distinct categories",
+                items=(),
+            ),
+        ),
+        markdown="",
+    )
+    markdown = _markdown_report(report)
+    assert "Distinct categories after dedup" in markdown
+    assert "`3`" in markdown
+    assert "Findings downgraded for insufficient evidence" in markdown
+    assert "`1`" in markdown

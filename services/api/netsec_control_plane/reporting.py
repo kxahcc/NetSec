@@ -412,6 +412,28 @@ def build_engagement_report(
         "conformance_overall_status": conformance.overall_status if conformance else "unavailable",
         "conformance_alignment_score": conformance.alignment_score if conformance else 0,
     }
+    findings_section = next(
+        (section for section in sections if section.section_id == "vulnerability_findings"),
+        None,
+    )
+    deduped_category_count = 0
+    downgraded_finding_count = 0
+    verified_finding_count = 0
+    if findings_section is not None:
+        deduped_category_count = len(
+            {
+                _category_family(str(item.get("category") or ""))
+                for item in findings_section.items
+                if str(item.get("category") or "").strip()
+            }
+        )
+        downgraded_finding_count = sum(
+            1 for item in findings_section.items if str(item.get("downgrade_reason") or "")
+        )
+        verified_finding_count = sum(1 for item in findings_section.items if item.get("verified"))
+    metrics["deduped_category_count"] = deduped_category_count
+    metrics["verified_finding_count"] = verified_finding_count
+    metrics["downgraded_finding_count"] = downgraded_finding_count
     executive_summary = _executive_summary(
         assets=assets,
         assessment=assessment,
@@ -1385,6 +1407,11 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
     description = _report_description(row.get("summary"))
     if _is_generic_observation(description):
         description = _host_description(row, response_language)
+    # P5: a "confirmed" finding without a target-bound evidence ref, or one whose
+    # only proof is an L3 candidate, is not a confirmation.  It is downgraded to
+    # a candidate and the reason is recorded on the row, so the report can never
+    # show a "verified" finding the evidence does not support.
+    verified, downgrade_reason = _host_finding_verification(row)
     return {
         "finding_id": str(row.get("finding_id") or ""),
         "title": str(row.get("title") or ""),
@@ -1412,9 +1439,54 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
         "evidence_notes": list(dict.fromkeys(str(x) for x in (row.get("evidence_notes") or ()))),
         "evidence_targets": list(dict.fromkeys(str(x) for x in (row.get("evidence_targets") or ()))),
         "evidence_methods": list(dict.fromkeys(str(x) for x in (row.get("evidence_methods") or ()))),
-        "verified": True,
+        "verified": verified,
+        "status": "confirmed" if verified else "candidate",
+        "downgrade_reason": downgrade_reason,
+        "downgrade_reason_label": (
+            ""
+            if not downgrade_reason
+            else _downgrade_reason_label(downgrade_reason, response_language)
+        ),
         "host_proof_refs": _clean_evidence_ids(row.get("proof_refs")),
     }
+
+
+_PROOF_STAGE_DEPTH = {"l3": 1, "candidate": 1, "l4": 2, "command": 3, "l5": 4}
+
+
+def _host_finding_verification(row: dict[str, Any]) -> tuple[bool, str]:
+    """Return ``(verified, downgrade_reason)`` for one Host finding row."""
+
+    evidence_ids = _clean_evidence_ids(row.get("evidence_refs"))
+    if not evidence_ids:
+        return False, "confirmed_without_evidence_ref"
+    stage = str((row.get("proof_refs") or [""])[0]).lower().split("/", 1)[0]
+    if (
+        _PROOF_STAGE_DEPTH.get(stage, 0) < 2
+        and not str(row.get("finding_id") or "").startswith("evidence_signal:")
+    ):
+        return False, "evidence_level_below_confirmation"
+    return True, ""
+
+
+_DOWNGRADE_REASON_LABELS: dict[str, tuple[str, str]] = {
+    "confirmed_without_evidence_ref": (
+        "缺少目标绑定的证据引用，已降级为候选",
+        "no target-bound evidence_ref; downgraded to candidate",
+    ),
+    "evidence_level_below_confirmation": (
+        "证据等级不足（仅 L3 候选证明），已降级为候选",
+        "evidence level below confirmation (L3 candidate proof only); downgraded to candidate",
+    ),
+}
+
+
+def _downgrade_reason_label(reason: str, response_language: ResponseLanguage) -> str:
+    zh, en = _DOWNGRADE_REASON_LABELS.get(
+        reason,
+        (reason, reason),
+    )
+    return zh if response_language == "zh-CN" else en
 
 
 def _normalized_report_url(value: str) -> str:
@@ -1618,13 +1690,24 @@ def _vulnerability_findings_section(
         rows.append(_candidate_finding_row(finding, response_language, host_validation_findings))
     rows.sort(key=lambda item: -_risk_rank(str(item.get("risk_level") or "info")))
     confirmed = sum(1 for item in rows if item.get("verified"))
+    downgraded = [item for item in rows if str(item.get("downgrade_reason") or "")]
+    categories = sorted(
+        {
+            _finding_category_family(str(item.get("category") or ""))
+            for item in rows
+            if str(item.get("category") or "").strip()
+        }
+    )
     return ReportSection(
         section_id="vulnerability_findings",
         title=("漏洞发现" if zh else "Vulnerability findings"),
         summary=(
-            f"共 {len(rows)} 项发现，其中 {confirmed} 项已通过 Host 验证。"
+            f"共 {len(rows)} 项发现（去重后 {len(categories)} 类），其中 {confirmed} 项已验证"
+            + (f"，{len(downgraded)} 项因证据不足降级为候选。" if downgraded else "。")
             if zh
-            else f"{len(rows)} finding(s); {confirmed} verified by the Host proof loop."
+            else f"{len(rows)} finding(s) across {len(categories)} distinct categories; "
+            f"{confirmed} verified by evidence"
+            + (f", {len(downgraded)} downgraded to candidate for insufficient evidence." if downgraded else ".")
         ),
         items=_bounded_items(tuple(rows)),
     )
@@ -3093,6 +3176,24 @@ def _markdown_report(report: EngagementReportResponse) -> str:
         lines.extend(
             [
                 f"{'生成模型' if zh else 'Model'}: `{model_label}`",
+                "",
+            ]
+        )
+    deduped_categories = int(report.metrics.get("deduped_category_count") or 0)
+    if deduped_categories:
+        lines.extend(
+            [
+                f"{'去重后类别数' if zh else 'Distinct categories after dedup'}: "
+                f"`{deduped_categories}`",
+                "",
+            ]
+        )
+    downgraded = int(report.metrics.get("downgraded_finding_count") or 0)
+    if downgraded:
+        lines.extend(
+            [
+                f"{'因证据不足降级的发现' if zh else 'Findings downgraded for insufficient evidence'}: "
+                f"`{downgraded}`",
                 "",
             ]
         )
