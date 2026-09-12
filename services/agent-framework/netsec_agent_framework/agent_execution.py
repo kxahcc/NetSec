@@ -7,6 +7,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .host_stage_graph import model_route_guidance, model_route_options
 from .models import AgentGraphNode
 
 
@@ -1773,7 +1774,7 @@ def _judge_policy(node_id: str) -> dict[str, Any]:
 
 
 def _tool_loop_policy(node_id: str, *, owns_attack_tools: bool) -> dict[str, Any]:
-    return {
+    policy: dict[str, Any] = {
         "execution_style": "react_tool_loop_with_plan_and_reflection",
         "llm_decides_next_tool": True,
         "platform_enforces_scope": True,
@@ -1784,6 +1785,26 @@ def _tool_loop_policy(node_id: str, *, owns_attack_tools: bool) -> dict[str, Any
         "raw_output_handling": "ToolResultEnvelope first; resource_read focused slices on demand; full raw output only with reason.",
         "human_gate_policy": "High-risk Host actions expose proposed action/evidence/rollback context and pause for operator decision.",
     }
+    # Semi-autonomous routing (V2-D A1): only the declared Host branch points let
+    # the model propose the next proof-loop transition.  Without this contract
+    # in the envelope the switch was unreachable - the model was never asked for
+    # ``model_next_proposal``, so every transition silently fell back to the
+    # deterministic route and the declared model judgement never participated.
+    legal_next = model_route_options(node_id)
+    if legal_next:
+        policy["next_transition_proposal"] = {
+            "field": "model_next_proposal",
+            "legal_values": list(legal_next),
+            "requirement": (
+                "When you have finished this node's work, add the optional top-level key "
+                "model_next_proposal to the final JSON contract with exactly one of the legal values. The "
+                "platform validates it and keeps the deterministic transition for any other value, so never "
+                "invent a value outside the list."
+            ),
+            "guard": model_route_guidance(node_id),
+            "enforced_by": "netsec_control_plane.host_stage_graph",
+        }
+    return policy
 
 
 def _host_node_task_prompt(*, node_id: str, state: Any, base_prompt: str = "") -> str:

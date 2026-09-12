@@ -5273,10 +5273,14 @@ def test_run_agent_ready_after_node_report_releases_lease(tmp_path: Path) -> Non
         for item in runtime["tasks"]
         if item["host_run_id"] == run_id and item["metadata"].get("host_stage_run_agent")
     )
-    # H: a Web target with no handed-off channel now parks the graph instead of
-    # re-arming an empty proof node, so the run agent is terminal/waiting.
-    assert run_agent["status"] == "completed"
+    # H: a Web target with no handed-off channel takes the Host-led discovery
+    # path (L1 service recheck) instead of parking.  Parking could never be
+    # resolved - no node was released, so the claimable run agent replayed the
+    # same bootstrap node forever - so the run agent must be re-armed to the
+    # next proof-loop node.
+    assert run_agent["status"] == "ready"
     assert run_agent["lease"]["status"] == "released"
+    assert run_agent["metadata"]["host_stage_node"] == "l1_service_recheck"
 
 
 def test_host_evidence_judge_needs_evidence_feedback_defers_task() -> None:

@@ -717,18 +717,50 @@ def _maybe_model_route(
     return accepted
 
 
+def _maybe_model_route_guarded(
+    state: HostPentestLangGraphState,
+    deterministic_next: str,
+    legal_next: tuple[str, ...],
+    *,
+    non_overridable: tuple[str, ...] = (),
+) -> str:
+    """Semi-autonomous routing with a one-way safety guard.
+
+    ``non_overridable`` lists legal transitions that the model must not select
+    unless the deterministic route already selected them.  The model may
+    redirect work (for example choose which repair runs); it may never waive a
+    decision the platform derived from durable facts (a required repair, an
+    operator decision or an operator rejection).  Without the guard, an
+    aggressive proposal could terminate a run that still owes required
+    validation work, or promote a high-risk action an operator already refused.
+    """
+    if deterministic_next in non_overridable:
+        return _maybe_model_route(state, deterministic_next, legal_next)
+    narrowed = tuple(item for item in legal_next if item not in non_overridable)
+    if not narrowed:
+        return deterministic_next
+    return _maybe_model_route(state, deterministic_next, narrowed)
+
+
 def _route_after_bootstrap(state: HostPentestLangGraphState) -> str:
     waiting = _waiting_route(state)
     if waiting:
         return waiting
     if state.get("attack_channels"):
         return "web_attack_channels_present"
-    metadata = state.get("metadata") or {}
-    if bool(metadata.get("requires_web_channel_review")):
-        # A web target with no handed-off channels has incomplete coverage, not
-        # a legitimate service-led path. Park the graph until Stage 1 or the
-        # repair path generates concrete channels.
-        return _WAITING_FOR_HOST_STATE
+    # No handed-off channels: take the deterministic Host-led path
+    # (L1 service recheck -> L2 hypothesis generation -> L3 validation).
+    #
+    # An earlier revision parked a Web/domain target here on the theory that
+    # "Stage 1 or the repair path" would later hand off channels.  That could
+    # never happen: no node is released while the graph ends at bootstrap, so
+    # the persistent run agent stayed claimable and the Agent Worker replayed
+    # the same bootstrap node forever, and the repair path (host_evidence_judge
+    # -> host_repair_reflection) is only reachable *after* the graph walks
+    # forward.  An empty hand-off is a coverage fact to record, not a reason to
+    # stall: L2 already carries an explicit no-channel contract that derives
+    # hypotheses and work orders from the observed surface, and those work
+    # orders become attack channels on the L3 path.
     return "no_web_attack_channels"
 
 
@@ -796,7 +828,14 @@ def _route_after_high_risk_gate(state: HostPentestLangGraphState) -> str:
     waiting = _waiting_route(state)
     if waiting:
         return waiting
-    return _maybe_model_route(state, deterministic, ("operator_rejected_or_paused", "operator_approved"))
+    # A high-risk gate is an authorization, not a judgement call: the model may
+    # add caution, but it must never overrule a recorded operator rejection.
+    return _maybe_model_route_guarded(
+        state,
+        deterministic,
+        ("operator_rejected_or_paused", "operator_approved"),
+        non_overridable=model_route_non_overridable("host_high_risk_gate"),
+    )
 
 
 def _route_after_command_primitive(state: HostPentestLangGraphState) -> str:
@@ -885,7 +924,16 @@ def _route_after_host_evidence(state: HostPentestLangGraphState) -> str:
             and (state.get("failure_attribution_refs") or blockers)
         ):
             deterministic = "reflection_or_repair_plan_required"
-    return _maybe_model_route(state, deterministic, _EVIDENCE_LEGAL_NEXT)
+    # The model owns *which* repair runs (repair targeting is the part that
+    # decides whether the proof loop recovers), but it cannot waive a repair the
+    # deterministic judge already requires: accepting evidence while a repair is
+    # owed is how a run would silently drop coverage.
+    return _maybe_model_route_guarded(
+        state,
+        deterministic,
+        _EVIDENCE_LEGAL_NEXT,
+        non_overridable=model_route_non_overridable("host_evidence_judge"),
+    )
 
 
 _REPAIR_REFLECTION_LEGAL_NEXT = (
@@ -906,6 +954,70 @@ def _route_after_repair_reflection(state: HostPentestLangGraphState) -> str:
         fallback="repair_blocked_or_operator_review",
     )
     return _maybe_model_route(state, deterministic, _REPAIR_REFLECTION_LEGAL_NEXT)
+
+
+# The Host nodes where the model may propose the next proof-loop transition, the
+# exact legal values it may propose, and the one-way guard that applies.
+#
+# This table is the single source of truth for the model-visible routing
+# contract (``model_route_options`` / ``model_route_guidance`` are rendered into
+# the node execution envelope) and must stay consistent with the conditional
+# edges declared in ``_host_edges``: a proposal outside the legal set is
+# rejected and the deterministic route wins.
+_MODEL_ROUTE_OPTION_TABLE: dict[str, tuple[tuple[str, ...], tuple[str, ...], str]] = {
+    "host_high_risk_gate": (
+        ("operator_rejected_or_paused", "operator_approved"),
+        ("operator_approved",),
+        (
+            "Optional. Propose operator_rejected_or_paused when the target-bound evidence does not yet "
+            "justify the high-risk action, or operator_approved when it does. You may add caution, but you "
+            "can never overrule an operator decision or rejection: operator_approved is ignored whenever the "
+            "platform already recorded a pending high-risk gate or an operator rejection."
+        ),
+    ),
+    "host_evidence_judge": (
+        _EVIDENCE_LEGAL_NEXT,
+        ("evidence_accepted_or_blocked",),
+        (
+            "Optional. Propose the next transition after judging evidence. Propose a repair_* destination "
+            "when a channel still needs work (repair_* targets the node with the gap), "
+            "reflection_or_repair_plan_required when the cause is not yet attributed, "
+            "checkpoint_resume_required when only a checkpoint resume can move the run, or "
+            "evidence_accepted_or_blocked when every channel is settled. You may redirect which repair runs, "
+            "but you can never waive one: evidence_accepted_or_blocked is ignored while the platform still "
+            "owes a required repair."
+        ),
+    ),
+    "host_repair_reflection": (
+        _REPAIR_REFLECTION_LEGAL_NEXT,
+        (),
+        (
+            "Optional. Propose the repair destination that actually addresses the attributed cause "
+            "(repair_* for the node with the gap, resume_or_fork_from_checkpoint for a checkpoint-backed "
+            "retry, repair_blocked_or_operator_review when only an operator decision can unblock the run). "
+            "Choose a destination that is different from the repair action that already failed, unless the "
+            "new evidence changes its premises."
+        ),
+    ),
+}
+
+
+def model_route_options(node_id: str) -> tuple[str, ...]:
+    """Return the legal next-transition values the Host model may propose."""
+    entry = _MODEL_ROUTE_OPTION_TABLE.get(str(node_id or "").strip())
+    return entry[0] if entry else ()
+
+
+def model_route_non_overridable(node_id: str) -> tuple[str, ...]:
+    """Return transitions the model may select only when the deterministic route agrees."""
+    entry = _MODEL_ROUTE_OPTION_TABLE.get(str(node_id or "").strip())
+    return entry[1] if entry else ()
+
+
+def model_route_guidance(node_id: str) -> str:
+    """Return the model-facing explanation of the routing contract for a node."""
+    entry = _MODEL_ROUTE_OPTION_TABLE.get(str(node_id or "").strip())
+    return entry[2] if entry else ""
 
 
 def _route_after_checkpoint_resume(state: HostPentestLangGraphState) -> str:

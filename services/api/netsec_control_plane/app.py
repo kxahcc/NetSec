@@ -14121,6 +14121,15 @@ def _evaluate_host_stage_node(
             active_skill_registry=runtime.active_skill_registry,
             active_store=runtime.active_store,
         )
+        # An empty Stage-1 hand-off on a Web/domain asset is a coverage fact the
+        # operator must be able to see: the Host proof-loop now continues on its
+        # own discovery path (no channels -> L1 service recheck -> L2 hypotheses
+        # and work orders) instead of parking, so this node records the gap
+        # instead of hiding it.
+        handoff_channel_count = len(state_response.state.attack_channels)
+        handoff_channels_empty = handoff_channel_count == 0 and bool(
+            state_response.state.metadata.get("requires_web_channel_review")
+        )
         return emit(
             engagement_id=engagement_id,
             run_id=run_id,
@@ -14130,19 +14139,44 @@ def _evaluate_host_stage_node(
             summary=(
                 "Host context bootstrap refreshed the V2 Agent Context, Host stage sidecar, "
                 "Knowledge/Skill hints and Tool Runtime manifest summary."
+                + (
+                    " Stage 1 handed off no Web attack channel; the Host proof-loop continues with its own "
+                    "discovery, hypothesis and work-order path."
+                    if handoff_channels_empty
+                    else ""
+                )
             ),
-            next_action="Continue to L1 service recheck or start/resume Host runtime if target-facing facts are required.",
+            next_action=(
+                "Generate Host-owned attack channels through L1 service recheck and L2 hypothesis generation, "
+                "then validate them."
+                if handoff_channels_empty
+                else "Continue to L1 service recheck or start/resume Host runtime if target-facing facts are required."
+            ),
             evidence_refs=stage_state.evidence_refs,
             artifact_refs=(context_file, stage_context_file),
             metrics={
                 **context_summary,
                 "agent_context_file_refreshed": True,
                 "host_stage_context_file_refreshed": True,
+                "stage1_handoff_channel_count": handoff_channel_count,
+                "stage1_handoff_channels_empty": handoff_channels_empty,
             },
             metadata={
                 "agent_context_file": context_file,
                 "host_stage_context_file": stage_context_file,
                 "agent_context_fingerprint": refreshed_fingerprint,
+                "stage1_handoff_channel_count": handoff_channel_count,
+                **(
+                    {
+                        "coverage_note": "stage1_handoff_channels_empty",
+                        "coverage_note_reason": (
+                            "Stage 1 produced no Web attack channel for this asset; Host coverage is derived "
+                            "from its own discovery rather than a handed-off channel list."
+                        ),
+                    }
+                    if handoff_channels_empty
+                    else {}
+                ),
                 "knowledge_refs": list(stage_state.knowledge_refs),
                 "skill_refs": list(stage_state.skill_refs),
                 "loaded_skill_names": list(stage_state.loaded_skill_names),

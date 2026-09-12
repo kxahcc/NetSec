@@ -161,14 +161,21 @@ def test_model_routing_gate_accepts_legal_and_falls_back_illegal():
     assert _route_after_high_risk_gate({}) == "operator_approved"
     assert _route_after_high_risk_gate({"pending_gate_ids": ["host_high_risk_action"]}) == "operator_rejected_or_paused"
 
-    # Switch on + legal proposal: accepted over the deterministic result.
+    # Switch on + legal proposal: accepted over the deterministic result while
+    # the gate is not already decided.
+    assert _route_after_high_risk_gate(
+        {"model_routing_enabled": True, "model_next_proposal": "operator_rejected_or_paused"}
+    ) == "operator_rejected_or_paused"
+
+    # A model proposal can never promote the transition past a recorded gate or
+    # operator rejection: that decision belongs to the operator, not the model.
     assert _route_after_high_risk_gate(
         {
             "model_routing_enabled": True,
             "model_next_proposal": "operator_approved",
             "pending_gate_ids": ["host_high_risk_action"],
         }
-    ) == "operator_approved"
+    ) == "operator_rejected_or_paused"
 
     # Switch on + illegal proposal: fall back to the deterministic result.
     assert _route_after_high_risk_gate(
@@ -303,12 +310,99 @@ def test_l1_and_l5_do_not_use_unconditional_pass_through_edges():
     assert _route_after_poc({"status": "deferred"}) == "waiting_for_host_state"
 
 
-def test_bootstrap_web_target_without_channels_waits_instead_of_service_path():
+def test_bootstrap_without_channels_takes_the_host_led_path_instead_of_parking():
     from netsec_agent_framework.host_stage_graph import _route_after_bootstrap
 
     assert _route_after_bootstrap({"attack_channels": [{"channel_type": "sqli"}]}) == "web_attack_channels_present"
-    assert _route_after_bootstrap({"metadata": {"requires_web_channel_review": True}}) == "waiting_for_host_state"
+    # Parking here could never be resolved: no node is released while the graph
+    # ends at bootstrap, so the run agent stayed claimable and the Agent Worker
+    # replayed the same node forever, and the repair path is only reachable
+    # after the graph walks forward.  An empty hand-off is a coverage fact, not
+    # a stall.
+    assert _route_after_bootstrap({"metadata": {"requires_web_channel_review": True}}) == "no_web_attack_channels"
     assert _route_after_bootstrap({"metadata": {"requires_web_channel_review": False}}) == "no_web_attack_channels"
+    # A non-terminal worker state still parks the graph instead of advancing.
+    assert _route_after_bootstrap({"status": "waiting_worker"}) == "waiting_for_host_state"
+
+
+def test_model_route_options_match_the_declared_host_condition_edges():
+    from netsec_agent_framework.host_stage_graph import (
+        build_host_pentest_graph_spec,
+        model_route_non_overridable,
+        model_route_options,
+    )
+
+    spec = build_host_pentest_graph_spec()
+    edge_conditions: dict[str, set[str]] = {}
+    for edge in spec.edges:
+        if edge.framework_target != "langgraph_conditional_edge":
+            continue
+        edge_conditions.setdefault(edge.source, set()).add(edge.condition)
+
+    routable = {
+        node_id: model_route_options(node_id)
+        for node_id, options in (
+            ("host_high_risk_gate", model_route_options("host_high_risk_gate")),
+            ("host_evidence_judge", model_route_options("host_evidence_judge")),
+            ("host_repair_reflection", model_route_options("host_repair_reflection")),
+        )
+        if options
+    }
+    assert set(routable) == {"host_high_risk_gate", "host_evidence_judge", "host_repair_reflection"}
+
+    for node_id, options in routable.items():
+        declared = edge_conditions.get(node_id, set())
+        assert set(options) <= declared, f"{node_id} proposes a transition it cannot route"
+        assert "waiting_for_host_state" not in options
+        assert set(model_route_non_overridable(node_id)) <= set(options)
+
+    # Nodes without a declared judgement point never offer a routing proposal.
+    for node_id in (
+        "host_context_bootstrap",
+        "l1_service_recheck",
+        "l2_hypothesis_generation",
+        "l3_safe_validation",
+        "web_existence_validation",
+        "host_checkpoint_resume",
+    ):
+        assert model_route_options(node_id) == ()
+
+
+def test_model_routing_cannot_waive_a_required_repair_or_an_operator_decision():
+    from netsec_agent_framework.host_stage_graph import (
+        _route_after_high_risk_gate,
+        _route_after_host_evidence,
+    )
+
+    # A required repair may be redirected, never waived.
+    blocked = {
+        "model_routing_enabled": True,
+        "model_next_proposal": "evidence_accepted_or_blocked",
+        "blockers": ["repair_l3"],
+    }
+    assert _route_after_host_evidence(blocked) == "repair_validation"
+    redirected = {**blocked, "model_next_proposal": "repair_discovery"}
+    assert _route_after_host_evidence(redirected) == "repair_discovery"
+    # Without a pending repair the judge may accept evidence through the model.
+    accepted = {
+        "model_routing_enabled": True,
+        "model_next_proposal": "evidence_accepted_or_blocked",
+    }
+    assert _route_after_host_evidence(accepted) == "evidence_accepted_or_blocked"
+
+    # A recorded operator rejection cannot be promoted to approval by the model.
+    rejected = {
+        "model_routing_enabled": True,
+        "model_next_proposal": "operator_approved",
+        "pending_gate_ids": ["host_high_risk_action"],
+    }
+    assert _route_after_high_risk_gate(rejected) == "operator_rejected_or_paused"
+    # The model may still add caution when the deterministic route approves.
+    cautious = {
+        "model_routing_enabled": True,
+        "model_next_proposal": "operator_rejected_or_paused",
+    }
+    assert _route_after_high_risk_gate(cautious) == "operator_rejected_or_paused"
 
 
 def test_host_graph_metadata_projects_only_routing_facts():

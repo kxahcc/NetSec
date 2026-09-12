@@ -8,6 +8,9 @@ from .host_stage_graph import (
     build_host_pentest_graph_spec,
     compile_host_pentest_langgraph,
     host_stage_state_to_langgraph_state,
+    model_route_guidance,
+    model_route_non_overridable,
+    model_route_options,
 )
 from .models import (
     AgentFrameworkComponent,
@@ -136,6 +139,9 @@ __all__ = [
     "route_operator_intake",
     "global_state_to_langgraph_state",
     "host_stage_state_to_langgraph_state",
+    "model_route_guidance",
+    "model_route_non_overridable",
+    "model_route_options",
     "langgraph_state_to_global_state",
     "run_netsec_v2_graph",
     "durable_checkpointer",

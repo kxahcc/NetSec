@@ -28,6 +28,8 @@ EXPECTED_HOST_MODEL_ROUTES = frozenset(
     {"_route_after_high_risk_gate", "_route_after_host_evidence", "_route_after_repair_reflection"}
 )
 EXPECTED_GLOBAL_MODEL_ROUTABLE_NODES = frozenset({"scope_confirmation", "evidence_judge"})
+# The single guarded wrapper every model-routable Host transition goes through.
+GUARDED_MODEL_ROUTE_HELPER = "_maybe_model_route_guarded"
 
 
 def _calls_in_functions(path: Path, callee: str) -> set[str]:
@@ -49,12 +51,28 @@ def _calls_in_functions(path: Path, callee: str) -> set[str]:
 
 
 def test_only_the_declared_host_transitions_consult_a_model() -> None:
-    callers = _calls_in_functions(HOST_GRAPH, "_maybe_model_route")
+    direct = _calls_in_functions(HOST_GRAPH, "_maybe_model_route") - {GUARDED_MODEL_ROUTE_HELPER}
+    guarded = _calls_in_functions(HOST_GRAPH, GUARDED_MODEL_ROUTE_HELPER)
+    routes = direct | guarded
 
-    assert callers == set(EXPECTED_HOST_MODEL_ROUTES), (
+    assert routes == set(EXPECTED_HOST_MODEL_ROUTES), (
         "Host model-routable transitions drifted: "
-        f"unexpected={sorted(callers - EXPECTED_HOST_MODEL_ROUTES)} "
-        f"missing={sorted(EXPECTED_HOST_MODEL_ROUTES - callers)}"
+        f"unexpected={sorted(routes - EXPECTED_HOST_MODEL_ROUTES)} "
+        f"missing={sorted(EXPECTED_HOST_MODEL_ROUTES - routes)}"
+    )
+    # A transition either uses the guarded wrapper or the plain router, never both.
+    assert not (direct & guarded), f"double-routed transitions: {sorted(direct & guarded)}"
+
+
+def test_the_guarded_router_is_only_reached_from_the_declared_transitions() -> None:
+    """The one-way safety guard must not become a generic back door: the model
+    may redirect work at the declared judgment points and nowhere else."""
+
+    callers = _calls_in_functions(HOST_GRAPH, GUARDED_MODEL_ROUTE_HELPER)
+
+    assert callers <= set(EXPECTED_HOST_MODEL_ROUTES), (
+        "guarded model routing leaked outside the declared transitions: "
+        f"unexpected={sorted(callers - EXPECTED_HOST_MODEL_ROUTES)}"
     )
 
 
