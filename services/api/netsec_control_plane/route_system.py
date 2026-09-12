@@ -81,12 +81,6 @@ def _make_stage_cache() -> Any:
     build_locks: dict[str, threading.Lock] = {}
     lock = threading.Lock()
 
-    def invalidate() -> None:
-        """Drop every stage so the next build is a full one (``?refresh=true``)."""
-
-        with lock:
-            entries.clear()
-
     def _build(label: str, max_age_seconds: float, call: Any, label_lock: Any) -> None:
         with label_lock:
             with lock:
@@ -133,7 +127,6 @@ def _make_stage_cache() -> Any:
         ).start()
         return stale
 
-    cached.invalidate = invalidate  # type: ignore[attr-defined]
     return cached
 
 
@@ -158,7 +151,9 @@ def register_system_routes(
     # database round-trip.  It is read by the Agent worker daemon on every poll
     # and by the Web console, so recomputing it on every request kept a core
     # busy for no operator-visible gain.  A short TTL keeps it honest while
-    # making repeats free; ``?refresh=true`` forces a rebuild for diagnostics.
+    # making repeats free; ``?refresh=true`` bypasses this result cache and
+    # re-assembles from the stage caches (stages keep their own TTLs, so it is
+    # not a full cold rebuild, which measured ~47s and would hang the caller).
     system_status_cache: dict[str, tuple[float, dict[str, Any]]] = {}
     system_status_cache_lock = threading.Lock()
     # The projection costs seconds (knowledge catalog enumeration, MCP status,
@@ -429,11 +424,7 @@ def register_system_routes(
         hit = _fresh()
         if hit is not None:
             return hit
-        if refresh:
-            # ``?refresh=true`` is the diagnostic path: rebuild every stage
-            # inline instead of serving the stale-while-revalidate values.
-            _cached_stage.invalidate()
-        else:
+        if not refresh:
             with system_status_cache_lock:
                 stale = system_status_cache.get(cache_key)
             if stale is not None:
