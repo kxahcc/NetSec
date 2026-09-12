@@ -564,30 +564,48 @@ class LocalMCPConnectorConfigStore:
         )
 
     def _service_rows_for(self, server_id: str) -> tuple[dict[str, object], ...]:
-        """Aggregate this connector's tools into the services they depend on."""
+        """Aggregate this connector's tools into the services they depend on.
+
+        Both kinds of dependency are listed.  A keyed service (Shodan, GitHub,
+        Censys, ...) reports the credential state; a public service (CISA KEV,
+        EPSS, OSV, CWE, crt.sh, DNS/whois, the local Kali tooling) reports
+        ``public`` because it needs no key at all.  Leaving the public ones out
+        made the catalog look like only keyed services existed, and made "which
+        service does this tool actually use" unanswerable for half the tools.
+        """
 
         from .credential_providers import PROVIDERS, tool_credential_verdict
 
         schemas = [schema for schema in self.get_document_with_source()[0].tool_schemas if schema.server_id == server_id]
+        present = set(configured_secret_names())
         aggregated: dict[str, dict[str, object]] = {}
         for schema in schemas:
-            verdict = tool_credential_verdict(schema.server_id, schema.tool_name, schema.description or "")
+            verdict = tool_credential_verdict(
+                schema.server_id,
+                schema.tool_name,
+                schema.description or "",
+                configured=tuple(present),
+            )
             for provider_id in verdict.providers or ():
                 provider = PROVIDERS.get(provider_id)
-                if provider is None or provider.public:
+                if provider is None:
                     continue
                 row = aggregated.setdefault(
                     provider_id,
                     {
                         "provider_id": provider_id,
                         "label": provider.label,
+                        "purpose": provider.purpose,
                         "source_url": provider.source_url,
                         "tool_count": 0,
-                        "state": "ready",
+                        "state": "public" if provider.public else "ready",
                         "missing_keys": [],
+                        "public": bool(provider.public),
                     },
                 )
                 row["tool_count"] = int(row["tool_count"]) + 1
+                if provider.public:
+                    continue
                 missing = list(row["missing_keys"])
                 for key in verdict.missing:
                     if key not in missing:
@@ -597,7 +615,15 @@ class LocalMCPConnectorConfigStore:
                     row["state"] = "blocked"
                 elif verdict.mode == "degraded" and row["state"] != "blocked":
                     row["state"] = "degraded"
-        return tuple(aggregated.values())
+        # Blocked first, then degraded, then ready, then the public sources:
+        # whatever needs operator action is at the top of the list.
+        order = {"blocked": 0, "degraded": 1, "ready": 2, "public": 3}
+        return tuple(
+            sorted(
+                aggregated.values(),
+                key=lambda row: (order.get(str(row["state"]), 9), str(row["label"]).lower()),
+            )
+        )
 
     def _tool_status_for(
         self,

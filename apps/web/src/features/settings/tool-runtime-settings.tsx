@@ -34,9 +34,18 @@ export function ToolRuntimeSettings({
       builtins: items.filter((item) => item.layer === "agent_builtin" || item.layer === "platform_service"),
       adapters: items.filter((item) => item.layer === "native_adapter"),
       kali: items.filter((item) => item.layer === "kali_binary"),
+      integrations: items.filter((item) => item.layer === "local_integration"),
       externalMcp: items.filter((item) => item.layer === "external_mcp"),
     }),
     [items],
+  );
+  // "工具目录" is the complete system-integrated tool set: the Kali binaries
+  // plus the local services the control plane drives over their APIs
+  // (ZAP/Burp/Metasploit).  A disabled local service is part of the inventory
+  // too -- hiding it is what made Burp look like it did not exist.
+  const toolCatalog = useMemo(
+    () => [...groups.kali, ...groups.integrations],
+    [groups.integrations, groups.kali],
   );
   const missingKali = useMemo(() => groups.kali.filter((item) => item.availability === "missing"), [groups.kali]);
   const unregisteredKali = useMemo(() => groups.kali.filter((item) => !item.registered), [groups.kali]);
@@ -144,7 +153,8 @@ export function ToolRuntimeSettings({
         <span>{metric(metrics, "builtin_callable")}/{metric(metrics, "builtin_total")} {L("settings.tools.builtins")}</span>
         <span>{metric(metrics, "adapter_callable")}/{metric(metrics, "adapter_total")} {L("settings.tools.adapters")}</span>
         <span>
-          {metric(metrics, "kali_registered")}/{metric(metrics, "kali_known")} {L("settings.tools.toolCatalog")}
+          {metric(metrics, "kali_registered") + metric(metrics, "system_integration_callable")}/
+          {metric(metrics, "kali_known") + metric(metrics, "system_integration_total")} {L("settings.tools.toolCatalog")}
         </span>
         <span>
           {metric(metrics, "external_mcp_callable")}/{metric(metrics, "external_mcp_total")} {L("settings.tools.externalMcp")}
@@ -168,7 +178,7 @@ export function ToolRuntimeSettings({
         items={[
           {
             key: "kali",
-            label: `${L("settings.tools.toolCatalog")} (${groups.kali.length})`,
+            label: `${L("settings.tools.toolCatalog")} (${toolCatalog.length})`,
             children: (
               <Space orientation="vertical" size="middle" style={{ width: "100%" }}>
                 <Alert type="info" showIcon title={L("settings.tools.toolCatalogNotice")} />
@@ -190,7 +200,7 @@ export function ToolRuntimeSettings({
                     description={unregisteredKali.map((item) => item.binary || item.item_id).join("、")}
                   />
                 ) : null}
-                {table(groups.kali)}
+                {table(toolCatalog)}
               </Space>
             ),
           },
@@ -268,6 +278,9 @@ function toolDisplayDetails(
   if (item.layer === "external_mcp") {
     return locale === "en-US" && item.notes ? item.notes : L("settings.tools.details.externalMcp");
   }
+  if (item.layer === "local_integration") {
+    return item.notes || L("settings.tools.details.localIntegration");
+  }
   if (item.layer === "kali_binary") {
     if (item.availability === "missing") {
       return item.registered
@@ -293,6 +306,12 @@ function toolDisplayDetails(
 }
 
 function ToolStatusTag({ item, L }: { item: PlatformToolInventoryItem; L: SettingsPageProps["L"] }) {
+  if (item.layer === "local_integration") {
+    if (!item.enabled) return <Tag>{L("settings.tools.status.disabled")}</Tag>;
+    if (!item.registered) return <Tag color="warning">{L("settings.tools.status.unregistered")}</Tag>;
+    if (item.callable) return <Tag color="success">{L("settings.tools.status.callable")}</Tag>;
+    return <Tag color="error">{L("settings.tools.status.missing")}</Tag>;
+  }
   if (item.layer === "external_mcp" && item.source === "external_mcp_connector") {
     if (item.availability === "available") return <Tag color="success">{L("settings.tools.status.serverReady")}</Tag>;
     if (item.availability === "pending_approval") return <Tag color="gold">{L("settings.tools.status.pendingApproval")}</Tag>;

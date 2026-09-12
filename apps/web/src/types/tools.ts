@@ -309,10 +309,12 @@ export interface MCPConnectorStatus extends AgentExternalMCPServerStatus {
 export interface MCPConnectorServiceRow {
   provider_id: string;
   label: string;
-  state: "ready" | "degraded" | "blocked" | "disabled" | "unverified";
+  purpose?: string;
+  state: "ready" | "degraded" | "blocked" | "disabled" | "unverified" | "public";
   tool_count: number;
   missing_keys: string[];
   source_url: string;
+  public?: boolean;
 }
 
 export interface MCPConnectorCredentialRow {
@@ -530,6 +532,7 @@ export type PlatformToolLayer =
   | "platform_service"
   | "native_adapter"
   | "kali_binary"
+  | "local_integration"
   | "external_mcp";
 
 export interface PlatformToolInventoryItem {

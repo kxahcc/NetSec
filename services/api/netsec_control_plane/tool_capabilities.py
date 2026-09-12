@@ -147,6 +147,72 @@ _HOST_ENUMERATION_PHASES = frozenset(
     {"target_confirmation", "port_discovery", "service_enumeration"}
 )
 
+# Local service integrations the control plane drives over an API instead of
+# executing a binary (configs/runtime.defaults.yaml `integrations`).
+#
+# Their adapters are registered with ``binary: netsec-control-plane``, so the
+# Kali-binary view could not see them at all: ZAP appeared as "zaproxy, no
+# adapter, environment only" even though five ``zap_*`` adapters are callable,
+# and Burp did not appear anywhere in the tool catalog.  Each entry below links
+# the adapters to the service they actually call and gives the catalog a row
+# that reflects the real configured state (ZAP ready, Burp disabled by
+# default, ...).
+_LOCAL_SERVICE_INTEGRATIONS: tuple[dict[str, Any], ...] = (
+    {
+        "integration_id": "zap",
+        "label": "OWASP ZAP",
+        "adapter_prefixes": ("zap_",),
+        "binary_aliases": ("zaproxy", "zap"),
+        "defaults_key": "zap",
+        "category": "web_analysis",
+        "risk_level": "medium",
+        "purpose": "本地 ZAP 守护进程；控制面通过 ZAP REST 接口执行爬虫、主动扫描与结果读取。",
+    },
+    {
+        "integration_id": "burp",
+        "label": "Burp Suite",
+        "adapter_prefixes": ("burp_",),
+        "binary_aliases": (),
+        "defaults_key": "burp",
+        "category": "web_analysis",
+        "risk_level": "medium",
+        "purpose": "本地 Burp REST 接口；默认停用，启用并配置端点后才可调用。",
+    },
+    {
+        "integration_id": "metasploit",
+        "label": "Metasploit RPC",
+        "adapter_prefixes": ("metasploit_", "msfrpcd_"),
+        "binary_aliases": (),
+        "defaults_key": "metasploit",
+        "category": "exploitation",
+        "risk_level": "high",
+        "purpose": "本地 Metasploit RPC 服务；控制面通过 JSON-RPC 调用模块、会话与工作区。",
+    },
+)
+
+
+def _local_integration_state(integration: dict[str, Any]) -> tuple[bool, str, str]:
+    """Return ``(enabled, address, purpose)`` for one local integration."""
+
+    from .credential_providers import _local_tool_defaults
+
+    config = (_local_tool_defaults() or {}).get(str(integration["defaults_key"])) or {}
+    config = config if isinstance(config, dict) else {}
+    enabled = bool(config.get("enabled", integration["integration_id"] != "burp"))
+    address = str(config.get("base_url") or "")
+    if not address and config.get("host"):
+        port = str(config.get("port") or "")
+        address = f"{config.get('host')}:{port}".rstrip(":")
+    return enabled, address, str(integration.get("purpose") or "")
+
+
+def _integration_adapters(
+    integration: dict[str, Any],
+    registry_tools: tuple[Any, ...],
+) -> tuple[str, ...]:
+    prefixes = tuple(str(prefix) for prefix in integration["adapter_prefixes"])
+    return tuple(tool.id for tool in registry_tools if str(tool.id).startswith(prefixes))
+
 
 def _dedupe_strings(values: Any) -> list[str]:
     return dedupe_strings(values, none_as_string=True)
@@ -285,7 +351,14 @@ class PlatformToolInventoryItem(BaseModel):
 
     item_id: str
     title: str
-    layer: Literal["agent_builtin", "platform_service", "native_adapter", "kali_binary", "external_mcp"]
+    layer: Literal[
+        "agent_builtin",
+        "platform_service",
+        "native_adapter",
+        "kali_binary",
+        "local_integration",
+        "external_mcp",
+    ]
     source: str
     category: str
     binary: str = "internal"
@@ -650,6 +723,23 @@ def _build_platform_tool_inventory(
             continue
         binary = str(known.get("binary") or "")
         registered_ids = tuple(str(item) for item in known.get("registered_tool_ids", ()) if str(item))
+        integration = next(
+            (
+                item
+                for item in _LOCAL_SERVICE_INTEGRATIONS
+                if binary in tuple(str(alias) for alias in item["binary_aliases"])
+            ),
+            None,
+        )
+        integration_address = ""
+        if integration is not None:
+            _integration_enabled, integration_address, _integration_purpose = _local_integration_state(integration)
+            integration_ids = _integration_adapters(integration, registry_tools)
+            if integration_ids and not registered_ids:
+                # The adapters exist but talk to the service over its API, so
+                # the binary row must inherit them: "environment only" would be
+                # a lie about a callable integration.
+                registered_ids = integration_ids
         available = bool(known.get("available"))
         if not registered_ids and not available:
             # Never surface optional helpers that are neither installed nor
@@ -673,7 +763,11 @@ def _build_platform_tool_inventory(
                 tool_ids=registered_ids,
                 phases=tuple(str(item) for item in known.get("phases", ()) if str(item)),
                 risk_level=str(known.get("risk_level") or "unknown"),
-                notes=str(known.get("notes") or ""),
+                notes=(
+                    f"{str(known.get('notes') or '')} 控制面通过 {integration_address} 调用。".strip()
+                    if integration_address
+                    else str(known.get("notes") or "")
+                ),
                 repair_hint=None if available and registered_ids else (
                     "Add a reviewed registry adapter before direct Agent use." if available else _install_hint(binary)
                 ),
@@ -707,6 +801,39 @@ def _build_platform_tool_inventory(
                 risk_level=risk,
                 notes="Binary required by registered native adapters.",
                 repair_hint=None if resolved else _install_hint(binary),
+            )
+        )
+
+    for integration in _LOCAL_SERVICE_INTEGRATIONS:
+        enabled, address, purpose = _local_integration_state(integration)
+        integration_ids = _integration_adapters(integration, registry_tools)
+        items.append(
+            PlatformToolInventoryItem(
+                item_id=f"integration:{integration['integration_id']}",
+                title=str(integration["label"]),
+                layer="local_integration",
+                source="runtime_integration",
+                category=str(integration["category"]),
+                binary=address or "internal",
+                # A disabled local service is "disabled", not "missing": nothing
+                # is broken and there is nothing to install.
+                availability="available" if enabled else "disabled",
+                enabled=enabled,
+                registered=bool(integration_ids),
+                callable=enabled and bool(integration_ids),
+                visible_to_llm=enabled and bool(integration_ids),
+                resolved_path=address or None,
+                tool_ids=integration_ids,
+                phases=("web_enumeration", "validation"),
+                risk_level=str(integration["risk_level"]),
+                notes=purpose,
+                repair_hint=(
+                    None
+                    if enabled and integration_ids
+                    else "该本地服务默认停用：在运行时配置里启用并填好端点后可调用。"
+                    if not enabled
+                    else "该本地服务还没有受审核的适配器。"
+                ),
             )
         )
 
@@ -786,6 +913,7 @@ def _build_platform_tool_inventory(
 
     deduped = tuple({item.item_id: item for item in items}.values())
     kali_items = tuple(item for item in deduped if item.layer == "kali_binary")
+    integration_items = tuple(item for item in deduped if item.layer == "local_integration")
     adapter_items = tuple(item for item in deduped if item.layer == "native_adapter")
     builtin_items = tuple(item for item in deduped if item.layer in {"agent_builtin", "platform_service"})
     external_items = tuple(item for item in deduped if item.layer == "external_mcp")
@@ -809,6 +937,9 @@ def _build_platform_tool_inventory(
             "kali_detected": sum(1 for item in kali_items if item.availability == "available"),
             "kali_registered": sum(1 for item in kali_items if item.registered),
             "kali_callable": sum(1 for item in kali_items if item.callable),
+            "system_integration_total": len(integration_items),
+            "system_integration_enabled": sum(1 for item in integration_items if item.enabled),
+            "system_integration_callable": sum(1 for item in integration_items if item.callable),
             "external_mcp_server_count": sum(1 for item in external_items if item.source == "external_mcp_connector"),
             "external_mcp_server_enabled": sum(1 for item in external_items if item.source == "external_mcp_connector" and item.enabled),
             "external_mcp_total": sum(1 for item in external_items if item.source == "external_mcp_schema"),

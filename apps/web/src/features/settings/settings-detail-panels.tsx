@@ -8,7 +8,6 @@ import type { ModelProviderCapabilityCatalog, ModelProviderCheckResponse, RoleMo
 import { providerFamilyLabel, shortStatusLabel, type ApiProviderPreset } from "./settings-support";
 import type { L10n, McpConnectorForm, RoleModelForm, RunAction, SettingsPageProps } from "./settings-types";
 import { SettingsFormGrid } from "./SettingsFormGrid";
-import { CredentialProvidersPanel } from "./CredentialProvidersPanel";
 
 type ProviderPresetMap = Map<string, ApiProviderPreset>;
 
@@ -244,7 +243,6 @@ export function McpConnectorFormPanel({
   const ready = connector?.availability === "configured";
   return (
     <Form layout="vertical" size="large" component="div" className="settings-antd-form">
-      <CredentialProvidersPanel t={t} runAction={runAction} />
       {connector ? (
         <>
           <Descriptions size="small" column={{ xs: 1, sm: 3 }}>
@@ -380,6 +378,7 @@ export function McpServiceCatalog({
     blocked: "red",
     disabled: "default",
     unverified: "gold",
+    public: "blue",
   };
   const label: Record<string, string> = {
     ready: t("settings.mcp.providerReady"),
@@ -387,9 +386,13 @@ export function McpServiceCatalog({
     blocked: t("settings.mcp.providerBlocked"),
     disabled: t("settings.mcp.providerDisabled"),
     unverified: t("settings.mcp.providerUnverified"),
+    public: t("settings.mcp.providerPublic"),
   };
   return (
     <div className="credential-providers">
+      <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
+        {L("settings.mcp.serviceCatalogHint")}
+      </Typography.Paragraph>
       {services.map((service) => (
         <div key={service.provider_id} className="credential-provider-row">
           <div className="connector-credential-head">
@@ -398,10 +401,15 @@ export function McpServiceCatalog({
             <Tag>{L("settings.mcp.serviceToolsCount", { count: service.tool_count })}</Tag>
             {service.source_url ? (
               <Typography.Link href={service.source_url} target="_blank" rel="noreferrer">
-                {t("settings.mcp.credentialSource")}
+                {service.public ? t("settings.mcp.publicSourceLink") : t("settings.mcp.credentialSource")}
               </Typography.Link>
             ) : null}
           </div>
+          {service.purpose ? (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {service.purpose}
+            </Typography.Text>
+          ) : null}
           {service.missing_keys?.length ? (
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               {L("settings.mcp.serviceMissingKeys", { keys: service.missing_keys.join(", ") })}
