@@ -168,7 +168,21 @@ def register_system_routes(
     # (and on the worker daemon's readiness read) is invisible to operators.
     system_status_cache_max_age_seconds = 20.0
     system_status_build_gate = asyncio.Lock()
+    # Held (non-blocking claim) while a background refresh of the assembled
+    # payload runs, so a burst of reconnecting tabs cannot start several.
+    system_status_refresh_lock = threading.Lock()
     _cached_stage = _make_stage_cache()
+
+    def _refresh_system_status() -> None:
+        try:
+            payload = _build_system_status()
+        except Exception:  # noqa: BLE001 - a background refresh must never be fatal
+            _LOGGER.warning("system/status background refresh failed", exc_info=True)
+        else:
+            with system_status_cache_lock:
+                system_status_cache["system-status"] = (time.monotonic(), payload)
+        finally:
+            system_status_refresh_lock.release()
 
     def _build_system_status() -> dict[str, Any]:
         """Global first-run status before an engagement exists.
@@ -419,6 +433,23 @@ def register_system_routes(
             # ``?refresh=true`` is the diagnostic path: rebuild every stage
             # inline instead of serving the stale-while-revalidate values.
             _cached_stage.invalidate()
+        else:
+            with system_status_cache_lock:
+                stale = system_status_cache.get(cache_key)
+            if stale is not None:
+                # Stale-while-revalidate for the assembled projection too.  A
+                # burst of console tabs polls this route, and one rebuild is
+                # ~0.5s of work: making every tab await the same gate is what
+                # left a warm endpoint answering in half a second.  One caller
+                # refreshes behind the request; everybody gets the last payload
+                # immediately.  Failures are logged and keep the last value.
+                if system_status_refresh_lock.acquire(blocking=False):
+                    threading.Thread(
+                        target=_refresh_system_status,
+                        name="system-status-refresh",
+                        daemon=True,
+                    ).start()
+                return stale[1]
         # Single-flight, and an *async* wait: when a burst of console tabs all
         # ask at once (every tab polls this route), the waiters must not each
         # occupy an AnyIO worker thread and a database connection while one
