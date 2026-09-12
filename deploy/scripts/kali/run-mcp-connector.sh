@@ -67,4 +67,9 @@ for name in "${ALLOWED_SECRET_NAMES[@]}"; do
   [[ -n "${!name:-}" ]] && ENVIRONMENT+=("$name=${!name}")
 done
 
-exec env -i "${ENVIRONMENT[@]}" "$@"
+# Keep the control plane's log readable: a connector's diagnostics go to its own
+# file.  stdout stays untouched on purpose - for a stdio MCP server it *is* the
+# JSON-RPC channel, so redirecting it would break the protocol.
+LOG_DIR="$REPO_DIR/runtime/logs"
+mkdir -p "$LOG_DIR"
+exec env -i "${ENVIRONMENT[@]}" "$@" 2>>"$LOG_DIR/mcp-${CONNECTOR_ID}.err.log"
