@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from datetime import datetime, timezone
@@ -40,7 +41,25 @@ from .app_models import (
     AgentContextRequest,
 )
 
+_LOGGER = logging.getLogger("netsec_control_plane.system_status")
 
+
+def _timed_stage(label: str, call: Any) -> Any:
+    """Run one projection stage and log it when it is slow.
+
+    ``/system/status`` reads the knowledge catalog, the MCP configuration, the
+    Kali tool inventory, the Skill registry and the database.  Without stage
+    timings a slow deployment gives no clue which of them dominated, so the
+    number is recorded here instead of being re-derived from a profiler.
+    """
+
+    started = time.perf_counter()
+    try:
+        return call()
+    finally:
+        elapsed = time.perf_counter() - started
+        if elapsed >= 1.0:
+            _LOGGER.warning("system/status stage %s took %.2fs", label, elapsed)
 
 
 def register_system_routes(
@@ -81,9 +100,12 @@ def register_system_routes(
         model_provider_status = active_model_config_store.get_status()
         model_capability = model_provider_capability(model_provider_status)
         role_statuses = active_model_config_store.list_role_statuses()
-        knowledge_entries = active_knowledge_catalog_store.list_catalog(
-            statuses=tuple(KnowledgeStatus),
-            include_expired=True,
+        knowledge_entries = _timed_stage(
+            "knowledge_catalog",
+            lambda: active_knowledge_catalog_store.list_catalog(
+                statuses=tuple(KnowledgeStatus),
+                include_expired=True,
+            ),
         )
         try:
             skill_draft_count = len(active_skill_draft_store.list_draft_records())
@@ -91,26 +113,32 @@ def register_system_routes(
         except Exception as exc:
             skill_draft_count = 0
             skill_draft_error = str(exc)
-        passive_tools = LocalPassiveCommandRunner().inspect_tools()
-        web_tools = LocalWebSurfaceCommandRunner().inspect_tools()
-        mcp_status = active_mcp_connector_store.response()
-        tool_inventory = build_platform_tool_inventory(
-            tools_path=active_settings.tools_path,
-            mcp_servers_path=active_mcp_connector_store.catalog_path(),
-            mcp_runtime_store_path=str(active_mcp_connector_store.config_path),
+        passive_tools = _timed_stage("passive_tools", lambda: LocalPassiveCommandRunner().inspect_tools())
+        web_tools = _timed_stage("web_tools", lambda: LocalWebSurfaceCommandRunner().inspect_tools())
+        mcp_status = _timed_stage("mcp_connectors", active_mcp_connector_store.response)
+        tool_inventory = _timed_stage(
+            "tool_inventory",
+            lambda: build_platform_tool_inventory(
+                tools_path=active_settings.tools_path,
+                mcp_servers_path=active_mcp_connector_store.catalog_path(),
+                mcp_runtime_store_path=str(active_mcp_connector_store.config_path),
+            ),
         )
         embedding_config = active_settings.knowledge_embedding
         knowledge_schema = (
-            active_knowledge_sql_store.schema_status()
+            _timed_stage("knowledge_schema", active_knowledge_sql_store.schema_status)
             if active_knowledge_sql_store is not None
             else None
         )
-        database_status = database_runtime_status(
-            active_settings.database_url,
-            engine=getattr(active_store, "engine", None),
-            embedding_enabled=embedding_config.provider != "disabled",
-            pgvector_retrieval_enabled=bool(
-                knowledge_schema and knowledge_schema.get("retrieval_backend") == "pgvector_ann"
+        database_status = _timed_stage(
+            "database_runtime_status",
+            lambda: database_runtime_status(
+                active_settings.database_url,
+                engine=getattr(active_store, "engine", None),
+                embedding_enabled=embedding_config.provider != "disabled",
+                pgvector_retrieval_enabled=bool(
+                    knowledge_schema and knowledge_schema.get("retrieval_backend") == "pgvector_ann"
+                ),
             ),
         )
         litellm_missing = not model_capability.litellm_available
@@ -143,7 +171,12 @@ def register_system_routes(
             warnings.append("native_kali_tools_missing")
         if skill_draft_error:
             warnings.append("skill_draft_store_has_invalid_entries")
-        agent_worker_status = _agent_worker_status_snapshot()
+        agent_worker_status = _timed_stage("agent_worker_status", _agent_worker_status_snapshot)
+        skills_approved = _timed_stage(
+            "skill_registry",
+            lambda: active_skill_registry.list_skills(statuses=(SkillStatus.APPROVED,)),
+        )
+        configuration_snapshot = _timed_stage("configuration", runtime_config_snapshot)
         return {
             "schema_version": "netsec.system_status/2",
             "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -187,7 +220,7 @@ def register_system_routes(
                     "worker_pool_role": "maintenance_and_observability",
                     "production_fallbacks": [],
                 },
-                "configuration": runtime_config_snapshot(),
+                "configuration": configuration_snapshot,
             },
             "model": {
                 "configured": model_provider_status.configured,
@@ -221,7 +254,7 @@ def register_system_routes(
                 ),
             },
             "skills": {
-                "approved_count": len(active_skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))),
+                "approved_count": len(skills_approved),
                 "draft_count": skill_draft_count,
                 "draft_error": skill_draft_error,
             },
