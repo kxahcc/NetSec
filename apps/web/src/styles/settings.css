@@ -814,3 +814,32 @@
   margin: 0 0.4rem 0.4rem 0;
   cursor: pointer;
 }
+
+/* Per-connector credential list: one row per key, following the app's card
+   rhythm (title line, plain-language purpose, then the write-only input). */
+.connector-credentials {
+  margin: 0.75rem 0 0.25rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+  border-radius: 10px;
+  background: var(--ant-color-fill-quaternary, #fafafa);
+}
+
+.connector-credential-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+}
+
+.connector-credential-row:first-of-type {
+  border-top: none;
+}
+
+.connector-credential-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}

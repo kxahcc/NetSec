@@ -300,6 +300,17 @@ export interface MCPConnectorStatus extends AgentExternalMCPServerStatus {
   updated_by: string;
   source: "runtime_config" | "runtime_defaults" | "generated_default";
   checks: MCPConnectorValidationCheck[];
+  /** One row per credential this connector consumes. Names only, never values. */
+  credentials?: MCPConnectorCredentialRow[];
+}
+
+export interface MCPConnectorCredentialRow {
+  name: string;
+  label: string;
+  required: boolean;
+  configured: boolean;
+  purpose: string;
+  source_url: string;
 }
 
 export interface MCPToolSchemaStatus {
