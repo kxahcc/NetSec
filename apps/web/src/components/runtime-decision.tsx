@@ -1,6 +1,7 @@
 import { Badge } from "./ui";
 import { useI18n } from "../i18n";
 import { compact, runtimeDecisionTone, runtimeTaskTone } from "../ui-format";
+import { nextActionLabel } from "./agent-conversation-labels";
 import type { AgentRuntimeDispatchDecision } from "../types";
 
 export function RuntimeDecisionCard({
@@ -30,8 +31,10 @@ export function RuntimeDecisionCard({
           {decision.requires_user_attention ? <Badge tone="warn">{t("runtime.needsReview")}</Badge> : null}
         </div>
       </div>
-      <p className="muted">{compact(decision.summary, compactMode ? 180 : 260)}</p>
-      {decision.next_action ? <p className="warning-box">{compact(decision.next_action, compactMode ? 180 : 260)}</p> : null}
+      <p className="muted">{compact(nextActionLabel(decision.summary, L), compactMode ? 180 : 260)}</p>
+      {decision.next_action ? (
+        <p className="warning-box">{compact(nextActionLabel(decision.next_action, L), compactMode ? 180 : 260)}</p>
+      ) : null}
       {categories.length ? (
         <div className="summary-strip">
           {categories.map((category) => (
@@ -49,7 +52,9 @@ export function RuntimeDecisionCard({
               <Badge tone={runtimeTaskTone(String(cue.status || ""))}>{statusLabel(String(cue.status || "unknown"), L)}</Badge>{" "}
               {cue.action_type ? <Badge tone="ready">{actionTypeLabel(String(cue.action_type), L)}</Badge> : null}
               <br />
-              <span className="muted">{compact(cue.next_action || cue.summary || "", 180)}</span>
+              <span className="muted">
+                {compact(nextActionLabel(String(cue.next_action || cue.summary || ""), L), 180)}
+              </span>
             </li>
           ))}
         </ul>

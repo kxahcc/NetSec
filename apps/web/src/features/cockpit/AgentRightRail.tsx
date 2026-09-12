@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 import { NextStepCard } from "../../components/agent-conversation-panels";
 import { AdvancedSection } from "../../components/product-workspace";
+import { nextActionLabel } from "../../components/agent-conversation-labels";
 import { actionRequestPresentation } from "../../product/action-request-presentation";
 import type {
   ActionRequest,
@@ -113,7 +114,7 @@ export function AgentRightRail({
   );
   const attentionSummary = pendingActions[0]
     ? actionRequestPresentation(pendingActions[0], L).description
-    : operatorGateRepairs[0]?.operator_action || "";
+    : nextActionLabel(operatorGateRepairs[0]?.operator_action || "", L);
   const activeCockpit =
     cockpit &&
     selectedRuntimeSession &&

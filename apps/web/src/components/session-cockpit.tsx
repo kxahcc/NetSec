@@ -157,7 +157,7 @@ export function SessionCockpitCard({
           {cockpit.latest_observation_feedback.next_action ? (
             <p className="muted">
               <strong>{L("generated.feedbackNext")}</strong>
-              {compact(cockpit.latest_observation_feedback.next_action, 220)}
+              {compact(nextActionLabel(cockpit.latest_observation_feedback.next_action, L), 220)}
             </p>
           ) : null}
           <div className="summary-strip">
