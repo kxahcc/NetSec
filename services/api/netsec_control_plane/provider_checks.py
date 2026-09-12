@@ -154,7 +154,10 @@ def _local_reachability(provider_id: str) -> dict[str, Any]:
     import socket
 
     tool_id = provider_id.split(":", 1)[1]
-    kind, address, _config = _local_endpoint(tool_id)
+    kind, address, config = _local_endpoint(tool_id)
+    if not bool(config.get("enabled", tool_id != "burp")):
+        # A disabled tool is not "unreachable": nothing is supposed to answer.
+        return _result(provider_id, "reachable", "disabled", f"{tool_id} is disabled in the runtime configuration")
     if not address:
         return _result(provider_id, "reachable", "unknown", "no local address configured")
     if kind == "tcp":
@@ -178,6 +181,8 @@ def _local_usability(provider_id: str, keys: dict[str, str]) -> dict[str, Any]:
 
     tool_id = provider_id.split(":", 1)[1]
     kind, address, config = _local_endpoint(tool_id)
+    if not bool(config.get("enabled", tool_id != "burp")):
+        return _result(provider_id, "usable", "disabled", f"{tool_id} is disabled in the runtime configuration")
     if tool_id == "zap" and address:
         key = keys.get("NETSEC_ZAP_API_KEY") or str(config.get("api_key") or "")
         url = address.rstrip("/") + "/JSON/core/view/version/"
@@ -205,10 +210,15 @@ def _local_usability(provider_id: str, keys: dict[str, str]) -> dict[str, Any]:
         url = f"http://{host}:{port_text or 55552}{str(config.get('uri') or '/api/')}"
         request = urllib.request.Request(url, data=payload, method="POST", headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(request, timeout=_TIMEOUT) as response:
+            # The RPC can be busy; fail fast and say so rather than hanging the
+            # check (an operator is waiting on the button, and a busy service is
+            # a fact worth reporting, not a reason to spin).
+            with urllib.request.urlopen(request, timeout=6) as response:
                 body = response.read().decode("utf-8", errors="replace")[:200]
             accepted = '"result":true' in body.replace(" ", "") or '"result": true' in body
             return _result(provider_id, "usable", "usable" if accepted else "failed", f"auth.login {body[:120]}")
+        except TimeoutError:
+            return _result(provider_id, "usable", "failed", "RPC did not answer within 6s (service busy or not ready)")
         except Exception as exc:  # noqa: BLE001 - failure to authenticate is the answer
             return _result(provider_id, "usable", "failed", f"{type(exc).__name__}: {exc}")
     return _result(
