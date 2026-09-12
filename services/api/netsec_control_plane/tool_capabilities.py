@@ -182,7 +182,7 @@ _LOCAL_SERVICE_INTEGRATIONS: tuple[dict[str, Any], ...] = (
         "integration_id": "metasploit",
         "label": "Metasploit RPC",
         "adapter_prefixes": ("metasploit_", "msfrpcd_"),
-        "binary_aliases": (),
+        "binary_aliases": ("msfconsole", "msfrpcd"),
         "defaults_key": "metasploit",
         "category": "exploitation",
         "risk_level": "high",
@@ -805,6 +805,11 @@ def _build_platform_tool_inventory(
         )
 
     for integration in _LOCAL_SERVICE_INTEGRATIONS:
+        # A service already represented by its own Kali binary rows (ZAP via
+        # zaproxy, Metasploit via msfconsole/msfrpcd) must not be listed twice:
+        # those rows carry the adapters and the address note.
+        if any(str(alias) in emitted_kali_binaries for alias in integration["binary_aliases"]):
+            continue
         enabled, address, purpose = _local_integration_state(integration)
         integration_ids = _integration_adapters(integration, registry_tools)
         items.append(
