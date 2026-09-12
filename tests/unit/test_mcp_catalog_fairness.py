@@ -52,3 +52,62 @@ def test_single_server_still_respects_the_size_budget() -> None:
     assert len(_fair_external_mcp_slice(rows, max_tools=64)) == 64
     assert _fair_external_mcp_slice((), max_tools=64) == ()
     assert all(isinstance(row, _Tool) for row in rows[:1])
+
+
+def test_reconnaissance_catalog_exposes_every_connector_tool(tmp_path) -> None:
+    """The foundation the later white-box / supply-chain stages stand on.
+
+    If keys are configured and the target is complex, the reconnaissance phase
+    must actually be able to call osint / cve / github-security tools.  This
+    builds a real catalog from a three-connector config and asserts the chain:
+    every server present, every tool callable and visible, nothing gated.
+    """
+
+    import yaml
+
+    from netsec_control_plane.tool_capabilities import build_agent_tool_catalog
+
+    servers = []
+    tools = []
+    for server_id, count in (("cve", 41), ("github-security", 39), ("osint", 37)):
+        servers.append(
+            {
+                "server_id": server_id,
+                "enabled": True,
+                "transport": "stdio",
+                "command": ["bash", "run-mcp-connector.sh", server_id],
+                "approval_status": "approved",
+            }
+        )
+        tools.extend(
+            {
+                "server_id": server_id,
+                "name": f"tool_{index}",
+                "title": f"{server_id} tool {index}",
+                "input_schema": {"type": "object", "properties": {}},
+            }
+            for index in range(count)
+        )
+    mcp_path = tmp_path / "mcp-connectors.yaml"
+    mcp_path.write_text(
+        yaml.safe_dump({"schema_version": "netsec.mcp_connectors/3", "servers": servers, "tools": tools}),
+        encoding="utf-8",
+    )
+    tools_path = tmp_path / "tools.yaml"
+    tools_path.write_text("tools: []\n", encoding="utf-8")
+
+    catalog = build_agent_tool_catalog(
+        agent_role="web_asset_intelligence",
+        current_phase="web_surface_assessment",
+        tools_path=str(tools_path),
+        mcp_servers_path=str(mcp_path),
+        max_tools=300,
+    )
+
+    by_server: dict[str, int] = {}
+    for tool in catalog.external_mcp_tools:
+        by_server[_mcp_server_of_tool_id(tool.tool_id)] = by_server.get(_mcp_server_of_tool_id(tool.tool_id), 0) + 1
+    assert by_server == {"cve": 41, "github-security": 39, "osint": 37}
+    assert all(tool.callable for tool in catalog.external_mcp_tools)
+    assert all(tool.visible_to_llm for tool in catalog.external_mcp_tools)
+    assert not [tool for tool in catalog.gated_tools if tool.tool_id.startswith("external_mcp:")]
