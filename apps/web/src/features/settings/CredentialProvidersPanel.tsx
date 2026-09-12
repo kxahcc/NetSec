@@ -1,4 +1,4 @@
-import { Button, Input, Space, Tag, Typography } from "antd";
+import { Button, Input, Space, Switch, Tag, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
@@ -15,6 +15,8 @@ type ProviderRow = {
   state: "ready" | "degraded" | "blocked" | "disabled" | "unverified";
   configured: boolean;
   keys: ProviderKey[];
+  local?: boolean;
+  enabled?: boolean;
 };
 type CheckResult = { status: string; detail: string; checked_at: string };
 
@@ -68,9 +70,11 @@ const CHECK_LABEL_KEY: Record<string, string> = {
  */
 export function CredentialProvidersPanel({
   t,
+  L,
   runAction,
 }: {
   t: SettingsPageProps["t"];
+  L: SettingsPageProps["L"];
   runAction: SettingsPageProps["runAction"];
 }) {
   const providersQuery = useQuery({ queryKey: ["governance", "credential-providers"], queryFn: api.credentialProviders });
@@ -93,10 +97,27 @@ export function CredentialProvidersPanel({
   if (!providers.length) {
     return <Empty>{t("settings.mcp.providersEmpty")}</Empty>;
   }
+  const usableCount = providers.filter(
+    (provider) => provider.state === "ready" || provider.state === "degraded",
+  ).length;
+  const missingKeyCount = providers.filter((provider) => provider.state === "blocked").length;
+  const disabledCount = providers.filter((provider) => provider.state === "disabled").length;
 
   return (
     <section className="credential-providers">
       <Typography.Text strong>{t("settings.mcp.providersTitle")}</Typography.Text>
+      <div className="settings-mini-metrics" style={{ marginTop: 6 }}>
+        <span>
+          {L("settings.mcp.providersSummary", {
+            usable: usableCount,
+            total: providers.length,
+          })}
+        </span>
+        <span>{L("settings.mcp.providersMissing", { count: missingKeyCount })}</span>
+        {disabledCount ? (
+          <span>{L("settings.mcp.providersDisabled", { count: disabledCount })}</span>
+        ) : null}
+      </div>
       <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
         {t("settings.mcp.providersHint")}
       </Typography.Paragraph>
@@ -108,6 +129,37 @@ export function CredentialProvidersPanel({
               <Tag color={STATE_TONE[provider.state] || "default"}>
                 {t(STATE_LABEL_KEY[provider.state] || "settings.mcp.providerUnverified")}
               </Tag>
+              {provider.local ? (
+                // A local service (ZAP / Metasploit / Burp) must be switched on
+                // as well as configured; the switch writes the operator's
+                // choice and pushes it into the adapter's environment straight
+                // away, so no file edit and no restart are needed.
+                <Space size={4}>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {provider.enabled
+                      ? t("settings.mcp.localIntegrationEnabled")
+                      : t("settings.mcp.localIntegrationDisabled")}
+                  </Typography.Text>
+                  <Switch
+                    size="small"
+                    checked={Boolean(provider.enabled)}
+                    loading={busy === `${provider.provider_id}:enable`}
+                    onChange={(checked) =>
+                      runAction(async () => {
+                        setBusy(`${provider.provider_id}:enable`);
+                        try {
+                          await api.updateCredentialProviderSettings(provider.provider_id, {
+                            enabled: checked,
+                          });
+                          await providersQuery.refetch();
+                        } finally {
+                          setBusy("");
+                        }
+                      }, t("settings.mcp.providerCheckFailed"))
+                    }
+                  />
+                </Space>
+              ) : null}
               {provider.source_url ? (
                 <Typography.Link href={provider.source_url} target="_blank" rel="noreferrer">
                   {t("settings.mcp.credentialSource")}

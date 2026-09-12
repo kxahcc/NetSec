@@ -262,9 +262,12 @@ export function ControlPlaneSettings({
                     systemStatus?.tools?.adapter_callable,
                 ),
                 detail: L("settings.tools.controlPlaneSummary", {
-                  detected: systemStatus?.tools?.kali_detected ?? 0,
-                  known: systemStatus?.tools?.kali_known ?? 0,
-                  callable: systemStatus?.tools?.adapter_callable ?? 0,
+                  callable:
+                    (systemStatus?.tools?.kali_callable ?? 0) +
+                    (systemStatus?.tools?.system_integration_callable ?? 0),
+                  total:
+                    (systemStatus?.tools?.kali_known ?? 0) +
+                    (systemStatus?.tools?.system_integration_total ?? 0),
                   adapters: systemStatus?.tools?.adapter_total ?? 0,
                 }),
               },

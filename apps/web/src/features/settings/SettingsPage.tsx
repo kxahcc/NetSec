@@ -108,17 +108,24 @@ export function SettingsPage(props: SettingsPageProps) {
   const adapterCallable = numericMetric(toolMetrics, "adapter_callable");
   const kaliKnown = numericMetric(toolMetrics, "kali_known");
   const kaliDetected = numericMetric(toolMetrics, "kali_detected");
+  // The tool catalog is the Kali binaries plus the local service integrations
+  // (ZAP / Burp / Metasploit RPC), so both summary lines below must count both
+  // or they contradict the tools page ("48/49").
+  const catalogTotal = kaliKnown + numericMetric(toolMetrics, "system_integration_total");
+  const catalogCallable =
+    numericMetric(toolMetrics, "kali_callable") +
+    numericMetric(toolMetrics, "system_integration_callable");
   const toolMetricsAvailable = builtinTotal > 0 || adapterTotal > 0 || kaliKnown > 0;
   const toolStatus = toolMetricsAvailable
-    ? `${kaliDetected}/${kaliKnown}`
+    ? `${catalogCallable}/${catalogTotal}`
     : toolInventoryQuery.isPending
       ? t("common.loading")
       : L("settings.tools.awaitingProbe");
   const toolDetail = toolMetricsAvailable
     ? L("settings.tools.navDetail", {
-        detected: kaliDetected,
-        known: kaliKnown,
-        callable: adapterCallable,
+        callable: catalogCallable,
+        total: catalogTotal,
+        adapters: adapterCallable,
       })
     : L("settings.tools.awaitingProbeDetail");
   const [activeSection, setActiveSection] = useState("settings-model");
@@ -317,7 +324,7 @@ export function SettingsPage(props: SettingsPageProps) {
             {isAdmin && activeSection === "settings-governance" ? <GovernancePanel L={L} runAction={runAction} /> : null}
             {isAdmin && activeSection === "settings-credentials" ? (
               <Panel id="settings-credentials" title={t("settings.credentialsNavTitle")} eyebrow={t("settings.credentialsEyebrow")} span="span-12">
-                <CredentialProvidersPanel t={t} runAction={runAction} />
+                <CredentialProvidersPanel t={t} L={L} runAction={runAction} />
               </Panel>
             ) : null}
             {isAdmin && activeSection === "settings-intel" ? <IntelligenceGovernancePanel /> : null}

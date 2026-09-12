@@ -54,6 +54,44 @@ def load_yaml(path: str | Path) -> dict[str, Any]:
     return data
 
 
+def local_integration_override_path() -> Path:
+    """Operator overrides for ``integrations`` (written by the Web console).
+
+    Anchored to the repository (``runtime/config/integrations.json``), not to
+    the working directory, so the control plane and the CLI resolve the same
+    file regardless of where they were started.
+    """
+
+    import os
+
+    configured = str(os.environ.get("NETSEC_INTEGRATIONS_OVERRIDE") or "").strip()
+    if configured:
+        return Path(configured)
+    return Path(__file__).resolve().parents[2] / "runtime" / "config" / "integrations.json"
+
+
+def _merge_local_integration_overrides(integrations_raw: Any) -> dict[str, Any]:
+    merged: dict[str, Any] = dict(integrations_raw) if isinstance(integrations_raw, dict) else {}
+    path = local_integration_override_path()
+    if not path.exists():
+        return merged
+    try:
+        import json
+
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return merged
+    overrides = payload.get("integrations") if isinstance(payload, dict) else None
+    if not isinstance(overrides, dict):
+        return merged
+    for key, value in overrides.items():
+        if not isinstance(value, dict):
+            continue
+        current = merged.get(str(key))
+        merged[str(key)] = {**(current if isinstance(current, dict) else {}), **value}
+    return merged
+
+
 def load_app_config(path: str | Path) -> AppConfig:
     raw = load_yaml(path)
 
@@ -62,6 +100,12 @@ def load_app_config(path: str | Path) -> AppConfig:
     scope_raw = raw.get("scope", {})
     llm_raw = raw.get("llm", {})
     integrations_raw = raw.get("integrations", {})
+    # Operator overrides for the local service integrations (ZAP / Burp /
+    # Metasploit RPC) live outside the read-only product defaults so the console
+    # can enable them without anyone editing a committed file.  Merged here so
+    # every consumer -- the tool executor, the readiness probes and the
+    # control-plane projections -- reads one effective configuration.
+    integrations_raw = _merge_local_integration_overrides(integrations_raw)
     metasploit_raw = integrations_raw.get("metasploit", {}) if isinstance(integrations_raw, dict) else {}
     burp_raw = integrations_raw.get("burp", {}) if isinstance(integrations_raw, dict) else {}
     zap_raw = integrations_raw.get("zap", {}) if isinstance(integrations_raw, dict) else {}

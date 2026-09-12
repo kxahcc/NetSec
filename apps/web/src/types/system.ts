@@ -173,6 +173,8 @@ export interface SystemStatus {
     kali_detected?: number;
     kali_registered?: number;
     kali_callable?: number;
+    system_integration_total?: number;
+    system_integration_callable?: number;
     external_mcp_total?: number;
     external_mcp_callable?: number;
     passive_total: number;

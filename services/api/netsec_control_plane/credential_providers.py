@@ -271,7 +271,9 @@ def _local_tool_defaults() -> dict[str, dict[str, object]]:
     ZAP, Metasploit and Burp ship with working local defaults (`netsec-pass` for
     the loopback-only Metasploit RPC, a local ZAP key), so their state starts at
     "ready with the default" rather than "key missing" - and an operator only
-    touches them to override.
+    touches them to override.  Those defaults are read-only, so the operator's
+    own choices (enable Burp, point ZAP at another port) come from
+    ``runtime/config/integrations.json`` and are merged on top.
     """
 
     try:
@@ -282,7 +284,19 @@ def _local_tool_defaults() -> dict[str, dict[str, object]]:
     except Exception:  # noqa: BLE001 - defaults are best-effort context
         return {}
     tools = document.get("integrations") if isinstance(document, dict) else {}
-    return tools if isinstance(tools, dict) else {}
+    merged: dict[str, dict[str, object]] = (
+        {str(key): dict(value) for key, value in tools.items() if isinstance(value, dict)}
+        if isinstance(tools, dict)
+        else {}
+    )
+    try:
+        from .local_integrations import load_overrides
+
+        for integration_id, values in load_overrides().items():
+            merged[integration_id] = {**merged.get(integration_id, {}), **values}
+    except Exception:  # noqa: BLE001 - an unreadable override falls back to the defaults
+        pass
+    return merged
 
 
 def local_tool_rows(*, configured: Sequence[str] | None = None) -> tuple[dict[str, object], ...]:
@@ -304,14 +318,20 @@ def local_tool_rows(*, configured: Sequence[str] | None = None) -> tuple[dict[st
         address = str(config.get("base_url") or f"{config.get('host', '127.0.0.1')}:{config.get('port', '')}")
         has_secret = env_name in present or bool(default_secret)
         state = "disabled" if not enabled else ("ready" if has_secret else "blocked")
+        # Make the state actionable in one sentence: what to do to make it work.
+        if not enabled:
+            hint = f"；当前未启用：在本页打开开关并填入 {env_name} 后即可调用"
+        elif not has_secret and not default_secret:
+            hint = f"；已启用但缺少 {env_name}，填入后即可调用"
+        elif default_secret and env_name not in present:
+            hint = f"；本地默认凭据已就绪（可通过 {env_name} 覆盖）"
+        else:
+            hint = ""
         rows.append(
             {
                 "provider_id": f"local:{tool_id}",
                 "label": label,
-                "purpose": (
-                    f"{purpose}；地址 {address}"
-                    + (f"；本地默认凭据已就绪（可通过 {env_name} 覆盖）" if default_secret and env_name not in present else "")
-                ),
+                "purpose": f"{purpose}；地址 {address}{hint}",
                 "source_url": "",
                 "keys": [{"name": env_name, "configured": has_secret, "required": not default_secret}],
                 "required_keys": [] if default_secret else [env_name],
@@ -320,6 +340,7 @@ def local_tool_rows(*, configured: Sequence[str] | None = None) -> tuple[dict[st
                 "local": True,
                 "enabled": enabled,
                 "address": address,
+                "editable": True,
             }
         )
     return tuple(rows)

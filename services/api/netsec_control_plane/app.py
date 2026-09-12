@@ -1503,6 +1503,29 @@ def _build_core_services(
     try:
         active_app_config = load_app_config(active_settings.runtime_config_path)
         apply_network_context_environment(active_app_config, overwrite=False)
+        # Local service integrations read their enable/base-url/key from the
+        # *environment* (NETSEC_BURP_*, NETSEC_ZAP_*, MSF_RPC_*).  Bridge the
+        # encrypted vault and the operator's integration overrides into it once
+        # at startup so "configured in the console" and "usable by the adapter"
+        # cannot drift apart; the credential routes re-run this on every change.
+        try:
+            from .local_integrations import (
+                INTEGRATION_SECRET_NAMES,
+                apply_local_integration_environment,
+            )
+
+            startup_secret_values = {}
+            for name in INTEGRATION_SECRET_NAMES.values():
+                try:
+                    startup_secret_values[name] = active_secret_store.get_secret(name)
+                except Exception:  # noqa: BLE001 - an absent key is a valid state
+                    continue
+            apply_local_integration_environment(
+                runtime_config_path=active_settings.runtime_config_path,
+                secret_values=startup_secret_values,
+            )
+        except Exception:  # noqa: BLE001 - startup must not fail on an integration bridge
+            pass
         active_gate_policy = GatePolicy.from_mapping({
             "human_gate_actions": list(getattr(active_app_config.run, "require_human_gate_for", ()) or ()),
             "open_mode_auto_approve": True,
@@ -20451,6 +20474,7 @@ def create_app(
     register_secrets_routes(
         app,
         active_secret_store=active_secret_store,
+        active_settings=active_settings,
         _require_admin=_require_admin,
         _audit_governance=_audit_governance,
     )

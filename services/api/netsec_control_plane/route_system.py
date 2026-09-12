@@ -320,6 +320,15 @@ def register_system_routes(
                 "kali_detected": int(tool_inventory.metrics.get("kali_detected") or 0),
                 "kali_registered": int(tool_inventory.metrics.get("kali_registered") or 0),
                 "kali_callable": int(tool_inventory.metrics.get("kali_callable") or 0),
+                # The tool catalog is the Kali binaries *plus* the local service
+                # integrations (ZAP/Burp/Metasploit RPC); the console's summary
+                # lines must count both or they disagree with the tools page.
+                "system_integration_total": int(
+                    tool_inventory.metrics.get("system_integration_total") or 0
+                ),
+                "system_integration_callable": int(
+                    tool_inventory.metrics.get("system_integration_callable") or 0
+                ),
                 "external_mcp_total": int(tool_inventory.metrics.get("external_mcp_total") or 0),
                 "external_mcp_callable": int(tool_inventory.metrics.get("external_mcp_callable") or 0),
                 "passive_total": len(passive_tools),

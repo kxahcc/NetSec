@@ -1042,6 +1042,11 @@ export const api = {
   credentialProviders: () => requestJson("/credential-providers"),
   checkCredentialProvider: (providerId: string, kind: "reachable" | "usable") =>
     requestJson(`/credential-providers/${encodeURIComponent(providerId)}:check?kind=${kind}`, { method: "POST" }),
+  updateCredentialProviderSettings: (providerId: string, body: unknown) =>
+    requestJson(`/credential-providers/${encodeURIComponent(providerId)}:settings`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
   runRetention: (dryRun: boolean) =>
     requestJson(`/retention:run?dry_run=${dryRun}`, { method: "POST" }),
   configAudit: () => requestJson("/config/audit"),
