@@ -9,6 +9,7 @@
 | `lab-module-profiles.yaml` | Per-project lab module-index profile (module sub-paths + default credentials). NOT loaded by default; selected/uploaded per engagement at task creation (Strix-style optional instruction file). | Reviewed seed (operator selects/loads per project) |
 | `probe-specs.yaml` | Spec-driven deterministic capability probes (class / VERDICT markers / evidence standard). | Read-only product default |
 | `provider-probes.yaml` | Declared usability probes for credential services (endpoint + auth shape). A service with no declaration is reported as `unknown`, never green. | Read-only product default (operator override in `runtime/config/provider-probes.yaml`) |
+| `benchmark-profiles.yaml` | Optional submission hints for a declared proof channel (endpoint / method / where the answer goes / success criterion). Empty by default: the platform discovers the contract from the service itself, so no profile is required. | Reviewed seed (operator override in `runtime/config/benchmark-profiles.yaml`) |
 | `subagent-profiles.yaml` | Sub-agent role profiles (role, tools, input/output contracts, model hints). | Read-only product default |
 | `passive-commands.yaml` | Declarative allowlist for the deterministic passive-discovery bootstrap channel (subfinder/amass/dns_resolver command shapes, timeouts, fallback hints). | Read-only product default |
 | `regression-suite.yaml` | Real-lab regression manifest: expected finding categories, evidence standard, cost/time/token budgets per case (DVWA/WordPress/API). | Read-only product default |
