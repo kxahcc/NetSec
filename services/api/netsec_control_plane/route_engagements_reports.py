@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import time
 from typing import Any, Literal
+import anyio
 from fastapi import Query
 from fastapi.responses import PlainTextResponse
 from fastapi.responses import StreamingResponse
@@ -118,20 +120,36 @@ def register_engagement_report_routes(
     ) -> StreamingResponse:
         active_store.get_engagement(engagement_id)
 
+        async def _store_call(method: Any, *args: Any, **kwargs: Any) -> Any:
+            """Run a blocking store read off the event loop.
+
+            An SSE stream lives for the whole idle window and polls the ledger
+            every few seconds.  Executing those synchronous SQL reads inline
+            blocked the single control-plane event loop for the duration of
+            every query, so one open console tab could stall unrelated
+            requests (``/health`` included).
+            """
+
+            return await anyio.to_thread.run_sync(functools.partial(method, *args, **kwargs))
+
         async def event_generator():
             cursor = after_event_id
             sent_count = 0
             idle_deadline = time.monotonic() + idle_timeout_seconds
             cursor_reset_reported = False
             while sent_count < max_events:
-                cursor_missing = bool(cursor) and not active_store.event_exists(engagement_id, cursor)
+                cursor_missing = bool(cursor) and not await _store_call(
+                    active_store.event_exists, engagement_id, cursor
+                )
                 if cursor_missing:
-                    selected_events = active_store.list_recent_events(
+                    selected_events = await _store_call(
+                        active_store.list_recent_events,
                         engagement_id,
                         limit=max_events - sent_count,
                     )
                 else:
-                    selected_events = active_store.list_events_after(
+                    selected_events = await _store_call(
+                        active_store.list_events_after,
                         engagement_id,
                         after_event_id=cursor,
                         limit=max_events - sent_count,
@@ -146,7 +164,9 @@ def register_engagement_report_routes(
                             "engagement_id": engagement_id,
                             "requested_cursor": cursor,
                             "recovered_event_count": len(selected_events),
-                            "total_event_count": active_store.count_events(engagement_id),
+                            "total_event_count": await _store_call(
+                                active_store.count_events, engagement_id
+                            ),
                             "truncated": truncated,
                         },
                     )
@@ -176,7 +196,9 @@ def register_engagement_report_routes(
                     {
                         "engagement_id": engagement_id,
                         "cursor": cursor,
-                        "total_event_count": active_store.count_events(engagement_id),
+                        "total_event_count": await _store_call(
+                            active_store.count_events, engagement_id
+                        ),
                         "sent_count": sent_count,
                     },
                 )

@@ -94,6 +94,7 @@ from .app_helpers import (
     _stage1_action_lineage,
     _strings_from_any,
     _successful_web_surface_asset_ids,
+    build_engagement_agent_tool_catalog,
 )
 from .app_models import (
     ActionRequestProposalRequest,
@@ -709,29 +710,14 @@ def register_engagement_misc_routes(
         engagement_id: str,
         request: AgentToolCatalogRequest,
     ) -> AgentToolCapabilityCatalog:
-        context = _build_agent_context_response(
+        return build_engagement_agent_tool_catalog(
             engagement_id,
-            AgentContextRequest(
-                agent_role=request.agent_role,
-                asset_ids=request.asset_ids,
-                host_run_id=request.host_run_id,
-                explicit_goal="Inspect current Agent-visible tool capabilities.",
-                autonomy_mode_override=request.autonomy_mode_override,
-                max_knowledge_hits=1,
-                include_untrusted_knowledge=True,
-                include_expired_knowledge=False,
-            ),
+            request,
             store=active_store,
             model_config_store=active_model_config_store,
-            skill_registry=active_skill_registry,
-            knowledge_registry=active_knowledge_registry,
-            knowledge_sql_store=active_knowledge_sql_store,
-            knowledge_embedding_provider=active_knowledge_embedding_provider,
-            knowledge_catalog_store=active_knowledge_catalog_store,
             tools_path=request.tools_path or active_settings.tools_path,
             mcp_servers_path=request.mcp_servers_path or active_mcp_connector_store.catalog_path(),
         )
-        return context.tool_catalog
     @app.post("/engagements/{engagement_id}/resources:read", response_model=ToolResourceReadResponse)
     def read_agent_resource(
         engagement_id: str,

@@ -377,6 +377,7 @@ __all__ = [
     '_build_agent_prompt_brief',
     '_build_agent_safety_policy',
     '_build_asset_graph',
+    'build_engagement_agent_tool_catalog',
     '_build_flow_state',
     '_build_framework_context_assembly',
     '_build_knowledge_langchain_chat_model',
@@ -3455,6 +3456,146 @@ def _build_agent_context_response(
     finally:
         reset_skill_user_overlay(overlay_token)
         _KNOWLEDGE_OWNER_CTX.reset(knowledge_token)
+
+
+_ENGAGEMENT_TOOL_CATALOG_CACHE_MAX_AGE_SECONDS = 20.0
+
+_ENGAGEMENT_TOOL_CATALOG_CACHE_LIMIT = 48
+
+_engagement_tool_catalog_cache: dict[tuple[Any, ...], tuple[float, AgentToolCapabilityCatalog]] = {}
+
+_engagement_tool_catalog_cache_lock = threading.Lock()
+
+
+def _path_mtime_signature(path: str) -> str:
+    """Return a cheap change signal for a config file the catalog reads.
+
+    Tool-registry and MCP-connector edits must show up in the next catalog
+    inspection, so the file mtime is part of the cache key instead of relying
+    on an invalidation hook that every writer would have to remember to call.
+    """
+
+    try:
+        return str(Path(path).stat().st_mtime_ns)
+    except OSError:
+        return "missing"
+
+
+def build_engagement_agent_tool_catalog(
+    engagement_id: str,
+    request: Any,
+    *,
+    store: ControlPlaneStore,
+    model_config_store: LocalModelConfigStore,
+    tools_path: str,
+    mcp_servers_path: str,
+) -> AgentToolCapabilityCatalog:
+    """Answer an engagement-scoped tool inspection without assembling speech context.
+
+    ``POST /engagements/{id}/agent-tools:inspect`` used to return
+    ``_build_agent_context_response(...).tool_catalog``.  That is the wrong
+    dependency: the model-facing context additionally performs knowledge
+    retrieval with embeddings, conversation-memory digesting, skill catalog
+    discovery and prompt-brief rendering -- seconds of work per call that the
+    caller throws away because it only keeps ``tool_catalog``.  The Web console
+    calls this route on every inspector refresh, so the endpoint must cost a
+    catalog build, not a full Agent turn.
+
+    Only the inputs the catalog actually depends on are resolved here:
+    the engagement scope, the flow phase, the selected Host run and the
+    resulting safety policy (allowed/blocked tool groups).  Results are cached
+    per (engagement, request, store mutation version) for a short window so
+    repeated refreshes do not even re-read the event ledger.
+    """
+
+    cache_key = (
+        engagement_id,
+        str(getattr(request, "agent_role", "auto")),
+        tuple(getattr(request, "asset_ids", ()) or ()),
+        str(getattr(request, "host_run_id", "") or ""),
+        str(getattr(request, "current_phase", "") or ""),
+        str(getattr(request, "autonomy_mode_override", "") or ""),
+        tuple(getattr(request, "allowed_tool_groups", ()) or ()),
+        tuple(getattr(request, "blocked_tool_groups", ()) or ()),
+        str(getattr(request, "max_tools", "")),
+        bool(getattr(request, "include_hidden", False)),
+        bool(getattr(request, "include_unregistered", True)),
+        str(tools_path),
+        str(mcp_servers_path),
+        int(store.mutation_version),
+        _path_mtime_signature(tools_path),
+        _path_mtime_signature(mcp_servers_path),
+    )
+    now = time.monotonic()
+    with _engagement_tool_catalog_cache_lock:
+        cached = _engagement_tool_catalog_cache.get(cache_key)
+        if cached is not None and now - cached[0] <= _ENGAGEMENT_TOOL_CATALOG_CACHE_MAX_AGE_SECONDS:
+            return cached[1]
+
+    engagement = store.get_engagement(engagement_id)
+    assets = store.list_assets(engagement_id)
+    assessment = store.get_web_assessment(engagement_id)
+    host_runs = store.list_host_runs(engagement_id)
+    try:
+        flow_model_provider = model_config_store.get_role_status("host_pentest")
+    except ValueError:
+        flow_model_provider = None
+    flow_state = _build_flow_state(
+        engagement_id,
+        assets=assets,
+        assessment=assessment,
+        host_runs=host_runs,
+        model_provider=flow_model_provider,
+        events=store.list_events(engagement_id),
+    )
+    target_assets = _select_agent_context_assets(
+        engagement_id,
+        tuple(getattr(request, "asset_ids", ()) or ()),
+        assets=assets,
+        host_runs=host_runs,
+        current_phase=flow_state.current_phase,
+        preferred_host_run_id=getattr(request, "host_run_id", None),
+    )
+    host_run = _select_agent_host_run(
+        host_runs,
+        getattr(request, "host_run_id", None),
+        target_assets,
+    )
+    agent_role = _resolve_agent_role(
+        getattr(request, "agent_role", "auto"),
+        flow_state.current_phase,
+        host_run=host_run,
+    )
+    safety_policy = _build_agent_safety_policy(
+        agent_role=agent_role,
+        flow_state=flow_state,
+        host_run=host_run,
+        scope_snapshot=engagement.scope_snapshot,
+    )
+    current_phase = str(getattr(request, "current_phase", "") or "") or flow_state.current_phase
+    catalog = build_agent_tool_catalog(
+        agent_role=agent_role,
+        current_phase=current_phase,
+        tools_path=tools_path,
+        mcp_servers_path=mcp_servers_path,
+        allowed_tool_groups=tuple(getattr(request, "allowed_tool_groups", ()) or ())
+        or safety_policy.allowed_tool_groups,
+        blocked_tool_groups=tuple(getattr(request, "blocked_tool_groups", ()) or ())
+        or safety_policy.blocked_tool_groups,
+        max_tools=getattr(request, "max_tools", None),
+        include_hidden=bool(getattr(request, "include_hidden", False)),
+        include_unregistered=bool(getattr(request, "include_unregistered", True)),
+        required_tool_ids=_required_tool_ids(agent_role, current_phase),
+    )
+    with _engagement_tool_catalog_cache_lock:
+        _engagement_tool_catalog_cache[cache_key] = (time.monotonic(), catalog)
+        if len(_engagement_tool_catalog_cache) > _ENGAGEMENT_TOOL_CATALOG_CACHE_LIMIT:
+            for key in list(_engagement_tool_catalog_cache)[
+                : max(1, _ENGAGEMENT_TOOL_CATALOG_CACHE_LIMIT // 2)
+            ]:
+                _engagement_tool_catalog_cache.pop(key, None)
+    return catalog
+
 
 def _agent_context_skills(
     skill_registry: SkillRegistry,

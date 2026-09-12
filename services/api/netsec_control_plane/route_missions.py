@@ -62,7 +62,13 @@ def register_missions_routes(
     @app.get("/missions", response_model=MissionListResponse)
     def list_missions(request: Request) -> MissionListResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
-        cache_key = f"{owner or 'system'}:{active_store.mutation_version}"
+        # Fixed-key TTL cache, mirroring /engagements.  A mutation-versioned
+        # key turned every active run into a full rebuild of every historical
+        # Engagement projection (seconds of event-ledger replay per poll), and
+        # the Web console polls this route every few seconds.  Product
+        # mutations still invalidate the cache explicitly; the remainder is
+        # bounded by the cache's own max age.
+        cache_key = f"missions:{owner or 'system'}"
         cached = missions_view_cache.get(cache_key)
         if cached is not None:
             return cached

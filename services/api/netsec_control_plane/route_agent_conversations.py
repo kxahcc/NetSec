@@ -26,7 +26,12 @@ def register_agent_conversations_routes(
         include_archived: bool = Query(default=False),
     ) -> AgentConversationListResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
-        cache_key = f"{owner or 'system'}:{active_store.mutation_version}"
+        # Fixed-key TTL cache, mirroring /engagements.  Keying on the store
+        # mutation version made every poll during an active run rebuild all
+        # Engagement projections; the Web sidebar polls this route, so the
+        # rebuild cost was paid continuously.  Archive/branch/restore
+        # mutations invalidate this cache explicitly.
+        cache_key = f"conversations:{owner or 'system'}"
         if not include_archived:
             cached = conversations_view_cache.get(cache_key)
             if cached is not None:

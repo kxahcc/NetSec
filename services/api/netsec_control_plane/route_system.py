@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import threading
 import time
 from datetime import datetime, timezone
 from typing import Any
+from fastapi import Query
 from netsec_skill_service import SkillStatus
 from netsec_knowledge_service import (
     KnowledgeQuery,
@@ -57,8 +59,17 @@ def register_system_routes(
     active_store: Any,
     runtime_config_snapshot: Any,
 ) -> None:
-    @app.get("/system/status")
-    def system_status() -> dict[str, Any]:
+    # First-run status is a projection over the whole deployment: knowledge
+    # catalog enumeration, MCP connector status, the Kali tool inventory and a
+    # database round-trip.  It is read by the Agent worker daemon on every poll
+    # and by the Web console, so recomputing it on every request kept a core
+    # busy for no operator-visible gain.  A short TTL keeps it honest while
+    # making repeats free; ``?refresh=true`` forces a rebuild for diagnostics.
+    system_status_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+    system_status_cache_lock = threading.Lock()
+    system_status_cache_max_age_seconds = 5.0
+
+    def _build_system_status() -> dict[str, Any]:
         """Global first-run status before an engagement exists.
 
         Engagement readiness remains the source of truth for a concrete run.
@@ -259,6 +270,24 @@ def register_system_routes(
                 missing_tool_count=missing_tool_count,
             ),
         }
+
+    @app.get("/system/status")
+    def system_status(refresh: bool = Query(default=False)) -> dict[str, Any]:
+        cache_key = "system-status"
+        now = time.monotonic()
+        if not refresh:
+            with system_status_cache_lock:
+                cached = system_status_cache.get(cache_key)
+                if (
+                    cached is not None
+                    and now - cached[0] <= system_status_cache_max_age_seconds
+                ):
+                    return cached[1]
+        payload = _build_system_status()
+        with system_status_cache_lock:
+            system_status_cache[cache_key] = (time.monotonic(), payload)
+        return payload
+
     @app.get("/system/perf:context-assembly")
     def perf_context_assembly() -> dict[str, Any]:
         engagements = active_store.list_engagements()
