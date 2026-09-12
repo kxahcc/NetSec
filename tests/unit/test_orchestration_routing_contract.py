@@ -1,0 +1,100 @@
+"""The orchestration contract: which transitions may consult a model.
+
+The design is a deterministic spine with a small number of genuine judgment
+points. That split has to be discoverable from the code, because the previous
+shape was not: a dead helper ``_route_with_waiting`` read as
+``_waiting_route(state) or _maybe_model_route(...)``, i.e. as though *every*
+transition consulted a model, while the real composition was that only three
+route functions call ``_maybe_model_route``. Reading the dead helper led to a
+wrong conclusion during review.
+
+These tests pin the real allow-list so it cannot drift silently.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+HOST_GRAPH = ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "host_stage_graph.py"
+BRIDGE = ROOT / "services" / "api" / "netsec_control_plane" / "agent_framework_bridge.py"
+
+# The only Host transitions allowed to consult a model, and the only top-level
+# nodes allowed to route semi-autonomously.
+EXPECTED_HOST_MODEL_ROUTES = frozenset(
+    {"_route_after_high_risk_gate", "_route_after_host_evidence", "_route_after_repair_reflection"}
+)
+EXPECTED_GLOBAL_MODEL_ROUTABLE_NODES = frozenset({"scope_confirmation", "evidence_judge"})
+
+
+def _calls_in_functions(path: Path, callee: str) -> set[str]:
+    """Names of top-level functions in ``path`` that call ``callee``."""
+
+    tree = ast.parse(path.read_text(encoding="utf-8-sig"))
+    found: set[str] = set()
+    for node in tree.body:
+        if not isinstance(node, ast.FunctionDef):
+            continue
+        for child in ast.walk(node):
+            if isinstance(child, ast.Call):
+                target = child.func
+                name = target.id if isinstance(target, ast.Name) else getattr(target, "attr", "")
+                if name == callee:
+                    found.add(node.name)
+                    break
+    return found
+
+
+def test_only_the_declared_host_transitions_consult_a_model() -> None:
+    callers = _calls_in_functions(HOST_GRAPH, "_maybe_model_route")
+
+    assert callers == set(EXPECTED_HOST_MODEL_ROUTES), (
+        "Host model-routable transitions drifted: "
+        f"unexpected={sorted(callers - EXPECTED_HOST_MODEL_ROUTES)} "
+        f"missing={sorted(EXPECTED_HOST_MODEL_ROUTES - callers)}"
+    )
+
+
+def test_the_dead_route_helper_stays_deleted() -> None:
+    """It had no callers and its body misrepresented the real composition."""
+
+    assert "_route_with_waiting" not in HOST_GRAPH.read_text(encoding="utf-8-sig")
+
+
+def test_every_host_route_parks_before_it_decides() -> None:
+    """Waiting is the first question at every Host transition: a run that is
+    waiting on an external handler must park rather than be routed onward."""
+
+    source = HOST_GRAPH.read_text(encoding="utf-8-sig")
+    tree = ast.parse(source)
+    route_functions = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("_route_after")
+    ]
+    assert route_functions, "no Host route functions found"
+    without_guard: list[str] = []
+    for node in route_functions:
+        body_source = ast.get_source_segment(source, node) or ""
+        if "_waiting_route(" not in body_source:
+            without_guard.append(node.name)
+
+    assert not without_guard, f"Host routes that do not check the waiting state first: {without_guard}"
+
+
+def test_the_global_allow_list_names_only_true_branch_points() -> None:
+    """The top-level graph curates its branch points; the Host graph does the
+    same by only calling the router from three transitions. Both allow-lists are
+    pinned here so neither can widen silently."""
+
+    text = BRIDGE.read_text(encoding="utf-8-sig")
+    match = re.search(r"_GLOBAL_MODEL_ROUTABLE_NODES\s*=\s*frozenset\(\{([^}]*)\}\)", text)
+
+    assert match is not None, "the global model-routable allow-list is gone"
+    names = {item.strip().strip('"\'') for item in match.group(1).split(",") if item.strip()}
+    assert names == set(EXPECTED_GLOBAL_MODEL_ROUTABLE_NODES), (
+        f"global model-routable nodes drifted: {sorted(names)}"
+    )

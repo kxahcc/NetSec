@@ -414,14 +414,6 @@ def _waiting_route(
     return _WAITING_FOR_HOST_STATE
 
 
-def _route_with_waiting(
-    state: HostPentestLangGraphState,
-    deterministic_next: str,
-    legal_next: tuple[str, ...],
-) -> str:
-    return _waiting_route(state) or _maybe_model_route(state, deterministic_next, legal_next)
-
-
 def _host_nodes() -> tuple[AgentGraphNode, ...]:
     return (
         AgentGraphNode(
