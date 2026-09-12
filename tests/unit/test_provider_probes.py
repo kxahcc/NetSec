@@ -117,7 +117,8 @@ def test_runtime_override_can_declare_a_probe_without_a_code_change(monkeypatch,
     declared = provider_checks.check_usability("attackerkb", {"ATTACKERKB_API_KEY": "k"})
     assert declared["status"] == "usable"
     assert captured["url"] == "https://api.attackerkb.com/v1/topics?size=1"
-    assert captured["headers"]["Authorization"] == "Basic azph"
+    # base64("k:")
+    assert captured["headers"]["Authorization"] == "Basic azo="
 
     # ``enabled: false`` removes the built-in probe instead of silently keeping it.
     removed = provider_checks.check_usability("shodan", {"SHODAN_API_KEY": "k"})

@@ -305,14 +305,20 @@ def _apply_probe_auth(
         return url, headers
     if auth == "bearer":
         token = str(keys.get(spec.key_refs[0], "") if spec.key_refs else "").strip()
+        if not token:
+            return url, headers
         headers["Authorization"] = f"Bearer {token}"
         return url, headers
     if auth == "header":
         value = str(keys.get(spec.key_refs[0], "") if spec.key_refs else "").strip()
+        if not value:
+            return url, headers
         headers[spec.header_name or "Authorization"] = value
         return url, headers
     if auth == "query":
         value = str(keys.get(spec.key_refs[0], "") if spec.key_refs else "").strip()
+        if not value:
+            return url, headers
         separator = "&" if urllib.parse.urlparse(url).query else "?"
         return f"{url}{separator}{urllib.parse.quote(spec.header_name or 'key', safe='')}={urllib.parse.quote(value, safe='')}", headers
     if auth == "basic":
