@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 import time
 from datetime import datetime, timezone
 from typing import Any
+import anyio
 from fastapi import Query
 from netsec_skill_service import SkillStatus
 from netsec_knowledge_service import (
@@ -123,6 +125,7 @@ def register_system_routes(
     # (and on the worker daemon's readiness read) is invisible to operators.
     system_status_cache_max_age_seconds = 20.0
     system_status_build_lock = threading.Lock()
+    system_status_build_gate = asyncio.Lock()
     _cached_stage = _make_stage_cache()
 
     def _build_system_status() -> dict[str, Any]:
@@ -346,7 +349,7 @@ def register_system_routes(
         }
 
     @app.get("/system/status")
-    def system_status(refresh: bool = Query(default=False)) -> dict[str, Any]:
+    async def system_status(refresh: bool = Query(default=False)) -> dict[str, Any]:
         cache_key = "system-status"
 
         def _fresh() -> dict[str, Any] | None:
@@ -361,13 +364,16 @@ def register_system_routes(
         hit = _fresh()
         if hit is not None:
             return hit
-        # Single-flight: concurrent misses share one build instead of stacking
-        # several multi-second projections on top of each other.
-        with system_status_build_lock:
+        # Single-flight, and an *async* wait: when a burst of console tabs all
+        # ask at once (every tab polls this route), the waiters must not each
+        # occupy an AnyIO worker thread and a database connection while one
+        # build runs.  Only the builder does work; everybody else awaits here
+        # and then reads the same cached answer.
+        async with system_status_build_gate:
             hit = _fresh()
             if hit is not None:
                 return hit
-            payload = _build_system_status()
+            payload = await anyio.to_thread.run_sync(_build_system_status)
         with system_status_cache_lock:
             system_status_cache[cache_key] = (time.monotonic(), payload)
         return payload
