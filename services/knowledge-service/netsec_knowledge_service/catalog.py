@@ -55,6 +55,9 @@ from .rag_pipeline import KnowledgeBaseRetriever, KnowledgeRerankCompressor, bui
 
 
 KNOWLEDGE_CATALOG_CACHE_SCHEMA = "netsec.knowledge_catalog_cache/1"
+# ``generated_at`` is the second key ``reindex()`` writes, so the header of the
+# index snapshot carries it.  The rest of the document is tens of megabytes.
+_INDEX_SNAPSHOT_HEAD_BYTES = 8192
 
 
 class KnowledgeCatalogStore:
@@ -1022,6 +1025,28 @@ class KnowledgeCatalogStore:
         return (snapshot_stat.st_mtime_ns, snapshot_stat.st_size)
 
     def _parse_index_snapshot_generated_at(self) -> datetime | None:
+        """Read ``generated_at`` from the snapshot header, not the whole file.
+
+        The index snapshot is tens of megabytes (measured 45MB here), and
+        parsing it blocked the process for ~0.8s of CPU; under console load the
+        ``knowledge_catalog`` stage that owned it was measured at 13.9s.
+        ``reindex()`` writes ``generated_at`` as the second key, so a bounded
+        header read answers the same question for about a millisecond.
+        """
+
+        try:
+            with self.index_snapshot_path.open("r", encoding="utf-8") as handle:
+                head = handle.read(_INDEX_SNAPSHOT_HEAD_BYTES)
+        except OSError:
+            return None
+        match = re.search(r'"generated_at"\s*:\s*"([^"]+)"', head)
+        if match is not None:
+            return _parse_iso_datetime(match.group(1))
+        # Unknown writer laid the document out differently: pay for the full
+        # parse rather than report a wrong timestamp.
+        return self._parse_index_snapshot_generated_at_full()
+
+    def _parse_index_snapshot_generated_at_full(self) -> datetime | None:
         try:
             payload = json.loads(self.index_snapshot_path.read_text(encoding="utf-8"))
         except (ValueError, OSError, json.JSONDecodeError):
