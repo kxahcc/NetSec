@@ -649,13 +649,15 @@ class SkillRegistry:
                 loaded.extend(self._load_skill_index(current / SKILL_INDEX_FILENAME))
                 dir_names[:] = []
                 continue
+            if "SKILL.md" not in file_names:
+                continue
             if len(current.relative_to(root).parts) >= 3:
                 # ``_catalog_root_signature`` only describes two directory
                 # levels; a Skill found below that could change without the
-                # signature noticing, so this root must keep rescanning.
+                # signature noticing, so this root must keep rescanning.  Only
+                # a directory that actually holds SKILL.md counts -- resource
+                # subdirectories reach this depth too and hold no catalog entry.
                 snapshotable = False
-            if "SKILL.md" not in file_names:
-                continue
             skill_path = current / "SKILL.md"
             try:
                 skill = self._load_skill_metadata(skill_path)
