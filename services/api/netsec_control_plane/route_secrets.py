@@ -130,7 +130,10 @@ def register_secrets_routes(
         """
 
         _require_admin()
-        if provider_id not in PROVIDERS:
+        # Local tools (ZAP / Metasploit / Burp) are services too and carry the
+        # same two checks; they live in the local registry rather than PROVIDERS.
+        local_ids = {f"local:{tool}" for tool in ("zap", "metasploit", "burp")}
+        if provider_id not in PROVIDERS and provider_id not in local_ids:
             raise ContractViolation(f"unknown credential provider {provider_id}")
         if kind not in {"reachable", "usable"}:
             raise ContractViolation("kind must be 'reachable' or 'usable'")
@@ -138,7 +141,13 @@ def register_secrets_routes(
             result = check_reachability(provider_id)
         else:
             values: dict[str, str] = {}
-            for name in PROVIDERS[provider_id].keys:
+            provider = PROVIDERS.get(provider_id)
+            key_names = (
+                tuple(provider.keys)
+                if provider is not None
+                else ({"local:zap": ("NETSEC_ZAP_API_KEY",), "local:metasploit": ("MSF_RPC_PASS",), "local:burp": ("NETSEC_BURP_API_KEY",)}.get(provider_id, ()))
+            )
+            for name in key_names:
                 try:
                     values[name] = active_secret_store.get_secret(name)
                 except Exception:  # noqa: BLE001 - an absent key is a valid state
