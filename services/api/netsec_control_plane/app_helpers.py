@@ -6222,7 +6222,15 @@ def _host_run_capability_probe_pass(
     """Run bounded system-side class probes for spec-driven capabilities that
     must not depend on the host model's probe quality (weak_session / dom_xss /
     setup_unauth). Evidence is appended through the standard tool-envelope
-    contract so the deterministic completion layer and report see it."""
+    contract so the deterministic completion layer and report see it.
+
+    Deterministic-first with no silent skips: every class the pass considers
+    produces an ``agent_runtime.capability_probe_executed`` event carrying its
+    outcome (``confirmed`` / ``not_confirmed`` / ``skipped``) and, for skips, the
+    reason.  A probe that merely failed to confirm used to leave no trace at
+    all, which made "probes never ran" indistinguishable from "probes ran and
+    found nothing" in the recorded run.
+    """
     from .agent_worker_runner import _proof_channel_module_key
     from .evidence_signals import collect_signal_findings
 
@@ -6327,12 +6335,63 @@ def _host_run_capability_probe_pass(
         + json.dumps({k: sorted(v) for k, v in candidates.items()}, ensure_ascii=False),
         flush=True,
     )
+
+    def _record_probe_outcome(
+        key: str,
+        url: str,
+        *,
+        status: str,
+        reason: str = "",
+        envelope: dict[str, Any] | None = None,
+        evidence_ref: EvidenceReference | None = None,
+    ) -> None:
+        """Append one probe record so skips and failures stay auditable."""
+
+        payload: dict[str, Any] = {
+            "schema_version": "netsec.agent_tool_loop_turn/1",
+            "task_id": f"capability_probe.{host_run.run_id}",
+            "host_run_id": host_run.run_id,
+            "probe_class": key,
+            "probe_url": url,
+            "outcome": status,
+            "reason": reason,
+        }
+        if envelope is not None:
+            payload["tool_result_envelopes"] = [envelope]
+        if evidence_ref is not None:
+            payload["evidence_ref_ids"] = [evidence_ref.evidence_id]
+        appended.append(
+            store.append_event(
+                engagement_id,
+                event_type="agent_runtime.capability_probe_executed",
+                actor=actor_id,
+                run_id=host_run.run_id,
+                mission_id=host_run.mission_id,
+                conversation_id=host_run.conversation_id,
+                graph_run_id=host_run.graph_run_id,
+                evidence_refs=(evidence_ref,) if evidence_ref is not None else (),
+                payload=payload,
+            )
+        )
+
     for key, urls in candidates.items():
         if probe_spec_execution_mode(specs.get(key), spec_key=key) == "guidance_only":
             print(f"[capability-probe] skip {key}: approved spec is guidance-only", flush=True)
+            _record_probe_outcome(
+                key,
+                "",
+                status="skipped",
+                reason="guidance_only_spec_requires_model_or_operator",
+            )
             continue
         if key in already and not force:
             print(f"[capability-probe] skip {key}: already confirmed", flush=True)
+            _record_probe_outcome(
+                key,
+                "",
+                status="skipped",
+                reason="already_confirmed_by_signal",
+            )
             continue
         for url in sorted(urls):
             if not url:
@@ -6350,9 +6409,21 @@ def _host_run_capability_probe_pass(
                     cookie_jar_paths=cookie_jars,
                 )
             except Exception:  # noqa: BLE001 - system probe is best-effort
+                _record_probe_outcome(
+                    key,
+                    url,
+                    status="skipped",
+                    reason="probe_execution_error",
+                )
                 continue
             print(f"[capability-probe] {key} {url} ok={outcome.ok} markers={outcome.markers}", flush=True)
             if not outcome.ok:
+                _record_probe_outcome(
+                    key,
+                    url,
+                    status="not_confirmed",
+                    reason="markers_absent_or_status_mismatch",
+                )
                 continue
             stamp = int(time.time() * 1000)
             rel_uri = f"artifacts/runs/{run_dir}/evidence/capability_{key}_{stamp}.txt"
@@ -6421,11 +6492,31 @@ def _host_run_capability_probe_pass(
                     "schema_version": "netsec.agent_tool_loop_turn/1",
                     "task_id": f"capability_probe.{host_run.run_id}",
                     "host_run_id": host_run.run_id,
+                    "probe_class": key,
+                    "probe_url": url,
+                    "outcome": "confirmed",
+                    "reason": "markers_matched",
                     "tool_result_envelopes": [envelope],
                 },
             )
             appended.append(event)
             probed.append(key)
+    # Every approved class that produced no executable candidate must still be
+    # accounted for: without this, a class whose spec is guidance-only (or whose
+    # URL was never discovered) silently disappears from the run's history.
+    for key, spec in sorted(specs.items()):
+        if key in candidates:
+            continue
+        _record_probe_outcome(
+            key,
+            "",
+            status="skipped",
+            reason=(
+                "guidance_only_spec_requires_model_or_operator"
+                if probe_spec_execution_mode(spec, spec_key=key) == "guidance_only"
+                else "no_executable_candidate_url_discovered"
+            ),
+        )
     return probed, appended
 
 

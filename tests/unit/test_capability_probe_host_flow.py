@@ -86,6 +86,115 @@ def _seed_approved_specs() -> None:
 
 
 def test_host_probe_pass_discovers_approved_specs(probe_registry, monkeypatch, tmp_path):
+    events, store, host_run, engagement = _probe_flow_fixture(probe_registry, monkeypatch, tmp_path)
+
+    probed: list[tuple[str, str]] = []
+
+    def _fake_probe(spec_key, channel_url, **_kwargs):
+        probed.append((spec_key, channel_url))
+        return ProbeOutcome(spec_key, channel_url, False, [], "stub probe for discovery test")
+
+    monkeypatch.setattr(app_helpers, "run_class_probe", _fake_probe)
+
+    app_helpers._host_run_capability_probe_pass(
+        store=store,
+        engagement_id=engagement.engagement_id,
+        host_run=host_run,
+        events=events,
+        force=True,
+    )
+
+    keys = {key for key, _url in probed}
+    assert "graphql_introspection_http" in keys, "approved bounded spec must be discovered"
+    assert "manual_graphql_review" not in keys, "guidance-only spec must never be executed"
+    assert any(
+        url == "http://target.test/graphql"
+        for key, url in probed
+        if key == "graphql_introspection_http"
+    )
+
+
+def test_host_probe_pass_records_every_outcome_without_silent_skips(
+    probe_registry, monkeypatch, tmp_path
+) -> None:
+    """A probe that ran and did not confirm, and a spec that was skipped, must
+    both leave a record; otherwise "probes never ran" is indistinguishable from
+    "probes ran and found nothing" (the 2026-09-13 run had zero probe events)."""
+
+    events, store, host_run, engagement = _probe_flow_fixture(probe_registry, monkeypatch, tmp_path)
+
+    def _fake_probe(spec_key, channel_url, **_kwargs):
+        if spec_key == "graphql_introspection_http":
+            return ProbeOutcome(
+                spec_key,
+                channel_url,
+                True,
+                ["GRAPHQL_INTROSPECTION_HTTP_CONFIRMED"],
+                "graphql introspection confirmed",
+            )
+        return ProbeOutcome(spec_key, channel_url, False, [], "no markers")
+
+    monkeypatch.setattr(app_helpers, "run_class_probe", _fake_probe)
+    probed, appended = app_helpers._host_run_capability_probe_pass(
+        store=store,
+        engagement_id=engagement.engagement_id,
+        host_run=host_run,
+        events=events,
+        force=True,
+    )
+    assert "graphql_introspection_http" in probed
+
+    records = [
+        (event.payload or {})
+        for event in store.list_events(engagement.engagement_id)
+        if event.event_type == "agent_runtime.capability_probe_executed"
+    ]
+    assert records, "probe pass must always leave at least one record"
+    by_class = {str(record.get("probe_class") or ""): record for record in records}
+    assert by_class["graphql_introspection_http"]["outcome"] == "confirmed"
+    assert by_class["graphql_introspection_http"]["reason"] == "markers_matched"
+    assert by_class["manual_graphql_review"]["outcome"] == "skipped"
+    assert "guidance_only" in by_class["manual_graphql_review"]["reason"]
+    # Every recorded event names its class and outcome (no anonymous records).
+    assert all(record.get("probe_class") for record in records)
+    assert all(record.get("outcome") in {"confirmed", "not_confirmed", "skipped"} for record in records)
+    assert appended
+
+
+def test_validation_nodes_probe_before_their_context_is_assembled() -> None:
+    """Mechanical reachability: the deterministic probe must run inside the Host
+    validation node, before that node's model context is built.
+
+    The 2026-09-13 acceptance run recorded zero ``capability_probe_executed``
+    events because the only call sites were gated on a terminal Host run status;
+    the run was still mid-flight when it was paused, so the probe pass never
+    ran.  This guard keeps the in-run call site wired.
+    """
+
+    from netsec_control_plane import app as app_module
+
+    assert {
+        "web_existence_validation",
+        "web_access_validation",
+        "l3_safe_validation",
+        "l4_control_validation",
+        "l5_impact_validation",
+    } <= set(app_module._HOST_PROBE_FIRST_NODES)
+
+    source = (ROOT / "services" / "api" / "netsec_control_plane" / "app.py").read_text(
+        encoding="utf-8"
+    )
+    handler = source.split("def _run_host_stage_framework", 1)[1]
+    probe_at = handler.index("_host_run_capability_probe_pass(")
+    context_at = handler.index(
+        "_build_runtime_task_agent_context(engagement_id, node_task, runtime=runtime)"
+    )
+    assert probe_at < context_at, "probes must run before the node context is assembled"
+
+
+def _probe_flow_fixture(probe_registry, monkeypatch, tmp_path):
+    """Shared setup: one approved executable spec + one guidance-only spec."""
+
     _seed_approved_specs()
     store = InMemoryControlPlaneStore()
     engagement = store.create_engagement(
@@ -146,29 +255,5 @@ def test_host_probe_pass_discovers_approved_specs(probe_registry, monkeypatch, t
             },
         ),
     )
-
-    probed: list[tuple[str, str]] = []
-
-    def _fake_probe(spec_key, channel_url, **_kwargs):
-        probed.append((spec_key, channel_url))
-        return ProbeOutcome(spec_key, channel_url, False, [], "stub probe for discovery test")
-
-    monkeypatch.setattr(app_helpers, "run_class_probe", _fake_probe)
     monkeypatch.chdir(tmp_path)
-
-    app_helpers._host_run_capability_probe_pass(
-        store=store,
-        engagement_id=engagement.engagement_id,
-        host_run=host_run,
-        events=events,
-        force=True,
-    )
-
-    keys = {key for key, _url in probed}
-    assert "graphql_introspection_http" in keys, "approved bounded spec must be discovered"
-    assert "manual_graphql_review" not in keys, "guidance-only spec must never be executed"
-    assert any(
-        url == "http://target.test/graphql"
-        for key, url in probed
-        if key == "graphql_introspection_http"
-    )
+    return events, store, host_run, engagement

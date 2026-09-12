@@ -14010,6 +14010,22 @@ def _host_stage_node_failed_repair_visits(
     )
 
 
+# Host nodes where a deterministic class probe must run before the node's model
+# context is assembled.  These are the nodes that decide whether an attack
+# channel is confirmed, so the probe result belongs in the context they reason
+# from instead of being produced only after the run reaches a terminal status.
+_HOST_PROBE_FIRST_NODES = frozenset(
+    {
+        "web_existence_validation",
+        "web_access_validation",
+        "l3_safe_validation",
+        "command_primitive_verification",
+        "l4_control_validation",
+        "l5_impact_validation",
+    }
+)
+
+
 def _evaluate_host_stage_node(
     *,
     engagement_id: str,
@@ -16474,6 +16490,33 @@ def _run_host_stage_framework(
                             node_id,
                         }
                     )
+            # Deterministic-first for validation nodes: run the bounded class
+            # probes BEFORE this node's context is assembled, so the probe
+            # records (confirmed / not_confirmed / skipped+reason) are ordinary
+            # store events that the context built below already carries.  The
+            # model then only back-fills the classes whose probe was skipped
+            # instead of hand-rolling every confirmation.
+            if node_id in _HOST_PROBE_FIRST_NODES:
+                try:
+                    probe_host_run = runtime.active_store.get_host_run(engagement_id, run_id)
+                except Exception:  # noqa: BLE001 - probes must never block the node
+                    probe_host_run = None
+                    logger.exception(
+                        "in-run host capability probe pass could not load the host run"
+                    )
+                if probe_host_run is not None:
+                    try:
+                        _host_run_capability_probe_pass(
+                            store=runtime.active_store,
+                            engagement_id=engagement_id,
+                            host_run=probe_host_run,
+                            events=tuple(runtime.active_store.list_events(engagement_id)),
+                            actor_id=request.actor_id,
+                        )
+                    except Exception:  # noqa: BLE001 - probes must never block the node
+                        logger.exception(
+                            "in-run host capability probe pass failed; the node continues"
+                        )
             node_task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
             node_context = _build_runtime_task_agent_context(engagement_id, node_task, runtime=runtime) if node_task else None
             execution = _evaluate_host_stage_node(
