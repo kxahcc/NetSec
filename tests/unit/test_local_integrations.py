@@ -38,7 +38,7 @@ def test_burp_starts_disabled_and_is_enabled_by_the_operator_choice(monkeypatch,
     # Enabled but no key yet: "blocked" (missing key), not "disabled".
     enabled = {row["provider_id"]: row for row in local_tool_rows(configured=())}["local:burp"]
     assert enabled["state"] == "blocked"
-    assert enabled["missing"] == () or True  # state is the contract; see rows below
+    assert enabled["configured"] is False
 
     with_key = {
         row["provider_id"]: row for row in local_tool_rows(configured=("NETSEC_BURP_API_KEY",))
