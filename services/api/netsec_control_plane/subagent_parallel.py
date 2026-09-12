@@ -318,16 +318,20 @@ def build_subagent_spawn_plan(
     profile_resolver: Callable[[str], str] | None = None,
     task_template: str = (
         "Validate and adjudicate unresolved {category} channel {channel_id}.\n\n"
-        "Deterministic efficiency contract (must be followed):\n"
-        "1. In ONE single model turn, emit ALL non-destructive probe tool calls "
-        "you need as a parallel batch (multiple tool_calls in one response).\n"
-        "2. In the NEXT single model turn, emit the required output contract: a "
-        "confirmed/refuted verdict with exact URL/param/method, evidence refs and "
-        "a calibrated evidence level.\n"
-        "3. Do not loop or re-probe. If a probe is inconclusive, refute the "
-        "channel with the evidence already collected instead of issuing another "
-        "probe.\n"
-        "Total model turns must not exceed 3."
+        "Efficiency and honesty contract:\n"
+        "1. Emit every non-destructive probe you can decide now as ONE parallel "
+        "batch of tool calls per turn (3-6 calls), instead of one probe per turn.\n"
+        "2. Stateful channels need their whole chain before any verdict: log in / "
+        "capture the CSRF token and session cookie, upload then read the artifact "
+        "back, write then re-read a stored value. A single 404, 302, empty body or "
+        "timeout is NOT a refutation.\n"
+        "3. Finish with the required output contract for THIS channel: "
+        "confirmed / refuted / unresolved, with exact URL/param/method, evidence "
+        "refs and a calibrated evidence level. Reserve refuted for evidence that "
+        "disproves the channel; when your probe budget runs out before the channel "
+        "is settled, return unresolved and record the alternatives you attempted.\n"
+        "The platform enforces this task's token and wall-clock budget, so spend "
+        "your turns on the probes that can still change the verdict."
     ),
 ) -> tuple[SubagentSpawnSpec, ...]:
     """Build a deterministic spawn plan without executing anything.

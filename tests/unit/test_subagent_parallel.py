@@ -254,5 +254,14 @@ def test_fanout_task_template_forces_batched_probe_and_verdict():
     plan = build_subagent_spawn_plan((("sqli", ("sqli",)),))
     task = plan[0].task
     assert "parallel batch" in task
-    assert "Total model turns must not exceed 3" in task
-    assert "confirmed/refuted verdict" in task
+    assert "confirmed / refuted / unresolved" in task
+    # A subagent may not be told to refute an unresolved channel: the previous
+    # template capped the run at three model turns and instructed "if a probe is
+    # inconclusive, refute the channel", which converts a budget limit into a
+    # false negative. The budget itself is enforced by the runtime
+    # (subagent_budget: max_tokens/ttl_seconds), so the prompt only states the
+    # honesty rule and the batching rule.
+    assert "unresolved" in task
+    assert "record the alternatives you attempted" in task
+    assert "refute the channel with the evidence already collected" not in task
+    assert "Total model turns must not exceed" not in task
