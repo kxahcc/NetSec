@@ -101,23 +101,14 @@ class KnowledgeSqlCatalogStore:
         self.ann_algorithm = str(ann_algorithm or "hnsw")
         self.hnsw_ef_search = max(1, int(hnsw_ef_search))
         self.ivfflat_probes = max(1, int(ivfflat_probes))
-        # schema_status() is a statistics projection (table counts, graph
-        # counts, index runs).  Callers ask for it several times inside one
-        # status snapshot, and each call counts rows, so the answer is cached
-        # for a few seconds.  The cache is per store instance, and a reindex or
-        # ingest still flips the numbers within the TTL.
-        self._schema_status_cache: tuple[float, dict[str, Any]] | None = None
-        self._schema_status_lock = threading.Lock()
-        self._schema_status_max_age_seconds = 5.0
         if initialize_schema:
             initialize_knowledge_schema(self.engine)
 
     def schema_status(self) -> dict[str, Any]:
-        now = time.monotonic()
-        with self._schema_status_lock:
-            cached = self._schema_status_cache
-            if cached is not None and now - cached[0] <= self._schema_status_max_age_seconds:
-                return cached[1]
+        # Deliberately uncached: callers read it right after ingesting or
+        # recording an index run and must see the new counts.  Repeated reads
+        # inside one status snapshot are bounded by the caller's own stage
+        # cache (route_system._make_stage_cache), not by hiding staleness here.
         status = knowledge_schema_status(self.engine)
         runs = self.list_index_runs()
         latest = runs[0] if runs else None
@@ -127,8 +118,6 @@ class KnowledgeSqlCatalogStore:
                 "latest_index_run": latest.model_dump(mode="json") if latest else None,
             }
         )
-        with self._schema_status_lock:
-            self._schema_status_cache = (time.monotonic(), status)
         return status
 
     def sync_registry(
