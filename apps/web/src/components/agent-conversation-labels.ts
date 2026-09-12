@@ -97,8 +97,127 @@ export function eventTypeLabel(value: string | null | undefined, L: (keyOrZh: st
     "agent_runtime.session_continued": L("generated.conversationContinued"),
     "agent_runtime.session_forked": L("generated.conversationForked"),
     "operator.message": L("generated.operatorMessage"),
+    // Stage-2 host runtime / graph / evidence lifecycle.  These used to fall
+    // through and print the raw event_type as the turn title.
+    "agent_runtime.host_stage_node_executed": L("conv.event.hostStageNode"),
+    "agent_runtime.host_stage_llm_execution_planned": L("conv.event.hostStagePlanned"),
+    "agent_runtime.host_stage_observation_feedback": L("conv.event.hostStageFeedback"),
+    "agent_runtime.host_stage_tool_loop_progress": L("conv.event.hostStageProgress"),
+    "agent_runtime.host_stage_run_blocked": L("conv.event.hostStageBlocked"),
+    "agent_runtime.host_stage_run_failed": L("conv.event.hostStageFailed"),
+    "agent_runtime.host_stage_gates_approved": L("conv.event.stageGatesApproved"),
+    "agent_runtime.task_execution_envelope_loaded": L("conv.event.executionEnvelope"),
+    "agent_runtime.task_heartbeat": L("conv.event.taskHeartbeat"),
+    "agent_runtime.task_blocked": L("conv.event.taskBlocked"),
+    "agent_runtime.task_interrupt_requested": L("conv.event.taskInterrupt"),
+    "agent_runtime.memory_snapshot_recorded": L("conv.event.memorySnapshot"),
+    "agent_runtime.plan_materialized": L("conv.event.planMaterialized"),
+    "agent_runtime.resource_read": L("conv.event.resourceRead"),
+    "agent_runtime.evidence_judged": L("conv.event.evidenceJudged"),
+    "agent_runtime.evidence_learning_distilled": L("conv.event.evidenceLearning"),
+    "agent_runtime.evidence_judge.completed": L("conv.event.evidenceJudged"),
+    "agent_runtime.reflection.completed": L("conv.event.reflection"),
+    "agent_runtime.channel_terminal_states_recorded": L("conv.event.channelStates"),
+    "agent_runtime.attack_paths_committed": L("conv.event.attackPaths"),
+    "agent_runtime.attack_paths_degraded": L("conv.event.attackPathsDegraded"),
+    "agent_runtime.capability_probe_executed": L("conv.event.capabilityProbe"),
+    "agent_runtime.entity_observation_recorded": L("conv.event.entityObservation"),
+    "agent_runtime.knowledge_retrieved": L("conv.event.knowledgeRetrieved"),
+    "agent_runtime.knowledge_skipped": L("conv.event.knowledgeSkipped"),
+    "agent_runtime.skill_usage_feedback_recorded": L("conv.event.skillFeedback"),
+    "agent_runtime.report_writer_completed": L("conv.event.reportWriter"),
+    "agent_runtime.web_output_degraded": L("conv.event.webOutputDegraded"),
+    "agent_runtime.scheduler_tick": L("conv.event.schedulerTick"),
+    "agent_runtime.dispatch_completed": L("conv.event.dispatch"),
+    "agent_runtime.session_bootstrapped": L("conv.event.sessionBootstrapped"),
+    "agent_runtime.session_restored": L("conv.event.sessionRestored"),
+    "agent_runtime.session_archived": L("conv.event.sessionArchived"),
+    "agent_runtime.benchmark_submission": L("conv.event.benchmarkSubmission"),
+    "agent_runtime.benchmark_verdict": L("conv.event.benchmarkVerdict"),
+    "agent_action.candidates_created": L("conv.event.actionCandidates"),
+    "agent_action.approved": L("conv.event.actionApproved"),
+    "agent_action.rejected": L("conv.event.actionRejected"),
+    "agent_action.completed": L("conv.event.actionCompleted"),
+    "host_run.paused": L("conv.event.hostRunPaused"),
+    "host_run.resumed": L("conv.event.hostRunResumed"),
+    "host_run.started": L("conv.event.hostRunStarted"),
+    "host_run.completed": L("conv.event.hostRunCompleted"),
+    "host_run.failed": L("conv.event.hostRunFailed"),
+    "host_run.cancelled": L("conv.event.hostRunCancelled"),
+    "host_run.updated": L("conv.event.hostRunUpdated"),
+    "host_run.created": L("conv.event.hostRunCreated"),
+    "host_run.evidence_synced": L("conv.event.evidenceSynced"),
+    "host_run.evidence_sync_failed": L("conv.event.evidenceSyncFailed"),
+    "report.draft_created": L("conv.event.reportDraft"),
+    "report.finalized": L("conv.event.reportFinalized"),
+    "report.generation_requested": L("conv.event.reportRequested"),
+    "report.superseded": L("conv.event.reportSuperseded"),
+    "report.review_submitted": L("conv.event.reportReview"),
+    "agent_framework.service_handler_executed": L("conv.event.graphServiceHandler"),
+    "agent_framework.gate_auto_approved": L("conv.event.gateAutoApproved"),
+    "agent_framework.graph_dry_run": L("conv.event.graphDryRun"),
+    "action_request.expired": L("conv.event.actionExpired"),
+    "action_request.superseded": L("conv.event.actionSuperseded"),
+    "action_request.gate_timeout_rejected": L("conv.event.actionGateTimeout"),
+    "assets.approved": L("conv.event.assetApproved"),
+    "assets.rejected": L("conv.event.assetRejected"),
+    "assets.web_coverage_updated": L("conv.event.webCoverage"),
+    "knowledge.search": L("conv.event.knowledgeSearch"),
+    "knowledge.network_context_fetch_completed": L("conv.event.networkContext"),
+    "skill.draft.created": L("conv.event.skillDraft"),
+    "skill.published": L("conv.event.skillPublished"),
   };
-  return labels[value || ""] || cleanText(value || "");
+  // Never print a raw event_type as user-facing copy: unknown types degrade to a
+  // generic step label, with the raw value reserved for details/tooltips.
+  return labels[value || ""] || (value ? L("conv.event.unknown") : "");
+}
+
+const INTERNAL_ID_PATTERNS = [
+  /^evt?_/i,
+  /^ev_/i,
+  /^task[._]/i,
+  /^session[._]/i,
+  /^eng_/i,
+  /^scope_/i,
+  /^asset_/i,
+  /^mission_/i,
+  /^rpt_/i,
+  /^reportdoc_/i,
+  /^graph_?run[._]/i,
+  /^toolenv_/i,
+  /^handoff_/i,
+  /^host_asset_/i,
+  /^call_[0-9a-z_]/i,
+  /^runtime-task-/i,
+  /^operator\./i,
+  /^system:/i,
+  /^thread_/i,
+];
+
+/** True when a string is an internal identifier that must not reach main copy. */
+export function isInternalId(value: string | null | undefined): boolean {
+  const text = String(value || "").trim();
+  if (!text) return false;
+  if (INTERNAL_ID_PATTERNS.some((pattern) => pattern.test(text))) return true;
+  return /^[0-9a-f]{24,}$/i.test(text) || /^sha256:/i.test(text);
+}
+
+/** Human-readable replacement for an internal identifier (empty when it must be hidden). */
+export function maskInternalId(value: string | null | undefined, fallback = ""): string {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  return isInternalId(text) ? fallback : text;
+}
+
+/** `downgrade_to_evidence_only` → `downgrade to evidence only` (never raw snake_case). */
+export function humanizeMachineToken(value: string | null | undefined): string {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  if (!isInternalId(text)) return text;
+  return text
+    .replace(/^(evt?|task|session|eng|scope|asset|mission|rpt|reportdoc|graph_?run|toolenv|handoff|call)_/i, "")
+    .replace(/[._]+/g, " ")
+    .trim();
 }
 
 export function actorLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
@@ -571,7 +690,23 @@ export function nextActionLabel(value: string, L: (keyOrZh: string, params?: Rec
   if (normalized.includes("review report, recovery branches and skill draft candidates")) {
     return L("runtime.recovery.reportReview");
   }
-  return cleanText(value);
+  if (normalized.includes("execute host pentest stage through tool runtime")) {
+    return L("conversation.runtime.continueHostNode");
+  }
+  if (normalized.includes("use supervisor judgement") || normalized.includes("use supervisor judgment")) {
+    return L("conversation.runtime.supervisorRoute");
+  }
+  if (normalized.includes("proof-loop") && normalized.includes("bounded context")) {
+    return L("conversation.runtime.continueHostNode");
+  }
+  // Fallback: internal protocol sentences are English-only bookkeeping.  Rather
+  // than leaking them into a Chinese console, degrade to a neutral localized
+  // instruction and keep the raw value for the audit/details views.
+  const text = cleanText(value);
+  if (text && !/[\u4e00-\u9fff]/.test(text) && /[a-z]{3,}\s+[a-z]{3,}/i.test(text)) {
+    return L("conversation.runtime.generic");
+  }
+  return text;
 }
 
 /**

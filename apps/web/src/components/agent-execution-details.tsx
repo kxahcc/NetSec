@@ -1,4 +1,6 @@
 import { Alert, Button, Collapse, Descriptions, List, Space, Tag, Typography } from "antd";
+import { CodeHighlighter } from "@ant-design/x";
+import { ArgumentTable, ArtifactCardList, MarkdownBlock, humanizeRepairAction } from "./agent-conversation-parts";
 import type { ReactNode } from "react";
 
 import type { AgentToolLoopTurnRecord } from "../types";
@@ -173,6 +175,10 @@ export function ToolLifecycleDetails({ metadata, L }: { metadata: Record<string,
   const artifacts = stringArray(metadata.artifact_refs);
   const failure = cleanText(String(metadata.failure_category || ""));
   const modelIntent = cleanText(String(args?.reason || metadata.reason || ""));
+  // Raw payloads are only ever rendered inside a collapsed "raw output" block.
+  const rawPreview = String(
+    metadata.raw_preview || metadata.result_preview || metadata.output_preview || "",
+  ).slice(0, 4000);
   if (!requestedCommand && !actualCommand && !args && metadata.returncode === undefined && !artifacts.length && !failure) {
     return null;
   }
@@ -188,21 +194,21 @@ export function ToolLifecycleDetails({ metadata, L }: { metadata: Record<string,
     items.push({
       key: "arguments",
       label: L("conversation.execution.requestArguments"),
-      children: <Typography.Text code copyable={{ text: JSON.stringify(args, null, 2) }}>{compact(JSON.stringify(args), 240)}</Typography.Text>,
+      children: <ArgumentTable args={args} L={L} />,
     });
   }
   if (requestedCommand) {
     items.push({
       key: "requested-command",
       label: L("conversation.execution.requestedCommand"),
-      children: <Typography.Text code copyable={{ text: requestedCommand }}>{requestedCommand}</Typography.Text>,
+      children: <CodeHighlighter lang="bash">{requestedCommand}</CodeHighlighter>,
     });
   }
   if (actualCommand) {
     items.push({
       key: "actual-command",
       label: L("conversation.execution.actualCommand"),
-      children: <Typography.Text code copyable={{ text: actualCommand }}>{actualCommand}</Typography.Text>,
+      children: <CodeHighlighter lang="bash">{actualCommand}</CodeHighlighter>,
     });
   }
   if (metadata.returncode !== undefined && metadata.returncode !== null) {
@@ -215,10 +221,26 @@ export function ToolLifecycleDetails({ metadata, L }: { metadata: Record<string,
     items.push({
       key: "artifacts",
       label: L("conversation.execution.artifacts"),
-      children: <Space wrap>{artifacts.map((uri) => <Typography.Text code copyable={{ text: uri }} key={uri}>{compact(uri, 72)}</Typography.Text>)}</Space>,
+      children: <ArtifactCardList refs={artifacts.map((uri) => ({ artifact_uri: uri }))} L={L} />,
     });
   }
-  return <Descriptions size="small" bordered column={1} items={items} />;
+  return (
+    <Space orientation="vertical" size={10} style={{ width: "100%" }}>
+      <Descriptions size="small" bordered column={1} items={items} />
+      {rawPreview ? (
+        <Collapse
+          size="small"
+          items={[
+            {
+              key: "raw",
+              label: L("conv.tool.rawOutput"),
+              children: <pre className="conv-raw-pre">{rawPreview}</pre>,
+            },
+          ]}
+        />
+      ) : null}
+    </Space>
+  );
 }
 
 export function Stage1ResultDetails({

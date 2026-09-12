@@ -10,6 +10,13 @@ import { Badge, Empty } from "./ui";
 import { AdvancedSection } from "./product-workspace";
 import { ToolTurnDetails } from "./agent-execution-details";
 import {
+  EvidenceJudgeList,
+  MarkdownBlock,
+  ReasoningBlock,
+  RepairActionList,
+  toolDisplayName,
+} from "./agent-conversation-parts";
+import {
   actionRiskLabel,
   actorLabel,
   avatarLabel,
@@ -629,16 +636,16 @@ function AgentTurnCard({ turn, presentation, L }: { turn: ConversationTurnView; 
         </div>
       ) : null}
       {presentation.thinking ? (
-        <AdvancedSection title={L("generated.modelThinking")} className="agent-thinking compact-advanced">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{presentation.thinking}</ReactMarkdown>
-        </AdvancedSection>
+        <ReasoningBlock text={presentation.thinking} L={L} />
       ) : null}
       {presentation.toolCalls.length || toolTurn?.tool_result_envelopes?.length ? (
         <AdvancedSection title={`${presentation.toolCalls.length} ${L("generated.tools.d0cfd990")}`} className="agent-tools compact-advanced">
           <div className="agent-tool-list">
             {presentation.toolCalls.slice(0, 12).map((call, index) => (
               <div className="agent-tool-row" key={`${turn.id}-tool-${index}`}>
-                <Badge tone={toolStatus(call) === "failed" ? "warn" : "neutral"}>{toolName(call) || L("generated.tool")}</Badge>
+                <Badge tone={toolStatus(call) === "failed" ? "warn" : "neutral"}>
+                  {toolDisplayName(toolName(call) || "", L) || L("generated.tool")}
+                </Badge>
                 <span>{compact(toolInputSummary(call) || toolOutputSummary(call) || toolCommand(call) || "", 84)}</span>
               </div>
             ))}
@@ -648,31 +655,12 @@ function AgentTurnCard({ turn, presentation, L }: { turn: ConversationTurnView; 
       ) : null}
       {presentation.evidence.length ? (
         <AdvancedSection title={`${presentation.evidence.length} ${L("generated.evidence")}`} className="agent-evidence compact-advanced">
-          <div className="agent-evidence-list">
-            {presentation.evidence.slice(0, 12).map((item, index) => {
-              const level = cleanText(String(item.level || item.evidence_level || ""));
-              const status = cleanText(String(item.status || ""));
-              const evidenceId = cleanText(String(item.evidence_id || item.ref || item.id || ""));
-              const reason = cleanText(String(item.reason || item.summary || ""));
-              return (
-                <div className="agent-evidence-chip" key={`${turn.id}-evidence-${index}`}>
-                  <Badge tone={status.includes("accepted") || status.includes("confirmed") ? "ok" : status.includes("needs") ? "warn" : "neutral"}>
-                    {level || L("generated.evidence")}
-                  </Badge>
-                  <span className="agent-evidence-status">{status}</span>
-                  {evidenceId ? <code className="agent-evidence-id">{compact(evidenceId, 32)}</code> : null}
-                  {reason ? <span className="agent-evidence-reason">{compact(reason, 96)}</span> : null}
-                </div>
-              );
-            })}
-          </div>
+          <EvidenceJudgeList items={presentation.evidence} L={L} />
         </AdvancedSection>
       ) : null}
       {presentation.repairs.length ? (
         <AdvancedSection title={L("generated.repairActions")} className="agent-repairs compact-advanced">
-          <ul className="agent-repair-list">
-            {presentation.repairs.slice(0, 8).map((action, index) => <li key={`${turn.id}-repair-${index}`}>{compact(action, 96)}</li>)}
-          </ul>
+          <RepairActionList items={presentation.repairs} L={L} />
         </AdvancedSection>
       ) : null}
       {presentation.rawPayload ? (
@@ -706,7 +694,7 @@ export function ConversationBubble({ turn, L }: { turn: ConversationTurnView; L:
       {turn.presentation ? (
         <AgentTurnCard turn={turn} presentation={turn.presentation} L={L} />
       ) : (
-        <MarkdownLite text={turn.body} />
+        <MarkdownBlock text={turn.body} />
       )}
       {!turn.presentation ? (
         <>

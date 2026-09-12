@@ -45,6 +45,74 @@ import {
   ToolLifecycleDetails,
   ToolTurnDetails,
 } from "./agent-execution-details";
+import {
+  nodeDisplayName,
+  FailureCard,
+  NoticeCard,
+  ReasoningBlock,
+  RepairActionList,
+  StepChainCard,
+  SubagentCard,
+  toolDisplayName,
+  type StepChainEntry,
+} from "./agent-conversation-parts";
+
+/**
+ * User-facing copy must never carry raw JSON, tool-loop verbs or internal ids.
+ * Everything that reaches `ConversationTurnView.body` runs through this.
+ */
+export function sanitizeConversationText(value: unknown): string {
+  let text = String(value ?? "");
+  if (!text.trim()) return "";
+  text = text.replace(/```(?:json)?[\s\S]*?```/gi, " ");
+  const jsonStart = text.indexOf('{"');
+  if (jsonStart >= 0) text = text.slice(0, jsonStart);
+  const dictStart = text.indexOf("{'");
+  if (dictStart >= 0) text = text.slice(0, dictStart);
+  text = text.replace(/\bexecute_tool_calls:[^\n]*/gi, " ");
+  text = text.replace(/\bfinalize_node:[a-z_]+/gi, " ");
+  text = text.replace(/\b(evt?|task|session|eng|scope|asset|mission|rpt|reportdoc|graph_run|toolenv|handoff)_[A-Za-z0-9_.:-]{4,}/g, " ");
+  text = text.replace(/\b(?:sha256:)?[0-9a-f]{32,}\b/gi, " ");
+  text = text.replace(/[ \t]{2,}/g, " ").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n");
+  return text.trim();
+}
+
+/** Collapse consecutive duplicate turns (same role + title + body prefix). */
+function finalizeConversationTurns(turns: ConversationTurnView[]): ConversationTurnView[] {
+  const out: ConversationTurnView[] = [];
+  const seen = new Set<string>();
+  for (const turn of turns) {
+    const body = sanitizeConversationText(turn.body);
+    const signature = `${turn.role}|${turn.title}|${body.slice(0, 180)}`;
+    if (seen.has(signature)) continue;
+    seen.add(signature);
+    out.push({ ...turn, body });
+  }
+  return out;
+}
+
+function pauseReasonText(reason: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const text = cleanText(reason);
+  if (!text) return "";
+  const budget = /uncached token budget exhausted \(([\d.]+)\s*>=\s*([\d.]+)\)/i.exec(text);
+  if (budget) {
+    return L("conv.pause.budget", { value1: compact(budget[1], 12), value2: compact(budget[2], 12) });
+  }
+  if (/budget/i.test(text)) return L("conv.pause.budgetGeneric");
+  if (/human|approval|gate/i.test(text)) return L("conv.pause.humanGate");
+  return text;
+}
+
+/** Turn provider/tool failures into a sentence; raw HTTP bodies never surface. */
+function humanizeFailureText(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const text = cleanText(value);
+  if (!text) return "";
+  if (/HTTP Error 4\d\d|Unprocessable Content/i.test(text)) return L("conv.failure.providerRejected");
+  if (/LLM stream exceeded|TimeoutError/i.test(text)) return L("conv.failure.modelTimeout");
+  if (/Connection timed out|timed out after/i.test(text)) return L("conv.failure.networkTimeout");
+  if (/token budget exhausted/i.test(text)) return L("conv.pause.budgetGeneric");
+  return sanitizeConversationText(text) || L("conv.failure.generic");
+}
 
 export type ConversationTurnView = {
   id: string;
@@ -377,7 +445,7 @@ export function buildConversationTurns({
     });
   });
 
-  return turns;
+  return finalizeConversationTurns(turns);
 }
 
 export function isUserFacingConversationEvent(eventType: string | null | undefined): boolean {
@@ -410,6 +478,16 @@ export function isOperationalConversationEvent(eventType: string | null | undefi
     "handoffs.previewed",
     "agent_runtime.host_stage_run_completed",
     "agent_runtime.host_stage_materialized",
+    "agent_runtime.host_stage_node_executed",
+    "agent_runtime.host_stage_observation_feedback",
+    "agent_action.candidates_created",
+    "host_run.paused",
+    "host_run.resumed",
+    "host_run.started",
+    "host_run.completed",
+    "host_run.failed",
+    "host_run.cancelled",
+    "report.draft_created",
     "agent_runtime.tool_loop_turn_recorded",
     "agent_runtime.model_call_queued",
     "agent_runtime.model_call_started",
@@ -700,7 +778,134 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
         ? nextActionLabel(String(payload.next_action), L)
         : cleanStructuredAgentSummary(String(payload.current_node || payload.summary || "")) || L("generated.eventRecordedFullFieldsAreAvailableInReportsAndAdvancedAuditDetails"),
       time: event.created_at,
-      tags: [...baseTags, status].filter(Boolean),
+      tags: [...baseTags, statusLabel(status, L)].filter(Boolean),
+    };
+  }
+
+  // ── Stage-2 host runtime: spawn / step / pause / failure ────────────────────
+  if (eventType === "agent_runtime.task_created") {
+    const task = payload.task && typeof payload.task === "object" ? payload.task as Record<string, unknown> : {};
+    const metadata = task.metadata && typeof task.metadata === "object" ? task.metadata as Record<string, unknown> : {};
+    const envelope = metadata.agent_execution_envelope && typeof metadata.agent_execution_envelope === "object"
+      ? metadata.agent_execution_envelope as Record<string, unknown>
+      : {};
+    const budget = envelope.budget && typeof envelope.budget === "object" ? envelope.budget as Record<string, unknown> : {};
+    const objective = cleanText(String(envelope.objective || task.objective || ""));
+    const nodeTitle = cleanText(String(metadata.host_stage_node_title || ""));
+    const hasParent = Boolean(String(task.parent_task_id || ""));
+    return {
+      id: event.event_id,
+      role: "agent",
+      title: L("conv.subagent.title"),
+      tone: "ready",
+      body: objective,
+      time: event.created_at,
+      tags: [roleLabel(String(task.agent_role || ""), L), phaseLabel(String(task.phase || ""), L)].filter(Boolean),
+      details: (
+        <SubagentCard
+          title={nodeTitle || cleanText(String(task.title || "")) || L("conv.subagent.title")}
+          objective={objective}
+          role={roleLabel(String(task.agent_role || ""), L)}
+          phase={phaseLabel(String(task.phase || ""), L)}
+          parentLabel={hasParent ? L("conv.subagent.hasParent") : ""}
+          evidenceCount={arrayField(task.evidence_refs).length}
+          toolBudget={Number(budget.max_tool_calls || 0)}
+          L={L}
+        />
+      ),
+    };
+  }
+
+  if (eventType === "agent_runtime.host_stage_node_executed") {
+    const nodeId = cleanText(String(payload.node_id || ""));
+    const status = cleanText(String(payload.status || "completed"));
+    const summary = cleanText(String(payload.summary || ""));
+    const nextAction = cleanText(String(payload.next_action || ""));
+    const blockers = arrayField(payload.blockers);
+    const failed = /fail|error|blocked/i.test(status);
+    const entry: StepChainEntry = {
+      key: event.event_id,
+      title: nodeDisplayName(nodeId, L),
+      description: summary || undefined,
+      status: failed ? "error" : /running|started/i.test(status) ? "loading" : "success",
+      detail: nextAction ? nextActionLabel(nextAction, L) : undefined,
+    };
+    return {
+      id: event.event_id,
+      role: "system",
+      title: L("conv.step.title"),
+      tone: failed ? "warn" : "ok",
+      body: summary || nextActionLabel(nextAction, L),
+      time: event.created_at,
+      tags: [statusLabel(status, L), blockers.length ? `${L("generated.blocker")} ${blockers.length}` : ""].filter(Boolean),
+      details: <StepChainCard entries={[entry]} L={L} />,
+    };
+  }
+
+  if (eventType === "host_run.paused" || eventType === "host_run.resumed" || eventType === "host_run.started") {
+    const paused = eventType === "host_run.paused";
+    const humanReason = pauseReasonText(String(payload.reason || payload.message || ""), L);
+    return {
+      id: event.event_id,
+      role: "system",
+      title: paused ? L("conv.event.hostRunPaused") : eventType === "host_run.resumed" ? L("conv.event.hostRunResumed") : L("conv.event.hostRunStarted"),
+      tone: paused ? "warn" : "ready",
+      body: humanReason,
+      time: event.created_at,
+      tags: [statusLabel(String(payload.status || ""), L), humanReason ? L("conv.failure.reason") : ""].filter(Boolean),
+      details: humanReason ? <NoticeCard tone={paused ? "warn" : "info"} title={paused ? L("conv.event.hostRunPaused") : L("conv.event.hostRunResumed")} detail={humanReason} L={L} /> : undefined,
+    };
+  }
+
+  if (eventType === "agent_runtime.model_call_failed" || eventType === "agent_runtime.tool_call_failed") {
+    const errorMessage = cleanText(String(payload.error_message || ""));
+    const summary = cleanText(String(payload.summary || ""));
+    const reason = humanizeFailureText(summary || errorMessage, L);
+    const retryable = Boolean(payload.retryable);
+    return {
+      id: event.event_id,
+      role: "system",
+      title: L("generated.failed"),
+      tone: "danger",
+      body: reason,
+      time: event.created_at,
+      tags: [statusLabel("failed", L), retryable ? L("conv.failure.yes") : L("conv.failure.no")].filter(Boolean),
+      details: (
+        <FailureCard
+          title={eventType === "agent_runtime.model_call_failed" ? L("cockpit.activity.event.modelFailed") : L("cockpit.activity.event.toolFailed")}
+          reason={reason}
+          category={cleanText(String(payload.failure_stage || payload.error_type || ""))}
+          retryable={retryable}
+          attempts={Number(payload.metadata && typeof payload.metadata === "object" ? (payload.metadata as Record<string, unknown>).fallback_count || 0 : 0)}
+          retryLabel=""
+          L={L}
+        />
+      ),
+    };
+  }
+
+  if (eventType === "agent_action.candidates_created") {
+    const candidates = Array.isArray(payload.candidates) ? payload.candidates.length : arrayField(payload.candidate_ids).length;
+    return {
+      id: event.event_id,
+      role: "agent",
+      title: L("conv.event.actionCandidates"),
+      tone: "ready",
+      body: L("conv.candidates.body", { count: candidates || 1 }),
+      time: event.created_at,
+      tags: baseTags,
+    };
+  }
+
+  if (eventType === "report.draft_created") {
+    return {
+      id: event.event_id,
+      role: "agent",
+      title: L("conv.event.reportDraft"),
+      tone: "ok",
+      body: L("conv.report.draftBody"),
+      time: event.created_at,
+      tags: baseTags,
     };
   }
 

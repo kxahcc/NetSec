@@ -23,6 +23,7 @@ import type {
   AgentToolLoopHistoryResponse,
 } from "../../types";
 import { compact, runtimeTaskTone } from "../../ui-format";
+import { formatDuration, formatTokenCount, toolDisplayName } from "../../components/agent-conversation-parts";
 import type { Localizer } from "./cockpitTypes";
 import { getSessionDisplayStatus, hasLiveTaskExecution } from "./session-control-capabilities";
 
@@ -399,10 +400,16 @@ function modelCallSummary(event: AgentEvent, L: Localizer): string {
   const cache = cleanText(String(payload.cache_status || "unknown"));
   const error = cleanText(String(payload.error_message || ""));
   const summary = cleanText(String(payload.summary || ""));
+  const usage = payload.usage && typeof payload.usage === "object" ? payload.usage as Record<string, unknown> : {};
+  const total = Number(usage.total_tokens || 0);
+  const hit = Number(usage.prompt_cache_hit_tokens || usage.cached_prompt_tokens || 0);
+  const hitRatio = total > 0 ? Math.round((hit / total) * 100) : 0;
   const route = [provider, model].filter(Boolean).join(" / ");
   const metrics = [
     duration > 0 ? `${duration} ms` : "",
-    cache && cache !== "unknown" ? `${L("cockpit.activity.cache")} ${cache}` : "",
+    total > 0 ? `${L("generated.analyticsTokens")} ${formatTokenCount(total)}` : "",
+    cache && cache !== "unknown" ? `${L("cockpit.activity.cache")} ${cache === "hit" ? L("conv.cache.hit") : cache === "miss" ? L("conv.cache.miss") : cache}` : "",
+    hitRatio > 0 ? `${L("conv.cache.hitRate")} ${hitRatio}%` : "",
   ].filter(Boolean).join(" · ");
   return [route, summary || error, metrics].filter(Boolean).join(" · ") || eventTypeLabel(event.event_type, L);
 }
@@ -417,16 +424,19 @@ function toolCallSummary(event: AgentEvent, L: Localizer): string {
   const duration = Number(payload.duration_ms || 0);
   const lifecycleStatus = event.event_type.replace("agent_runtime.tool_call_", "");
   const command = commandText(metadata.command) || commandText(metadata.requested_command);
+  // Commands can be multi-hundred-character shell scripts: keep only a short
+  // recognisable head and never dump the whole script into the headline card.
+  const commandHead = command && command.length <= 96 ? command : command ? `${compact(command, 72)}…` : "";
   const returncode = metadata.returncode === undefined || metadata.returncode === null
     ? ""
     : `exit ${String(metadata.returncode)}`;
   return [
-    tool,
+    toolDisplayName(tool, L),
     statusLabel(lifecycleStatus, L),
-    command,
+    commandHead,
     returncode,
-    summary,
-    duration > 0 ? `${duration} ms` : "",
+    compact(summary, 120),
+    duration > 0 ? `${formatDuration(duration)}` : "",
   ].filter(Boolean).join(" · ");
 }
 

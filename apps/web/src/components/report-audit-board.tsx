@@ -10,6 +10,7 @@ import { Badge, Empty, Panel } from "./ui";
 import { AdvancedSection } from "./product-workspace";
 import { useI18n } from "../i18n";
 import { compact } from "../ui-format";
+import { normalizeReportMarkdown } from "./report-display";
 import type { AgentEvent, EvidenceReference, ReportResponse } from "../types";
 
 type EventFeedTransport = "websocket" | "sse" | "poll";
@@ -47,7 +48,9 @@ export function ReportPanel({
           </div>
           {mature ? (
             <article id="report-print-area" className="report-markdown">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{report.markdown}</ReactMarkdown>
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                {normalizeReportMarkdown(report.markdown, L)}
+              </ReactMarkdown>
             </article>
           ) : (
             <Alert

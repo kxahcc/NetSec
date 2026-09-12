@@ -1,0 +1,78 @@
+/**
+ * Display-only normalisation for generated report markdown.
+ *
+ * The report writer emits contract-shaped tables (`mission_id`, `snapshot_id`,
+ * `evidence_web_surface_…`).  Operators read the report, not the contract, so
+ * the view layer translates the known machine headers and replaces internal
+ * identifiers with human tokens.  The underlying document is untouched.
+ */
+export type ReportLocalizer = (key: string, params?: Record<string, string | number | boolean>) => string;
+
+const HEADER_LABELS: Record<string, string> = {
+  mission_id: "report.head.missionId",
+  mission_type: "report.head.missionType",
+  title: "report.head.title",
+  report_status: "report.head.reportStatus",
+  report_id: "report.head.reportId",
+  report_revision: "report.head.reportRevision",
+  snapshot_id: "report.head.snapshotId",
+  allowed_roots: "report.head.allowedRoots",
+  risk_mode: "report.head.riskMode",
+  denied_patterns: "report.head.deniedPatterns",
+  credential_ref_count: "report.head.credentialRefCount",
+  created_at: "report.head.createdAt",
+  asset_id: "report.head.assetId",
+  type: "report.head.type",
+  value: "report.head.value",
+  status: "report.head.status",
+  source_count: "report.head.sourceCount",
+  observed_at: "report.head.observedAt",
+};
+
+const ID_TOKENS: Array<[RegExp, string]> = [
+  [/evidence_[a-z0-9_]{6,}/gi, "report.mask.evidence"],
+  [/reportdoc_[a-z0-9_:]+/gi, "report.mask.report"],
+  [/ev_tool_[a-z0-9_]{4,}/gi, "report.mask.evidence"],
+  [/mission_[a-z0-9_]{6,}/gi, "report.mask.mission"],
+  [/scope_[a-z0-9_]{6,}/gi, "report.mask.snapshot"],
+  [/asset_(url|subdomain|ip|host)_[a-z0-9_]{4,}/gi, "report.mask.asset"],
+  [/host_asset_[a-z0-9_]{6,}/gi, "report.mask.run"],
+  [/host_run_[a-z0-9_]{6,}/gi, "report.mask.run"],
+  [/graph_run_[a-z0-9_]{6,}/gi, "report.mask.run"],
+  [/sha256:[0-9a-f]{16,}/gi, "report.mask.checksum"],
+  [/\b[0-9a-f]{40,}\b/gi, "report.mask.checksum"],
+  [/task\.[a-z0-9_.]{8,}/gi, "report.mask.task"],
+  [/operator\.[a-z0-9_.]{8,}/gi, "report.mask.task"],
+  [/toolenv_[a-z0-9_]{4,}/gi, "report.mask.evidence"],
+];
+
+function headerize(value: string, L: ReportLocalizer): string {
+  const key = value.trim().toLowerCase();
+  const labelKey = HEADER_LABELS[key];
+  if (labelKey) return L(labelKey);
+  if (/^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(key)) return key.replace(/_/g, " ");
+  return value;
+}
+
+export function normalizeReportMarkdown(markdown: string, L: ReportLocalizer): string {
+  const source = String(markdown || "");
+  if (!source) return "";
+  const lines = source.split("\n");
+  const out = lines.map((line) => {
+    let text = line;
+    // Localize machine headers row: | mission_id | mission_type | … |
+    if (/^\s*\|/.test(text)) {
+      const cells = text.split("|");
+      if (cells.length > 2 && cells.slice(1, -1).some((cell) => /^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(cell.trim()))) {
+        text = cells
+          .map((cell, index) => (index === 0 || index === cells.length - 1 ? cell : ` ${headerize(cell, L)} `))
+          .join("|");
+      }
+    }
+    for (const [pattern, key] of ID_TOKENS) {
+      text = text.replace(pattern, () => L(key));
+    }
+    return text;
+  });
+  return out.join("\n");
+}

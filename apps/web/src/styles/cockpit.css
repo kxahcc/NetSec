@@ -877,6 +877,166 @@
   margin-top: 0.55rem;
 }
 
+/* ── Conversation part layer (成熟会话形态) ───────────────────────────────── */
+
+.md-block {
+  line-height: 1.55;
+  word-break: break-word;
+}
+
+.md-block > :first-child { margin-top: 0; }
+.md-block > :last-child { margin-bottom: 0; }
+
+.md-block p { margin: 0.25rem 0; }
+
+.md-block table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.4rem 0;
+  font-size: 0.8rem;
+}
+
+.md-block th,
+.md-block td {
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  padding: 0.28rem 0.45rem;
+  text-align: left;
+}
+
+.md-block th { background: rgba(241, 245, 249, 0.9); font-weight: 600; }
+
+.md-block ul,
+.md-block ol { margin: 0.3rem 0; padding-left: 1.15rem; }
+
+.md-block code.md-inline-code {
+  padding: 0.06rem 0.3rem;
+  border-radius: 5px;
+  background: rgba(148, 163, 184, 0.18);
+  font-size: 0.82em;
+}
+
+.md-block .md-code { margin: 0.4rem 0; }
+
+.conv-muted { color: var(--muted); font-size: 0.76rem; }
+.conv-danger { color: var(--danger); }
+.conv-hint { display: block; margin-top: 0.3rem; font-size: 0.74rem; }
+
+.conv-field { display: grid; gap: 0.2rem; }
+
+.conv-field-label {
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.conv-field-value { font-size: 0.82rem; line-height: 1.5; word-break: break-word; }
+
+.conv-arg-list {
+  display: grid;
+  gap: 0.2rem;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 8px;
+  padding: 0.4rem 0.5rem;
+  background: rgba(248, 250, 252, 0.8);
+}
+
+.conv-arg-row {
+  display: grid;
+  grid-template-columns: minmax(6rem, 22%) 1fr;
+  gap: 0.4rem;
+  font-size: 0.79rem;
+}
+
+.conv-arg-key { color: var(--muted); }
+.conv-arg-value { word-break: break-word; }
+
+.conv-tool-card {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid rgba(191, 219, 254, 0.9);
+  border-radius: 12px;
+  background: #f8fbff;
+}
+
+.conv-tool-card.is-failed { border-color: rgba(252, 165, 165, 0.9); background: #fff7f7; }
+
+.conv-tool-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  font-size: 0.84rem;
+}
+
+.conv-tool-head strong { color: var(--ink); }
+
+.conv-detail-collapse .ant-collapse-header,
+.conv-raw-collapse .ant-collapse-header { padding: 0.25rem 0 !important; font-size: 0.8rem; }
+
+.conv-raw-pre {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 0.5rem 0.6rem;
+  border-radius: 6px;
+  background: rgba(241, 245, 249, 0.9);
+  font-size: 0.72rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.conv-artifact-list { display: grid; gap: 0.3rem; }
+
+.conv-evidence-block { display: grid; gap: 0.4rem; }
+
+.conv-repair-list { margin: 0; padding-left: 1.05rem; font-size: 0.82rem; line-height: 1.55; }
+
+.conv-subagent-card {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid rgba(147, 197, 253, 0.85);
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(239, 246, 255, 0.95), rgba(248, 250, 252, 0.95));
+}
+
+.conv-subagent-head { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+
+.conv-step-chain { display: grid; gap: 0.3rem; }
+.conv-step-title { color: var(--muted); font-size: 0.74rem; font-weight: 600; }
+
+.conv-think { margin-top: 0.2rem; }
+
+.conv-notice {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  background: rgba(248, 250, 252, 0.95);
+  font-size: 0.84rem;
+}
+
+.conv-notice.is-warn { border-color: rgba(253, 186, 116, 0.9); background: #fff8ee; }
+.conv-notice.is-danger { border-color: rgba(252, 165, 165, 0.9); background: #fff5f5; }
+.conv-notice.is-ok { border-color: rgba(134, 239, 172, 0.9); background: #f4fdf6; }
+
+.conv-notice-head { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+
+.conv-failure-card,
+.conv-part-frame {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid rgba(252, 165, 165, 0.85);
+  border-radius: 12px;
+  background: #fff7f7;
+}
+
+.conv-failure-head { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+
 .conversation-raw-detail .advanced-product-body {
   padding-bottom: 0.72rem;
 }
