@@ -7,6 +7,7 @@ import type { MenuProps } from "antd";
 
 import { api } from "../../api";
 import { WorkspaceOverview } from "../../components/product-workspace";
+import { Panel } from "../../components/ui";
 import { Badge } from "../../components/ui";
 import { netsecQueryKeys } from "../../product/query-keys";
 import type { PlatformToolInventoryResponse, RuntimeConfigurationStatus } from "../../types";
@@ -22,6 +23,7 @@ import {
 } from "./settings-sections";
 import { ArchivedConversationsCard } from "./ArchivedConversationsCard";
 import { GovernancePanel } from "./GovernancePanel";
+import { CredentialProvidersPanel } from "./CredentialProvidersPanel";
 import { IntelligenceGovernancePanel } from "./IntelligenceGovernancePanel";
 import { ProjectMemoryCard } from "./ProjectMemoryCard";
 import { RuntimeDataSettings } from "./runtime-data-settings";
@@ -200,6 +202,13 @@ export function SettingsPage(props: SettingsPageProps) {
       detail: L("generated.governanceNavDetail"),
     },
     {
+      id: "settings-credentials",
+      title: L("settings.credentialsNavTitle"),
+      ready: true,
+      status: "",
+      detail: L("settings.credentialsNavDetail"),
+    },
+    {
       id: "settings-intel",
       title: L("settings.intel"),
       ready: true,
@@ -306,6 +315,11 @@ export function SettingsPage(props: SettingsPageProps) {
             {activeSection === "settings-archived" ? <ArchivedConversationsCard /> : null}
             {activeSection === "settings-project-memory" ? <ProjectMemoryCard /> : null}
             {isAdmin && activeSection === "settings-governance" ? <GovernancePanel L={L} runAction={runAction} /> : null}
+            {isAdmin && activeSection === "settings-credentials" ? (
+              <Panel id="settings-credentials" title={t("settings.credentialsNavTitle")} eyebrow={t("settings.credentialsEyebrow")} span="span-12">
+                <CredentialProvidersPanel t={t} runAction={runAction} />
+              </Panel>
+            ) : null}
             {isAdmin && activeSection === "settings-intel" ? <IntelligenceGovernancePanel /> : null}
           </main>
         </div>
