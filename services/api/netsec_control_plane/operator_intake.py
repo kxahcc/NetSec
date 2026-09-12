@@ -16,7 +16,7 @@ from netsec_web_intel_agent import DiscoveredAsset, PassiveDiscoveryProfile, Web
 from netsec_web_intel_agent.domains import is_subdomain, registrable_domain
 from netsec_agent_framework import AgentIntakeRoute, AgentIntakeTargetHint, LLMIntakeRouter, route_operator_intake
 
-from .engagements import EngagementCreateRequest
+from .engagements import EngagementCreateRequest, target_shape_problems
 from .localization import ResponseLanguage, response_language_instruction
 from .model_config import ModelAgentRole, RoleModelProviderStatus
 
@@ -274,13 +274,34 @@ def build_operator_intake_plan(
         quotas = quotas.model_copy(update={"deep_test_targets": request.deep_test_target_budget})
     if request.auto_approve_candidates is not None:
         quotas = quotas.model_copy(update={"auto_approve_candidates": request.auto_approve_candidates})
-    root_domains, cidrs, asns = _split_allowed_roots(roots)
+    root_domains, root_urls, cidrs, asns = _split_allowed_roots(roots)
+    # P3: the authorization must name canonical targets.  A host-only root or a
+    # truncated IP ("78.1") looks like scope but yields a handful of assets, so
+    # the plan carries a readable blocker instead of committing it.
+    shape_problems = list(
+        target_shape_problems(
+            root_domains=root_domains,
+            root_urls=root_urls,
+            cidrs=cidrs,
+            asns=asns,
+        )
+    )
+    if targets and all(target.target_type in {"ip", "service"} for target in targets) and not (
+        root_domains or root_urls
+    ):
+        shape_problems.append(
+            "目标只给了裸 IP/服务：请给出带 scheme 与端口的 URL（例如 "
+            "http://192.168.78.1:9100/login.php）或明确网段（CIDR），"
+            "否则 Stage 1 只能枚举出极少数资产。"
+        )
+    blockers.extend(shape_problems)
     engagement_request = EngagementCreateRequest(
         # Planning a natural-language request creates a fresh user task by
         # default. The Web client passes this planned ID back to commit as an
         # idempotency key; identical prompts must not reopen historical tasks.
         engagement_id=request.engagement_id or _new_engagement_id(),
         root_domains=root_domains,
+        root_urls=root_urls,
         cidrs=cidrs,
         asns=asns,
         risk_mode=risk_mode,
@@ -715,10 +736,43 @@ def _allowed_roots_from_targets(targets: Sequence[OperatorIntakeTarget]) -> tupl
         elif target.target_type == "ip":
             roots.append(f"{target.value}/32")
         elif target.target_type == "url" and target.host:
-            _append_domain_root(roots, target.host)
+            origin = _url_origin(target)
+            if origin:
+                # Keep the operator's actual entry point (scheme + host + port)
+                # as the scope root; a host that is a bare IP would otherwise
+                # become an authorization that names no reachable service.
+                roots.append(origin)
+            if not _looks_like_bare_ip(target.host):
+                _append_domain_root(roots, target.host)
         elif target.target_type == "root_domain":
             _append_domain_root(roots, target.value)
     return tuple(_dedupe(roots))
+
+
+def _looks_like_bare_ip(value: str) -> bool:
+    import ipaddress  # noqa: PLC0415 - keep module import light
+
+    try:
+        ipaddress.ip_address(str(value).strip())
+    except ValueError:
+        return False
+    return True
+
+
+def _url_origin(target: OperatorIntakeTarget) -> str:
+    """``http://host:port`` for a URL target, or "" when it cannot be built."""
+
+    scheme = str(target.scheme or "").strip().lower() or "http"
+    if scheme not in {"http", "https"}:
+        return ""
+    host = str(target.host or "").strip()
+    if not host:
+        return ""
+    port = target.port
+    default_port = 443 if scheme == "https" else 80
+    if port and int(port) != default_port:
+        return f"{scheme}://{host}:{int(port)}/"
+    return f"{scheme}://{host}/"
 
 
 def _append_domain_root(roots: list[str], domain: str) -> None:
@@ -744,8 +798,20 @@ def _fallback_roots_from_message(message: str) -> tuple[str, ...]:
     return tuple(_dedupe(roots))
 
 
-def _split_allowed_roots(roots: Sequence[str]) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+def _split_allowed_roots(
+    roots: Sequence[str],
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    """Split intake roots into canonical domain / URL / CIDR / ASN buckets.
+
+    A URL root keeps its scheme and port.  The recorded acceptance run was
+    authorized with a *host-only* root (``192.168.78.1``) because a URL target
+    contributed only ``target.host``; the operator's actual entry point was
+    ``http://192.168.78.1:9100/login.php``.  Keeping the origin makes the
+    authorization say what the operator meant.
+    """
+
     root_domains: list[str] = []
+    root_urls: list[str] = []
     cidrs: list[str] = []
     asns: list[str] = []
     for root in roots:
@@ -756,8 +822,16 @@ def _split_allowed_roots(roots: Sequence[str]) -> tuple[tuple[str, ...], tuple[s
         if _looks_like_cidr(normalized):
             cidrs.append(str(ipaddress.ip_network(normalized, strict=False)))
             continue
+        if normalized.lower().startswith(("http://", "https://")):
+            root_urls.append(normalized)
+            continue
         root_domains.append(normalized.rstrip(".").lower())
-    return tuple(_dedupe(root_domains)), tuple(_dedupe(cidrs)), tuple(_dedupe(asns))
+    return (
+        tuple(_dedupe(root_domains)),
+        tuple(_dedupe(root_urls)),
+        tuple(_dedupe(cidrs)),
+        tuple(_dedupe(asns)),
+    )
 
 
 def _initial_discoveries(targets: Sequence[OperatorIntakeTarget]) -> tuple[DiscoveredAsset, ...]:

@@ -102,18 +102,21 @@ function errorMessage(payload: unknown, fallback: string): string {
     const detail = (payload as { detail?: unknown }).detail;
     if (typeof detail === "string") return detail;
     if (Array.isArray(detail)) {
-      return detail
+      // FastAPI/pydantic validation errors are a list of {loc, msg, type}
+      // objects.  The operator must read a sentence, not the schema path plus
+      // the "Value error," wrapper: the control plane already writes a
+      // readable target-shape message (see engagements.target_shape_problems).
+      const messages = detail
         .map((item) => {
           if (item && typeof item === "object") {
-            const loc = Array.isArray((item as { loc?: unknown }).loc)
-              ? (item as { loc: unknown[] }).loc.join(".")
-              : "";
-            const msg = String((item as { msg?: unknown }).msg || "invalid value");
-            return loc ? `${loc}: ${msg}` : msg;
+            return String((item as { msg?: unknown }).msg || "")
+              .replace(/^Value error,\s*/i, "")
+              .trim();
           }
-          return String(item);
+          return String(item).trim();
         })
-        .join("; ");
+        .filter((item) => item.length > 0);
+      if (messages.length) return messages.join("；");
     }
     if (detail) return JSON.stringify(detail);
   }
