@@ -554,6 +554,8 @@ export interface PlatformToolInventoryItem {
   notes: string;
   repair_hint?: string | null;
   external_mcp_server_id?: string | null;
+  credential_mode?: string;
+  missing_credentials?: string[];
 }
 
 export interface PlatformToolInventoryResponse {

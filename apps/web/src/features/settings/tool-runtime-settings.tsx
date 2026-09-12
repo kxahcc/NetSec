@@ -319,6 +319,18 @@ function ToolStatusTag({ item, L }: { item: PlatformToolInventoryItem; L: Settin
     return <Tag>{L("settings.tools.status.serverDisabled")}</Tag>;
   }
   if (item.layer === "external_mcp" && item.source === "external_mcp_schema") {
+    if ((item.credential_mode || "") === "blocked") {
+      // The server is approved and enabled, but the tool's service has no key:
+      // saying "available with server" here would contradict the Agent catalog,
+      // which already tells the model this tool is blocked.
+      return (
+        <Tag color="orange">
+          {L("settings.tools.status.credentialMissing", {
+            keys: (item.missing_credentials || []).join(", "),
+          })}
+        </Tag>
+      );
+    }
     if (item.callable) return <Tag color="success">{L("settings.tools.status.availableWithServer")}</Tag>;
     if (item.availability === "pending_approval") return <Tag color="gold">{L("settings.tools.status.serverPending")}</Tag>;
     if (item.availability === "invalid") return <Tag color="error">{L("settings.tools.status.serverInvalid")}</Tag>;
