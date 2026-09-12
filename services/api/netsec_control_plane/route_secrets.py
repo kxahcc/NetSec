@@ -7,7 +7,7 @@ from typing import Any
 from netsec_v2_contracts import ContractViolation
 from .mcp_secrets import MCP_SECRET_SPECS, mirror_secret, mirror_secret_store, unmirror_secret
 from .secret_store import normalize_owner
-from .credential_providers import PROVIDERS, provider_rows
+from .credential_providers import PROVIDERS, local_tool_rows, provider_rows
 from .provider_checks import check_reachability, check_usability
 
 
@@ -100,14 +100,22 @@ def register_secrets_routes(
         _require_admin()
         configured = set(active_secret_store.list_names())
         rows = provider_rows(configured=tuple(configured))
+        # Local tools (ZAP / Metasploit / Burp) belong in the same list: they are
+        # services too, they ship with working local defaults, and their secrets
+        # live in the same store.
+        rows.extend(local_tool_rows(configured=tuple(configured)))
         for row in rows:
             row["keys"] = [
                 {
-                    "name": name,
-                    "configured": name in configured,
-                    "required": name in (row.get("required_keys") or ()),
+                    "name": item.get("name") if isinstance(item, dict) else item,
+                    "configured": (item.get("configured") if isinstance(item, dict) else item in configured),
+                    "required": (
+                        item.get("required")
+                        if isinstance(item, dict)
+                        else item in (row.get("required_keys") or ())
+                    ),
                 }
-                for name in (row.get("keys") or ())
+                for item in (row.get("keys") or ())
             ]
         return {"providers": rows, "public_sources": _public_sources()}
 

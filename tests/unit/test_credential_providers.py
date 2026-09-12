@@ -108,3 +108,25 @@ def test_provider_rows_report_state_and_where_to_get_keys() -> None:
     assert rows["nvd"]["state"] == "degraded"
     assert rows["shodan"]["source_url"].startswith("https://")
     assert "public" not in rows
+
+
+def test_local_tools_ship_with_working_defaults() -> None:
+    """"Local tools are the system's own: ZAP and Metasploit come ready.
+
+    Their defaults live in configs/runtime.defaults.yaml (loopback-only RPC
+    password ``netsec-pass``, local ZAP key), so their state starts at ready and
+    an operator only overrides the secret through MSF_RPC_PASS /
+    NETSEC_ZAP_API_KEY.
+    """
+
+    from netsec_control_plane.credential_providers import local_tool_rows
+
+    rows = {row["provider_id"]: row for row in local_tool_rows(configured=())}
+    assert rows["local:metasploit"]["state"] == "ready"
+    assert rows["local:metasploit"]["address"] == "127.0.0.1:55552"
+    assert rows["local:zap"]["state"] == "ready"
+    assert rows["local:zap"]["address"] == "http://127.0.0.1:8080"
+    assert rows["local:zap"]["keys"][0]["name"] == "NETSEC_ZAP_API_KEY"
+    # Burp is disabled by default and therefore reported as such, not as "broken".
+    assert rows["local:burp"]["state"] == "disabled"
+    assert "本地默认凭据已就绪" in rows["local:zap"]["purpose"]
