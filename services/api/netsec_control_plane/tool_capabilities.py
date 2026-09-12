@@ -789,7 +789,15 @@ def _build_platform_tool_inventory(
         items.append(
             PlatformToolInventoryItem(
                 item_id=f"binary:{binary}",
-                title=binary,
+                # A binary that belongs to a local service integration is titled
+                # with that service, so an operator searching for "Metasploit"
+                # or "ZAP" finds the row instead of only seeing "msfconsole" /
+                # "zaproxy" and concluding the tool is missing.
+                title=(
+                    f"{str(integration['label'])}（{binary}）"
+                    if integration is not None
+                    else binary
+                ),
                 layer="kali_binary",
                 source="adapter_dependency",
                 category=str(tools[0].category or "unknown"),

@@ -493,36 +493,59 @@ def _local_usability(provider_id: str, keys: dict[str, str]) -> dict[str, Any]:
         username = str(config.get("username") or "msf")
         if kind != "tcp":
             return _result(provider_id, "usable", "unknown", "no RPC endpoint configured")
-        payload = json.dumps(
-            {"jsonrpc": "2.0", "method": "auth.login", "id": 1, "params": [username, password]}
-        ).encode("utf-8")
-        host, _, port_text = address.partition(":")
-        url = f"http://{host}:{port_text or 55552}{str(config.get('uri') or '/api/')}"
-        # The RPC can be busy.  A socket timeout alone did not bound the call in
-        # practice (a live check hung the operator's button for a minute), so the
-        # probe runs in a worker and is hard-capped here: a busy service is a
-        # fact to report, not a reason to spin.
+        if not password:
+            return _result(provider_id, "usable", "no_key", "MSF_RPC_PASS is not configured")
+        # Probe through the *same client the adapters use*.  Metasploit's RPC is
+        # MessagePack (``Content-Type: binary/message-pack``, body
+        # ``["auth.login", user, password]``); an earlier hand-rolled JSON-RPC
+        # request made msfrpcd answer ``500 Invalid Content Type``, which the
+        # console then reported as a credential/verification failure.  A probe
+        # that does not speak the adapter's protocol is not evidence.
         from concurrent.futures import ThreadPoolExecutor
         from concurrent.futures import TimeoutError as FutureTimeoutError
 
-        def _rpc_auth() -> str:
-            request = urllib.request.Request(
-                url, data=payload, method="POST", headers={"Content-Type": "application/json"}
-            )
-            with urllib.request.urlopen(request, timeout=5) as response:
-                return response.read().decode("utf-8", errors="replace")[:200]
+        from agent.integrations.metasploit import (
+            MetasploitRPCClient,
+            MetasploitRPCConfig,
+            MetasploitRPCError,
+            MetasploitRPCUnavailable,
+        )
 
+        rpc_config = MetasploitRPCConfig(
+            host=str(config.get("host") or "127.0.0.1"),
+            port=int(config.get("port") or 55552),
+            ssl=bool(config.get("ssl", False)),
+            uri=str(config.get("uri") or "/api/"),
+            username=username,
+            password=password,
+        )
+
+        def _rpc_auth() -> str:
+            client = MetasploitRPCClient(rpc_config)
+            return client.login()
+
+        # The RPC can be busy; the worker keeps the operator's button bounded.
         with ThreadPoolExecutor(max_workers=1) as pool:
             try:
-                body = pool.submit(_rpc_auth).result(timeout=6)
+                token = pool.submit(_rpc_auth).result(timeout=8)
             except FutureTimeoutError:
                 return _result(
-                    provider_id, "usable", "failed", "RPC did not answer within 6s (service busy or not ready)"
+                    provider_id, "usable", "failed", "RPC did not answer within 8s (service busy or not ready)"
+                )
+            except MetasploitRPCUnavailable as exc:
+                return _result(provider_id, "usable", "failed", f"RPC unreachable: {exc}")
+            except MetasploitRPCError as exc:
+                return _result(
+                    provider_id, "usable", "failed", f"credential rejected: {str(exc)[:160]}"
                 )
             except Exception as exc:  # noqa: BLE001 - failure to authenticate is the answer
                 return _result(provider_id, "usable", "failed", f"{type(exc).__name__}: {exc}")
-        accepted = '"result":true' in body.replace(" ", "") or '"result": true' in body
-        return _result(provider_id, "usable", "usable" if accepted else "failed", f"auth.login {body[:120]}")
+        return _result(
+            provider_id,
+            "usable",
+            "usable" if token else "failed",
+            f"auth.login ok via {rpc_config.uri} (message-pack RPC)",
+        )
     if tool_id == "burp" and address:
         # The Burp REST API (the same client the adapters use) answers
         # ``GET /burp/status``.  Probing it is what turns "已启用但不知道行不行"
