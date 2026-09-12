@@ -9,6 +9,8 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .mcp_secrets import configured_secret_names, secret_names_for
+
 MCP_CONNECTOR_SCHEMA_VERSION = "netsec.mcp_connectors/3"
 MCP_TRANSPORTS = ("stdio", "http")
 MCP_RISK_LEVELS = ("low", "medium", "high")
@@ -613,6 +615,34 @@ def _validate_connector(connector: MCPConnectorDocument) -> tuple[MCPConnectorVa
             remediation="Probe the server tool catalog, then approve the MCP server before enabling it for Agent use.",
         )
     )
+    # Credential visibility: an operator must be able to see which keys this
+    # connector consumes and whether each one is actually present in the file
+    # the launcher reads - otherwise "configured in the console" and "used by
+    # the process" can drift apart without anybody noticing.  Names only; never
+    # the values.
+    required_secrets = secret_names_for(connector.server_id)
+    if required_secrets:
+        configured = set(configured_secret_names())
+        missing = [name for name in required_secrets if name not in configured]
+        checks.append(
+            MCPConnectorValidationCheck(
+                check_id="credential_configuration",
+                status="ok" if not missing else "warn",
+                summary=(
+                    f"Credentials for {connector.server_id}: "
+                    + ", ".join(
+                        f"{name}={'configured' if name in configured else 'missing'}"
+                        for name in required_secrets
+                    )
+                    + "."
+                ),
+                remediation=(
+                    "Save the missing key(s) in Settings > Governance & Automation > Secrets; "
+                    "the control plane mirrors them into runtime/secrets/mcp-connectors.env, which the "
+                    "connector launcher reads. Optional keys only reduce coverage."
+                ),
+            )
+        )
     return tuple(checks)
 
 
@@ -696,4 +726,3 @@ def _require_connector(document: MCPConnectorConfigDocument, server_id: str) -> 
     if connector is None:
         raise ValueError(f"external MCP connector {server_id!r} does not exist")
     return connector
-

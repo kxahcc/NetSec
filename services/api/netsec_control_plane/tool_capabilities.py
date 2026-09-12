@@ -473,7 +473,7 @@ def build_agent_tool_catalog(
         unavailable_tools=unavailable_tools,
         available_unregistered=available_unregistered,
         external_mcp_servers=external_mcp_servers,
-        external_mcp_tools=external_mcp_tools[:max_tools],
+        external_mcp_tools=_fair_external_mcp_slice(external_mcp_tools, max_tools=max_tools),
         group_summaries=group_summaries,
         prompt_instructions=_prompt_instructions(agent_role),
         warnings=tuple(_dedupe_strings(warnings)),
@@ -919,6 +919,49 @@ def _external_mcp_document(raw: Any) -> dict[str, Any]:
     if isinstance(connectors, dict) and isinstance(connectors.get("mcp"), dict):
         return dict(connectors["mcp"])
     return raw
+
+
+def _mcp_server_of_tool_id(tool_id: str) -> str:
+    """Return the server segment of ``external_mcp:<server>:<tool>``."""
+
+    parts = str(tool_id or "").split(":", 2)
+    return parts[1] if len(parts) == 3 and parts[0] == "external_mcp" else ""
+
+
+def _fair_external_mcp_slice(
+    rows: tuple[AgentToolCapability, ...], *, max_tools: int
+) -> tuple[AgentToolCapability, ...]:
+    """Keep every approved external MCP server visible in the agent catalog.
+
+    A plain ``rows[:max_tools]`` slice cut the external list in configuration
+    order, so with three approved connectors the last one (and part of the
+    second) simply disappeared from the agent's catalog: configured, approved,
+    probing fine, invisible to the model.  That is a capability deletion
+    disguised as a size cap.
+
+    Approved connectors are an operator decision, so the budget scales with the
+    number of servers (bounded by a hard ceiling) and the slice is round-robin
+    per server, which keeps a fair share even when the ceiling is reached.
+    """
+
+    if not rows:
+        return ()
+    by_server: dict[str, list[AgentToolCapability]] = {}
+    for row in rows:
+        by_server.setdefault(_mcp_server_of_tool_id(row.tool_id), []).append(row)
+    if len(by_server) <= 1:
+        return tuple(rows[: max(max_tools, 1)])
+    ceiling = min(max(max_tools, 45 * len(by_server)), 240)
+    if len(rows) <= ceiling:
+        return tuple(rows)
+    ordered: list[AgentToolCapability] = []
+    index = 0
+    while len(ordered) < ceiling and any(index < len(items) for items in by_server.values()):
+        for items in by_server.values():
+            if index < len(items) and len(ordered) < ceiling:
+                ordered.append(items[index])
+        index += 1
+    return tuple(ordered)
 
 
 def _external_mcp_capabilities(

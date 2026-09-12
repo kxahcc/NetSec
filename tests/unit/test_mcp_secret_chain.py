@@ -1,0 +1,127 @@
+"""A key saved in the console must reach the MCP process that needs it.
+
+Measured defect: Web Settings wrote MCP keys into the encrypted secret store and
+nothing ever copied them into ``runtime/secrets/mcp-connectors.env``, which is
+the only file the stdio launcher reads.  The console said "configured", the
+connector started without its token, and no error was raised anywhere.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+from netsec_control_plane.mcp_secrets import (  # noqa: E402
+    MCP_CONNECTOR_SECRETS,
+    configured_secret_names,
+    connectors_needing,
+    is_mcp_secret_name,
+    mirror_secret,
+    mirror_secret_store,
+    parse_dotenv,
+    secret_names_for,
+    unmirror_secret,
+)
+
+LAUNCHER = (
+    Path(__file__).resolve().parents[2]
+    / "deploy"
+    / "scripts"
+    / "kali"
+    / "run-mcp-connector.sh"
+)
+
+
+class _Store:
+    def __init__(self, values: dict[str, str]) -> None:
+        self._values = dict(values)
+
+    def get_secret(self, name: str) -> str:
+        return self._values.get(name, "")
+
+    def set_secret(self, name: str, value: str) -> None:
+        self._values[name] = value
+
+
+def test_the_launcher_and_the_control_plane_agree_on_secret_names() -> None:
+    """A drift here silently drops a credential, so it is pinned."""
+
+    script = LAUNCHER.read_text(encoding="utf-8")
+    for connector, names in MCP_CONNECTOR_SECRETS.items():
+        block = re.search(
+            rf"{re.escape(connector)}\)\s*\n\s*ALLOWED_SECRET_NAMES=\(([^)]*)\)", script
+        )
+        assert block is not None, f"launcher has no secret list for {connector}"
+        declared = tuple(block.group(1).split())
+        assert declared == names, f"{connector}: launcher={declared} python={names}"
+
+
+def test_a_saved_mcp_key_is_mirrored_into_the_launcher_dotenv(tmp_path: Path) -> None:
+    secret_file = tmp_path / "mcp-connectors.env"
+
+    assert mirror_secret("GITHUB_TOKEN", "ghp_example", path=secret_file) is True
+    assert mirror_secret("SHODAN_API_KEY", "shodan_example", path=secret_file) is True
+    # A model-provider key must never leak into the MCP dotenv.
+    assert mirror_secret("DEEPSEEK_API_KEY", "sk-example", path=secret_file) is False
+    # Empty values are not "configured".
+    assert mirror_secret("NVD_API_KEY", "", path=secret_file) is False
+
+    assert parse_dotenv(secret_file.read_text(encoding="utf-8")) == {
+        "GITHUB_TOKEN": "ghp_example",
+        "SHODAN_API_KEY": "shodan_example",
+    }
+    assert configured_secret_names(path=secret_file) == ("GITHUB_TOKEN", "SHODAN_API_KEY")
+
+    assert unmirror_secret("GITHUB_TOKEN", path=secret_file) is True
+    assert configured_secret_names(path=secret_file) == ("SHODAN_API_KEY",)
+
+
+def test_startup_sync_makes_preexisting_console_keys_effective(tmp_path: Path) -> None:
+    secret_file = tmp_path / "mcp-connectors.env"
+    store = _Store({"GITHUB_TOKEN": "ghp_old", "VT_API_KEY": "vt_key"})
+
+    summary = mirror_secret_store(store, path=secret_file)
+
+    assert "GITHUB_TOKEN" in summary["mirrored"]
+    assert "VT_API_KEY" in summary["mirrored"]
+    assert set(configured_secret_names(path=secret_file)) == {"GITHUB_TOKEN", "VT_API_KEY"}
+    # Names nobody configured are reported, not invented.
+    assert "osint:SHODAN_API_KEY" in summary["missing"]
+    assert secret_names_for("osint")[0] == "SHODAN_API_KEY"
+    assert connectors_needing("GITHUB_TOKEN") == ("github-security", "cve")
+    assert is_mcp_secret_name("CENSYS_API_ID") is True
+    assert is_mcp_secret_name("DEEPSEEK_API_KEY") is False
+
+
+def test_connector_checks_report_which_credentials_are_present(monkeypatch, tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from netsec_control_plane import mcp_config
+
+    secret_file = tmp_path / "mcp-connectors.env"
+    mirror_secret("GITHUB_TOKEN", "ghp_example", path=secret_file)
+    monkeypatch.setenv("NETSEC_MCP_SECRET_FILE", str(secret_file))
+
+    connector = mcp_config.MCPConnectorDocument(
+        server_id="github-security",
+        enabled=True,
+        transport="stdio",
+        command=("bash", "run-mcp-connector.sh", "github-security"),
+        url=None,
+        approval_status="approved",
+    )
+    checks = mcp_config._validate_connector(connector)
+    credential = next((item for item in checks if item.check_id == "credential_configuration"), None)
+    assert credential is not None, "the console must show which keys the connector needs"
+    assert "GITHUB_TOKEN=configured" in credential.summary
+
+    # A connector whose key is absent reports it as missing instead of silent.
+    monkeypatch.delenv("NETSEC_MCP_SECRET_FILE", raising=False)
+    monkeypatch.setenv("NETSEC_MCP_SECRET_FILE", str(tmp_path / "empty.env"))
+    missing_checks = mcp_config._validate_connector(connector)
+    missing = next(item for item in missing_checks if item.check_id == "credential_configuration")
+    assert "GITHUB_TOKEN=missing" in missing.summary
+    assert missing.status == "warn"

@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -127,6 +127,102 @@ _LLM_ROUTE_OVERLAY_FIELDS = frozenset(
     }
 )
 
+_START_PHASES = (
+    "asset_discovery",
+    "scope_confirmation",
+    "web_surface_assessment",
+    "host_pentest_direct_review",
+)
+_AGENT_ROLES = ("supervisor", "web_asset_intelligence", "host_pentest")
+_INTENTS = (
+    "external_asset_discovery",
+    "web_surface_assessment",
+    "direct_host_pentest_review",
+    "mixed_or_unclear",
+)
+_STRING_LIST_OVERLAY_FIELDS = ("service_hints", "route_factors", "warnings", "blockers", "next_actions")
+_BOOL_OVERLAY_FIELDS = (
+    "requires_scope_confirmation",
+    "should_seed_candidate_assets",
+    "direct_host_requires_web_assessment",
+)
+_REJECTED = object()
+
+
+def _coerce_overlay(raw: Mapping[str, Any] | None) -> tuple[dict[str, Any], list[str]]:
+    """Adopt each usable overlay field on its own merits.
+
+    The overlay used to be merged as-is and validated as one object, so a single
+    un-coercible value (a percentage confidence, a bare string where a list was
+    expected, a phase name with different spelling) discarded the model's entire
+    intake interpretation and silently fell back to the deterministic route -
+    the ``invalid_llm_fallback`` seen on a real run.  Each field is converted
+    here; only the fields that cannot be understood are dropped, and they are
+    named in a warning so the operator can see what was ignored.
+    """
+
+    overlay: dict[str, Any] = {}
+    rejected: list[str] = []
+    for key, value in (raw or {}).items():
+        if key not in _LLM_ROUTE_OVERLAY_FIELDS or value is None:
+            continue
+        converted = _coerce_overlay_field(key, value)
+        if converted is _REJECTED:
+            rejected.append(str(key))
+            continue
+        overlay[str(key)] = converted
+    return overlay, rejected
+
+
+def _coerce_overlay_field(key: str, value: Any) -> Any:
+    if key == "recommended_start_phase":
+        return _coerce_literal(value, _START_PHASES)
+    if key == "recommended_agent_role":
+        return _coerce_literal(value, _AGENT_ROLES)
+    if key == "inferred_intent":
+        return _coerce_literal(value, _INTENTS)
+    if key == "routing_confidence":
+        try:
+            confidence = float(value)
+        except (TypeError, ValueError):
+            return _REJECTED
+        if 1.0 < confidence <= 100.0:
+            confidence = confidence / 100.0
+        return min(1.0, max(0.0, confidence))
+    if key == "extracted_ports":
+        ports: list[int] = []
+        for item in value if isinstance(value, (list, tuple)) else (value,):
+            try:
+                port = int(str(item).strip())
+            except (TypeError, ValueError):
+                continue
+            if 1 <= port <= 65535 and port not in ports:
+                ports.append(port)
+        return tuple(ports) if ports else _REJECTED
+    if key in _STRING_LIST_OVERLAY_FIELDS:
+        items = value if isinstance(value, (list, tuple)) else (value,)
+        texts = tuple(str(item).strip() for item in items if str(item).strip())
+        return texts if texts else _REJECTED
+    if key in _BOOL_OVERLAY_FIELDS:
+        return _coerce_bool(value)
+    return str(value)
+
+
+def _coerce_literal(value: Any, allowed: tuple[str, ...]) -> Any:
+    text = str(value or "").strip().lower()
+    return text if text in allowed else _REJECTED
+
+
+def _coerce_bool(value: Any) -> Any:
+    if isinstance(value, bool):
+        return value
+    text = str(value or "").strip().lower()
+    if text in {"true", "yes", "1"}:
+        return True
+    if text in {"false", "no", "0"}:
+        return False
+    return _REJECTED
+
 
 def route_operator_intake(
     message: str,
@@ -161,11 +257,7 @@ def route_operator_intake(
         return fallback
     try:
         raw = llm_router(prompt, _json_schema_hint())
-        overlay = {
-            key: value
-            for key, value in (raw or {}).items()
-            if key in _LLM_ROUTE_OVERLAY_FIELDS and value is not None
-        }
+        overlay, rejected_fields = _coerce_overlay(raw)
         route = AgentIntakeRoute.model_validate(
             {
                 **fallback.model_dump(mode="python"),
@@ -176,6 +268,19 @@ def route_operator_intake(
                 "llm_prompt_fingerprint": prompt_fingerprint,
             }
         )
+        if rejected_fields:
+            route = route.model_copy(
+                update={
+                    "warnings": (
+                        *route.warnings,
+                        (
+                            f"LLM intake router 的以下字段无法解析，已忽略：{', '.join(sorted(rejected_fields))}。"
+                            if response_language == "zh-CN"
+                            else f"LLM intake router fields ignored as unparseable: {', '.join(sorted(rejected_fields))}."
+                        ),
+                    )
+                }
+            )
         if not route.target_hints:
             llm_targets = _coerce_target_hints((raw or {}).get("target_hints"))
             if llm_targets:

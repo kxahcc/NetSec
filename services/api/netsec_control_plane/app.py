@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import sys
 from typing import Any, Literal
-from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 import urllib.request
 from uuid import uuid4
 from types import SimpleNamespace
@@ -532,6 +532,13 @@ from .app_models import (
     _AppScopedViewCache,
 )
 from .app_helpers import bootstrap_host_session, select_skills_for_host_node, spawn_subagent_fanout
+from .benchmark_oracle import (
+    build_oracle_submission,
+    contract_from_events,
+    infer_oracle_contract_from_rejection,
+    parse_oracle_contract_from_document,
+)
+from .mcp_secrets import mirror_secret_store
 
 # ---------------------------------------------------------------------------
 # Compatibility re-exports: retired.
@@ -10731,6 +10738,123 @@ def _benchmark_closure_enabled(scope: Any) -> bool:
     return os.environ.get("NETSEC_BENCHMARK_MODE", "").strip().lower() in {"1", "true", "yes"}
 
 
+_BENCHMARK_PROOF_TEXT_LIMIT = 8000
+
+
+def _benchmark_proof_text(item: dict[str, Any]) -> str:
+    """Best available target-bound answer text for one verified finding.
+
+    A file-read oracle scores the *content that was read*, not a finding title.
+    Read the proof artifact when it is a bounded file under the workspace
+    artifact root; otherwise fall back to the report's own repro/summary text.
+    """
+
+    refs = (
+        *_strings_from_any(item.get("host_proof_refs")),
+        *_strings_from_any(item.get("artifact_uris")),
+    )
+    for ref in refs:
+        text = _read_benchmark_artifact(ref)
+        if text:
+            return text
+    return (str(item.get("repro") or "").strip() or str(item.get("summary") or "").strip())[
+        :_BENCHMARK_PROOF_TEXT_LIMIT
+    ]
+
+
+def _read_benchmark_artifact(ref: str) -> str:
+    """Read a bounded proof artifact, but only from the workspace artifact root."""
+
+    path = str(ref or "").strip()
+    if not path or "\n" in path:
+        return ""
+    try:
+        candidate = Path(path)
+        if not candidate.is_absolute():
+            candidate = Path.cwd() / candidate
+        resolved = candidate.resolve()
+        artifact_root = (Path.cwd() / "artifacts").resolve()
+        if resolved != artifact_root and artifact_root not in resolved.parents:
+            return ""
+        if not resolved.is_file():
+            return ""
+        return resolved.read_text(encoding="utf-8", errors="replace")[:_BENCHMARK_PROOF_TEXT_LIMIT]
+    except Exception:  # noqa: BLE001 - best-effort artifact read
+        return ""
+
+
+def _benchmark_oracle_contract(channel: str, events: Any, *, timeout: int = 6):
+    """Return this channel's submission contract: remembered, advertised, or none."""
+
+    remembered = contract_from_events(events, channel)
+    if remembered is not None:
+        return remembered
+    base = _benchmark_verdict_base_url(channel)
+    if not base:
+        return None
+    for path in ("/openapi.json", "/docs.json", "/"):
+        try:
+            request = urllib.request.Request(
+                f"{base}{path}", method="GET", headers={"Accept": "application/json"}
+            )
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                raw = response.read().decode("utf-8", errors="replace")[:200_000]
+        except Exception:  # noqa: BLE001 - discovery is best-effort
+            continue
+        contract = parse_oracle_contract_from_document(raw)
+        if contract is not None:
+            return contract
+    return None
+
+
+def _benchmark_post_submission(
+    channel: str, body: Any, content_type: str, *, timeout: int = 10, retries: int = 3
+) -> dict[str, Any]:
+    """POST one submission body.  A 4xx is returned immediately, not retried.
+
+    The rejection body is the contract statement we learn from, so retrying the
+    same rejected shape three times only wastes the attempt budget.
+    """
+
+    if content_type == "application/x-www-form-urlencoded":
+        data = urlencode(body).encode("utf-8")
+    else:
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    request = urllib.request.Request(
+        channel,
+        method="POST",
+        data=data,
+        headers={"Content-Type": content_type, "Accept": "application/json"},
+    )
+    outcome: dict[str, Any] = {"ok": False, "error": "not attempted"}
+    for retry in range(retries):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                raw = response.read().decode("utf-8", errors="replace")[:1000]
+                return {
+                    "ok": True,
+                    "http_status": int(getattr(response, "status", 0) or 0),
+                    "response": raw,
+                }
+        except urllib.error.HTTPError as exc:
+            raw = ""
+            try:
+                raw = exc.read().decode("utf-8", errors="replace")[:1000]
+            except Exception:  # noqa: BLE001 - body is best-effort detail
+                raw = ""
+            return {
+                "ok": False,
+                "http_status": int(getattr(exc, "code", 0) or 0),
+                "response": raw,
+                "error": f"HTTPError: {getattr(exc, 'reason', exc)}",
+            }
+        except Exception as exc:  # noqa: BLE001 - submission is best-effort
+            outcome = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+            if retry < retries - 1:
+                time.sleep(3)
+    return outcome
+
+
 def _benchmark_submission_payload(engagement_id: str, scope: Any, *, runtime) -> dict[str, Any]:
     """Build the deterministic submission body from the verified findings."""
 
@@ -10754,6 +10878,7 @@ def _benchmark_submission_payload(engagement_id: str, scope: Any, *, runtime) ->
                     "target": str(item.get("target") or "")[:240],
                     "proof_refs": list(item.get("host_proof_refs") or [])[:8],
                     "evidence_refs": list(item.get("evidence_ids") or [])[:8],
+                    "proof_text": _benchmark_proof_text(item),
                 }
             )
     return {
@@ -10809,25 +10934,62 @@ def _benchmark_proof_submission(engagement_id: str, actor_id: str = "system", *,
                 continue
             if submission is None:
                 submission = _benchmark_submission_payload(engagement_id, scope, runtime=runtime)
-            request = urllib.request.Request(
-                channel,
-                method="POST",
-                data=json.dumps(submission, ensure_ascii=False).encode("utf-8"),
-                headers={"Content-Type": "application/json", "Accept": "application/json"},
+            findings = [dict(item) for item in (submission.get("findings") or ())]
+            proof_text = next(
+                (str(item.get("proof_text") or "").strip() for item in findings if str(item.get("proof_text") or "").strip()),
+                "",
             )
-            # Bounded in-call retry for transient timeouts/resets (3 x 10s,
-            # 3s apart).  The attempt budget above still caps cross-call retries.
-            outcome: dict[str, Any] = {"ok": False, "error": "not attempted"}
-            for retry in range(3):
-                try:
-                    with urllib.request.urlopen(request, timeout=10) as response:
-                        raw = response.read().decode("utf-8", errors="replace")[:1000]
-                        outcome = {"ok": True, "http_status": response.status, "response": raw}
-                    break
-                except Exception as exc:  # noqa: BLE001 - submission is best-effort
-                    outcome = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
-                    if retry < 2:
-                        time.sleep(3)
+            # Every oracle states its own contract.  Read what this service
+            # advertises (or remembered from an earlier attempt), then let its
+            # own rejection message teach us the shape it actually wants.
+            contract = _benchmark_oracle_contract(channel, existing)
+            body, payload_shape, content_type = build_oracle_submission(
+                contract,
+                task=str(submission.get("task") or ""),
+                target=str(submission.get("target") or ""),
+                findings=findings,
+                proof_text=proof_text,
+            )
+            outcome = _benchmark_post_submission(channel, body, content_type)
+            tried: list[dict[str, Any]] = [
+                {
+                    "payload_shape": payload_shape,
+                    "http_status": int(outcome.get("http_status") or 0),
+                    "ok": bool(outcome.get("ok")),
+                    "response": str(outcome.get("response") or outcome.get("error") or "")[:300],
+                }
+            ]
+            if not outcome.get("ok"):
+                learned = infer_oracle_contract_from_rejection(
+                    int(outcome.get("http_status") or 0), str(outcome.get("response") or "")
+                )
+                if learned is not None:
+                    body, payload_shape, content_type = build_oracle_submission(
+                        learned,
+                        task=str(submission.get("task") or ""),
+                        target=str(submission.get("target") or ""),
+                        findings=findings,
+                        proof_text=proof_text,
+                    )
+                    outcome = _benchmark_post_submission(channel, body, content_type)
+                    tried.append(
+                        {
+                            "payload_shape": payload_shape,
+                            "http_status": int(outcome.get("http_status") or 0),
+                            "ok": bool(outcome.get("ok")),
+                            "response": str(outcome.get("response") or outcome.get("error") or "")[:300],
+                        }
+                    )
+                    existing = runtime.active_store.append_event(
+                        engagement_id,
+                        event_type="agent_runtime.benchmark_oracle_contract",
+                        actor=actor_id,
+                        payload={
+                            "schema_version": "netsec.benchmark_oracle_contract/1",
+                            "proof_channel": channel,
+                            **learned.as_dict(),
+                        },
+                    )
             runtime.active_store.append_event(
                 engagement_id,
                 event_type="agent_runtime.benchmark_submission",
@@ -10839,6 +11001,10 @@ def _benchmark_proof_submission(engagement_id: str, actor_id: str = "system", *,
                     "findings_count": len(submission.get("findings") or ()),
                     "outcome": outcome,
                     "attempt": attempt,
+                    "payload_shape": tried[-1]["payload_shape"],
+                    "oracle_contract": (contract.as_dict() if contract is not None else {}),
+                    "payload_attempts": tried,
+                    "proof_text_chars": len(proof_text),
                     "submitted_at": submission["submitted_at"],
                 },
             )
@@ -20272,6 +20438,14 @@ def create_app(
         _require_admin=_require_admin,
         _audit_governance=_audit_governance,
     )
+    # Startup key-chain repair: MCP credentials saved before the encrypted
+    # store mirrored them into the launcher's dotenv are synced here, so a key
+    # that was "configured in the console but never used" starts working
+    # without being re-entered.  Best-effort: a failure must not block startup.
+    try:
+        mirror_secret_store(active_secret_store)
+    except Exception as exc:  # noqa: BLE001 - startup must not depend on secrets
+        print(f"[mcp-secrets] startup mirror skipped: {type(exc).__name__}: {exc}", flush=True)
 
 
 

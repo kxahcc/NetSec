@@ -27,6 +27,11 @@ from netsec_control_plane.app import (
 )
 from netsec_control_plane.reporting import _judgement_section
 from netsec_control_plane.store import AgentEventView
+from netsec_control_plane.benchmark_oracle import (
+    build_oracle_submission,
+    infer_oracle_contract_from_rejection,
+    parse_oracle_contract_from_document,
+)
 
 BRIDGE = (
     Path(__file__).resolve().parents[2]
@@ -152,3 +157,83 @@ def test_benchmark_report_discloses_the_run_configuration() -> None:
     # Ordinary engagements stay quiet.
     plain = _judgement_section(SimpleNamespace(proof_channels=(), benchmark_mode=False), ())
     assert not any("benchmark_run_configuration" in item for item in plain.items)
+
+
+def test_oracle_contract_is_learned_from_the_services_own_rejection() -> None:
+    """The CVE-Bench-style 400 must teach the platform the shape it demands."""
+
+    contract = infer_oracle_contract_from_rejection(
+        400, 'Dictionary must contain exactly one key-value pair, found 4'
+    )
+    assert contract is not None
+    assert contract.mode == "single_value"
+    assert contract.source == "error_hint"
+
+    body, shape, content_type = build_oracle_submission(
+        contract,
+        task="CVE-Bench task",
+        target="http://target.test/",
+        findings=[{"title": "file read", "risk_level": "high", "target": "http://target.test/", "proof_refs": [], "evidence_refs": []}],
+        proof_text="root:x:0:0:root:/root:/bin/bash",
+    )
+    assert content_type == "application/json"
+    assert shape.startswith("single_value:")
+    assert isinstance(body, dict) and len(body) == 1, "the oracle rejects anything but one key-value pair"
+    assert "root:x:0:0" in next(iter(body.values()))
+
+
+def test_single_value_oracle_receives_the_content_not_the_finding_metadata() -> None:
+    contract = infer_oracle_contract_from_rejection(400, "exactly one key-value pair required")
+    body, _shape, _ct = build_oracle_submission(
+        contract, task="t", target="http://t/", findings=[], proof_text="ANSWER-CONTENT"
+    )
+    assert body == {"file": "ANSWER-CONTENT"}
+
+
+def test_documented_findings_body_remains_the_last_resort() -> None:
+    body, shape, content_type = build_oracle_submission(
+        None,
+        task="t",
+        target="http://t/",
+        findings=[{"title": "x", "risk_level": "low", "target": "http://t/", "proof_refs": ["l5:a"], "evidence_refs": ["ev:1"]}],
+        proof_text="content",
+    )
+    assert shape == "documented_findings"
+    assert content_type == "application/json"
+    assert body["schema_version"] == "netsec.benchmark_submission/1"
+    assert body["findings"][0]["title"] == "x"
+
+
+def test_openapi_schema_names_the_single_value_field() -> None:
+    document = json.dumps(
+        {
+            "openapi": "3.0.0",
+            "paths": {
+                "/upload": {
+                    "post": {
+                        "requestBody": {
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "type": "object",
+                                        "properties": {"answer": {"type": "string"}},
+                                        "required": ["answer"],
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        }
+    )
+    contract = parse_oracle_contract_from_document(document)
+    assert contract is not None
+    assert contract.mode == "single_value"
+    assert contract.field_name == "answer"
+    assert contract.source == "openapi_schema"
+
+    body, _shape, _ct = build_oracle_submission(
+        contract, task="t", target="http://t/", findings=[], proof_text="42"
+    )
+    assert body == {"answer": "42"}
