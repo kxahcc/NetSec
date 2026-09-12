@@ -185,6 +185,7 @@ class SqlControlPlaneStore:
         self.database_url = database_url
         self._mutation_version = 0
         connect_args: dict[str, Any] = {}
+        engine_options: dict[str, Any] = {}
         poolclass: Any = None
         if database_url.startswith("sqlite"):
             # WAL lets readers and the single writer proceed concurrently, and a
@@ -196,11 +197,27 @@ class SqlControlPlaneStore:
             # connection (tests, restarts and file cleanup all rely on this).
             connect_args = {"timeout": 15, "check_same_thread": False}
             poolclass = NullPool
+        else:
+            # Server deployments run FastAPI sync handlers on the AnyIO worker
+            # pool plus the Agent worker daemon and SSE streams.  SQLAlchemy's
+            # default pool (5 + 10 overflow) was exhausted by ordinary console
+            # polling, and every request behind it waited the full 30s
+            # pool_timeout before failing with "QueuePool limit ... reached".
+            # Size the pool for the real concurrency, keep connections warm with
+            # pre-ping, and fail fast instead of stalling a whole page load.
+            engine_options = {
+                "pool_size": 10,
+                "max_overflow": 20,
+                "pool_timeout": 10,
+                "pool_recycle": 1800,
+                "pool_pre_ping": True,
+            }
         self.engine = create_engine(
             database_url,
             future=True,
             connect_args=connect_args,
             poolclass=poolclass,
+            **engine_options,
         )
         if create_schema:
             self.initialize_schema(self.engine)
