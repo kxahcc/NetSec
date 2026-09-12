@@ -19628,6 +19628,53 @@ def create_app(
     app.state.agent_worker_daemon = agent_worker_daemon
     _mount_operator_console(app)
 
+    if enable_background_services:
+        # Warm the expensive read projections a console page needs, so the first
+        # request after a restart does not pay for every cold cache at once
+        # (measured before: the first /system/status needed ~20s and the burst of
+        # reconnecting tabs made it worse).  Runs in a daemon thread and never
+        # fails startup.
+        def _warm_expensive_projections() -> None:
+            import time as _time
+
+            _time.sleep(3)
+            status_warmer = getattr(app.state, "system_status_warm", None)
+            if callable(status_warmer):
+                try:
+                    status_warmer()
+                except Exception:  # noqa: BLE001 - a warm-up must never be fatal
+                    pass
+            try:
+                for record in active_store.list_engagements():
+                    try:
+                        current_mission_projection_with_events(
+                            record.engagement_id,
+                            active_model_config_store=active_model_config_store,
+                            active_store=active_store,
+                            conversations_view_cache=conversations_view_cache,
+                            missions_view_cache=missions_view_cache,
+                        )
+                    except Exception:  # noqa: BLE001 - one bad engagement must not stop warm-up
+                        continue
+            except Exception:  # noqa: BLE001 - never fatal
+                pass
+            try:
+                build_agent_tool_catalog(
+                    agent_role="host_pentest",
+                    current_phase="host_validation",
+                    tools_path=active_settings.tools_path,
+                    mcp_servers_path=active_mcp_connector_store.catalog_path(),
+                    max_tools=64,
+                )
+            except Exception:  # noqa: BLE001 - never fatal
+                pass
+
+        threading.Thread(
+            target=_warm_expensive_projections,
+            name="netsec-projection-warmup",
+            daemon=True,
+        ).start()
+
 
 
 

@@ -387,6 +387,11 @@ def register_system_routes(
             system_status_cache[cache_key] = (time.monotonic(), payload)
         return payload
 
+    # Startup warm-up: the first console request after a restart otherwise pays
+    # for every stage cache being cold at once (knowledge catalog, MCP status,
+    # tool inventory, skills), which is what made the first /system/status slow.
+    app.state.system_status_warm = lambda: _build_system_status()
+
     @app.get("/system/perf:context-assembly")
     def perf_context_assembly() -> dict[str, Any]:
         engagements = active_store.list_engagements()
