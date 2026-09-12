@@ -1966,12 +1966,6 @@ def _coerce_status_code(document: dict[str, Any]) -> int | None:
     return None
 
 
-def _coerce_technology_tuple(value: object) -> tuple[str, ...]:
-    if not isinstance(value, (list, tuple)):
-        return ()
-    return tuple(_dedupe(str(item) for item in value if str(item).strip()))
-
-
 def _materialize_screenshot_hints(
     parsed: ParsedWebSurfaceResult,
     *,

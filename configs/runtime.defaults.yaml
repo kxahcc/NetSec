@@ -13,6 +13,12 @@ runtime_profile:
 # secrets under runtime/secrets, both of which are ignored by Git.
 configuration:
   authority: web_managed_runtime
+  # NOTE: the next two entries are documentation, not enforced switches -- no
+  # code reads them (asserted by scripts/audit_reachability.py). The read-only
+  # guarantee comes from the Web console never writing this file, and the
+  # restart-bound list is operational knowledge for operators performing a
+  # restart. Keep them accurate, but do not treat editing them as a behaviour
+  # change.
   defaults_are_read_only: true
   stores:
     system: runtime/config/system.json

@@ -37,10 +37,24 @@ from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SERVICE_DIRS = (
+# Dead-code judgement is scoped to the V2 runtime.  ``agent/core/orchestrator.py``
+# and friends are the legacy CLI agent (imported by ``agent/cli.py`` and
+# ``agent/ui``), which the V2 control plane does not use; their internal helpers
+# being unreferenced is expected and would only add noise here.
+V2_RUNTIME_DIRS = (
     ROOT / "services" / "api" / "netsec_control_plane",
     ROOT / "services" / "agent-framework" / "netsec_agent_framework",
     ROOT / "services" / "web-intel-agent",
+)
+# Config reads are counted across every reader, legacy included: a key the old
+# CLI still reads is not an unread key.
+CONFIG_READER_DIRS = (
+    ROOT / "agent",
+    ROOT / "packages" / "contracts",
+    *V2_RUNTIME_DIRS,
+)
+SERVICE_DIRS = (
+    *V2_RUNTIME_DIRS,
 )
 SCAN_DIRS = (*SERVICE_DIRS, ROOT / "tests", ROOT / "scripts")
 CONFIG_FILES = (ROOT / "configs" / "runtime.defaults.yaml", ROOT / "configs" / "tool-policy.yaml")
@@ -165,7 +179,9 @@ def main() -> int:
     if not args.code_only:
         config = audit_config_keys()
 
-    if dead:
+    if args.config_only:
+        pass
+    elif dead:
         print(f"unreferenced private helpers ({len(dead)}):")
         for line in dead:
             print(f"  - {line}")

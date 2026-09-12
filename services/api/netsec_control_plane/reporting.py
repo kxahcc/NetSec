@@ -2318,29 +2318,13 @@ def _compact_text(value: str, limit: int) -> str:
     return " ".join(str(value).split())[:limit]
 
 
-def _evidence_section(evidence_refs: tuple[EvidenceReference, ...]) -> ReportSection:
-    return ReportSection(
-        section_id="evidence",
-        title="Evidence references",
-        summary="Target-bound evidence references from Stage 1 Web assessment and synced Stage 2 Host evidence. Raw artifact content is not embedded.",
-        items=_bounded_items(
-            [
-                {
-                    "evidence_id": ref.evidence_id,
-                    "stage": ref.stage.value,
-                    "type": ref.evidence_type.value,
-                    "target": _target_label(ref),
-                    "artifact_uri": ref.artifact_uri,
-                    "artifact_hash": ref.artifact_hash,
-                    "observed_at": ref.observed_at.isoformat(),
-                    "confidence": ref.confidence,
-                }
-                for ref in sorted(evidence_refs, key=lambda ref: ref.observed_at, reverse=True)
-            ]
-        ),
-    )
-
-
+# A whole-document "Evidence references" section builder used to live here. It
+# had no callers: the evidence index is served by the Web evidence browser, and
+# the report writer's finding template points at it ("Evidence References:
+# <Evidence 1, Evidence 2..., see evidence browser>"). The audit report keeps its
+# own host-evidence section because audit output is evidence-centric. Restore
+# this builder only if the *test* report document is meant to carry a full index
+# itself -- dead code did not provide that either.
 def _host_run_section(
     host_runs: tuple[HostRunRecord, ...],
     *,
