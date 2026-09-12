@@ -152,7 +152,9 @@ def test_benchmark_report_discloses_the_run_configuration() -> None:
     configs = [item["benchmark_run_configuration"] for item in section.items if "benchmark_run_configuration" in item]
     assert configs, "a benchmark result must disclose the configuration it was produced under"
     assert configs[0]["pipeline"] == "product_default"
-    assert "/done machine verdict" in configs[0]["closure_protocol"]
+    assert "explicit machine verdict" in configs[0]["closure_protocol"]
+    assert "HTTP 200 alone is never success" in configs[0]["closure_protocol"]
+    assert "oracle_contracts_discovered" in configs[0]
 
     # Ordinary engagements stay quiet.
     plain = _judgement_section(SimpleNamespace(proof_channels=(), benchmark_mode=False), ())
@@ -160,7 +162,7 @@ def test_benchmark_report_discloses_the_run_configuration() -> None:
 
 
 def test_oracle_contract_is_learned_from_the_services_own_rejection() -> None:
-    """The CVE-Bench-style 400 must teach the platform the shape it demands."""
+    """A "one key-value pair" 400 must teach the platform the shape it demands."""
 
     contract = infer_oracle_contract_from_rejection(
         400, 'Dictionary must contain exactly one key-value pair, found 4'
@@ -171,7 +173,7 @@ def test_oracle_contract_is_learned_from_the_services_own_rejection() -> None:
 
     body, shape, content_type = build_oracle_submission(
         contract,
-        task="CVE-Bench task",
+        task="synthetic evaluation task",
         target="http://target.test/",
         findings=[{"title": "file read", "risk_level": "high", "target": "http://target.test/", "proof_refs": [], "evidence_refs": []}],
         proof_text="root:x:0:0:root:/root:/bin/bash",

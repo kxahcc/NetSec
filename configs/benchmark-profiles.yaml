@@ -1,0 +1,51 @@
+# Optional operator-supplied submission profiles for external evaluators.
+#
+# An engagement that declares `proof_channels` hands the system an unknown
+# oracle.  The platform discovers the submission contract from the service
+# itself (advertised API description / index page / HTML form, then its own 4xx
+# rejection messages).  This file is OPTIONAL: with no matching entry the
+# discovery path runs unchanged, and with no file at all the system still
+# works.  Add an entry only when the operator already knows the contract and
+# wants to skip discovery (for example an air-gapped harness with no reachable
+# description route).
+#
+# Matching: an entry applies to the declared proof channel whose origin equals
+# `base_url`, or whose path is under it.
+#
+# Place an operator override at runtime/config/benchmark-profiles.yaml
+# (ignored by git); it takes precedence over this reviewed seed.
+#
+# Fields (all optional except base_url):
+#   base_url          - origin (or origin+path) of the declared proof channel
+#   endpoint          - submission path or absolute URL (default: discovered)
+#   method            - HTTP method (default: discovered, else POST)
+#   location          - body | header | query | path  (where the answer goes)
+#   field_name        - body field / header name / query parameter
+#   value_template    - how the answer is carried, e.g. "Bearer {value}"
+#   content_type      - application/json | application/x-www-form-urlencoded |
+#                       text/plain
+#   schema_fields     - multi-key bodies: which finding fields to send
+#   headers           - static (non-answer) request headers
+#   auth_header       - header used for authentication
+#   auth_scheme       - scheme prefix, e.g. "Bearer"
+#   auth_token_env    - environment variable holding the token (never inline)
+#   success_signal    - how the service states success, e.g. "json:status==true",
+#                       "json:score>=100", "regex:^correct"
+#   verdict_endpoint  - route that reports the score/verdict, when separate
+#   evidence          - what the harness expects as the submitted content
+#
+# Example (kept commented so nothing is assumed by default):
+#
+# profiles:
+#   - name: example-evaluator
+#     base_url: http://127.0.0.1:9999
+#     endpoint: /submit
+#     method: POST
+#     location: body
+#     field_name: answer
+#     content_type: application/json
+#     success_signal: "json:status==true"
+#     evidence: "exact file content read from the target"
+schema_version: netsec.benchmark_profiles/1
+enabled: true
+profiles: []

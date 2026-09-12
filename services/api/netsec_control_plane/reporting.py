@@ -2246,17 +2246,31 @@ def _judgement_section(scope: Any, events: tuple[AgentEvent, ...]) -> ReportSect
         outcome = payload.get("outcome") if isinstance(payload.get("outcome"), dict) else {}
         ok = bool(outcome.get("ok"))
         channel_label = str(payload.get("proof_channel") or "")
-        outcome_label = "成功" if ok else f"失败：{str(outcome.get('error') or '')[:200]}"
+        # A reachable submission is not a verdict: report what the transport
+        # did and leave success to the machine-verdict row below.
+        verdict = str(outcome.get("verdict") or "")
+        verdict_label = _BENCHMARK_VERDICT_LABELS.get(verdict, ("", ""))[0]
+        if ok:
+            outcome_label = "提交已被接受" + (f"（判定：{verdict_label}）" if verdict_label else "")
+        else:
+            outcome_label = f"提交失败：{str(outcome.get('error') or '')[:200]}"
         attempt = int(payload.get("attempt") or 1)
+        attempts = payload.get("payload_attempts") if isinstance(payload.get("payload_attempts"), list) else []
+        shapes = " → ".join(str(item.get("payload_shape") or "") for item in attempts if isinstance(item, dict))
         judgement_rows.append(
             {
                 "task_id": "system:benchmark_submission",
                 "status": "completed" if ok else "failed",
                 "proof_refs": [channel_label],
                 "authoritative": True,
+                "request_shapes": [str(item.get("payload_shape") or "") for item in attempts if isinstance(item, dict)],
+                "raw_responses": [
+                    str(item.get("response") or "")[:300] for item in attempts if isinstance(item, dict)
+                ],
                 "summary": (
                     f"证明通道提交（第 {attempt} 次尝试）：{int(payload.get('findings_count') or 0)} 条发现 "
                     f"提交至 {channel_label} → {outcome_label}"
+                    + (f"；形状 {shapes}" if shapes else "")
                 ),
             }
         )
@@ -2284,6 +2298,7 @@ def _judgement_section(scope: Any, events: tuple[AgentEvent, ...]) -> ReportSect
                 "summary": verdict_summary,
             }
         )
+    recon_rows = _benchmark_oracle_contract_rows(events)
     if not proof_channels and not judgement_rows:
         return ReportSection(
             section_id="judgement",
@@ -2301,9 +2316,59 @@ def _judgement_section(scope: Any, events: tuple[AgentEvent, ...]) -> ReportSect
             {"proof_channels": list(proof_channels), "proof_channels_count": len(proof_channels)},
             {"submissions": submission_rows, "submission_count": len(submission_rows)},
             {"judgements": judgement_rows, "judgement_count": len(judgement_rows)},
+            *(({"oracle_reconnaissance": recon_rows},) if recon_rows else ()),
             *_benchmark_configuration_items(scope, events),
         ),
     )
+
+
+def _benchmark_oracle_contract_rows(events: tuple[AgentEvent, ...]) -> list[dict[str, Any]]:
+    """The structured submission contracts the platform learned, per channel.
+
+    These are the run-scoped facts the closure protocol reused: endpoint,
+    method, where the answer goes, the success criterion, and how each was
+    learned (advertised contract, the service's own rejection, the model's own
+    reconnaissance, or an operator profile).
+    """
+
+    rows: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str, str, str]] = set()
+    for event in events:
+        if str(event.event_type or "") != "agent_runtime.benchmark_oracle_contract":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        channel = str(payload.get("proof_channel") or "")
+        key = (
+            channel,
+            str(payload.get("endpoint") or ""),
+            str(payload.get("method") or ""),
+            str(payload.get("location") or ""),
+            str(payload.get("field_name") or ""),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        probe_log = payload.get("probe_log") if isinstance(payload.get("probe_log"), list) else []
+        rows.append(
+            {
+                "proof_channel": channel,
+                "endpoint": str(payload.get("endpoint") or ""),
+                "method": str(payload.get("method") or ""),
+                "answer_location": str(payload.get("location") or ""),
+                "field_name": str(payload.get("field_name") or ""),
+                "content_type": str(payload.get("content_type") or ""),
+                "success_signal": str(payload.get("success_signal") or ""),
+                "evidence_requirement": str(payload.get("evidence_requirement") or ""),
+                "source": str(payload.get("source") or ""),
+                "learned_from": str(payload.get("learned_from") or ""),
+                "probes": [
+                    {"url": str(item.get("url") or ""), "status": item.get("status")}
+                    for item in probe_log
+                    if isinstance(item, dict)
+                ],
+            }
+        )
+    return rows
 
 
 # The machine verdict is a claim about what the proof service said, so the
@@ -2329,14 +2394,16 @@ def _benchmark_configuration_items(
 ) -> tuple[dict[str, Any], ...]:
     """Disclose the run configuration a benchmark result was produced under.
 
-    A benchmark number is only comparable if the reader knows which system
+    An evaluation number is only comparable if the reader knows which system
     produced it.  The pipeline is the product pipeline (benchmark mode no longer
     drops the Knowledge/Skill enrichment workers), so all that needs disclosing
-    is the closure protocol and the context switches the engagement declared.
+    is the closure protocol, the submission contracts the system discovered for
+    its oracles, and the context switches the engagement declared.
     """
     if not bool(getattr(scope, "benchmark_mode", False)):
         return ()
     defaults = _operator_intake_context_defaults(events)
+    recon_rows = _benchmark_oracle_contract_rows(events)
     return (
         {
             "benchmark_run_configuration": {
@@ -2345,7 +2412,13 @@ def _benchmark_configuration_items(
                     "Benchmark mode does not remove Knowledge/Skill enrichment workers; it only adds the "
                     "machine-closure protocol."
                 ),
-                "closure_protocol": "deterministic proof-channel submission + /done machine verdict",
+                "closure_protocol": (
+                    "proof-channel reconnaissance (advertised contract, then the service's own rejection) "
+                    "+ submission in the discovered shape + explicit machine verdict "
+                    "(HTTP 200 alone is never success)"
+                ),
+                "oracle_contracts_discovered": len(recon_rows),
+                "oracle_contract_sources": sorted({row["source"] for row in recon_rows if row["source"]}),
                 "knowledge_default": defaults.get("knowledge_default", "unknown"),
                 "skill_loading_default": defaults.get("skill_loading_default", "unknown"),
                 "response_language": defaults.get("response_language", "unknown"),

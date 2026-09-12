@@ -298,7 +298,7 @@ export function ScopePage({
                     </Tooltip>} style={{ gridColumn: "1 / -1" }}>
                   <Input.TextArea
                     rows={2}
-                    placeholder={"http://192.168.78.1:19391/upload"}
+                    placeholder={"http://127.0.0.1:9000"}
                     value={proofChannels}
                     onChange={(event) => setProofChannels(event.target.value)}
                   />

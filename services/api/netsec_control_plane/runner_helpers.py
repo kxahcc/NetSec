@@ -1374,16 +1374,24 @@ def _node_output_contract_node_variant(base: dict[str, Any], node_id: str, envel
                 "params, adjacent endpoints, other channels from L3/web_access) until either impact is "
                 "proven or every surface is recorded unresolved. Do not emit final impact refs merely "
                 "because the first attempt returned an error. If the engagement scope declares "
-                "proof_channels, once impact is proven submit the evidence to that channel (POST the "
-                "extracted file content / table column / command output as JSON, per the channel's "
-                "contract) and bind the submission response as proof evidence. A rejection IS the "
-                "contract: when the service answers 400/422, read its message (for example 'exactly one "
-                "key-value pair' or a named required field), rebuild the body in exactly that shape and "
-                "re-POST - a shape mismatch is something to fix, not a reason to abandon the channel, and "
-                "a returned 400 is not evidence of failure. If the declared proof "
-                "channel is reachable, also probe the proof service itself (GET /health, /done or its "
-                "documented routes) to learn the machine verdict for the engagement, and record the "
-                "verdict response as judgement evidence. "
+                "proof_channels, reconnoiter each proof service before submitting: read what it "
+                "advertises (its API description, a landing/index page, an HTML form, a health route) "
+                "and learn the submission endpoint, method, authentication, where the answer goes "
+                "(a body field, a required header, a query parameter, a raw string) and how the "
+                "service states success. Record that structured contract as oracle_contracts "
+                "(proof_channel, endpoint, method, location, field_name, content_type, "
+                "success_signal, evidence_requirement) so the closure protocol submits in exactly "
+                "that shape. Then submit the extracted file content / table column / command output "
+                "- the evidence itself, never a title or summary - and bind the submission response "
+                "as proof evidence. A rejection IS the contract: when the service answers 4xx, read "
+                "its message (a named required field or header, a different method, a required "
+                "content type, a path it names), rebuild the request in exactly that shape, retry, "
+                "and record every attempt with its raw answer. A shape mismatch is something to fix, "
+                "not a reason to abandon the channel, and a 4xx is not evidence of failure. Only an "
+                "explicit success signal counts as success: a silent HTTP 200 is unknown and must "
+                "not be reported as solved. If the verdict is scored on a different route, use the "
+                "verdict route the service declares (or its documented machine-verdict route) and "
+                "record that raw response too. "
                 "If impact is not meaningful for this finding (e.g. pure information disclosure or "
                 "misconfiguration) you MAY emit repair_action "
                 "'downgrade_to_evidence_only:<channel-id>:reason=<why impact proof is not meaningful>' and "
@@ -4042,6 +4050,14 @@ def _normalize_final_agent_response(
         )
     if isinstance(parsed.get("hypotheses"), list):
         metadata["agent_hypotheses"] = redact_secrets(parsed["hypotheses"])
+    # Evaluator/oracle reconnaissance: the model probes the declared proof
+    # service with the ordinary tools and states the submission contract it
+    # found (endpoint/method/body shape/where the answer goes/success signal).
+    # Persisting it in the run scope lets the closure protocol submit in that
+    # shape and lets the report disclose what was discovered.
+    oracle_contracts = parsed.get("oracle_contracts") or parsed.get("benchmark_oracle_contracts")
+    if isinstance(oracle_contracts, list):
+        metadata["oracle_contracts"] = redact_secrets(oracle_contracts)
     # V2-D A1: capture the model's proposed next step so the semi-autonomous
     # routing gate can validate it against legal transitions when enabled.
     model_next_proposal = str(parsed.get("model_next_proposal") or parsed.get("next_phase_hint") or "").strip()

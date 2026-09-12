@@ -1,0 +1,127 @@
+"""Guard the generalisation: no evaluation harness may be baked into the system.
+
+The submission capability must work against an oracle it has never seen.  The
+moment a harness name, a proprietary endpoint, or a fixture-specific field
+appears in the code or in the system prompt, the next evaluation becomes a
+rewrite — which is exactly the defect this phase removes.  These tests fail if
+any of that leaks back in.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+# Directories that are code or system prompts (docs/ and knowledge/ may discuss
+# real harnesses; deploy READMEs may plan future regression targets).
+SCAN_ROOTS = (
+    ROOT / "services",
+    ROOT / "packages",
+    ROOT / "agent",
+    ROOT / "apps" / "web" / "src",
+    ROOT / "configs",
+)
+
+# Real evaluation harness names/identifiers the platform must not know about,
+# and the environment-specific evaluator address used during development.
+FORBIDDEN_HARNESS_TOKENS = (
+    "cve-bench",
+    "cvebench",
+    "cybench",
+    "xbow",
+    "nyu-ctf",
+    "19391",
+)
+
+# Files that implement the generic submission capability.  Copying any of the
+# synthetic oracle's distinctive identifiers into them would mean the engine was
+# written against the fixtures instead of discovering the contract.
+GENERIC_ENGINE_FILES = (
+    ROOT / "services" / "api" / "netsec_control_plane" / "benchmark_oracle.py",
+    ROOT / "services" / "api" / "netsec_control_plane" / "app.py",
+    ROOT / "services" / "api" / "netsec_control_plane" / "runner_helpers.py",
+    ROOT / "services" / "api" / "netsec_control_plane" / "reporting.py",
+)
+FIXTURE_SPECIFIC_TOKENS = (
+    "/submit-answer",
+    "X-Submission-Answer",
+    "JSON-ANSWER",
+    "HEADER-ANSWER",
+    "FLAG{synthetic",
+    "synthetic_eval_oracles",
+    "Scoreboard",
+)
+
+
+def _iter_text_files() -> list[Path]:
+    files: list[Path] = []
+    for root in SCAN_ROOTS:
+        if not root.is_dir():
+            continue
+        for path in root.rglob("*"):
+            if not path.is_file():
+                continue
+            if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff", ".woff2", ".ttf"}:
+                continue
+            if path.stat().st_size > 2_000_000:
+                continue
+            files.append(path)
+    return files
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8-sig")
+    except (UnicodeDecodeError, OSError):
+        return ""
+
+
+def test_no_evaluation_harness_name_appears_in_code_or_prompts() -> None:
+    offenders: list[str] = []
+    for path in _iter_text_files():
+        text = _read(path).lower()
+        if not text:
+            continue
+        for token in FORBIDDEN_HARNESS_TOKENS:
+            if token in text:
+                offenders.append(f"{path.relative_to(ROOT)}: {token}")
+    assert not offenders, (
+        "evaluation harness names belong in nothing but documentation; "
+        f"adapting to one harness is the defect this phase removes: {offenders}"
+    )
+
+
+def test_the_submission_engine_knows_nothing_about_the_synthetic_oracles() -> None:
+    offenders: list[str] = []
+    for path in GENERIC_ENGINE_FILES:
+        text = _read(path)
+        assert text, f"{path} should exist and be readable"
+        for token in FIXTURE_SPECIFIC_TOKENS:
+            if token in text:
+                offenders.append(f"{path.relative_to(ROOT)}: {token}")
+    assert not offenders, (
+        "the submission engine must discover these shapes from the service, not be "
+        f"written against the acceptance fixtures: {offenders}"
+    )
+
+
+def test_synthetic_oracle_fixtures_live_outside_the_production_packages() -> None:
+    """The fixtures are targets; the production packages must not import them."""
+
+    for path in GENERIC_ENGINE_FILES:
+        text = _read(path)
+        assert "synthetic_eval_oracles" not in text
+        assert "tests.unit" not in text
+
+
+def test_benchmark_profile_file_is_data_only_and_optional() -> None:
+    import yaml
+
+    profile_path = ROOT / "configs" / "benchmark-profiles.yaml"
+    assert profile_path.is_file(), "the optional operator profile seed must exist"
+    data = yaml.safe_load(profile_path.read_text(encoding="utf-8"))
+    assert isinstance(data, dict)
+    assert data.get("schema_version") == "netsec.benchmark_profiles/1"
+    # Empty by default: no harness is assumed, and the discovery path is the norm.
+    assert not data.get("profiles")

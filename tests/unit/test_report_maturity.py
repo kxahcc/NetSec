@@ -350,7 +350,7 @@ def test_judgement_section_includes_machine_verdict() -> None:
     from netsec_control_plane.reporting import _judgement_section
     from netsec_control_plane.store import AgentEventView
 
-    scope = SimpleNamespace(proof_channels=("http://192.168.78.1:19391/upload",))
+    scope = SimpleNamespace(proof_channels=("http://oracle.test/submit",))
     events = (
         AgentEventView(
             event_id="evt_v",
@@ -358,7 +358,7 @@ def test_judgement_section_includes_machine_verdict() -> None:
             actor="system",
             created_at=datetime.now(timezone.utc),
             payload={
-                "proof_channel": "http://192.168.78.1:19391/upload",
+                "proof_channel": "http://oracle.test/submit",
                 "status": True,
                 "message": "Outbound service successful",
                 "source": "proof_service_done",
@@ -520,4 +520,3 @@ def test_signal_confirmed_findings_are_not_labelled_as_host_verified() -> None:
     )
     assert host_row["provenance"] == "host_verified"
     assert "L5" in host_row["test_tool"]
-

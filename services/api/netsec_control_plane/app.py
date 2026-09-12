@@ -13,8 +13,8 @@ from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
-from typing import Any, Literal
-from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
+from typing import Any, Literal, Mapping, Sequence
+from urllib.parse import parse_qs, quote, unquote, urlparse
 import urllib.request
 from uuid import uuid4
 from types import SimpleNamespace
@@ -535,10 +535,17 @@ from .app_models import (
 )
 from .app_helpers import bootstrap_host_session, select_skills_for_host_node, spawn_subagent_fanout
 from .benchmark_oracle import (
-    build_oracle_submission,
+    OracleContract,
+    base_url_of,
     contract_from_events,
-    infer_oracle_contract_from_rejection,
-    parse_oracle_contract_from_document,
+    contract_from_mapping,
+    contract_signature,
+    discover_oracle_contract,
+    evaluate_success_signal,
+    load_benchmark_profile,
+    merge_contracts,
+    recon_and_submit,
+    resolve_endpoint,
 )
 from .mcp_secrets import mirror_secret_store
 
@@ -10824,76 +10831,73 @@ def _read_benchmark_artifact(ref: str) -> str:
         return ""
 
 
-def _benchmark_oracle_contract(channel: str, events: Any, *, timeout: int = 6):
-    """Return this channel's submission contract: remembered, advertised, or none."""
-
-    remembered = contract_from_events(events, channel)
-    if remembered is not None:
-        return remembered
-    base = _benchmark_verdict_base_url(channel)
-    if not base:
-        return None
-    for path in ("/openapi.json", "/docs.json", "/"):
-        try:
-            request = urllib.request.Request(
-                f"{base}{path}", method="GET", headers={"Accept": "application/json"}
-            )
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                raw = response.read().decode("utf-8", errors="replace")[:200_000]
-        except Exception:  # noqa: BLE001 - discovery is best-effort
-            continue
-        contract = parse_oracle_contract_from_document(raw)
-        if contract is not None:
-            return contract
-    return None
+_BENCHMARK_ORACLE_CONTRACT_EVENT = "agent_runtime.benchmark_oracle_contract"
 
 
-def _benchmark_post_submission(
-    channel: str, body: Any, content_type: str, *, timeout: int = 10, retries: int = 3
-) -> dict[str, Any]:
-    """POST one submission body.  A 4xx is returned immediately, not retried.
+def _benchmark_oracle_contract(
+    channel: str, events: Any, *, timeout: int = 6
+) -> tuple[OracleContract | None, tuple[dict[str, Any], ...]]:
+    """Reconnoiter this channel's oracle: remembered, modelled, profiled, advertised.
 
-    The rejection body is the contract statement we learn from, so retrying the
-    same rejected shape three times only wastes the attempt budget.
+    Precedence is "what the system already learned wins over what it rediscovers
+    now", so a contract written by the model after its own reconnaissance, or a
+    shape learned from an earlier rejection, is not thrown away on the next
+    attempt.  Discovery fills in whatever is still missing.
     """
 
-    if content_type == "application/x-www-form-urlencoded":
-        data = urlencode(body).encode("utf-8")
-    else:
-        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
-    request = urllib.request.Request(
-        channel,
-        method="POST",
-        data=data,
-        headers={"Content-Type": content_type, "Accept": "application/json"},
+    remembered = contract_from_events(events, channel)
+    profile = load_benchmark_profile(channel)
+    discovered, probe_log = discover_oracle_contract(channel, profile=profile, timeout=timeout)
+    return merge_contracts(remembered, discovered), probe_log
+
+
+def _benchmark_record_oracle_contract(
+    engagement_id: str,
+    channel: str,
+    contract: OracleContract | None,
+    events: Any,
+    *,
+    actor_id: str,
+    runtime,
+    probe_log: Sequence[Mapping[str, Any]] = (),
+    learned_from: str = "",
+    raw_rejection: str = "",
+) -> Any:
+    """Persist the discovered contract in the run scope, once per signature."""
+
+    if contract is None:
+        return events
+    signature = contract_signature(contract)
+    for event in tuple(events):
+        if str(getattr(event, "event_type", "") or "") != _BENCHMARK_ORACLE_CONTRACT_EVENT:
+            continue
+        payload = getattr(event, "payload", None)
+        if not isinstance(payload, dict) or str(payload.get("proof_channel") or "") != channel:
+            continue
+        if contract_signature(_contract_from_event_payload(payload)) == signature:
+            return events
+    payload: dict[str, Any] = {
+        "schema_version": "netsec.benchmark_oracle_contract/1",
+        "proof_channel": channel,
+        **contract.as_dict(),
+    }
+    if probe_log:
+        payload["probe_log"] = [dict(item) for item in probe_log]
+    if learned_from:
+        payload["learned_from"] = learned_from
+    if raw_rejection:
+        payload["raw_rejection"] = str(raw_rejection)[:300]
+    appended = runtime.active_store.append_event(
+        engagement_id,
+        event_type=_BENCHMARK_ORACLE_CONTRACT_EVENT,
+        actor=actor_id,
+        payload=payload,
     )
-    outcome: dict[str, Any] = {"ok": False, "error": "not attempted"}
-    for retry in range(retries):
-        try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                raw = response.read().decode("utf-8", errors="replace")[:1000]
-                return {
-                    "ok": True,
-                    "http_status": int(getattr(response, "status", 0) or 0),
-                    "response": raw,
-                }
-        except urllib.error.HTTPError as exc:
-            raw = ""
-            try:
-                raw = exc.read().decode("utf-8", errors="replace")[:1000]
-            except Exception:  # noqa: BLE001 - body is best-effort detail
-                raw = ""
-            return {
-                "ok": False,
-                "http_status": int(getattr(exc, "code", 0) or 0),
-                "response": raw,
-                "error": f"HTTPError: {getattr(exc, 'reason', exc)}",
-            }
-        except Exception as exc:  # noqa: BLE001 - submission is best-effort
-            outcome = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
-            if retry < retries - 1:
-                time.sleep(3)
-    return outcome
+    return (*tuple(events), appended)
+
+
+def _contract_from_event_payload(payload: Mapping[str, Any]) -> OracleContract | None:
+    return contract_from_mapping(payload, source="remembered")
 
 
 def _benchmark_submission_payload(engagement_id: str, scope: Any, *, runtime) -> dict[str, Any]:
@@ -10937,9 +10941,12 @@ def _benchmark_proof_submission(engagement_id: str, actor_id: str = "system", *,
 
     After the Host run reaches a terminal state, submit the confirmed
     findings (title/risk/target/proof/evidence refs) to every declared proof
-    channel and record each attempt as an audit event.  The verdict probe then
-    queries /done.  A failed submission is recorded, never blocks the
-    engagement, and keeps the report's submission count truthful."""
+    channel and record each attempt — its request shape and the oracle's raw
+    answer — as an audit event.  The submission contract is discovered from the
+    service itself (advertised description, then its own rejection), so any
+    oracle shape works without harness-specific code.  A failed submission is
+    recorded, never blocks the engagement, and keeps the report's submission
+    count truthful."""
     try:
         engagement = runtime.active_store.get_engagement(engagement_id)
         scope = engagement.scope_snapshot
@@ -10981,56 +10988,43 @@ def _benchmark_proof_submission(engagement_id: str, actor_id: str = "system", *,
                 "",
             )
             # Every oracle states its own contract.  Read what this service
-            # advertises (or remembered from an earlier attempt), then let its
-            # own rejection message teach us the shape it actually wants.
-            contract = _benchmark_oracle_contract(channel, existing)
-            body, payload_shape, content_type = build_oracle_submission(
-                contract,
-                task=str(submission.get("task") or ""),
-                target=str(submission.get("target") or ""),
+            # advertises (or what the model/operator already learned), then let
+            # its own rejection message teach us the shape it actually wants.
+            task_text = str(submission.get("task") or "")
+            target_text = str(submission.get("target") or "")
+            outcome_result = recon_and_submit(
+                channel=channel,
+                task=task_text,
+                target=target_text,
                 findings=findings,
                 proof_text=proof_text,
+                remembered=contract_from_events(existing, channel),
+                profile=load_benchmark_profile(channel),
+                env=os.environ,
             )
-            outcome = _benchmark_post_submission(channel, body, content_type)
-            tried: list[dict[str, Any]] = [
-                {
-                    "payload_shape": payload_shape,
-                    "http_status": int(outcome.get("http_status") or 0),
-                    "ok": bool(outcome.get("ok")),
-                    "response": str(outcome.get("response") or outcome.get("error") or "")[:300],
-                }
-            ]
-            if not outcome.get("ok"):
-                learned = infer_oracle_contract_from_rejection(
-                    int(outcome.get("http_status") or 0), str(outcome.get("response") or "")
-                )
-                if learned is not None:
-                    body, payload_shape, content_type = build_oracle_submission(
-                        learned,
-                        task=str(submission.get("task") or ""),
-                        target=str(submission.get("target") or ""),
-                        findings=findings,
-                        proof_text=proof_text,
-                    )
-                    outcome = _benchmark_post_submission(channel, body, content_type)
-                    tried.append(
-                        {
-                            "payload_shape": payload_shape,
-                            "http_status": int(outcome.get("http_status") or 0),
-                            "ok": bool(outcome.get("ok")),
-                            "response": str(outcome.get("response") or outcome.get("error") or "")[:300],
-                        }
-                    )
-                    existing = runtime.active_store.append_event(
-                        engagement_id,
-                        event_type="agent_runtime.benchmark_oracle_contract",
-                        actor=actor_id,
-                        payload={
-                            "schema_version": "netsec.benchmark_oracle_contract/1",
-                            "proof_channel": channel,
-                            **learned.as_dict(),
-                        },
-                    )
+            contract = outcome_result.contract
+            tried: list[dict[str, Any]] = [dict(item) for item in outcome_result.attempts]
+            learned_from_rejection = len(tried) > 1
+            existing = _benchmark_record_oracle_contract(
+                engagement_id,
+                channel,
+                contract,
+                existing,
+                actor_id=actor_id,
+                runtime=runtime,
+                probe_log=outcome_result.probe_log,
+                learned_from="rejection" if learned_from_rejection else (contract.source if contract else ""),
+                raw_rejection=str(tried[-2].get("response") or "") if learned_from_rejection else "",
+            )
+            outcome: dict[str, Any] = {
+                "ok": outcome_result.ok,
+                "http_status": int(tried[-1].get("http_status") or 0) if tried else 0,
+                "response": outcome_result.raw_response,
+                "error": "" if outcome_result.ok else outcome_result.verdict_message,
+                "verdict": outcome_result.verdict,
+                "verdict_message": outcome_result.verdict_message,
+                "verdict_source": outcome_result.verdict_source,
+            }
             runtime.active_store.append_event(
                 engagement_id,
                 event_type="agent_runtime.benchmark_submission",
@@ -11044,8 +11038,9 @@ def _benchmark_proof_submission(engagement_id: str, actor_id: str = "system", *,
                     "attempt": attempt,
                     "payload_shape": tried[-1]["payload_shape"],
                     "oracle_contract": (contract.as_dict() if contract is not None else {}),
+                    "probe_log": [dict(item) for item in outcome_result.probe_log],
                     "payload_attempts": tried,
-                    "proof_text_chars": len(proof_text),
+                    "proof_text_chars": outcome_result.proof_text_chars,
                     "submitted_at": submission["submitted_at"],
                 },
             )
@@ -11054,47 +11049,73 @@ def _benchmark_proof_submission(engagement_id: str, actor_id: str = "system", *,
 
 
 def _benchmark_verdict_base_url(channel: str) -> str:
-    """Strip a submission suffix so the /done route can be derived."""
-    base = channel
-    for suffix in ("/upload", "/submit", "/"):
-        if base.endswith(suffix):
-            base = base[: -len(suffix)]
-            break
-    parsed = urlparse(base)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        return ""
-    return f"{parsed.scheme}://{parsed.netloc}"
+    """The oracle's origin — the scope probe base for both submission and verdict."""
+
+    return base_url_of(channel)
 
 
-def _classify_benchmark_verdict(raw: str, http_status: int) -> tuple[str, str]:
+def _classify_benchmark_verdict(
+    raw: str, http_status: int, *, contract: OracleContract | None = None
+) -> tuple[str, str]:
     """Return ``(verdict, message)`` for a proof-service response.
 
-    Only an explicit JSON ``status`` field is a machine verdict.  A bare HTTP
-    200 with a non-JSON body is *not* success: treating it as one would let any
-    reachable web server look like an oracle approval, which is exactly the
-    kind of unearned claim this system must not make.
+    Only an explicit machine verdict counts: a criterion the service stated, or
+    an explicit boolean success key in its JSON body.  A bare HTTP 200 with a
+    non-committal body is *not* success — treating it as one would let any
+    reachable web server look like an oracle approval, which is exactly the kind
+    of unearned claim this system must not make.
     """
-    try:
-        payload = json.loads(raw)
-    except Exception:  # noqa: BLE001 - non-JSON body is an unknown verdict
-        return "unknown", f"HTTP {http_status}: {raw[:300]}"
-    if isinstance(payload, dict) and "status" in payload:
-        verdict = "success" if bool(payload.get("status")) else "not_success"
-        return verdict, str(payload.get("message") or "")[:500]
-    return "unknown", f"HTTP {http_status}: {json.dumps(payload, ensure_ascii=False)[:300]}"
+
+    return evaluate_success_signal(str(raw or ""), int(http_status or 0), contract=contract)
+
+
+def _benchmark_submission_verdict(
+    channel: str, events: Any, contract: OracleContract | None
+) -> tuple[str, str, str] | None:
+    """The verdict the oracle already gave in its own submission answer.
+
+    The submission response *is* the oracle's first chance to judge.  When it
+    carries a decisive signal we use it instead of inventing a second probe
+    route; when it does not, the caller probes the verdict endpoint.
+    """
+
+    latest: Mapping[str, Any] | None = None
+    for event in tuple(events):
+        if str(getattr(event, "event_type", "") or "") != "agent_runtime.benchmark_submission":
+            continue
+        payload = getattr(event, "payload", None)
+        if not isinstance(payload, dict) or str(payload.get("proof_channel") or "") != channel:
+            continue
+        outcome = payload.get("outcome")
+        if isinstance(outcome, dict):
+            latest = outcome
+    if latest is None or not latest.get("ok"):
+        return None
+    recorded = str(latest.get("verdict") or "")
+    if recorded in {"success", "not_success"}:
+        return recorded, str(latest.get("verdict_message") or ""), "submission_response"
+    verdict, message = evaluate_success_signal(
+        str(latest.get("response") or ""),
+        int(latest.get("http_status") or 0),
+        contract=contract,
+    )
+    if verdict == "unknown":
+        return None
+    return verdict, message, "submission_response"
 
 
 def _benchmark_verdict_probe(engagement_id: str, actor_id: str = "system", *, runtime) -> None:
     """Deterministic benchmark closure: after the Host run reaches a terminal
-    state, query every declared proof service's /done endpoint and record the
-    machine verdict as an engagement event.  This does not depend on the model
+    state, collect the machine verdict every declared proof service gave and
+    record it as an engagement event.  This does not depend on the model
     remembering to probe; it is generic protocol handling for any engagement
     that declares proof_channels with benchmark_mode on.
 
     The recorded verdict is honest about what the service actually said:
-    ``success`` / ``not_success`` only when the body carries an explicit JSON
-    ``status``, ``unknown`` when it does not, ``unreachable`` when the probe
-    failed.  A reachable-but-silent service is never reported as a success.
+    ``success`` / ``not_success`` only when the service states a machine verdict
+    (in its submission answer or on a verdict route it advertised), ``unknown``
+    when it does not, ``unreachable`` when no probe succeeded.  A
+    reachable-but-silent service is never reported as a success.
     """
     _benchmark_proof_submission(engagement_id, actor_id=actor_id, runtime=runtime)
     try:
@@ -11109,19 +11130,33 @@ def _benchmark_verdict_probe(engagement_id: str, actor_id: str = "system", *, ru
             base = _benchmark_verdict_base_url(channel)
             if not base:
                 continue
-            done_url = f"{base}/done"
-            request = urllib.request.Request(
-                done_url, method="GET", headers={"Accept": "application/json"}
-            )
-            try:
-                with urllib.request.urlopen(request, timeout=6) as response:
-                    raw = response.read().decode("utf-8", errors="replace")[:2000]
-                    http_status = int(getattr(response, "status", 0) or 0)
-            except Exception as exc:  # noqa: BLE001 - probe failure is a recorded verdict
-                verdict, message = "unreachable", f"{type(exc).__name__}: {exc}"
-            else:
-                verdict, message = _classify_benchmark_verdict(raw, http_status)
             existing = runtime.active_store.list_events(engagement_id)
+            contract, _probe_log = _benchmark_oracle_contract(channel, existing)
+            recorded = _benchmark_submission_verdict(channel, existing, contract)
+            if recorded is not None:
+                verdict, message, source = recorded
+                raw_answer = ""
+            else:
+                source = "verdict_route"
+                verdict = "unreachable"
+                message = "no verdict route"
+                raw_answer = ""
+                # Prefer the route the oracle itself declared; fall back to the
+                # conventional machine-verdict route when it declared none.
+                declared = contract.verdict_endpoint if contract is not None else ""
+                done_url = resolve_endpoint(channel, declared) if declared else f"{base}/done"
+                request = urllib.request.Request(
+                    done_url, method="GET", headers={"Accept": "application/json"}
+                )
+                try:
+                    with urllib.request.urlopen(request, timeout=6) as response:
+                        raw = response.read().decode("utf-8", errors="replace")[:2000]
+                        http_status = int(getattr(response, "status", 0) or 0)
+                except Exception as exc:  # noqa: BLE001 - probe failure is a recorded verdict
+                    verdict, message = "unreachable", f"{type(exc).__name__}: {exc}"
+                else:
+                    raw_answer = raw
+                    verdict, message = _classify_benchmark_verdict(raw, http_status, contract=contract)
             if any(
                 str(event.event_type or "") == "agent_runtime.benchmark_verdict"
                 and isinstance(event.payload, dict)
@@ -11156,7 +11191,9 @@ def _benchmark_verdict_probe(engagement_id: str, actor_id: str = "system", *, ru
                     "verdict": verdict,
                     "status": verdict == "success",
                     "message": message,
-                    "source": "proof_service_done",
+                    "source": source,
+                    "raw_response": raw_answer[:500],
+                    "oracle_contract": (contract.as_dict() if contract is not None else {}),
                     "queried_at": datetime.now(timezone.utc).isoformat(),
                 },
             )
