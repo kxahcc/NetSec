@@ -317,7 +317,7 @@ def run_textual_workbench(config_path: str | Path, tools_path: str | Path, outpu
                             yield Static("Impact Goal Choice", classes="form-label")
                             yield Input(value=self._launch_defaults.impact_goal_choice, placeholder="1 / goal id / custom objective", id="impact_goal_choice")
                             yield Static("Candidate Choice", classes="form-label")
-                            yield Input(placeholder="1 or 192.168.78.130", id="candidate_choice")
+        yield Input(placeholder="1 or <target host>", id="candidate_choice")
                             with Horizontal():
                                 yield Checkbox("Interactive target", value=self._launch_defaults.interactive_target, id="interactive_target")
                                 yield Checkbox("Interactive gates", value=self._launch_defaults.interactive_gates, id="interactive_gates")

@@ -32,7 +32,18 @@ SCAN_ROOTS = (
     "apps/web/src/product",
 )
 
-EXCLUDED_PARTS = ("/locale", "/locales/", "/node_modules/", "/dist/", "/__pycache__/")
+#   artifacts/, runtime/, evidence/ -> output of real runs (findings, evidence
+#       blobs, screenshots) which legitimately contain real target names
+EXCLUDED_PARTS = (
+    "/locale",
+    "/locales/",
+    "/node_modules/",
+    "/dist/",
+    "/__pycache__/",
+    "/artifacts/",
+    "/runtime/",
+    "/evidence/",
+)
 
 FORBIDDEN = (
     re.compile(r"\bdvwa\b", re.IGNORECASE),
