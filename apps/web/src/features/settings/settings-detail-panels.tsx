@@ -3,9 +3,6 @@ import type { TableColumnsType } from "antd";
 
 import { AdvancedSection } from "../../components/product-workspace";
 import { Empty } from "../../components/ui";
-import { api } from "../../api";
-import { useMemo, useState } from "react";
-import type { MCPConnectorCredentialRow, MCPConnectorStatus } from "../../types";
 import type { Locale } from "../../i18n";
 import type { ModelProviderCapabilityCatalog, ModelProviderCheckResponse, RoleModelProviderStatus } from "../../types";
 import { providerFamilyLabel, shortStatusLabel, type ApiProviderPreset } from "./settings-support";
@@ -14,85 +11,6 @@ import { SettingsFormGrid } from "./SettingsFormGrid";
 import { CredentialProvidersPanel } from "./CredentialProvidersPanel";
 
 type ProviderPresetMap = Map<string, ApiProviderPreset>;
-
-/**
- * Per-connector credential list.
- *
- * Everything an operator needs is on one row: what the key is for, whether the
- * connector can work without it, where to obtain it, whether it is already
- * present, and a write-only field to save it.  Values are never displayed or
- * returned by the API - only presence.
- */
-export function McpConnectorCredentials({
-  connector,
-  t,
-  runAction,
-}: {
-  connector: MCPConnectorStatus;
-  t: SettingsPageProps["t"];
-  runAction: RunAction;
-}) {
-  const rows: MCPConnectorCredentialRow[] = useMemo(() => connector.credentials || [], [connector]);
-  const [draft, setDraft] = useState<Record<string, string>>({});
-  const [saving, setSaving] = useState("");
-  if (!rows.length) return null;
-  return (
-    <section className="connector-credentials">
-      <Typography.Text strong>{t("settings.mcp.credentialsTitle")}</Typography.Text>
-      <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
-        {t("settings.mcp.credentialsHint")}
-      </Typography.Paragraph>
-      <Space orientation="vertical" size={6} style={{ width: "100%" }}>
-        {rows.map((row) => (
-          <div key={row.name} className="connector-credential-row">
-            <div className="connector-credential-head">
-              <Typography.Text strong>{row.label}</Typography.Text>
-              <Tag color={row.required ? "red" : "default"}>
-                {row.required ? t("settings.mcp.credentialRequired") : t("settings.mcp.credentialOptional")}
-              </Tag>
-              <Tag color={row.configured ? "green" : "orange"}>
-                {row.configured ? t("settings.mcp.credentialConfigured") : t("settings.mcp.credentialMissing")}
-              </Tag>
-              {row.source_url ? (
-                <Typography.Link href={row.source_url} target="_blank" rel="noreferrer">
-                  {t("settings.mcp.credentialSource")}
-                </Typography.Link>
-              ) : null}
-            </div>
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {row.purpose}
-            </Typography.Text>
-            <Space.Compact style={{ width: "100%", marginTop: 4 }}>
-              <Input.Password
-                value={draft[row.name] || ""}
-                placeholder={row.name}
-                onChange={(event) => setDraft({ ...draft, [row.name]: event.target.value })}
-              />
-              <Button
-                type="primary"
-                loading={saving === row.name}
-                disabled={!String(draft[row.name] || "").trim()}
-                onClick={() =>
-                  runAction(async () => {
-                    setSaving(row.name);
-                    try {
-                      await api.upsertSecret(row.name, draft[row.name]);
-                      setDraft({ ...draft, [row.name]: "" });
-                    } finally {
-                      setSaving("");
-                    }
-                  }, t("settings.mcp.credentialSaveFailed"))
-                }
-              >
-                {t("settings.mcp.credentialSave")}
-              </Button>
-            </Space.Compact>
-          </div>
-        ))}
-      </Space>
-    </section>
-  );
-}
 
 export function ModelProviderCheckSummary({
   t,
@@ -380,9 +298,6 @@ export function McpConnectorFormPanel({
         <Form.Item label={t("settings.mcp.httpUrl")}><Input value={mcpConnectorForm.url} onChange={(event) => setMcpConnectorForm({ ...mcpConnectorForm, url: event.target.value })} /></Form.Item>
       )}
       <Alert showIcon type="info" title={t("settings.mcp.serverApprovalHint")} />
-      {persisted && connector?.credentials?.length ? (
-        <McpConnectorCredentials connector={connector} t={t} runAction={runAction} />
-      ) : null}
       <AdvancedSection title={t("settings.mcp.advancedScope")} className="compact-advanced">
         <Alert showIcon type="info" title={t("settings.mcp.riskModeHint")} />
         <Form.Item label={t("settings.mcp.risk")}><Select value={mcpConnectorForm.riskLevel} onChange={(value) => setMcpConnectorForm({ ...mcpConnectorForm, riskLevel: value })} options={[{ value: "low", label: t("settings.mcp.low") }, { value: "medium", label: t("settings.mcp.medium") }, { value: "high", label: t("settings.mcp.high") }]} /></Form.Item>

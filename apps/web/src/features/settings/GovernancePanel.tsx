@@ -2,7 +2,6 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PlusOutlined, DeleteOutlined, ReloadOutlined } from "@ant-design/icons";
-import { CredentialProvidersPanel } from "./CredentialProvidersPanel";
 import { Alert, AutoComplete, Button, Form, Input, Modal, Popconfirm, Select, Space, Tag } from "antd";
 
 import { api } from "../../api";
@@ -386,14 +385,6 @@ export function GovernancePanel({ L, runAction }: GovernancePanelProps) {
               </Popconfirm>
             ))}
           </div>
-        </section>
-
-        {/* Same registry as the MCP page, aggregated here: this is the overview
-            an operator uses to see every service's state and configure it
-            quickly, rather than hunting through each connector. */}
-        <section className="settings-domain-section">
-          <SectionHeader title={L("governance.providersTitle")} subtitle={L("governance.subtitle.providers")} />
-          <CredentialProvidersPanel t={L} runAction={runAction} />
         </section>
 
         <section className="settings-domain-section">
