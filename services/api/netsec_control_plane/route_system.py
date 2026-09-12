@@ -116,7 +116,13 @@ def register_system_routes(
     # making repeats free; ``?refresh=true`` forces a rebuild for diagnostics.
     system_status_cache: dict[str, tuple[float, dict[str, Any]]] = {}
     system_status_cache_lock = threading.Lock()
-    system_status_cache_max_age_seconds = 5.0
+    # The projection costs seconds (knowledge catalog enumeration, MCP status,
+    # tool inventory, database round-trips).  A TTL shorter than the build time
+    # made the endpoint rebuild continuously, which is what kept a core busy and
+    # slowed every other request.  Twenty seconds of staleness on a status page
+    # (and on the worker daemon's readiness read) is invisible to operators.
+    system_status_cache_max_age_seconds = 20.0
+    system_status_build_lock = threading.Lock()
     _cached_stage = _make_stage_cache()
 
     def _build_system_status() -> dict[str, Any]:
@@ -342,16 +348,26 @@ def register_system_routes(
     @app.get("/system/status")
     def system_status(refresh: bool = Query(default=False)) -> dict[str, Any]:
         cache_key = "system-status"
-        now = time.monotonic()
-        if not refresh:
+
+        def _fresh() -> dict[str, Any] | None:
+            if refresh:
+                return None
             with system_status_cache_lock:
                 cached = system_status_cache.get(cache_key)
-                if (
-                    cached is not None
-                    and now - cached[0] <= system_status_cache_max_age_seconds
-                ):
+                if cached is not None and time.monotonic() - cached[0] <= system_status_cache_max_age_seconds:
                     return cached[1]
-        payload = _build_system_status()
+            return None
+
+        hit = _fresh()
+        if hit is not None:
+            return hit
+        # Single-flight: concurrent misses share one build instead of stacking
+        # several multi-second projections on top of each other.
+        with system_status_build_lock:
+            hit = _fresh()
+            if hit is not None:
+                return hit
+            payload = _build_system_status()
         with system_status_cache_lock:
             system_status_cache[cache_key] = (time.monotonic(), payload)
         return payload
