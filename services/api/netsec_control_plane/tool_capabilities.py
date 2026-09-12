@@ -753,7 +753,14 @@ def _build_platform_tool_inventory(
         items.append(
             PlatformToolInventoryItem(
                 item_id=f"binary:{binary}",
-                title=binary,
+                # Integrated services are titled by service name so searching
+                # "Metasploit" / "ZAP" finds them (see the adapter-dependency
+                # loop for the same rule).
+                title=(
+                    f"{str(integration['label'])}（{binary}）"
+                    if integration is not None
+                    else binary
+                ),
                 layer="kali_binary",
                 source="path_discovery",
                 category=str(known.get("category") or "unknown"),
