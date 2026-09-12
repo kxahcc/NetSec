@@ -2033,18 +2033,18 @@ def _runtime_worker_pool_recovery_recommendations(
     expired_tasks = tuple(task for task in snapshot.tasks if task.lease is not None and task.lease.status == "expired")
     if expired_tasks:
         recommendations.append(
-            f"回收 {len(expired_tasks)} 个过期运行 lease，并在任务会话里选择 retry/resume/fork。"
+            f"回收 {len(expired_tasks)} 个过期运行租约，并在任务会话里选择重试、继续或分叉。"
         )
     if stale_runner_count:
         recommendations.append(
-            f"{stale_runner_count} 个后台 runner 心跳已过期；重启 daemon 或切换为 Web 手动 tick。"
+            f"{stale_runner_count} 个后台执行器心跳已过期；重启守护进程或切换为 Web 手动触发。"
         )
     if policy.enabled and policy.paused:
-        recommendations.append("Worker Pool 已暂停；确认当前任务后从 Session Cockpit 继续。")
+        recommendations.append("工作池已暂停；确认当前任务后从会话驾驶舱继续。")
     blocked_or_deferred = tuple(task for task in snapshot.tasks if task.status in {"blocked", "deferred", "failed"})
     if blocked_or_deferred:
         recommendations.append(
-            f"{len(blocked_or_deferred)} 个任务需要查看 blocker / evidence / repair action 后恢复。"
+            f"{len(blocked_or_deferred)} 个任务需要查看阻塞项、证据与修复动作后恢复。"
         )
     return tuple(recommendations[:4])
 

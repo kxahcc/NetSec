@@ -568,7 +568,38 @@ export function nextActionLabel(value: string, L: (keyOrZh: string, params?: Rec
   for (const [needle, key] of PLATFORM_RECOVERY_RULES) {
     if (normalized.includes(needle)) return L(key);
   }
+  if (normalized.includes("review report, recovery branches and skill draft candidates")) {
+    return L("runtime.recovery.reportReview");
+  }
   return cleanText(value);
+}
+
+/**
+ * Localize the platform's own closed-vocabulary status sentences.
+ *
+ * These are written by the control plane with a fixed shape and raw field
+ * names ("Host report/recovery summarized report=rpt_x, checkpoint_count=43,
+ * evidence_refs=25."), which reads as internal plumbing in the console. The
+ * function returns the input unchanged when it does not recognise the shape, so
+ * callers keep their own fallback behaviour.
+ */
+export function platformSummaryLabel(
+  value: string,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const text = String(value || "").trim();
+  const reportRecovery =
+    /^Host report\/recovery summarized report=([^,]+),\s*checkpoint_count=(\d+),\s*evidence_refs=(\d+)\.$/i.exec(
+      text,
+    );
+  if (reportRecovery) {
+    return L("runtime.recovery.reportRecoverySummary", {
+      report: reportRecovery[1].trim(),
+      checkpoints: reportRecovery[2],
+      evidence: reportRecovery[3],
+    });
+  }
+  return text;
 }
 
 const PLATFORM_RECOVERY_RULES: Array<[string, string]> = [

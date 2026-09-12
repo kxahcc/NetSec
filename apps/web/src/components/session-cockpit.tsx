@@ -9,7 +9,13 @@ import {
 import { Button, Space } from "antd";
 
 import { Badge } from "./ui";
-import { actionGuidanceLabel, actionTitleLabel, nextActionLabel } from "./agent-conversation-labels";
+import {
+  actionGuidanceLabel,
+  actionTitleLabel,
+  nextActionLabel,
+  platformSummaryLabel,
+  runtimeTaskTitleLabel,
+} from "./agent-conversation-labels";
 import { useI18n } from "../i18n";
 import { actionStatusTone, compact, runtimeTaskTone } from "../ui-format";
 import type { AgentRuntimeSession, AgentRuntimeSessionCockpitResponse, AgentRuntimeTask } from "../types";
@@ -90,7 +96,7 @@ export function SessionCockpitCard({
       </div>
       {!sessionMatches ? <p className="muted">{L("generated.refreshingTheSelectedSession")}</p> : null}
       <p className="muted">
-        <strong>{focus.title}</strong> · {focusWorkerLabel}
+        <strong>{runtimeTaskTitleLabel(focus.title, L)}</strong> · {focusWorkerLabel}
       </p>
       <p className="muted">
         <strong>{L("generated.next.a430d4df")}</strong>
@@ -428,6 +434,8 @@ function cockpitNextActionText(
  */
 function observationSummaryText(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const text = String(value || "").trim();
+  const platformSummary = platformSummaryLabel(text, L);
+  if (platformSummary !== text) return platformSummary;
   if (!text.startsWith("{")) return text;
   try {
     const parsed = JSON.parse(text) as Record<string, unknown>;

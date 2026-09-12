@@ -1,3 +1,5 @@
+import { nextActionLabel } from "./agent-conversation-labels";
+
 export function hostNextActionTitle(
   state: {
     selectedHostRun: any;
@@ -326,7 +328,11 @@ export function hostNextActionSummary(value: string | null | undefined, nodeId: 
   if (normalized.includes("web security candidates") && normalized.includes("skills")) {
     return L("generated.reviewWebSecurityCandidatesAndSelectSkills");
   }
-  return compact(text, 150);
+  // Anything else the platform or the model wrote goes through the shared
+  // next-action table before falling back to the raw sentence, so the Host
+  // surfaces cannot print English platform text that another surface already
+  // knows how to localize.
+  return compact(nextActionLabel(text, L), 150);
 }
 
 export function hostEventLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
