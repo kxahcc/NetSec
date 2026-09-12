@@ -333,25 +333,26 @@ def run_oracle(oracle: _Oracle) -> tuple[str, OracleOutcome]:
             findings=FINDINGS,
             proof_text=oracle.answer,
         )
+        if outcome.verdict == "unknown" and outcome.contract is not None:
+            # Mirror the closure protocol: when the submission itself states no
+            # verdict, read the verdict route the service declared.  This must
+            # happen while the oracle is still listening.
+            verdict, message, _raw = probe_verdict(outcome.contract, base_url)
+            if verdict != "unknown":
+                outcome = OracleOutcome(
+                    contract=outcome.contract,
+                    probe_log=outcome.probe_log,
+                    attempts=outcome.attempts,
+                    ok=outcome.ok,
+                    verdict=verdict,
+                    verdict_message=message,
+                    verdict_source="verdict_route",
+                    raw_response=outcome.raw_response,
+                    proof_text_chars=outcome.proof_text_chars,
+                )
     finally:
         server.shutdown()
         server.server_close()
-    if outcome.verdict == "unknown" and outcome.contract is not None:
-        # Mirror the closure protocol: when the submission itself states no
-        # verdict, read the verdict route the service declared.
-        verdict, message, _raw = probe_verdict(outcome.contract, base_url)
-        if verdict != "unknown":
-            outcome = OracleOutcome(
-                contract=outcome.contract,
-                probe_log=outcome.probe_log,
-                attempts=outcome.attempts,
-                ok=outcome.ok,
-                verdict=verdict,
-                verdict_message=message,
-                verdict_source="verdict_route",
-                raw_response=outcome.raw_response,
-                proof_text_chars=outcome.proof_text_chars,
-            )
     return base_url, outcome
 
 
@@ -403,7 +404,8 @@ def main() -> int:
             print(f"FAILED: {failure}")
         return 1
     print(
-        "PASS: three different submission shapes discovered and accepted with no "
+        "PASS: four different submission shapes (JSON body / request header / raw string / "
+        "answer file) discovered and accepted with no "
         "oracle-specific code; the silent oracle stayed 'unknown'."
     )
     return 0

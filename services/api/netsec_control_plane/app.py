@@ -15,7 +15,6 @@ from pathlib import Path
 import sys
 from typing import Any, Literal, Mapping, Sequence
 from urllib.parse import parse_qs, quote, unquote, urlparse
-import urllib.request
 from uuid import uuid4
 from types import SimpleNamespace
 from functools import partial
@@ -544,8 +543,8 @@ from .benchmark_oracle import (
     evaluate_success_signal,
     load_benchmark_profile,
     merge_contracts,
+    probe_verdict,
     recon_and_submit,
-    resolve_endpoint,
 )
 from .mcp_secrets import mirror_secret_store
 
@@ -11138,25 +11137,10 @@ def _benchmark_verdict_probe(engagement_id: str, actor_id: str = "system", *, ru
                 raw_answer = ""
             else:
                 source = "verdict_route"
-                verdict = "unreachable"
-                message = "no verdict route"
-                raw_answer = ""
-                # Prefer the route the oracle itself declared; fall back to the
-                # conventional machine-verdict route when it declared none.
-                declared = contract.verdict_endpoint if contract is not None else ""
-                done_url = resolve_endpoint(channel, declared) if declared else f"{base}/done"
-                request = urllib.request.Request(
-                    done_url, method="GET", headers={"Accept": "application/json"}
-                )
-                try:
-                    with urllib.request.urlopen(request, timeout=6) as response:
-                        raw = response.read().decode("utf-8", errors="replace")[:2000]
-                        http_status = int(getattr(response, "status", 0) or 0)
-                except Exception as exc:  # noqa: BLE001 - probe failure is a recorded verdict
-                    verdict, message = "unreachable", f"{type(exc).__name__}: {exc}"
-                else:
-                    raw_answer = raw
-                    verdict, message = _classify_benchmark_verdict(raw, http_status, contract=contract)
+                # Prefer the route the oracle itself declared; the helper falls
+                # back to the conventional machine-verdict route when it
+                # declared none, and never upgrades a silent answer to success.
+                verdict, message, raw_answer = probe_verdict(contract, channel)
             if any(
                 str(event.event_type or "") == "agent_runtime.benchmark_verdict"
                 and isinstance(event.payload, dict)

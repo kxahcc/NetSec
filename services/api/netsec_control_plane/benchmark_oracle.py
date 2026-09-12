@@ -419,9 +419,13 @@ def _submission_score(contract: OracleContract) -> int:
     score = 0
     if contract.endpoint:
         score += 4
+    if contract.output_path:
+        score += 4
     if contract.mode == "single_value":
         score += 2
     if contract.success_signal:
+        score += 1
+    if contract.verdict_endpoint:
         score += 1
     return score
 
@@ -477,6 +481,10 @@ def render_success_criterion(value: Any) -> str:
     if isinstance(value, bool):
         return f"json:{SUCCESS_KEYS[0]}=={str(value).lower()}"
     if isinstance(value, dict):
+        if not (set(value) & {"field", "key", "op", "operator", "value", "equals", "min", "max", "regex"}):
+            # A route descriptor such as {"path": "/verdict"} names where the
+            # verdict lives; it does not state what success looks like.
+            return ""
         field_name = str(value.get("field") or value.get("key") or value.get("path") or "").strip()
         field_name = field_name.lstrip("$").lstrip(".")
         operator = str(value.get("op") or value.get("operator") or "").strip()

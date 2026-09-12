@@ -48,6 +48,7 @@ FIXTURE_SPECIFIC_TOKENS = (
     "X-Submission-Answer",
     "JSON-ANSWER",
     "HEADER-ANSWER",
+    "FILE-ANSWER",
     "FLAG{synthetic",
     "synthetic_eval_oracles",
     "Scoreboard",

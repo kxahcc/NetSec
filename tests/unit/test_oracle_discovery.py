@@ -255,3 +255,41 @@ def test_profile_can_short_circuit_discovery_without_touching_the_service() -> N
     assert contract.endpoint == "/submit"
     assert called == [], "a complete operator profile needs no probing"
     assert probe_log and probe_log[0]["kind"] == "profile"
+
+
+def test_file_drop_oracle_is_served_by_writing_the_evidence_artifact() -> None:
+    """Some evaluators read the answer from a file instead of an HTTP request."""
+
+    oracle = HARNESS.FileDropOracle()
+    server, base_url = oracle.start()
+    try:
+        outcome = recon_and_submit(
+            base_url,
+            task="synthetic evaluation",
+            target="http://target.test/",
+            findings=HARNESS.FINDINGS,
+            proof_text=oracle.answer,
+        )
+        assert outcome.contract is not None
+        assert outcome.contract.location == "file"
+        assert outcome.contract.output_path == oracle.output_path
+        assert outcome.attempts[-1]["method"] == "WRITE"
+        assert outcome.attempts[-1]["ok"] is True
+        verdict, _message, _raw = HARNESS.probe_verdict(outcome.contract, base_url)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert verdict == "success", "the declared verdict route confirms the written answer"
+
+
+def test_answer_files_outside_the_allowed_roots_are_refused() -> None:
+    from netsec_control_plane.benchmark_oracle import allowed_output_roots, write_oracle_output
+
+    first_root = allowed_output_roots()[0]
+    outside = first_root.parent / "definitely-outside-the-artifact-roots" / "answer.txt"
+    contract = OracleContract(location="file", output_path=str(outside))
+    outcome = write_oracle_output(contract, "ANSWER")
+    assert outcome["ok"] is False
+    assert "refused" in str(outcome["error"])
+    assert not outside.exists(), "the primitive must not write outside the artifact/temp roots"
