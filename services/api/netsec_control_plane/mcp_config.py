@@ -9,7 +9,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .mcp_secrets import configured_secret_names, secret_names_for
+from .mcp_secrets import configured_secret_names, connector_credential_rows, secret_names_for
 
 MCP_CONNECTOR_SCHEMA_VERSION = "netsec.mcp_connectors/3"
 MCP_TRANSPORTS = ("stdio", "http")
@@ -174,6 +174,10 @@ class MCPConnectorStatus(MCPConnectorDocument):
     availability: Literal["configured", "pending_approval", "disabled", "invalid"] = "disabled"
     source: Literal["runtime_config", "runtime_defaults", "generated_default"] = "generated_default"
     checks: tuple[MCPConnectorValidationCheck, ...] = Field(default_factory=tuple)
+    # One row per credential this connector consumes: name, plain-language
+    # purpose, where to obtain it, whether it is currently present, and whether
+    # the connector can work without it.  Names only - never a value.
+    credentials: tuple[dict[str, object], ...] = Field(default_factory=tuple)
 
 
 class MCPToolSchemaStatus(MCPToolSchemaDocument):
@@ -551,6 +555,7 @@ class LocalMCPConnectorConfigStore:
             availability=availability,
             source=source,
             checks=checks,
+            credentials=tuple(dict(row) for row in connector_credential_rows(connector.server_id)),
         )
 
     def _tool_status_for(

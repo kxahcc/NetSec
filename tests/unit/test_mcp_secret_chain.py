@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from netsec_control_plane.mcp_secrets import (  # noqa: E402
     MCP_CONNECTOR_SECRETS,
+    connector_credential_rows,
     configured_secret_names,
     connectors_needing,
     is_mcp_secret_name,
@@ -24,6 +25,7 @@ from netsec_control_plane.mcp_secrets import (  # noqa: E402
     parse_dotenv,
     secret_names_for,
     unmirror_secret,
+    tool_credential_status,
 )
 
 LAUNCHER = (
@@ -125,3 +127,50 @@ def test_connector_checks_report_which_credentials_are_present(monkeypatch, tmp_
     missing = next(item for item in missing_checks if item.check_id == "credential_configuration")
     assert "GITHUB_TOKEN=missing" in missing.summary
     assert missing.status == "warn"
+
+
+def test_tool_level_credential_verdict_never_pretends_availability(tmp_path: Path) -> None:
+    """A listed tool must say whether it is ready, degraded or blocked."""
+
+    secret_file = tmp_path / "mcp-connectors.env"
+    mirror_secret("GITHUB_TOKEN", "ghp_example", path=secret_file)
+
+    ready = tool_credential_status(
+        "github-security", "code_scan", "Scan a GitHub repository", path=secret_file
+    )
+    assert ready["mode"] == "ready"
+
+    # A keyed tool whose key is absent is blocked, not "available with server".
+    blocked = tool_credential_status(
+        "osint", "shodan_host_lookup", "Shodan host lookup", path=secret_file
+    )
+    assert blocked["mode"] == "blocked"
+    assert blocked["missing_required"] == ["SHODAN_API_KEY"]
+
+    # NVD works without a key but at reduced rate: degraded, never blocked.
+    degraded = tool_credential_status(
+        "cve", "cve_by_product", "Look up CVEs for a product (NVD)", path=secret_file
+    )
+    assert degraded["mode"] == "degraded"
+    assert degraded["missing_optional"] == ["NVD_API_KEY"]
+
+    # A tool that never names a provider is not given a made-up verdict, and
+    # short prefixes must not match inside other words ("host_" != "st_").
+    unknown = tool_credential_status("cve", "circl_cve", "Query CIRCL CVE", path=secret_file)
+    assert unknown["mode"] == "ready"
+    assert unknown["source"] == "unknown"
+    assert tool_credential_status("osint", "dns_lookup", "DNS records", path=secret_file)["mode"] == "ready"
+
+
+def test_connector_credential_rows_are_frontend_ready(monkeypatch, tmp_path: Path) -> None:
+    secret_file = tmp_path / "mcp-connectors.env"
+    monkeypatch.setenv("NETSEC_MCP_SECRET_FILE", str(secret_file))
+    mirror_secret("SHODAN_API_KEY", "shodan_example", path=secret_file)
+
+    rows = {row["name"]: row for row in connector_credential_rows("osint", path=secret_file)}
+    assert rows["SHODAN_API_KEY"]["configured"] is True
+    assert rows["SHODAN_API_KEY"]["required"] is True
+    assert rows["SHODAN_API_KEY"]["source_url"].startswith("https://")
+    assert rows["SHODAN_API_KEY"]["purpose"]
+    assert rows["VT_API_KEY"]["configured"] is False
+    assert rows["VT_API_KEY"]["required"] is False

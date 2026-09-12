@@ -11,6 +11,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from .mcp_secrets import tool_credential_status
 from agent.core.common import dedupe_strings
 
 from agent.core.tool_discovery import (
@@ -154,6 +155,12 @@ class AgentToolCapability(BaseModel):
     resolved_path: str | None = None
     missing_reason: str | None = None
     repair_hint: str | None = None
+    # External MCP tools carry their credential verdict so a listed capability
+    # never silently pretends to be fully usable: "ready" (nothing missing),
+    # "degraded" (works with reduced coverage/rate), "blocked" (a required key
+    # is absent), "unknown" (the tool never named a provider).
+    credential_mode: Literal["ready", "degraded", "blocked", "unknown"] = "unknown"
+    missing_credentials: tuple[str, ...] = Field(default_factory=tuple)
     requires_human_gate: bool = False
     requires_policy_decision: bool = False
     requires_adapter: bool = False
@@ -1010,6 +1017,25 @@ def _external_mcp_tool_capability_from_schema(
         transport = "mcp_http"
     input_schema = _dict(schema.input_schema)
     input_keys = tuple(_dict(input_schema.get("properties")).keys())
+    # Credential verdict for this specific tool: a connector whose server is
+    # approved can still have tools that need a token nobody configured.
+    credential = (
+        tool_credential_status(
+            schema.server_id, schema.tool_name, schema.description or schema.notes or ""
+        )
+        if allowed
+        else {"mode": "unknown", "missing_required": [], "missing_optional": []}
+    )
+    missing_credentials = tuple(
+        (*credential.get("missing_required", ()), *credential.get("missing_optional", ()))
+    )
+    credential_mode = str(credential.get("mode") or "unknown")
+    credential_missing_reason: str | None = None
+    if allowed and credential_mode == "blocked":
+        credential_missing_reason = (
+            "Missing required credential(s): "
+            + ", ".join(credential.get("missing_required") or ())
+        )
     return AgentToolCapability(
         tool_id=f"external_mcp:{schema.server_id}:{schema.tool_name}",
         title=schema.title or f"External MCP tool: {schema.tool_name}",
@@ -1025,8 +1051,14 @@ def _external_mcp_tool_capability_from_schema(
         availability="available" if allowed else ("missing" if server and server.enabled else "internal"),
         callable=allowed,
         visible_to_llm=allowed,
-        missing_reason=None if allowed else reason,
-        repair_hint=None if allowed else reason or "Approve and enable the parent MCP server before use.",
+        missing_reason=(None if allowed else reason) if credential_missing_reason is None else credential_missing_reason,
+        repair_hint=(
+            (None if allowed else reason or "Approve and enable the parent MCP server before use.")
+            if credential_missing_reason is None
+            else "Save the missing credential in Settings > Governance & Automation > Secrets; it is mirrored to runtime/secrets/mcp-connectors.env for the connector."
+        ),
+        credential_mode=credential_mode if credential_mode in {"ready", "degraded", "blocked", "unknown"} else "unknown",
+        missing_credentials=missing_credentials,
         requires_human_gate=bool(server and server.risk_level == "high"),
         requires_policy_decision=bool(server and server.risk_level in {"medium", "high"}),
         requires_adapter=not allowed,

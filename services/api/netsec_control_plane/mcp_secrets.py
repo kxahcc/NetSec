@@ -16,6 +16,7 @@ mapping so the console can tell an operator which keys a connector needs.
 from __future__ import annotations
 
 import os
+import re
 import stat
 from pathlib import Path
 from typing import Any, Mapping
@@ -37,6 +38,168 @@ MCP_CONNECTOR_SECRETS: Mapping[str, tuple[str, ...]] = {
 
 MCP_SECRET_FILE_NAME = "mcp-connectors.env"
 MCP_SECRET_ENV_OVERRIDE = "NETSEC_MCP_SECRET_FILE"
+
+# What each key is for, whether the connector can work without it, and where an
+# operator gets it.  The console renders this so nobody has to guess which of
+# ~117 connector tools needs a token.
+MCP_SECRET_SPECS: Mapping[str, Mapping[str, str]] = {
+    "GITHUB_TOKEN": {
+        "label": "GitHub Token",
+        "required": "true",
+        "purpose": "github-security 的 39 个源码/组织分析工具都依赖它（只读 fine-grained PAT 即可）。",
+        "source_url": "https://github.com/settings/tokens",
+        "connectors": "github-security, cve",
+    },
+    "NVD_API_KEY": {
+        "label": "NVD API Key",
+        "required": "false",
+        "purpose": "未配置时 NVD 查询仍可用但限速更严（降级使用）；配置后 cve 的批量版本匹配更快。",
+        "source_url": "https://nvd.nist.gov/developers/request-an-api-key",
+        "connectors": "cve",
+    },
+    "SHODAN_API_KEY": {
+        "label": "Shodan API Key",
+        "required": "true",
+        "purpose": "osint 的主机/服务测绘与 shodan_* 工具必需。",
+        "source_url": "https://account.shodan.io/",
+        "connectors": "osint",
+    },
+    "VT_API_KEY": {
+        "label": "VirusTotal API Key",
+        "required": "false",
+        "purpose": "osint 的域名/文件信誉查询；未配置时相关工具不可用，其余测绘不受影响。",
+        "source_url": "https://www.virustotal.com/gui/my-apikey",
+        "connectors": "osint",
+    },
+    "ST_API_KEY": {
+        "label": "SecurityTrails API Key",
+        "required": "false",
+        "purpose": "osint 的历史 DNS/子域情报；未配置时降级为其它来源。",
+        "source_url": "https://securitytrails.com/app/account/credentials",
+        "connectors": "osint",
+    },
+    "CENSYS_API_ID": {
+        "label": "Censys API ID",
+        "required": "false",
+        "purpose": "osint 的证书/暴露面检索（与 Secret 成对配置）。",
+        "source_url": "https://search.censys.io/account/api",
+        "connectors": "osint",
+    },
+    "CENSYS_API_SECRET": {
+        "label": "Censys API Secret",
+        "required": "false",
+        "purpose": "osint 的证书/暴露面检索（与 API ID 成对配置）。",
+        "source_url": "https://search.censys.io/account/api",
+        "connectors": "osint",
+    },
+}
+
+# Tool-level inference: a tool whose name/description names a provider consumes
+# that provider's credential.  Declared per-tool overrides in the connector
+# config win over this table; a tool that matches nothing inherits its
+# connector's required keys as *optional* (the connector can still serve it).
+# Anchored on purpose: a bare "st_" also matches "host_", and a false
+# "needs SecurityTrails" verdict is worse than no verdict.
+MCP_TOOL_CREDENTIAL_KEYWORDS: tuple[tuple["re.Pattern[str]", str], ...] = tuple(
+    (re.compile(pattern), secret)
+    for pattern, secret in (
+        (r"\bshodan\b", "SHODAN_API_KEY"),
+        (r"\bvirus\s*total\b|\bvt_", "VT_API_KEY"),
+        (r"\bsecurity\s*trails\b", "ST_API_KEY"),
+        (r"\bcensys\b", "CENSYS_API_ID"),
+        (
+            r"\bgithub\b|\bgh_|code_scan|dependency|gitleaks|secret_scan|repo(?:sitory)?_scan",
+            "GITHUB_TOKEN",
+        ),
+        (r"\bnvd\b|\bcpe\b|cve_by_product|cpe_match|cpe_search", "NVD_API_KEY"),
+    )
+)
+
+
+def secret_spec(name: str) -> Mapping[str, str]:
+    return MCP_SECRET_SPECS.get(str(name or "").strip(), {})
+
+
+def secret_is_required(name: str) -> bool:
+    return str(secret_spec(name).get("required", "true")).lower() == "true"
+
+
+def tool_credential_requirement(
+    server_id: str, tool_name: str, description: str = ""
+) -> dict[str, object]:
+    """Which credentials one connector tool needs, and whether it degrades without them.
+
+    ``required`` means the tool cannot work at all; ``optional`` means it still
+    runs but at reduced coverage/rate (for example NVD without an API key).
+    """
+
+    text = f"{tool_name} {description}".lower()
+    matched: list[str] = []
+    for pattern, secret in MCP_TOOL_CREDENTIAL_KEYWORDS:
+        if secret not in matched and pattern.search(text):
+            matched.append(secret)
+    if not matched:
+        # No provider signal.  Do not guess: claiming a tool needs (or does not
+        # need) a credential it never mentions is how a catalog starts lying.
+        return {"required": [], "optional": [], "source": "unknown"}
+    required = [name for name in matched if secret_is_required(name)]
+    optional = [name for name in matched if not secret_is_required(name)]
+    return {"required": required, "optional": optional, "source": "tool_keyword"}
+
+
+def tool_credential_status(
+    server_id: str,
+    tool_name: str,
+    description: str = "",
+    *,
+    configured: tuple[str, ...] | None = None,
+    path: str | os.PathLike[str] | None = None,
+) -> dict[str, object]:
+    """Return the credential verdict for one connector tool.
+
+    ``mode`` is one of ``ready`` / ``degraded`` / ``blocked``: the console and
+    the agent catalog use it so a listed tool never silently pretends to be
+    fully usable when it is not.
+    """
+
+    requirement = tool_credential_requirement(server_id, tool_name, description)
+    present = set(configured if configured is not None else configured_secret_names(path=path))
+    missing_required = [name for name in requirement["required"] if name not in present]
+    missing_optional = [name for name in requirement["optional"] if name not in present]
+    if missing_required:
+        mode = "blocked"
+    elif missing_optional:
+        mode = "degraded"
+    else:
+        mode = "ready"
+    return {
+        "mode": mode,
+        "missing_required": missing_required,
+        "missing_optional": missing_optional,
+        "source": requirement["source"],
+    }
+
+
+def connector_credential_rows(
+    server_id: str, *, path: str | os.PathLike[str] | None = None
+) -> tuple[dict[str, object], ...]:
+    """Per-key rows for the console: name, purpose, where to get it, configured?"""
+
+    configured = set(configured_secret_names(path=path))
+    rows: list[dict[str, object]] = []
+    for name in secret_names_for(server_id):
+        spec = secret_spec(name)
+        rows.append(
+            {
+                "name": name,
+                "label": str(spec.get("label") or name),
+                "required": secret_is_required(name),
+                "configured": name in configured,
+                "purpose": str(spec.get("purpose") or ""),
+                "source_url": str(spec.get("source_url") or ""),
+            }
+        )
+    return tuple(rows)
 
 
 def mcp_secret_path(path: str | os.PathLike[str] | None = None) -> Path:
