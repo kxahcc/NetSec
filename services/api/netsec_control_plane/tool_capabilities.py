@@ -374,6 +374,10 @@ class PlatformToolInventoryItem(BaseModel):
     notes: str = ""
     repair_hint: str | None = None
     external_mcp_server_id: str | None = None
+    # Credential context for external MCP tools: the Agent catalog already
+    # carries this, and the operator inventory must not contradict it.
+    credential_mode: str = ""
+    missing_credentials: tuple[str, ...] = Field(default_factory=tuple)
 
 
 class PlatformToolInventoryResponse(BaseModel):
@@ -888,6 +892,28 @@ def _build_platform_tool_inventory(
             and server.availability == "configured"
             and server.approval_status == "approved"
         )
+        # A keyed tool whose service has no key cannot actually run.  The Agent
+        # catalog already says so (credential_mode=blocked + the missing key
+        # name); the operator inventory used to show the same tool as
+        # "available with server", i.e. green while it was not usable.  Ask the
+        # same declaration/rules for the credential verdict so both views agree.
+        credential_mode = ""
+        missing_credentials: tuple[str, ...] = ()
+        try:
+            from .credential_providers import tool_credential_verdict
+            from .mcp_secrets import configured_secret_names
+
+            verdict = tool_credential_verdict(
+                schema.server_id,
+                schema.tool_name,
+                schema.description or "",
+                configured=tuple(configured_secret_names()),
+            )
+            credential_mode = verdict.mode
+            missing_credentials = tuple(verdict.missing)
+        except Exception:  # noqa: BLE001 - a verdict is context, never a blocker
+            pass
+        credential_blocked = credential_mode == "blocked"
         tool_availability = (
             "available"
             if callable_now
@@ -907,13 +933,29 @@ def _build_platform_tool_inventory(
                 binary="mcp",
                 availability=tool_availability,
                 enabled=bool(server and server.enabled),
+                # "blocked by a missing credential" is not the same as
+                # "unavailable": the runtime can still call it, and the call is
+                # what will fail with a clear dependency error.  Report it as
+                # callable-with-a-caveat instead of hiding the capability.
                 callable=callable_now,
                 visible_to_llm=callable_now,
                 tool_ids=(f"external_mcp:{schema.server_id}:{schema.tool_name}",),
                 phases=("all",),
                 risk_level=(server.risk_level if server else "low"),
                 notes=schema.description or schema.notes,
-                repair_hint=None if callable_now else "Approve and enable the parent MCP server; tools inherit that single server-level trust decision.",
+                credential_mode=credential_mode or "ready",
+                missing_credentials=missing_credentials,
+                repair_hint=(
+                    None
+                    if callable_now and not credential_blocked
+                    else (
+                        "Configure the service credential ("
+                        + ", ".join(missing_credentials)
+                        + ") under Credentials & services before relying on this tool."
+                        if credential_blocked
+                        else "Approve and enable the parent MCP server; tools inherit that single server-level trust decision."
+                    )
+                ),
                 external_mcp_server_id=schema.server_id,
             )
         )

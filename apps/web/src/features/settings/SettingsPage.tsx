@@ -66,6 +66,46 @@ export function SettingsPage(props: SettingsPageProps) {
     refetchOnWindowFocus: true,
     staleTime: 10_000,
   });
+  // Nav-level summaries: the same queries the panels use, so they cost nothing
+  // extra and the sidebar tells the operator what needs attention before they
+  // open a domain.
+  const credentialProvidersQuery = useQuery({
+    queryKey: ["governance", "credential-providers"],
+    queryFn: api.credentialProviders,
+    staleTime: 15_000,
+  });
+  const subagentProfilesQuery = useQuery({
+    queryKey: ["settings", "subagent-profiles"],
+    queryFn: api.subagentProfiles,
+    staleTime: 30_000,
+  });
+  const intelPendingQuery = useQuery({
+    queryKey: ["governance", "intel-pending"],
+    // Both governance queues expose {entries:[{status}]}; "candidate" is the
+    // state that waits for an operator decision.
+    queryFn: async () => {
+      const [cve, evidence] = await Promise.all([api.learnedCves(), api.evidenceLearning()]);
+      const pending = (payload: unknown) => {
+        const entries = (payload as { entries?: Array<{ status?: string }> } | undefined)?.entries;
+        return Array.isArray(entries)
+          ? entries.filter((entry) => entry?.status === "candidate").length
+          : 0;
+      };
+      return { pending_total: pending(cve) + pending(evidence) };
+    },
+    staleTime: 15_000,
+  });
+  const providerRows =
+    ((credentialProvidersQuery.data as { providers?: Array<{ state?: string }> } | undefined)
+      ?.providers) || [];
+  const usableProviderCount = providerRows.filter(
+    (row) => row.state === "ready" || row.state === "degraded",
+  ).length;
+  const subagentProfiles =
+    ((subagentProfilesQuery.data as { profiles?: unknown[] } | undefined)?.profiles) || [];
+  const intelPendingCount = Number(
+    (intelPendingQuery.data as { pending_total?: number } | undefined)?.pending_total || 0,
+  );
   const runtimeDatabase = runtimeConfigQuery.data?.active.database;
   const databaseMode = runtimeDatabase?.mode || systemStatus?.runtime?.database_mode;
   const latestKnowledgeIndex = knowledgeIndexRuns[0] || null;
@@ -184,7 +224,7 @@ export function SettingsPage(props: SettingsPageProps) {
       id: "settings-subagents",
       title: L("settings.subagents"),
       ready: true,
-      status: "",
+      status: subagentProfiles.length ? L("settings.navCount", { count: subagentProfiles.length }) : "",
       detail: L("settings.subagentsDetail"),
     },
     {
@@ -212,14 +252,14 @@ export function SettingsPage(props: SettingsPageProps) {
       id: "settings-credentials",
       title: L("settings.credentialsNavTitle"),
       ready: true,
-      status: "",
+      status: providerRows.length ? `${usableProviderCount}/${providerRows.length}` : "",
       detail: L("settings.credentialsNavDetail"),
     },
     {
       id: "settings-intel",
       title: L("settings.intel"),
-      ready: true,
-      status: "",
+      ready: intelPendingCount === 0,
+      status: L("settings.intelNavPending", { count: intelPendingCount }),
       detail: L("settings.intelDetail"),
     },
     {

@@ -104,9 +104,9 @@ export function useConsoleQueryState({
     global.systemStatus,
     () => api.systemStatus() as Promise<SystemStatus>,
     isSettings,
-    { refetchInterval: 8000 },
+    { refetchInterval: backgroundAwareInterval(15_000) },
   );
-  const modelProvider = useSafeQuery(global.modelProvider, () => api.modelProvider() as Promise<ModelProviderStatusResponse>, true, { refetchInterval: 8000 });
+  const modelProvider = useSafeQuery(global.modelProvider, () => api.modelProvider() as Promise<ModelProviderStatusResponse>, true, { refetchInterval: backgroundAwareInterval(12_000) });
   const modelCapabilities = useSafeQuery(
     global.modelCapabilities,
     () => api.modelProviderCapabilities() as Promise<ModelProviderCapabilityCatalog>,
@@ -117,7 +117,7 @@ export function useConsoleQueryState({
     () => api.mcpConnectors() as Promise<MCPConnectorConfigResponse>,
     isSettings,
   );
-  const engagements = useSafeQuery(global.engagements, () => api.listEngagements() as Promise<{ engagements: EngagementSummary[] }>, true, { refetchInterval: 5000 });
+  const engagements = useSafeQuery(global.engagements, () => api.listEngagements() as Promise<{ engagements: EngagementSummary[] }>, true, { refetchInterval: backgroundAwareInterval(12_000) });
   const engagementCatalogLoaded = engagements.data !== undefined;
   const hasEngagement = Boolean(
     scopedEngagementId &&
@@ -130,7 +130,7 @@ export function useConsoleQueryState({
     global.missions,
     () => api.missions() as Promise<MissionListResponse>,
     needsGlobalMissionCatalog,
-    { refetchInterval: 5000 },
+    { refetchInterval: backgroundAwareInterval(12_000) },
   );
   const conversations = useSafeQuery(global.conversations, () => api.agentConversations() as Promise<AgentConversationListResponse>);
   const passiveTools = useSafeQuery(
@@ -440,7 +440,7 @@ function useSafeQuery<T>(
   enabled = true,
   options: {
     staleTime?: number;
-    refetchInterval?: number | false;
+    refetchInterval?: number | false | (() => number | false);
     refetchOnWindowFocus?: boolean;
   } = {},
 ) {
@@ -455,6 +455,21 @@ function useSafeQuery<T>(
     refetchOnWindowFocus: false,
     ...options,
   });
+}
+
+/**
+ * Poll interval that stops while the tab is in the background.
+ *
+ * The console refreshes several projections on a timer.  A browser tab that is
+ * not visible is usually a leftover page nobody is reading, but it kept
+ * requesting everything anyway -- with a dozen tabs open that is a constant,
+ * pointless load on the control plane (measured: 15 notification streams and
+ * ~50 open connections from one browser).  The interval resumes as soon as the
+ * tab is visible again, and React Query refetches on focus.
+ */
+function backgroundAwareInterval(intervalMs: number) {
+  return () =>
+    typeof document !== "undefined" && document.visibilityState === "hidden" ? false : intervalMs;
 }
 
 function pickNullable<T>(value: T | null | undefined, fallback: T | null): T | null {
