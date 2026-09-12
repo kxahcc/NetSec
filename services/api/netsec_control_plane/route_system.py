@@ -81,27 +81,59 @@ def _make_stage_cache() -> Any:
     build_locks: dict[str, threading.Lock] = {}
     lock = threading.Lock()
 
+    def invalidate() -> None:
+        """Drop every stage so the next build is a full one (``?refresh=true``)."""
+
+        with lock:
+            entries.clear()
+
+    def _build(label: str, max_age_seconds: float, call: Any, label_lock: Any) -> None:
+        with label_lock:
+            with lock:
+                entry = entries.get(label)
+                if entry is not None and time.monotonic() - entry[0] <= max_age_seconds:
+                    return
+            value = _timed_stage(label, call)
+            with lock:
+                entries[label] = (time.monotonic(), value)
+
+    def _refresh(label: str, max_age_seconds: float, call: Any) -> None:
+        try:
+            with lock:
+                label_lock = build_locks.setdefault(label, threading.Lock())
+            _build(label, max_age_seconds, call, label_lock)
+        except Exception:  # noqa: BLE001 - a background refresh must never be fatal
+            _LOGGER.warning("system/status stage %s background refresh failed", label, exc_info=True)
+
     def cached(label: str, max_age_seconds: float, call: Any) -> Any:
         now = time.monotonic()
         with lock:
             entry = entries.get(label)
             if entry is not None and now - entry[0] <= max_age_seconds:
                 return entry[1]
-            # Single-flight per stage: a cold stage used to be rebuilt once per
-            # concurrent caller (the startup warm-up and the first console
-            # request both paid the same multi-second scan).  Waiting callers
-            # now reuse the build that is already running.
-            label_lock = build_locks.setdefault(label, threading.Lock())
-        with label_lock:
+            stale = entry[1] if entry is not None else None
+        if stale is None:
+            # Nothing to serve yet: build inline (this is the startup path, and
+            # it is single-flight per stage so concurrent callers share it).
             with lock:
-                entry = entries.get(label)
-                if entry is not None and time.monotonic() - entry[0] <= max_age_seconds:
-                    return entry[1]
-            value = _timed_stage(label, call)
+                label_lock = build_locks.setdefault(label, threading.Lock())
+            _build(label, max_age_seconds, call, label_lock)
             with lock:
-                entries[label] = (time.monotonic(), value)
-            return value
+                return entries[label][1]
+        # Stale-while-revalidate.  These stages are a status projection whose
+        # rebuilds are seconds long under console load (measured 3-9s each
+        # while a burst of reconnected tabs polls), so making the request wait
+        # for the refresh is what turned a warm endpoint into a 20s+ answer.
+        # Serve the last value and refresh behind the request instead.
+        threading.Thread(
+            target=_refresh,
+            args=(label, max_age_seconds, call),
+            name=f"system-status-refresh-{label}",
+            daemon=True,
+        ).start()
+        return stale
 
+    cached.invalidate = invalidate  # type: ignore[attr-defined]
     return cached
 
 
@@ -384,6 +416,10 @@ def register_system_routes(
         hit = _fresh()
         if hit is not None:
             return hit
+        if refresh:
+            # ``?refresh=true`` is the diagnostic path: rebuild every stage
+            # inline instead of serving the stale-while-revalidate values.
+            _cached_stage.invalidate()
         # Single-flight, and an *async* wait: when a burst of console tabs all
         # ask at once (every tab polls this route), the waiters must not each
         # occupy an AnyIO worker thread and a database connection while one
