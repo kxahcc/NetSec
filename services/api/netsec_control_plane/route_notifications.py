@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 import time
 from typing import Any
+import anyio
 from fastapi import Query
 from fastapi.responses import StreamingResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -22,6 +25,26 @@ def register_notifications_routes(
     active_notification_outbox: Any,
     active_notification_registry: Any,
 ) -> None:
+    # One shared, one-second outbox snapshot for every open stream: the file is
+    # small, but reading it once per tab per second (observed: 15 tabs) is pure
+    # duplicated work.  Freshness is unaffected because the streams poll once a
+    # second anyway.
+    snapshot_lock = threading.Lock()
+    snapshot: dict[str, Any] = {"at": 0.0, "rows": ()}
+
+    def _recent_outbox_rows() -> tuple[dict[str, Any], ...]:
+        now = time.monotonic()
+        with snapshot_lock:
+            if now - float(snapshot["at"]) <= 1.0:
+                return tuple(snapshot["rows"])
+        rows = tuple(
+            row for row in active_notification_outbox.list(limit=200) if isinstance(row, dict)
+        )
+        with snapshot_lock:
+            snapshot["at"] = time.monotonic()
+            snapshot["rows"] = rows
+        return rows
+
     @app.get("/notifications/rules")
     def list_notification_rules() -> dict[str, Any]:
         return {"rules": [rule.__dict__ for rule in active_notification_registry.list()]}
@@ -54,7 +77,22 @@ def register_notifications_routes(
         return {"notifications": list(active_notification_outbox.list(limit=limit))}
     @app.get("/notifications/stream")
     def stream_notifications() -> StreamingResponse:
-        def generator():
+        """Push freshly enqueued notifications.
+
+        This used to be a *sync* generator with ``while True: time.sleep(1)``.
+        Starlette runs a sync iterator in the AnyIO worker pool, so every open
+        console tab pinned one of the 40 worker threads for as long as the tab
+        stayed open (a live sample showed 15 notification streams running, i.e.
+        15 threads gone before any real work started), and each stream re-read
+        the outbox file once per second.
+
+        It is now an async generator: the wait costs no thread, the (blocking)
+        outbox read is handed to a worker for the few milliseconds it takes, and
+        a one-second shared snapshot means N open tabs read the file once
+        instead of N times.
+        """
+
+        async def generator():
             # Only freshly enqueued notifications are pushed.  Replaying the
             # whole outbox on every reconnect would re-pop old tool-failure
             # noise each time the page refreshes; consumers (browser
@@ -62,7 +100,7 @@ def register_notifications_routes(
             seen: set[str] = set()
             while True:
                 now_epoch = time.time()
-                for row in active_notification_outbox.list(limit=200):
+                for row in await anyio.to_thread.run_sync(_recent_outbox_rows):
                     try:
                         enqueued = float(row.get("enqueued_at_epoch") or 0)
                     except (TypeError, ValueError):
@@ -77,7 +115,7 @@ def register_notifications_routes(
                         continue
                     seen.add(key)
                     yield f"data: {json.dumps(row, ensure_ascii=False)}\n\n"
-                time.sleep(1.0)
+                await asyncio.sleep(1.0)
 
         return StreamingResponse(
             generator(),
