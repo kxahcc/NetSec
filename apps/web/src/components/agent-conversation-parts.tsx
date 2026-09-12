@@ -82,6 +82,25 @@ export function humanizeRepairAction(value: string, L: PartLocalizer): string {
   return trimTail(text, 140);
 }
 
+/** Model "intent" strings are machine verbs; render them as operator copy. */
+export function humanizeAgentIntent(value: unknown, L: PartLocalizer): string {
+  const text = clean(value);
+  if (!text) return "";
+  const toolLoop = /^execute_tool_calls:(.*)$/i.exec(text);
+  if (toolLoop) {
+    const names = toolLoop[1]
+      .split(",")
+      .map((item) => toolDisplayName(item.trim(), L))
+      .filter(Boolean);
+    return names.length ? `${L("conv.intent.tools")}：${names.join("、")}` : "";
+  }
+  const finalize = /^finalize_node:([a-z_]+)$/i.exec(text);
+  if (finalize) return `${L("conv.intent.finalize")}：${statusLabel(finalize[1], L)}`;
+  const nodeVerb = /^([a-z_]+):([a-z0-9_]+)$/i.exec(text);
+  if (nodeVerb) return `${L("conv.intent.step")}：${nodeDisplayName(nodeVerb[2], L)}`;
+  return text;
+}
+
 export function evidenceStatusLabel(value: string, L: PartLocalizer): string {
   const status = clean(value).toLowerCase();
   if (status === "confirmed" || status === "accepted" || status === "verified") return L("conv.evidence.confirmed");
@@ -98,7 +117,7 @@ export function evidenceStatusTone(value: string): "ok" | "warn" | "neutral" | "
 }
 
 export function MarkdownBlock({ text, className }: { text: string; className?: string }) {
-  const value = rawText(text).trim();
+  const value = sanitizeMainCopy(rawText(text));
   if (!value) return null;
   return (
     <div className={`md-block${className ? ` ${className}` : ""}`}>
@@ -130,6 +149,38 @@ export function MarkdownBlock({ text, className }: { text: string; className?: s
       </ReactMarkdown>
     </div>
   );
+}
+
+/**
+ * Single choke point for user-facing prose: no JSON/dict blobs, no tool-loop
+ * verbs, no internal identifiers.  Raw payloads stay in the collapsed
+ * "raw output" blocks that bypass this helper.
+ */
+export function sanitizeMainCopy(value: unknown): string {
+  let text = String(value ?? "");
+  if (!text.trim()) return "";
+  text = text.replace(/```(?:json)?[\s\S]*?```/gi, " ");
+  const structured = /\{\s*[\x22']/.exec(text);
+  if (structured && structured.index >= 0) text = text.slice(0, structured.index);
+  text = text.replace(/\bexecute_tool_calls:[^\n]*/gi, " ");
+  text = text.replace(/\bfinalize_node:[a-z_]+/gi, " ");
+  text = text.replace(/\b(evt?|task|session|eng|scope|asset|mission|rpt|reportdoc|graph_run|toolenv|handoff)_[A-Za-z0-9_.:-]{4,}/g, " ");
+  text = text.replace(/\b(?:sha256:)?[0-9a-f]{32,}\b/gi, " ");
+  text = text.replace(/[ \t]{2,}/g, " ").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n");
+  return text.trim();
+}
+
+/** `finding_httpx_login-interface_70fc1e13…` → `httpx login interface`. */
+export function humanizeChannelLabel(value: unknown): string {
+  const text = clean(value);
+  if (!text) return "";
+  return text
+    .replace(/^candidate:/i, "")
+    .replace(/^(finding|channel|evidence|work_order):/i, "")
+    .replace(/_[0-9a-f]{6,}$/i, "")
+    .replace(/[_:]+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 }
 
 function ToolHeader({
@@ -207,13 +258,48 @@ export function ArgumentTable({ args, L }: { args: Record<string, unknown>; L: P
       {rows.slice(0, 12).map(([key, value]) => (
         <div className="conv-arg-row" key={key}>
           <span className="conv-arg-key">{key.replace(/_/g, " ")}</span>
-          <span className="conv-arg-value">
-            {Array.isArray(value) ? value.map((item) => clean(item)).filter(Boolean).join(", ") : trimTail(value, 180)}
-          </span>
+          <span className="conv-arg-value">{renderArgValue(value, L)}</span>
         </div>
       ))}
     </div>
   );
+}
+
+/** Arguments sometimes arrive as JSON/dict strings; unwrap them so the value
+ *  reads as data rather than a serialized blob. */
+function renderArgValue(value: unknown, L: PartLocalizer): ReactNode {
+  if (Array.isArray(value)) {
+    if (value.every((item) => item === null || typeof item !== "object")) {
+      return value.map((item) => clean(item)).filter(Boolean).join(", ");
+    }
+    return value.map((item, index) => <ArgumentTable key={`item-${index}`} args={item as Record<string, unknown>} L={L} />);
+  }
+  const text = clean(value);
+  const parsed = parseStructuredText(text);
+  if (parsed) {
+    return <ArgumentTable args={parsed} L={L} />;
+  }
+  // Truncated / unparseable serialized arguments: drop the wrapper syntax so the
+  // operator reads the payload, never a `{"key": …` fragment.
+  if (/^\{\s*['"]?[\w-]+['"]?\s*:/.test(text)) {
+    const inner = text
+      .replace(/^\{\s*['"]?[\w-]+['"]?\s*:\s*['"]?/, "")
+      .replace(/['"]?\s*,?\s*\}?\s*$/, "");
+    return trimTail(inner, 180);
+  }
+  return trimTail(text, 180);
+}
+
+function parseStructuredText(text: string): Record<string, unknown> | null {
+  const trimmed = text.trim();
+  if (!(trimmed.startsWith("{") && trimmed.endsWith("}"))) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export function ArtifactCardList({
@@ -410,7 +496,7 @@ export function EvidenceJudgeList({
   if (!items.length) return null;
   const sources = items.slice(0, 10).map((item, index) => {
     const status = clean(item.status);
-    const channel = clean(item.channel_finding_id || item.channel || item.evidence_level || item.level);
+    const channel = humanizeChannelLabel(item.channel_finding_id || item.channel || item.evidence_level || item.level);
     const reason = clean(item.reason || item.summary);
     return {
       key: `${channel || "evidence"}-${index}`,
@@ -514,7 +600,7 @@ export function StepChainCard({ entries, L }: { entries: StepChainEntry[]; L: Pa
         items={entries.slice(-12).map((entry) => ({
           key: entry.key,
           title: entry.title,
-          description: entry.description,
+          description: entry.description ? sanitizeMainCopy(entry.description) : undefined,
           content: entry.detail ? <MarkdownBlock text={entry.detail} /> : undefined,
           status: entry.status,
           collapsible: Boolean(entry.detail),

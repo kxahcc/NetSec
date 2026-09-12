@@ -47,7 +47,11 @@ import {
 } from "./agent-execution-details";
 import {
   nodeDisplayName,
+  evidenceStatusLabel,
+  evidenceStatusTone,
   FailureCard,
+  humanizeChannelLabel,
+  humanizeAgentIntent,
   NoticeCard,
   ReasoningBlock,
   RepairActionList,
@@ -65,10 +69,8 @@ export function sanitizeConversationText(value: unknown): string {
   let text = String(value ?? "");
   if (!text.trim()) return "";
   text = text.replace(/```(?:json)?[\s\S]*?```/gi, " ");
-  const jsonStart = text.indexOf('{"');
-  if (jsonStart >= 0) text = text.slice(0, jsonStart);
-  const dictStart = text.indexOf("{'");
-  if (dictStart >= 0) text = text.slice(0, dictStart);
+  const structured = /\{\s*[\x22']/.exec(text);
+  if (structured && structured.index >= 0) text = text.slice(0, structured.index);
   text = text.replace(/\bexecute_tool_calls:[^\n]*/gi, " ");
   text = text.replace(/\bfinalize_node:[a-z_]+/gi, " ");
   text = text.replace(/\b(evt?|task|session|eng|scope|asset|mission|rpt|reportdoc|graph_run|toolenv|handoff)_[A-Za-z0-9_.:-]{4,}/g, " ");
@@ -1239,7 +1241,7 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
   const command = toolCommand(primaryTool);
   const rawSummary = presentation.rawPayload || presentation.narrative || presentation.thinking || presentation.intent || "";
   const summaryText = [presentation.narrative, presentation.thinking].filter(Boolean).join("\n\n");
-  const chosenActionText = presentation.intent;
+  const chosenActionText = humanizeAgentIntent(presentation.intent, L);
   const summary = presentation.rawPayload && !presentation.narrative && !presentation.thinking
     ? L("generated.agentExecutionSummary")
     : agentSummaryLabel(summaryText || rawSummary || L("generated.toolObservationRecorded.5ac83d9f"), L);
@@ -1407,11 +1409,11 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
         {evidenceJudgements.length ? (
           <div className="tool-judge-strip">
             {evidenceJudgements.slice(0, 4).map((judgement, index) => {
-              const level = cleanText(String(judgement.level || judgement.evidence_level || L("generated.evidence")));
-              const status = cleanText(String(judgement.status || L("generated.pending")));
+              const channel = humanizeChannelLabel(judgement.channel_finding_id || judgement.channel || judgement.level || judgement.evidence_level);
+              const status = evidenceStatusLabel(cleanText(String(judgement.status || "")), L) || L("generated.pending");
               return (
-                <Badge key={`${turn.turn_id}-judge-${index}`} tone={status.includes("accepted") || status.includes("通过") ? "ok" : status.includes("needs") || status.includes("缺") ? "warn" : "neutral"}>
-                  {compact(`${level} · ${status}`, 48)}
+                <Badge key={`${turn.turn_id}-judge-${index}`} tone={evidenceStatusTone(cleanText(String(judgement.status || "")))}>
+                  {compact(channel ? `${channel} · ${status}` : status, 48)}
                 </Badge>
               );
             })}

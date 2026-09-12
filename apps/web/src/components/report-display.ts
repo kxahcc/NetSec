@@ -32,6 +32,7 @@ const HEADER_LABELS: Record<string, string> = {
 const ID_TOKENS: Array<[RegExp, string]> = [
   [/evidence_[a-z0-9_]{6,}/gi, "report.mask.evidence"],
   [/reportdoc_[a-z0-9_:]+/gi, "report.mask.report"],
+  [/\brpt_[a-z0-9_]+/gi, "report.mask.report"],
   [/ev_tool_[a-z0-9_]{4,}/gi, "report.mask.evidence"],
   [/mission_[a-z0-9_]{6,}/gi, "report.mask.mission"],
   [/scope_[a-z0-9_]{6,}/gi, "report.mask.snapshot"],
@@ -44,6 +45,14 @@ const ID_TOKENS: Array<[RegExp, string]> = [
   [/task\.[a-z0-9_.]{8,}/gi, "report.mask.task"],
   [/operator\.[a-z0-9_.]{8,}/gi, "report.mask.task"],
   [/toolenv_[a-z0-9_]{4,}/gi, "report.mask.evidence"],
+  [/\beng_[a-z0-9_]{6,}/gi, "report.mask.engagement"],
+];
+
+/** English contract enums that leak into the Chinese report prose. */
+const VALUE_REPLACEMENTS: Array<[RegExp, string]> = [
+  [/\bconfirmed\b/gi, "report.value.confirmed"],
+  [/\bunresolved\b/gi, "report.value.unresolved"],
+  [/\brefuted\b/gi, "report.value.refuted"],
 ];
 
 function headerize(value: string, L: ReportLocalizer): string {
@@ -70,6 +79,9 @@ export function normalizeReportMarkdown(markdown: string, L: ReportLocalizer): s
       }
     }
     for (const [pattern, key] of ID_TOKENS) {
+      text = text.replace(pattern, () => L(key));
+    }
+    for (const [pattern, key] of VALUE_REPLACEMENTS) {
       text = text.replace(pattern, () => L(key));
     }
     return text;

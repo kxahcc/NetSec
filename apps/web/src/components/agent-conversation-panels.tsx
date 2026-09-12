@@ -11,6 +11,7 @@ import { AdvancedSection } from "./product-workspace";
 import { ToolTurnDetails } from "./agent-execution-details";
 import {
   EvidenceJudgeList,
+  humanizeAgentIntent,
   MarkdownBlock,
   ReasoningBlock,
   RepairActionList,
@@ -625,14 +626,12 @@ function AgentTurnCard({ turn, presentation, L }: { turn: ConversationTurnView; 
   return (
     <div className="agent-turn-card">
       {presentation.narrative ? (
-        <ReactMarkdown remarkPlugins={[remarkGfm]}>
-          {presentation.narrative}
-        </ReactMarkdown>
+        <MarkdownBlock text={presentation.narrative} />
       ) : null}
       {presentation.intent ? (
         <div className="agent-intent-line">
           <Typography.Text strong>{L("generated.agentIntent")}</Typography.Text>
-          <Typography.Text>{presentation.intent}</Typography.Text>
+          <Typography.Text>{humanizeAgentIntent(presentation.intent, L)}</Typography.Text>
         </div>
       ) : null}
       {presentation.thinking ? (

@@ -225,21 +225,22 @@ export function ToolLifecycleDetails({ metadata, L }: { metadata: Record<string,
     });
   }
   return (
-    <Space orientation="vertical" size={10} style={{ width: "100%" }}>
-      <Descriptions size="small" bordered column={1} items={items} />
-      {rawPreview ? (
-        <Collapse
-          size="small"
-          items={[
-            {
-              key: "raw",
-              label: L("conv.tool.rawOutput"),
-              children: <pre className="conv-raw-pre">{rawPreview}</pre>,
-            },
-          ]}
-        />
-      ) : null}
-    </Space>
+    <Collapse
+      size="small"
+      className="conv-detail-collapse"
+      items={[
+        {
+          key: "detail",
+          label: L("conv.tool.detail"),
+          children: (
+            <Space orientation="vertical" size={10} style={{ width: "100%" }}>
+              <Descriptions size="small" bordered column={1} items={items} />
+              {rawPreview ? <pre className="conv-raw-pre">{rawPreview}</pre> : null}
+            </Space>
+          ),
+        },
+      ]}
+    />
   );
 }
 

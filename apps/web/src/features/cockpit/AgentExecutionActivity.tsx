@@ -23,7 +23,7 @@ import type {
   AgentToolLoopHistoryResponse,
 } from "../../types";
 import { compact, runtimeTaskTone } from "../../ui-format";
-import { formatDuration, formatTokenCount, toolDisplayName } from "../../components/agent-conversation-parts";
+import { formatDuration, formatTokenCount, nodeDisplayName, sanitizeMainCopy, toolDisplayName } from "../../components/agent-conversation-parts";
 import type { Localizer } from "./cockpitTypes";
 import { getSessionDisplayStatus, hasLiveTaskExecution } from "./session-control-capabilities";
 
@@ -118,9 +118,28 @@ export function AgentExecutionActivity({
   const phase = phaseLabel(task?.phase || task?.worker_kind || "", L);
   const latestTurn = cockpit?.latest_tool_loop || toolLoop?.latest_turn || toolLoop?.turns?.at(-1) || null;
   const latestToolCall = latestTurn?.tool_calls?.at(-1) || null;
-  const recentEvents = events
-    .filter((event) => VISIBLE_ACTIVITY_EVENTS.has(event.event_type))
-    .slice(-16);
+  // The activity timeline is operator-facing: drop bookkeeping events that carry
+  // no state change, and collapse repeats so the list stays readable.
+  const recentEvents = (() => {
+    const noise = new Set([
+      "agent_runtime.task_updated",
+      "agent_runtime.task_heartbeat",
+      "agent_runtime.memory_snapshot_recorded",
+      "agent_runtime.task_execution_envelope_loaded",
+      "agent_runtime.worker_reported",
+    ]);
+    const seen = new Set<string>();
+    const out: AgentEvent[] = [];
+    for (const event of events.slice(-120)) {
+      if (!VISIBLE_ACTIVITY_EVENTS.has(event.event_type)) continue;
+      if (noise.has(event.event_type)) continue;
+      const signature = `${event.event_type}|${activitySummary(event, L)}`;
+      if (seen.has(signature)) continue;
+      seen.add(signature);
+      out.push(event);
+    }
+    return out.slice(-14);
+  })();
   const latestModelEvent = [...events]
     .reverse()
     .find((event) => event.event_type.startsWith("agent_runtime.model_call_"));
@@ -346,6 +365,11 @@ function activityColor(event: AgentEvent): string {
 
 function activitySummary(event: AgentEvent, L: Localizer): string {
   const payload = event.payload || {};
+  if (event.event_type === "agent_runtime.host_stage_node_executed") {
+    return [nodeDisplayName(cleanText(String(payload.node_id || "")), L), cleanText(String(payload.summary || ""))]
+      .filter(Boolean)
+      .join(" · ");
+  }
   if (event.event_type.startsWith("agent_runtime.model_call_")) {
     return modelCallSummary(event, L);
   }
@@ -372,7 +396,7 @@ function activitySummary(event: AgentEvent, L: Localizer): string {
   if (payload.next_action) {
     return nextActionLabel(String(payload.next_action), L);
   }
-  const summary = cleanText(String(
+  const summary = sanitizeMainCopy(cleanText(String(
     payload.summary ||
     payload.message ||
     payload.objective ||
@@ -381,7 +405,7 @@ function activitySummary(event: AgentEvent, L: Localizer): string {
     payload.status ||
     payload.worker_kind ||
     "",
-  ));
+  )));
   return summary || eventTypeLabel(event.event_type, L);
 }
 
@@ -420,7 +444,7 @@ function toolCallSummary(event: AgentEvent, L: Localizer): string {
     ? payload.metadata as Record<string, unknown>
     : {};
   const tool = cleanText(String(payload.tool_id || L("generated.tool")));
-  const summary = cleanText(String(payload.summary || payload.error_message || ""));
+  const summary = sanitizeMainCopy(cleanText(String(payload.summary || payload.error_message || "")));
   const duration = Number(payload.duration_ms || 0);
   const lifecycleStatus = event.event_type.replace("agent_runtime.tool_call_", "");
   const command = commandText(metadata.command) || commandText(metadata.requested_command);

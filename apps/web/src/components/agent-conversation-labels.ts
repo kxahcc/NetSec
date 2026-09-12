@@ -234,8 +234,14 @@ export function actorLabel(value: string | null | undefined, L: (keyOrZh: string
     knowledge: "Knowledge",
     runtime: L("generated.runtime"),
     worker_pool: L("generated.maintenanceExecution"),
+    embedded_agent_worker: L("generated.embeddedAgentWorker"),
+    system: L("generated.controlPlane"),
   };
-  return labels[value || ""] || cleanText(value || "");
+  const key = String(value || "").trim();
+  if (labels[key]) return labels[key];
+  // `system:stage2_handoff` style actors: keep the readable half only.
+  const stripped = key.replace(/^system[:.]/i, "").replace(/[:.](stage\d|handoff|scheduler|recovery)$/i, "");
+  return isInternalId(stripped) ? maskInternalId(stripped) || L("generated.runtime") : humanizeMachineToken(stripped) || L("generated.runtime");
 }
 
 export function conversationSummaryLabel(
@@ -472,8 +478,20 @@ export function statusLabel(value: string | null | undefined, L: (keyOrZh: strin
     idle: L("generated.idle"),
     skipped: L("generated.skipped"),
     handoff_ready: L("generated.hostHandoffReady"),
+    waiting_worker: L("conv.status.waitingWorker"),
+    waiting_model: L("conv.status.waitingModel"),
+    waiting_tool: L("conv.status.waitingTool"),
+    in_progress: L("generated.running"),
+    pending: L("generated.planned"),
+    leased: L("conv.status.leased"),
+    released: L("conv.status.released"),
   };
-  return labels[value || ""] || cleanText(value || "-");
+  const key = String(value || "").trim();
+  const mapped = labels[key.toLowerCase()];
+  if (mapped) return mapped;
+  if (!key) return "-";
+  // Unknown statuses must never surface as raw snake_case enums.
+  return humanizeMachineToken(key) || "-";
 }
 
 export function agentSummaryLabel(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
