@@ -19637,7 +19637,11 @@ def create_app(
         def _warm_expensive_projections() -> None:
             import time as _time
 
-            _time.sleep(3)
+            # Start immediately (the server is already accepting health checks at
+            # this point) instead of waiting: the cold knowledge-catalog read is
+            # the single most expensive stage, and finishing it before the
+            # reconnecting console tabs arrive is what keeps the first page fast.
+            _time.sleep(0.5)
             status_warmer = getattr(app.state, "system_status_warm", None)
             if callable(status_warmer):
                 try:
