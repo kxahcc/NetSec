@@ -129,3 +129,71 @@ def _close_leaked_test_clients() -> None:
             client.close()
         except Exception:
             pass
+
+
+# --------------------------------------------------------------------------
+# The real runtime configuration must survive a test session.
+#
+# Incident (2026-09-13): running the suite inside the repository made a test
+# construct the *default* runtime stores and save them, which rewrote
+# ``runtime/config/system.json`` back to its product defaults (database ->
+# sqlite, embedding -> disabled).  The live control plane then started on an
+# empty SQLite store and the Web console looked as if the whole environment had
+# been wiped.  The operator's real data was never at risk (it lives in
+# PostgreSQL), but the configuration had to be restored by hand.
+#
+# This fixture fingerprints the real files around the session and puts them back
+# if anything wrote to them, with a loud warning naming the offender's paths, so
+# a future test run cannot silently reset the deployment again.
+# --------------------------------------------------------------------------
+
+_PROTECTED_RUNTIME_FILES = (
+    "runtime/config/system.json",
+    "runtime/config/model-provider.json",
+    "runtime/config/mcp-connectors.yaml",
+    "runtime/config/agent-runtime.json",
+    "runtime/secrets/system.env",
+    "runtime/secrets/model-provider.env",
+    "runtime/secrets/mcp-connectors.env",
+)
+
+
+def _protected_snapshot() -> dict[str, bytes]:
+    import pathlib
+
+    root = pathlib.Path(__file__).resolve().parents[1]
+    snapshot: dict[str, bytes] = {}
+    for relative in _PROTECTED_RUNTIME_FILES:
+        path = root / relative
+        try:
+            snapshot[relative] = path.read_bytes()
+        except OSError:
+            continue
+    return snapshot
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _protect_live_runtime_configuration():
+    before = _protected_snapshot()
+    yield
+    after = _protected_snapshot()
+    changed = sorted(
+        relative
+        for relative in set(before) | set(after)
+        if before.get(relative) != after.get(relative)
+    )
+    if not changed:
+        return
+    import pathlib
+
+    root = pathlib.Path(__file__).resolve().parents[1]
+    for relative in changed:
+        original = before.get(relative)
+        if original is None:
+            continue
+        (root / relative).write_bytes(original)
+    print(
+        "\n[conftest] a test wrote the LIVE runtime configuration; it was restored:\n  "
+        + "\n  ".join(changed)
+        + "\n  Make the test use a temporary workspace instead of the repository paths."
+    )
