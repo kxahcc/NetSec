@@ -2590,6 +2590,7 @@ def test_graph_runtime_can_reach_host_stage_and_report_when_state_is_confirmed()
         "scope_confirmation",
         "web_asset_discovery",
         "asset_review",
+        "asm_depth_assessment",
         "web_surface_assessment",
         "stage1_summary",
         "target_selection",

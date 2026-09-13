@@ -111,6 +111,10 @@ export function AdvancedSection({
       <Collapse
         className="advanced-product-collapse"
         bordered={false}
+        // ``defaultOpen`` was previously only fed into local state that the
+        // uncontrolled Collapse never received, so every caller asking for an
+        // open-by-default section silently got a closed one.
+        defaultActiveKey={defaultOpen ? ["content"] : []}
         activeKey={isControlled ? currentActiveKey : undefined}
         onChange={(keys) => {
           const next = Array.isArray(keys) ? keys.map(String) : [String(keys)];

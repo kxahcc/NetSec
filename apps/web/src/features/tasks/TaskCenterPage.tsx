@@ -224,7 +224,7 @@ export function TaskCenterPage({
 
   function handleRenameMission(mission: Mission) {
     const full = missionProductTitle(mission, L);
-    const match = full.match(/^(ASM|Host)\s*·\s*(.*)$/);
+    const match = full.match(/^(测绘|深测|ASM|Host)\s*·\s*(.*)$/);
     const prefix = match ? match[1] : "";
     const rest = match ? match[2] : full;
     Modal.confirm({

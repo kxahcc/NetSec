@@ -173,6 +173,28 @@ from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
 
 from .handoff import build_pentest_handoff
 
+
+def _asm_hypotheses_for_handoff(findings: Any, *, fallback_binding: str = "") -> tuple[Any, ...]:
+    """Turn Stage 1 candidate findings into the shared L4 hypothesis contract.
+
+    The handoff used to carry only ``CandidateFinding`` rows, so Host received
+    "assets that were assessed" and re-derived the claims from fingerprints.  A
+    hypothesis that fails contract validation is dropped rather than shipped
+    unchecked (ASM may not claim above L4).
+    """
+
+    from netsec_v2_contracts import Hypothesis
+
+    from .asm_depth import hypotheses_from_findings
+
+    hypotheses: list[Any] = []
+    for payload in hypotheses_from_findings(findings, fallback_binding=fallback_binding):
+        try:
+            hypotheses.append(Hypothesis.model_validate(payload))
+        except ValueError:
+            continue
+    return tuple(hypotheses)
+
 from .host_evidence import (
     collect_evidence_refs,
 )
@@ -11560,6 +11582,15 @@ def _build_stage2_handoffs(
                 chain_assignments.get(asset.asset_id, {}).get("chain_evidence_refs") or ()
             ),
             finding_ids=tuple(request.finding_ids),
+            # Stage 1's L4 output: each candidate finding becomes a testable
+            # hypothesis with evidence criteria, so the handoff carries work
+            # orders instead of only "assets that were assessed".
+            asm_hypotheses=tuple(
+                _asm_hypotheses_for_handoff(
+                    enriched_findings,
+                    fallback_binding=next(iter(assessment.web_surface.urls), "") if assessment else "",
+                )
+            ),
         )
         for asset in selection.selected_assets
     )

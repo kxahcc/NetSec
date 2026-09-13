@@ -201,7 +201,13 @@ def build_mission_control_projection(
     # visible planning surface rather than disappearing from the product.
     if primary_stage1 is not None and not (direct_host_entry and host_runs):
         stage1_id = stage1_mission_id(engagement.engagement_id)
-        stage1_title = f"ASM · {_engagement_target_label(engagement, events)}"
+        # User-facing mission title: no internal programme acronym.  The
+        # engagement already carries a readable display title, so reuse it and
+        # only fall back to the target label.
+        stage1_title = (
+            str(getattr(engagement.scope_snapshot, "title", "") or "").strip()
+            or f"攻击面测绘 · {_engagement_target_label(engagement, events)}"
+        )
         stage1_conversations = tuple(stage1_sessions)
         primary_conversation = _primary_session(stage1_conversations) or primary_stage1
         primary_conversation_id = primary_conversation.conversation_id or primary_conversation.session_id

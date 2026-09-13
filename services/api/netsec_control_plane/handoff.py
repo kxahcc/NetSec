@@ -14,6 +14,7 @@ from netsec_v2_contracts import (
     CandidateFinding,
     ContractViolation,
     EvidenceReference,
+    Hypothesis,
     PentestHandoff,
     PentestTarget,
     RiskMode,
@@ -35,6 +36,7 @@ def build_pentest_handoff(
     chain_total: int | None = None,
     chain_evidence_refs: tuple[EvidenceReference, ...] = (),
     finding_ids: tuple[str, ...] = (),
+    asm_hypotheses: tuple[Hypothesis, ...] = (),
 ) -> PentestHandoff:
     target_asset = _approved_package_asset(package, target_asset_id)
     # The host run id is ``host_{asset_id}_{handoff_id}`` (see run_isolation
@@ -66,6 +68,14 @@ def build_pentest_handoff(
         scope_snapshot=scope_snapshot,
         service_findings=_service_findings_for_target(package, target_asset=target_asset, target=target),
         hypotheses=hypotheses,
+        # Stage 1's L4 output travels with the handoff so Host executes testable
+        # claims instead of re-deriving them from fingerprints.  Only the
+        # hypotheses bound to this target travel with this handoff.
+        asm_hypotheses=tuple(
+            hypothesis
+            for hypothesis in asm_hypotheses
+            if _hypothesis_applies_to_asset(hypothesis, target_asset, target)
+        ),
         attack_paths=tuple(
             path
             for path in attack_paths
@@ -240,6 +250,35 @@ def _finding_applies_to_asset(finding: CandidateFinding, asset_id: str) -> bool:
     if not finding.evidence_refs:
         return True
     return any(ref.target_binding.asset_id in {None, asset_id} for ref in finding.evidence_refs)
+
+
+def _hypothesis_applies_to_asset(
+    hypothesis: Hypothesis,
+    target_asset: Asset,
+    target: PentestTarget,
+) -> bool:
+    """A hypothesis travels with the handoff whose target it is about.
+
+    Binding is by evidence-reference asset id when the hypothesis carries one,
+    and by host/URL match otherwise (ASM hypotheses bind to the asset value,
+    e.g. ``http://host:port/`` rather than the internal asset id).
+    """
+
+    ref_assets = {
+        ref.target_binding.asset_id
+        for ref in hypothesis.evidence_refs
+        if ref.target_binding.asset_id
+    }
+    if ref_assets:
+        return target_asset.asset_id in ref_assets
+    binding = str(hypothesis.target_binding or "").strip().lower()
+    if not binding:
+        return True
+    host = str(target.host or target.ip or target.url or "").strip().lower()
+    value = str(target_asset.value or "").strip().lower()
+    if host and host in binding:
+        return True
+    return bool(value) and (value in binding or binding in value)
 
 
 def _recommended_skill_refs(package: AssetAssessmentPackage, extra_skill_refs: tuple[str, ...]) -> tuple[str, ...]:

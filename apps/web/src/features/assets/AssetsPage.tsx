@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { Alert, Button, Checkbox, Form, Input, Pagination, Select, Space, Tooltip } from "antd";
 import {
@@ -11,12 +11,24 @@ import {
 import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
 import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
 import { Stage1ResultDetails } from "../../components/agent-execution-details";
+import { AsmDepthPanel } from "./AsmDepthPanel";
 import { workerLabel } from "../../components/agent-conversation-labels";
 import { Badge, Empty, Panel } from "../../components/ui";
 import { api } from "../../api";
+import {
+  assetStatusTone,
+  attentionTone,
+  confidenceTone,
+  coverageTone,
+  ownershipTone,
+  priorityTone,
+  severityTone,
+} from "../../badge-tones";
 import type {
   Asset,
   AssetGraphResponse,
+  AsmDepthExposureView,
+  AsmDepthViewResponse,
   FlowStateResponse,
   HostRunRecord,
   WebAssessmentResponse,
@@ -507,9 +519,11 @@ function SortableAssetHeader({
 function TechnologyInventory({
   records,
   L,
+  cveIndex,
 }: {
   records: TechnologyRecord[];
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
+  cveIndex?: Map<string, AsmDepthExposureView[]>;
 }) {
   const [technologyQuery, setTechnologyQuery] = useState("");
   const [technologyCategoryFilter, setTechnologyCategoryFilter] = useState<"all" | TechnologyCategory>("all");
@@ -517,7 +531,8 @@ function TechnologyInventory({
   const [technologySortKey, setTechnologySortKey] = useState<TechnologySortKey>("category");
   const [technologySortDirection, setTechnologySortDirection] = useState<SortDirection>("asc");
   const [technologyPage, setTechnologyPage] = useState(1);
-  const TECHNOLOGY_PAGE_SIZE = 12;
+  const TECHNOLOGY_PAGE_SIZE = 6;
+  const [technologyPageSize, setTechnologyPageSize] = useState(TECHNOLOGY_PAGE_SIZE);
   const categoryOrder: TechnologyCategory[] = [
     "server",
     "runtime",
@@ -590,11 +605,11 @@ function TechnologyInventory({
     });
   const safeTechnologyPage = Math.min(
     technologyPage,
-    Math.max(1, Math.ceil(filteredTechnologyRecords.length / TECHNOLOGY_PAGE_SIZE)),
+    Math.max(1, Math.ceil(filteredTechnologyRecords.length / technologyPageSize)),
   );
   const visibleTechnologyRecords = filteredTechnologyRecords.slice(
-    (safeTechnologyPage - 1) * TECHNOLOGY_PAGE_SIZE,
-    safeTechnologyPage * TECHNOLOGY_PAGE_SIZE,
+    (safeTechnologyPage - 1) * technologyPageSize,
+    safeTechnologyPage * technologyPageSize,
   );
   const groups = categoryOrder
     .map((category) => ({
@@ -615,7 +630,7 @@ function TechnologyInventory({
           </span>
         </div>
         <div className="technology-inventory-summary-metrics">
-          <Badge tone={evidenceBoundCount ? "ok" : "neutral"}>
+          <Badge tone={confidenceTone(evidenceBoundCount > 0, 1)}>
             {L("generated.technologyEvidenceBound")}: {evidenceBoundCount}
           </Badge>
           {observationOnlyCount ? (
@@ -773,6 +788,45 @@ function TechnologyInventory({
                         <span className="muted">{L("generated.technologyEvidencePending")}</span>
                       )}
                     </div>
+                    {(() => {
+                      const cves =
+                        cveIndex?.get(
+                          `${record.name.toLowerCase()}:${normalizeTechnologyVersion(record.version)}`,
+                        ) || [];
+                      // The exposure state is always stated, never implied: a
+                      // component with no version can never show vulnerabilities,
+                      // and a version that matched nothing says so.  Otherwise a
+                      // reader cannot tell "no data" from "nothing found".
+                      return (
+                        <div className="technology-inventory-item-cve">
+                          <span className="technology-inventory-field-label">
+                            {L("generated.knownVulnerabilities")}
+                          </span>
+                          {!record.version ? (
+                            <span className="technology-cve-state unknown">
+                              {L("asmDepth.cveVersionUnknown")}
+                            </span>
+                          ) : cves.length ? (
+                            <div className="technology-cve-list">
+                              {cves.slice(0, 4).map((cve) => (
+                                <Badge key={cve.cve_id} tone={severityTone(cve.severity)}>
+                                  {cve.cve_id}
+                                </Badge>
+                              ))}
+                              {cves.length > 4 ? (
+                                <span className="muted">
+                                  {L("generated.knownVulnerabilitiesMore", { count: cves.length - 4 })}
+                                </span>
+                              ) : null}
+                            </div>
+                          ) : (
+                            <span className="technology-cve-state none">
+                              {L("asmDepth.cveNoneMatched")}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </article>
                 );
               })}
@@ -780,14 +834,17 @@ function TechnologyInventory({
           </section>
         ))}
       </div>
-      {filteredTechnologyRecords.length > TECHNOLOGY_PAGE_SIZE ? (
+      {filteredTechnologyRecords.length > 1 ? (
         <Pagination
           className="technology-inventory-pagination"
           current={safeTechnologyPage}
-          pageSize={TECHNOLOGY_PAGE_SIZE}
+          pageSize={technologyPageSize}
           total={filteredTechnologyRecords.length}
           onChange={setTechnologyPage}
-          showSizeChanger={false}
+          onShowSizeChange={() => setTechnologyPage(1)}
+          pageSizeOptions={[6, 12, 24]}
+          showSizeChanger={filteredTechnologyRecords.length > TECHNOLOGY_PAGE_SIZE}
+          hideOnSinglePage={false}
           showTotal={(total, range) => `${range[0]}-${range[1]} / ${total}`}
         />
       ) : null}
@@ -862,6 +919,39 @@ export function AssetsPage({
   onSelectMission: (mission: { mission_id: string; mission_type: string; title: string; engagement_id?: string; primary_conversation_id?: string }) => void;
   onSelectEngagement: (engagementId: string) => void;
 }) {
+  // Mapping-depth read model (what was measured, how deep, which claims are
+  // still open).  Fetched once here so the depth panel and the technology
+  // inventory read the same data instead of two cards disagreeing.
+  const [asmDepth, setAsmDepth] = useState<AsmDepthViewResponse | null>(null);
+  const [asmDepthError, setAsmDepthError] = useState("");
+  const [asmDepthLoading, setAsmDepthLoading] = useState(false);
+  const asmDepthToken = `${webAssessment?.updated_at || ""}:${lastWebProbe?.run.run_id || ""}:${flowState?.current_phase || ""}`;
+  useEffect(() => {
+    if (!engagementId) {
+      setAsmDepth(null);
+      return;
+    }
+    let active = true;
+    setAsmDepthLoading(true);
+    setAsmDepthError("");
+    api
+      .asmDepth(engagementId)
+      .then((payload) => {
+        if (active) setAsmDepth(payload as AsmDepthViewResponse);
+      })
+      .catch(() => {
+        if (active) {
+          setAsmDepth(null);
+          setAsmDepthError(L("asmDepth.loadFailed"));
+        }
+      })
+      .finally(() => {
+        if (active) setAsmDepthLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [engagementId, asmDepthToken, L]);
   const candidateCount = assets.filter((asset) => asset.status === "candidate").length;
   const approvedCount = assets.filter((asset) => asset.status === "approved" || Boolean(asset.approved_at)).length;
   const selectedAssets = assets.filter((asset) => selectedAssetIds.includes(asset.asset_id));
@@ -956,6 +1046,17 @@ export function AssetsPage({
     observations,
     webAssessment?.web_surface?.technologies || [],
   );
+  // Known-vulnerability index: one CVE list shared by the mapping-depth panel
+  // and the technology inventory, so "which version is affected" is answered in
+  // the same place the technology is listed instead of in a separate card.
+  const cveIndex = useMemo(() => {
+    const index = new Map<string, AsmDepthExposureView[]>();
+    for (const row of asmDepth?.exposure || []) {
+      const key = `${canonicalTechnologyName(row.component).toLowerCase()}:${normalizeTechnologyVersion(row.version)}`;
+      index.set(key, [...(index.get(key) || []), row]);
+    }
+    return index;
+  }, [asmDepth]);
   const liveCountByAsset = new Map<string, number>();
   for (const observation of observations) {
     const host = String(observation.host || "").toLowerCase();
@@ -996,14 +1097,16 @@ export function AssetsPage({
   const assetReviewActive = Boolean(stageSteps.find((step) => step.id === "asset_review")?.active);
   const [attentionFilter, setAttentionFilter] = useState<"all" | AttentionLevel>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [assetTypeFilter, setAssetTypeFilter] = useState<string>("all");
   const [assetQuery, setAssetQuery] = useState("");
   const [assetSortKey, setAssetSortKey] = useState<AssetSortKey>("attention");
   const [assetSortDirection, setAssetSortDirection] = useState<SortDirection>("desc");
   const [assetPage, setAssetPage] = useState(1);
-  const ASSET_PAGE_SIZE = 50;
+  const [assetPageSize, setAssetPageSize] = useState(25);
+  const ASSET_PAGE_SIZE = assetPageSize;
   useEffect(() => {
     setAssetPage(1);
-  }, [attentionFilter, statusFilter, assetQuery, assetSortKey, assetSortDirection, assets.length]);
+  }, [attentionFilter, statusFilter, assetTypeFilter, assetQuery, assetSortKey, assetSortDirection, assetPageSize, assets.length]);
   const normalizedAssetQuery = assetQuery.trim().toLowerCase();
   const statusRank: Record<string, number> = {
     candidate: 0,
@@ -1026,6 +1129,9 @@ export function AssetsPage({
         return false;
       }
       if (statusFilter !== "all" && effectiveAssetStatus(asset) !== statusFilter) {
+        return false;
+      }
+      if (assetTypeFilter !== "all" && asset.asset_type !== assetTypeFilter) {
         return false;
       }
       if (!normalizedAssetQuery) return true;
@@ -1406,259 +1512,8 @@ export function AssetsPage({
           </Form>
         </AdvancedSection>
       </Panel>
-
-      <Panel title={L("generated.assetAnalysisTitle")} eyebrow={L("generated.assetAnalysisEyebrow")} span="span-12">
-        <div className="metric-grid">
-          <span>{L("generated.assets")}: {assets.length}</span>
-          <span>{L("generated.asset.d5b7f565")} {L("ui.rootDomains", { count: typeCounts.root_domain || 0 })}</span>
-          <span>{L("generated.subdomain")}: {typeCounts.subdomain || 0}</span>
-          <span>IP: {typeCounts.ip || 0}</span>
-          <span>{L("generated.webService")}: {(typeCounts.service || 0) + observations.length}</span>
-          <span>{L("generated.liveWebTargets")}: {liveWebTargetCount}</span>
-          <span>{L("generated.riskHigh")}: {riskBuckets.high}</span>
-        </div>
-        <div className="asset-analysis-grid">
-          <div className="soft-result-card">
-            <strong>{L("generated.riskDistribution")}</strong>
-            {(["high", "mid", "low"] as const).map((bucket) => (
-              <div className="risk-bar-row" key={bucket}>
-                <span>{bucket === "high" ? L("generated.riskHigh") : bucket === "mid" ? L("generated.riskMedium") : L("generated.riskLow")}</span>
-                <div className="risk-bar">
-                  <div
-                    className={`risk-bar-fill ${bucket}`}
-                    style={{ width: `${Math.round((riskBuckets[bucket] / riskTotal) * 100)}%` }}
-                  />
-                </div>
-                <span>{riskBuckets[bucket]}</span>
-              </div>
-            ))}
-            {Object.entries(riskFlagCounts)
-              .sort((a, b) => b[1] - a[1])
-              .slice(0, 6)
-              .map(([flag, count]) => (
-                <span className="analysis-tag" key={flag}>{riskFlagLabel(flag, L)} × {count}</span>
-              ))}
-          </div>
-          <div className="soft-result-card">
-            <strong>{L("generated.ownershipMix")}</strong>
-            <span>{L("generated.firstParty")}: {firstPartyCount}</span>
-            <span>{L("generated.thirdParty")}: {thirdPartyCount}</span>
-            <span>{L("generated.unknownOwnership")}: {unknownOwnershipCount}</span>
-          </div>
-          <div className="soft-result-card">
-            <strong>{L("generated.topAttentionAssets")}</strong>
-            {topAttention.length ? (
-              <ul className="analysis-asset-list">
-                {topAttention.map(({ asset, score, live }) => (
-                  <li key={asset.asset_id}>
-                    <span className="analysis-asset-value">{compact(asset.value, 40)}</span>
-                    <Badge tone={score >= 4 ? "danger" : score >= 2 ? "warn" : "ok"}>
-                      {score >= 4 ? L("generated.riskHigh") : score >= 2 ? L("generated.riskMedium") : L("generated.riskLow")}
-                    </Badge>
-                    {live ? <Badge tone="ok">{L("generated.alive")} × {live}</Badge> : null}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="empty">{L("generated.noAttentionAssets")}</p>
-            )}
-          </div>
-        </div>
-      </Panel>
-
-      <Panel title={L("generated.stage1Recommendations")} eyebrow={L("generated.stage2GuidanceEyebrow")} span="span-12">
-        {recommendations.length ? (
-          <div className="recommendation-list">
-            {recommendations.map((recommendation) => (
-              <span className="recommendation-chip" key={recommendation.asset_id}>
-                <strong>{compact(recommendation.value, 44)}</strong>
-                <Badge tone={recommendation.attention_score >= 4 ? "danger" : recommendation.attention_score >= 2 ? "warn" : "ok"}>
-                  {recommendation.attention_score >= 4
-                    ? L("generated.riskHigh")
-                    : recommendation.attention_score >= 2
-                      ? L("generated.riskMedium")
-                      : L("generated.riskLow")}
-                  {" · "}
-                  {recommendation.attention_score}
-                </Badge>
-                {recommendation.live_service_count ? (
-                  <Badge tone="ok">{L("generated.alive")} × {recommendation.live_service_count}</Badge>
-                ) : null}
-                <span className="recommendation-reasons">
-                  {recommendation.reasons.slice(0, 4).map((reason) => recommendationReasonLabel(reason, L)).join(" · ")}
-                </span>
-              </span>
-            ))}
-            <Button
-              type="primary"
-              onClick={() => selectAssets(recommendations.map((recommendation) => recommendation.asset_id))}
-            >
-              {L("generated.selectRecommendedTargets", { value1: recommendations.length })}
-            </Button>
-          </div>
-        ) : (
-          <Empty>{L("generated.noStage1RecommendationsYet")}</Empty>
-        )}
-      </Panel>
-
-      <Panel title={L("generated.stage1Correlations")} eyebrow={L("generated.asmCorrelationEyebrow")} span="span-12">
-        {correlations &&
-        (correlations.clusters.length || correlations.candidate_paths.length || correlations.attack_paths.length) ? (
-          <>
-            <div className="correlation-layout">
-              <div className="correlation-clusters">
-                <strong>{L("generated.correlationClusters")}</strong>
-                {correlations.clusters.length ? (
-                  <div className="cluster-grid">
-                    {correlations.clusters.map((cluster, index) => (
-                      <span className="cluster-chip" key={`${cluster.cluster_type}-${cluster.key}-${index}`}>
-                        <strong>
-                          {clusterTypeLabel(cluster.cluster_type, L)}: {cluster.key}
-                        </strong>
-                        <span>{L("generated.clusterMemberCount", { value1: cluster.member_count })}</span>
-                        {cluster.note ? <span className="muted">{cluster.note}</span> : null}
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="muted">{L("generated.noCorrelationClustersYet")}</p>
-                )}
-              </div>
-              <div className="correlation-paths">
-                <strong>{L("generated.candidateAttackPaths")}</strong>
-                {correlations.candidate_paths.length ? (
-                  <ul className="path-list">
-                    {correlations.candidate_paths.map((path) => (
-                      <li key={path.path_id}>
-                        <strong>{compact(path.asset_value, 36)}</strong>
-                        <Tooltip title={path.channel_type}>
-                          <Badge tone={path.attention_score >= 4 ? "danger" : path.attention_score >= 2 ? "warn" : "ok"}>
-                            {attackChannelLabel(path.channel_type, L)}
-                          </Badge>
-                        </Tooltip>
-                        {path.validation_tool ? (
-                          <Tooltip title={path.validation_tool}>
-                            <Badge tone="neutral">{validationToolLabel(path.validation_tool, L)}</Badge>
-                          </Tooltip>
-                        ) : null}
-                        {path.gate ? (
-                          <Tooltip title={path.gate}>
-                            <Badge tone="neutral">{pathGateLabel(path.gate, L)}</Badge>
-                          </Tooltip>
-                        ) : null}
-                        <span className="muted">{compact(path.url, 72)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="muted">{L("generated.noCandidateAttackPathsYet")}</p>
-                )}
-              </div>
-            </div>
-            {correlations.attack_paths.length ? (
-              <div className="attack-path-analysis">
-                <strong>{L("generated.llmAttackPaths")}</strong>
-                {correlations.attack_paths.map((path) => (
-                  <div className="attack-path-card" key={path.path_id}>
-                    <div className="attack-path-head">
-                      <strong>{path.title}</strong>
-                      <Badge tone={path.priority === "high" ? "danger" : path.priority === "medium" ? "warn" : "ok"}>
-                        {riskFlagLabel(path.priority, L)}
-                      </Badge>
-                      <span className="muted">
-                        {L("generated.confidence")}: {Math.round(path.confidence * 100)}%
-                      </span>
-                    </div>
-                    {path.rationale ? <p>{path.rationale}</p> : null}
-                    {path.chain.length ? (
-                      <div className="path-chain">
-                        {path.chain.map((step, index) => (
-                          <span key={index}>{step}</span>
-                        ))}
-                      </div>
-                    ) : null}
-                    {path.validation_sequence.length ? (
-                      <div className="path-validation">
-                        {path.validation_sequence.map((step, index) => (
-                          <span className="analysis-tag" key={index}>{step}</span>
-                        ))}
-                      </div>
-                    ) : null}
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </>
-        ) : (
-          <Empty>{L("generated.noCorrelationDataYet")}</Empty>
-        )}
-      </Panel>
-
-      <Panel title={L("generated.graphExplorer")} eyebrow={L("generated.neo4jEyebrow")} span="span-12">
-        <Space wrap style={{ marginBottom: 12 }}>
-          <span className="muted">{L("generated.graphExpandHint")}</span>
-          <span className="muted">{L("generated.graphMaxHops")}:</span>
-          <Select
-            style={{ width: 100 }}
-            value={graphHops}
-            onChange={(value) => setGraphHops(value)}
-            options={[1, 2, 3].map((hops) => ({ value: hops, label: String(hops) }))}
-          />
-          <Button type="primary" loading={graphExpanding} onClick={() => runAction(runGraphExpand, L("generated.graphExpandFailed"))}>
-            {L("generated.graphExpandAction")}
-          </Button>
-        </Space>
-        {graphExpandError ? (
-          <Alert
-            type="warning"
-            showIcon
-            message={graphExpandError.includes("not enabled") ? L("generated.graphNeo4jDisabled") : L("generated.graphExpandError")}
-            description={graphExpandError}
-          />
-        ) : null}
-        {graphExpand ? (
-          <div className="graph-explorer-result">
-            <Space wrap style={{ marginBottom: 10 }}>
-              <Badge tone="neutral">{L("generated.graphExpansionNodes", { value1: graphExpand.nodes.length })}</Badge>
-              <Badge tone="neutral">{L("generated.graphExpansionEdges", { value1: graphExpand.edges.length })}</Badge>
-            </Space>
-            <div className="graph-node-groups">
-              {Object.entries(groupGraphNodes(graphExpand.nodes, L)).map(([label, items]) => (
-                <div className="graph-node-group" key={label}>
-                  <strong>
-                    {graphNodeLabel(label, L)} ({items.length})
-                  </strong>
-                  <div className="cluster-grid">
-                    {items.slice(0, 12).map((item, index) => (
-                      <span className="cluster-chip" key={index}>{graphNodeValue(item)}</span>
-                    ))}
-                    {items.length > 12 ? <span className="muted">+{items.length - 12}</span> : null}
-                  </div>
-                </div>
-              ))}
-            </div>
-            {graphExpand.edges.length ? (
-              <div className="graph-edge-list">
-                <strong>{L("generated.graphEdges")}</strong>
-                <ul className="path-list">
-                  {graphExpand.edges.slice(0, 30).map((edge, index) => (
-                    <li key={index}>
-                      <span className="analysis-tag">{graphRelationLabel(edge.type, L)}</span>
-                      <span className="muted">
-                        {graphEdgeEndpointValue(edge.start, edge.start_value, graphExpand.nodes)} →{" "}
-                        {graphEdgeEndpointValue(edge.end, edge.end_value, graphExpand.nodes)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-          </div>
-        ) : graphExpandError ? null : (
-          <Empty>{L("generated.graphExpandNotRun")}</Empty>
-        )}
-      </Panel>
-
+      {/* Inventory is the operator's working list: it stays visible next to the
+          graph/recommendation flow instead of hiding behind a collapse. */}
       <Panel title={L("generated.assets.476cac07")} eyebrow={L("generated.inventoryEyebrow")} span="span-12">
         <div className="asset-inventory-controls" role="search">
           <Input
@@ -1696,6 +1551,30 @@ export function AssetsPage({
               { value: "approved", label: assetStatusLabel("approved", L) },
               { value: "rejected", label: assetStatusLabel("rejected", L) },
             ]}
+          />
+          {/* Type filter + page size: at scale the table is grouped/paged rather
+              than rendered as one long list. */}
+          <span className="muted">{L("generated.type.169e5ba6")}:</span>
+          <Select
+            value={assetTypeFilter}
+            onChange={(value) => {
+              setAssetTypeFilter(value);
+              setAssetPage(1);
+            }}
+            aria-label={L("generated.sortByType")}
+            options={[
+              { value: "all", label: L("generated.filterAll") },
+              ...Object.keys(typeCounts)
+                .sort()
+                .map((type) => ({ value: type, label: `${assetTypeLabel(type, L)} · ${typeCounts[type]}` })),
+            ]}
+          />
+          <span className="muted">{L("generated.perPage")}:</span>
+          <Select
+            value={assetPageSize}
+            onChange={(value) => setAssetPageSize(value)}
+            aria-label={L("generated.perPage")}
+            options={[25, 50, 100].map((size) => ({ value: size, label: String(size) }))}
           />
           <Select
             value={assetSortKey}
@@ -1742,7 +1621,7 @@ export function AssetsPage({
             background: "rgba(255,255,255,0.03)",
           }}
         >
-          <Badge tone={selectedAssetIds.length ? "info" : "default"}>
+          <Badge tone={selectedAssetIds.length ? "info" : "neutral"}>
             {L("generated.selectedAssetsCount", { value1: selectedAssetIds.length })}
           </Badge>
           {selectedAssetIds.length ? (
@@ -1919,18 +1798,26 @@ export function AssetsPage({
                       </td>
                       <td>{assetTypeLabel(asset.asset_type, L)}</td>
                       <td>
-                        <Badge tone={displayStatus === "approved" ? "ok" : displayStatus === "rejected" ? "danger" : "warn"}>{assetStatusLabel(displayStatus, L)}</Badge>
+                        <Badge tone={assetStatusTone(displayStatus)}>{assetStatusLabel(displayStatus, L)}</Badge>
                       </td>
                       <td>
-                        <Badge tone={attention === "high" ? "danger" : attention === "mid" ? "warn" : "ok"}>
+                        <Badge tone={attentionTone(attention === "high" ? 4 : attention === "mid" ? 2 : 0)}>
                           {attention === "high" ? L("generated.riskHigh") : attention === "mid" ? L("generated.riskMedium") : L("generated.riskLow")}
                           {" · "}
                           {attentionScore}
                         </Badge>
                       </td>
-                      <td>{webCoverageLabel(asset.web_coverage || "uncovered", L)}</td>
+                      <td>
+                        <Badge tone={coverageTone(asset.web_coverage)}>
+                          {webCoverageLabel(asset.web_coverage || "uncovered", L)}
+                        </Badge>
+                      </td>
                       <td>{assetSourceSummary(asset, L)}</td>
-                      <td>{ownershipLabel(asset.ownership_confidence, L)}</td>
+                      <td>
+                        <Badge tone={ownershipTone(asset.ownership_confidence)}>
+                          {ownershipLabel(asset.ownership_confidence, L)}
+                        </Badge>
+                      </td>
                       <td>{asset.risk_flags?.slice(0, 3).map((flag) => riskFlagLabel(flag, L)).join(" / ") || "-"}</td>
                       <td>
                         <Space wrap size={4}>
@@ -1981,19 +1868,316 @@ export function AssetsPage({
               ) : null}
             </tbody>
           </table>
-          {filteredAssets.length > ASSET_PAGE_SIZE ? (
+          {filteredAssets.length > 1 ? (
             <Pagination
+              className="asset-inventory-pagination"
               current={safeAssetPage}
               pageSize={ASSET_PAGE_SIZE}
               total={filteredAssets.length}
               onChange={setAssetPage}
               showSizeChanger={false}
+              hideOnSinglePage={false}
+              showTotal={(total, range) => `${range[0]}-${range[1]} / ${total}`}
             />
           ) : null}
         </div>
       </Panel>
 
-      <Panel title={L("generated.webAssessmentResults")} eyebrow={L("generated.surfaceEyebrow")} span="span-12">
+
+      <AdvancedSection
+        className="asset-collapsible-panel span-12"
+        defaultOpen
+        title={L("generated.graphExplorer")}
+        meta={graphExpand ? L("generated.graphMeta", { nodes: graphExpand.nodes.length, edges: graphExpand.edges.length }) : L("generated.graphMetaIdle")}
+        description={L("generated.neo4jEyebrow")}
+      >
+        <Space wrap style={{ marginBottom: 12 }}>
+          <span className="muted">{L("generated.graphExpandHint")}</span>
+          <span className="muted">{L("generated.graphMaxHops")}:</span>
+          <Select
+            style={{ width: 100 }}
+            value={graphHops}
+            onChange={(value) => setGraphHops(value)}
+            options={[1, 2, 3].map((hops) => ({ value: hops, label: String(hops) }))}
+          />
+          <Button type="primary" loading={graphExpanding} onClick={() => runAction(runGraphExpand, L("generated.graphExpandFailed"))}>
+            {L("generated.graphExpandAction")}
+          </Button>
+        </Space>
+        {graphExpandError ? (
+          <Alert
+            type="warning"
+            showIcon
+            message={graphExpandError.includes("not enabled") ? L("generated.graphNeo4jDisabled") : L("generated.graphExpandError")}
+            description={graphExpandError}
+          />
+        ) : null}
+        {graphExpand ? (
+          <div className="graph-explorer-result">
+            <Space wrap style={{ marginBottom: 10 }}>
+              <Badge tone="neutral">{L("generated.graphExpansionNodes", { value1: graphExpand.nodes.length })}</Badge>
+              <Badge tone="neutral">{L("generated.graphExpansionEdges", { value1: graphExpand.edges.length })}</Badge>
+            </Space>
+            <div className="graph-node-groups">
+              {Object.entries(groupGraphNodes(graphExpand.nodes, L)).map(([label, items]) => (
+                <div className="graph-node-group" key={label}>
+                  <strong>
+                    {graphNodeLabel(label, L)} ({items.length})
+                  </strong>
+                  <div className="cluster-grid">
+                    {items.slice(0, 12).map((item, index) => (
+                      <span className="cluster-chip" key={index}>{graphNodeValue(item)}</span>
+                    ))}
+                    {items.length > 12 ? <span className="muted">+{items.length - 12}</span> : null}
+                  </div>
+                </div>
+              ))}
+            </div>
+            {graphExpand.edges.length ? (
+              <div className="graph-edge-list">
+                <strong>{L("generated.graphEdges")}</strong>
+                <ul className="path-list">
+                  {graphExpand.edges.slice(0, 30).map((edge, index) => (
+                    <li key={index}>
+                      <span className="analysis-tag">{graphRelationLabel(edge.type, L)}</span>
+                      <span className="muted">
+                        {graphEdgeEndpointValue(edge.start, edge.start_value, graphExpand.nodes)} →{" "}
+                        {graphEdgeEndpointValue(edge.end, edge.end_value, graphExpand.nodes)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </div>
+        ) : graphExpandError ? null : (
+          <Empty>{L("generated.graphExpandNotRun")}</Empty>
+        )}
+      </AdvancedSection>
+
+
+      <Panel title={L("generated.stage1Recommendations")} eyebrow={L("generated.stage2GuidanceEyebrow")} span="span-12">
+        {recommendations.length ? (
+          <div className="recommendation-list">
+            {recommendations.map((recommendation) => (
+              <span className="recommendation-chip" key={recommendation.asset_id}>
+                <strong>{compact(recommendation.value, 44)}</strong>
+                <Badge tone={attentionTone(recommendation.attention_score)}>
+                  {recommendation.attention_score >= 4
+                    ? L("generated.riskHigh")
+                    : recommendation.attention_score >= 2
+                      ? L("generated.riskMedium")
+                      : L("generated.riskLow")}
+                  {" · "}
+                  {recommendation.attention_score}
+                </Badge>
+                {recommendation.live_service_count ? (
+                  <Badge tone="ok">{L("generated.alive")} × {recommendation.live_service_count}</Badge>
+                ) : null}
+                <span className="recommendation-reasons">
+                  {recommendation.reasons.slice(0, 4).map((reason) => recommendationReasonLabel(reason, L)).join(" · ")}
+                </span>
+              </span>
+            ))}
+            <Button
+              type="primary"
+              onClick={() => selectAssets(recommendations.map((recommendation) => recommendation.asset_id))}
+            >
+              {L("generated.selectRecommendedTargets", { value1: recommendations.length })}
+            </Button>
+          </div>
+        ) : (
+          <Empty>{L("generated.noStage1RecommendationsYet")}</Empty>
+        )}
+      </Panel>
+
+
+      {/* Mapping depth sits directly under the graph + actions so "what did we
+          map, how deep, and what is still open" is answered where the operator
+          is already looking; its own sections stay collapsed. */}
+      <AsmDepthPanel L={L} view={asmDepth} loading={asmDepthLoading} error={asmDepthError} />
+
+      <AdvancedSection
+        className="asset-collapsible-panel span-12"
+        defaultOpen
+        title={L("generated.assetAnalysisTitle")}
+        meta={L("generated.assetAnalysisMeta", {
+          assets: assets.length,
+          high: riskBuckets.high,
+          unknown: unknownOwnershipCount,
+        })}
+        description={L("generated.assetAnalysisEyebrow")}
+      >
+        <div className="asset-analysis-body">
+        <div className="metric-grid">
+          <span>{L("generated.assets")}: {assets.length}</span>
+          <span>{L("generated.asset.d5b7f565")} {L("ui.rootDomains", { count: typeCounts.root_domain || 0 })}</span>
+          <span>{L("generated.subdomain")}: {typeCounts.subdomain || 0}</span>
+          <span>IP: {typeCounts.ip || 0}</span>
+          <span>{L("generated.webService")}: {(typeCounts.service || 0) + observations.length}</span>
+          <span>{L("generated.liveWebTargets")}: {liveWebTargetCount}</span>
+          <span>{L("generated.riskHigh")}: {riskBuckets.high}</span>
+        </div>
+        <div className="asset-analysis-grid">
+          <div className="soft-result-card">
+            <strong>{L("generated.riskDistribution")}</strong>
+            {(["high", "mid", "low"] as const).map((bucket) => (
+              <div className="risk-bar-row" key={bucket}>
+                <span>{bucket === "high" ? L("generated.riskHigh") : bucket === "mid" ? L("generated.riskMedium") : L("generated.riskLow")}</span>
+                <div className="risk-bar">
+                  <div
+                    className={`risk-bar-fill ${bucket}`}
+                    style={{ width: `${Math.round((riskBuckets[bucket] / riskTotal) * 100)}%` }}
+                  />
+                </div>
+                <span>{riskBuckets[bucket]}</span>
+              </div>
+            ))}
+            {Object.entries(riskFlagCounts)
+              .sort((a, b) => b[1] - a[1])
+              .slice(0, 6)
+              .map(([flag, count]) => (
+                <span className="analysis-tag" key={flag}>{riskFlagLabel(flag, L)} × {count}</span>
+              ))}
+          </div>
+          <div className="soft-result-card">
+            <strong>{L("generated.ownershipMix")}</strong>
+            <span>{L("generated.firstParty")}: {firstPartyCount}</span>
+            <span>{L("generated.thirdParty")}: {thirdPartyCount}</span>
+            <span>{L("generated.unknownOwnership")}: {unknownOwnershipCount}</span>
+          </div>
+          <div className="soft-result-card">
+            <strong>{L("generated.topAttentionAssets")}</strong>
+            {topAttention.length ? (
+              <ul className="analysis-asset-list">
+                {topAttention.map(({ asset, score, live }) => (
+                  <li key={asset.asset_id}>
+                    <span className="analysis-asset-value">{compact(asset.value, 40)}</span>
+                    <Badge tone={attentionTone(score)}>
+                      {score >= 4 ? L("generated.riskHigh") : score >= 2 ? L("generated.riskMedium") : L("generated.riskLow")}
+                    </Badge>
+                    {live ? <Badge tone="ok">{L("generated.alive")} × {live}</Badge> : null}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="empty">{L("generated.noAttentionAssets")}</p>
+            )}
+          </div>
+        </div>
+        </div>
+      </AdvancedSection>
+
+
+      <AdvancedSection
+        className="asset-collapsible-panel span-12"
+        defaultOpen
+        title={L("generated.stage1Correlations")}
+        meta={L("generated.correlationMeta", {
+          clusters: correlations?.clusters.length || 0,
+          paths: (correlations?.candidate_paths.length || 0) + (correlations?.attack_paths.length || 0),
+        })}
+        description={L("generated.asmCorrelationEyebrow")}
+      >
+        {correlations &&
+        (correlations.clusters.length || correlations.candidate_paths.length || correlations.attack_paths.length) ? (
+          <>
+            <div className="correlation-layout">
+              <div className="correlation-clusters">
+                <strong>{L("generated.correlationClusters")}</strong>
+                {correlations.clusters.length ? (
+                  <div className="cluster-grid">
+                    {correlations.clusters.map((cluster, index) => (
+                      <span className="cluster-chip" key={`${cluster.cluster_type}-${cluster.key}-${index}`}>
+                        <strong>
+                          {clusterTypeLabel(cluster.cluster_type, L)}: {cluster.key}
+                        </strong>
+                        <span>{L("generated.clusterMemberCount", { value1: cluster.member_count })}</span>
+                        {cluster.note ? <span className="muted">{cluster.note}</span> : null}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="muted">{L("generated.noCorrelationClustersYet")}</p>
+                )}
+              </div>
+              <div className="correlation-paths">
+                <strong>{L("generated.candidateAttackPaths")}</strong>
+                {correlations.candidate_paths.length ? (
+                  <ul className="path-list">
+                    {correlations.candidate_paths.map((path) => (
+                      <li key={path.path_id}>
+                        <strong>{compact(path.asset_value, 36)}</strong>
+                        <Tooltip title={path.channel_type}>
+                          <Badge tone={attentionTone(path.attention_score)}>
+                            {attackChannelLabel(path.channel_type, L)}
+                          </Badge>
+                        </Tooltip>
+                        {path.validation_tool ? (
+                          <Tooltip title={path.validation_tool}>
+                            <Badge tone="neutral">{validationToolLabel(path.validation_tool, L)}</Badge>
+                          </Tooltip>
+                        ) : null}
+                        {path.gate ? (
+                          <Tooltip title={path.gate}>
+                            <Badge tone="neutral">{pathGateLabel(path.gate, L)}</Badge>
+                          </Tooltip>
+                        ) : null}
+                        <span className="muted">{compact(path.url, 72)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="muted">{L("generated.noCandidateAttackPathsYet")}</p>
+                )}
+              </div>
+            </div>
+            {correlations.attack_paths.length ? (
+              <div className="attack-path-analysis">
+                <strong>{L("generated.llmAttackPaths")}</strong>
+                {correlations.attack_paths.map((path) => (
+                  <div className="attack-path-card" key={path.path_id}>
+                    <div className="attack-path-head">
+                      <strong>{path.title}</strong>
+                      <Badge tone={priorityTone(path.priority)}>
+                        {riskFlagLabel(path.priority, L)}
+                      </Badge>
+                      <span className="muted">
+                        {L("generated.confidence")}: {Math.round(path.confidence * 100)}%
+                      </span>
+                    </div>
+                    {path.rationale ? <p>{path.rationale}</p> : null}
+                    {path.chain.length ? (
+                      <div className="path-chain">
+                        {path.chain.map((step, index) => (
+                          <span key={index}>{step}</span>
+                        ))}
+                      </div>
+                    ) : null}
+                    {path.validation_sequence.length ? (
+                      <div className="path-validation">
+                        {path.validation_sequence.map((step, index) => (
+                          <span className="analysis-tag" key={index}>{step}</span>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </>
+        ) : (
+          <Empty>{L("generated.noCorrelationDataYet")}</Empty>
+        )}
+      </AdvancedSection>
+
+      <AdvancedSection
+        className="asset-collapsible-panel span-12"
+        defaultOpen
+        title={L("generated.webAssessmentResults")}
+        meta={L("generated.webAssessmentMeta", { findings: findingCount, services: observations.length })}
+        description={L("generated.surfaceEyebrow")}
+      >
         {webAssessment?.assessment_present || lastWebProbe ? (
           <Stage1ResultDetails
             status={flowState?.ready_for_handoff ? "handoff_ready" : "running"}
@@ -2020,11 +2204,14 @@ export function AssetsPage({
             </div>
           </div>
         ) : null}
-      </Panel>
+      </AdvancedSection>
 
+      {/* Technology inventory is where version → known-vulnerability lands: the
+          CVE chips render on the component row itself instead of in a
+          disconnected card, and it keeps its own search/sort/pagination. */}
       <Panel
         title={L("generated.technologyInventory")}
-        eyebrow={L("generated.surfaceEyebrow")}
+        eyebrow={L("generated.exposureEyebrow")}
         span="span-12"
         className="asset-technology-panel"
       >
@@ -2045,10 +2232,16 @@ export function AssetsPage({
             <strong>{wafCdnSummary}</strong>
           </div>
         </div>
-        <TechnologyInventory records={technologyRecords} L={L} />
+        <TechnologyInventory records={technologyRecords} L={L} cveIndex={cveIndex} />
       </Panel>
 
-      <Panel title={L("generated.testIdentities")} eyebrow={L("generated.testIdentitiesEyebrow")} span="span-12">
+      <AdvancedSection
+        className="asset-collapsible-panel span-12"
+        defaultOpen
+        title={L("generated.testIdentities")}
+        meta={L("generated.testIdentityMeta", { count: testIdentities.length })}
+        description={L("generated.testIdentitiesEyebrow")}
+      >
         <Space orientation="vertical" size={12} style={{ width: "100%" }}>
           {testIdentities.length ? (
             <ul style={{ margin: 0, paddingLeft: 16 }}>
@@ -2115,9 +2308,15 @@ export function AssetsPage({
           </Space>
           <span className="muted">{L("generated.testIdentityHint")}</span>
         </Space>
-      </Panel>
+      </AdvancedSection>
 
-      <Panel title={L("generated.runAnalytics")} eyebrow={L("generated.analyticsEyebrow")} span="span-12">
+      <AdvancedSection
+        className="asset-collapsible-panel span-12"
+        defaultOpen
+        title={L("generated.runAnalytics")}
+        meta={runAnalytics ? L("generated.analyticsMeta", { tasks: runAnalytics.totals?.task_count || runAnalytics.task_count || 0, tokens: runAnalytics.llm_usage?.total_tokens ?? 0 }) : L("generated.analyticsMetaIdle")}
+        description={L("generated.analyticsEyebrow")}
+      >
         {runAnalytics ? (
           <Space orientation="vertical" size={8} style={{ width: "100%" }}>
             <span>
@@ -2170,7 +2369,7 @@ export function AssetsPage({
         ) : (
           <Empty>{L("generated.noAnalyticsYet")}</Empty>
         )}
-      </Panel>
+      </AdvancedSection>
     </>
   );
 }

@@ -132,6 +132,30 @@ from netsec_web_intel_agent import (
 from .agent_actions import (
     collect_agent_action_candidates,
 )
+from .asm_depth import (
+    ASM_DEPTH_STATE_EVENT,
+    ASM_RUN_AGENT_PRIORITY,
+    ASM_RUN_AGENT_ROLE,
+    ASM_RUN_AGENT_SOURCE,
+    ASM_RUN_AGENT_TITLE,
+    ASM_RUN_AGENT_WORKER_KIND,
+    AssetObservation,
+    AsmDepthState,
+    ReconPlan,
+    ScopeShape,
+    advance_asm_depth,
+    asm_depth_task_metadata,
+    asm_depth_state_from_task_metadata,
+    asm_run_agent_task_id,
+    build_recon_plan,
+    cidr_is_a_range,
+    claimable_asm_run_agent_conflicts,
+    hypotheses_from_findings,
+    lease_is_live,
+    route_asset_lanes,
+    select_asm_run_agent_generation,
+    select_asm_run_agent_tasks,
+)
 from .agent_interrupts import signal_agent_task_interrupt
 from .agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 from .agent_framework_bridge import (
@@ -12238,7 +12262,42 @@ def _run_web_surface_bootstrap(engagement_id: str, actor: str, runtime: Any) -> 
             total_failures = 0
             last_event_id = ""
             chunk_errors: list[str] = []
+            # Stage 1 service/port lane.  ASM must be able to see liveness and
+            # non-Web open ports (httpx/tlsx only describe the Web surface), but
+            # port discovery is a metered resource: it runs only while the
+            # engagement's ``port_scan`` quota covers the chunk, and the skip is
+            # recorded with its reason instead of silently disappearing
+            # (invariant: evidence or an explicit skip + reason).
+            # The quota lives on the engagement's immutable scope snapshot; if
+            # it cannot be read, keep the port lane on (the deterministic
+            # commands are top-ports/`-sV --version-light`) and let policy
+            # enforcement decide rather than silently disabling discovery.
+            port_scan_quota = len(probe_assets)
+            try:
+                _engagement = runtime.active_store.get_engagement(engagement_id)
+                _quotas = getattr(getattr(_engagement, "scope_snapshot", None), "quotas", None)
+                if _quotas is not None:
+                    port_scan_quota = int(getattr(_quotas, "port_scan", len(probe_assets)) or 0)
+            except Exception:  # noqa: BLE001 - quota lookup must not fail the probe
+                port_scan_quota = len(probe_assets)
             for chunk_index, chunk in enumerate(chunks, start=1):
+                include_port_lane = len(chunk) <= port_scan_quota
+                if not include_port_lane:
+                    runtime.active_store.append_event(
+                        engagement_id,
+                        event_type="web_surface.port_lane_skipped",
+                        actor=actor,
+                        payload={
+                            "reason": "port_scan_quota_exhausted",
+                            "requested": len(chunk),
+                            "available": port_scan_quota,
+                            "chunk_index": chunk_index,
+                            "note": (
+                                "Stage 1 service/port lane skipped for this chunk; "
+                                "HTTP/TLS/CDN channels still ran."
+                            ),
+                        },
+                    )
                 try:
                     probe_run = WebSurfaceProbeWorker(
                         runner=runner, artifact_store=artifact_store
@@ -12258,6 +12317,8 @@ def _run_web_surface_bootstrap(engagement_id: str, actor: str, runtime: Any) -> 
                             include_httpx=True,
                             include_katana=True,
                             include_nuclei_safe=True,
+                            include_naabu=include_port_lane,
+                            include_nmap=include_port_lane,
                         ),
                         agent_context=agent_context.model_dump(mode="json"),
                     )
@@ -12772,6 +12833,454 @@ def _materialize_host_stages_after_graph_run(
     return tuple(materializations)
 
 
+# --- ASM depth run-agent materialization ------------------------------------
+#
+# Task 4's execution体: `asm_depth_assessment` is one product-graph node, and it
+# materializes exactly ONE durable ASM run-agent task per engagement.  The
+# nodes in asm_depth.ASM_STAGE_NODES are that task's *internal* state machine,
+# advanced one step per completed claim -- not one task per node.  Budget,
+# lease, heartbeat and checkpoints are the shared Agent Runtime ones, so this
+# reuses the Host run-agent mechanics instead of inventing a parallel set.
+
+_ASM_DEPTH_PHASE = "asm_depth_assessment"
+_ASM_DEPTH_TURN_EVENT = "agent_runtime.tool_loop_turn_recorded"
+
+
+def _asm_depth_state_from_events(events: Iterable[AgentEvent]) -> tuple[AsmDepthState | None, int, str]:
+    """Rebuild the durable ASM depth state from its advance events.
+
+    Returns ``(state, index_of_last_advance, event_id_of_last_advance)`` so the
+    caller can tell whether the worker completed a claim since that advance.
+    """
+
+    event_list = tuple(events)
+    for index in range(len(event_list) - 1, -1, -1):
+        event = event_list[index]
+        if str(getattr(event, "event_type", "")) != ASM_DEPTH_STATE_EVENT:
+            continue
+        payload = event.payload if isinstance(getattr(event, "payload", None), dict) else {}
+        raw_state = payload.get("state")
+        if not isinstance(raw_state, dict):
+            continue
+        try:
+            return AsmDepthState.model_validate(raw_state), index, str(event.event_id or "")
+        except ValueError:
+            continue
+    return None, -1, ""
+
+
+def _asm_depth_claims_since(
+    events: Iterable[AgentEvent],
+    *,
+    task_ids: Iterable[str],
+    since_index: int,
+) -> int:
+    """Count ASM run-agent tool-loop turns recorded after the last advance.
+
+    A turn is the unit of progress a worker reports; one new turn licenses the
+    internal state machine to move one node, and the count is recorded on the
+    advance event so "one node per claim" stays auditable.
+
+    Two earlier triggers were wrong and each one silently froze the machine:
+    counting only the newest generation's task id missed turns recorded on the
+    older generation, and gating on "no active lease" never fired because the
+    embedded worker re-claims the task immediately.  Filtering on a "settled"
+    turn status also never fired -- the worker reports its turns with
+    ``status=running`` for the whole claim.
+    """
+
+    event_list = tuple(events)
+    start = since_index + 1 if since_index >= 0 else 0
+    wanted = {str(item) for item in task_ids}
+    count = 0
+    for event in event_list[start:]:
+        if str(getattr(event, "event_type", "")) != _ASM_DEPTH_TURN_EVENT:
+            continue
+        payload = event.payload if isinstance(getattr(event, "payload", None), dict) else {}
+        if str(payload.get("task_id") or "") not in wanted:
+            continue
+        count += 1
+    return count
+
+
+def _asm_scope_shape(engagement: Any, assets: Sequence[Any]) -> ScopeShape:
+    """Observable scope shape only -- the same code for a lab URL and an org."""
+
+    roots = tuple(str(root or "") for root in (getattr(engagement.scope_snapshot, "allowed_roots", ()) or ()))
+    values = [str(getattr(asset, "value", "") or "") for asset in assets] + list(roots)
+    # Classify by the *value*, not by the discovery layer's asset_type label: a
+    # bare-IP target is routinely recorded as a "subdomain" asset (the host of
+    # the URL), and trusting that label pulled the domain lane and active
+    # subdomain bruteforce into a single-host lab scope.
+    has_url = any(str(value).startswith(("http://", "https://")) for value in values)
+    has_domain = any(_looks_like_domain(value) for value in values)
+    has_cidr = (
+        any(cidr_is_a_range(value) for value in values)
+    )
+    has_ip = any(_looks_like_ip_literal(value) for value in values)
+    has_asn_or_org = any(
+        str(value).strip().lower().startswith(("as", "asn")) and str(value).strip()[2:].isdigit()
+        for value in values
+    )
+    return ScopeShape(
+        has_url=has_url,
+        has_domain=has_domain,
+        has_ip=has_ip,
+        has_cidr=has_cidr,
+        has_asn_or_org=has_asn_or_org,
+        amount=len(assets) or 1,
+    )
+
+
+def _host_part(value: str) -> str:
+    """Strip scheme, path, and port so a value can be classified by its host."""
+
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if "://" in text:
+        text = text.split("://", 1)[1]
+    text = text.split("/", 1)[0]
+    if text.startswith("["):  # IPv6 literal
+        return text.split("]", 1)[0].lstrip("[")
+    if text.count(":") == 1:
+        text = text.split(":", 1)[0]
+    return text
+
+
+def _looks_like_domain(value: str) -> bool:
+    host = _host_part(value)
+    if not host or _looks_like_ip_literal(host):
+        return False
+    if "/" in host or " " in host:
+        return False
+    return "." in host and not host.replace(".", "").isdigit()
+
+
+def _looks_like_ip_literal(value: str) -> bool:
+    text = _host_part(value)
+    if not text:
+        return False
+    host = text.split("/")[0].split(":")[0]
+    parts = host.split(".")
+    if len(parts) == 4 and all(part.isdigit() and 0 <= int(part) <= 255 for part in parts):
+        return True
+    return ":" in text and all(char in "0123456789abcdefABCDEF:" for char in text)
+
+
+def _asm_depth_evidence_inputs(engagement_id: str, *, runtime) -> dict[str, Any]:
+    """Harvest gate inputs from the run's *recorded* artefacts.
+
+    The gates must be judged on evidence, not on optimism: ownership comes from
+    DNS/ownership relations that carry evidence refs, exposure comes from the
+    Web assessment's fingerprint artefacts, and hypotheses come from the
+    recorded candidate findings.  When a source is empty the gate records an
+    explicit skip with a reason instead of passing silently.
+    """
+
+    store = runtime.active_store
+    events = store.list_events(engagement_id)
+    relations = _passive_discovery_relations_from_events(events)
+    ownership_refs: list[str] = []
+    for relation in relations:
+        if str(getattr(relation, "relation_type", "")) not in {
+            "resolves_to",
+            "cname_to",
+            "certificate_names",
+            "observed_on",
+            "same_service_identity",
+        }:
+            continue
+        ownership_refs.extend(str(ref.evidence_id) for ref in (relation.evidence_refs or ()))
+
+    assessment = store.get_web_assessment(engagement_id)
+    findings = tuple(getattr(assessment, "candidate_findings", ()) or ()) if assessment is not None else ()
+    surface = getattr(assessment, "web_surface", None) if assessment is not None else None
+    has_fingerprint = bool(
+        surface is not None
+        and (
+            tuple(getattr(surface, "technologies", ()) or ())
+            or tuple(getattr(surface, "service_observations", ()) or ())
+            or tuple(getattr(surface, "services", ()) or ())
+        )
+    )
+    version_refs: list[str] = []
+    if has_fingerprint:
+        version_refs.extend(str(ref.evidence_id) for ref in (getattr(assessment, "evidence_refs", ()) or ()))
+        version_refs.extend(str(ref.evidence_id) for ref in (getattr(surface, "screenshots", ()) or ()))
+        for finding in findings:
+            version_refs.extend(str(ref.evidence_id) for ref in (finding.evidence_refs or ()))
+
+    return {
+        "ownership_evidence": tuple(dict.fromkeys(ownership_refs)),
+        "ownership_skip_reason": (
+            "" if ownership_refs else "no DNS/ownership/certificate relation in this run carried an evidence reference"
+        ),
+        "version_evidence": tuple(dict.fromkeys(version_refs)),
+        "version_skip_reason": (
+            "" if version_refs else "no fingerprint produced a version assertion backed by an artefact"
+        ),
+        "hypotheses": hypotheses_from_findings(findings),
+        "hypothesis_skip_reason": (
+            "" if findings else "no candidate finding survived the Web surface pass, so no testable hypothesis was formed"
+        ),
+    }
+
+
+def _asm_depth_lane_summary(engagement_id: str, *, runtime) -> dict[str, Any]:
+    """Route the approved assets across the five lanes for the run's metadata."""
+
+    store = runtime.active_store
+    assets = tuple(
+        asset
+        for asset in store.list_assets(engagement_id)
+        if str(getattr(asset, "status", "")) == "approved"
+    )
+    assessment = store.get_web_assessment(engagement_id)
+    assessed_ids = set(getattr(assessment, "asset_ids", ()) or ()) if assessment is not None else set()
+    surface = getattr(assessment, "web_surface", None) if assessment is not None else None
+    cdn_hint = bool(getattr(surface, "cdn", None)) if surface is not None else False
+    observations = tuple(
+        AssetObservation(
+            asset_id=str(getattr(asset, "asset_id", "")),
+            value=str(getattr(asset, "value", "")),
+            asset_type=str(getattr(asset, "asset_type", "")),
+            http_responded=(str(getattr(asset, "asset_id", "")) in assessed_ids) if assessed_ids else None,
+            resolved=None,
+            cdn_detected=cdn_hint and str(getattr(asset, "asset_id", "")) in assessed_ids,
+        )
+        for asset in assets
+    )
+    routing = route_asset_lanes(observations)
+    return {
+        "assignments": {lane: list(ids) for lane, ids in routing.assignments.items()},
+        "no_response_asset_ids": list(routing.no_response),
+        "criteria": routing.criteria,
+    }
+
+
+def _materialize_asm_depth_runtime_task(
+    *,
+    engagement_id: str,
+    actor_id: str,
+    reason: str,
+    runtime,
+) -> dict[str, Any]:
+    """Create or advance the single persistent ASM run-agent task.
+
+    Idempotent by construction: the task id is derived from the engagement, so
+    concurrent materializations converge on one durable task, and the internal
+    state machine advances at most one node per completed claim.
+    """
+
+    store = runtime.active_store
+    events = store.list_events(engagement_id)
+    snapshot = current_engagement_agent_runtime(
+        engagement_id,
+        active_model_config_store=runtime.active_model_config_store,
+        active_store=store,
+    )
+    existing = tuple(
+        task
+        for task in select_asm_run_agent_tasks(snapshot.tasks)
+        if str(getattr(task, "engagement_id", "")) == engagement_id
+    )
+    # Invariant: exactly one claimable ASM run-agent generation.  The repair
+    # path branches a failed run-agent into a `retry.*` task that inherits the
+    # metadata flag, so without this guard two generations could be claimed in
+    # parallel.  Supersede the older, unleased ones and record why.
+    authoritative = select_asm_run_agent_generation(existing)
+    for conflict in claimable_asm_run_agent_conflicts(existing):
+        store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_updated",
+            actor=actor_id,
+            payload={
+                "task_id": str(getattr(conflict, "task_id", "")),
+                "update": {
+                    "status": "cancelled",
+                    "blockers": ["superseded_asm_run_agent_generation"],
+                    "next_action": "Superseded by a newer ASM run-agent generation.",
+                },
+            },
+        )
+    if authoritative is not None:
+        existing = tuple(
+            task
+            for task in existing
+            if str(getattr(task, "task_id", "")) == str(getattr(authoritative, "task_id", ""))
+        )
+    engagement = store.get_engagement(engagement_id)
+    assets = tuple(
+        asset
+        for asset in store.list_assets(engagement_id)
+        if str(getattr(asset, "status", "")) == "approved"
+    )
+    shape = _asm_scope_shape(engagement, assets)
+    # The plan's rationale is user-facing copy: keep the graph-run trigger (an
+    # internal id) out of it and record that on the events instead.
+    plan: ReconPlan = build_recon_plan(shape, decided_by="floor")
+    state, last_advance_index, _last_advance_event_id = _asm_depth_state_from_events(events)
+    if state is None and authoritative is not None:
+        # The first advance has no previous event: rebuild the initial machine
+        # from the task metadata, otherwise the machine never starts.
+        state = asm_depth_state_from_task_metadata(
+            getattr(authoritative, "metadata", {}),
+            engagement_id=engagement_id,
+            plan=plan,
+        )
+
+    created_task_ids: list[str] = []
+    advanced = False
+    if not existing:
+        state = state or AsmDepthState(
+            engagement_id=engagement_id,
+            intensity=plan.intensity,
+            lanes_required=plan.lanes_required,
+        )
+        task = AgentRuntimeTask(
+            task_id=asm_run_agent_task_id(engagement_id),
+            engagement_id=engagement_id,
+            agent_role=ASM_RUN_AGENT_ROLE,
+            title=ASM_RUN_AGENT_TITLE,
+            objective=(
+                "Map the approved assets to Stage 1 depth: route them across the domain/web/"
+                "service-port/cloud-CDN/organisation lanes, then pass the ownership, exposure and "
+                "hypothesis gates with evidence or an explicit skip reason."
+            ),
+            status="ready",
+            phase=_ASM_DEPTH_PHASE,
+            worker_kind=ASM_RUN_AGENT_WORKER_KIND,
+            priority=ASM_RUN_AGENT_PRIORITY,
+            target_asset_ids=tuple(str(asset.asset_id) for asset in assets),
+            next_action=state.node,
+            metadata=asm_depth_task_metadata(state, plan),
+        )
+        store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_created",
+            actor=actor_id,
+            payload={
+                "schema_version": "netsec.agent_runtime_task_created/1",
+                "task": task.model_dump(mode="json"),
+                "source": ASM_RUN_AGENT_SOURCE,
+                "reason": reason,
+            },
+        )
+        created_task_ids.append(task.task_id)
+    else:
+        task = existing[0]
+        gen_ids = {
+            str(getattr(item, "task_id", ""))
+            for item in select_asm_run_agent_tasks(snapshot.tasks)
+            if str(getattr(item, "engagement_id", "")) == engagement_id
+        } | {str(getattr(task, "task_id", ""))}
+        claims = _asm_depth_claims_since(events, task_ids=gen_ids, since_index=last_advance_index)
+        if state is not None and claims > 0 and not state.complete:
+            inputs = _asm_depth_evidence_inputs(engagement_id, runtime=runtime)
+            lane_summary = _asm_depth_lane_summary(engagement_id, runtime=runtime)
+            inputs["lane_results"] = {
+                lane: {"assets": ids} for lane, ids in lane_summary["assignments"].items()
+            }
+            next_state = advance_asm_depth(state, **inputs).model_copy(
+                update={"no_response_asset_ids": tuple(lane_summary["no_response_asset_ids"])}
+            )
+            store.append_event(
+                engagement_id,
+                event_type=ASM_DEPTH_STATE_EVENT,
+                actor=actor_id,
+                payload={
+                    "schema_version": "netsec.asm_depth_state/1",
+                    "engagement_id": engagement_id,
+                    "from_node": state.node,
+                    "to_node": next_state.node,
+                    "trigger": reason,
+                    "claims_since_last_advance": claims,
+                    "worker_lease_live": lease_is_live(getattr(task, "lease", None)),
+                    "recon_plan": plan.model_dump(mode="json"),
+                    "lane_routing": lane_summary,
+                    "state": next_state.model_dump(mode="json"),
+                },
+            )
+            state = next_state
+            advanced = True
+            store.append_event(
+                engagement_id,
+                event_type="agent_runtime.task_updated",
+                actor=actor_id,
+                payload={
+                    "task_id": task.task_id,
+                    "update": {
+                        "phase": _ASM_DEPTH_PHASE,
+                        "next_action": state.node,
+                        "status": "completed" if state.complete else "ready",
+                        "metadata": asm_depth_task_metadata(state, plan),
+                    },
+                },
+            )
+        elif state is not None:
+            # Keep the plan/lane view fresh without advancing the machine.
+            store.append_event(
+                engagement_id,
+                event_type="agent_runtime.task_updated",
+                actor=actor_id,
+                payload={
+                    "task_id": task.task_id,
+                    "update": {
+                        "phase": _ASM_DEPTH_PHASE,
+                        "next_action": state.node,
+                        "status": task.status,
+                        "metadata": asm_depth_task_metadata(state, plan),
+                    },
+                },
+            )
+
+    return {
+        "engagement_id": engagement_id,
+        "task_id": asm_run_agent_task_id(engagement_id),
+        "created": bool(created_task_ids),
+        "advanced": advanced,
+        "recon_plan": plan.model_dump(mode="json"),
+        "asm_depth_node": state.node if state is not None else "",
+        "max_run_agents": plan.max_run_agents,
+    }
+
+
+def _materialize_asm_depth_after_graph_run(
+    *,
+    engagement_id: str,
+    request: EngagementAgentGraphRunRequest,
+    graph_response: EngagementAgentGraphRunResponse,
+    runtime,
+) -> dict[str, Any] | None:
+    """Materialize the ASM run-agent once the graph has entered the depth node."""
+
+    # "interrupted" is the normal state once the run parks at the Stage 2
+    # target-selection human gate -- the ASM depth node has already been passed,
+    # so the run-agent must still be (re)materialized/advanced.  Only a failed
+    # graph run is skipped.
+    if str(graph_response.graph_run.status) not in {"completed", "interrupted"}:
+        return None
+    final_state = graph_response.graph_run.final_state
+    if str(getattr(final_state, "current_node", "")) not in {
+        _ASM_DEPTH_PHASE,
+        "web_surface_assessment",
+        "stage1_summary",
+        "target_selection",
+    }:
+        return None
+    try:
+        return _materialize_asm_depth_runtime_task(
+            engagement_id=engagement_id,
+            actor_id=request.actor_id,
+            reason=f"production graph run {graph_response.graph_run.run_id} reached the ASM depth node",
+            runtime=runtime,
+        )
+    except Exception as exc:  # noqa: BLE001 - depth work must not break the graph result
+        logging.getLogger(__name__).warning("ASM depth materialization failed: %s", exc)
+        return {"engagement_id": engagement_id, "error": str(exc)}
+
+
 def _execute_engagement_agent_graph(
     engagement_id: str,
     request: EngagementAgentGraphRunRequest, *, runtime
@@ -12825,6 +13334,12 @@ def _execute_engagement_agent_graph(
         engagement_id=engagement_id,
         request=request,
         graph_response=graph_response, runtime=runtime
+    )
+    asm_depth_materialization = _materialize_asm_depth_after_graph_run(
+        engagement_id=engagement_id,
+        request=request,
+        graph_response=graph_response,
+        runtime=runtime,
     )
     _benchmark_verdict_probe(engagement_id, actor_id=request.actor_id, runtime=runtime)
     _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id, runtime=runtime)

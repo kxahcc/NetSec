@@ -134,6 +134,18 @@ def build_node_patch(node: AgentGraphNode, state: NetSecAgentGlobalState) -> dic
                 "or move explicit IP/service targets toward direct Host selection."
             ),
         }
+    if node.node_id == "asm_depth_assessment":
+        return {
+            "current_node": node.node_id,
+            "current_phase": "asm_depth_assessment",
+            "active_worker_ids": append_unique(state.active_worker_ids, "asm_depth_assessment"),
+            "blockers": state.blockers,
+            "next_action": (
+                "Advance the single ASM run-agent's internal state machine: route approved assets into "
+                "domain/web/service-port/cloud-CDN/organisation lanes, then pass the ownership, exposure "
+                "and hypothesis gates with evidence or an explicit skip reason."
+            ),
+        }
     if node.node_id == "stage1_summary":
         return {
             "current_node": node.node_id,
@@ -183,6 +195,8 @@ def next_node(node_id: str, state: NetSecAgentGlobalState) -> str:
             return "target_selection"
         return "asset_review"
     if node_id == "asset_review":
+        return "asm_depth_assessment"
+    if node_id == "asm_depth_assessment":
         return "web_surface_assessment"
     if node_id == "web_surface_assessment":
         return "stage1_summary"

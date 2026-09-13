@@ -170,6 +170,29 @@ def _nodes() -> tuple[AgentGraphNode, ...]:
             netsec_service="netsec_web_intel_agent.web_surface",
         ),
         AgentGraphNode(
+            # ASM depth workstream: exactly ONE new outer node.  Host keeps its
+            # single outer node with a 16-node internal state machine; ASM does
+            # the same here -- `asm_depth_assessment` materializes the single
+            # persistent ASM run-agent whose internal state machine walks
+            # asset_classification -> lane_routing -> lane_execution ->
+            # ownership_boundary -> exposure_modeling -> hypothesis_authoring.
+            # Granularity comes from `recon_plan`; nothing about a per-asset
+            # fan-out reaches this product graph.
+            node_id="asm_depth_assessment",
+            title="ASM depth assessment: ownership, exposure, hypotheses",
+            kind="web_asset_worker",
+            agent_role="web_asset_intelligence",
+            owns_tools=True,
+            state_reads=(
+                "approved_asset_ids",
+                "web_assessment_id",
+                "knowledge_refs",
+                "skill_refs",
+            ),
+            state_writes=("evidence_refs", "blockers", "next_action"),
+            netsec_service="netsec_control_plane.asm_depth_assessment",
+        ),
+        AgentGraphNode(
             node_id="stage1_summary",
             title="Stage 1 coverage, evidence and handoff summary",
             kind="supervisor",
@@ -277,7 +300,30 @@ def _edges() -> tuple[AgentGraphEdge, ...]:
             condition="service_handler_pending",
             framework_target="langgraph_conditional_edge",
         ),
-        AgentGraphEdge(source="asset_review", target="web_surface_assessment"),
+        AgentGraphEdge(
+            source="asset_review",
+            target="asm_depth_assessment",
+            condition="assets_approved_for_depth",
+            framework_target="langgraph_conditional_edge",
+        ),
+        AgentGraphEdge(
+            source="asset_review",
+            target="asm_depth_assessment",
+            condition="service_handler_pending",
+            framework_target="langgraph_conditional_edge",
+        ),
+        AgentGraphEdge(
+            source="asm_depth_assessment",
+            target="web_surface_assessment",
+            condition="asm_depth_terminal",
+            framework_target="langgraph_conditional_edge",
+        ),
+        AgentGraphEdge(
+            source="asm_depth_assessment",
+            target="END",
+            condition="service_handler_pending",
+            framework_target="langgraph_conditional_edge",
+        ),
         AgentGraphEdge(
             source="web_surface_assessment",
             target="stage1_summary",

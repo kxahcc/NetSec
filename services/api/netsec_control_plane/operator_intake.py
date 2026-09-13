@@ -1061,8 +1061,15 @@ def _web_probe_profile_for_plan(
 ) -> WebSurfaceProbeProfile:
     include_katana = start_phase == "web_surface_assessment" and any(target.target_type == "url" for target in targets)
     include_nuclei_safe = start_phase == "web_surface_assessment"
-    include_naabu = start_phase == "host_pentest_direct_review"
-    include_nmap = start_phase == "host_pentest_direct_review"
+    # Stage 1 service/port lane: an IP/CIDR scope produced almost no assets
+    # while these were only enabled on the Host review path, because httpx/tlsx
+    # describe the Web surface only and `dig` covers domains only.  Stage 1
+    # still cannot run a full sweep -- the deterministic naabu/nmap commands are
+    # top-ports/`-sV --version-light` and execution is metered by the
+    # `port_scan` quota (see the web-surface bootstrap in app.py).
+    include_port_lane = start_phase in {"web_surface_assessment", "host_pentest_direct_review"}
+    include_naabu = include_port_lane
+    include_nmap = include_port_lane
     return WebSurfaceProbeProfile(
         dry_run=True,
         include_httpx=True,

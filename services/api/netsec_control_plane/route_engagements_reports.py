@@ -32,7 +32,9 @@ from .app_helpers import (
     _sse_frame,
     _web_assessment_response,
 )
+from .asm_depth import build_asm_depth_view
 from .app_models import (
+    AsmDepthViewResponse,
     EventListResponse,
     EvidenceListResponse,
     FlowStateResponse,
@@ -255,6 +257,34 @@ def register_engagement_report_routes(
             active_store.get_web_assessment(engagement_id),
             events=active_store.list_recent_events(engagement_id, limit=5000),
         )
+
+    @app.get("/engagements/{engagement_id}/asm-depth", response_model=AsmDepthViewResponse)
+    def get_asm_depth(engagement_id: str) -> AsmDepthViewResponse:
+        """Stage 1 depth read model for the asset page.
+
+        Derived entirely from recorded artefacts: the ASM run-agent's advance
+        events / task metadata, the asset list, the Web assessment and the CVE
+        candidate store.  Nothing is computed on the fly in a way the run did
+        not record, so "evidence or an explicit skip" is preserved end to end.
+        """
+
+        active_store.get_engagement(engagement_id)
+        cve_candidates: tuple[Any, ...] = ()
+        try:
+            from .cve_intel import CveIntelStore
+
+            cve_candidates = tuple(CveIntelStore().list_candidates(engagement_id))
+        except Exception:  # noqa: BLE001 - the panel degrades to "no CVE association"
+            cve_candidates = ()
+        view = build_asm_depth_view(
+            engagement_id=engagement_id,
+            events=active_store.list_recent_events(engagement_id, limit=5000),
+            assets=tuple(active_store.list_assets(engagement_id)),
+            assessment=active_store.get_web_assessment(engagement_id),
+            cve_candidates=cve_candidates,
+        )
+        return AsmDepthViewResponse.model_validate(view)
+
     @app.get("/engagements/{engagement_id}/flow-state", response_model=FlowStateResponse)
     def get_flow_state(engagement_id: str) -> FlowStateResponse:
         active_store.get_engagement(engagement_id)

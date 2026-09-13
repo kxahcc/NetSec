@@ -1807,11 +1807,25 @@ h3 {
 }
 
 .badge.danger,
+.badge.risk,
 .badge.rejected,
 .badge.failed,
 .badge.cancelled {
   background: #fff0f0;
   color: var(--danger);
+}
+
+/* `info` marks selection/context counts (not a verdict); `default` is an alias
+   of the neutral base so callers that used it get a defined tone instead of an
+   undefined class that happened to inherit the base style. */
+.badge.info {
+  background: #e8f1fd;
+  color: #1d4ed8;
+}
+
+.badge.default {
+  background: #e7eef5;
+  color: var(--muted);
 }
 
 .form-grid {

@@ -62,6 +62,26 @@ URL_TEMPLATE_TARGET_TOOLS = {
     "ffuf_content_discovery",
 }
 
+# --- Stage 1 (ASM) boundary -------------------------------------------------
+#
+# Stage 1 used to be separated from Stage 2 by *tool identity*: the whole
+# ``nmap_*`` family plus rustscan/masscan/fscan were hidden from the ASM agent.
+# That is the wrong axis -- nmap/nabu are structurally required for asset
+# mapping (httpx/tlsx only describe the Web surface, so non-Web hosts and ports
+# were invisible and an IP/CIDR scope produced almost no assets), while the
+# actual risk lives in the *intent*: a liveness sweep or a bounded top-ports
+# probe is discovery, whereas a full-range sweep or a scripted vulnerability
+# probe is Stage 2 Host work.
+#
+# The boundary is therefore expressed over the call's intent and parameters:
+# allow liveness + bounded top-ports + light service identification; block
+# full-range sweeps, script intents and the whole-tool sweep presets.
+ASM_ALLOWED_NMAP_PROFILES = frozenset({"host_discovery", "top_ports", "service_version"})
+ASM_BLOCKED_SWEEP_TOOL_IDS = frozenset(
+    {"rustscan_fast_ports", "masscan_fast_ports", "fscan_intranet_enum"}
+)
+ASM_MAX_TOP_PORTS = 1000
+
 
 class PolicyEngine:
     def __init__(
@@ -70,11 +90,15 @@ class PolicyEngine:
         mode: str,
         require_human_gate_for: tuple[str, ...] = (),
         confirmed: bool = False,
+        stage: str | None = None,
     ) -> None:
         self.scope = scope
         self.mode = normalize_risk_mode(mode).value
         self.require_human_gate_for = require_human_gate_for
         self.confirmed = confirmed
+        # "asm" = Stage 1 asset-surface mapping, "host" = Stage 2, None = no
+        # stage boundary (CLI/tests keep the previous behaviour).
+        self.stage = (stage or "").strip().lower() or None
 
     def evaluate(self, tool: ToolSpec, tool_call: ToolCall) -> PolicyDecision:
         reasons: list[str] = []
@@ -101,6 +125,10 @@ class PolicyEngine:
         if dynamic_decision is not None:
             return dynamic_decision
 
+        stage_boundary_reason = self._asm_stage_boundary_reason(tool, modified)
+        if stage_boundary_reason is not None:
+            return PolicyDecision(Decision.BLOCK, (stage_boundary_reason,), tool_call)
+
         if self._needs_human_gate(tool) and not self.confirmed:
             return PolicyDecision(
                 Decision.REQUIRE_CONFIRMATION,
@@ -121,9 +149,51 @@ class PolicyEngine:
         reasons.append("Allowed by scope and current run mode.")
         return PolicyDecision(Decision.ALLOW, tuple(reasons), tool_call)
 
+    def _asm_stage_boundary_reason(self, tool: ToolSpec, arguments: dict[str, Any]) -> str | None:
+        """Block Stage 2 *intents* on a Stage 1 run, not whole tool families.
+
+        Returns ``None`` when the call is inside the Stage 1 boundary.
+        """
+
+        if self.stage != "asm":
+            return None
+        if tool.id in ASM_BLOCKED_SWEEP_TOOL_IDS:
+            return (
+                f"{tool.id} is a full-range sweep preset; Stage 1 maps liveness and bounded "
+                "top-ports only and leaves deep port/service sweeps to the Stage 2 Host run."
+            )
+        if tool.id == "nmap_scan":
+            profile = str(arguments.get("scan_profile") or "").strip().lower()
+            if profile not in ASM_ALLOWED_NMAP_PROFILES:
+                allowed = ", ".join(sorted(ASM_ALLOWED_NMAP_PROFILES))
+                return (
+                    f"nmap_scan profile {profile or '<missing>'!r} is outside the Stage 1 boundary; "
+                    f"allowed profiles: {allowed}. Full-range and script intents are Stage 2 Host work."
+                )
+            if arguments.get("scripts"):
+                return "nmap_scan scripts are a Stage 2 Host intent; Stage 1 does not run NSE scripts."
+        if tool.id in {"nmap_service_scan", "nmap_host_discovery", "nmap_ping_sweep"}:
+            if arguments.get("scripts") or arguments.get("default_scripts"):
+                return f"{tool.id} scripts are a Stage 2 Host intent; Stage 1 stays non-scripted."
+            ports = arguments.get("ports")
+            if isinstance(ports, str) and ports.strip().lower() in {"-", "1-65535", "full", "all"}:
+                return f"{tool.id} requested a full port range; Stage 1 is bounded to top ports."
+        if tool.id == "naabu_top_ports":
+            top_ports = arguments.get("top_ports")
+            try:
+                requested = int(top_ports) if top_ports not in (None, "") else 0
+            except (TypeError, ValueError):
+                return f"naabu_top_ports top_ports={top_ports!r} is not a number."
+            if requested > ASM_MAX_TOP_PORTS:
+                return (
+                    f"naabu_top_ports top_ports={requested} exceeds the Stage 1 ceiling "
+                    f"({ASM_MAX_TOP_PORTS}); full sweeps belong to the Stage 2 Host run."
+                )
+        return None
+
     def _validate_targets(self, tool: ToolSpec, arguments: dict[str, Any]) -> list[str]:
         errors: list[str] = []
-        for key in _scope_target_argument_keys(tool.id):
+        for key in _scope_target_argument_keys(tool):
             if key not in arguments:
                 continue
             values = arguments[key] if isinstance(arguments[key], list) else [arguments[key]]
@@ -360,8 +430,26 @@ def tool_required_mode(tool: ToolSpec) -> str:
     return tool.direct_execution_from_mode or tool.min_mode or HIGH_RISK_TO_MODE.get(tool.risk_level, "safe_mode")
 
 
-def _scope_target_argument_keys(tool_id: str) -> tuple[str, ...]:
+# Semantic types that make an adapter argument a *target*: anything the
+# operator declared as "allowlisted_*" plus the bare network nouns.  The keys
+# are derived from the adapter's own input schema so a newly registered recon
+# channel (katana/naabu/asnmap/shuffledns/...) cannot expose a target-facing
+# argument that the Scope snapshot never validates.  Previously the key list
+# was just the hard-coded DEFAULT_TARGET_ARGUMENT_KEYS plus a small tool-id
+# allowlist, so `domain=evil.example` on a DNS adapter slipped past the scope
+# check entirely.
+_SCOPE_SEMANTIC_TYPES = frozenset({"ip", "ip_or_cidr", "cidr", "domain", "host", "hostname", "url", "url_or_host"})
+
+
+def _scope_target_argument_keys(tool: ToolSpec | str) -> tuple[str, ...]:
     keys = list(DEFAULT_TARGET_ARGUMENT_KEYS)
+    tool_id = tool if isinstance(tool, str) else tool.id
+    schema = {} if isinstance(tool, str) else dict(tool.input_schema or {})
+    for name, spec in schema.items():
+        semantic = str(spec).strip().lower()
+        normalized = semantic.removeprefix("optional_").removeprefix("required_")
+        if "allowlisted" in semantic or normalized in _SCOPE_SEMANTIC_TYPES:
+            keys.append(str(name))
     if tool_id in URL_TARGET_TOOLS:
         keys.extend(["url", "urls_or_hosts"])
     if tool_id in URL_TEMPLATE_TARGET_TOOLS:

@@ -119,9 +119,27 @@ def pytest_sessionfinish() -> None:
 
 @pytest.fixture(autouse=True)
 def _close_leaked_test_clients() -> None:
+    # The Kali binary inventory caches each PATH lookup for a few seconds.  A
+    # test that monkeypatches ``shutil.which`` (several executor tests do, to
+    # model a machine where a tool is missing) would otherwise leave those
+    # results in the cache, and the next test's catalogue would report an
+    # installed tool as missing -- an order-dependent failure that has nothing
+    # to do with the code under test.
+    try:
+        from agent.core.tool_discovery import clear_tool_discovery_cache
+
+        clear_tool_discovery_cache()
+    except Exception:  # noqa: BLE001 - never fail a test on cache hygiene
+        pass
     faulthandler.dump_traceback_later(110, exit=False, file=sys.stderr)
     yield
     faulthandler.cancel_dump_traceback_later()
+    try:
+        from agent.core.tool_discovery import clear_tool_discovery_cache
+
+        clear_tool_discovery_cache()
+    except Exception:  # noqa: BLE001 - never fail a test on cache hygiene
+        pass
     clients = list(_created_test_clients)
     _created_test_clients.clear()
     for client in clients:

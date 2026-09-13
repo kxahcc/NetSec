@@ -202,6 +202,88 @@ export interface WebAssessmentResponse {
   updated_at?: string | null;
 }
 
+/** Stage 1 depth read model (GET /engagements/{id}/asm-depth). */
+export interface AsmDepthGateView {
+  gate: string;
+  status: "evidence" | "skipped" | "pending";
+  evidence_refs: string[];
+  reason: string;
+  reason_code?: string;
+  detail?: Record<string, unknown>;
+}
+
+export interface AsmDepthLaneView {
+  lane: string;
+  asset_ids: string[];
+}
+
+export interface AsmDepthOwnershipView {
+  asset_id: string;
+  value: string;
+  asset_type: string;
+  status: "evidenced" | "unproven";
+  criteria: string;
+  criteria_code?: string;
+  evidence_refs: string[];
+}
+
+export interface AsmDepthExposureView {
+  component: string;
+  version: string;
+  cve_id: string;
+  severity: string;
+  confidence: string;
+  summary: string;
+  evidence_refs: string[];
+}
+
+export interface AsmDepthSkippedChannelView {
+  channel: string;
+  reason: string;
+  reason_code?: string;
+}
+
+export interface AsmDepthHypothesisView {
+  hypothesis_id: string;
+  target_binding: string;
+  claim: string;
+  claim_code?: string;
+  claim_detail?: string;
+  why?: string[];
+  evidence_criteria?: string[];
+  criteria_code?: string;
+  falsification_criteria?: string[];
+  suggested_probes?: string[];
+  tools?: string[];
+  evidence_level?: string;
+  evidence_level_cap?: string;
+  evidence_refs?: string[];
+}
+
+export interface AsmDepthViewResponse {
+  schema_version: string;
+  engagement_id: string;
+  node: string;
+  complete: boolean;
+  intensity: string;
+  floor_intensity: string;
+  rationale: string;
+  max_run_agents: number;
+  lanes_required: string[];
+  lanes_completed: string[];
+  channels_required: string[];
+  channels_skipped: AsmDepthSkippedChannelView[];
+  gates: AsmDepthGateView[];
+  lanes: AsmDepthLaneView[];
+  no_response_asset_ids: string[];
+  ownership: AsmDepthOwnershipView[];
+  exposure_versions: string[];
+  unversioned_technologies?: string[];
+  exposure: AsmDepthExposureView[];
+  hypotheses: AsmDepthHypothesisView[];
+  warnings: string[];
+}
+
 export interface WebAgentContextSummary {
   schema_version: string;
   context_fingerprint: string;

@@ -46,6 +46,7 @@ from agent.storage.session import SessionStore
 from .agent_interrupts import agent_task_interrupt_requested, clear_agent_task_interrupt
 from .degradation import degradation_strategy_for
 from .provider_capabilities import probe_provider_capabilities
+from .tool_capabilities import stable_tool_catalog_enabled
 from .worker_pool_runner import UrlLibJsonHttpClient
 from .runner_tool_mixins import _TestIdentityToolMixin, _AgentGraphToolMixin, _InteractionToolMixin, _AttackChainToolMixin, _KnowledgeToolMixin, _ToolInspectionMixin, _OnlineSearchMixin, _WebTrafficToolMixin, _BrowserSessionToolMixin, _PocToolMixin, _CveToolMixin, _GovernanceToolMixin, _SpaSnapshotToolMixin, _ZapToolMixin, _ApiContractToolMixin, _SelfBuiltToolMixin, _ExternalMcpToolMixin
 from .runner_helpers import (
@@ -329,6 +330,11 @@ class AgentWorkerRunnerConfig:
     recorded_llm_path: str = ""
     recorded_llm_strict: bool = True
     dynamic_bootstrap_tools: bool = True
+    # When true the tool payload is byte-identical for every node of a run
+    # (see tool_capabilities.stable_tool_catalog_enabled).  Node-scoped
+    # reordering is disabled because it changes the request bytes ahead of the
+    # transcript and costs a provider prefix-cache miss at every node advance.
+    stable_tool_catalog: bool = False
     agent_roles: tuple[str, ...] = ()
     worker_kinds: tuple[str, ...] = ()
     host_run_id: str | None = None
@@ -890,11 +896,50 @@ def _assemble_claimed_task_messages_and_tools(
     # Capability completeness: a node's tool policy steers attention (see
     # _apply_node_tool_preference) and must never remove a tool from the payload.
     # Anything the payload cap trims stays reachable via tool_search/tool_call.
-    tools = _apply_node_tool_preference(tools, task)
+    stable_catalog = bool(config.stable_tool_catalog) or stable_tool_catalog_enabled()
+    if stable_catalog:
+        # Node-scoped reordering would change the tool bytes between nodes and
+        # blow the provider prefix cache the stable catalogue exists to protect.
+        # Relevance is expressed by the catalogue's required tiers, which are
+        # phase independent.
+        pass
+    else:
+        tools = _apply_node_tool_preference(tools, task)
     first_llm_turn = 1
     tool_schema_hash = _tool_schema_fingerprint(tools)
     recorded_schema_hash = str((task.get("metadata") or {}).get("tool_schema_hash") or "")
-    if recorded_schema_hash and recorded_schema_hash != tool_schema_hash:
+    stable_catalog_violation = bool(
+        stable_catalog and recorded_schema_hash and recorded_schema_hash != tool_schema_hash
+    )
+    if stable_catalog_violation:
+        # Invariant guard: with the stable catalogue on, the tool bytes must not
+        # change inside a run.  Surfacing it as an event keeps the violation
+        # visible in the run's event stream instead of silently costing cache.
+        _post_tool_loop_turn(
+            client,
+            config,
+            task_path=task_path,
+            task=task,
+            lease_id=lease_id,
+            worker_id=worker_id,
+            holder_id=holder_id,
+            execution_id=execution_id,
+            turn_index=first_llm_turn,
+            llm_message={"role": "assistant", "content": "Tool catalog instability detected."},
+            status="running",
+            summary="Stable tool catalog changed between calls in one run.",
+            next_action="Investigate node-scoped tool filtering before continuing; the run is no longer prefix-cache stable.",
+            update_task=False,
+            release_lease=False,
+            metadata={
+                "tool_schema_hash": tool_schema_hash,
+                "recorded_tool_schema_hash": recorded_schema_hash,
+                "stable_tool_catalog": True,
+                "stable_tool_catalog_violation": True,
+            },
+        )
+        first_llm_turn += 1
+    elif recorded_schema_hash and recorded_schema_hash != tool_schema_hash:
         task_metadata = dict(task.get("metadata") or {})
         task_metadata["tool_schema_hash"] = tool_schema_hash
         task_metadata["tool_catalog_refreshed"] = True
@@ -3495,6 +3540,29 @@ class _TaskToolRuntime(
             cancelled.append(str(job_id))
         return tuple(cancelled)
 
+    def _stage_boundary(self) -> str | None:
+        """Return the pipeline stage for the Stage 1/Stage 2 intent boundary.
+
+        ``web_asset_intelligence`` is Stage 1 (ASM).  The Stage 1 worker kinds
+        are grouped under it so a bounded Stage 1 worker cannot slip a Stage 2
+        full-sweep intent past the policy engine by running as a different role.
+        """
+
+        # This mixin is not the daemon: the role lives on the claimed task /
+        # execution envelope, not on `self` (an earlier version read
+        # `self.agent_role` and every stage-1 tool call died with
+        # AttributeError before reaching the policy engine).
+        role = str(
+            self.task.get("agent_role")
+            or self.envelope.get("agent_role")
+            or ""
+        ).strip().lower()
+        if role == "web_asset_intelligence":
+            return "asm"
+        if role == "host_pentest":
+            return "host"
+        return None
+
     def _call_tool_runtime(self, tool_id: str, arguments: dict[str, Any]) -> Any:
         if tool_id in AGENT_GRAPH_TOOL_IDS:
             return self._call_agent_graph_tool(tool_id, arguments)
@@ -3620,6 +3688,7 @@ class _TaskToolRuntime(
             scope=self.scope,
             mode=self.mode,
             require_human_gate_for=self.require_human_gate_for,
+            stage=self._stage_boundary(),
         )
         from agent.integrations.tool_runtime_result import result_from_payload
 

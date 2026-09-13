@@ -349,6 +349,7 @@ def call_registered_tool(
     scope: Scope | None = None,
     mode: str | None = None,
     require_human_gate_for: tuple[str, ...] | None = None,
+    stage: str | None = None,
 ) -> dict[str, Any]:
     """Execute a registry tool through the native Tool Runtime service path."""
 
@@ -396,6 +397,7 @@ def call_registered_tool(
         mode=mode or config.run.mode,
         require_human_gate_for=require_human_gate_for or config.run.require_human_gate_for,
         confirmed=confirmed,
+        stage=stage,
     )
     tool_call = tool_call_from_json(tool_id, normalized_arguments)
     decision = policy.evaluate(tool, tool_call)

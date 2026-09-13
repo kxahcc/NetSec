@@ -113,6 +113,8 @@ def compile_netsec_v2_langgraph(
     conditional_routes = {
         "scope_confirmation": _route_after_scope,
         "web_asset_discovery": _route_after_discovery,
+        "asset_review": _route_after_asset_review,
+        "asm_depth_assessment": _route_after_asm_depth,
         "web_surface_assessment": _route_after_web_assessment,
         "stage1_summary": _route_after_stage1_summary,
         "target_selection": _route_after_target_selection,
@@ -352,6 +354,21 @@ def _route_after_web_assessment(state: NetSecV2GraphState) -> str:
     if _service_handler_pending(state, "web_surface_assessment"):
         return "service_handler_pending"
     return "assessment_terminal"
+
+
+def _route_after_asset_review(state: NetSecV2GraphState) -> str:
+    # Approved assets continue into the ASM depth assessment; a pending/failed
+    # service handler keeps the graph parked on this node so retry/repair can
+    # replace the generation before depth work starts.
+    if _service_handler_pending(state, "asset_review"):
+        return "service_handler_pending"
+    return "assets_approved_for_depth"
+
+
+def _route_after_asm_depth(state: NetSecV2GraphState) -> str:
+    if _service_handler_pending(state, "asm_depth_assessment"):
+        return "service_handler_pending"
+    return "asm_depth_terminal"
 
 
 def _route_after_stage1_summary(state: NetSecV2GraphState) -> str:

@@ -1,0 +1,455 @@
+import { useMemo, useState } from "react";
+import { Input, Pagination, Segmented } from "antd";
+
+import { AdvancedSection } from "../../components/product-workspace";
+import { Badge, Empty, Panel } from "../../components/ui";
+import { maskInternalId } from "../../components/agent-conversation-labels";
+import { gateTone, ownershipTone, severityTone } from "../../badge-tones";
+import type { AsmDepthViewResponse } from "../../types";
+
+type Localizer = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
+
+const HYPOTHESIS_PAGE_SIZE = 5;
+const EXPOSURE_PAGE_SIZE = 5;
+
+
+/** Friendly progress wording for the internal state-machine node. */
+const PHASE_KEYS: Record<string, string> = {
+  asset_classification: "asmDepth.phase.classify",
+  lane_routing: "asmDepth.phase.route",
+  lane_execution: "asmDepth.phase.collect",
+  ownership_boundary: "asmDepth.phase.ownership",
+  exposure_modeling: "asmDepth.phase.version",
+  hypothesis_authoring: "asmDepth.phase.conclude",
+};
+
+/**
+ * Mapping depth: what was measured, how far it was taken, and which claims are
+ * still open.
+ *
+ * Read-only view over `GET /engagements/{id}/asm-depth`: every number and gate
+ * verdict comes from artefacts the run recorded, so a gate that could not be
+ * satisfied shows its reason instead of looking green.  Sections stay collapsed
+ * by default -- the header carries the counts an operator needs at a glance.
+ */
+export function AsmDepthPanel({
+  L,
+  view,
+  loading,
+  error,
+}: {
+  L: Localizer;
+  view: AsmDepthViewResponse | null;
+  loading: boolean;
+  error: string;
+}) {
+  const [hypothesisQuery, setHypothesisQuery] = useState("");
+  const [hypothesisPage, setHypothesisPage] = useState(1);
+  const [ownershipFilter, setOwnershipFilter] = useState<"all" | "evidenced" | "unproven">("all");
+  const [exposureFilter, setExposureFilter] = useState<"all" | "high" | "other">("all");
+  const [exposurePage, setExposurePage] = useState(1);
+
+  const gateCounts = useMemo(() => {
+    const counts = { evidence: 0, skipped: 0, pending: 0 };
+    for (const gate of view?.gates || []) {
+      if (gate.status in counts) counts[gate.status] += 1;
+    }
+    return counts;
+  }, [view]);
+
+  const filteredHypotheses = useMemo(() => {
+    const query = hypothesisQuery.trim().toLowerCase();
+    const all = view?.hypotheses || [];
+    if (!query) return all;
+    return all.filter((item) =>
+      [item.claim, item.target_binding, (item.tools || []).join(" ")]
+        .join(" ")
+        .toLowerCase()
+        .includes(query),
+    );
+  }, [view, hypothesisQuery]);
+  const pagedHypotheses = useMemo(
+    () =>
+      filteredHypotheses.slice(
+        (hypothesisPage - 1) * HYPOTHESIS_PAGE_SIZE,
+        hypothesisPage * HYPOTHESIS_PAGE_SIZE,
+      ),
+    [filteredHypotheses, hypothesisPage],
+  );
+
+  const ownershipRows = useMemo(
+    () =>
+      (view?.ownership || []).filter((row) =>
+        ownershipFilter === "all" ? true : row.status === ownershipFilter,
+      ),
+    [view, ownershipFilter],
+  );
+  const ownershipUnproven = (view?.ownership || []).filter((row) => row.status !== "evidenced").length;
+
+  const exposureRows = useMemo(() => {
+    const all = view?.exposure || [];
+    if (exposureFilter === "all") return all;
+    // The CVE store reports severities in upper case ("HIGH"); normalize once
+    // so tone, label and filter all agree.
+    const isHigh = (severity: string) => ["critical", "high"].includes(String(severity || "").toLowerCase());
+    return all.filter((row) => (exposureFilter === "high" ? isHigh(row.severity) : !isHigh(row.severity)));
+  }, [view, exposureFilter]);
+  const exposurePageCount = Math.max(1, Math.ceil(exposureRows.length / EXPOSURE_PAGE_SIZE));
+  const pagedExposure = useMemo(
+    () =>
+      exposureRows.slice((exposurePage - 1) * EXPOSURE_PAGE_SIZE, exposurePage * EXPOSURE_PAGE_SIZE),
+    [exposureRows, exposurePage],
+  );
+
+  const intensityLabel = (value: string) => {
+    const key = `asmDepth.intensityLevel.${value}`;
+    const translated = L(key);
+    return translated === key ? value || "-" : translated;
+  };
+  const localizedOr = (key: string, fallback: string) => {
+    const translated = L(key);
+    return translated === key ? fallback : translated;
+  };
+  const phaseLabel = view?.node
+    ? localizedOr(PHASE_KEYS[view.node] || "", view.node)
+    : L("asmDepth.phase.unknown");
+  const severityLabel = (value: string) => {
+    const key = `asmDepth.severity.${String(value || "").toLowerCase() || "unknown"}`;
+    const translated = L(key);
+    return translated === key ? L("asmDepth.severity.unknown") : translated;
+  };
+
+  if (error) {
+    return (
+      <Panel title={L("asmDepth.title")} span="span-12">
+        <Empty>{error}</Empty>
+      </Panel>
+    );
+  }
+  if (!view) {
+    return (
+      <Panel title={L("asmDepth.title")} span="span-12">
+        <Empty>{loading ? L("asmDepth.loading") : L("asmDepth.empty")}</Empty>
+      </Panel>
+    );
+  }
+
+  return (
+    <Panel title={L("asmDepth.title")} eyebrow={L("asmDepth.eyebrow")} span="span-12">
+      <div className="asm-stat-grid">
+        <div className="asm-stat">
+          <span className="asm-stat-label">{L("asmDepth.intensity")}</span>
+          <strong className="asm-stat-value">{intensityLabel(view.intensity)}</strong>
+          <span className="asm-stat-hint">
+            {L("asmDepth.intensityFloor")}: {intensityLabel(view.floor_intensity)}
+          </span>
+        </div>
+        <div className="asm-stat">
+          <span className="asm-stat-label">{L("asmDepth.progress")}</span>
+          <strong className="asm-stat-value">{phaseLabel}</strong>
+          <span className="asm-stat-hint">
+            {view.complete ? L("generated.completed") : L("asmDepth.inProgress")}
+          </span>
+        </div>
+        <div className="asm-stat">
+          <span className="asm-stat-label">{L("asmDepth.gates")}</span>
+          <strong className="asm-stat-value">
+            {gateCounts.evidence}/{view.gates.length}
+          </strong>
+          <span className="asm-stat-hint">
+            {L("asmDepth.gateSummaryShort", {
+              skipped: gateCounts.skipped,
+              pending: gateCounts.pending,
+            })}
+          </span>
+        </div>
+        <div className="asm-stat">
+          <span className="asm-stat-label">{L("asmDepth.openClaims")}</span>
+          <strong className="asm-stat-value">{view.hypotheses.length}</strong>
+          <span className="asm-stat-hint">
+            {L("asmDepth.exposureStatHint", { cves: view.exposure.length })}
+          </span>
+        </div>
+      </div>
+      <p className="muted">{L("asmDepth.userNote")}</p>
+
+      <div className="asm-depth-sections">
+        <AdvancedSection
+          className="asm-depth-subsection"
+          defaultOpen
+          title={L("asmDepth.gates")}
+          meta={L("asmDepth.gateSummary", {
+            evidence: gateCounts.evidence,
+            skipped: gateCounts.skipped,
+            pending: gateCounts.pending,
+          })}
+          description={L("asmDepth.gatesHint")}
+        >
+          <ul className="asm-depth-list">
+            {view.gates.map((gate) => (
+              <li key={gate.gate}>
+                <Badge tone={gateTone(gate.status)}>
+                  {L(`asmDepth.gateStatus.${gate.status}`)}
+                </Badge>{" "}
+                <span>{L(`asmDepth.gate.${gate.gate}`)}</span>
+                {gate.evidence_refs.length ? (
+                  <span className="muted">
+                    {" "}
+                    · {L("asmDepth.evidenceRefs", { count: gate.evidence_refs.length })}
+                  </span>
+                ) : null}
+                {gate.status !== "evidence" && gate.reason ? (
+                  <div className="muted">
+                    {localizedOr(`asmDepth.reason.${gate.reason_code || ""}`, gate.reason)}
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </AdvancedSection>
+
+        <AdvancedSection
+          className="asm-depth-subsection"
+          defaultOpen
+          title={L("asmDepth.lanes")}
+          meta={L("asmDepth.laneSummary", {
+            lanes: view.lanes.length,
+            assets: view.lanes.reduce((total, lane) => total + lane.asset_ids.length, 0),
+            noResponse: view.no_response_asset_ids.length,
+          })}
+          description={L("asmDepth.lanesHint")}
+        >
+          <ul className="asm-depth-list">
+            {view.lanes.map((lane) => (
+              <li key={lane.lane}>
+                <span>{L(`asmDepth.lane.${lane.lane}`)}</span>
+                <span className="muted">
+                  {" "}
+                  · {L("asmDepth.assetCount", { count: lane.asset_ids.length })}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {view.channels_required.length ? (
+            <p className="muted">
+              {L("asmDepth.channelsExecuted")}: {view.channels_required.length}
+            </p>
+          ) : null}
+          {view.channels_skipped.length ? (
+            <ul className="asm-depth-list">
+              {view.channels_skipped.slice(0, 8).map((row) => (
+                <li key={row.channel}>
+                  <span>{localizedOr(`asmDepth.channel.${row.channel}`, row.channel)}</span>
+                  <div className="muted">
+                    {localizedOr(`asmDepth.channelReason.${row.reason_code || ""}`, row.reason)}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </AdvancedSection>
+
+        <AdvancedSection
+          className="asm-depth-subsection"
+          defaultOpen
+          title={L("asmDepth.ownership")}
+          meta={L("asmDepth.ownershipSummary", {
+            proven: view.ownership.length - ownershipUnproven,
+            unproven: ownershipUnproven,
+          })}
+          description={L("asmDepth.ownershipHint")}
+        >
+          <Segmented
+            size="small"
+            value={ownershipFilter}
+            onChange={(value) => setOwnershipFilter(value as "all" | "evidenced" | "unproven")}
+            options={[
+              { label: L("asmDepth.filter.all"), value: "all" },
+              { label: L("asmDepth.filter.proven"), value: "evidenced" },
+              { label: L("asmDepth.filter.unproven"), value: "unproven" },
+            ]}
+          />
+          <ul className="asm-depth-list">
+            {ownershipRows.slice(0, 12).map((row) => (
+              <li key={row.asset_id}>
+                <Badge tone={ownershipTone(row.status)}>
+                  {row.status === "evidenced"
+                    ? L("asmDepth.ownershipEvidenced")
+                    : L("asmDepth.ownershipUnproven")}
+                </Badge>{" "}
+                <span>{row.value || row.asset_type}</span>
+                <div className="muted">
+                  {localizedOr(`asmDepth.criteria.${row.criteria_code || ""}`, row.criteria)}
+                </div>
+              </li>
+            ))}
+          </ul>
+          {ownershipRows.length > 12 ? (
+            <p className="muted">{L("asmDepth.truncated", { shown: 12, total: ownershipRows.length })}</p>
+          ) : null}
+        </AdvancedSection>
+
+        <AdvancedSection
+          className="asm-depth-subsection"
+          defaultOpen
+          title={L("asmDepth.exposure")}
+          meta={L("asmDepth.exposureSummary", {
+            versions: view.exposure_versions.length,
+            cves: view.exposure.length,
+          })}
+          description={L("asmDepth.exposureHint")}
+        >
+          {view.exposure.length ? (
+            <>
+              <p className="muted">{L("asmDepth.exposureSeeInventory")}</p>
+              {view.unversioned_technologies?.length ? (
+                <p className="muted">
+                  {L("asmDepth.exposureUnversioned", {
+                    components: view.unversioned_technologies.join(", "),
+                  })}
+                </p>
+              ) : null}
+              <Segmented
+                size="small"
+                value={exposureFilter}
+                onChange={(value) => {
+                  setExposureFilter(value as "all" | "high" | "other");
+                  setExposurePage(1);
+                }}
+                options={[
+                  { label: L("asmDepth.exposureSeverityAll"), value: "all" },
+                  { label: L("asmDepth.exposureSeverityHigh"), value: "high" },
+                  { label: L("asmDepth.exposureSeverityOther"), value: "other" },
+                ]}
+              />
+              <ul className="asm-cve-list">
+                {pagedExposure.map((row, index) => (
+                  <li className="asm-cve-row" key={`${row.cve_id}-${index}`}>
+                    <span className={`asm-cve-severity ${String(row.severity || "unknown").toLowerCase()}`}>
+                      {severityLabel(row.severity)}
+                    </span>
+                    <span className="asm-cve-id">{row.cve_id}</span>
+                    <span className="asm-cve-component">
+                      {row.component}
+                      {row.version ? ` ${row.version}` : ""}
+                    </span>
+                    <Badge tone={severityTone(row.severity)}>
+                      {L("asmDepth.cveConfidence")}: {row.confidence || "-"}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+              {exposureRows.length > EXPOSURE_PAGE_SIZE ? (
+                <div className="asm-cve-footer">
+                  <span className="muted">
+                    {L("asmDepth.exposurePage", {
+                      page: exposurePage,
+                      pages: exposurePageCount,
+                      total: exposureRows.length,
+                    })}
+                  </span>
+                  <Pagination
+                    size="small"
+                    current={exposurePage}
+                    pageSize={EXPOSURE_PAGE_SIZE}
+                    total={exposureRows.length}
+                    showSizeChanger={false}
+                    onChange={setExposurePage}
+                  />
+                </div>
+              ) : (
+                <span className="muted">
+                  {L("asmDepth.exposurePage", {
+                    page: 1,
+                    pages: 1,
+                    total: exposureRows.length,
+                  })}
+                </span>
+              )}
+              {!exposureRows.length ? <Empty>{L("asmDepth.exposureEmpty")}</Empty> : null}
+            </>
+          ) : (
+            <Empty>{L("asmDepth.exposureEmpty")}</Empty>
+          )}
+        </AdvancedSection>
+
+        <AdvancedSection
+          className="asm-depth-subsection"
+          defaultOpen
+          title={L("asmDepth.hypotheses")}
+          meta={L("asmDepth.hypothesisSummary", { count: view.hypotheses.length })}
+          description={L("asmDepth.hypothesesHint")}
+        >
+          {view.hypotheses.length ? (
+            <>
+              <Input.Search
+                allowClear
+                size="small"
+                placeholder={L("asmDepth.hypothesisSearch")}
+                onChange={(event) => {
+                  setHypothesisQuery(event.target.value);
+                  setHypothesisPage(1);
+                }}
+              />
+              <ul className="asm-depth-list">
+                {pagedHypotheses.map((hypothesis) => {
+                  const binding = maskInternalId(hypothesis.target_binding);
+                  // Localized claim/сriteria when the run provided codes; the
+                  // verbatim backend text stays as the fallback and in the
+                  // tooltip so audit wording is never lost.
+                  const claimKind = hypothesis.claim_code
+                    ? localizedOr(`asmDepth.claim.${hypothesis.claim_code}`, "")
+                    : "";
+                  const claimText = claimKind
+                    ? L("asmDepth.claimTemplate", {
+                        kind: claimKind,
+                        detail: hypothesis.claim_detail || "",
+                      })
+                    : hypothesis.claim;
+                  const criteriaCode = hypothesis.criteria_code || "";
+                  const criteriaText = hypothesis.evidence_criteria?.length
+                    ? localizedOr(
+                        `asmDepth.criteria.${criteriaCode}`,
+                        hypothesis.evidence_criteria.join("; "),
+                      )
+                    : "";
+                  return (
+                    <li key={hypothesis.hypothesis_id}>
+                      <span title={hypothesis.claim}>{claimText}</span>
+                      <div className="muted">
+                        {binding
+                          ? `${L("asmDepth.hypothesisTarget")}: ${binding}`
+                          : L("asmDepth.hypothesisUnbound")}
+                        {hypothesis.suggested_probes?.length
+                          ? ` · ${L("asmDepth.hypothesisProbes")}: ${hypothesis.suggested_probes.join(", ")}`
+                          : ""}
+                      </div>
+                      {criteriaText ? (
+                        <div className="muted">
+                          {L("asmDepth.hypothesisCriteria")}: {criteriaText}
+                        </div>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+              {filteredHypotheses.length > HYPOTHESIS_PAGE_SIZE ? (
+                <Pagination
+                  size="small"
+                  current={hypothesisPage}
+                  pageSize={HYPOTHESIS_PAGE_SIZE}
+                  total={filteredHypotheses.length}
+                  showSizeChanger={false}
+                  onChange={setHypothesisPage}
+                />
+              ) : null}
+              {!filteredHypotheses.length ? <Empty>{L("asmDepth.hypothesisNoMatch")}</Empty> : null}
+            </>
+          ) : (
+            <Empty>{L("asmDepth.hypothesesEmpty")}</Empty>
+          )}
+        </AdvancedSection>
+      </div>
+    </Panel>
+  );
+}

@@ -108,6 +108,11 @@ run:
   transcript_compaction_recent_messages: 24
   transcript_compaction_high_watermark_tokens: 64000
   tool_schema_mode: native_dynamic
+  # ASM cache switch (default off).  When true the tool catalogue sent to the
+  # model is the role's phase union with phase-independent ordering, so one run
+  # sends byte-identical tool schemas from the first node to the last and the
+  # provider prefix cache survives node advances.  Off: previous behaviour.
+  stable_tool_catalog: false
   tool_client_mode: native
   interactive_attack_surface_selection: true
   attack_surface_focus:

@@ -28,6 +28,43 @@ _CATALOG_CACHE: dict[str, tuple[float, AgentToolCapabilityCatalog]] = {}
 _CATALOG_CACHE_LOCK = threading.Lock()
 _CATALOG_CACHE_TTL_SECONDS = 10.0
 
+# ``run.stable_tool_catalog`` (configs/runtime.defaults.yaml) is the ASM
+# workstream's cache switch.  Providers bill a prompt as cached only for the
+# byte prefix that matches a previous request, and the prefix includes the tool
+# schemas.  The catalogue used to be *node*-scoped, so every node advance
+# changed the tool bytes and forced a cold start (measured: cross-claim turn-1
+# prompt-cache hits collapsed to ~13.7k).  With the switch on, the catalogue
+# members become the role's phase *union* and the ordering is phase
+# independent, so one run sends byte-identical tool schemas from the first node
+# to the last.  Default off: behaviour is unchanged.
+_RUNTIME_DEFAULTS_PATH = Path("configs/runtime.defaults.yaml")
+_stable_catalog_cache: dict[tuple[str, float], bool] = {}
+_stable_catalog_cache_lock = threading.RLock()
+
+
+def stable_tool_catalog_enabled(path: str | Path = _RUNTIME_DEFAULTS_PATH) -> bool:
+    """Read ``run.stable_tool_catalog`` from the runtime defaults (default off)."""
+
+    config_path = Path(path)
+    try:
+        mtime = config_path.stat().st_mtime
+    except OSError:
+        return False
+    cache_key = (str(config_path), mtime)
+    with _stable_catalog_cache_lock:
+        cached = _stable_catalog_cache.get(cache_key)
+        if cached is not None:
+            return cached
+    try:
+        raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+        enabled = bool((raw.get("run") or {}).get("stable_tool_catalog", False))
+    except (OSError, yaml.YAMLError):
+        enabled = False
+    with _stable_catalog_cache_lock:
+        _stable_catalog_cache.clear()
+        _stable_catalog_cache[cache_key] = enabled
+    return enabled
+
 
 AgentToolRole = Literal["supervisor", "web_asset_intelligence", "host_pentest"]
 ToolRuntimeInterface = Literal["builtin_function", "native_adapter", "external_mcp_client"]
@@ -110,6 +147,18 @@ _WEB_ASSET_REQUIRED_CATALOG_IDS = frozenset(
     {
         "curl_http_probe",
         "httpx_probe",
+        # Stage 1 ASM channels: the M tier (mandatory fingerprint/ownership
+        # channels) and the two lane-critical A-tier channels have to survive
+        # the catalog cap, otherwise a node can plan an ASM step without
+        # seeing a single ownership or port-discovery tool.
+        "tlsx_probe",
+        "cdncheck_probe",
+        "dnsx_probe",
+        "asnmap_lookup",
+        "katana_crawl",
+        "naabu_top_ports",
+        "subfinder_passive",
+        "urlfinder_extract",
         "whatweb_fingerprint",
         "kali_bash_exec",
         "ffuf_content_discovery",
@@ -405,7 +454,10 @@ def build_agent_tool_catalog(
     include_hidden: bool = False,
     include_unregistered: bool = True,
     required_tool_ids: tuple[str, ...] = (),
+    stable_tool_catalog: bool | None = None,
 ) -> AgentToolCapabilityCatalog:
+    if stable_tool_catalog is None:
+        stable_tool_catalog = stable_tool_catalog_enabled()
     cache_key_parts = [
         str(agent_role),
         str(current_phase),
@@ -417,6 +469,7 @@ def build_agent_tool_catalog(
         str(include_hidden),
         str(include_unregistered),
         repr(tuple(required_tool_ids)),
+        f"stable_tool_catalog={stable_tool_catalog}",
     ]
     for path in (tools_path, mcp_servers_path):
         try:
@@ -436,7 +489,7 @@ def build_agent_tool_catalog(
         # discovery-only cap.
         max_tools = 64 if agent_role == "host_pentest" else 32
     registry = _load_registry(tools_path, warnings)
-    phase_filters = _phase_filters(agent_role, current_phase)
+    phase_filters = _stable_phase_filters(agent_role) if stable_tool_catalog else _phase_filters(agent_role, current_phase)
     availability = _binary_availability(registry, include_hidden=True, warnings=warnings)
     bootstrap_tools = tuple(
         _bootstrap_capability(item)
@@ -485,6 +538,10 @@ def build_agent_tool_catalog(
     required = set(required_tool_ids or ()) | _DEFAULT_REQUIRED_CATALOG_IDS | role_required
     if current_phase in _HOST_ENUMERATION_PHASES and agent_role != "web_asset_intelligence":
         required |= _HOST_ENUMERATION_PHASE_TOOL_IDS
+    if agent_role == "web_asset_intelligence":
+        # The bounded Stage 1 port/liveness lane must survive the catalog cap;
+        # the deep-sweep intents stay blocked by PolicyEngine instead.
+        required |= _STAGE1_PORT_LANE_TOOL_IDS
     registered_tools = _registry_capabilities(
         registry,
         agent_role=agent_role,
@@ -1332,19 +1389,34 @@ def _bootstrap_capability(item: dict[str, Any]) -> AgentToolCapability:
     )
 
 
+# Stage 1 (ASM) stage boundary, expressed over *intent* instead of tool
+# identity.
+#
+# Hiding the whole nmap family was the wrong axis: httpx/tlsx only describe the
+# Web surface and `dig` covers domains only, so an IP/CIDR scope produced almost
+# no assets (measured: assets=4) while the port lane is structurally required
+# for asset mapping.  What Stage 1 must not do is a full-range sweep or a
+# scripted vulnerability probe -- those are Stage 2 Host intents, and they are
+# blocked at execution time by PolicyEngine (``stage="asm"``, see
+# agent/core/policy.py::ASM_ALLOWED_NMAP_PROFILES).  Only the whole-tool sweep
+# presets stay hidden, because they have no bounded Stage 1 mode at all.
 _STAGE1_HOST_TOOL_DENYLIST = frozenset(
     {
-        # Stage 1 (attack surface recon) discovers assets and assesses the
-        # Web/API surface. Port/service enumeration belongs to the Stage 2 Host
-        # phase; exposing these to web_asset_intelligence makes the model drift
-        # into host probing mid-Stage-1.
-        "nmap_scan",
-        "nmap_service_scan",
-        "nmap_ping_sweep",
-        "nmap_host_discovery",
         "rustscan_fast_ports",
         "masscan_fast_ports",
         "fscan_intranet_enum",
+    }
+)
+
+# Stage 1 must always *see* the bounded liveness/port channels it is allowed to
+# use, otherwise the model plans asset mapping without any port tool.
+_STAGE1_PORT_LANE_TOOL_IDS = frozenset(
+    {
+        "nmap_host_discovery",
+        "nmap_ping_sweep",
+        "nmap_service_scan",
+        "nmap_scan",
+        "naabu_top_ports",
     }
 )
 
@@ -1502,6 +1574,39 @@ def _phase_matches(tool_phases: tuple[str, ...], phase_filters: tuple[str, ...])
     return bool(set(tool_phases) & set(phase_filters)) or "all" in tool_phases
 
 
+# Every phase a role's nodes can report.  The stable catalogue is the union of
+# the per-phase filters over this list, i.e. "everything this role can ever
+# need during one run" -- the member set the provider prefix cache needs to see
+# unchanged from the first node to the last.
+_ROLE_PHASES: dict[str, tuple[str, ...]] = {
+    "web_asset_intelligence": (
+        "asset_discovery",
+        "scope_confirmation",
+        "asset_review",
+        "web_surface_assessment",
+        "web_surface_coverage",
+    ),
+    "host_pentest": (
+        "host_run_start",
+        "host_pentest_running",
+        "host_run_review",
+    ),
+}
+
+
+def _stable_phase_filters(agent_role: AgentToolRole) -> tuple[str, ...]:
+    """Return the role's phase union so the tool bytes stay run-stable."""
+
+    if agent_role == "supervisor":
+        return _phase_filters(agent_role, "")
+    union: list[str] = []
+    for phase in _ROLE_PHASES.get(agent_role, ()):
+        for name in _phase_filters(agent_role, phase):
+            if name not in union:
+                union.append(name)
+    return tuple(union) or _phase_filters(agent_role, "")
+
+
 def _availability(binary: str, availability: dict[str, dict[str, Any]]) -> tuple[Literal["available", "missing", "internal", "unknown"], str | None]:
     if binary in RESERVED_INTERNAL_BINARIES:
         return "internal", None
@@ -1566,6 +1671,21 @@ def _install_hint(binary: str) -> str | None:
         "wafw00f": "Install wafw00f with apt or pipx, then run wafw00f --version.",
         "cdncheck": "Install ProjectDiscovery cdncheck, then run cdncheck -version.",
         "katana": "Install ProjectDiscovery katana, then run katana -version.",
+        "asnmap": "Install ProjectDiscovery asnmap, then run asnmap -version.",
+        "shuffledns": "Install ProjectDiscovery shuffledns (needs massdns), then run shuffledns -version.",
+        "alterx": "Install ProjectDiscovery alterx, then run alterx -version.",
+        "mapcidr": "Install ProjectDiscovery mapcidr, then run mapcidr -version.",
+        "uncover": "Install ProjectDiscovery uncover and configure an engine API key.",
+        "urlfinder": "Install ProjectDiscovery urlfinder, then run urlfinder -version.",
+        "tldfinder": "Install ProjectDiscovery tldfinder, then run tldfinder -version.",
+        "chaos": "Install ProjectDiscovery chaos and configure CHAOS_KEY.",
+        "cloudlist": "Install ProjectDiscovery cloudlist and configure read-only cloud credentials.",
+        "cvemap": "Install ProjectDiscovery cvemap, then run cvemap -version.",
+        "vulnx": "Install vulnx, then run vulnx -version.",
+        "interactsh-client": "Install ProjectDiscovery interactsh-client, then run interactsh-client -version.",
+        "proxify": "Install ProjectDiscovery proxify, then run proxify -version.",
+        "notify": "Install ProjectDiscovery notify and configure a provider.",
+        "dalfox": "Install dalfox, then run dalfox version.",
         "nuclei": "Install ProjectDiscovery nuclei and templates, then run nuclei -version.",
         "naabu": "Install ProjectDiscovery naabu, then run naabu -version.",
         "nmap": "Install nmap from Kali apt, then run nmap --version.",

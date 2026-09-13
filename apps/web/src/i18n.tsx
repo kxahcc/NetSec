@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { GENERATED_EN, GENERATED_ZH } from "./locales/generated";
 import { RUNTIME_KNOWLEDGE_EN, RUNTIME_KNOWLEDGE_ZH } from "./locales/runtimeKnowledge";
 import { REVIEW_EN, REVIEW_ZH } from "./locales/reviewLabels";
+import { ASM_DEPTH_EN, ASM_DEPTH_ZH } from "./locales/asmDepth";
 
 export type Locale = "zh-CN" | "en-US";
 export type Localizer = (
@@ -18,6 +19,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     ...GENERATED_ZH,
     ...RUNTIME_KNOWLEDGE_ZH,
     ...REVIEW_ZH,
+    ...ASM_DEPTH_ZH,
     "app.title": "NetSec Agent V2",
     "scope.createTitle": "新建测试目标",
     "scope.createEyebrow": "新建项目",
@@ -82,7 +84,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
 "scope.openInTaskCenter": "打开任务中心",
     "scope.engagementIdOptional": "项目 ID（可选，留空自动生成）",
     "generated.noCurrentTask": "未选择任务",
-    "generated.renamePrefixLocked": "前缀（ASM/Host）锁定，只能修改后半部分名称。",
+    "generated.renamePrefixLocked": "前缀（测绘/深测）锁定，只能修改后半部分名称。",
     "generated.allProjects": "全部项目",
     "scope.renameProject": "重命名项目",
     "scope.projectRenameHint": "只修改项目名称；`Proj · 目标` 前缀由系统按目标自动生成，不可修改。",
@@ -202,7 +204,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     "generated.judgement": "判定",
     "generated.noJudgementFeedback": "暂无判定反馈",
     "generated.remediation": "修复建议",
-    "report.level.mission_asm": "ASM 报告",
+    "report.level.mission_asm": "测绘报告",
     "report.level.mission_host": "Host 报告",
     "report.level.project": "项目报告",
     "generated.noProjectsYet": "暂无项目。可从目标与授权或 Agent 对话创建。",
@@ -1632,6 +1634,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     ...GENERATED_EN,
    ...RUNTIME_KNOWLEDGE_EN,
     ...REVIEW_EN,
+    ...ASM_DEPTH_EN,
     "app.title": "NetSec Agent V2",
     "scope.createTitle": "Create test target",
     "scope.createEyebrow": "New project",
@@ -1696,7 +1699,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
 "scope.openInTaskCenter": "Open task center",
     "scope.engagementIdOptional": "Project ID (optional, auto-generated when blank)",
     "generated.noCurrentTask": "No task selected",
-    "generated.renamePrefixLocked": "The prefix (ASM/Host) is fixed; only the name after it can change.",
+    "generated.renamePrefixLocked": "The prefix (Mapping/Deep test) is fixed; only the name after it can change.",
     "generated.allProjects": "All projects",
     "scope.renameProject": "Rename project",
     "scope.projectRenameHint": "Only the project name changes; the `Proj · target` prefix is derived from the target and cannot be edited.",
@@ -1816,7 +1819,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     "generated.judgement": "Judgement",
     "generated.noJudgementFeedback": "No judgement feedback yet",
     "generated.remediation": "Remediation",
-    "report.level.mission_asm": "ASM report",
+    "report.level.mission_asm": "Mapping report",
     "report.level.mission_host": "Host report",
     "report.level.project": "Project report",
     "generated.noProjectsYet": "No projects yet. Create one from Targets & Authorization or an Agent conversation.",

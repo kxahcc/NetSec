@@ -64,6 +64,31 @@ KNOWN_KALI_TOOLS: tuple[KnownTool, ...] = (
     KnownTool("dnsrecon", "discovery", ("target_confirmation", "service_enumeration"), "low", "DNS enumeration and record discovery."),
     KnownTool("dnsx", "discovery", ("target_confirmation", "service_enumeration"), "low", "Fast DNS probing and record lookup."),
     KnownTool("ssh-audit", "service_enumeration", ("service_enumeration", "vulnerability_hypothesis"), "low", "SSH server configuration and algorithm audit."),
+    # --- Stage 1 (ASM) recon channels ---------------------------------------
+    # The ASM run-agent drives these through `recon_plan.channels_required`.
+    # M tier runs whenever its node executes; A tier is switched on by the
+    # deterministic profile for the plan intensity; O tier stays available for
+    # the model to pick up.  Registering the binary here is what makes an
+    # installed Kali tool *visible* in /tool-inventory instead of only living
+    # on PATH.
+    KnownTool("asnmap", "passive_osint", ("asset_discovery", "scope_confirmation", "target_confirmation"), "low", "Organisation/ASN to CIDR expansion (M tier for deep ASM ownership)."),
+    KnownTool("katana", "web_enumeration", ("web_enumeration", "asset_discovery"), "low", "Depth-bounded crawl that yields the Stage 1 endpoint/path surface (A tier for Web lane)."),
+    KnownTool("naabu", "discovery", ("port_discovery", "service_enumeration"), "low", "Bounded top-ports TCP discovery for the Stage 1 service/port lane (A tier)."),
+    KnownTool("shuffledns", "dns_enumeration", ("asset_discovery", "target_confirmation"), "medium", "Active subdomain bruteforce with wildcard filtering (A tier, standard/deep)."),
+    KnownTool("alterx", "dns_enumeration", ("asset_discovery", "target_confirmation"), "low", "Permutation wordlist generator feeding shuffledns (A tier)."),
+    KnownTool("mapcidr", "network_expansion", ("asset_discovery", "target_confirmation", "port_discovery"), "medium", "CIDR expansion with an explicit entry cap (O tier)."),
+    KnownTool("uncover", "passive_osint", ("asset_discovery", "scope_confirmation"), "low", "Third-party OSINT engine search; needs a configured API key (O tier)."),
+    KnownTool("urlfinder", "passive_osint", ("asset_discovery", "web_enumeration"), "low", "Passive URL/host extraction from public archives (O tier)."),
+    KnownTool("tldfinder", "passive_osint", ("asset_discovery", "target_confirmation"), "low", "Related-TLD / certificate-linked domain discovery for deep plans (O tier)."),
+    KnownTool("chaos", "passive_osint", ("asset_discovery", "scope_confirmation"), "low", "ProjectDiscovery Chaos public dataset lookup; needs CHAOS_KEY (O tier)."),
+    KnownTool("cloudlist", "cloud_assets", ("asset_discovery", "scope_confirmation"), "medium", "Cloud asset inventory; only runs when the engagement carries cloud credentials (O tier)."),
+    KnownTool("cvemap", "knowledge_lookup", ("vulnerability_hypothesis", "service_enumeration"), "low", "CVE/EPSS enrichment for an observed fingerprint or version (L3 association)."),
+    KnownTool("vulnx", "vulnerability_validation", ("vulnerability_hypothesis", "validation"), "medium", "Third-party vulnerability scanner, Host-phase validation only."),
+    KnownTool("interactsh-client", "oob_interaction", ("validation", "rce_confirmation"), "medium", "Out-of-band interaction listener for Host-phase verification."),
+    KnownTool("proxify", "web_enumeration", ("web_enumeration",), "medium", "HTTP capture proxy for operator-directed sessions."),
+    KnownTool("notify", "integration_notification", ("report",), "medium", "External notification egress channel; operator-enabled only."),
+    KnownTool("dalfox", "web_validation", ("vulnerability_hypothesis", "validation"), "medium", "XSS scanning/validation backed by the dalfox adapter."),
+    KnownTool("massdns", "dns_enumeration", ("asset_discovery", "target_confirmation"), "medium", "Backend resolver used by shuffledns for the Stage 1 active-subdomain channel."),
     KnownTool(
         "zaproxy",
         "web_analysis",

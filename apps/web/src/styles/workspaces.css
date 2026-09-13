@@ -2461,3 +2461,215 @@ tr.row-selected td {
     grid-template-columns: 1fr;
   }
 }
+
+/* ASM depth panel (Stage 1 ownership / exposure / hypotheses). */
+.asset-collapsible-panel {
+  margin-bottom: 0.9rem;
+}
+
+.asset-collapsible-panel .advanced-product-collapse.ant-collapse > .ant-collapse-item > .ant-collapse-header {
+  padding: 0.85rem 1rem;
+}
+
+.asset-analysis-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.asm-depth-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-top: 0.6rem;
+}
+
+.asm-depth-subsection.advanced-product-section {
+  border: 1px solid rgba(214, 224, 230, 0.7);
+  border-radius: 14px;
+  background: #f8fbfc;
+  box-shadow: none;
+}
+
+.asm-depth-subsection .advanced-product-collapse.ant-collapse > .ant-collapse-item > .ant-collapse-header {
+  padding: 0.6rem 0.8rem;
+}
+
+.asm-depth-summary {
+  margin-bottom: 0.35rem;
+}
+
+/* --- Mapping depth: stat tiles + vulnerability list --------------------- */
+.asm-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.6rem;
+  margin-bottom: 0.7rem;
+}
+
+.asm-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid rgba(214, 224, 230, 0.9);
+  border-radius: 14px;
+  background: linear-gradient(180deg, #ffffff 0%, #f6fafc 100%);
+  box-shadow: 0 6px 16px rgba(27, 39, 51, 0.05);
+  min-width: 0;
+}
+
+.asm-stat-label {
+  font-size: 0.78rem;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+.asm-stat-value {
+  font-size: 1.12rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.asm-stat-hint {
+  font-size: 0.78rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.asm-cve-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid rgba(214, 224, 230, 0.9);
+  border-radius: 12px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.asm-cve-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.7rem;
+  border-bottom: 1px solid rgba(214, 224, 230, 0.6);
+}
+
+.asm-cve-row:last-child {
+  border-bottom: 0;
+}
+
+.asm-cve-row:nth-child(odd) {
+  background: #fbfdfe;
+}
+
+.asm-cve-severity {
+  min-width: 3.4rem;
+  text-align: center;
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.asm-cve-severity.critical,
+.asm-cve-severity.high {
+  background: #fff0f0;
+  color: var(--danger);
+}
+
+.asm-cve-severity.medium {
+  background: #fff7ed;
+  color: var(--warn);
+}
+
+.asm-cve-severity.low,
+.asm-cve-severity.unknown {
+  background: #e7eef5;
+  color: var(--muted);
+}
+
+.asm-cve-id {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-weight: 600;
+  min-width: 9.5rem;
+}
+
+.asm-cve-component {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: #344054;
+}
+
+.asm-cve-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+}
+
+/* Denser, more consistent technology rows. */
+.technology-inventory-items {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.technology-inventory-item {
+  border-radius: 14px;
+  border: 1px solid rgba(214, 224, 230, 0.9);
+  background: linear-gradient(180deg, #ffffff 0%, #f9fcfd 100%);
+  padding: 0.65rem 0.8rem;
+}
+
+.technology-inventory-pagination {
+  margin-top: 0.7rem;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.technology-cve-state {
+  font-size: 0.8rem;
+}
+
+.technology-cve-state.unknown {
+  color: var(--muted);
+}
+
+.technology-cve-state.none {
+  color: var(--ok);
+}
+
+.asset-inventory-pagination {
+  margin-top: 0.7rem;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.asm-depth-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.asm-depth-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #f8fbfc;
+}
+
+.asm-depth-list {
+  margin: 0;
+  padding-left: 1.05rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  overflow-wrap: anywhere;
+}

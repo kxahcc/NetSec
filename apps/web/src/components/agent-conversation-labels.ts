@@ -192,6 +192,14 @@ const INTERNAL_ID_PATTERNS = [
   /^operator\./i,
   /^system:/i,
   /^thread_/i,
+  // ASM/candidate ids: technology/WAF findings without their own URL used to
+  // bind as `candidate:<finding_id>` and leaked into the asset page's
+  // hypothesis list.
+  /^candidate:/i,
+  /^asm-/i,
+  /^finding_/i,
+  /^redirect:/i,
+  /^asset_/i,
 ];
 
 /** True when a string is an internal identifier that must not reach main copy. */

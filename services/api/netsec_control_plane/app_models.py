@@ -358,6 +358,10 @@ class AssetListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     assets: tuple[Asset, ...]
+    # Server-side paging metadata; defaults keep every existing caller working.
+    total: int = Field(default=0, ge=0)
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=0, ge=0)
 
 class AssetGraphNode(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -1320,6 +1324,86 @@ class WebAssessmentResponse(BaseModel):
     evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
     coverage: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     updated_at: datetime | None = None
+
+class AsmDepthGateView(BaseModel):
+    """One Stage 1 depth gate: evidence, an explicit skip with a reason, or pending."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    gate: str
+    status: Literal["evidence", "skipped", "pending"] = "pending"
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    reason: str = ""
+    reason_code: str = ""
+    detail: dict[str, Any] = Field(default_factory=dict)
+
+
+class AsmDepthLaneView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    lane: str
+    asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class AsmDepthOwnershipView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    asset_id: str
+    value: str = ""
+    asset_type: str = ""
+    status: Literal["evidenced", "unproven"] = "unproven"
+    criteria: str = ""
+    criteria_code: str = ""
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class AsmDepthExposureView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    component: str = ""
+    version: str = ""
+    cve_id: str = ""
+    severity: str = ""
+    confidence: str = ""
+    summary: str = ""
+    evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+
+
+class AsmDepthSkippedChannelView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    channel: str
+    reason: str
+    reason_code: str = ""
+
+
+class AsmDepthViewResponse(BaseModel):
+    """Read model behind the asset page's ASM depth panels."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.asm_depth_view/1"] = "netsec.asm_depth_view/1"
+    engagement_id: str
+    node: str = ""
+    complete: bool = False
+    intensity: str = ""
+    floor_intensity: str = ""
+    rationale: str = ""
+    max_run_agents: int = Field(default=0, ge=0)
+    lanes_required: tuple[str, ...] = Field(default_factory=tuple)
+    lanes_completed: tuple[str, ...] = Field(default_factory=tuple)
+    channels_required: tuple[str, ...] = Field(default_factory=tuple)
+    channels_skipped: tuple[AsmDepthSkippedChannelView, ...] = Field(default_factory=tuple)
+    gates: tuple[AsmDepthGateView, ...] = Field(default_factory=tuple)
+    lanes: tuple[AsmDepthLaneView, ...] = Field(default_factory=tuple)
+    no_response_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    ownership: tuple[AsmDepthOwnershipView, ...] = Field(default_factory=tuple)
+    exposure_versions: tuple[str, ...] = Field(default_factory=tuple)
+    unversioned_technologies: tuple[str, ...] = Field(default_factory=tuple)
+    exposure: tuple[AsmDepthExposureView, ...] = Field(default_factory=tuple)
+    hypotheses: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
+    warnings: tuple[str, ...] = Field(default_factory=tuple)
+
 
 class FlowStateStep(BaseModel):
     model_config = ConfigDict(extra="forbid")

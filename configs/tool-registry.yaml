@@ -2484,3 +2484,323 @@ tools:
       note: optional_text
     output_parser: generic_command_summary
     notes: "Roll a cross-host attack chain back to the previous step for retry/repair; the failed step is marked blocked and the previous step becomes current again."
+
+  # --- Stage 1 ASM channel adapters ---------------------------------------
+  # Deterministic recon channels the Stage 1 ASM run-agent drives through
+  # `recon_plan.channels_required`.  Every adapter stays visible with its full
+  # capability: Scope, the `port_scan`/`http_probe` quotas, the PolicyEngine
+  # stage boundary and the ASM depth gates decide execution, and ASM never
+  # escalates past an L4 hypothesis (no exploitation, that is Host's job).
+
+  - id: asnmap_lookup
+    binary: asnmap
+    category: passive_osint
+    phases: [asset_discovery, scope_confirmation, target_confirmation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 60
+    max_timeout_seconds: 300
+    input_schema:
+      domain: optional_allowlisted_host_only
+      asn: optional_string
+      ip: optional_ip
+    output_parser: generic_command_summary
+    policy:
+      command_template: [asnmap, -silent]
+      optional_args:
+        domain: [-d, "{domain}"]
+        asn: [-a, "{asn}"]
+        ip: [-ip, "{ip}"]
+    notes: "Organisation/ASN to CIDR expansion (one request per lookup). Stage 1 uses it to bound ownership; the deterministic ceiling keeps expansion inside the authorized roots."
+
+  - id: naabu_top_ports
+    binary: naabu
+    category: discovery
+    phases: [port_discovery, service_enumeration, web_enumeration]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 120
+    max_timeout_seconds: 600
+    input_schema:
+      host: allowlisted_host_only
+      top_ports: optional_integer
+      rate: optional_integer
+    output_parser: generic_command_summary
+    policy:
+      defaults: {top_ports: 100, rate: 500}
+      command_template: [naabu, -host, "{host}", -json, -silent]
+      optional_args:
+        top_ports: [-top-ports, "{top_ports}"]
+        rate: [-rate, "{rate}"]
+      shell_metachar_exempt: []
+    notes: "Bounded TCP port discovery (top-ports only) for an authorized host. Stage 1 service/port lane; full-range sweeps are out of scope by construction."
+
+  - id: katana_crawl
+    binary: katana
+    category: web_enumeration
+    phases: [web_enumeration, asset_discovery]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 180
+    max_timeout_seconds: 900
+    input_schema:
+      url: url
+      depth: optional_integer
+      rate_limit: optional_integer
+      js_crawl: optional_boolean
+    output_parser: generic_command_summary
+    policy:
+      defaults: {depth: 3, rate_limit: 50, js_crawl: true}
+      command_template: [katana, -u, "{url}", -silent, -nc]
+      optional_args:
+        depth: [-d, "{depth}"]
+        rate_limit: [-rl, "{rate_limit}"]
+    notes: "Depth-bounded crawl of one authorized URL. Stage 1 Web lane endpoint/path surface: routes, forms, parameters, API endpoints and JS references."
+
+  - id: shuffledns_bruteforce
+    binary: shuffledns
+    category: dns_enumeration
+    phases: [asset_discovery, target_confirmation]
+    min_mode: safe_mode
+    risk_level: medium
+    timeout_seconds: 300
+    max_timeout_seconds: 1800
+    input_schema:
+      domain: allowlisted_host_only
+      wordlist: approved_wordlist
+      resolvers: approved_wordlist
+    output_parser: generic_command_summary
+    policy:
+      defaults:
+        wordlist: configs/recon/subdomains-common.txt
+        resolvers: configs/recon/resolvers.txt
+      command_template: [shuffledns, -d, "{domain}", -silent]
+      optional_args:
+        wordlist: [-w, "{wordlist}"]
+        resolvers: [-r, "{resolvers}"]
+      path_allowlist_fields: [wordlist, resolvers]
+    notes: "Active subdomain bruteforce with wildcard filtering for an approved root domain. Stage 1 domain lane; standard/deep plans only."
+
+  - id: alterx_generate
+    binary: alterx
+    category: dns_enumeration
+    phases: [asset_discovery, target_confirmation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 120
+    max_timeout_seconds: 600
+    input_schema:
+      domain: allowlisted_host_only
+      patterns: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [alterx, -silent]
+      optional_args:
+        domain: [-d, "{domain}"]
+        patterns: [-p, "{patterns}"]
+    notes: "Permutation wordlist generator for candidate subdomains of an approved root domain. Feeds shuffledns; generates names only, it does not resolve them."
+
+  - id: mapcidr_expand
+    binary: mapcidr
+    category: network_expansion
+    phases: [asset_discovery, target_confirmation, port_discovery]
+    min_mode: safe_mode
+    risk_level: medium
+    timeout_seconds: 60
+    max_timeout_seconds: 300
+    input_schema:
+      cidr: allowlisted_cidr_only
+      max_entries: optional_integer
+    output_parser: generic_command_summary
+    policy:
+      defaults: {max_entries: 256}
+      command_template: [mapcidr, -cidr, "{cidr}"]
+      optional_args:
+        max_entries: [-limit, "{max_entries}"]
+    notes: "Expand an authorized CIDR into host addresses with an explicit entry cap. The scope ceiling still rejects any CIDR outside the approved roots."
+
+  - id: uncover_search
+    binary: uncover
+    category: passive_osint
+    phases: [asset_discovery, scope_confirmation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 120
+    max_timeout_seconds: 600
+    input_schema:
+      query: query
+      engine: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [uncover, -silent]
+      optional_args:
+        query: [-q, "{query}"]
+        engine: [-e, "{engine}"]
+    notes: "Third-party OSINT engine search (Shodan/Censys/FOFA/...). Requires a configured engine API key; stays opt-in for the model."
+
+  - id: urlfinder_extract
+    binary: urlfinder
+    category: passive_osint
+    phases: [asset_discovery, web_enumeration]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 120
+    max_timeout_seconds: 600
+    input_schema:
+      host: allowlisted_host_only
+    output_parser: generic_command_summary
+    policy:
+      command_template: [urlfinder, -u, "{host}", -silent]
+    notes: "Passive URL/host extraction from public archive sources for an approved host. Widens the Stage 1 endpoint surface without touching the target."
+
+  - id: tldfinder_lookup
+    binary: tldfinder
+    category: passive_osint
+    phases: [asset_discovery, target_confirmation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 120
+    max_timeout_seconds: 600
+    input_schema:
+      domain: allowlisted_host_only
+    output_parser: generic_command_summary
+    policy:
+      command_template: [tldfinder, -d, "{domain}", -silent]
+    notes: "Find related TLDs/certificate-linked domains for an approved root domain. Deep plans only; candidates still have to pass the ownership gate."
+
+  - id: chaos_dataset
+    binary: chaos
+    category: passive_osint
+    phases: [asset_discovery, scope_confirmation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 120
+    max_timeout_seconds: 600
+    input_schema:
+      domain: allowlisted_host_only
+    output_parser: generic_command_summary
+    policy:
+      command_template: [chaos, -d, "{domain}", -silent]
+    notes: "ProjectDiscovery Chaos public dataset lookup for an approved root domain. Requires a configured CHAOS_KEY; stays opt-in."
+
+  - id: cloudlist_assets
+    binary: cloudlist
+    category: cloud_assets
+    phases: [asset_discovery, scope_confirmation]
+    min_mode: safe_mode
+    risk_level: medium
+    timeout_seconds: 180
+    max_timeout_seconds: 900
+    requires_policy_decision: true
+    input_schema:
+      providers: optional_string_list
+      config: optional_repo_relative_path
+    output_parser: generic_command_summary
+    policy:
+      defaults: {providers: "aws"}
+      command_template: [cloudlist, -silent]
+      optional_args:
+        providers: [-provider, "{providers}"]
+        config: [-config, "{config}"]
+      path_allowlist_fields: [config]
+    notes: "Cloud asset inventory. Registered as an opt-in channel: it runs only when the engagement actually carries cloud credentials, and results still need ownership evidence."
+
+  - id: cvemap_lookup
+    binary: cvemap
+    category: knowledge_lookup
+    phases: [vulnerability_hypothesis, service_enumeration]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 60
+    max_timeout_seconds: 300
+    input_schema:
+      cve_id: optional_string
+      product: optional_string
+      version: optional_string
+      severity: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [cvemap, -silent]
+      optional_args:
+        cve_id: [-id, "{cve_id}"]
+        product: [-p, "{product}"]
+        severity: [-severity, "{severity}"]
+    notes: "CVE/EPSS enrichment for a fingerprint or version already observed by Stage 1. This is the L3 version-to-CVE association channel."
+
+  - id: interactsh_client_register
+    binary: interactsh-client
+    category: oob_interaction
+    phases: [validation, rce_confirmation]
+    min_mode: manual_review
+    risk_level: medium
+    timeout_seconds: 60
+    max_timeout_seconds: 300
+    requires_policy_decision: true
+    visible_to_llm: false
+    input_schema:
+      reason: optional_text
+    output_parser: generic_command_summary
+    policy:
+      defaults: {mode: "listen"}
+      command_template: [interactsh-client, -json]
+    notes: "Out-of-band interaction listener. Host-phase validation only; kept out of the model catalog so Stage 1 cannot drift into OOB verification."
+
+  - id: proxify_capture
+    binary: proxify
+    category: web_enumeration
+    phases: [web_enumeration]
+    min_mode: manual_review
+    risk_level: medium
+    timeout_seconds: 300
+    max_timeout_seconds: 1800
+    requires_policy_decision: true
+    visible_to_llm: false
+    input_schema:
+      target: optional_string
+      output_dir: optional_repo_relative_path
+    output_parser: generic_command_summary
+    policy:
+      command_template: [proxify, -silent]
+      path_allowlist_fields: [output_dir]
+    notes: "HTTP traffic capture proxy. Not exposed to the model by default; enabled only for operator-directed capture sessions."
+
+  - id: vulnx_scan
+    binary: vulnx
+    category: vulnerability_validation
+    phases: [vulnerability_hypothesis, validation]
+    min_mode: manual_review
+    risk_level: medium
+    timeout_seconds: 300
+    max_timeout_seconds: 900
+    requires_policy_decision: true
+    visible_to_llm: false
+    input_schema:
+      target: url
+      severity: optional_string
+    output_parser: generic_command_summary
+    policy:
+      command_template: [vulnx, -u, "{target}", -silent]
+      optional_args:
+        severity: [-severity, "{severity}"]
+    notes: "Third-party vulnerability scanner. Host-phase validation only; hidden from the Stage 1 catalog so ASM cannot claim exploitation evidence."
+
+  - id: notify_send
+    binary: notify
+    category: integration_notification
+    phases: [report]
+    min_mode: manual_review
+    risk_level: medium
+    timeout_seconds: 60
+    max_timeout_seconds: 120
+    requires_human_gate: true
+    requires_policy_decision: true
+    visible_to_llm: false
+    input_schema:
+      target: optional_string
+      message: optional_text
+      provider_config: optional_absolute_path
+    output_parser: generic_command_summary
+    policy:
+      command_template: [notify, -silent]
+      path_allowlist_fields: [provider_config]
+    notes: "Push a notification to an external provider. Hidden from the model: it is an egress channel, so an operator must enable it deliberately."

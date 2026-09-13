@@ -562,6 +562,8 @@ export const api = {
     }),
   webAssessment: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/web-assessment`),
+  asmDepth: (engagementId: string) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/asm-depth`),
   passiveDiscovery: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/passive-discovery:run`, {
       method: "POST",

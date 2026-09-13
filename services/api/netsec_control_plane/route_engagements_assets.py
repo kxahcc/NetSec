@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from fastapi import Query
 
 from typing import Any
 from .app_helpers import (
@@ -43,8 +44,35 @@ def register_engagement_asset_routes(
             event=result.event,
         )
     @app.get("/engagements/{engagement_id}/assets", response_model=AssetListResponse)
-    def list_assets(engagement_id: str) -> AssetListResponse:
-        return AssetListResponse(assets=active_store.list_assets(engagement_id))
+    def list_assets(
+        engagement_id: str,
+        asset_type: str = Query(default="", max_length=60),
+        status: str = Query(default="", max_length=40),
+        offset: int = Query(default=0, ge=0),
+        limit: int = Query(default=0, ge=0, le=1000),
+    ) -> AssetListResponse:
+        """List assets, optionally filtered and paged.
+
+        Stage 1 can produce hundreds of assets; the asset page needs to page and
+        group them without pulling the whole inventory into the browser on every
+        poll.  ``asset_type``/``status`` are exact-match filters and
+        ``offset``/``limit`` apply after filtering (``limit=0`` means "all",
+        which keeps the previous behaviour for existing callers).
+        """
+
+        assets = tuple(active_store.list_assets(engagement_id))
+        wanted_type = str(asset_type or "").strip().lower()
+        wanted_status = str(status or "").strip().lower()
+        if wanted_type:
+            assets = tuple(item for item in assets if str(item.asset_type) == wanted_type)
+        if wanted_status:
+            assets = tuple(item for item in assets if str(item.status) == wanted_status)
+        total = len(assets)
+        if limit:
+            assets = assets[offset : offset + limit]
+        elif offset:
+            assets = assets[offset:]
+        return AssetListResponse(assets=assets, total=total, offset=offset, limit=limit)
     @app.get("/engagements/{engagement_id}/asset-graph", response_model=AssetGraphResponse)
     def get_asset_graph(engagement_id: str) -> AssetGraphResponse:
         active_store.get_engagement(engagement_id)

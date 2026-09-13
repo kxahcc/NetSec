@@ -546,6 +546,83 @@ class CandidateFinding(ContractModel):
     validation_plan: dict[str, Any] | None = None
 
 
+# --- ASM -> Host hypothesis contract ---------------------------------------
+#
+# Stage 1 (ASM) reaches L4: it produces *hypotheses* with evidence criteria and
+# suggested probes.  Stage 2 (Host) does the proving.  Both stages used to
+# speak different vocabularies, so the handoff was "a list of assets that were
+# assessed" instead of "a list of testable claims" and Host re-discovered the
+# same fingerprints from scratch.  This is the single shared contract.
+
+
+class HypothesisOrigin(StrEnum):
+    ASM = "asm"
+    HOST = "host"
+
+
+#: Highest support an ASM-produced hypothesis may claim.  ASM never asserts a
+#: confirmed/proven finding -- that is Host's job, and letting Stage 1 claim it
+#: is exactly the "无证据的 confirmed" failure the acceptance criteria ban.
+ASM_EVIDENCE_LEVEL_CEILING = "l4_hypothesis"
+
+_EVIDENCE_LEVEL_RANK: dict[str, int] = {
+    "l0_unknown": 0,
+    "l1_observed": 1,
+    "l2_attributed": 2,
+    "l3_fingerprinted": 3,
+    "l4_hypothesis": 4,
+    "l5_confirmed": 5,
+}
+
+
+class Hypothesis(ContractModel):
+    """One testable claim, produced by ASM (L4 max) or Host (L5 max)."""
+
+    schema_version: Literal["v2.contracts/1"] = SCHEMA_VERSION
+    hypothesis_id: str = Field(min_length=1)
+    origin: HypothesisOrigin
+    target_binding: str = Field(min_length=1)
+    claim: str = Field(min_length=1)
+    # Stable display codes: `claim`/`evidence_criteria` stay verbatim (audit),
+    # while these let a UI render a localized sentence instead of the backend's
+    # English label.
+    claim_code: str = Field(default="", max_length=120)
+    claim_detail: str = Field(default="", max_length=600)
+    criteria_code: str = Field(default="", max_length=120)
+    # Why we believe it: the observed signals/fingerprints that motivated it.
+    why: tuple[str, ...] = Field(default_factory=tuple)
+    # What would confirm it, and what would falsify it.  A hypothesis without
+    # these cannot be handed to Host as a work order.
+    evidence_criteria: tuple[str, ...] = Field(min_length=1)
+    falsification_criteria: tuple[str, ...] = Field(default_factory=tuple)
+    suggested_probes: tuple[str, ...] = Field(default_factory=tuple)
+    tools: tuple[str, ...] = Field(default_factory=tuple)
+    required_depth: str = Field(default="", max_length=80)
+    evidence_level: str = Field(default="l1_observed", min_length=1)
+    evidence_level_cap: str = Field(default=ASM_EVIDENCE_LEVEL_CEILING, min_length=1)
+    evidence_refs: tuple[EvidenceReference, ...] = Field(default_factory=tuple)
+    provenance: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def enforce_origin_evidence_ceiling(self) -> Hypothesis:
+        level = _EVIDENCE_LEVEL_RANK.get(self.evidence_level)
+        cap = _EVIDENCE_LEVEL_RANK.get(self.evidence_level_cap)
+        if level is None:
+            raise ValueError(f"unknown evidence_level {self.evidence_level!r}")
+        if cap is None:
+            raise ValueError(f"unknown evidence_level_cap {self.evidence_level_cap!r}")
+        if level > cap:
+            raise ValueError(
+                f"evidence_level {self.evidence_level!r} exceeds evidence_level_cap {self.evidence_level_cap!r}"
+            )
+        if self.origin is HypothesisOrigin.ASM and cap > _EVIDENCE_LEVEL_RANK[ASM_EVIDENCE_LEVEL_CEILING]:
+            raise ValueError(
+                "a Stage 1 (ASM) hypothesis may not exceed "
+                f"{ASM_EVIDENCE_LEVEL_CEILING!r}; confirmation belongs to the Host stage"
+            )
+        return self
+
+
 class AttackPathStep(ContractModel):
     order: int = Field(default=1, ge=1)
     kind: Literal["asset", "service", "channel", "control", "impact"] = "asset"
@@ -682,6 +759,10 @@ class PentestHandoff(ContractModel):
     scope_snapshot: ScopePolicySnapshot
     service_findings: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     hypotheses: tuple[CandidateFinding, ...] = Field(default_factory=tuple)
+    # Stage 1's L4 output, carried to Host as work orders rather than as "an
+    # asset that was assessed".  ASM produces these; Host proves or falsifies
+    # them (see Hypothesis.origin / evidence_level_cap).
+    asm_hypotheses: tuple[Hypothesis, ...] = Field(default_factory=tuple)
     attack_paths: tuple[AttackPath, ...] = Field(default_factory=tuple)
     # Cross-target attack-chain membership: when a handoff participates in a
     # multi-target chain, later steps inherit earlier steps' evidence so the

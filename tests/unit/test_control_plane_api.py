@@ -2320,7 +2320,18 @@ def test_stage1_web_asset_catalog_excludes_host_enumeration_tools() -> None:
         max_tools=80,
     )
     visible = {item.tool_id for item in (*stage1.callable_tools, *stage1.unavailable_tools)}
-    assert not (visible & {"nmap_scan", "nmap_service_scan", "rustscan_fast_ports", "masscan_fast_ports", "fscan_intranet_enum"})
+    # The Stage 1 boundary is now by *intent*, not by tool identity: the bounded
+    # liveness/top-ports channels are visible (see ASM §3.7 -- hiding the whole
+    # nmap family made IP/CIDR scopes produce almost no assets), while the
+    # full-sweep presets stay hidden and any deep-sweep *intent* is blocked at
+    # execution time by PolicyEngine(stage="asm").
+    assert {
+        "nmap_host_discovery",
+        "nmap_ping_sweep",
+        "nmap_service_scan",
+        "naabu_top_ports",
+    }.issubset(visible)
+    assert not (visible & {"rustscan_fast_ports", "masscan_fast_ports", "fscan_intranet_enum"})
     assert {"curl_http_probe", "whatweb_fingerprint", "ffuf_content_discovery"}.issubset(visible)
 
     generalist = build_agent_tool_catalog(
