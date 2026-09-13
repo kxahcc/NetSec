@@ -1125,6 +1125,37 @@ class AgentWorkerDaemon:
         except Exception:  # noqa: BLE001 - next poll's reap/sweep also handles stale leases.
             return
 
+    def _engagement_is_autonomous_mode(self, client: UrlLibJsonHttpClient, engagement_id: str) -> bool:
+        """True when nobody is expected to act on an operator-facing card.
+
+        In an open/autonomous engagement the operator is not watching, so a task
+        that exhausted its automatic repair retries must be *contained* (closed
+        with an explicit unresolved reason so the graph advances) instead of
+        being parked as a "failure attribution / repair" card nobody will click.
+        Gated modes keep the card: there a human decision really is required.
+        """
+
+        cache = getattr(self, "_engagement_risk_mode_cache", None)
+        if cache is None:
+            cache = {}
+            self._engagement_risk_mode_cache = cache
+        now = time.monotonic()
+        cached = cache.get(engagement_id)
+        if cached is not None and now - cached[1] < 300.0:
+            return bool(cached[0])
+        risk_mode = ""
+        try:
+            payload = client.get_json("/engagements")
+            for row in payload.get("engagements") or ():
+                if str(row.get("engagement_id") or "") == engagement_id:
+                    risk_mode = str((row.get("scope_snapshot") or {}).get("risk_mode") or "").strip().lower()
+                    break
+        except Exception:  # noqa: BLE001 - a lookup failure must not change behaviour
+            risk_mode = ""
+        is_open = risk_mode in {"open_mode", "lab_expansive"}
+        cache[engagement_id] = (is_open, now)
+        return is_open
+
     def _auto_retry_repairable_tasks(
         self,
         client: UrlLibJsonHttpClient,
@@ -1205,15 +1236,36 @@ class AgentWorkerDaemon:
                         if item_status != "deferred":
                             continue
                         try:
+                            autonomous = self._engagement_is_autonomous_mode(client, engagement_id)
+                            body: dict[str, Any] = {
+                                "actor_id": "embedded_agent_worker",
+                                "status": "failed",
+                                "summary": "Automatic retry budget exhausted; task finalized as failed so the graph can proceed.",
+                                "blockers": ["automatic_retries_exhausted"],
+                                "metadata": {"automatic_retries_exhausted": True},
+                            }
+                            if autonomous:
+                                # Nobody is watching: close the channel as
+                                # unresolved (auditable) rather than parking an
+                                # operator-facing repair card that no one will
+                                # act on.  The reason travels in the summary and
+                                # in metadata, so it is not a silent pass.
+                                body = {
+                                    "actor_id": "embedded_agent_worker",
+                                    "status": "completed",
+                                    "summary": (
+                                        "Automatic retry budget exhausted; channel closed as unresolved "
+                                        "(open mode: no operator action is expected). Trigger: automatic_retries_exhausted."
+                                    ),
+                                    "clear_blockers": True,
+                                    "metadata": {
+                                        "automatic_retries_exhausted": True,
+                                        "contained_as_unresolved": True,
+                                    },
+                                }
                             client.post_json(
                                 f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/tasks/{quote(str(item.get('task_id') or ''), safe='')}:update",
-                                {
-                                    "actor_id": "embedded_agent_worker",
-                                    "status": "failed",
-                                    "summary": "Automatic retry budget exhausted; task finalized as failed so the graph can proceed.",
-                                    "blockers": ["automatic_retries_exhausted"],
-                                    "metadata": {"automatic_retries_exhausted": True},
-                                },
+                                body,
                             )
                         except Exception:  # noqa: BLE001 - one finalization failure must not break the poll.
                             continue
