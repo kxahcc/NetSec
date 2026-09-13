@@ -11074,6 +11074,14 @@ def _build_flow_state(
             # per-call figures next to it instead of leaving the ratio to be read
             # as "cost went down".
             "model_call_count": len(usage_ledger),
+            # Tool calls are counted per engagement: Stage 1's tools are invoked
+            # by the derived worker tasks, so a per-run-agent counter never sees
+            # them.  The engagement-level tool budget reads this number.
+            "tool_call_count": sum(
+                1
+                for event in events
+                if str(getattr(event, "event_type", "") or "") == "agent_runtime.tool_call_started"
+            ),
             "uncached_llm_tokens_per_call": (
                 round(uncached_llm_tokens / len(usage_ledger), 1) if usage_ledger else 0
             ),

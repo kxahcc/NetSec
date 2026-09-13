@@ -18729,9 +18729,11 @@ def create_app(
         # matching the server default, so the Web form shows the real limit.
         _effective_uncached_budget = int(_model_budget_doc.global_uncached_token_budget)
         _effective_cost_budget = float(_model_budget_doc.global_cost_budget_usd)
+        _effective_tool_budget = int(_model_budget_doc.global_tool_call_budget)
     except Exception:  # noqa: BLE001 - budget resolution must not block startup.
         _effective_uncached_budget = active_settings.agent_worker_max_uncached_tokens_per_engagement
         _effective_cost_budget = active_settings.agent_worker_max_cost_per_engagement_usd
+        _effective_tool_budget = 0
     agent_worker_daemon = (
         AgentWorkerDaemon(
             AgentWorkerDaemonConfig(
@@ -18743,6 +18745,7 @@ def create_app(
                 max_total_turns_per_task=active_settings.agent_worker_max_total_turns_per_task,
                 max_uncached_tokens_per_engagement=_effective_uncached_budget,
                 max_cost_per_engagement_usd=_effective_cost_budget,
+                max_tool_calls_per_engagement=_effective_tool_budget,
                 agent_runtime_config_path=active_settings.agent_runtime_config_path,
                 config_path=active_settings.runtime_config_path,
                 tools_path=active_settings.tools_path,

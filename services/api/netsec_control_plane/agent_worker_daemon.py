@@ -244,6 +244,10 @@ class AgentWorkerDaemonConfig:
     # cache miss + completion, which must stay under 1M. When exceeded the
     # daemon stops submitting new workers for that engagement.
     max_uncached_tokens_per_engagement: int = 1_000_000
+    # Secondary net (see model_config.global_tool_call_budget).  Counted per
+    # engagement because Stage 1's tools are called by derived worker tasks, not
+    # by the run-agent task itself -- a per-run-agent counter never sees them.
+    max_tool_calls_per_engagement: int = 2000
     # 0 disables the USD cap. When >0 the daemon also stops submitting workers
     # once the engagement's authoritative estimated cost crosses this limit.
     max_cost_per_engagement_usd: float = 0.0
@@ -587,6 +591,7 @@ class AgentWorkerDaemon:
         structurally_finished: bool = False,
         uncached_llm_tokens: int = 0,
         estimated_cost_usd: float = 0.0,
+        tool_call_count: int = 0,
     ) -> list[Any]:
         """Claim and run tasks for one engagement without blocking on stragglers.
 
@@ -640,6 +645,24 @@ class AgentWorkerDaemon:
                 client,
                 engagement_id,
                 "engagement cost budget exhausted",
+            )
+            return [], ()
+        if self.config.max_tool_calls_per_engagement > 0 and tool_call_count >= self.config.max_tool_calls_per_engagement:
+            # Secondary net for a pathological tool loop.  Counted per
+            # engagement: Stage 1's tools are called by derived worker tasks, so
+            # a per-run-agent counter never sees them (recorded: a run issued 595
+            # tool calls, 340 of them identical curl retries).
+            self._set_state(
+                last_error=(
+                    f"{engagement_id}: tool-call budget exhausted "
+                    f"({tool_call_count} >= {self.config.max_tool_calls_per_engagement})"
+                ),
+                last_error_at=utc_now_iso(),
+            )
+            self._pause_engagement_on_budget_exhaustion(
+                client,
+                engagement_id,
+                "tool-call budget exhausted",
             )
             return [], ()
         if not bool(policy.get("enabled", True)) or bool(policy.get("paused", False)):
@@ -1010,6 +1033,7 @@ class AgentWorkerDaemon:
                 structurally_finished=structurally_finished,
                 uncached_llm_tokens=int((row.get("metrics") or {}).get("uncached_llm_tokens") or 0),
                 estimated_cost_usd=float((row.get("metrics") or {}).get("estimated_cost_usd") or 0.0),
+                tool_call_count=int((row.get("metrics") or {}).get("tool_call_count") or 0),
             )
             if any(
                 int(getattr(item, "completed_count", 0) or 0) > 0

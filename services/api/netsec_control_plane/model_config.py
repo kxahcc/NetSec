@@ -133,6 +133,13 @@ class ModelProviderStatus(BaseModel):
     # Engagement-wide budgets editable from the Web role model settings.
     global_uncached_token_budget: int = Field(default=1_000_000, ge=0)
     global_cost_budget_usd: float = Field(default=0.0, ge=0)
+    # Secondary net for a pathological tool loop.  Anchored on recorded runs: a
+    # healthy single-target run issues ~200-300 tool calls and a long
+    # multi-target run ~600-800, so 2000 is ~3x a long run and ~10x a
+    # single-target run -- it never truncates legitimate work, while a runaway
+    # (one recorded run issued 595 calls, 340 of them identical curl retries) is
+    # stopped.  0 disables it.
+    global_tool_call_budget: int = Field(default=2000, ge=0)
 
 
 class ModelProviderPreset(BaseModel):
@@ -391,6 +398,7 @@ class ModelProviderUpdate(BaseModel):
     inherit_default: bool | None = Field(default=None)
     global_uncached_token_budget: int | None = Field(default=None, ge=0)
     global_cost_budget_usd: float | None = Field(default=None, ge=0)
+    global_tool_call_budget: int | None = Field(default=None, ge=0)
     api_key: str | None = Field(default=None, repr=False)
     clear_api_key: bool = False
     actor_id: str = Field(default="operator", min_length=1)
@@ -413,6 +421,7 @@ class ModelProviderConfigDocument(BaseModel):
     # "总预算" (global) control alongside the per-role budgets.
     global_uncached_token_budget: int = Field(default=1_000_000, ge=0)
     global_cost_budget_usd: float = Field(default=0.0, ge=0)
+    global_tool_call_budget: int = Field(default=2000, ge=0)
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_by: str = Field(default="operator", min_length=1)
 
@@ -522,6 +531,7 @@ class LocalModelConfigStore:
                 "owner_user_id": owner,
                 "global_uncached_token_budget": document.global_uncached_token_budget,
                 "global_cost_budget_usd": document.global_cost_budget_usd,
+                "global_tool_call_budget": document.global_tool_call_budget,
             }
         )
 
@@ -607,6 +617,15 @@ class LocalModelConfigStore:
             )
             if "global_cost_budget_usd" in update.model_fields_set
             else current_document.global_cost_budget_usd,
+            global_tool_call_budget=(
+                update.global_tool_call_budget
+                if update.global_tool_call_budget is not None
+                else (
+                    update.global_tool_call_budget
+                    if "global_tool_call_budget" in update.model_fields_set
+                    else current_document.global_tool_call_budget
+                )
+            ),
             updated_by=update.actor_id,
         )
         self._write_json(document.model_dump(mode="json"), owner=owner)
