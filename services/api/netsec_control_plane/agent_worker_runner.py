@@ -1563,6 +1563,7 @@ def _run_claimed_task_impl(
                 previous_prompt_serialized,
                 segments=prompt_segment_names(messages),
                 baseline_kind=baseline_kind,
+                tools=tools,
             )
             baseline_kind = "previous_call"
             stream_call = getattr(provider, "chat_stream", None)

@@ -3276,6 +3276,7 @@ def _prompt_prefix_diagnostics(
     *,
     segments: tuple[str, ...] = (),
     baseline_kind: str = "previous_call",
+    tools: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Fingerprint the request that is about to be sent so cache-prefix loss can
     be attributed without another model call.
@@ -3307,9 +3308,11 @@ def _prompt_prefix_diagnostics(
             break
     head_sample = min(PROMPT_HEAD_SAMPLE_CHARS, len(prompt))
     # Keep the top-level shape small: the control plane stores event metadata
-    # through _compact_mapping_for_event, which keeps only the first eight keys
-    # of a nested mapping.  Everything essential therefore lives in the first
-    # eight entries (excerpt and head are nested mappings of their own).
+    # through _compact_mapping_for_event, whose key limit halves at every
+    # nesting level.  With the model-call metadata limit of 32 the budget is
+    # 8 keys here -> 8 inside ``head`` -> 4 inside ``head.segments`` (one per
+    # prompt segment), so every entry below is preserved; a smaller limit drops
+    # ``head.segments`` entirely and with it the per-segment attribution.
     diagnostics: dict[str, Any] = {
         "prompt_sha": hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16],
         "prompt_chars": len(prompt),
@@ -3317,14 +3320,28 @@ def _prompt_prefix_diagnostics(
             "sha": hashlib.sha256(prompt[:head_sample].encode("utf-8")).hexdigest()[:16],
             "chars": head_sample,
             "stable": False,
+            # The provider caches the whole request prefix, which includes the
+            # tool schemas, not just the messages.  The tool catalogue is
+            # node-scoped, so recording its hash is what lets a cross-claim miss
+            # be attributed to a changed tool set instead of a changed prompt.
+            # Ordered before shared_sha/system_sha so the event compaction
+            # budget (8 keys) always keeps it.
+            "segments": segment_report,
+            "baseline_kind": baseline_kind,
+            "tools_sha": (
+                hashlib.sha256(
+                    json.dumps(tools, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+                ).hexdigest()[:16]
+                if tools is not None
+                else ""
+            ),
+            "tool_count": len(tools) if tools is not None else 0,
             # Groups calls by the shared policy prefix, which proves cross-worker
             # cache reuse; system_sha covers the whole leading system message.
             "shared_sha": hashlib.sha256(
                 prompt[:PROMPT_SHARED_HEAD_CHARS].encode("utf-8")
             ).hexdigest()[:16],
             "system_sha": hashlib.sha256(sys_text.encode("utf-8")).hexdigest()[:16],
-            "segments": segment_report,
-            "baseline_kind": baseline_kind,
         },
     }
     previous = previous_prompt or ""

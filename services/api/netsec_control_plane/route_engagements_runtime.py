@@ -1355,7 +1355,13 @@ def register_engagement_agent_runtime_routes(
                 "summary": _compact_event_text(request.summary, 1200),
                 "agent_role": task.agent_role,
                 "worker_kind": task.worker_kind,
-                "metadata": _compact_mapping_for_event(request.metadata, limit=16, chars=800),
+                # The compaction key limit halves at every nesting level
+                # (32 -> 16 -> 8 -> 4), so the prompt-prefix diagnostics need
+                # this headroom: ``prompt_prefix.head.segments`` is two levels
+                # down and was silently truncated to nothing at limit=16,
+                # which made the runbook's per-call segment check impossible and
+                # left cross-claim cache loss unattributable.
+                "metadata": _compact_mapping_for_event(request.metadata, limit=32, chars=800),
             },
         )
         _dispatch_governance(event)

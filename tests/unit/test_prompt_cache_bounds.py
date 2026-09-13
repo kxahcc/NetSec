@@ -390,6 +390,45 @@ def test_prompt_prefix_diagnostics_flags_head_and_middle_changes() -> None:
     assert diagnostics["prompt_chars"] > 0
 
 
+def test_prompt_segment_diagnostics_survive_event_compaction() -> None:
+    """The per-segment sha/chars/stable report must survive event compaction.
+
+    The control plane compacts model-call metadata with a key limit that halves
+    at every nesting level, so ``prompt_prefix.head.segments`` needs the limit
+    the model-call route sets.  Regression: at limit=16 the segment map was
+    dropped entirely, so every stored call recorded no per-segment evidence and
+    the cross-claim cache loss could not be attributed.
+    """
+
+    from netsec_control_plane.app import _compact_mapping_for_event
+
+    messages = [
+        {"role": "system", "content": "shared policy"},
+        {"role": "user", "content": '{"task_id":"t","worker_kind":"host_pentest"}'},
+        {"role": "assistant", "content": "turn"},
+        {"role": "tool", "content": "result"},
+    ]
+    segments = (
+        "stable_prefix",
+        "scope_block",
+        "durable_transcript",
+        "volatile_tail",
+    )
+    diagnostics, _ = _prompt_prefix_diagnostics(messages, None, segments=segments)
+    compacted = _compact_mapping_for_event(
+        {"prompt_prefix": diagnostics}, limit=32, chars=800
+    )
+    prefix = compacted["prompt_prefix"]
+    report = prefix["head"]["segments"]
+    assert set(report) == set(segments)
+    assert report["stable_prefix"]["stable"] is True
+    assert report["scope_block"]["stable"] is True
+    assert report["volatile_tail"]["stable"] is False
+    # The keys the replay script reads must also survive.
+    for key in ("divergence", "prefix_ratio", "prefix_chars", "prompt_chars"):
+        assert key in prefix
+
+
 def test_prompt_prefix_diagnostics_is_stable_for_identical_prompts() -> None:
     """Identical requests report a full prefix match (maximum cache reuse)."""
 
@@ -577,7 +616,6 @@ def _node_claim_envelope(node_id: str, contract_key: str) -> dict:
 
 
 def _claim_prompt(envelope: dict, task: dict, transcript: list[dict]) -> tuple[str, str]:
-    from netsec_control_plane.agent_worker_runner import _claim_tail_messages
     from netsec_control_plane.runner_helpers import _initial_messages_parts
 
     prefix, dynamic = _initial_messages_parts(envelope=envelope, task=task)
