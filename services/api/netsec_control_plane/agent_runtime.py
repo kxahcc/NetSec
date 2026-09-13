@@ -1296,7 +1296,17 @@ def build_agent_runtime_context_window(
     latest_context: MappingLike | None = None,
 ) -> AgentRuntimeContextWindow:
     role = _dict(role_profile)
-    max_context_tokens = _int(role.get("max_context_tokens"), default=32000)
+    # The caller may hand this a role *status object* (supervisor path) rather
+    # than a plain dict: ``_dict()`` returns ``{}`` for it, which silently made
+    # every role report the 32000 historical default while the same response's
+    # ``budget`` block showed the real effective value (65536/98304/117964) --
+    # one payload, two different context ceilings, and the overflow ratio
+    # (retained/max) computed against the wrong denominator.  Read the attribute
+    # first, then fall back to the mapping form.
+    max_context_tokens = _int(
+        _field(role_profile, "max_context_tokens") or role.get("max_context_tokens"),
+        default=32000,
+    )
     if max_context_tokens <= 0:
         max_context_tokens = 32000
     latest = _dict(latest_context)

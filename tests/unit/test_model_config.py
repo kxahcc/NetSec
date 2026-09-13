@@ -172,10 +172,10 @@ def test_model_window_bounded_role_budget_scales_with_model_window() -> None:
         max_tool_calls=160,
         window_tokens=131072,
     )
-    assert context == 117964  # 90% of a 128k window
+    assert context == 117964  # 90% of a 128k window: a physical cap
     assert output == 4096  # explicit role cap respected, never above the model cap
-    assert budget == 1_310_720  # at least window x10
-    assert calls == 256  # scaled from the window
+    assert budget == 700000  # operator intent, not raised to a window multiple
+    assert calls == 160  # the per-role tool cap is the one that runs
 
     untouched = _model_window_bounded_role_budget(
         max_context_tokens=131072,
@@ -186,6 +186,7 @@ def test_model_window_bounded_role_budget_scales_with_model_window() -> None:
     )
     assert untouched == (131072, 4096, 700000, 160)
 
+    # Unset values are the only case that falls back to the model window.
     small_context, small_output, small_budget, small_calls = _model_window_bounded_role_budget(
         max_context_tokens=None,
         max_output_tokens=None,
@@ -195,8 +196,72 @@ def test_model_window_bounded_role_budget_scales_with_model_window() -> None:
     )
     assert small_context == 29491
     assert small_output == 8192
-    assert small_budget == 327680
+    assert small_budget == 64_000  # floor: two full-context requests, min 64k
     assert small_calls == 64
+
+
+def test_explicit_role_budgets_are_never_silently_raised() -> None:
+    """Regression: ``max(configured, derived)`` used to replace every value.
+
+    All eight roles resolved to 256 tool calls and a >=1.31M per-claim token
+    budget while Settings kept displaying 16/24/32/48/160/256 and 250k-1.5M.
+    The persistent run-agent ceiling is 3x the per-claim value, so the same
+    silent override inflated it by the same factor -- the guard against long
+    runaway runs was weaker than the configuration claimed.
+    """
+
+    from netsec_control_plane.model_config import (
+        ModelProviderDefaults,
+        default_role_profile,
+        resolve_role_model_provider_status,
+    )
+
+    defaults = ModelProviderDefaults(
+        provider="deepseek_official",
+        backend="litellm",
+        model="deepseek-v4-flash",
+        base_url="https://api.deepseek.com",
+        auth_env="DEEPSEEK_API_KEY",
+    )
+    environ = {"DEEPSEEK_API_KEY": "secret"}
+    roles = (
+        "supervisor",
+        "web_asset_intelligence",
+        "host_pentest",
+        "knowledge",
+        "skill_distiller",
+        "skill_reviewer",
+        "evidence_judge",
+        "report_writer",
+    )
+
+    effective_tool_caps: set[int | None] = set()
+    for role in roles:
+        profile = default_role_profile(role)
+        status = resolve_role_model_provider_status(defaults, profile, environ=environ)
+        assert status.max_tool_calls == profile.max_tool_calls, role
+        assert status.per_run_token_budget == profile.per_run_token_budget, role
+        effective_tool_caps.add(status.max_tool_calls)
+
+    # The dead-key symptom was every role collapsing onto one number.
+    assert len(effective_tool_caps) > 1
+
+
+def test_zero_tool_cap_means_uncapped_and_none_means_model_default() -> None:
+    from netsec_control_plane.model_config import _model_window_bounded_role_budget
+
+    def calls(max_tool_calls: int | None) -> int | None:
+        return _model_window_bounded_role_budget(
+            max_context_tokens=None,
+            max_output_tokens=None,
+            per_run_token_budget=None,
+            max_tool_calls=max_tool_calls,
+            window_tokens=131072,
+        )[3]
+
+    assert calls(None) == 256  # 131072 // 512, floored at 64
+    assert calls(0) == 0  # explicit "no per-claim cap"
+    assert calls(24) == 24
 
 
 def test_role_provider_status_budget_follows_model_window() -> None:
@@ -218,10 +283,10 @@ def test_role_provider_status_budget_follows_model_window() -> None:
     )
 
     assert status.context_window_tokens == 131072
-    assert 0 < status.max_context_tokens <= 131072
+    assert status.max_context_tokens == 98304  # the explicit Stage 1 cap, under the window
     assert status.max_output_tokens == 8192
-    assert status.per_run_token_budget >= 1_310_720
-    assert status.max_tool_calls >= 160
+    assert status.per_run_token_budget == 700000
+    assert status.max_tool_calls == 160
 
 def test_model_provider_tenant_override_is_isolated(tmp_path) -> None:
     """A tenant override must live in its own file, be visible only to that

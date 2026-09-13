@@ -3,6 +3,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
@@ -13,7 +15,6 @@ from netsec_control_plane.agent_runtime_config import (  # noqa: E402
 import netsec_control_plane.agent_worker_daemon as agent_worker_daemon  # noqa: E402
 from netsec_control_plane.subagent_profile_config import (  # noqa: E402
     LocalSubagentProfileConfigStore,
-    SubagentProfileOverride,
     SubagentProfileUpdate,
     effective_subagent_profiles,
     merge_profile_override,
@@ -206,3 +207,56 @@ def test_effective_subagent_profile_keeps_defaults_for_unoverridden_fields(tmp_p
     assert effective.required_tools == ("knowledge_search",)
     assert effective.skills == ("knowledge",)
     assert effective.max_tool_calls == 6
+
+
+def _context_window_for(role_profile: object):
+    from netsec_control_plane.agent_runtime import build_agent_runtime_context_window
+
+    return build_agent_runtime_context_window(
+        engagement_id="eng_context_window_test",
+        agent_role="evidence_judge",
+        current_phase="stage1",
+        assets=(),
+        assessment=None,
+        host_runs=(),
+        events=(),
+        role_profile=role_profile,
+        latest_context=None,
+    )
+
+
+def test_runtime_context_window_reports_the_role_ceiling_not_the_fallback() -> None:
+    """The snapshot used to report 32000 for every role.
+
+    ``build_agent_runtime_context_window`` read the role profile with
+    ``_dict()``, which returns ``{}`` for the role *status object* the
+    supervisor path passes in.  The window therefore fell back to the
+    historical 32000 default while the same API response's ``budget`` block
+    showed the real effective value, and the overflow ratio was computed
+    against the wrong denominator.
+    """
+
+    from netsec_control_plane.model_config import (
+        ModelProviderDefaults,
+        default_role_profile,
+        resolve_role_model_provider_status,
+    )
+
+    status = resolve_role_model_provider_status(
+        ModelProviderDefaults(
+            provider="deepseek_official",
+            backend="litellm",
+            model="deepseek-v4-flash",
+            base_url="https://api.deepseek.com",
+            auth_env="DEEPSEEK_API_KEY",
+        ),
+        default_role_profile("evidence_judge"),
+        environ={"DEEPSEEK_API_KEY": "secret"},
+    )
+
+    from_object = _context_window_for(status)
+    assert from_object.max_context_tokens == status.max_context_tokens == 65536
+
+    # The mapping form the per-task path passes must keep working.
+    from_mapping = _context_window_for({"max_context_tokens": 49152})
+    assert from_mapping.max_context_tokens == 49152

@@ -281,14 +281,22 @@ class ModelRoleProfileUpdate(BaseModel):
 # Model-window-driven budget policy.  Mature agent runtimes derive context,
 # output, per-run token and tool-call budgets from the active model's context
 # window instead of applying fixed role constants, so the same role profile
-# scales up automatically when a larger-window model is selected.  Explicit
-# role values remain respected as intentional lower caps where the role is
-# narrower than the model window; context/output are never allowed to exceed
-# the model window.
+# scales up automatically when a larger-window model is selected.  Two kinds of
+# bound live here and must not be confused:
+#
+# * physical caps -- context/output can never exceed the model's own window, so
+#   the smaller of (role value, window-derived value) wins;
+# * defaults for unset values -- the per-claim token budget and the per-claim
+#   tool-call budget are operator intent and are honoured exactly when set.
 MODEL_WINDOW_CONTEXT_FRACTION = 0.9
 MODEL_WINDOW_OUTPUT_FRACTION = 0.25
 MODEL_WINDOW_OUTPUT_CAP = 16384
-MODEL_WINDOW_BUDGET_MULTIPLIER = 10
+# A claim must be able to afford at least this many full-context requests, or it
+# stops on its first turn and immediately re-claims (the 280-checkpoint loop).
+# This is a sanity floor tied to the role's *own* context, not a window-scaled
+# override: every shipped role value sits above it.
+MODEL_WINDOW_MIN_FULL_REQUESTS = 2
+MODEL_WINDOW_BUDGET_FLOOR_TOKENS = 64_000
 MODEL_WINDOW_TOOL_CALL_FLOOR = 64
 MODEL_WINDOW_TOOL_CALL_DIVISOR = 512
 MODEL_WINDOW_TOOL_CALL_CAP = 2048
@@ -305,13 +313,25 @@ def _model_window_bounded_role_budget(
     """Bound a role profile budget by the active model context window.
 
     Returns ``(max_context_tokens, max_output_tokens, per_run_token_budget,
-    max_tool_calls)`` with model-driven defaults:
+    max_tool_calls)``.  The rule is deliberately split by *why* a bound exists:
 
-    - context uses at most 90% of the window (never above the model limit);
-    - output uses at most 25% of the window, capped at 16k tokens;
-    - per-run token budget is at least 10x the window (a full task can span
-      many turns without pausing on budget);
-    - tool-call budget scales with the window and never drops below 64.
+    - context uses at most 90% of the window and output at most 25% (capped at
+      16k): these are physical caps, so the smaller value wins;
+    - the per-claim token budget and the per-claim tool-call budget are operator
+      intent.  A role that says 250k tokens / 24 tool calls means exactly that;
+      the window only supplies a value when the profile leaves it unset.
+
+    An earlier version applied ``max(configured, derived)`` to both of those,
+    which silently replaced every role's setting: all eight roles resolved to
+    256 tool calls (the per-role 16/24/32 became dead keys), a knowledge task's
+    250k token stop became 1.31M, and the persistent run-agent ceiling -- 3x the
+    per-claim value -- was inflated by the same factor.  The Settings page kept
+    displaying the configured numbers the whole time, i.e. the control surface
+    reported one value and the runtime enforced another.
+
+    ``max_tool_calls=0`` stays the explicit "no per-claim cap" (persistent
+    run-agents still get their run-level ceiling from ``runner_helpers``);
+    ``None`` means "use the model-driven default".
 
     When the window is unknown, the role profile values are returned untouched
     so nothing becomes more restrictive than the operator configured.
@@ -327,14 +347,17 @@ def _model_window_bounded_role_budget(
     derived_output = max(1024, min(MODEL_WINDOW_OUTPUT_CAP, int(window * MODEL_WINDOW_OUTPUT_FRACTION)))
     bounded_output = min(max_output_tokens or derived_output, derived_output)
 
-    budget_floor = max(1024, int(window * MODEL_WINDOW_BUDGET_MULTIPLIER))
+    budget_floor = max(
+        MODEL_WINDOW_BUDGET_FLOOR_TOKENS,
+        int(bounded_context) * MODEL_WINDOW_MIN_FULL_REQUESTS,
+    )
     bounded_budget = max(per_run_token_budget or 0, budget_floor)
 
     derived_calls = min(
         MODEL_WINDOW_TOOL_CALL_CAP,
         max(MODEL_WINDOW_TOOL_CALL_FLOOR, int(window // MODEL_WINDOW_TOOL_CALL_DIVISOR)),
     )
-    bounded_calls = max(max_tool_calls or derived_calls, derived_calls)
+    bounded_calls = derived_calls if max_tool_calls is None else max_tool_calls
     return bounded_context, bounded_output, bounded_budget, bounded_calls
 
 
@@ -1155,6 +1178,12 @@ def litellm_available() -> bool:
 
 def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument:
     role_name = _validate_role(role)
+    # ``max_tool_calls`` is the per-claim ceiling (a persistent Host/ASM
+    # run-agent gets 3x that across its claims, and the engagement gets the
+    # operator's ``global_tool_call_budget``).  The numbers below are sized from
+    # recorded per-claim tool usage rather than picked round: measured p50/p90/
+    # p95/max were host_pentest 7/119/140/213, web_asset_intelligence 8/19/29/35,
+    # evidence_judge 21/-/-/24, knowledge 9/13/15/15.
     defaults: dict[ModelAgentRole, dict[str, int | float | str | None]] = {
         "supervisor": {
             "temperature": 0.2,
@@ -1208,7 +1237,10 @@ def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument
             "max_context_tokens": 65536,
             "max_output_tokens": 3072,
             "per_run_token_budget": 250000,
-            "max_tool_calls": 16,
+            # No recorded claim has been capped here; 16 was arbitrary and the
+            # sibling read-only role (evidence_judge) already outgrew the same
+            # number, so this one starts with headroom instead of repeating it.
+            "max_tool_calls": 32,
             "notes": "Independently reviews distilled Skills for evidence traceability, redaction, generalization and failure-path learning; never self-publishes.",
         },
         "evidence_judge": {
@@ -1217,7 +1249,11 @@ def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument
             "max_context_tokens": 65536,
             "max_output_tokens": 2048,
             "per_run_token_budget": 300000,
-            "max_tool_calls": 16,
+            # Measured across recorded runs: 4 claims, max 24 tool calls -- i.e.
+            # the old 16 silently truncated a real judging pass (the judge walks
+            # the evidence dossier one artifact at a time).  48 keeps ~2x
+            # headroom over the observed maximum.
+            "max_tool_calls": 48,
             "notes": "Separates banner/attempted/candidate from proven Command Primitive, L4, and L5 evidence.",
         },
         "report_writer": {
