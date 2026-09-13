@@ -39,9 +39,9 @@ import urllib.request
 
 from uuid import uuid4
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Query
 
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 
 from fastapi.staticfiles import StaticFiles
 
@@ -733,6 +733,7 @@ class _ReactSpaStaticFiles(StaticFiles):
         return response
 
 def _mount_operator_console(app: FastAPI) -> None:
+    _mount_artifact_preview(app)
     react_dist = _react_console_dist()
     if _react_console_index().exists():
         app.mount("/app", _ReactSpaStaticFiles(directory=react_dist, html=True), name="react_operator_console")
@@ -745,6 +746,60 @@ def _mount_operator_console(app: FastAPI) -> None:
             "NetSec Agent Web 构建产物不存在。请在 apps/web 执行 `npm ci && npm run build`，然后重启控制面。",
             status_code=503,
         )
+
+_ARTIFACT_PREVIEW_MEDIA = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+# Evidence screenshots are the only binary payload the console previews.  The
+# route is deliberately narrow: image suffixes only, inside the run artifact and
+# evidence roots, with a hard size cap.
+_ARTIFACT_PREVIEW_ROOTS = ("artifacts", "runtime/evidence", "evidence")
+_ARTIFACT_PREVIEW_MAX_BYTES = 12 * 1024 * 1024
+
+def _artifact_preview_candidate(workspace_root: Path, uri: str) -> Path | None:
+    cleaned = str(uri or "").strip().lstrip("/")
+    if not cleaned:
+        return None
+    parts = Path(cleaned).parts
+    if any(part in {"..", "~"} for part in parts):
+        return None
+    try:
+        candidate = (workspace_root / cleaned).resolve()
+    except OSError:
+        return None
+    for root in _ARTIFACT_PREVIEW_ROOTS:
+        try:
+            root_path = (workspace_root / root).resolve()
+        except OSError:
+            continue
+        if candidate == root_path or root_path in candidate.parents:
+            return candidate
+    return None
+
+def _mount_artifact_preview(app: FastAPI) -> None:
+    """Serve evidence screenshots so the console can render them inline.
+
+    Read-only, allow-listed by extension and confined to the workspace artifact
+    and evidence roots; everything else 404s without confirming existence.
+    """
+    workspace_root = Path(__file__).resolve().parents[3]
+
+    @app.get("/artifacts:raw", include_in_schema=False)
+    def artifact_raw(uri: str = Query("", max_length=1024)) -> FileResponse:
+        path = _artifact_preview_candidate(workspace_root, uri)
+        media_type = _ARTIFACT_PREVIEW_MEDIA.get(path.suffix.lower()) if path else None
+        if path is None or media_type is None or not path.is_file():
+            raise StarletteHTTPException(status_code=404, detail="artifact preview not available")
+        try:
+            if path.stat().st_size > _ARTIFACT_PREVIEW_MAX_BYTES:
+                raise StarletteHTTPException(status_code=413, detail="artifact too large to preview")
+        except OSError as exc:
+            raise StarletteHTTPException(status_code=404, detail="artifact preview not available") from exc
+        return FileResponse(path, media_type=media_type, headers={"Cache-Control": "private, max-age=300"})
 
 def _react_console_dist() -> Path:
     return Path(__file__).resolve().parents[3] / "apps" / "web" / "dist"

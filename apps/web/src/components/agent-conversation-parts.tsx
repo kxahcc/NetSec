@@ -317,7 +317,9 @@ export function ArtifactCardList({
         const uri = clean(ref.artifact_uri);
         const name = uri.split("/").pop() || uri;
         const mime = clean(ref.mime_type);
-        const isImage = mime.startsWith("image/");
+        const imageSuffix = /\.(png|jpe?g|webp|gif)$/i.test(name);
+        const isImage = mime.startsWith("image/") || imageSuffix;
+        const previewSrc = isImage ? `/artifacts:raw?uri=${encodeURIComponent(uri)}` : undefined;
         const preset = /\.json$/.test(name) ? "default" : /\.md$/.test(name) ? "markdown" : /\.(zip|tar|gz)$/.test(name) ? "zip" : /\.pdf$/.test(name) ? "pdf" : isImage ? "image" : "default";
         return (
           <FileCard
@@ -327,6 +329,7 @@ export function ArtifactCardList({
             size="small"
             icon={preset}
             type={isImage ? "image" : "file"}
+            src={previewSrc}
             description={
               <Space size={6} wrap>
                 {isImage ? <Tag color="processing">{L("generated.screenshot")}</Tag> : null}
