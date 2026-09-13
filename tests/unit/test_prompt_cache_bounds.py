@@ -821,3 +821,118 @@ def test_claim_boundary_prompt_is_an_append_of_the_previous_claim() -> None:
     claim_2 = _serialize([*prefix, *_claim_tail_messages(task_2, dynamic_2)])
     assert claim_2.startswith(claim_1)
     assert claim_2[len(claim_1) :].startswith(json.dumps(dynamic_2[0], ensure_ascii=False, separators=(",", ":")))
+
+
+def test_claimed_task_assembly_is_pointer_append_at_the_claim_boundary() -> None:
+    """The runner-level half of the append-only contract.
+
+    ``test_claim_boundary_prompt_is_an_append_of_the_previous_claim`` builds the
+    message list by hand.  This drives the real assembly instead and pins the
+    two numbers the claim boundary depends on:
+
+    * ``persist_from`` must point at this claim's volatile block, so the stable
+      prefix is never copied into the durable transcript (if it were, the next
+      claim would prepend a *second* copy of the prefix and every byte of the
+      transcript would miss); and
+    * ``baseline_prompt`` must be exactly ``[stable prefix][persisted turns]``,
+      i.e. the previous claim's whole request, which is what the provider's
+      prefix cache holds.
+    """
+
+    import netsec_control_plane.agent_worker_runner as runner
+    from netsec_control_plane.agent_worker_runner import (
+        AgentWorkerRunnerConfig,
+        _assemble_claimed_task_messages_and_tools,
+    )
+
+    class _Client:
+        def __init__(self) -> None:
+            self.posts: list[tuple[str, dict]] = []
+
+        def get_json(self, path: str, *args: object, **kwargs: object) -> dict:
+            return {}
+
+        def post_json(self, path: str, payload: dict) -> dict:
+            self.posts.append((path, payload))
+            return {}
+
+    class _Runtime:
+        registry = None
+
+        def fetch_test_identity_summaries(self) -> tuple:
+            return ()
+
+    def _serialize(messages: list[dict]) -> str:
+        return json.dumps(messages, ensure_ascii=False, separators=(",", ":"))
+
+    persisted_1 = [
+        {"role": "user", "content": json.dumps({"node": {"node_id": "web_access_validation"}})},
+        {"role": "assistant", "content": "probe", "tool_calls": []},
+        {"role": "tool", "tool_call_id": "call_1", "content": "HTTP/1.1 200 OK"},
+    ]
+    config = AgentWorkerRunnerConfig(
+        control_plane_url="http://127.0.0.1:8000",
+        engagement_id="eng-cache-contract",
+        actor_id="test",
+    )
+    envelope = _node_claim_envelope("web_access_validation", "web_access_refs")
+    task_1 = {
+        "task_id": "task.host.run_agent",
+        "agent_role": "host_pentest",
+        "worker_kind": "host_pentest",
+        "objective": "probe",
+        "metadata": {
+            "host_stage_run_agent": True,
+            "host_stage_node": "web_access_validation",
+            runner._PERSISTED_TRANSCRIPT_KEY: persisted_1,
+        },
+    }
+
+    messages, _tools, _first_turn, _schema_hash, _task, assembly = (
+        _assemble_claimed_task_messages_and_tools(
+            envelope,
+            task_1,
+            config,
+            _Runtime(),
+            _Client(),
+            "/engagements/eng-cache-contract/agent-runtime/tasks/task.host.run_agent",
+            "lease_1",
+            "worker_1",
+            "holder_1",
+            "exec_1",
+        )
+    )
+
+    persist_from = int(assembly["persist_from"])
+    # Layout: [stable prefix][durable transcript][this claim's volatile block].
+    # Persistence starts at the volatile block, so the durable transcript ends
+    # exactly where the volatile block begins and the prefix is never persisted.
+    transcript_start = persist_from - len(persisted_1)
+    assert transcript_start > 0
+    assert messages[transcript_start:persist_from] == persisted_1
+    stable_prefix = messages[:transcript_start]
+    assert all(message not in stable_prefix for message in persisted_1)
+    volatile_block = messages[persist_from:]
+    assert volatile_block
+    # The provider cached the previous claim's whole request, which is exactly
+    # [stable prefix][durable transcript]:
+    assert assembly["baseline_prompt"] == _serialize(messages[:persist_from])
+    # ...and the runner's own instrument must classify this claim's first
+    # request as an append of it, not as a changed head/middle.  (Serialising a
+    # JSON array turns the previous request's trailing "]" into ",", which is
+    # why the comparison runs through the same tolerance the diagnostics use.)
+    from netsec_control_plane.runner_helpers import (
+        _prompt_prefix_diagnostics,
+        prompt_segment_names,
+    )
+
+    boundary, _ = _prompt_prefix_diagnostics(
+        messages,
+        assembly["baseline_prompt"],
+        segments=prompt_segment_names(messages),
+        baseline_kind="previous_claim",
+    )
+    assert boundary["divergence"] == "appended", boundary["divergence"]
+    assert boundary["prefix_ratio"] >= 0.99, boundary["prefix_ratio"]
+    assert boundary["head"]["stable"] is True
+    assert volatile_block  # the claim still carries its own volatile tail
