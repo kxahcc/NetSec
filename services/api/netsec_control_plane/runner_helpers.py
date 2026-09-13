@@ -299,6 +299,11 @@ def _subagent_budget_explicit(task: dict[str, Any]) -> bool:
 # run-level ceiling are required or the run is effectively unbounded.
 RUN_AGENT_BUDGET_MULTIPLIER = 3
 DEFAULT_PER_CLAIM_TOOL_CALLS = 256
+# Used only when the provider declares no per-claim token budget: without a
+# fallback the run-level token rule is inert (``0`` meant "no per-claim cap"),
+# which is how a single Stage 1 run reached 5.28M total tokens while staying
+# under the operator's *uncached*-token budget.
+DEFAULT_PER_CLAIM_LLM_TOKENS = 250_000
 
 
 def is_persistent_run_agent(task: dict[str, Any] | None) -> bool:
@@ -324,7 +329,7 @@ def _run_agent_budget_blocker(task: dict[str, Any], provider_meta: dict[str, Any
     if not is_persistent_run_agent(task):
         return ""
     metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-    per_claim = safe_int(provider_meta.get("per_run_token_budget"), default=0)
+    per_claim = safe_int(provider_meta.get("per_run_token_budget"), default=0) or DEFAULT_PER_CLAIM_LLM_TOKENS
     used = safe_int(metadata.get("run_cumulative_llm_tokens"), default=0)
     if per_claim > 0 and used >= per_claim * RUN_AGENT_BUDGET_MULTIPLIER:
         return "run_token_budget_exhausted"

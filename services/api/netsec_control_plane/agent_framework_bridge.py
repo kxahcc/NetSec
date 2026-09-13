@@ -3091,6 +3091,29 @@ def _operator_intent(explicit_goal: str, events: tuple[AgentEvent, ...], engagem
     return f"Continue authorized NetSec V2 engagement for {roots}."
 
 
+def _stage1_discovery_attempted(events: tuple[AgentEvent, ...]) -> bool:
+    """Has Stage 1 already tried deterministic passive discovery?
+
+    Used to guarantee discovery runs before Web surface assessment *without*
+    creating a loop when discovery cannot run (tools missing, dry-run, ...).
+    """
+
+    for event in events:
+        event_type = str(getattr(event, "event_type", "") or "")
+        if event_type in {
+            "passive_discovery.completed",
+            "passive_discovery.bootstrap_completed",
+            "passive_discovery.bootstrap_failed",
+        }:
+            return True
+        if event_type == "agent_framework.service_handler_executed":
+            payload = getattr(event, "payload", None)
+            node_id = str((payload or {}).get("node_id") or "") if isinstance(payload, dict) else ""
+            if node_id == "web_asset_discovery":
+                return True
+    return False
+
+
 def _derive_current_node_and_phase(
     *,
     candidate_asset_ids: tuple[str, ...],
@@ -3124,6 +3147,18 @@ def _derive_current_node_and_phase(
     # still unmeasured would otherwise be dropped from target selection and
     # the Web branch would never run.
     if approved_asset_ids and approved_unmeasured_ids:
+        # Discovery must run before Web surface assessment.  The deterministic
+        # passive-discovery bootstrap is only fired from the
+        # ``web_asset_discovery`` node, so short-circuiting straight here meant
+        # subfinder/amass never ran for a URL scope and every ownership
+        # criterion stayed empty (recorded: r1/r4 emitted no
+        # ``passive_discovery.completed`` at all, and the ASM ownership gate
+        # could only report "skipped").  Bounded on purpose: once a discovery
+        # pass or a ``web_asset_discovery`` attempt is on record we fall
+        # through, so a scope where discovery cannot run still progresses
+        # instead of looping on the node.
+        if not _stage1_discovery_attempted(events):
+            return "web_asset_discovery", "asset_discovery"
         return "web_surface_assessment", "web_surface_assessment"
     if assessment is not None:
         return "stage1_summary", "stage1_summary"

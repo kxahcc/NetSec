@@ -308,7 +308,12 @@ def _edges() -> tuple[AgentGraphEdge, ...]:
         ),
         AgentGraphEdge(
             source="asset_review",
-            target="asm_depth_assessment",
+            # Convention (see web_asset_discovery / host_pentest): a pending
+            # service handler parks the graph instead of advancing.  This edge
+            # previously pointed at asm_depth_assessment, so the declared
+            # orchestration said "proceed into depth work while the node's
+            # service handler is still pending" -- the opposite of the router.
+            target="END",
             condition="service_handler_pending",
             framework_target="langgraph_conditional_edge",
         ),
