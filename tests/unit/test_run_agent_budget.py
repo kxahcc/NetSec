@@ -1,0 +1,71 @@
+"""Every persistent run-agent needs a run-level budget.
+
+The provider per-claim budget resets on every claim, so a run-agent that is
+re-claimed repeatedly was effectively unbounded.  The run-level accounting and
+ceiling existed but were wired to ``host_stage_run_agent`` only; a recorded
+Stage 1 (ASM) acceptance run therefore burned 5,279,473 tokens / 595 tool calls
+over 2h46m.  These tests pin the broader contract.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_control_plane.runner_helpers import (  # noqa: E402
+    DEFAULT_PER_CLAIM_TOOL_CALLS,
+    RUN_AGENT_BUDGET_MULTIPLIER,
+    _run_agent_budget_blocker,
+    is_persistent_run_agent,
+)
+
+PROVIDER = {"per_run_token_budget": 1000, "max_tool_calls": 10}
+
+
+def test_both_run_agent_kinds_are_recognised() -> None:
+    assert is_persistent_run_agent({"metadata": {"host_stage_run_agent": True}})
+    assert is_persistent_run_agent({"metadata": {"asm_depth_run_agent": True}})
+    assert not is_persistent_run_agent({"metadata": {}})
+    assert not is_persistent_run_agent({"metadata": {"worker_kind": "web_surface"}})
+    assert not is_persistent_run_agent(None)
+
+
+def test_stage1_run_agent_is_bounded_by_tokens_and_tool_calls() -> None:
+    asm = {"metadata": {"asm_depth_run_agent": True}}
+    assert _run_agent_budget_blocker({**asm, "metadata": {"asm_depth_run_agent": True, "run_cumulative_llm_tokens": 100}}, PROVIDER) == ""
+    assert (
+        _run_agent_budget_blocker(
+            {"metadata": {"asm_depth_run_agent": True, "run_cumulative_llm_tokens": 1000 * RUN_AGENT_BUDGET_MULTIPLIER}},
+            PROVIDER,
+        )
+        == "run_token_budget_exhausted"
+    )
+    assert (
+        _run_agent_budget_blocker(
+            {"metadata": {"asm_depth_run_agent": True, "run_cumulative_tool_calls": 10 * RUN_AGENT_BUDGET_MULTIPLIER}},
+            PROVIDER,
+        )
+        == "run_tool_call_budget_exhausted"
+    )
+
+
+def test_a_run_agent_without_a_provider_tool_cap_still_gets_one() -> None:
+    """"max_tool_calls=0" must not mean "unbounded" for a persistent run."""
+
+    blocker = _run_agent_budget_blocker(
+        {"metadata": {"asm_depth_run_agent": True, "run_cumulative_tool_calls": DEFAULT_PER_CLAIM_TOOL_CALLS * RUN_AGENT_BUDGET_MULTIPLIER}},
+        {"per_run_token_budget": 0, "max_tool_calls": 0},
+    )
+    assert blocker == "run_tool_call_budget_exhausted"
+
+
+def test_non_run_agent_tasks_are_not_affected() -> None:
+    blocker = _run_agent_budget_blocker(
+        {"metadata": {"run_cumulative_llm_tokens": 10**9, "run_cumulative_tool_calls": 10**6}},
+        PROVIDER,
+    )
+    assert blocker == ""

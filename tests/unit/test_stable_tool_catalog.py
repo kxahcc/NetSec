@@ -99,8 +99,12 @@ def test_switch_off_keeps_the_node_scoped_default() -> None:
     assert stable != default, "stable_tool_catalog=False must not silently enable the stable catalogue"
 
 
-def test_runtime_defaults_ship_the_switch_off() -> None:
+def test_runtime_defaults_ship_the_switch_on() -> None:
+    """The stabilised catalogue ships ON: it is the cache-prefix fix, and it is
+    only safe because it is a strict superset of every node-scoped catalogue."""
+
     raw = yaml.safe_load((ROOT / "configs" / "runtime.defaults.yaml").read_text(encoding="utf-8"))
-    assert (raw.get("run") or {}).get("stable_tool_catalog") is False, (
-        "run.stable_tool_catalog must default to false so a fresh checkout behaves exactly as before"
+    assert (raw.get("run") or {}).get("stable_tool_catalog") is True, (
+        "run.stable_tool_catalog must default to true; the provider caches the "
+        "tool schemas, so a node-scoped catalogue cold-starts every node change"
     )

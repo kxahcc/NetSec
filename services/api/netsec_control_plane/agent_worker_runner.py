@@ -132,6 +132,7 @@ from .runner_helpers import (
     _resource_read_summary,
     _risk_mode_from_context,
     _run_agent_budget_blocker,
+    is_persistent_run_agent,
     _run_agent_node_model_hint,
     _safe_float,
     _safe_worker_error_message,
@@ -1291,11 +1292,19 @@ def _run_claimed_task_impl(
         # --- Phase 1/5: turn preflight (run/tool/token budget, steering, compaction, replan) ---
         if run_budget_blocker:
             final_status = "blocked"
+            _used_tokens = safe_int(
+                (task.get("metadata") or {}).get("run_cumulative_llm_tokens"), default=0
+            )
+            _used_tools = safe_int(
+                (task.get("metadata") or {}).get("run_cumulative_tool_calls"), default=0
+            )
             final_summary = _localized(
                 envelope,
-                f"Host run 已耗尽 run 级 token 预算（{safe_int((task.get('metadata') or {}).get('run_cumulative_llm_tokens'), default=0)} tokens），已暂停等待操作员审核。",
-                f"Host run exhausted its run-level token budget "
-                f"({safe_int((task.get('metadata') or {}).get('run_cumulative_llm_tokens'), default=0)} tokens); paused for operator review.",
+                f"本次 run 已耗尽 run 级预算（{_used_tokens} tokens / {_used_tools} 次工具调用，"
+                f"触发：{run_budget_blocker}），已暂停等待操作员审核。",
+                f"This run exhausted its run-level budget "
+                f"({_used_tokens} tokens / {_used_tools} tool calls; trigger: {run_budget_blocker}); "
+                "paused for operator review.",
             )
             final_next_action = _localized(
                 envelope,
@@ -4585,16 +4594,22 @@ def _post_tool_loop_turn(
     # model_provider error and the retry loop repeated the same mistake.
     turn_index = max(1, safe_int(turn_index, default=1))
     task_metadata_for_meta = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-    if bool(task_metadata_for_meta.get("host_stage_run_agent")):
-        # Run-level cumulative token accounting lives on the persistent
-        # run-agent task so it survives across claims.  The provider
-        # per_run_token_budget is per-claim only; without this accumulator a
-        # long Host run can burn tens of millions of tokens uncontrolled.
+    if is_persistent_run_agent(task):
+        # Run-level cumulative accounting lives on the persistent run-agent
+        # task so it survives across claims.  The provider
+        # ``per_run_token_budget`` / ``max_tool_calls`` are per-claim only;
+        # without this accumulator a long run burns unboundedly (recorded:
+        # 5.28M tokens / 595 tool calls on one Stage 1 run).
         usage_meta = (metadata or {}).get("usage")
         usage_tokens = _usage_total_tokens(usage_meta if isinstance(usage_meta, dict) else {})
+        run_meta = dict(metadata or {})
         if usage_tokens > 0:
             prev_used = safe_int(task_metadata_for_meta.get("run_cumulative_llm_tokens"), default=0)
-            metadata = {**(metadata or {}), "run_cumulative_llm_tokens": prev_used + usage_tokens}
+            run_meta["run_cumulative_llm_tokens"] = prev_used + usage_tokens
+        if bounded_tool_calls:
+            prev_calls = safe_int(task_metadata_for_meta.get("run_cumulative_tool_calls"), default=0)
+            run_meta["run_cumulative_tool_calls"] = prev_calls + len(bounded_tool_calls)
+        metadata = run_meta
     return client.post_json(
         f"{task_path}/tool-loop:turn",
         {

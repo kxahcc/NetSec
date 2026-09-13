@@ -161,6 +161,7 @@ __all__ = [
     '_risk_mode_from_context',
     '_role_required_tool_ids',
     '_run_agent_budget_blocker',
+    'is_persistent_run_agent',
     '_run_agent_node_model_hint',
     '_safe_float',
     '_safe_worker_error_message',
@@ -292,24 +293,45 @@ def _subagent_budget_explicit(task: dict[str, Any]) -> bool:
         _safe_float(budget.get(key), default=0.0) > 0
         for key in ("max_wall_clock_seconds", "max_tool_wall_clock_seconds")
     )
+# A run-agent is a persistent task whose metadata survives across claims
+# (Host proof-loop and Stage 1 depth recon today; more stages later).  The
+# per-claim provider budget resets every claim, so run-level accounting and a
+# run-level ceiling are required or the run is effectively unbounded.
+RUN_AGENT_BUDGET_MULTIPLIER = 3
+DEFAULT_PER_CLAIM_TOOL_CALLS = 256
+
+
+def is_persistent_run_agent(task: dict[str, Any] | None) -> bool:
+    """True when ``task`` is a persistent run-agent (Host *or* Stage 1/ASM)."""
+
+    if not isinstance(task, dict):
+        return False
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    return bool(metadata.get("host_stage_run_agent") or metadata.get("asm_depth_run_agent"))
+
+
 def _run_agent_budget_blocker(task: dict[str, Any], provider_meta: dict[str, Any]) -> str:
     """Return a blocker when the persistent run agent exceeded its run budget.
 
-    The provider ``per_run_token_budget`` is per-claim only; a Host run is a
+    The provider ``per_run_token_budget`` is per-claim only; a run-agent is a
     sequence of claims, so without run-level accounting a run can burn many
-    claims' worth of tokens uncontrolled.  Run budget defaults to 3x the
-    per-claim budget (Strix-style budget_pause), applied only to the
-    host_stage_run_agent task whose metadata persists across claims.
+    claims' worth of tokens uncontrolled.  This used to be wired to
+    ``host_stage_run_agent`` alone, so a Stage 1 (ASM) run-agent had no
+    run-level budget at all -- a recorded acceptance run burned 5.28M tokens
+    over 2h46m because every re-claim reset the per-claim budget.  It now
+    covers every persistent run-agent, for tokens *and* tool calls.
     """
+    if not is_persistent_run_agent(task):
+        return ""
     metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-    if not metadata.get("host_stage_run_agent"):
-        return ""
     per_claim = safe_int(provider_meta.get("per_run_token_budget"), default=0)
-    if per_claim <= 0:
-        return ""
     used = safe_int(metadata.get("run_cumulative_llm_tokens"), default=0)
-    if used >= per_claim * 3:
+    if per_claim > 0 and used >= per_claim * RUN_AGENT_BUDGET_MULTIPLIER:
         return "run_token_budget_exhausted"
+    per_claim_tools = safe_int(provider_meta.get("max_tool_calls"), default=0) or DEFAULT_PER_CLAIM_TOOL_CALLS
+    used_tools = safe_int(metadata.get("run_cumulative_tool_calls"), default=0)
+    if per_claim_tools > 0 and used_tools >= per_claim_tools * RUN_AGENT_BUDGET_MULTIPLIER:
+        return "run_tool_call_budget_exhausted"
     return ""
 def _apply_subagent_token_budget(provider_meta: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
     """Merge the profile token cap into the provider's per-run budget."""

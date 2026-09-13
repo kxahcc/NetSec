@@ -3,6 +3,41 @@ import { Button, Select, Space, Typography } from "antd";
 
 import { Badge } from "./ui";
 import { compact, runtimeTaskTone } from "../ui-format";
+
+/**
+ * Copy for a turn that carries a reflection/repair request.
+ *
+ * This used to be a nested ternary in which ``ready``, ``deferred``,
+ * ``waiting_user``, ``blocked`` and ``failed`` ALL rendered
+ * "正在自动重试，无需操作" — so a run that had exhausted its retries or was
+ * parked on an operator gate told the operator to do nothing.  Each terminal
+ * state now says what it actually means.
+ */
+function reflectionCopyKey(
+  status: string,
+  contextTimeout: boolean,
+  contextRetryCount: number,
+): string {
+  if (contextTimeout) {
+    return contextRetryCount > 0 ? "generated.systemRetryExhausted" : "generated.retryAvailable";
+  }
+  switch (status) {
+    case "ready":
+      return "generated.ready";
+    case "completed":
+      return "generated.repairSuggestions";
+    case "deferred":
+      return "generated.autoRetrying";
+    case "waiting_user":
+      return "generated.waitingUser";
+    case "blocked":
+      return "generated.blocked.5cc2193c";
+    case "failed":
+      return "generated.failed.a15f8ba3";
+    default:
+      return "generated.repairRequired";
+  }
+}
 import { actionRequestPresentation } from "../product/action-request-presentation";
 import {
   actorLabel,
@@ -1337,17 +1372,7 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
       timeoutHint,
       turn.reflection_required
         ? L(
-            contextTimeout
-              ? contextRetryCount > 0
-                ? "generated.systemRetryExhausted"
-                : "generated.retryAvailable"
-              : turn.status === "ready"
-                ? "generated.autoRetrying"
-              : turn.status === "completed"
-                ? "generated.repairSuggestions"
-              : turn.status === "deferred" || turn.status === "waiting_user" || turn.status === "blocked" || turn.status === "failed"
-                ? "generated.autoRetrying"
-                : "generated.repairRequired",
+            reflectionCopyKey(String(turn.status), contextTimeout, contextRetryCount),
           )
         : "",
       turn.judge_required ? L("generated.evidenceJudgeRequired") : "",

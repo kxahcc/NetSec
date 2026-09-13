@@ -112,7 +112,13 @@ run:
   # model is the role's phase union with phase-independent ordering, so one run
   # sends byte-identical tool schemas from the first node to the last and the
   # provider prefix cache survives node advances.  Off: previous behaviour.
-  stable_tool_catalog: false
+  # ON: the provider caches the whole request prefix (tool schemas included),
+  # so a node-scoped catalogue made every node change a cold start (measured:
+  # cross-claim turn-1 cache hits fell to ~13.7k tokens).  Safe now that the
+  # stabilised catalogue is a strict superset of every node-scoped one (it adds
+  # 4 tools for Stage 1 and 0 for Host); set false to restore the old
+  # node-scoped behaviour.
+  stable_tool_catalog: true
   tool_client_mode: native
   interactive_attack_surface_selection: true
   attack_surface_focus:
