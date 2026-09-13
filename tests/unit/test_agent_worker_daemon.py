@@ -1047,3 +1047,57 @@ def test_daemon_honors_uncached_token_budget() -> None:
     )
     assert summaries == []
     assert tasks == ()
+
+
+def test_enabled_pool_without_a_graph_generation_starts_one_once() -> None:
+    """A pool that was enabled but never started the graph must not stall silently.
+
+    Live finding (2026-09-14): ``operator-intake:commit`` only starts the
+    authoritative graph when ``run_initial_discovery`` is true.  A client that
+    read that flag literally created an engagement whose only tasks were UI
+    projections -- never claimable by design -- so the pool sat enabled with
+    nothing running and no error anywhere.
+    """
+
+    from netsec_control_plane.agent_worker_daemon import (
+        AgentWorkerDaemon,
+        AgentWorkerDaemonConfig,
+    )
+
+    posts: list[tuple[str, dict[str, object]]] = []
+
+    class _KickoffClient:
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            posts.append((path, payload))
+            return {}
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000"))
+    projection_rows = [
+        {
+            "task_id": "task.web.passive.eng-1",
+            "status": "ready",
+            "metadata": {"source": "derived_projection", "execution_owner": "projection_only"},
+        }
+    ]
+    daemon._kick_off_unstarted_pool_graph(
+        _KickoffClient(), engagement_id="eng-kickoff-1", rows=projection_rows
+    )
+    assert len(posts) == 1
+    path, payload = posts[0]
+    assert path.endswith("/engagements/eng-kickoff-1/agent-framework/graph:run")
+    assert payload["handler_mode"] == "production_plan"
+    assert payload["require_langgraph"] is True
+
+    # Debounced: a graph that refuses to start must not spin the poll loop.
+    daemon._kick_off_unstarted_pool_graph(
+        _KickoffClient(), engagement_id="eng-kickoff-1", rows=projection_rows
+    )
+    assert len(posts) == 1
+
+    # A live generation is never pre-empted.
+    daemon._kick_off_unstarted_pool_graph(
+        _KickoffClient(),
+        engagement_id="eng-kickoff-2",
+        rows=[{"task_id": "t", "status": "running"}],
+    )
+    assert len(posts) == 1

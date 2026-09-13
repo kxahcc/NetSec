@@ -1447,6 +1447,13 @@ class OperatorIntakeCommitResponse(BaseModel):
     agent_worker: dict[str, Any] | None = None
     confirmed_seed_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
     graph_start_error: str = ""
+    # Committing an engagement does not by itself start anything: the
+    # authoritative graph run is triggered by ``run_initial_discovery`` (the
+    # console always sends true) or later by the worker pool.  Reporting it
+    # explicitly keeps a caller from believing a run is under way when the
+    # engagement is only holding UI projection tasks.
+    graph_started: bool = False
+    graph_start_skipped_reason: str = ""
 
 class OperatorConversationTurn(BaseModel):
     model_config = ConfigDict(extra="forbid")

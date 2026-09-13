@@ -302,6 +302,9 @@ class AgentWorkerDaemon:
         # Idle graph advance state is per-engagement: a no-op advance in one
         # engagement must never block another engagement's generation close.
         self._last_idle_graph_advance_at: dict[str, float] = {}
+        # "Pool enabled but the authoritative graph was never started" kickoff
+        # debounce (see _kick_off_unstarted_pool_graph).
+        self._last_pool_kickoff_at: dict[str, float] = {}
         self._last_idle_host_advance_at: dict[str, float] = {}
         self._last_idle_host_terminal_at: dict[str, float] = {}
         self._last_worker_completion_at: dict[str, float] = {}
@@ -1728,6 +1731,63 @@ class AgentWorkerDaemon:
                 # lifetime so a finished run is never re-advanced again.
                 self._host_run_terminal_latched.add(run_id)
 
+    def _kick_off_unstarted_pool_graph(
+        self,
+        client: UrlLibJsonHttpClient,
+        *,
+        engagement_id: str,
+        rows: Any,
+    ) -> None:
+        """Start the authoritative graph for a pool that was enabled but never ran.
+
+        Enabling the worker pool is the operator's "go".  Before this the run
+        only started from ``operator-intake:commit`` with
+        ``run_initial_discovery=True`` -- a flag whose name reads like "also run
+        the deterministic discovery lane".  A client that set it false (a
+        reasonable reading) got an engagement holding only UI projection tasks,
+        which are deliberately never claimable, so the run stalled in silence:
+        no ready-task error, no blocker, nothing in the response.  Observed live
+        on 2026-09-14 while starting a controlled run.
+
+        Guards: never when a task is active (a real generation is in flight),
+        never for a project with an existing generation (``global_rows`` empty
+        is the caller's precondition), and at most once per five minutes so a
+        graph that refuses to start cannot spin the poll loop.
+        """
+
+        if not isinstance(rows, list):
+            return
+        active_statuses = {"running", "waiting_user", "blocked", "deferred"}
+        if any(
+            str(row.get("status") or "").strip().lower() in active_statuses
+            for row in rows
+            if isinstance(row, dict)
+        ):
+            return
+        now = time.monotonic()
+        if now - self._last_pool_kickoff_at.get(engagement_id, 0.0) < 300.0:
+            return
+        self._last_pool_kickoff_at[engagement_id] = now
+        try:
+            client.post_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-framework/graph:run",
+                {
+                    "actor_id": "embedded_agent_worker",
+                    "max_nodes": 24,
+                    "require_langgraph": True,
+                    "handler_mode": "production_plan",
+                    "reason": "worker pool enabled with no graph generation yet; starting the authoritative Agent graph",
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - one kickoff failure must not break the poll
+            print(
+                f"[daemon] pool-kickoff {engagement_id}: graph:run failed: {type(exc).__name__}: {exc}",
+                flush=True,
+            )
+            return
+        print(f"[daemon] pool-kickoff {engagement_id}: started the authoritative graph", flush=True)
+
+
     def _continue_idle_global_graph(
         self,
         client: UrlLibJsonHttpClient,
@@ -1766,6 +1826,10 @@ class AgentWorkerDaemon:
         global_rows = [row for row in rows if isinstance(row, dict) and _is_global_graph_runtime_task(row)]
         if not global_rows:
             print(f"[daemon] idle-advance {engagement_id}: no global graph tasks", flush=True)
+            # An enabled pool whose graph never started is not "idle": it is a
+            # run that will never happen.  Start it (once) instead of printing
+            # a line nobody reads.
+            self._kick_off_unstarted_pool_graph(client, engagement_id=engagement_id, rows=rows)
             return
         statuses = {str(row.get("status") or "").strip().lower() for row in global_rows}
         terminal = {"completed", "failed", "cancelled", "blocked"}

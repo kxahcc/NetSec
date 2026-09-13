@@ -96,6 +96,11 @@ class OperatorIntakeCommitRequest(OperatorIntakeRequest):
     model_config = ConfigDict(extra="forbid")
 
     seed_candidate_assets: bool = True
+    # Despite the name, this is the trigger for the *authoritative Agent graph
+    # run* on commit (the Web console always sends true): with it false the
+    # engagement is created but nothing executes until the worker pool starts
+    # the graph itself.  The commit response reports which of the two happened
+    # via ``graph_started`` / ``graph_start_skipped_reason``.
     run_initial_discovery: bool = False
     # Existing API clients may depend on the historical synchronous response.
     # The Web product opts out so task creation returns immediately and the

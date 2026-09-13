@@ -563,6 +563,17 @@ def register_platform_routes(
             agent_worker=agent_worker,
             confirmed_seed_asset_ids=confirmed_seed_asset_ids,
             graph_start_error=graph_start_error,
+            graph_started=bool(graph_execution is not None and not graph_start_error),
+            graph_start_skipped_reason=(
+                graph_start_error
+                if graph_start_error
+                else ""
+                if request.run_initial_discovery
+                else (
+                    "run_initial_discovery=false: no authoritative graph was started; "
+                    "the worker pool will start it once the pool is enabled"
+                )
+            ),
         )
     @app.post("/agent-tools:inspect", response_model=AgentToolCapabilityCatalog)
     def inspect_agent_tools(request: AgentToolCatalogRequest) -> AgentToolCapabilityCatalog:
