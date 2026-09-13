@@ -139,9 +139,15 @@ def audit_config_keys() -> list[str]:
     except Exception:  # noqa: BLE001
         return ["(skipped: PyYAML unavailable)"]
 
+    # Count a read from every legitimate reader, legacy included (see
+    # CONFIG_READER_DIRS): a key the CLI orchestrator still consumes is not an
+    # unread key.  Searching only SERVICE_DIRS mislabels every nested key that
+    # ``agent/core/config.py`` reads (it does ``run_raw.get("max_llm_turns")``,
+    # never the dotted ``run.max_llm_turns`` literal) as dead, which drowns the
+    # findings that matter.
     code = "\n".join(
         path.read_text(encoding="utf-8-sig")
-        for path in _python_files((*SERVICE_DIRS, ROOT / "scripts"))
+        for path in _python_files((*CONFIG_READER_DIRS, ROOT / "scripts"))
     )
     findings: list[str] = []
     for config in CONFIG_FILES:

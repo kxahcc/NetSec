@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from netsec_v2_contracts import AgentEvent, Asset, EvidenceReference, HostRunRecord, ScopePolicySnapshot
+from netsec_v2_contracts import AgentEvent, Asset, HostRunRecord, ScopePolicySnapshot
 
 from agent.core.common import dedupe_strings
 
@@ -3116,14 +3116,6 @@ def _finding_remediation(finding: Any) -> str:
         if condition(haystack, category):
             return remediation
     return "Triage the candidate with its evidence refs, assign an owner, and require higher-grade proof before treating it as compromise."
-
-
-def _target_label(ref: EvidenceReference) -> str:
-    binding = ref.target_binding
-    for value in (binding.url, binding.domain, binding.ip, binding.service, binding.run_id, binding.asset_id):
-        if value:
-            return str(value)
-    return "-"
 
 
 def _host_run_target(run: HostRunRecord) -> str:

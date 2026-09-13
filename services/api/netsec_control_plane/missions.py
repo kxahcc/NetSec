@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from typing import Any
 
@@ -171,15 +170,6 @@ def _skill_name_from_command(command: Any) -> str:
         if text.startswith("name="):
             return text.split("=", 1)[1].strip().strip('"').strip("'")
     return ""
-
-
-def _skill_name_from_summary(summary: str) -> str:
-    try:
-        data = json.loads(summary)
-        skill = data.get("skill") or {}
-        return str(skill.get("name") or "").strip()
-    except Exception:  # noqa: BLE001 - display-only best effort
-        return ""
 
 
 def build_mission_control_projection(
