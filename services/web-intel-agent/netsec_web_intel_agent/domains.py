@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ipaddress
+
 """Small registrable-domain helpers used by intake and passive discovery.
 
 The system intentionally avoids a full Public Suffix List dependency.  The
@@ -87,10 +89,25 @@ def registrable_domain(host: str) -> str:
 
 
 def is_subdomain(host: str) -> bool:
-    """Return True when ``host`` is not the registrable domain itself."""
+    """Return True when ``host`` is a subdomain of a registrable domain.
 
+    An IP address (or CIDR) is never a subdomain.  Public-suffix logic applied
+    to ``192.168.78.1`` yields the bogus registrable domain ``78.1``, which made
+    intake register ``subdomain 192.168.78.1`` nodes; the rest of the pipeline
+    then had to filter that data-quality noise back out
+    (``stage2_readiness._is_ip_valued_subdomain``).
+    """
+
+    text = str(host or "").strip().rstrip(".")
+    if not text:
+        return False
     try:
-        normalized = normalize_domain(host)
+        ipaddress.ip_address(text.split("/", 1)[0])
+        return False
+    except ValueError:
+        pass
+    try:
+        normalized = normalize_domain(text)
     except ValueError:
         return False
     return registrable_domain(normalized) != normalized

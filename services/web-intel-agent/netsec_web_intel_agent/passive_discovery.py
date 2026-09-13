@@ -118,6 +118,14 @@ class ScopeSeedConnector:
         relations: list[AssetRelation] = []
         source_id = f"scope:{seed.scope_snapshot_id}"
         for domain in seed.root_domains:
+            # A scope seed that is an IP literal is not a domain asset; typing it
+            # as ROOT_DOMAIN/SUBDOMAIN would publish a fake node in the asset
+            # graph.  Such seeds already belong to the CIDR/IP scope lane.
+            try:
+                ipaddress.ip_address(str(domain).split("/", 1)[0])
+                continue
+            except ValueError:
+                pass
             asset_type = AssetType.SUBDOMAIN if is_subdomain(domain) else AssetType.ROOT_DOMAIN
             discoveries.append(
                 DiscoveredAsset(
