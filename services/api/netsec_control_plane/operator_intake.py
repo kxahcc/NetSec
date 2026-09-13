@@ -61,6 +61,11 @@ class OperatorIntakeRequest(BaseModel):
     deep_test_target_budget: int | None = Field(default=None, ge=0, le=100)
     auto_approve_candidates: bool | None = None
     objectives: str = Field(default="", max_length=4000)
+    # Human-readable project name.  The Web composer does not collect one, so
+    # an empty value is filled with a derived default at plan time; without it
+    # every intake-created engagement shows as its internal ``eng_...`` id in
+    # the console and task centre.
+    title: str = Field(default="", max_length=200)
     lab_profile_ref: str = Field(default="", max_length=500)
     lab_profile_content: str = Field(default="", max_length=200_000)
     response_language: ResponseLanguage = "en-US"
@@ -296,11 +301,21 @@ def build_operator_intake_plan(
             asns=asns,
         )
     )
+    start_phase = intake_route.recommended_start_phase if request.preferred_start_phase == "auto" else request.preferred_start_phase
+    inferred_intent = _intent_for_start_phase(start_phase)
     engagement_request = EngagementCreateRequest(
         # Planning a natural-language request creates a fresh user task by
         # default. The Web client passes this planned ID back to commit as an
         # idempotency key; identical prompts must not reopen historical tasks.
         engagement_id=request.engagement_id or _new_engagement_id(),
+        title=_engagement_title_for_plan(
+            request,
+            inferred_intent=inferred_intent,
+            targets=targets,
+            root_urls=root_urls,
+            root_domains=root_domains,
+            cidrs=cidrs,
+        ),
         root_domains=root_domains,
         root_urls=root_urls,
         cidrs=cidrs,
@@ -311,8 +326,6 @@ def build_operator_intake_plan(
         lab_profile_ref=request.lab_profile_ref,
         lab_profile_content=request.lab_profile_content,
     )
-    start_phase = intake_route.recommended_start_phase if request.preferred_start_phase == "auto" else request.preferred_start_phase
-    inferred_intent = _intent_for_start_phase(start_phase)
     initial_discoveries = _initial_discoveries(targets)
     extracted_ports = tuple(_dedupe_ints(target.port for target in targets if target.port))
     selected_entry_role = _entry_role_for_start_phase(start_phase)
@@ -725,6 +738,55 @@ def _target_from_intake_hint(hint: AgentIntakeTargetHint) -> OperatorIntakeTarge
         confidence=hint.confidence,
         reason=hint.evidence or "Target hint returned by LLM-first intake router.",
     )
+
+
+def _engagement_title_for_plan(
+    request: OperatorIntakeRequest,
+    *,
+    inferred_intent: str,
+    targets: Sequence[OperatorIntakeTarget],
+    root_urls: Sequence[str],
+    root_domains: Sequence[str],
+    cidrs: Sequence[str],
+) -> str:
+    """A non-empty, human-readable project name for an intake-created task.
+
+    The Web composer does not ask for a name and the console falls back to the
+    internal ``eng_...`` id when the title is blank, so the operator could not
+    tell two runs apart.  Prefer an explicit title, then derive one from the
+    entry point plus the interpreted intent (never from lab-specific words).
+    """
+
+    explicit = request.title.strip()
+    if explicit:
+        return explicit[:200]
+    intent_label = _localized_text(
+        request,
+        {
+            "external_asset_discovery": "资产发现",
+            "web_surface_assessment": "Web 攻击面评估",
+            "direct_host_pentest_review": "主机验证",
+            "mixed_or_unclear": "综合评估",
+        }.get(inferred_intent, "安全评估"),
+        {
+            "external_asset_discovery": "Asset discovery",
+            "web_surface_assessment": "Web surface assessment",
+            "direct_host_pentest_review": "Host validation",
+            "mixed_or_unclear": "Assessment",
+        }.get(inferred_intent, "Security assessment"),
+    )
+    primary = next(
+        (
+            str(value)
+            for value in (*root_urls, *root_domains, *cidrs, *(target.value for target in targets))
+            if value
+        ),
+        "",
+    )
+    if primary:
+        return f"{intent_label} · {primary}"[:200]
+    first_line = next((line.strip() for line in request.message.splitlines() if line.strip()), "")
+    return (first_line or intent_label)[:200]
 
 
 def _allowed_roots_from_targets(targets: Sequence[OperatorIntakeTarget]) -> tuple[str, ...]:
