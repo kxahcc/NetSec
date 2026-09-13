@@ -868,6 +868,48 @@ def _auto_resume_open_mode_gates(
     )
 
 
+def _engagement_parked_on_operator_gate(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    request: "EngagementAgentGraphRunRequest",
+) -> str:
+    """Reason string when a non-resuming ``graph:run`` must execute zero nodes.
+
+    A run that ended ``interrupted`` with pending interrupts is waiting for the
+    operator.  Re-entering the graph from that checkpoint replays the
+    pre-interrupt node (measured on a real run: ``stage1_summary`` ->
+    ``target_selection`` repeated 23 times in 22 minutes).  The Host stage
+    already applies the same rule via ``_host_stage_run_entrypoint``; this is
+    the product-graph equivalent, and it is gate-agnostic rather than special
+    cased per node.
+
+    Explicit resume/fork/approval calls are exempt: that is the operator
+    answering the gate.
+    """
+
+    if (
+        request.resume_from_checkpoint_id
+        or request.fork_from_checkpoint_id
+        or request.approved_interrupt_ids
+        or request.resume_payload
+        or request.materialize_fork_only
+    ):
+        return ""
+    try:
+        history = build_engagement_agent_graph_run_history(
+            engagement_id=engagement_id,
+            events=tuple(store.list_recent_events(engagement_id, limit=200)),
+            limit=5,
+        )
+    except Exception:  # noqa: BLE001 - the guard must never block the caller
+        return ""
+    latest = history.latest_run
+    if latest is None or str(latest.status) != "interrupted" or not latest.pending_interrupt_ids:
+        return ""
+    pending = ",".join(str(item) for item in list(latest.pending_interrupt_ids)[:3])
+    return f"pending_interrupts:{pending}"
+
+
 def run_engagement_agent_graph(
     store: ControlPlaneStore,
     engagement_id: str,
@@ -938,8 +980,7 @@ def run_engagement_agent_graph(
             dry_run=handler_dry_run,
         ),
     )
-    graph_run = graph_runtime.run(
-        AgentGraphRunRequest(
+    graph_run_request = AgentGraphRunRequest(
             initial_state=state.global_state,
             max_nodes=request.max_nodes,
             require_langgraph=True,
@@ -952,8 +993,18 @@ def run_engagement_agent_graph(
             materialize_fork_only=request.materialize_fork_only,
             dry_run=False,
             reason=request.reason or "operator requested engagement-backed Agent graph production run",
-        ),
     )
+    parked_reason = (
+        _engagement_parked_on_operator_gate(store, engagement_id, request)
+        if request.handler_mode == "production_plan"
+        else ""
+    )
+    if parked_reason:
+        # Do not re-enter a graph that is waiting for the operator: it would
+        # replay the pre-interrupt node on every poll.
+        graph_run = graph_runtime.parked_run(graph_run_request, reason=parked_reason)
+    else:
+        graph_run = graph_runtime.run(graph_run_request)
     graph_run, auto_approvals = _auto_resume_open_mode_gates(
         store=store,
         engagement_id=engagement_id,

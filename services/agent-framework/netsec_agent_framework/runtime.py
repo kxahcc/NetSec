@@ -279,6 +279,52 @@ class NetSecGraphExecutionRuntime:
             notes=tuple(notes),
         )
 
+    def parked_run(self, request: AgentGraphRunRequest, *, reason: str = "") -> AgentGraphRunResponse:
+        """A run that executes **zero** nodes because the engagement is parked.
+
+        Mirrors the rule the Host stage already learned the hard way
+        (``_host_stage_run_entrypoint``: "...replayed it forever (280
+        checkpoints). A completed terminal node means the run is done: no entry
+        point.").  A product-graph run parked on an undecided operator gate is
+        in the same position: the caller is not resuming it, so re-entering the
+        graph replays the pre-interrupt node.  Observed on a real run:
+        ``stage1_summary`` -> ``target_selection`` repeated 23 times in 22
+        minutes while the run was waiting for the operator.
+
+        Returning an explicit "no nodes executed" response keeps the call
+        history honest (a real event is still appended by the caller) instead
+        of synthesising an endpoint-level fake state.
+        """
+
+        state = _prepare_state(request.initial_state, request=request)
+        state = state.model_copy(
+            update={
+                "metadata": {
+                    **state.metadata,
+                    "graph_runtime_id": self.config.runtime_id,
+                    "graph_runtime_mode": self.config.mode,
+                    "graph_parked_reason": reason or "operator_gate",
+                },
+                "updated_at": datetime.now(timezone.utc),
+            }
+        )
+        checkpoint = _checkpoint(node_id=state.current_node, state=state)
+        return AgentGraphRunResponse(
+            run_id=_run_id(),
+            backend="langgraph",
+            status="interrupted",
+            dry_run=request.dry_run,
+            dependency_status=detect_agent_framework_stack(),
+            initial_state_sha256=_state_hash(request.initial_state),
+            final_state_sha256=_state_hash(state),
+            final_state=state,
+            checkpoints=(checkpoint,),
+            notes=(
+                f"Parked on an undecided operator gate ({reason or 'operator_gate'}); "
+                "no graph nodes were executed this pass.",
+            ),
+        )
+
     def _dependency_missing_response(
         self,
         request: AgentGraphRunRequest,
