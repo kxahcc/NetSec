@@ -1166,7 +1166,12 @@ def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument
         },
         "web_asset_intelligence": {
             "temperature": 0.15,
-            "max_context_tokens": 65536,
+            # 75% of a 128k window.  Stage 1 prompts were already reaching
+            # ~50k tokens in a short run, so the old 65k cap (0.8x = ~52k
+            # compaction ceiling) would start discarding early observations on
+            # any real mapping pass.  With the prefix cache working, the extra
+            # window mostly re-sends cached bytes.
+            "max_context_tokens": 98304,
             "max_output_tokens": 8192,
             "per_run_token_budget": 700000,
             "max_tool_calls": 160,
@@ -1182,7 +1187,9 @@ def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument
         },
         "knowledge": {
             "temperature": 0.0,
-            "max_context_tokens": 32768,
+            # Must read several cited Knowledge chunks per call; 32k forced
+            # section trimming before the answer was assembled.
+            "max_context_tokens": 65536,
             "max_output_tokens": 2048,
             "per_run_token_budget": 250000,
             "max_tool_calls": 24,
@@ -1206,7 +1213,8 @@ def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument
         },
         "evidence_judge": {
             "temperature": 0.0,
-            "max_context_tokens": 32768,
+            # Reads the evidence dossier; 32k truncated the very refs it grades.
+            "max_context_tokens": 65536,
             "max_output_tokens": 2048,
             "per_run_token_budget": 300000,
             "max_tool_calls": 16,

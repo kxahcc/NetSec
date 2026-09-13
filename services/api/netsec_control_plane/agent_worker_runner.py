@@ -760,6 +760,24 @@ def _claim_tail_messages(
     return [*_load_persisted_tool_loop_turns(task), *dynamic_messages]
 
 
+def _transcript_context_ceiling(provider_meta: dict[str, Any] | None) -> int:
+    """The context budget the persisted transcript must fit inside.
+
+    One source only: the role's *effective* ``max_context_tokens`` (already
+    bounded by the model window), then the raw model window, then the historical
+    default.  Reading the role cap here matters because it is the same number the
+    request's own context assembly uses -- a Stage 1 role capped at 65k must not
+    let its transcript grow to the 105k the old hardcoded fallback implied.
+    """
+
+    meta = provider_meta if isinstance(provider_meta, dict) else {}
+    return (
+        safe_int(meta.get("max_context_tokens"), default=0)
+        or safe_int(meta.get("context_window_tokens"), default=0)
+        or 131072
+    )
+
+
 def _bound_persisted_turns(
     turns: list[dict[str, Any]],
     max_tokens: int,
@@ -1917,7 +1935,7 @@ def _run_claimed_task_impl(
                 task,
                 messages,
                 transcript_persist_from,
-                safe_int(provider_meta.get("max_context_tokens"), default=131072),
+                _transcript_context_ceiling(provider_meta),
             )
             return AgentWorkerTaskSummary(
                 task_id=task_id,
@@ -2041,7 +2059,7 @@ def _run_claimed_task_impl(
                 task,
                 messages,
                 transcript_persist_from,
-                safe_int(provider_meta.get("max_context_tokens"), default=131072),
+                _transcript_context_ceiling(provider_meta),
             )
             return AgentWorkerTaskSummary(
                 task_id=task_id,
@@ -3001,7 +3019,7 @@ def _run_claimed_task_impl(
         task,
         messages,
         transcript_persist_from,
-        safe_int(provider_meta.get("max_context_tokens"), default=131072),
+        _transcript_context_ceiling(provider_meta),
     )
 
     return AgentWorkerTaskSummary(
@@ -4255,6 +4273,12 @@ def _build_task_provider(
         "configured": bool(selected.get("configured", False)),
         "temperature": selected.get("temperature"),
         "max_output_tokens": selected.get("max_output_tokens"),
+        # The role's *effective* context cap (already bounded by the model
+        # window).  Without it the transcript-compaction ceiling fell back to
+        # ``default=131072`` for every role, so a Stage 1 run whose cap is 65k
+        # could grow its persisted transcript to ~105k before compressing --
+        # two budgets that must agree were silently different.
+        "max_context_tokens": selected.get("max_context_tokens"),
         "per_run_token_budget": selected.get("per_run_token_budget"),
         "max_tool_calls": selected.get("max_tool_calls"),
         "context_window_tokens": selected.get("context_window_tokens"),
