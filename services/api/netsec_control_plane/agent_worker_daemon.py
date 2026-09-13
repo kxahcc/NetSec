@@ -60,6 +60,19 @@ def _is_real_ready_task(task: Any) -> bool:
     return True
 
 
+def _is_projection_row(row: dict[str, Any]) -> bool:
+    """True for UI read-model rows (derived worker plan), which nothing executes.
+
+    Same rule `_is_real_ready_task` applies, exposed for callers that reason
+    about *any* status rather than just "ready".
+    """
+
+    metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    if str(metadata.get("source") or "").strip().lower() == "derived_projection":
+        return True
+    return str(metadata.get("execution_owner") or "").strip().lower() == "projection_only"
+
+
 def _rows_of(value: Any) -> list[dict[str, Any]]:
     """Task rows from whatever sequence the caller actually holds.
 
@@ -1778,10 +1791,13 @@ class AgentWorkerDaemon:
         if not isinstance(rows, (list, tuple)):
             return
         active_statuses = {"running", "waiting_user", "blocked", "deferred"}
+        # Only *real* tasks count as live work.  The derived worker-plan
+        # projections carry a "running" supervisor row that nothing executes, so
+        # treating them as active would block every kickoff.
         if any(
             str(row.get("status") or "").strip().lower() in active_statuses
-            for row in rows
-            if isinstance(row, dict)
+            for row in _rows_of(rows)
+            if not _is_projection_row(row)
         ):
             return
         now = time.monotonic()

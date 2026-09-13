@@ -1101,9 +1101,36 @@ def test_enabled_pool_without_a_graph_generation_starts_one_once() -> None:
     daemon._kick_off_unstarted_pool_graph(
         _KickoffClient(),
         engagement_id="eng-kickoff-2",
-        rows=[{"task_id": "t", "status": "running"}],
+        rows=[
+            {
+                "task_id": "t",
+                "status": "running",
+                "metadata": {"source": "agent_framework_service_handler"},
+            }
+        ],
     )
     assert len(posts) == 1
+
+    # ...but the derived worker-plan projection's "running" supervisor row is
+    # not live work, and must not block the kickoff.
+    daemon._kick_off_unstarted_pool_graph(
+        _KickoffClient(),
+        engagement_id="eng-kickoff-3",
+        rows=(
+            {
+                "task_id": "derived.supervisor.root.eng-kickoff-3",
+                "status": "running",
+                "metadata": {"source": "derived_projection", "execution_owner": "projection_only"},
+            },
+            {
+                "task_id": "task.web.passive.eng-kickoff-3",
+                "status": "ready",
+                "metadata": {"source": "derived_projection", "execution_owner": "projection_only"},
+            },
+        ),
+    )
+    assert len(posts) == 2
+    assert posts[1][0].endswith("/engagements/eng-kickoff-3/agent-framework/graph:run")
 
 
 def test_idle_advance_reaches_the_kickoff_when_handed_a_tuple() -> None:
