@@ -1283,6 +1283,53 @@ def _task_is_projection_only(task: AgentRuntimeTask) -> bool:
 MappingLike = dict[str, Any]
 
 
+def context_overflow_state(
+    *, retained_tokens: int, max_context_tokens: int
+) -> Literal["ok", "watch", "compress", "blocked"]:
+    """Single definition of the context-pressure thresholds.
+
+    Two call sites need it: the window builder and the per-session re-scoping
+    below.  Keeping one function means a session can be re-scoped to its own
+    role ceiling without silently disagreeing with the builder about what
+    "compress" means.
+    """
+
+    ratio = retained_tokens / max_context_tokens if max_context_tokens else 0
+    if ratio >= 1.0:
+        return "blocked"
+    if ratio >= 0.8:
+        return "compress"
+    if ratio >= 0.6:
+        return "watch"
+    return "ok"
+
+
+def role_scoped_context_window(
+    window: AgentRuntimeContextWindow, role_profile: Any
+) -> AgentRuntimeContextWindow:
+    """Re-report a shared window under the role's own ceiling.
+
+    The snapshot builds one window and hands the same object to every session,
+    so each role displayed the supervisor's ceiling (and, before the role
+    profile object was read properly, the 32000 historical default).  Only the
+    ceiling and the derived overflow state are role-specific; the assembled
+    sections stay shared, which is why this is a copy and not a rebuild.
+    """
+
+    max_context_tokens = _int(_field(role_profile, "max_context_tokens"), default=0)
+    if max_context_tokens <= 0 or max_context_tokens == window.max_context_tokens:
+        return window
+    return window.model_copy(
+        update={
+            "max_context_tokens": max_context_tokens,
+            "overflow_state": context_overflow_state(
+                retained_tokens=window.retained_tokens,
+                max_context_tokens=max_context_tokens,
+            ),
+        }
+    )
+
+
 def build_agent_runtime_context_window(
     *,
     engagement_id: str,
@@ -1573,16 +1620,9 @@ def build_agent_runtime_context_window(
     raw_tokens = sum(section.estimated_tokens for section in sections)
     retained_tokens = sum(section.estimated_tokens for section in sections if section.retained)
     compressed_tokens = max(0, raw_tokens - retained_tokens)
-    ratio = retained_tokens / max_context_tokens if max_context_tokens else 0
-    overflow_state: Literal["ok", "watch", "compress", "blocked"]
-    if ratio >= 1.0:
-        overflow_state = "blocked"
-    elif ratio >= 0.8:
-        overflow_state = "compress"
-    elif ratio >= 0.6:
-        overflow_state = "watch"
-    else:
-        overflow_state = "ok"
+    overflow_state = context_overflow_state(
+        retained_tokens=retained_tokens, max_context_tokens=max_context_tokens
+    )
     return AgentRuntimeContextWindow(
         strategy="pinned_hot_retrieved_deferred_window",
         max_context_tokens=max_context_tokens,
@@ -2341,6 +2381,7 @@ def _sessions_from_tasks(
         evidence_refs = _evidence_refs_from_events(session_events)
         checkpoint_refs = _checkpoint_refs_from_events(session_events)
         role_profile = _role_profile(role_profiles, root_task.agent_role)
+        session_context_window = role_scoped_context_window(context_window, role_profile)
         retry_superseded_task_ids = {
             task.source_task_id
             for task in session_tasks
@@ -2419,8 +2460,9 @@ def _sessions_from_tasks(
                 root_task_id=root_task.task_id,
                 host_run_id=root_task.host_run_id,
                 model_route=_model_route(role_profile),
-                context_fingerprint=root_task.context_fingerprint or _context_hash(context_window),
-                context_window=context_window,
+                context_fingerprint=root_task.context_fingerprint
+                or _context_hash(session_context_window),
+                context_window=session_context_window,
                 conversation_turn_count=sum(1 for event in session_events if _is_conversation_event(event)),
                 event_count=len(session_events),
                 checkpoint_refs=checkpoint_refs,

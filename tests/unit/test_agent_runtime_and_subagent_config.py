@@ -260,3 +260,56 @@ def test_runtime_context_window_reports_the_role_ceiling_not_the_fallback() -> N
     # The mapping form the per-task path passes must keep working.
     from_mapping = _context_window_for({"max_context_tokens": 49152})
     assert from_mapping.max_context_tokens == 49152
+
+
+def test_session_context_window_is_scoped_to_the_role_ceiling() -> None:
+    """Sessions used to share one ceiling (the supervisor's, or the 32000 default).
+
+    ``_sessions_from_tasks`` hands the same window object to every session, so
+    the numbers a role reported were not the numbers it ran with.  Re-scoping
+    must change only the ceiling and the derived overflow state.
+    """
+
+    from netsec_control_plane.agent_runtime import (
+        AgentRuntimeContextWindow,
+        context_overflow_state,
+        role_scoped_context_window,
+    )
+
+    shared = AgentRuntimeContextWindow(
+        strategy="pinned_hot_retrieved_deferred_window",
+        max_context_tokens=117964,
+        retained_tokens=100_000,
+        overflow_state=context_overflow_state(
+            retained_tokens=100_000, max_context_tokens=117964
+        ),
+    )
+    assert shared.overflow_state == "compress"  # 100k / 117,964 = 0.85
+
+    evidence_judge = role_scoped_context_window(shared, {"max_context_tokens": 65536})
+    assert evidence_judge.max_context_tokens == 65536
+    assert evidence_judge.overflow_state == "blocked"  # 100k / 65,536 > 1
+    assert evidence_judge.retained_tokens == shared.retained_tokens
+    assert shared.max_context_tokens == 117964  # the shared window is untouched
+
+    from netsec_control_plane.model_config import (
+        ModelProviderDefaults,
+        default_role_profile,
+        resolve_role_model_provider_status,
+    )
+
+    status = resolve_role_model_provider_status(
+        ModelProviderDefaults(
+            provider="deepseek_official",
+            backend="litellm",
+            model="deepseek-v4-flash",
+            base_url="https://api.deepseek.com",
+            auth_env="DEEPSEEK_API_KEY",
+        ),
+        default_role_profile("knowledge"),
+        environ={"DEEPSEEK_API_KEY": "secret"},
+    )
+    # A role *status object* (attribute access) must work as well as a mapping.
+    assert role_scoped_context_window(shared, status).max_context_tokens == 65536
+    # A role whose ceiling already matches keeps the identical object.
+    assert role_scoped_context_window(shared, {"max_context_tokens": 117964}) is shared
