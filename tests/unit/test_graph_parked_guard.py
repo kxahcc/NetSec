@@ -54,6 +54,33 @@ def test_entry_never_skips_an_unfinished_predecessor() -> None:
     assert _earliest_unfinished_node("web_asset_discovery", ()) == "web_asset_discovery"
 
 
+def test_direct_host_runs_are_exempt_from_the_pull_back() -> None:
+    """A direct-host scope is meant to skip the Web/ASM chain.
+
+    ``graph_spec`` declares ``scope_confirmation -> target_selection`` for
+    ``supervisor_direct_host``, so pulling an IP/service run back to
+    ``web_asset_discovery`` would force a Web mapping pass onto a target that
+    deliberately has none.
+    """
+
+    from netsec_control_plane.agent_framework_bridge import _intake_start_phase
+
+    def _intake(phase: str):
+        return SimpleNamespace(
+            event_id="e-intake",
+            created_at="2026-09-13T00:00:00Z",
+            event_type="operator_intake.committed",
+            actor="operator",
+            payload={"start_phase": phase},
+        )
+
+    assert _intake_start_phase((_intake("host_pentest_direct_review"),)) == "host_pentest_direct_review"
+    assert _intake_start_phase((_intake("web_surface_assessment"),)) == "web_surface_assessment"
+    assert _intake_start_phase(()) == ""
+    # And the guard itself is still applied for the Web path.
+    assert _earliest_unfinished_node("target_selection", (_intake("web_surface_assessment"),)) == "web_asset_discovery"
+
+
 def _run_event(run_id: str, status: str, pending: tuple[str, ...], created: str, event_id: str):
     return SimpleNamespace(
         event_id=event_id,

@@ -295,6 +295,8 @@ def build_engagement_agent_framework_state(
         host_runs=host_runs,
         evidence_refs=evidence_refs,
         events=events,
+        # A direct-host scope is *meant* to skip the Web/ASM chain.
+        allow_predecessor_pullback=_intake_start_phase(events) != "host_pentest_direct_review",
     )
     blockers = _derive_blockers(
         assets=assets,
@@ -3216,10 +3218,32 @@ def _earliest_unfinished_node(candidate: str, events: tuple[AgentEvent, ...]) ->
     return candidate
 
 
-def _derive_current_node_and_phase(**kwargs: Any) -> tuple[str, str]:
-    """Derive the graph entry, then refuse to skip unfinished predecessors."""
+def _intake_start_phase(events: tuple[AgentEvent, ...]) -> str:
+    """The intake route the run was launched with ('' when unknown)."""
 
+    for event in reversed(events):
+        if str(getattr(event, "event_type", "") or "") != "operator_intake.committed":
+            continue
+        payload = getattr(event, "payload", None)
+        if isinstance(payload, dict):
+            return str(payload.get("start_phase") or "").strip()
+    return ""
+
+
+def _derive_current_node_and_phase(**kwargs: Any) -> tuple[str, str]:
+    """Derive the graph entry, then refuse to skip unfinished predecessors.
+
+    The pull-back is skipped for direct-host runs: a scope that the supervisor
+    routed to ``host_pentest_direct_review`` is *supposed* to go straight from
+    ``scope_confirmation`` to ``target_selection`` (graph_spec declares exactly
+    that edge), so pulling it back to ``web_asset_discovery`` would force a Web
+    mapping pass onto an IP/service target that deliberately has none.
+    """
+
+    pull_back = bool(kwargs.pop("allow_predecessor_pullback", True))
     node, phase = _derive_current_node_and_phase_raw(**kwargs)
+    if not pull_back:
+        return node, phase
     return _earliest_unfinished_node(node, kwargs.get("events") or ()), phase
 
 
