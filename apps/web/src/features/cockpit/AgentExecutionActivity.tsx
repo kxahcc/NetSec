@@ -447,7 +447,7 @@ function toolCallSummary(event: AgentEvent, L: Localizer): string {
   const summary = sanitizeMainCopy(cleanText(String(payload.summary || payload.error_message || "")));
   const duration = Number(payload.duration_ms || 0);
   const lifecycleStatus = event.event_type.replace("agent_runtime.tool_call_", "");
-  const command = commandText(metadata.command) || commandText(metadata.requested_command);
+  const command = sanitizeMainCopy(commandText(metadata.command) || commandText(metadata.requested_command));
   // Commands can be multi-hundred-character shell scripts: keep only a short
   // recognisable head and never dump the whole script into the headline card.
   const commandHead = command && command.length <= 96 ? command : command ? `${compact(command, 72)}…` : "";
