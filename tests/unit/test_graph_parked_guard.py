@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 from netsec_control_plane.agent_framework_bridge import (  # noqa: E402
     EngagementAgentGraphRunRequest,
     _engagement_parked_on_operator_gate,
-    _earliest_unfinished_node,
+    _intake_start_phase,
 )
 
 
@@ -36,35 +36,7 @@ def _handler_event(node_id: str):
     )
 
 
-def test_entry_never_skips_an_unfinished_predecessor() -> None:
-    """Entering at a later node silently skips everything before it.
-
-    Observed: a run entered at ``web_surface_assessment`` and therefore never ran
-    ``web_asset_discovery``, ``asset_review`` or ``asm_depth_assessment``.
-    """
-
-    assert _earliest_unfinished_node("web_surface_assessment", ()) == "web_asset_discovery"
-    # Once discovery/asset_review/asm_depth have run, the candidate stands.
-    events = tuple(_handler_event(node) for node in ("web_asset_discovery", "asset_review", "asm_depth_assessment"))
-    assert _earliest_unfinished_node("web_surface_assessment", events) == "web_surface_assessment"
-    # A candidate that exists in the graph but whose predecessor is pending is
-    # pulled back to that predecessor.
-    assert _earliest_unfinished_node("host_pentest", ()) == "web_asset_discovery"
-    # Operator gates are not "unfinished work" the graph must run first.
-    assert _earliest_unfinished_node("web_asset_discovery", ()) == "web_asset_discovery"
-
-
-def test_direct_host_runs_are_exempt_from_the_pull_back() -> None:
-    """A direct-host scope is meant to skip the Web/ASM chain.
-
-    ``graph_spec`` declares ``scope_confirmation -> target_selection`` for
-    ``supervisor_direct_host``, so pulling an IP/service run back to
-    ``web_asset_discovery`` would force a Web mapping pass onto a target that
-    deliberately has none.
-    """
-
-    from netsec_control_plane.agent_framework_bridge import _intake_start_phase
-
+def test_intake_start_phase_is_read_from_the_intake_event() -> None:
     def _intake(phase: str):
         return SimpleNamespace(
             event_id="e-intake",
@@ -77,8 +49,6 @@ def test_direct_host_runs_are_exempt_from_the_pull_back() -> None:
     assert _intake_start_phase((_intake("host_pentest_direct_review"),)) == "host_pentest_direct_review"
     assert _intake_start_phase((_intake("web_surface_assessment"),)) == "web_surface_assessment"
     assert _intake_start_phase(()) == ""
-    # And the guard itself is still applied for the Web path.
-    assert _earliest_unfinished_node("target_selection", (_intake("web_surface_assessment"),)) == "web_asset_discovery"
 
 
 def _run_event(run_id: str, status: str, pending: tuple[str, ...], created: str, event_id: str):

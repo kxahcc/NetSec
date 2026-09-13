@@ -295,8 +295,6 @@ def build_engagement_agent_framework_state(
         host_runs=host_runs,
         evidence_refs=evidence_refs,
         events=events,
-        # A direct-host scope is *meant* to skip the Web/ASM chain.
-        allow_predecessor_pullback=_intake_start_phase(events) != "host_pentest_direct_review",
     )
     blockers = _derive_blockers(
         assets=assets,
@@ -3167,57 +3165,6 @@ def _stage1_discovery_attempted(events: tuple[AgentEvent, ...]) -> bool:
     return False
 
 
-# Canonical product-graph order (mirrors graph_spec._nodes()).  Used only to
-# detect a derived entry that would skip unfinished predecessors.
-_PRODUCT_NODE_ORDER = (
-    "operator_intake",
-    "scope_confirmation",
-    "web_asset_discovery",
-    "asset_review",
-    "asm_depth_assessment",
-    "web_surface_assessment",
-    "stage1_summary",
-    "target_selection",
-    "host_pentest",
-    "evidence_judge",
-    "skill_distiller",
-    "report_recovery",
-)
-
-# Nodes an operator drives; not executing one is not "skipped work".
-_OPERATOR_GATE_NODES = frozenset({"operator_intake", "scope_confirmation", "asset_review", "target_selection"})
-
-
-def _earliest_unfinished_node(candidate: str, events: tuple[AgentEvent, ...]) -> str:
-    """Never enter the graph past a predecessor that has not run.
-
-    ``runtime.py`` enters the compiled graph at ``state.current_node``, so a
-    mis-derived node is not a cosmetic problem: the run *starts* there and every
-    node before it is silently skipped (observed: entering at
-    ``web_surface_assessment`` skipped ``web_asset_discovery``,
-    ``asset_review`` and ``asm_depth_assessment`` in one go).  Operator gates are
-    excluded because the operator, not the graph, decides those.
-    """
-
-    if candidate not in _PRODUCT_NODE_ORDER:
-        return candidate
-    executed: set[str] = set()
-    for event in events:
-        if str(getattr(event, "event_type", "") or "") != "agent_framework.service_handler_executed":
-            continue
-        payload = getattr(event, "payload", None)
-        if isinstance(payload, dict):
-            node_id = str(payload.get("node_id") or "").strip()
-            if node_id:
-                executed.add(node_id)
-    index = _PRODUCT_NODE_ORDER.index(candidate)
-    for node in _PRODUCT_NODE_ORDER[:index]:
-        if node in executed or node in _OPERATOR_GATE_NODES:
-            continue
-        return node
-    return candidate
-
-
 def _intake_start_phase(events: tuple[AgentEvent, ...]) -> str:
     """The intake route the run was launched with ('' when unknown)."""
 
@@ -3231,20 +3178,21 @@ def _intake_start_phase(events: tuple[AgentEvent, ...]) -> str:
 
 
 def _derive_current_node_and_phase(**kwargs: Any) -> tuple[str, str]:
-    """Derive the graph entry, then refuse to skip unfinished predecessors.
+    """Derive the graph entry.
 
-    The pull-back is skipped for direct-host runs: a scope that the supervisor
-    routed to ``host_pentest_direct_review`` is *supposed* to go straight from
-    ``scope_confirmation`` to ``target_selection`` (graph_spec declares exactly
-    that edge), so pulling it back to ``web_asset_discovery`` would force a Web
-    mapping pass onto an IP/service target that deliberately has none.
+    A generic "pull back to the earliest unfinished predecessor" guard was tried
+    here and removed: it assumed a node without an
+    ``agent_framework.service_handler_executed`` event never ran, which is false
+    for a reconstructed/checkpointed state or an engagement created before the
+    node existed -- it pulled a legitimate Host-stage state back to
+    ``web_asset_discovery`` (three framework tests caught it).  The real defect
+    is narrower and is handled inside the derivation: a Web engagement with
+    approved-but-unmeasured assets short-circuits to ``web_surface_assessment``
+    and never fires the passive-discovery bootstrap, so discovery is required
+    once, bounded by a recorded attempt.
     """
 
-    pull_back = bool(kwargs.pop("allow_predecessor_pullback", True))
-    node, phase = _derive_current_node_and_phase_raw(**kwargs)
-    if not pull_back:
-        return node, phase
-    return _earliest_unfinished_node(node, kwargs.get("events") or ()), phase
+    return _derive_current_node_and_phase_raw(**kwargs)
 
 
 def _derive_current_node_and_phase_raw(
