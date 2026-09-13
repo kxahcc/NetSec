@@ -32,7 +32,7 @@ class _BudgetPauseFakeClient:
         return {}
 
 
-def test_idle_daemon_reports_free_slots_from_capacity():
+def test_idle_daemon_reports_free_slots_from_capacity(tmp_path):
     """free_slots must reflect real capacity, not stay at its initial 0.
 
     The per-engagement claim path only refreshed free_slots when an engagement
@@ -55,6 +55,11 @@ def test_idle_daemon_reports_free_slots_from_capacity():
         AgentWorkerDaemonConfig(
             control_plane_url="http://control-plane",
             max_parallel_tasks_per_engagement=4,
+            # Keep the test hermetic: without this the daemon also loads the
+            # operator's real runtime/config/agent-runtime.json, which on a live
+            # deployment sets a different capacity and made this assertion
+            # environment-dependent (8 != 4 on Kali, 4 on a clean checkout).
+            agent_runtime_config_path=str(tmp_path / "agent-runtime.json"),
         )
     )
 
