@@ -1104,3 +1104,51 @@ def test_enabled_pool_without_a_graph_generation_starts_one_once() -> None:
         rows=[{"task_id": "t", "status": "running"}],
     )
     assert len(posts) == 1
+
+
+def test_idle_advance_reaches_the_kickoff_when_handed_a_tuple() -> None:
+    """Regression: the poll passes tuples, and a list-only guard made the whole
+    idle-advance path dead code in production (it printed nothing and returned).
+    """
+
+    from netsec_control_plane.agent_worker_daemon import (
+        AgentWorkerDaemon,
+        AgentWorkerDaemonConfig,
+    )
+
+    posts: list[tuple[str, dict[str, object]]] = []
+
+    class _Client:
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            posts.append((path, payload))
+            return {}
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000"))
+    # The pool is enabled and unpaused: the state an operator expects to mean
+    # "run".
+    daemon._last_pool_policy["eng-tuple-1"] = (True, False, time.monotonic())
+    daemon._continue_idle_global_graph(
+        _Client(),
+        engagement_id="eng-tuple-1",
+        tasks=(
+            {
+                "task_id": "task.web.passive.eng-tuple-1",
+                "status": "ready",
+                "metadata": {"source": "derived_projection", "execution_owner": "projection_only"},
+            },
+        ),
+    )
+    assert len(posts) == 1
+    assert posts[0][0].endswith("/engagements/eng-tuple-1/agent-framework/graph:run")
+
+    # The active-work cadence check reads the same tuple shape.
+    assert daemon._engagement_has_active_work(
+        "eng-tuple-2",
+        (
+            {
+                "task_id": "t2",
+                "status": "ready",
+                "metadata": {"source": "agent_framework_service_handler"},
+            },
+        ),
+    ) is True

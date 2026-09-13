@@ -60,6 +60,23 @@ def _is_real_ready_task(task: Any) -> bool:
     return True
 
 
+def _rows_of(value: Any) -> list[dict[str, Any]]:
+    """Task rows from whatever sequence the caller actually holds.
+
+    The poll hands these helpers a **tuple** (``_run_engagement_workers``
+    returns tuples) while HTTP snapshots hand them lists.  Guards written as
+    ``isinstance(value, list)`` therefore silently disabled real recovery paths
+    in production: the global idle-advance that the stage-4 finding introduced,
+    the "does this engagement still have active work" cadence check and the
+    finished-project latch were all dead code.  One helper, both shapes, used at
+    every one of those call sites.
+    """
+
+    if isinstance(value, (list, tuple)):
+        return [item for item in value if isinstance(item, dict)]
+    return []
+
+
 def _retry_chain_rows(rows: list[dict[str, Any]], task_id: str) -> tuple[dict[str, Any], ...]:
     """Return the full retry family for a task (ancestors, self, descendants).
 
@@ -1463,7 +1480,7 @@ class AgentWorkerDaemon:
     def _engagement_has_active_work(self, engagement_id: str, tasks: Any) -> bool:
         """True when the engagement still has claimable/running tasks or live
         worker futures; used by the poll partition to choose the cadence."""
-        rows = [item for item in tasks if isinstance(item, dict)] if isinstance(tasks, list) else []
+        rows = _rows_of(tasks)
         if any(_is_real_ready_task(item) or str(item.get("status") or "").lower() == "running" for item in rows):
             return True
         with self._pool_lock:
@@ -1824,7 +1841,7 @@ class AgentWorkerDaemon:
             except Exception:  # noqa: BLE001 - best-effort
                 return
             rows = snapshot.get("tasks") if isinstance(snapshot, dict) else ()
-        if not isinstance(rows, list):
+        if not isinstance(rows, (list, tuple)):
             return
         global_rows = [row for row in rows if isinstance(row, dict) and _is_global_graph_runtime_task(row)]
         if not global_rows:
@@ -2019,8 +2036,7 @@ def _runtime_tasks_cleanly_terminal(tasks: Any) -> bool:
     report_writer tasks are excluded: their generation is launched directly at
     Host terminal and must not keep a finished project inside the worker loop.
     """
-    rows = [item for item in tasks if isinstance(item, dict)] if isinstance(tasks, list) else []
-    for row in rows:
+    for row in _rows_of(tasks):
         if _is_report_writer_task(row):
             continue
         status = str(row.get("status") or "").strip().lower()
