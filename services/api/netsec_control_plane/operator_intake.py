@@ -866,11 +866,10 @@ def _split_allowed_roots(
 ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     """Split intake roots into canonical domain / URL / CIDR / ASN buckets.
 
-    A URL root keeps its scheme and port.  The recorded acceptance run was
-    authorized with a *host-only* root (``192.168.78.1``) because a URL target
-    contributed only ``target.host``; the operator's actual entry point was
-    ``http://192.168.78.1:9100/login.php``.  Keeping the origin makes the
-    authorization say what the operator meant.
+    A URL root keeps its scheme and port.  A URL target used to contribute only
+    ``target.host``, so the authorization ended up as a *host-only* root with no
+    scheme or port even though the operator's entry point was a URL.  Keeping
+    the origin makes the authorization say what the operator meant.
     """
 
     root_domains: list[str] = []

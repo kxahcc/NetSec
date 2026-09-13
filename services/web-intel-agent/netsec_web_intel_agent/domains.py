@@ -91,11 +91,11 @@ def registrable_domain(host: str) -> str:
 def is_subdomain(host: str) -> bool:
     """Return True when ``host`` is a subdomain of a registrable domain.
 
-    An IP address (or CIDR) is never a subdomain.  Public-suffix logic applied
-    to ``192.168.78.1`` yields the bogus registrable domain ``78.1``, which made
-    intake register ``subdomain 192.168.78.1`` nodes; the rest of the pipeline
-    then had to filter that data-quality noise back out
-    (``stage2_readiness._is_ip_valued_subdomain``).
+    An IP address (or CIDR) is never a subdomain, but public-suffix logic treats
+    the octets as labels: a bare IPv4 literal yields a bogus "registrable domain"
+    made of its last two labels, and intake then registered the literal as a
+    SUBDOMAIN node.  The rest of the pipeline had to filter that data-quality
+    noise back out (``stage2_readiness._is_ip_valued_subdomain``).
     """
 
     text = str(host or "").strip().rstrip(".")

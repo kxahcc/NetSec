@@ -759,18 +759,45 @@ def _claim_tail_messages(
     return [*_load_persisted_tool_loop_turns(task), *dynamic_messages]
 
 
-def _bound_persisted_turns(turns: list[dict[str, Any]], max_tokens: int) -> list[dict[str, Any]]:
-    """Bound persisted turns to a token ceiling while staying append-only.
+def _bound_persisted_turns(
+    turns: list[dict[str, Any]],
+    max_tokens: int,
+    *,
+    compact_to_ratio: float = 0.6,
+) -> list[dict[str, Any]]:
+    """Bound the persisted transcript, compacting in chunks rather than per turn.
 
-    When the accumulated transcript would overflow the context window, drop the
-    oldest assistant/tool pair(s) from the front. Dropping from the front keeps
-    the remaining tail byte-identical to what the provider already saw, so the
-    suffix still hits the prefix cache for the retained turns.
+    The provider caches the byte **prefix** of a request.  Dropping the oldest
+    turns therefore invalidates *everything after the first dropped byte*, not
+    just the dropped turns -- an earlier version of this function claimed the
+    retained tail still hit the cache, which was simply wrong and is why a long
+    run's cross-claim hit rate collapsed to the stable prefix (~13.7k).
+
+    Prefix caching and front-dropping cannot both hold for an unbounded run, so
+    this compacts with hysteresis instead of trimming on every claim: the
+    transcript stays append-only (and therefore fully cacheable) until it
+    exceeds ``max_tokens``, at which point it is compacted **once** down to
+    ``compact_to_ratio`` of the ceiling.  The following growth is again pure
+    appends, so a cold start is paid roughly once per
+    ``(max_tokens * (1 - compact_to_ratio))`` of growth instead of on every
+    claim.  Each compaction costs one cold start and that cost is inherent to
+    bounding context; it is no longer silently assumed away.
     """
+
     if not turns or max_tokens <= 0:
         return turns
+    if _estimate_llm_request_tokens(turns, [], max_output_tokens=0) <= max_tokens:
+        return turns
+    target = max(1, int(max_tokens * max(0.1, min(1.0, compact_to_ratio))))
     current = turns
-    while len(current) >= 2 and _estimate_llm_request_tokens(current, [], max_output_tokens=0) > max_tokens:
+    # Never drop the most recent turns: a compaction that empties the transcript
+    # would restart the run's context, which is worse than a cold start.  Keep at
+    # least the last assistant/tool pair.
+    min_keep = 2
+    while (
+        len(current) > min_keep
+        and _estimate_llm_request_tokens(current, [], max_output_tokens=0) > target
+    ):
         current = current[2:]
     return current if _estimate_llm_request_tokens(current, [], max_output_tokens=0) <= max_tokens else []
 

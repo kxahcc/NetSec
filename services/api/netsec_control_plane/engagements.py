@@ -142,12 +142,11 @@ def target_shape_problems(
 ) -> tuple[str, ...]:
     """P3: reject target roots whose shape silently guts the assessment.
 
-    The recorded acceptance run was authorized with
-    ``allowed_roots = ['192.168.78.1', '192.168.78.1/32', '78.1']`` while the
-    usable entry point was ``http://192.168.78.1:9100/login.php``: a bare IP
-    (no scheme, no port) and a truncated IP look like authorization but produce
-    a 4-asset surface.  These problems are readable sentences the operator (and
-    the Web console) can act on.
+    A run authorized with a host-only root plus a truncated IP (``78.1``) while
+    the usable entry point was a URL on a non-default port looks authorized but
+    produces a handful of assets: a bare IP has no scheme or port and a
+    truncated IP is not a target at all.  These problems are readable sentences
+    the operator (and the Web console) can act on.
     """
 
     problems: list[str] = []
@@ -175,7 +174,7 @@ def target_shape_problems(
     for value in cidrs:
         if not _is_canonical_cidr(value):
             problems.append(
-                f"'{value}' 不是规范 CIDR：请给出 network/prefix（如 192.168.78.0/24），"
+                f"'{value}' 不是规范 CIDR：请给出 network/prefix（如 10.0.0.0/24），"
                 f"单主机请用带有端口的 URL。"
             )
     for value in asns:
@@ -196,9 +195,7 @@ def target_shape_warnings(
     A bare IP is allowed -- the Host flow targets an exact /32 -- but when it is
     the *only* target the operator gets told what that costs: the Web surface
     (the thing Stage 1 enumerates) has no scheme and no port, so the asset list
-    stays tiny.  The recorded run authorized
-    ``['192.168.78.1','192.168.78.1/32','78.1']`` and enumerated 4 assets while
-    the usable entry point was ``http://192.168.78.1:9100/login.php``.
+    stays tiny even though the real entry point was a URL on a non-default port.
     """
 
     hints: list[str] = []
