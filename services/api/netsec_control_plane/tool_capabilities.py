@@ -542,6 +542,23 @@ def build_agent_tool_catalog(
         # The bounded Stage 1 port/liveness lane must survive the catalog cap;
         # the deep-sweep intents stay blocked by PolicyEngine instead.
         required |= _STAGE1_PORT_LANE_TOOL_IDS
+    if stable_tool_catalog:
+        # Stabilising must be a strict superset: the phase union enlarges the
+        # candidate set, and the ``max_tools`` slice below then truncates a
+        # *different* tail than any single node-scoped catalogue did (measured
+        # at cap=32: ``api_contract_*`` / ``burp_status`` out, ``action_*`` in).
+        # Pin every id a node-scoped catalogue could see so the stabilised
+        # catalogue can never silently remove capability.
+        required |= _stable_node_scoped_tool_ids(
+            agent_role=agent_role,
+            tools_path=tools_path,
+            mcp_servers_path=mcp_servers_path,
+            allowed_tool_groups=allowed_tool_groups,
+            blocked_tool_groups=blocked_tool_groups,
+            max_tools=max_tools,
+            include_hidden=include_hidden,
+            include_unregistered=include_unregistered,
+        )
     registered_tools = _registry_capabilities(
         registry,
         agent_role=agent_role,
@@ -1592,6 +1609,44 @@ _ROLE_PHASES: dict[str, tuple[str, ...]] = {
         "host_run_review",
     ),
 }
+
+
+def _stable_node_scoped_tool_ids(
+    *,
+    agent_role: AgentToolRole,
+    tools_path: str,
+    mcp_servers_path: str,
+    allowed_tool_groups: tuple[str, ...],
+    blocked_tool_groups: tuple[str, ...],
+    max_tools: int,
+    include_hidden: bool,
+    include_unregistered: bool,
+) -> frozenset[str]:
+    """Every tool id a node-scoped catalogue of this role can expose.
+
+    See the caller: the stabilised catalogue must stay a strict superset of the
+    node-scoped catalogues it replaces.
+    """
+
+    ids: set[str] = set()
+    for phase in _ROLE_PHASES.get(agent_role, ()) or ("",):
+        try:
+            node_catalog = build_agent_tool_catalog(
+                agent_role=agent_role,
+                current_phase=phase,
+                tools_path=tools_path,
+                mcp_servers_path=mcp_servers_path,
+                allowed_tool_groups=allowed_tool_groups,
+                blocked_tool_groups=blocked_tool_groups,
+                max_tools=max_tools,
+                include_hidden=include_hidden,
+                include_unregistered=include_unregistered,
+                stable_tool_catalog=False,
+            )
+        except Exception:  # noqa: BLE001 - stabilising must never fail the build.
+            continue
+        ids.update(tool.tool_id for tool in node_catalog.callable_tools)
+    return frozenset(ids)
 
 
 def _stable_phase_filters(agent_role: AgentToolRole) -> tuple[str, ...]:

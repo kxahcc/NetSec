@@ -870,12 +870,17 @@ def _web_failure_class(
     if failure is None:
         return "execution_error"
     category = failure.failure_category.lower()
-    if "missing" in category or "tool" in category:
+    # Order matters: ``tool_misuse`` contains the substring "tool", so the old
+    # ``"tool" in category`` test reported a *wrong argument name* as a missing
+    # dependency (observed on a real run: ffuf_content_discovery was called with
+    # ``description`` instead of ``url_template`` and the UI said "dependency
+    # missing").  Match the specific causes instead of a tool-name substring.
+    if "argument" in category or "misuse" in category or "schema" in category or "profile" in category:
+        return "tool_misuse"
+    if "missing" in category or "not_found" in category or "dependency" in category or "binary" in category:
         return "dependency_missing"
     if "target" in category or "network" in category or "unreachable" in category:
         return "target_unreachable"
-    if "argument" in category or "profile" in category:
-        return "tool_misuse"
     return category or "execution_error"
 
 

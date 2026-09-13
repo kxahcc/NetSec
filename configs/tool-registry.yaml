@@ -1233,15 +1233,16 @@ tools:
     risk_level: medium
     timeout_seconds: 600
     max_timeout_seconds: 1800
+    notes: Fuzz paths/params with the target URL containing a FUZZ marker; inline lists are written to a temp wordlist automatically. Pass method/headers/cookie when the endpoint requires an authenticated session.
     input_schema:
       url_template: url_with_fuzz_marker
+      url: optional_target_url_alias (FUZZ marker is appended automatically when url_template is omitted)
       wordlist: path_to_wordlist_file_or_inline_list (e.g. ["admin","config","backup"] or "admin,config,backup"; omit to use the default common.txt)
       method: optional_enum_GET_POST_PUT
       headers: optional_string
       cookie: optional_string
       rate_limit: optional_integer
       timeout_seconds: optional_integer
-      description: Fuzz paths/params with the target URL containing a FUZZ marker; inline lists are written to a temp wordlist automatically. Pass method/headers/cookie when the endpoint requires an authenticated session.
     output_parser: ffuf_json_parser
     policy:
       defaults:
