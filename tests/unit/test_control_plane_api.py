@@ -8461,7 +8461,16 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
         response = client.get("/engagements/eng-report-api-1/report")
 
         assert response.status_code == 200
-        assert response.json()["title"] == "eng-report-api-1 Test Report"
+        # The report title follows the project's display name: intake now derives
+        # one so the console never shows a bare ``eng_...`` id.  Assert against
+        # the live scope title instead of pinning the old id-based fallback.
+        project = next(
+            item
+            for item in client.get("/engagements").json()["engagements"]
+            if item["engagement_id"] == "eng-report-api-1"
+        )
+        project_title = (project["scope_snapshot"].get("title") or "").strip() or "eng-report-api-1"
+        assert response.json()["title"] == f"{project_title} Test Report"
         assert response.json()["schema_version"] == "netsec.report/1"
         assert response.json()["report_id"].startswith("rpt_")
         assert response.json()["lifecycle_status"] == "live_summary"
@@ -8533,7 +8542,7 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
         zh_response = client.get("/engagements/eng-report-api-1/report?language=zh-CN")
         assert zh_response.status_code == 200
         assert zh_response.json()["response_language"] == "zh-CN"
-        assert zh_response.json()["title"] == "eng-report-api-1 测试报告"
+        assert zh_response.json()["title"] == f"{project_title} 测试报告"
         assert "## 执行摘要" in zh_response.json()["markdown"]
         assert "## 安全边界" in zh_response.json()["markdown"]
         assert "## Web 攻击面" in zh_response.json()["markdown"]
