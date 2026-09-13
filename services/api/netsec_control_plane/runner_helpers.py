@@ -162,6 +162,7 @@ __all__ = [
     '_role_required_tool_ids',
     '_run_agent_budget_blocker',
     'is_persistent_run_agent',
+    'accumulate_run_agent_usage',
     '_run_agent_node_model_hint',
     '_safe_float',
     '_safe_worker_error_message',
@@ -313,6 +314,37 @@ def is_persistent_run_agent(task: dict[str, Any] | None) -> bool:
         return False
     metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
     return bool(metadata.get("host_stage_run_agent") or metadata.get("asm_depth_run_agent"))
+
+
+def accumulate_run_agent_usage(
+    task: dict[str, Any] | None,
+    metadata: dict[str, Any] | None,
+    *,
+    usage_tokens: int,
+    tool_call_count: int,
+) -> dict[str, Any]:
+    """Add this turn's tokens *and* tool calls to the run-agent's running totals.
+
+    Both counters are updated here, in one place, so they cannot drift apart: the
+    provider's per-claim budget resets on every claim, and the run-level ceiling
+    reads these two fields.  Updating only one of them (an earlier version wrote
+    tokens but never tool calls) leaves half the guard inert.
+    """
+
+    merged = dict(metadata or {})
+    if not is_persistent_run_agent(task):
+        return merged
+    task_metadata = task.get("metadata") if isinstance(task, dict) else None
+    task_metadata = task_metadata if isinstance(task_metadata, dict) else {}
+    if usage_tokens > 0:
+        merged["run_cumulative_llm_tokens"] = (
+            safe_int(task_metadata.get("run_cumulative_llm_tokens"), default=0) + usage_tokens
+        )
+    if tool_call_count > 0:
+        merged["run_cumulative_tool_calls"] = (
+            safe_int(task_metadata.get("run_cumulative_tool_calls"), default=0) + tool_call_count
+        )
+    return merged
 
 
 def _run_agent_budget_blocker(task: dict[str, Any], provider_meta: dict[str, Any]) -> str:

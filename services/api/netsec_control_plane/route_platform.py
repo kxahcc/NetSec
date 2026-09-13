@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -198,6 +199,16 @@ def register_platform_routes(
             "schema_version": "netsec.control_plane_health/2",
             **contract.model_dump(mode="json"),
             "status": "ok",
+            # Which code is actually running.  Merging a fix into the checkout
+            # does not load it into a running process, and without this the
+            # difference is invisible -- an acceptance run was once recorded
+            # against a process that predated every fix by hours.  Any run
+            # report must assert this matches the intended HEAD.
+            "build": {
+                "commit": os.environ.get("NETSEC_BUILD_COMMIT", ""),
+                "started_at": os.environ.get("NETSEC_BUILD_TIME", ""),
+                "checkout_head": os.environ.get("NETSEC_CHECKOUT_HEAD", ""),
+            },
             "host": active_settings.host,
             "port": active_settings.port,
             "auth_enabled": active_settings.auth_enabled,

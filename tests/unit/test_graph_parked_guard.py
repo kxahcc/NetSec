@@ -22,7 +22,36 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 from netsec_control_plane.agent_framework_bridge import (  # noqa: E402
     EngagementAgentGraphRunRequest,
     _engagement_parked_on_operator_gate,
+    _earliest_unfinished_node,
 )
+
+
+def _handler_event(node_id: str):
+    return SimpleNamespace(
+        event_id=f"e-{node_id}",
+        created_at="2026-09-13T00:00:00Z",
+        event_type="agent_framework.service_handler_executed",
+        actor="runtime",
+        payload={"node_id": node_id},
+    )
+
+
+def test_entry_never_skips_an_unfinished_predecessor() -> None:
+    """Entering at a later node silently skips everything before it.
+
+    Observed: a run entered at ``web_surface_assessment`` and therefore never ran
+    ``web_asset_discovery``, ``asset_review`` or ``asm_depth_assessment``.
+    """
+
+    assert _earliest_unfinished_node("web_surface_assessment", ()) == "web_asset_discovery"
+    # Once discovery/asset_review/asm_depth have run, the candidate stands.
+    events = tuple(_handler_event(node) for node in ("web_asset_discovery", "asset_review", "asm_depth_assessment"))
+    assert _earliest_unfinished_node("web_surface_assessment", events) == "web_surface_assessment"
+    # A candidate that exists in the graph but whose predecessor is pending is
+    # pulled back to that predecessor.
+    assert _earliest_unfinished_node("host_pentest", ()) == "web_asset_discovery"
+    # Operator gates are not "unfinished work" the graph must run first.
+    assert _earliest_unfinished_node("web_asset_discovery", ()) == "web_asset_discovery"
 
 
 def _run_event(run_id: str, status: str, pending: tuple[str, ...], created: str, event_id: str):

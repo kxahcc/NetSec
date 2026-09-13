@@ -25,6 +25,26 @@ add_tool_dir() {
 add_tool_dir "$HOME/.local/bin"
 add_tool_dir "$HOME/go/bin"
 export PATH
+# Which code this process will run, surfaced by /health.  Merging a fix into the
+# checkout does not load it into a running process; without this an acceptance
+# run can silently measure stale code (that happened: a run was recorded against
+# a process that predated every fix by hours).  Refuse to start a checkout that
+# is behind its upstream, so "ran it without updating" cannot happen.
+export NETSEC_BUILD_TIME="$(date -Is)"
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  git fetch --quiet origin "$(git rev-parse --abbrev-ref HEAD)" 2>/dev/null || true
+  if git rev-parse --verify --quiet '@{u}' >/dev/null 2>&1; then
+    LOCAL_SHA="$(git rev-parse @)"
+    UPSTREAM_SHA="$(git rev-parse '@{u}')"
+    if [ "$LOCAL_SHA" != "$UPSTREAM_SHA" ]; then
+      echo "refusing to start: checkout $(git rev-parse --short HEAD) is not at its upstream $(git rev-parse --short '@{u}')" >&2
+      echo "run 'git pull --ff-only' (or fetch+merge the intended commit) first" >&2
+      exit 3
+    fi
+  fi
+  export NETSEC_BUILD_COMMIT="$(git rev-parse --short HEAD)"
+  export NETSEC_CHECKOUT_HEAD="$(git rev-parse --short HEAD)"
+fi
 PIDS=$(pgrep -f 'netsec_control_plan[e]' || true)
 if [ -n "$PIDS" ]; then kill $PIDS; fi
 sleep 2

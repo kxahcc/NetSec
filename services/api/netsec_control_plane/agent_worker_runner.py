@@ -133,6 +133,7 @@ from .runner_helpers import (
     _risk_mode_from_context,
     _run_agent_budget_blocker,
     is_persistent_run_agent,
+    accumulate_run_agent_usage,
     _run_agent_node_model_hint,
     _safe_float,
     _safe_worker_error_message,
@@ -4621,22 +4622,19 @@ def _post_tool_loop_turn(
     # model_provider error and the retry loop repeated the same mistake.
     turn_index = max(1, safe_int(turn_index, default=1))
     task_metadata_for_meta = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-    if is_persistent_run_agent(task):
-        # Run-level cumulative accounting lives on the persistent run-agent
-        # task so it survives across claims.  The provider
-        # ``per_run_token_budget`` / ``max_tool_calls`` are per-claim only;
-        # without this accumulator a long run burns unboundedly (recorded:
-        # 5.28M tokens / 595 tool calls on one Stage 1 run).
-        usage_meta = (metadata or {}).get("usage")
-        usage_tokens = _usage_total_tokens(usage_meta if isinstance(usage_meta, dict) else {})
-        run_meta = dict(metadata or {})
-        if usage_tokens > 0:
-            prev_used = safe_int(task_metadata_for_meta.get("run_cumulative_llm_tokens"), default=0)
-            run_meta["run_cumulative_llm_tokens"] = prev_used + usage_tokens
-        if bounded_tool_calls:
-            prev_calls = safe_int(task_metadata_for_meta.get("run_cumulative_tool_calls"), default=0)
-            run_meta["run_cumulative_tool_calls"] = prev_calls + len(bounded_tool_calls)
-        metadata = run_meta
+    # Run-level cumulative accounting lives on the persistent run-agent task so
+    # it survives across claims: the provider's ``per_run_token_budget`` and
+    # ``max_tool_calls`` are per-claim only, so without it a long run burns
+    # unboundedly (recorded: 5.28M tokens / 595 tool calls on one Stage 1 run).
+    # Tokens and tool calls are updated together in one helper so the two
+    # counters cannot drift apart.
+    usage_meta = (metadata or {}).get("usage")
+    metadata = accumulate_run_agent_usage(
+        task,
+        metadata,
+        usage_tokens=_usage_total_tokens(usage_meta if isinstance(usage_meta, dict) else {}),
+        tool_call_count=len(bounded_tool_calls),
+    )
     return client.post_json(
         f"{task_path}/tool-loop:turn",
         {

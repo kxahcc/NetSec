@@ -3165,7 +3165,65 @@ def _stage1_discovery_attempted(events: tuple[AgentEvent, ...]) -> bool:
     return False
 
 
-def _derive_current_node_and_phase(
+# Canonical product-graph order (mirrors graph_spec._nodes()).  Used only to
+# detect a derived entry that would skip unfinished predecessors.
+_PRODUCT_NODE_ORDER = (
+    "operator_intake",
+    "scope_confirmation",
+    "web_asset_discovery",
+    "asset_review",
+    "asm_depth_assessment",
+    "web_surface_assessment",
+    "stage1_summary",
+    "target_selection",
+    "host_pentest",
+    "evidence_judge",
+    "skill_distiller",
+    "report_recovery",
+)
+
+# Nodes an operator drives; not executing one is not "skipped work".
+_OPERATOR_GATE_NODES = frozenset({"operator_intake", "scope_confirmation", "asset_review", "target_selection"})
+
+
+def _earliest_unfinished_node(candidate: str, events: tuple[AgentEvent, ...]) -> str:
+    """Never enter the graph past a predecessor that has not run.
+
+    ``runtime.py`` enters the compiled graph at ``state.current_node``, so a
+    mis-derived node is not a cosmetic problem: the run *starts* there and every
+    node before it is silently skipped (observed: entering at
+    ``web_surface_assessment`` skipped ``web_asset_discovery``,
+    ``asset_review`` and ``asm_depth_assessment`` in one go).  Operator gates are
+    excluded because the operator, not the graph, decides those.
+    """
+
+    if candidate not in _PRODUCT_NODE_ORDER:
+        return candidate
+    executed: set[str] = set()
+    for event in events:
+        if str(getattr(event, "event_type", "") or "") != "agent_framework.service_handler_executed":
+            continue
+        payload = getattr(event, "payload", None)
+        if isinstance(payload, dict):
+            node_id = str(payload.get("node_id") or "").strip()
+            if node_id:
+                executed.add(node_id)
+    index = _PRODUCT_NODE_ORDER.index(candidate)
+    for node in _PRODUCT_NODE_ORDER[:index]:
+        if node in executed or node in _OPERATOR_GATE_NODES:
+            continue
+        return node
+    return candidate
+
+
+def _derive_current_node_and_phase(**kwargs: Any) -> tuple[str, str]:
+    """Derive the graph entry, then refuse to skip unfinished predecessors."""
+
+    node, phase = _derive_current_node_and_phase_raw(**kwargs)
+    return _earliest_unfinished_node(node, kwargs.get("events") or ()), phase
+
+
+def _derive_current_node_and_phase_raw(
     *,
     candidate_asset_ids: tuple[str, ...],
     approved_asset_ids: tuple[str, ...],

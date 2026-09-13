@@ -20,6 +20,7 @@ from netsec_control_plane.runner_helpers import (  # noqa: E402
     DEFAULT_PER_CLAIM_TOOL_CALLS,
     RUN_AGENT_BUDGET_MULTIPLIER,
     _run_agent_budget_blocker,
+    accumulate_run_agent_usage,
     is_persistent_run_agent,
 )
 
@@ -69,3 +70,26 @@ def test_non_run_agent_tasks_are_not_affected() -> None:
         PROVIDER,
     )
     assert blocker == ""
+
+
+def test_tokens_and_tool_calls_are_accumulated_together() -> None:
+    """Both counters must move through one path, or half the ceiling is inert."""
+
+    task = {"metadata": {"asm_depth_run_agent": True, "run_cumulative_llm_tokens": 500, "run_cumulative_tool_calls": 7}}
+    merged = accumulate_run_agent_usage(task, {}, usage_tokens=250, tool_call_count=3)
+    assert merged["run_cumulative_llm_tokens"] == 750
+    assert merged["run_cumulative_tool_calls"] == 10
+    # The accumulated values are exactly what the ceiling reads: under the
+    # 3x-per-claim ceiling here, over it once the chain keeps going.
+    provider = {"per_run_token_budget": 1000, "max_tool_calls": 10}
+    assert _run_agent_budget_blocker({"metadata": {"asm_depth_run_agent": True, **merged}}, provider) == ""
+    carried = accumulate_run_agent_usage(
+        {"metadata": {"asm_depth_run_agent": True, **merged}}, {}, usage_tokens=0, tool_call_count=25
+    )
+    assert _run_agent_budget_blocker({"metadata": {"asm_depth_run_agent": True, **carried}}, provider) == "run_tool_call_budget_exhausted"
+
+
+def test_plain_tasks_do_not_get_run_level_counters() -> None:
+    merged = accumulate_run_agent_usage({"metadata": {}}, {}, usage_tokens=250, tool_call_count=3)
+    assert "run_cumulative_llm_tokens" not in merged
+    assert "run_cumulative_tool_calls" not in merged
