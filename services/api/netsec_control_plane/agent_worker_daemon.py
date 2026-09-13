@@ -1755,7 +1755,10 @@ class AgentWorkerDaemon:
         graph that refuses to start cannot spin the poll loop.
         """
 
-        if not isinstance(rows, list):
+        # The poll hands this a tuple of task rows (``_run_engagement_workers``
+        # returns tuples), so accept any sequence -- an ``isinstance(rows, list)``
+        # guard here silently disabled the whole kickoff.
+        if not isinstance(rows, (list, tuple)):
             return
         active_statuses = {"running", "waiting_user", "blocked", "deferred"}
         if any(

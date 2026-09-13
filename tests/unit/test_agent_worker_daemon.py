@@ -1079,8 +1079,11 @@ def test_enabled_pool_without_a_graph_generation_starts_one_once() -> None:
             "metadata": {"source": "derived_projection", "execution_owner": "projection_only"},
         }
     ]
+    # The poll passes a tuple, not a list: an isinstance(rows, list) guard here
+    # once disabled the whole kickoff in production while the list-shaped test
+    # still passed.
     daemon._kick_off_unstarted_pool_graph(
-        _KickoffClient(), engagement_id="eng-kickoff-1", rows=projection_rows
+        _KickoffClient(), engagement_id="eng-kickoff-1", rows=tuple(projection_rows)
     )
     assert len(posts) == 1
     path, payload = posts[0]
@@ -1090,7 +1093,7 @@ def test_enabled_pool_without_a_graph_generation_starts_one_once() -> None:
 
     # Debounced: a graph that refuses to start must not spin the poll loop.
     daemon._kick_off_unstarted_pool_graph(
-        _KickoffClient(), engagement_id="eng-kickoff-1", rows=projection_rows
+        _KickoffClient(), engagement_id="eng-kickoff-1", rows=tuple(projection_rows)
     )
     assert len(posts) == 1
 
