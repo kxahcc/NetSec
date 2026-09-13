@@ -16,7 +16,15 @@ cd /home/kali/netsec
 # everywhere.  Canonical home for tools is ``~/.local/bin`` (what the pd-httpx
 # install hint in app_helpers already targets); ``~/go/bin`` stays on PATH
 # because ``go install`` writes there.
-export PATH="$HOME/.local/bin:$HOME/go/bin:$PATH"
+add_tool_dir() {
+  case ":$PATH:" in
+    *":$1:"*) ;;
+    *) PATH="$1:$PATH" ;;
+  esac
+}
+add_tool_dir "$HOME/.local/bin"
+add_tool_dir "$HOME/go/bin"
+export PATH
 PIDS=$(pgrep -f 'netsec_control_plan[e]' || true)
 if [ -n "$PIDS" ]; then kill $PIDS; fi
 sleep 2
