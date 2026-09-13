@@ -42,6 +42,16 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
       exit 3
     fi
   fi
+  # A dirty checkout is the other way the running code can silently differ from
+  # HEAD (uncommitted edits are loaded but never reviewed or pushed).  Runtime
+  # state lives under gitignored runtime/ paths, so tracked modifications here
+  # are always surprises.
+  if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    echo "refusing to start: tracked files are modified in $(pwd):" >&2
+    git status --short --untracked-files=no >&2
+    echo "commit or revert them first so the running code matches HEAD" >&2
+    exit 4
+  fi
   export NETSEC_BUILD_COMMIT="$(git rev-parse --short HEAD)"
   export NETSEC_CHECKOUT_HEAD="$(git rev-parse --short HEAD)"
 fi
