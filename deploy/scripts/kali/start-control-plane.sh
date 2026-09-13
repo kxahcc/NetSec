@@ -7,6 +7,16 @@
 # Override with env vars when the host/topology changes (e.g. another NAT).
 set -e
 cd /home/kali/netsec
+# Canonical tool location, shared by the registry and every subprocess.
+# `agent/core/tool_discovery._augmented_path_env()` appends ``~/.local/bin`` and
+# ``~/go/bin`` for *lookups* only ("used for resolution, not written into the
+# environment"), so the tool catalogue can report a tool as available while the
+# model's ``kali_bash_exec`` shell cannot find it -- the same name resolving to
+# two different files.  Exporting the dirs makes resolution identical
+# everywhere.  Canonical home for tools is ``~/.local/bin`` (what the pd-httpx
+# install hint in app_helpers already targets); ``~/go/bin`` stays on PATH
+# because ``go install`` writes there.
+export PATH="$HOME/.local/bin:$HOME/go/bin:$PATH"
 PIDS=$(pgrep -f 'netsec_control_plan[e]' || true)
 if [ -n "$PIDS" ]; then kill $PIDS; fi
 sleep 2
