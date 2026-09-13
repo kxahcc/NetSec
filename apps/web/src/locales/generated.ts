@@ -2540,6 +2540,8 @@ export const GENERATED_ZH: Record<string, string> = {
   "generated.analyticsMetaIdle": "暂无统计",
   "product.scope.mapping": "测绘",
   "product.scope.deepTest": "深测",
+  "generated.listRange": "显示 {shown} / 共 {total} 条",
+  "generated.searchCandidatePaths": "搜索资产、URL、通道或工具",
 };
 
 export const GENERATED_EN: Record<string, string> = {
@@ -5083,4 +5085,6 @@ export const GENERATED_EN: Record<string, string> = {
   "generated.analyticsMetaIdle": "No analytics yet",
   "product.scope.mapping": "Mapping",
   "product.scope.deepTest": "Deep test",
+  "generated.listRange": "Showing {shown} of {total}",
+  "generated.searchCandidatePaths": "Search asset, URL, channel or tool",
 };

@@ -169,6 +169,36 @@ const TECHNOLOGY_CATEGORY_KEYS: Record<TechnologyCategory, string> = {
   other: "generated.technologyCategoryOther",
 };
 
+/**
+ * One pager for every list on the assets page, so "how much is there / where am
+ * I" always reads the same instead of each panel inventing its own footer.
+ */
+function ListPager({
+  total,
+  pageSize,
+  page,
+  onChange,
+}: {
+  total: number;
+  pageSize: number;
+  page: number;
+  onChange: (page: number) => void;
+}) {
+  if (total <= pageSize) return null;
+  return (
+    <Pagination
+      className="list-pager"
+      size="small"
+      current={page}
+      pageSize={pageSize}
+      total={total}
+      showSizeChanger={false}
+      onChange={onChange}
+      showTotal={(count, range) => `${range[0]}-${range[1]} / ${count}`}
+    />
+  );
+}
+
 function canonicalTechnologyName(value: string): string {
   const normalized = value.trim().replace(/\s+/g, " ");
   const aliases: Array<[RegExp, string]> = [
@@ -1203,6 +1233,9 @@ export function AssetsPage({
     };
   }, [engagementId, assets.length, webAssessment?.web_surface?.service_observations?.length]);
 
+
+
+
   const [graphHops, setGraphHops] = useState(2);
   const [graphExpanding, setGraphExpanding] = useState(false);
   const [graphExpand, setGraphExpand] = useState<{ nodes: GraphExpandNode[]; edges: GraphExpandEdge[] } | null>(null);
@@ -1328,6 +1361,77 @@ export function AssetsPage({
       cancelled = true;
     };
   }, [engagementId, assets.length, webAssessment?.web_surface?.service_observations?.length]);
+
+  // Correlation panel: clusters / candidate paths / attack paths are each a
+  // real list, so each gets the same treatment as the other inventories --
+  // a count in the header, filters, and pagination -- instead of rendering every
+  // row unconditionally.
+  const CORRELATION_PAGE_SIZE = 6;
+  const ATTACK_PATH_PAGE_SIZE = 3;
+  const [clusterTypeFilter, setClusterTypeFilter] = useState<string>("all");
+  const [clusterPage, setClusterPage] = useState(1);
+  const [candidatePathFilter, setCandidatePathFilter] = useState<"all" | AttentionLevel>("all");
+  const [candidatePathQuery, setCandidatePathQuery] = useState("");
+  const [candidatePathPage, setCandidatePathPage] = useState(1);
+  const [attackPathPriorityFilter, setAttackPathPriorityFilter] = useState<string>("all");
+  const [attackPathPage, setAttackPathPage] = useState(1);
+  const clusterTypes = useMemo(
+    () => Array.from(new Set((correlations?.clusters || []).map((cluster) => cluster.cluster_type))).sort(),
+    [correlations],
+  );
+  const filteredClusters = useMemo(
+    () =>
+      (correlations?.clusters || []).filter(
+        (cluster) => clusterTypeFilter === "all" || cluster.cluster_type === clusterTypeFilter,
+      ),
+    [correlations, clusterTypeFilter],
+  );
+  const pagedClusters = filteredClusters.slice(
+    (clusterPage - 1) * CORRELATION_PAGE_SIZE,
+    clusterPage * CORRELATION_PAGE_SIZE,
+  );
+  const filteredCandidatePaths = useMemo(() => {
+    const query = candidatePathQuery.trim().toLowerCase();
+    return (correlations?.candidate_paths || []).filter((path) => {
+      if (candidatePathFilter !== "all" && attentionLevel(path.attention_score) !== candidatePathFilter) {
+        return false;
+      }
+      if (!query) return true;
+      return [path.asset_value, path.url, path.channel_type, path.validation_tool, path.gate]
+        .join(" ")
+        .toLowerCase()
+        .includes(query);
+    });
+  }, [correlations, candidatePathFilter, candidatePathQuery]);
+  const pagedCandidatePaths = filteredCandidatePaths.slice(
+    (candidatePathPage - 1) * CORRELATION_PAGE_SIZE,
+    candidatePathPage * CORRELATION_PAGE_SIZE,
+  );
+  const attackPathPriorities = useMemo(
+    () =>
+      Array.from(new Set((correlations?.attack_paths || []).map((path) => path.priority))).sort(),
+    [correlations],
+  );
+  const filteredAttackPaths = useMemo(
+    () =>
+      (correlations?.attack_paths || []).filter(
+        (path) => attackPathPriorityFilter === "all" || path.priority === attackPathPriorityFilter,
+      ),
+    [correlations, attackPathPriorityFilter],
+  );
+  const pagedAttackPaths = filteredAttackPaths.slice(
+    (attackPathPage - 1) * ATTACK_PATH_PAGE_SIZE,
+    attackPathPage * ATTACK_PATH_PAGE_SIZE,
+  );
+  useEffect(() => {
+    setClusterPage(1);
+  }, [clusterTypeFilter, correlations?.clusters.length]);
+  useEffect(() => {
+    setCandidatePathPage(1);
+  }, [candidatePathFilter, candidatePathQuery, correlations?.candidate_paths.length]);
+  useEffect(() => {
+    setAttackPathPage(1);
+  }, [attackPathPriorityFilter, correlations?.attack_paths.length]);
   const coverageCounts = {
     live: 0,
     no_response: 0,
@@ -2083,50 +2187,120 @@ export function AssetsPage({
         (correlations.clusters.length || correlations.candidate_paths.length || correlations.attack_paths.length) ? (
           <>
             <div className="correlation-layout">
-              <div className="correlation-clusters">
-                <strong>{L("generated.correlationClusters")}</strong>
+              <div className="correlation-section">
+                <div className="correlation-section-head">
+                  <strong>{L("generated.correlationClusters")}</strong>
+                  <span className="muted">
+                    {L("generated.listRange", {
+                      shown: pagedClusters.length,
+                      total: filteredClusters.length,
+                    })}
+                  </span>
+                </div>
                 {correlations.clusters.length ? (
-                  <div className="cluster-grid">
-                    {correlations.clusters.map((cluster, index) => (
-                      <span className="cluster-chip" key={`${cluster.cluster_type}-${cluster.key}-${index}`}>
-                        <strong>
-                          {clusterTypeLabel(cluster.cluster_type, L)}: {cluster.key}
-                        </strong>
-                        <span>{L("generated.clusterMemberCount", { value1: cluster.member_count })}</span>
-                        {cluster.note ? <span className="muted">{cluster.note}</span> : null}
-                      </span>
-                    ))}
-                  </div>
+                  <>
+                    {clusterTypes.length > 1 ? (
+                      <Select
+                        size="small"
+                        value={clusterTypeFilter}
+                        onChange={setClusterTypeFilter}
+                        aria-label={L("generated.correlationClusters")}
+                        options={[
+                          { value: "all", label: L("generated.filterAll") },
+                          ...clusterTypes.map((type) => ({
+                            value: type,
+                            label: `${clusterTypeLabel(type, L)} · ${
+                              (correlations.clusters || []).filter((item) => item.cluster_type === type).length
+                            }`,
+                          })),
+                        ]}
+                      />
+                    ) : null}
+                    <div className="cluster-grid">
+                      {pagedClusters.map((cluster, index) => (
+                        <span className="cluster-chip" key={`${cluster.cluster_type}-${cluster.key}-${index}`}>
+                          <strong>
+                            {clusterTypeLabel(cluster.cluster_type, L)}: {cluster.key}
+                          </strong>
+                          <span>{L("generated.clusterMemberCount", { value1: cluster.member_count })}</span>
+                          {cluster.note ? <span className="muted">{cluster.note}</span> : null}
+                        </span>
+                      ))}
+                    </div>
+                    <ListPager
+                      total={filteredClusters.length}
+                      pageSize={CORRELATION_PAGE_SIZE}
+                      page={clusterPage}
+                      onChange={setClusterPage}
+                    />
+                  </>
                 ) : (
                   <p className="muted">{L("generated.noCorrelationClustersYet")}</p>
                 )}
               </div>
-              <div className="correlation-paths">
-                <strong>{L("generated.candidateAttackPaths")}</strong>
+              <div className="correlation-section">
+                <div className="correlation-section-head">
+                  <strong>{L("generated.candidateAttackPaths")}</strong>
+                  <span className="muted">
+                    {L("generated.listRange", {
+                      shown: pagedCandidatePaths.length,
+                      total: filteredCandidatePaths.length,
+                    })}
+                  </span>
+                </div>
                 {correlations.candidate_paths.length ? (
-                  <ul className="path-list">
-                    {correlations.candidate_paths.map((path) => (
-                      <li key={path.path_id}>
-                        <strong>{compact(path.asset_value, 36)}</strong>
-                        <Tooltip title={path.channel_type}>
-                          <Badge tone={attentionTone(path.attention_score)}>
-                            {attackChannelLabel(path.channel_type, L)}
-                          </Badge>
-                        </Tooltip>
-                        {path.validation_tool ? (
-                          <Tooltip title={path.validation_tool}>
-                            <Badge tone="neutral">{validationToolLabel(path.validation_tool, L)}</Badge>
+                  <>
+                    <Space wrap size={6}>
+                      <Input.Search
+                        allowClear
+                        size="small"
+                        style={{ width: 180 }}
+                        placeholder={L("generated.searchCandidatePaths")}
+                        onChange={(event) => setCandidatePathQuery(event.target.value)}
+                      />
+                      <Select
+                        size="small"
+                        value={candidatePathFilter}
+                        onChange={setCandidatePathFilter}
+                        aria-label={L("generated.attention")}
+                        options={[
+                          { value: "all", label: L("generated.filterAll") },
+                          { value: "high", label: L("generated.riskHigh") },
+                          { value: "mid", label: L("generated.riskMedium") },
+                          { value: "low", label: L("generated.riskLow") },
+                        ]}
+                      />
+                    </Space>
+                    <ul className="path-list">
+                      {pagedCandidatePaths.map((path) => (
+                        <li key={path.path_id}>
+                          <strong>{compact(path.asset_value, 36)}</strong>
+                          <Tooltip title={path.channel_type}>
+                            <Badge tone={attentionTone(path.attention_score)}>
+                              {attackChannelLabel(path.channel_type, L)}
+                            </Badge>
                           </Tooltip>
-                        ) : null}
-                        {path.gate ? (
-                          <Tooltip title={path.gate}>
-                            <Badge tone="neutral">{pathGateLabel(path.gate, L)}</Badge>
-                          </Tooltip>
-                        ) : null}
-                        <span className="muted">{compact(path.url, 72)}</span>
-                      </li>
-                    ))}
-                  </ul>
+                          {path.validation_tool ? (
+                            <Tooltip title={path.validation_tool}>
+                              <Badge tone="neutral">{validationToolLabel(path.validation_tool, L)}</Badge>
+                            </Tooltip>
+                          ) : null}
+                          {path.gate ? (
+                            <Tooltip title={path.gate}>
+                              <Badge tone="neutral">{pathGateLabel(path.gate, L)}</Badge>
+                            </Tooltip>
+                          ) : null}
+                          <span className="muted">{compact(path.url, 72)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <ListPager
+                      total={filteredCandidatePaths.length}
+                      pageSize={CORRELATION_PAGE_SIZE}
+                      page={candidatePathPage}
+                      onChange={setCandidatePathPage}
+                    />
+                  </>
                 ) : (
                   <p className="muted">{L("generated.noCandidateAttackPathsYet")}</p>
                 )}
@@ -2134,8 +2308,31 @@ export function AssetsPage({
             </div>
             {correlations.attack_paths.length ? (
               <div className="attack-path-analysis">
-                <strong>{L("generated.llmAttackPaths")}</strong>
-                {correlations.attack_paths.map((path) => (
+                <div className="correlation-section-head">
+                  <strong>{L("generated.llmAttackPaths")}</strong>
+                  <span className="muted">
+                    {L("generated.listRange", {
+                      shown: pagedAttackPaths.length,
+                      total: filteredAttackPaths.length,
+                    })}
+                  </span>
+                </div>
+                {attackPathPriorities.length > 1 ? (
+                  <Select
+                    size="small"
+                    value={attackPathPriorityFilter}
+                    onChange={setAttackPathPriorityFilter}
+                    aria-label={L("generated.llmAttackPaths")}
+                    options={[
+                      { value: "all", label: L("generated.filterAll") },
+                      ...attackPathPriorities.map((priority) => ({
+                        value: priority,
+                        label: riskFlagLabel(priority, L),
+                      })),
+                    ]}
+                  />
+                ) : null}
+                {pagedAttackPaths.map((path) => (
                   <div className="attack-path-card" key={path.path_id}>
                     <div className="attack-path-head">
                       <strong>{path.title}</strong>
@@ -2163,6 +2360,12 @@ export function AssetsPage({
                     ) : null}
                   </div>
                 ))}
+                <ListPager
+                  total={filteredAttackPaths.length}
+                  pageSize={ATTACK_PATH_PAGE_SIZE}
+                  page={attackPathPage}
+                  onChange={setAttackPathPage}
+                />
               </div>
             ) : null}
           </>

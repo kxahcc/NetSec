@@ -2649,6 +2649,43 @@ tr.row-selected td {
   justify-content: flex-end;
 }
 
+/* Correlation panel: one consistent list shell for clusters / candidate paths
+   / attack paths (header with count, filters, pager). */
+.correlation-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid rgba(214, 224, 230, 0.85);
+  border-radius: 14px;
+  background: linear-gradient(180deg, #ffffff 0%, #f9fcfd 100%);
+}
+
+.correlation-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.attack-path-analysis {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-top: 0.75rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid rgba(214, 224, 230, 0.85);
+  border-radius: 14px;
+  background: linear-gradient(180deg, #ffffff 0%, #f9fcfd 100%);
+}
+
+.list-pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.15rem;
+}
+
 .asm-depth-panel {
   display: flex;
   flex-direction: column;
