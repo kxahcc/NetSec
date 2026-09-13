@@ -897,9 +897,36 @@ def _split_allowed_roots(
     )
 
 
+def _coverage_host_key(value: str | None) -> str:
+    """Host part of a target value, normalised for endpoint comparison."""
+
+    text = str(value or "").strip().lower().rstrip(".")
+    if "://" in text:
+        text = urlsplit(text).hostname or ""
+    return text.split("/", 1)[0]
+
+
 def _initial_discoveries(targets: Sequence[OperatorIntakeTarget]) -> tuple[DiscoveredAsset, ...]:
     discoveries: list[DiscoveredAsset] = []
     source_id = "operator_intake"
+    # An explicit URL already names its endpoint (scheme/host/port/path), so the
+    # IP and SERVICE views of that same endpoint are *aspects* of it, not
+    # separate assets.  Emitting them as peers cluttered the asset graph with
+    # near-duplicate nodes (recorded: one URL scope produced url + service + ip
+    # for a single endpoint) and every consumer collapses them again anyway
+    # (stage2_readiness._canonical_host_execution_assets prefers URL > SERVICE >
+    # IP).  An IP/service target that no URL covers is untouched, so direct-host
+    # scopes behave exactly as before.
+    covered_hosts = {
+        _coverage_host_key(target.host)
+        for target in targets
+        if target.target_type == "url" and target.host
+    }
+    covered_endpoints = {
+        (_coverage_host_key(target.host), target.port)
+        for target in targets
+        if target.target_type == "url" and target.host
+    }
     for target in targets:
         if target.target_type == "url":
             discoveries.append(
@@ -921,6 +948,8 @@ def _initial_discoveries(targets: Sequence[OperatorIntakeTarget]) -> tuple[Disco
                     )
                 )
         elif target.target_type == "ip":
+            if _coverage_host_key(target.value) in covered_hosts:
+                continue
             discoveries.append(
                 DiscoveredAsset(
                     asset_type=AssetType.IP,
@@ -931,6 +960,8 @@ def _initial_discoveries(targets: Sequence[OperatorIntakeTarget]) -> tuple[Disco
                 )
             )
         elif target.target_type == "service":
+            if (_coverage_host_key(target.host or target.value), target.port) in covered_endpoints:
+                continue
             discoveries.append(
                 DiscoveredAsset(
                     asset_type=AssetType.SERVICE,

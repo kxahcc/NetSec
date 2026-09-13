@@ -655,6 +655,8 @@ def asm_depth_task_metadata(state: AsmDepthState, plan: ReconPlan | None) -> dic
         "asm_depth_gates": [record.model_dump(mode="json") for record in state.gates],
         "asm_depth_hypotheses": [dict(item) for item in state.hypotheses],
         "asm_depth_complete": state.complete,
+        "asm_depth_depth_status": state.depth_status,
+        "asm_depth_gates_without_evidence": list(state.gates_without_evidence),
     }
     if plan is not None:
         metadata["recon_plan"] = plan.model_dump(mode="json")
@@ -705,6 +707,13 @@ def asm_depth_state_from_task_metadata(
             item for item in (metadata.get("asm_depth_hypotheses") or ()) if isinstance(item, dict)
         ),
         complete=bool(metadata.get("asm_depth_complete")),
+        gates_without_evidence=tuple(
+            str(gate) for gate in (metadata.get("asm_depth_gates_without_evidence") or ())
+        ),
+        depth_status=str(
+            metadata.get("asm_depth_depth_status")
+            or ("complete" if metadata.get("asm_depth_complete") else "pending")
+        ),
     )
 
 
@@ -975,6 +984,8 @@ def build_asm_depth_view(
         "engagement_id": engagement_id,
         "node": state.node if state is not None else "",
         "complete": bool(state.complete) if state is not None else False,
+        "depth_status": (state.depth_status if state is not None else "pending"),
+        "gates_without_evidence": list(state.gates_without_evidence) if state is not None else [],
         "intensity": effective_plan.intensity if effective_plan else "",
         "floor_intensity": effective_plan.floor_intensity if effective_plan else "",
         "rationale": effective_plan.rationale if effective_plan else "",
@@ -1040,6 +1051,12 @@ class AsmDepthState(BaseModel):
     blockers: tuple[str, ...] = ()
     next_action: str = ""
     complete: bool = False
+    # "Complete" must mean the depth assessment actually produced evidence, not
+    # merely that the state machine reached its last node.  Recorded on a real
+    # run: the machine reported complete=True while a gate had only a skip and
+    # the underlying web_surface task was blocked.
+    gates_without_evidence: tuple[str, ...] = ()
+    depth_status: str = "pending"
 
     def gate(self, name: str) -> GateRecord | None:
         for record in self.gates:
@@ -1129,7 +1146,13 @@ def advance_asm_depth(
 
     next_node = _next_node(node)
     updates["node"] = next_node
-    updates["complete"] = node == ASM_STAGE_NODES[-1]
+    reached_last_node = node == ASM_STAGE_NODES[-1]
+    gates_without_evidence = tuple(record.gate for record in gates if record.status != "evidence")
+    updates["gates_without_evidence"] = gates_without_evidence
+    updates["complete"] = reached_last_node and not gates_without_evidence
+    updates["depth_status"] = (
+        "complete" if updates["complete"] else "partial" if reached_last_node else "in_progress"
+    )
     updates["gates"] = tuple(gates)
     updates["next_action"] = next_node
     return state.model_copy(update=updates)

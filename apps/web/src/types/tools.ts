@@ -265,6 +265,10 @@ export interface AsmDepthViewResponse {
   engagement_id: string;
   node: string;
   complete: boolean;
+  // "complete" only when every gate carried evidence; "partial" means the
+  // machine finished but at least one gate had no evidence.
+  depth_status?: string;
+  gates_without_evidence?: string[];
   intensity: string;
   floor_intensity: string;
   rationale: string;

@@ -235,7 +235,14 @@ def test_host_pentest_catalog_exposes_web_validation_toolset_up_front() -> None:
     callable_ids = {tool.tool_id for tool in catalog.callable_tools}
     for tool_id in ("curl_http_probe", "api_contract_plan", "cve_lookup", "test_identity_read", "secret_scan_run"):
         assert tool_id in callable_ids, f"{tool_id} must survive the cap when available"
-    assert len(catalog.callable_tools) <= 64
+        # 64 is the per-node cap.  The stabilised catalogue (run.stable_tool_catalog,
+        # on by default) is the *union* of the node-scoped catalogues for the role,
+        # because the provider caches the tool schemas: a node-scoped catalogue
+        # cold-starts the prompt cache on every node change.  Being a union, it may
+        # exceed the per-node cap by the handful of tools only some phases expose --
+        # dropping those to hit 64 exactly would reintroduce the capability loss the
+        # union exists to prevent.  Keep a bound, but allow the union slack.
+        assert len(catalog.callable_tools) <= 72
 
 
 def test_channel_verdict_minimum_effort_enforcement() -> None:

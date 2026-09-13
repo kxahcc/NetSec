@@ -156,7 +156,27 @@ def test_state_machine_records_evidence_or_explicit_skip_per_gate() -> None:
     assert state.gate("ownership_boundary").status == "evidence"
     assert state.gate("exposure_modeling").status == "skipped"
     assert unresolved_gates(state) == ()
+    # The machine reached its last node, but two gates produced no evidence.
+    # "Complete" is the verdict the operator reads, so it must reflect that
+    # instead of merely counting nodes (a recorded run reported complete=True
+    # with a skipped gate and a blocked worker).
+    assert state.depth_status == "partial"
+    assert state.complete is False
+    assert set(state.gates_without_evidence) == {"exposure_modeling", "hypothesis_authoring"}
+
+
+def test_state_machine_is_complete_only_when_every_gate_carries_evidence() -> None:
+    state = AsmDepthState(engagement_id="eng-test", intensity="standard")
+    state = advance_asm_depth(state)
+    state = advance_asm_depth(state, lane_results=None)
+    state = advance_asm_depth(state, lane_results={"web": {"assets": ["a1"]}})
+    state = advance_asm_depth(state, ownership_evidence=("evidence://rdap/1",))
+    state = advance_asm_depth(state, version_evidence=("evidence://httpx/1",))
+    state = advance_asm_depth(state, hypotheses=[{"target_binding": "https://example.test/", "claim": "c"}])
+
+    assert state.depth_status == "complete"
     assert state.complete is True
+    assert state.gates_without_evidence == ()
 
 
 def test_hypotheses_are_tagged_with_asm_origin() -> None:

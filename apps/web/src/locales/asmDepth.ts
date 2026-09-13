@@ -122,6 +122,8 @@ export const ASM_DEPTH_ZH: Record<string, string> = {
   "asmDepth.filter.proven": "已证明",
   "asmDepth.filter.unproven": "未证明",
   "asmDepth.truncated": "仅显示前 {shown} 条，共 {total} 条。",
+  "asmDepth.partial": "已完成，但有判据未取证",
+  "asmDepth.partialHint": "测绘流程已走完，但部分判据没有拿到证据。",
 };
 
 export const ASM_DEPTH_EN: Record<string, string> = {
@@ -248,4 +250,6 @@ export const ASM_DEPTH_EN: Record<string, string> = {
   "asmDepth.filter.proven": "Proven",
   "asmDepth.filter.unproven": "Unproven",
   "asmDepth.truncated": "Showing the first {shown} of {total}.",
+  "asmDepth.partial": "Finished with unproven criteria",
+  "asmDepth.partialHint": "The mapping pass finished, but some criteria produced no evidence.",
 };

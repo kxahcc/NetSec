@@ -148,7 +148,11 @@ export function AsmDepthPanel({
           <span className="asm-stat-label">{L("asmDepth.progress")}</span>
           <strong className="asm-stat-value">{phaseLabel}</strong>
           <span className="asm-stat-hint">
-            {view.complete ? L("generated.completed") : L("asmDepth.inProgress")}
+            {view.complete
+              ? L("generated.completed")
+              : view.depth_status === "partial"
+                ? L("asmDepth.partial")
+                : L("asmDepth.inProgress")}
           </span>
         </div>
         <div className="asm-stat">
