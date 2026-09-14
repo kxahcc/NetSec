@@ -111,6 +111,18 @@ export function useConsoleDataRefresh({
         localState.setEventFeedTransport("sse");
         localState.setEventFeedStatus((current) => ({ ...current, error: "" }));
       }
+      // A restarted/moved control plane can serve a different build than the one
+      // this tab loaded.  The page then shows stale components (and operators
+      // debug a UI that no longer matches the backend), so tell them to reload
+      // once per new commit instead of silently running old code.
+      const buildCommit = String(healthPayload?.build?.commit || healthPayload?.build_revision || "");
+      if (buildCommit && buildCommit !== "development") {
+        const seenBuild = window.localStorage.getItem("netsec.v2.seenBuildCommit") || "";
+        if (seenBuild && seenBuild !== buildCommit) {
+          localState.setNotice(L("generated.newBuildDetected", { commit: buildCommit }));
+        }
+        window.localStorage.setItem("netsec.v2.seenBuildCommit", buildCommit);
+      }
       if (!healthPayload && currentEngagementId) {
         queryClient.removeQueries({ queryKey: netsecQueryKeys.engagement.root(currentEngagementId) });
       }

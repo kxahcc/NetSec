@@ -4,6 +4,7 @@ import { type Locale } from "../i18n";
 import type { WorkspaceId } from "../product/workspaces";
 import {
   CONVERSATION_STORAGE_KEY,
+  RUNTIME_SESSION_STORAGE_KEY,
   STORAGE_KEY,
   preferredRuntimeSession,
   preferredRuntimeTaskId,
@@ -124,6 +125,17 @@ export function useConsoleLifecycleEffects({
       window.localStorage.removeItem(CONVERSATION_STORAGE_KEY);
     }
   }, [selectedConversationId]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    // Persist the Cockpit binding too: restoring the project but not the session
+    // made a reload look like a brand-new task even though work was running.
+    if (selectedRuntimeSessionId) {
+      window.localStorage.setItem(RUNTIME_SESSION_STORAGE_KEY, selectedRuntimeSessionId);
+    } else {
+      window.localStorage.removeItem(RUNTIME_SESSION_STORAGE_KEY);
+    }
+  }, [selectedRuntimeSessionId]);
 
   useEffect(() => {
     if (!engagementCatalogLoaded) return;

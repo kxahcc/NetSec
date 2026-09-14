@@ -176,6 +176,7 @@ from .agent_runtime import (
     task_from_create_request,
     task_with_release,
     sweep_expired_task_leases,
+    _task_is_projection_only,
 )
 from .agent_graph import (
     AgentGraphSnapshot,
@@ -8044,7 +8045,14 @@ def _runtime_worker_pool_status(engagement_id: str, *, active_model_config_store
     active_lease_count = int(snapshot.metrics.get("active_lease_count") or 0)
     expired_lease_count = int(snapshot.metrics.get("expired_lease_count") or 0)
     stale_runner_count = sum(1 for runner in runners if not runner.online)
-    open_tasks = tuple(task for task in snapshot.tasks if task.status not in {"completed", "cancelled"})
+    # Projection-only rows are supervisor-plan read models: nothing claims them,
+    # so counting them as open work made a finished run read as parked with
+    # pending tasks and no executor (r9 acceptance run).
+    open_tasks = tuple(
+        task
+        for task in snapshot.tasks
+        if task.status not in {"completed", "cancelled"} and not _task_is_projection_only(task)
+    )
     blocker_count = sum(len(task.blockers) for task in snapshot.tasks)
     recovery_recommendations = _runtime_worker_pool_recovery_recommendations(
         snapshot=snapshot,
@@ -12129,11 +12137,20 @@ def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system", *, r
             active_store=runtime.active_store,
         )
         open_project_revisions = tuple(item for item in project_lifecycle.revisions if item.status in {"draft", "in_review"})
+        project_in_place = False
         if open_project_revisions:
             prior = _report_snapshot_by_id(open_project_revisions[0].report_id, active_store=runtime.active_store)
             live = current_engagement_report(engagement_id, response_language=_load_report_language(), runtime=runtime)
             if _report_result_signature(prior) == _report_result_signature(live):
                 return
+            # Same rule as the mission-level branch: a finding-level change
+            # refreshes the open project draft *in place*; only prose/counter
+            # growth is ignored.  Creating a fresh revision here is what made one
+            # document collect 12 replacements in the r9 acceptance run (22
+            # `report.draft_created` events for a single project report).
+            if _report_material_signal(prior) == _report_material_signal(live):
+                return
+            project_in_place = True
         else:
             child_reports = sum(1 for mission in projection.missions if mission.report_status)
             if child_reports == 0:
@@ -12143,6 +12160,7 @@ def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system", *, r
             live,
             actor_id=actor_id,
             note="Auto project draft after stage reports (refreshed on content change)",
+            in_place=project_in_place,
             active_model_config_store=runtime.active_model_config_store,
             active_settings=runtime.active_settings,
             active_store=runtime.active_store,
@@ -14073,7 +14091,13 @@ def _runtime_session_cockpit_response(
         metrics={
             "session_task_count": len(tasks),
             "child_task_count": max(len(tasks) - 1, 0),
-            "open_task_count": sum(1 for task in tasks if task.status not in {"completed", "cancelled"}),
+            # Projection-only plan rows have no executor; counting them as open
+            # work made a completed session read as waiting on itself.
+            "open_task_count": sum(
+                1
+                for task in tasks
+                if task.status not in {"completed", "cancelled"} and not _task_is_projection_only(task)
+            ),
             "terminal_task_count": sum(1 for task in tasks if task.status in {"completed", "cancelled", "failed"}),
             "action_count": len(action_candidates),
             "awaiting_user_action_count": sum(
@@ -14580,6 +14604,10 @@ def _host_stage_report_recovery(
             live_report,
             actor_id=actor_id,
             note="Automatic draft created when the Host run reached report recovery.",
+            # Idempotent recovery draft: while a draft is open for this document
+            # the recovery refreshes it in place instead of minting a revision
+            # (the run's own report_writer revision stays the frozen one).
+            in_place=True,
             active_model_config_store=runtime.active_model_config_store,
             active_settings=runtime.active_settings,
             active_store=runtime.active_store,

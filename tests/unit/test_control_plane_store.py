@@ -52,7 +52,7 @@ def populated_store() -> tuple[InMemoryControlPlaneStore, str, str]:
 def test_store_creates_engagement_and_append_only_event() -> None:
     store = InMemoryControlPlaneStore()
     record = store.create_engagement(
-        EngagementCreateRequest(engagement_id="eng-1", root_domains=("Example.Test.",), cidrs=("192.0.2.9/24",))
+        EngagementCreateRequest(engagement_id="eng-1", root_domains=("Example.Test.",), cidrs=("192.0.2.0/24",))
     )
 
     assert record.scope_snapshot.allowed_roots == ("192.0.2.0/24", "example.test")

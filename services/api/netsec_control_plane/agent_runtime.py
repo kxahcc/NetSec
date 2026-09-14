@@ -556,6 +556,10 @@ def build_agent_runtime_snapshot(
         tasks = _apply_task_runtime_events((*derived_tasks, *explicit_tasks), events=events)
     tasks = _expire_stale_task_leases(tasks, now=datetime.now(timezone.utc))
     tasks = _link_child_tasks(tasks)
+    tasks = _reconcile_projection_lanes(
+        tasks,
+        engagement_terminal=_host_runs_all_terminal(host_runs),
+    )
     sessions = _sessions_from_tasks(
         engagement_id=engagement_id,
         tasks=tasks,
@@ -589,10 +593,14 @@ def build_agent_runtime_snapshot(
         context_window=context_window,
         metrics={
             "task_count": len(tasks),
+            # Projection rows are supervisor-plan read models with no executor;
+            # counting them as "active" made a finished engagement read as if
+            # work were outstanding (r9: "3 ready tasks, 0 leases").
             "active_task_count": sum(
                 1
                 for task in tasks
                 if task.status in {"ready", "running", "waiting_user", "waiting_agent"}
+                and not _task_is_projection_only(task)
             ),
             "session_count": len(sessions),
             "archived_session_count": len(archived_session_ids),
@@ -1278,6 +1286,121 @@ def _task_is_projection_only(task: AgentRuntimeTask) -> bool:
         str(task.metadata.get("source") or "").strip().lower() == "derived_projection"
         or _task_execution_owner(task) == "projection_only"
     )
+
+
+# Project-level support lanes that exist only as supervisor-plan read models.
+# They are declared as ``(worker_kind, agent_role)`` so a projection row can be
+# reconciled against the real lane that actually ran them: the Knowledge lane
+# executes as ``knowledge/knowledge_retriever``, the Skill lane as
+# ``skill_distiller/skill_loader`` and the Evidence Judge as an
+# ``evidence_judge``-roled Host stage node.  Nothing claims the projection rows
+# themselves, so a "ready" badge on one of them is a status no executor can
+# ever clear.
+_PROJECTION_SUPPORT_LANES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("knowledge_retriever", "knowledge"),
+        ("skill_loader", "skill_distiller"),
+        ("evidence_judge", "evidence_judge"),
+    }
+)
+
+_PENDING_TASK_STATUSES: frozenset[str] = frozenset(
+    {"planned", "ready", "running", "waiting_user", "waiting_agent", "deferred", "blocked"}
+)
+
+_TERMINAL_TASK_STATUSES: frozenset[str] = frozenset({"completed", "failed", "cancelled"})
+
+
+def _host_runs_all_terminal(host_runs: tuple[Any, ...]) -> bool:
+    """True when every Host run reached a terminal state (empty set is False)."""
+
+    if not host_runs:
+        return False
+    for run in host_runs:
+        status = getattr(run, "status", None)
+        value = status if isinstance(status, str) else str(getattr(status, "value", None) or "")
+        if value not in {"succeeded", "failed", "cancelled"}:
+            return False
+    return True
+
+
+def _reconcile_projection_lanes(
+    tasks: tuple[AgentRuntimeTask, ...],
+    *,
+    engagement_terminal: bool,
+) -> tuple[AgentRuntimeTask, ...]:
+    """Stop supervisor-plan read models from advertising work nobody can claim.
+
+    ``task.knowledge.retriever...`` / ``task.skill.loader...`` /
+    ``task.evidence.judge...`` are derived projections (``execution_owner ==
+    projection_only``): the worker daemon and every dispatcher deliberately skip
+    them, because the real work runs as graph lanes.  Their hard-coded
+    ``status="ready"`` therefore survived forever, and a finished run read as
+    "3 ready post-run lanes, 0 leases, no executor" on the runtime board (that
+    is exactly how the r9 acceptance run looked).  Two truthful states exist:
+
+    * a real lane with the same worker kind (or the same dedicated role) is
+      terminal -> the projection mirrors that status and records
+      ``satisfied_by`` so the board shows the lane that actually ran;
+    * the engagement is over and no real lane ever ran -> the route did not use
+      a standalone lane, which the UI already renders as "not used on this
+      route".
+    """
+
+    real_by_kind: dict[str, AgentRuntimeTask] = {}
+    real_by_role: dict[str, AgentRuntimeTask] = {}
+    for task in tasks:
+        if _task_is_projection_only(task):
+            continue
+        if str(task.status or "") not in _TERMINAL_TASK_STATUSES:
+            continue
+        kind = str(task.worker_kind or "")
+        role = str(task.agent_role or "")
+        if kind and kind not in real_by_kind:
+            real_by_kind[kind] = task
+        if role and role not in real_by_role:
+            real_by_role[role] = task
+    reconciled: list[AgentRuntimeTask] = []
+    for task in tasks:
+        if (
+            not _task_is_projection_only(task)
+            or str(task.status or "") not in _PENDING_TASK_STATUSES
+            or (str(task.worker_kind or ""), str(task.agent_role or "")) not in _PROJECTION_SUPPORT_LANES
+        ):
+            reconciled.append(task)
+            continue
+        lane_kind, lane_role = str(task.worker_kind or ""), str(task.agent_role or "")
+        counterpart = real_by_kind.get(lane_kind) or real_by_role.get(lane_role)
+        if counterpart is not None:
+            reconciled.append(
+                task.model_copy(
+                    update={
+                        "status": counterpart.status,
+                        "metadata": {
+                            **task.metadata,
+                            "satisfied_by": counterpart.task_id,
+                            "satisfaction": "real_lane",
+                        },
+                    }
+                )
+            )
+            continue
+        if engagement_terminal:
+            reconciled.append(
+                task.model_copy(
+                    update={
+                        "status": "cancelled",
+                        "metadata": {
+                            **task.metadata,
+                            "route_excluded": True,
+                            "projection_superseded": "engagement_completed",
+                        },
+                    }
+                )
+            )
+            continue
+        reconciled.append(task)
+    return tuple(reconciled)
 
 
 MappingLike = dict[str, Any]

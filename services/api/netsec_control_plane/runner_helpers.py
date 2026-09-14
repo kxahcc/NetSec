@@ -124,6 +124,7 @@ __all__ = [
     '_key_facts_for_output',
     '_knowledge_gateway_request',
     '_knowledge_gateway_summary',
+    '_knowledge_tool_usage_metadata',
     '_knowledge_refs',
     '_l3_coverage_problems',
     '_llm_stream_chunk_display_text',
@@ -5729,6 +5730,51 @@ def _required_knowledge_argument(arguments: dict[str, Any], name: str, tool_id: 
     if not value:
         raise ValueError(f"{tool_id} requires {name}")
     return value
+
+
+def _knowledge_tool_usage_metadata(
+    tool_id: str,
+    envelope_payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Knowledge-lane usage facts for one finished knowledge tool call.
+
+    The Agent Worker tool loop calls ``knowledge_search`` / ``knowledge_*``
+    directly, so the runtime *dispatch* lane's ``agent_runtime.knowledge_retrieved``
+    event never fired for it and the report's "knowledge retrieved" count stayed
+    0 while the run was demonstrably reading the knowledge base (r8/r9: 1
+    ``knowledge_search`` call, 0 retrieved events).  These facts travel with the
+    tool-call record so the control plane can journal the retrieval where it
+    actually happened.
+    """
+
+    if str(tool_id or "") not in NATIVE_KNOWLEDGE_TOOL_IDS:
+        return {}
+    stdout = envelope_payload.get("stdout") if isinstance(envelope_payload.get("stdout"), dict) else {}
+    result = stdout.get("result") if isinstance(stdout.get("result"), dict) else {}
+    hits = result.get("hits") if isinstance(result.get("hits"), list) else []
+    source_ids: list[str] = []
+    for hit in hits:
+        row = hit if isinstance(hit, dict) else {}
+        source = row.get("source") if isinstance(row.get("source"), dict) else {}
+        source_id = str(source.get("source_id") or row.get("source_id") or "").strip()
+        if source_id:
+            source_ids.append(source_id)
+    source = result.get("source") if isinstance(result.get("source"), dict) else {}
+    if str(source.get("source_id") or "").strip():
+        source_ids.append(str(source.get("source_id")).strip())
+    chunk = result.get("chunk") if isinstance(result.get("chunk"), dict) else {}
+    if str(chunk.get("source_id") or "").strip():
+        source_ids.append(str(chunk.get("source_id")).strip())
+    deduped_source_ids = list(dict.fromkeys(source_ids))
+    hit_count = len(hits) if hits else (1 if deduped_source_ids else 0)
+    return {
+        "knowledge_tool_id": str(tool_id or ""),
+        "knowledge_hit_count": hit_count,
+        "knowledge_source_ids": deduped_source_ids[:20],
+        "knowledge_truncated": bool(stdout.get("truncated")),
+    }
+
+
 def _knowledge_gateway_summary(tool_id: str, result: dict[str, Any], arguments: dict[str, Any]) -> str:
     if tool_id == "knowledge_search":
         return f"Knowledge search returned {len(result.get('hits') or [])} cited hit(s)."

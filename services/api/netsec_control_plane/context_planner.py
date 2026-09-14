@@ -110,6 +110,7 @@ def build_agent_context_plan(
     conversation_memory: Any | None = None,
     tool_manifest_hash: str = "",
     recorded_tool_manifest_hash: str = "",
+    skill_selection: Any | None = None,
 ) -> AgentContextPackPlan:
     """Build the model-facing retrieval/tool/state plan for a V2 Agent Context Pack.
 
@@ -135,7 +136,7 @@ def build_agent_context_plan(
     )
     retrieval_lanes = (
         _knowledge_lane(query_focus, knowledge_query=knowledge_query, knowledge_hits=knowledge_hits),
-        _skill_lane(query_focus),
+        _skill_lane(query_focus, selection=skill_selection),
         _network_context_lane(agent_role=agent_role, current_phase=current_phase, knowledge_hits=knowledge_hits),
         _conversation_memory_lane(conversation_memory=conversation_memory),
     )
@@ -243,17 +244,43 @@ def _knowledge_lane(
 
 def _skill_lane(
     query_focus: tuple[str, ...],
+    *,
+    selection: Any | None = None,
 ) -> AgentContextRetrievalLane:
+    """Skill lane with the node-level tiers this node was offered.
+
+    ``selected_refs`` carries the *contract* tier (selected for this node's stage,
+    technology stack, services and vulnerability families); ``trust_notes``
+    carries the recommended tier with the reason each Skill scored.  Both are
+    part of the dispatched task's context-plan summary, so "what was offered" is
+    auditable from the run's own evidence without a second event stream.
+    """
+
+    contract = tuple(getattr(selection, "contract", ()) or ())
+    recommended = tuple(getattr(selection, "recommended", ()) or ())
+    trust_notes: list[str] = []
+    if contract:
+        trust_notes.append(
+            "contract tier (use as this node's methodology; state why one does not apply if skipped): "
+            + "; ".join(f"{name} - {reason}" for name, reason in contract)
+        )
+    if recommended:
+        trust_notes.append(
+            "recommended tier (optional): "
+            + "; ".join(f"{name} - {reason}" for name, reason in recommended)
+        )
+    if not trust_notes:
+        trust_notes.append(
+            "No Skill matched this node's declared context; use skill_search/skill_suggest to find one on demand."
+        )
+    mode = "node_contract_plus_catalog_on_demand" if contract else "full_catalog_metadata_on_demand_load"
     return AgentContextRetrievalLane(
         lane="skill",
-        mode="full_catalog_metadata_on_demand_load",
+        mode=mode,
         status="ready",
         query_focus=tuple(_dedupe(query_focus[:16])),
-        selected_refs=(),
-        trust_notes=(
-            "The full approved Skill metadata index is always visible to the model; no rule-based filtering is applied.",
-            "SKILL.md bodies are loaded on demand via skill_load; forced Mission Skills arrive as full bodies.",
-        ),
+        selected_refs=tuple(name for name, _reason in contract),
+        trust_notes=tuple(_dedupe(trust_notes)[:8]),
         token_budget_hint=600,
         load_policy=(
             "Only approved Skills may guide fresh runs. Load a SKILL.md body only when the next task matches its "

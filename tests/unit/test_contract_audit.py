@@ -32,7 +32,10 @@ def test_host_stage_event_consumers_accept_both_event_types() -> None:
 def test_web_surface_tools_use_correct_json_flags() -> None:
     web_surface = _read("services/web-intel-agent/netsec_web_intel_agent/web_surface.py")
     assert 'argv=("cdncheck", "-i", host, "-jsonl")' in web_surface
-    assert 'argv=("katana", "-u", url, "-jsonl", "-silent")' in web_surface
+    # Probes may append authenticated-session arguments after the fixed flags
+    # (``*session_args``), so assert the machine-readable output contract rather
+    # than an exact tuple.
+    assert 'argv=("katana", "-u", url, "-jsonl", "-silent"' in web_surface
     assert 'argv=("naabu", "-host", host, "-json", "-silent", "-top-ports", "100")' in web_surface
     assert 'argv=("tlsx", "-json", "-silent")' in web_surface
 

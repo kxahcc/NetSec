@@ -86,6 +86,7 @@ from .runner_helpers import (
     _budget_from_context,
     _build_envelope_for_result,
     _canonical_knowledge_tool_id,
+    _knowledge_tool_usage_metadata,
     _chosen_action,
     _classify_model_call_failure,
     _compact_context_plan,
@@ -2832,6 +2833,11 @@ def _run_claimed_task_impl(
                     ],
                     "failure_category": envelope_payload.get("failure_category") or "",
                     "repeat_failure_suppressed": suppress_repeated_failure,
+                    # Knowledge-lane usage travels with the completed call so the
+                    # control plane can journal agent_runtime.knowledge_retrieved
+                    # where the retrieval actually happened (see
+                    # runner_helpers._knowledge_tool_usage_metadata).
+                    **_knowledge_tool_usage_metadata(requested_tool_id, envelope_payload),
                 },
             )
             if tool_status == "failed":

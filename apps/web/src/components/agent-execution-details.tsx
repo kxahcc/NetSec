@@ -263,8 +263,15 @@ export function Stage1ResultDetails({
   const degraded = reducedCoverage || retainedIssues;
   const serviceObservations = objectArray(webSurface.service_observations);
   const coverageItems = objectArray(coverage.coverage_items);
+  // Web coverage denominator: approved assets that the Web lane can cover.
+  // Direct Host-stage assets (IP/service) are counted separately.
+  const webApprovedCount = numberValue(coverage.web_approved_asset_count ?? coverage.approved_asset_count);
+  const hostStageCount = numberValue(coverage.host_stage_asset_count);
   const summaryItems = [
-    metricItem("assets", L("conversation.stage1.assessedAssets"), `${numberValue(coverage.assessed_asset_count)}/${numberValue(coverage.approved_asset_count)}`),
+    metricItem("assets", L("conversation.stage1.assessedAssets"), `${numberValue(coverage.assessed_asset_count)}/${webApprovedCount}`),
+    ...(hostStageCount
+      ? [metricItem("host-stage", L("conversation.stage1.hostStageAssets"), hostStageCount)]
+      : []),
     metricItem("urls", L("conversation.stage1.urls"), numberValue(coverage.url_count || stringArray(webSurface.urls).length)),
     metricItem("paths", L("conversation.stage1.paths"), numberValue(coverage.observed_path_count || stringArray(webSurface.observed_paths).length)),
     metricItem("apis", L("conversation.stage1.apiEndpoints"), numberValue(coverage.api_endpoint_count || stringArray(webSurface.api_endpoints).length)),

@@ -46,6 +46,52 @@ from .app_models import (
 
 
 
+def _bounded_spawn_metadata(value: Any, *, depth: int = 0) -> dict[str, Any]:
+    """Keep caller metadata on a spawn, bounded and JSON-safe.
+
+    Spawn metadata is written into the child's runtime task and the registered
+    event, so it must stay small: nested mappings are bounded in depth, lists in
+    length and every string in characters.
+    """
+
+    if not isinstance(value, dict):
+        return {}
+    if depth >= 3:
+        return {}
+    bounded: dict[str, Any] = {}
+    for index, (key, item) in enumerate(value.items()):
+        if index >= 12:
+            break
+        name = str(key or "").strip()
+        if not name:
+            continue
+        if isinstance(item, dict):
+            nested = _bounded_spawn_metadata(item, depth=depth + 1)
+            if nested:
+                bounded[name] = nested
+            continue
+        if isinstance(item, (list, tuple)):
+            rows: list[Any] = []
+            for entry in item[:12]:
+                if isinstance(entry, (str, int, float, bool)) or entry is None:
+                    rows.append(str(entry)[:400] if isinstance(entry, str) else entry)
+                elif isinstance(entry, dict):
+                    nested = _bounded_spawn_metadata(entry, depth=depth + 1)
+                    if nested:
+                        rows.append(nested)
+            if rows:
+                bounded[name] = rows
+            continue
+        if isinstance(item, str):
+            clipped = item[:2000]
+            if clipped:
+                bounded[name] = clipped
+            continue
+        if isinstance(item, (int, float, bool)) or item is None:
+            bounded[name] = item
+    return bounded
+
+
 def register_engagement_agent_graph_routes(
     app: Any,
     *,
@@ -248,6 +294,14 @@ def register_engagement_agent_graph_routes(
         role = str(profile_overrides.get("agent_role") or request.agent_role)
         worker_kind = str(profile_overrides.get("worker_kind") or request.worker_kind)
         spawn_metadata = dict(profile_overrides.get("metadata") or {})
+        # The spawn contract carries caller metadata (spawn_reason, spawned_by,
+        # parent_context, coverage-fanout group ids).  Dropping it broke two
+        # things at once: the deterministic coverage fan-out's dedupe guard
+        # (``dispatched_fanout_categories`` reads ``metadata.spawn_reason ==
+        # "coverage_fanout"``) and the structured parent handoff that
+        # ``agent_spawn`` builds for its child.  Only bounded, primitive values
+        # are kept so one spawn cannot bloat the event stream.
+        request_metadata = _bounded_spawn_metadata(request.metadata)
         if skills:
             known_skills = {
                 skill.name
@@ -298,6 +352,7 @@ def register_engagement_agent_graph_routes(
                     "agent_graph_parent": parent_id or "",
                     "agent_graph_agent_id": agent_id,
                     "skills": list(skills),
+                    **request_metadata,
                     **spawn_metadata,
                     **({"suggested_profiles": suggested_profiles} if suggested_profiles else {}),
                     "scope_snapshot_id": request.scope_snapshot_id,
@@ -356,6 +411,7 @@ def register_engagement_agent_graph_routes(
                     "priority": request.priority,
                     "actor_id": request.actor_id,
                     "evidence_namespace": f"subagent:{agent_id}",
+                    **request_metadata,
                     **spawn_metadata,
                     **({"suggested_profiles": suggested_profiles} if suggested_profiles else {}),
                 },

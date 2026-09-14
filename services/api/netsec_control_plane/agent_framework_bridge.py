@@ -2279,9 +2279,23 @@ def _append_stage1_summary_event(
     assessed_asset_ids = tuple(assessment.asset_ids) if assessment is not None else ()
     attempted_asset_ids = tuple(assessment.attempted_asset_ids) if assessment is not None else ()
     evaluated_asset_ids = _dedupe_tuple((*assessed_asset_ids, *attempted_asset_ids))
+    # Stage-1 coverage is a *web* coverage question.  An approved IP/CIDR/service
+    # asset enters Stage 2 directly (``is_direct_host_stage2_asset``) and the web
+    # lane can never cover it, so counting it as "unassessed" made a fully covered
+    # run read as "1/2 assets assessed / coverage reduced" (r8 and r9 both did:
+    # the approved set was a URL plus a /32).  Host-stage assets are reported
+    # separately and excluded from the web coverage verdict.
+    approved_asset_ids = tuple(str(item) for item in global_state.approved_asset_ids)
+    host_stage_asset_ids = tuple(
+        asset_id for asset_id in approved_asset_ids if _is_host_only_asset_id(asset_id)
+    )
+    host_stage_set = set(host_stage_asset_ids)
+    web_approved_asset_ids = tuple(
+        asset_id for asset_id in approved_asset_ids if asset_id not in host_stage_set
+    )
     unassessed_asset_ids = tuple(
         asset_id
-        for asset_id in global_state.approved_asset_ids
+        for asset_id in web_approved_asset_ids
         if asset_id not in set(evaluated_asset_ids)
     )
     stage1_events = store.list_events(engagement_id)
@@ -2318,6 +2332,11 @@ def _append_stage1_summary_event(
                 )
     coverage = {
         "approved_asset_count": len(global_state.approved_asset_ids),
+        # Web coverage denominator: everything except direct Host-stage assets.
+        "web_approved_asset_count": len(web_approved_asset_ids),
+        "web_approved_asset_ids": list(web_approved_asset_ids),
+        "host_stage_asset_count": len(host_stage_asset_ids),
+        "host_stage_asset_ids": list(host_stage_asset_ids),
         "assessed_asset_count": len(evaluated_asset_ids),
         "assessed_asset_ids": list(assessed_asset_ids),
         "attempted_asset_ids": list(attempted_asset_ids),
@@ -2346,6 +2365,11 @@ def _append_stage1_summary_event(
         summary += (
             f" Coverage is reduced by {len(unassessed_asset_ids)} unassessed asset(s), "
             f"{len(tool_failures)} failed tool call(s), and {len(worker_failures)} incomplete worker result(s)."
+        )
+    if host_stage_asset_ids:
+        summary += (
+            f" {len(host_stage_asset_ids)} approved host-stage asset(s) (IP/service) are "
+            "handled by the Host stage and are not part of Web coverage."
         )
     fingerprint = _sha256(
         {

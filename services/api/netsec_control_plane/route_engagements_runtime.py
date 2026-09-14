@@ -117,6 +117,63 @@ from .app_models import (
 
 
 
+def _record_knowledge_tool_retrieval(
+    engagement_id: str,
+    *,
+    active_store: Any,
+    task: Any,
+    request: Any,
+    tool_call_event: Any,
+) -> None:
+    """Journal a knowledge retrieval performed by the Agent Worker tool loop.
+
+    The Knowledge lane's own event is emitted by the runtime dispatch path; the
+    tool loop is a second, independent way the model reads the knowledge base.
+    Without this, ``agent_runtime.knowledge_retrieved`` (and therefore the
+    report's knowledge count and the runtime metrics) stayed at 0 for a run that
+    really did search the knowledge base.  Only completed knowledge calls that
+    recorded usage produce the event, and a journaling failure never fails the
+    tool call.
+    """
+
+    try:
+        if str(getattr(request, "status", "") or "").strip().lower() != "completed":
+            return
+        metadata = getattr(request, "metadata", None)
+        metadata = metadata if isinstance(metadata, dict) else {}
+        if not str(metadata.get("knowledge_tool_id") or "").strip():
+            return
+        payload = getattr(tool_call_event, "payload", None)
+        payload = payload if isinstance(payload, dict) else {}
+        active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.knowledge_retrieved",
+            actor=str(getattr(request, "actor_id", "") or "agent_worker"),
+            run_id=getattr(task, "host_run_id", None),
+            mission_id=getattr(task, "mission_id", "") or None,
+            conversation_id=getattr(task, "conversation_id", "") or None,
+            graph_run_id=getattr(task, "graph_run_id", "") or None,
+            payload={
+                "schema_version": "netsec.agent_runtime_dispatch/1",
+                "task_id": str(getattr(task, "task_id", "") or ""),
+                "source": "agent_worker_tool_loop",
+                "tool_id": str(metadata.get("knowledge_tool_id") or ""),
+                "tool_call_id": str(payload.get("tool_call_id") or ""),
+                "turn_index": int(payload.get("turn_index") or 0),
+                "knowledge_hit_count": int(metadata.get("knowledge_hit_count") or 0),
+                "knowledge_source_ids": [
+                    str(item)
+                    for item in (metadata.get("knowledge_source_ids") or [])
+                    if str(item).strip()
+                ][:20],
+                "agent_role": str(getattr(task, "agent_role", "") or ""),
+                "worker_kind": str(getattr(task, "worker_kind", "") or ""),
+            },
+        )
+    except Exception:  # noqa: BLE001 - observability must never fail a tool call.
+        return
+
+
 def register_engagement_agent_runtime_routes(
     app: Any,
     *,
@@ -1460,6 +1517,17 @@ def register_engagement_agent_runtime_routes(
             },
         )
         _dispatch_governance(event)
+        # Knowledge usage happens inside the Agent Worker tool loop, not only in
+        # the derived Knowledge lane, so the report's "knowledge retrieved" count
+        # stayed 0 while the run was reading the knowledge base (r8/r9).  Journal
+        # the retrieval next to the tool call that produced it.
+        _record_knowledge_tool_retrieval(
+            engagement_id,
+            active_store=active_store,
+            task=task,
+            request=request,
+            tool_call_event=event,
+        )
         return event
     @app.post(
         "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-loop:turn",

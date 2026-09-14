@@ -294,7 +294,10 @@ def route_operator_intake(
                     (
                         f"LLM intake router 输出无效，已使用 deterministic fallback：{type(exc).__name__}。"
                         if response_language == "zh-CN"
-                        else f"LLM intake router output was invalid; deterministic fallback used: {type(exc).__name__}."
+                        else (
+                            "LLM intake router output was invalid; deterministic fallback used: "
+                            f"{type(exc).__name__}: {str(exc)[:200]}"
+                        )
                     ),
                 ),
             }
@@ -602,6 +605,51 @@ def _start_phase(
         return preferred, ["operator_preferred_start_phase"]
     lowered = message.lower()
     factors: list[str] = []
+    # Target type is stronger evidence than vocabulary.  A concrete URL is a Web
+    # surface by definition, and the generic words "asset"/"recon"/"discovery"
+    # appear in almost every operator request -- letting them win sent a
+    # URL-target engagement to ``asset_discovery`` first (r9, after the LLM router
+    # timed out) even though the operator asked for Web work.  Only an explicit
+    # discovery phrasing keeps a URL-target request on the discovery lane.
+    if any(target.target_type == "url" for target in targets) and not any(
+        target.target_type in {"cidr", "asn"} for target in targets
+    ):
+        discovery_only_terms = (
+            "subdomain",
+            "asset discovery",
+            "discover assets",
+            "attack surface",
+            "recon only",
+            "only recon",
+            "enumerate",
+            "\u5b50\u57df\u540d",
+            "\u8d44\u4ea7\u6536\u96c6",
+            "\u8d44\u4ea7\u53d1\u73b0",
+        )
+        if _contains_any(lowered, discovery_only_terms):
+            factors.append("explicit_discovery_terms_with_url_target")
+            return "asset_discovery", factors
+        web_terms = (
+            "web",
+            "api",
+            "admin",
+            "login",
+            "path",
+            "crawl",
+            "nuclei",
+            "vulnerab",
+            "\u6f0f\u6d1e",
+            "\u540e\u53f0",
+            "\u767b\u5f55",
+            "\u8def\u5f84",
+            "\u722c\u53d6",
+            "\u6293\u53d6",
+            "\u63a5\u53e3",
+        )
+        factors.append(
+            "url_target_with_web_terms" if _contains_any(lowered, web_terms) else "url_target"
+        )
+        return "web_surface_assessment", factors
     if _contains_any(lowered, ("subdomain", "asset", "asm", "recon", "discovery", "attack surface", "资产", "子域", "收集", "发现", "外部入口")):
         factors.append("asset_discovery_terms")
         return "asset_discovery", factors

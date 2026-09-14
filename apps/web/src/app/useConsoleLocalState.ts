@@ -6,6 +6,7 @@ import {
   quotaFormFrom,
   readStoredBlankConversationIntent,
   readStoredConversationId,
+  readStoredRuntimeSessionId,
   readStoredEngagementId,
   writeStoredBlankConversationIntent,
 } from "../app-support";
@@ -352,7 +353,9 @@ export function useConsoleLocalState({
   });
   const [agentContextNotice, setAgentContextNotice] = useState(() => t("notice.guidance"));
   const [runtimeNotice, setRuntimeNotice] = useState(() => t("notice.runtime"));
-  const [selectedRuntimeSessionId, setSelectedRuntimeSessionId] = useState("");
+  const [selectedRuntimeSessionId, setSelectedRuntimeSessionId] = useState(() =>
+    blankConversationIntent ? "" : readStoredRuntimeSessionId(),
+  );
   const [preferredConversationSessionId, setPreferredConversationSessionId] = useState("");
   const [runtimeSessionForm, setRuntimeSessionForm] = useState({
     reason: "",

@@ -1376,6 +1376,74 @@ def _risk_level(severity_signal: str) -> str:
     return normalized or "info"
 
 
+def _risk_band_for_score(score: float) -> str:
+    """CVSS 3.1 score -> report risk band (same bands the CVSS spec defines)."""
+
+    if score >= 9.0:
+        return "critical"
+    if score >= 7.0:
+        return "high"
+    if score >= 4.0:
+        return "medium"
+    if score >= 0.1:
+        return "low"
+    return "info"
+
+
+# Category spellings that mean the same vulnerability class as a reference
+# entry.  Kept private to the risk band on purpose: `_CATEGORY_FAMILIES` also
+# drives report de-duplication and the "distinct category" count, and widening
+# it mid-acceptance would silently change those readings.
+_RISK_REFERENCE_ALIASES: dict[str, str] = {
+    "cmdi": "command_injection",
+    "cmd_injection": "command_injection",
+    "os_command_injection": "command_injection",
+    "sql_injection": "sqli",
+    "blind_sqli": "sqli",
+    "blind_sql_injection": "sqli",
+    "sqli_blind": "sqli",
+    "reflected_xss": "xss",
+    "stored_xss": "xss",
+    "dom_xss": "xss",
+    "xss_r": "xss",
+    "xss_s": "xss",
+    "file_inclusion": "path_traversal",
+    "directory_traversal": "path_traversal",
+    "upload": "file_upload",
+    "captcha": "captcha",
+    "autoindex": "info_disclosure",
+    "default_credentials": "default_credentials",
+    "setup_unauth": "access_control",
+}
+
+
+def _risk_level_for_finding(category: Any, severity_signal: Any) -> tuple[str, str]:
+    """Risk band for a finding row plus the basis that produced it.
+
+    The model frequently emits a candidate without a severity signal, which made
+    a *candidate command injection / LFI / SQLi* row read as ``info`` in the
+    report even though its class is high severity.  A candidate stays a
+    candidate (``verified=false``); only the class baseline is filled in, and
+    the row records which basis produced the band (``severity_signal`` /
+    ``category_reference`` / ``unclassified``) so a reader can tell a measured
+    rating from a class default.
+    """
+
+    level = str(_risk_level(str(severity_signal or "")) or "").strip().lower()
+    if level and level not in {"info", "none"}:
+        return level, "severity_signal"
+    key = _normalized_report_category(category)
+    candidates = (key, _RISK_REFERENCE_ALIASES.get(key, ""), *sorted(_category_family(key)))
+    for candidate in candidates:
+        if not candidate:
+            continue
+        reference = _REPORT_CVSS_REFERENCE.get(candidate)
+        if reference is None:
+            continue
+        return _risk_band_for_score(reference[0]), "category_reference"
+    return (level or "info"), "unclassified"
+
+
 def _finding_level_counts(findings_section: ReportSection | None) -> dict[str, int]:
     """Finding-level counts, derived from the deduplicated finding rows only.
 
@@ -1435,7 +1503,9 @@ def _summary_section(
     confirmed = len(host_validation_findings)
     highest = "none"
     for finding in candidate_findings:
-        level = _risk_level(finding.severity_signal)
+        level, _basis = _risk_level_for_finding(
+            getattr(finding, "category", ""), getattr(finding, "severity_signal", "")
+        )
         if _risk_rank(level) > _risk_rank(highest):
             highest = level
     for item in host_validation_findings:
@@ -1634,14 +1704,19 @@ def _candidate_finding_row(
     response_language: ResponseLanguage,
     host_validation_findings: tuple[dict[str, Any], ...],
 ) -> dict[str, Any]:
+    category = str(getattr(finding, "category", "") or "")
+    risk_level, risk_basis = _risk_level_for_finding(
+        category, getattr(finding, "severity_signal", "") or ""
+    )
     return {
         "finding_id": getattr(finding, "finding_id", "") or "",
         "title": str(getattr(finding, "title", "") or ""),
-        "category": str(getattr(finding, "category", "") or ""),
-        "category_label": _zh_category_label(str(getattr(finding, "category", "") or "")),
-        "cwe": _cwe_for_category(str(getattr(finding, "category", "") or "")),
-        "risk_level": _risk_level(str(getattr(finding, "severity_signal", "") or "")),
-        "risk_label": _zh_risk_label(_risk_level(str(getattr(finding, "severity_signal", "") or ""))),
+        "category": category,
+        "category_label": _zh_category_label(category),
+        "cwe": _cwe_for_category(category),
+        "risk_level": risk_level,
+        "risk_label": _zh_risk_label(risk_level),
+        "risk_basis": risk_basis,
         "target": str(getattr(finding, "url", "") or ""),
         "param": str(getattr(finding, "param", "") or ""),
         "method": str(getattr(finding, "method", "") or ""),
@@ -2752,7 +2827,9 @@ def _enrich_host_validation_from_candidates(
         row["title"] = str(getattr(matched, "title", "") or "")
         row["category"] = str(getattr(matched, "category", "") or "")
         row["cwe"] = _cwe_for_category(str(getattr(matched, "category", "") or ""))
-        row["risk_level"] = _risk_level(str(getattr(matched, "severity_signal", "") or ""))
+        row["risk_level"], row["risk_basis"] = _risk_level_for_finding(
+            getattr(matched, "category", ""), getattr(matched, "severity_signal", "")
+        )
         row["target"] = str(getattr(matched, "url", "") or "")
         row["param"] = str(getattr(matched, "param", "") or "")
         row["method"] = str(getattr(matched, "method", "") or "")

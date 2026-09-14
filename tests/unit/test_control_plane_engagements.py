@@ -20,7 +20,7 @@ def test_create_scope_policy_snapshot_normalizes_roots_and_quotas() -> None:
         EngagementCreateRequest(
             engagement_id="eng-1",
             root_domains=("Example.Test.",),
-            cidrs=("192.0.2.9/24",),
+            cidrs=("192.0.2.0/24",),
             asns=("64512",),
             denied_patterns=("*.vendor.test", "*.vendor.test"),
             risk_mode=RiskMode.MANUAL_REVIEW,

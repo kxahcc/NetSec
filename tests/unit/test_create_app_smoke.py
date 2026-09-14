@@ -17,8 +17,10 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 
 
 # Guards and hooks also register three "missing id" 400 handlers
-# (PUT /hooks, /schedules, /notifications/rules).
-_EXPECTED_ROUTE_COUNT = 404
+# (PUT /hooks, /schedules, /notifications/rules).  The count moves whenever a
+# product route is added (endpoint-coverage/report-export/subagent-fanout were
+# added after this guard was written), so it is a drift alarm, not a contract.
+_EXPECTED_ROUTE_COUNT = 413
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure

@@ -20,6 +20,7 @@ import type {
 
 export const STORAGE_KEY = "netsec.v2.currentEngagementId";
 export const CONVERSATION_STORAGE_KEY = "netsec.v2.currentConversationId";
+export const RUNTIME_SESSION_STORAGE_KEY = "netsec.v2.currentRuntimeSessionId";
 export const BLANK_CONVERSATION_INTENT_STORAGE_KEY = "netsec.v2.blankConversationIntent";
 export const RISK_MODES = ["safe_mode", "manual_review", "open_mode"];
 export const CLAIM_LEVELS = ["none", "candidate", "attempted", "vulnerability", "rce", "command_primitive", "l4", "l5"];
@@ -179,6 +180,15 @@ export function readStoredConversationId(): string {
     return "";
   }
   return window.localStorage.getItem(CONVERSATION_STORAGE_KEY) || "";
+}
+
+export function readStoredRuntimeSessionId(): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  // The Cockpit binding is part of "where the operator was": without it a
+  // reload re-opened the newest session instead of the one being watched.
+  return window.localStorage.getItem(RUNTIME_SESSION_STORAGE_KEY) || "";
 }
 
 export function readStoredBlankConversationIntent(): boolean {

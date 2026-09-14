@@ -80,8 +80,22 @@ def register_engagement_host_routes(
     store: Any,
 ) -> None:
     @app.post("/engagements/{engagement_id}/subagent-fanout:plan")
-    def plan_subagent_fanout(engagement_id: str) -> dict[str, Any]:
-        active_store.get_engagement(engagement_id)
+    def plan_subagent_fanout(
+        engagement_id: str,
+        parent_agent_id: str = Query(default=""),
+        actor_id: str = Query(default="embedded_agent_worker"),
+    ) -> dict[str, Any]:
+        """Return per-channel validator spawn requests (deterministic, idempotent).
+
+        The plan is pure: it groups unresolved fan-out-worthy channels by
+        category and renders payloads for the canonical
+        ``/agent-graph/agents`` spawn route, which the embedded daemon then
+        dispatches.  Scope/risk come from the engagement so a spawned validator
+        inherits the run's envelope, and ``parent_agent_id`` defaults to the
+        Host run agent of the first run that contributed channels.
+        """
+
+        engagement = active_store.get_engagement(engagement_id)
         policy = (
             active_subagent_fanout_policy
             if isinstance(active_subagent_fanout_policy, SubagentFanoutPolicy)
@@ -93,16 +107,23 @@ def register_engagement_host_routes(
             for event in events
         ]
         dispatched = dispatched_fanout_categories(event_dicts)
+        host_runs = active_store.list_host_runs(engagement_id)
         channels = [
             channel
-            for host_run in active_store.list_host_runs(engagement_id)
+            for host_run in host_runs
             for channel in _host_stage_attack_channels(host_run, events, store=active_store)
         ]
+        scope_snapshot_id = str(getattr(engagement.scope_snapshot, "snapshot_id", "") or "")
+        risk_mode = str(getattr(getattr(engagement.scope_snapshot, "risk_mode", ""), "value", "") or "")
         requests = build_subagent_fanout_requests_from_channels(
             channels,
             policy=policy,
             profile_resolver=_category_fanout_profile,
             dispatched_categories=dispatched,
+            parent_agent_id=parent_agent_id,
+            scope_snapshot_id=scope_snapshot_id,
+            risk_mode=risk_mode,
+            actor_id=actor_id,
         )
         return {
             "engagement_id": engagement_id,
@@ -110,6 +131,10 @@ def register_engagement_host_routes(
                 "min_channels": policy.min_channels,
                 "max_groups": policy.max_groups,
             },
+            "parent_agent_id": parent_agent_id,
+            "scope_snapshot_id": scope_snapshot_id,
+            "risk_mode": risk_mode,
+            "channel_count": len(channels),
             "request_count": len(requests),
             "requests": list(requests),
         }

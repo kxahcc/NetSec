@@ -356,6 +356,21 @@ class AgentWorkerDaemon:
         self._budget_paused_engagements: set[str] = set()
         # Finished engagements whose stale worker-pool pause was already cleared.
         self._finished_pool_resumed: set[str] = set()
+        # Engagements whose pool was already settled (turned off) after they
+        # reached a clean terminal state.  r8 and r9 both finished with the pool
+        # still at desired_state=running and needed a manual operator stop.
+        self._completed_pool_settled: set[str] = set()
+        # Ready work with no claimant: first time this exact ready set was seen
+        # (monotonic seconds, sorted task ids) and the signature already warned
+        # about, so a real stall is reported once instead of every poll.
+        self._unclaimed_ready_since: dict[str, tuple[float, tuple[str, ...]]] = {}
+        self._unclaimed_ready_warned: dict[str, tuple[str, ...]] = {}
+        self._UNCLAIMED_READY_WATCHDOG_SECONDS = 180.0
+        # Deterministic per-channel subagent fan-out throttle.  The plan itself
+        # is idempotent (dispatched categories are read back from the events),
+        # so this only stops a poll storm from re-planning every 10 seconds.
+        self._fanout_dispatch_at: dict[str, float] = {}
+        self._FANOUT_DISPATCH_INTERVAL = 120.0
         # Paused/disabled worker pools are short-circuited for a full TTL so
         # the daemon does not hammer archived engagements every poll cycle.
         self._last_pool_policy: dict[str, tuple[bool, bool, float]] = {}
@@ -1089,6 +1104,12 @@ class AgentWorkerDaemon:
             ):
                 self._last_worker_completion_at[engagement_id] = time.monotonic()
             self._release_progress_stalled_tasks(client, engagement_id=engagement_id)
+            self._watch_unclaimed_ready_tasks(
+                client, engagement_id=engagement_id, tasks=poll_tasks
+            )
+            self._dispatch_subagent_fanout(
+                client, engagement_id=engagement_id, tasks=poll_tasks
+            )
             if structurally_finished:
                 # A structurally finished project is never auto-advanced.  It
                 # may still dispatch report_writer (idempotent fallback) and
@@ -1100,6 +1121,9 @@ class AgentWorkerDaemon:
                 if clean:
                     self._finished_engagements[engagement_id] = time.monotonic()
                     self._idle_streak[engagement_id] = 0
+                    self._settle_completed_engagement_pool(
+                        client, engagement_id=engagement_id, tasks=poll_tasks
+                    )
                 self._engagement_poll_interval[engagement_id] = (
                     self._FINISHED_ENGAGEMENT_RECHECK_INTERVAL
                     if clean
@@ -2003,6 +2027,216 @@ class AgentWorkerDaemon:
             self._finished_pool_resumed.discard(engagement_id)
             return False
         return True
+
+    _FANOUT_VALIDATION_NODES = frozenset(
+        {
+            "l3_safe_validation",
+            "command_primitive_verification",
+            "l4_control_validation",
+            "l5_impact_validation",
+        }
+    )
+
+    def _dispatch_subagent_fanout(
+        self,
+        client: Any,
+        *,
+        engagement_id: str,
+        tasks: Any,
+    ) -> None:
+        """Fan out per-channel validators while a Host validation node is live.
+
+        The control plane has always been able to *plan* a deterministic
+        coverage fan-out (``/engagements/{id}/subagent-fanout:plan`` groups
+        unresolved fan-out-worthy channels by category and renders payloads for
+        the canonical ``/agent-graph/agents`` spawn route), but nothing in
+        production ever called it -- so ``subagent_spawned`` was 0 on r8 and r9
+        while several independent channels were being validated serially.  The
+        daemon is the production driver, so it now plans and dispatches through
+        the same route the model's ``agent_spawn`` tool uses; no second executor
+        is introduced and the plan stays idempotent (already-dispatched
+        categories are read back from the event stream).
+        """
+
+        run_agent_task_id = ""
+        active_nodes: set[str] = set()
+        for row in _rows_of(tasks):
+            metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+            status = str(row.get("status") or "").strip().lower()
+            if metadata.get("host_stage_run_agent") and str(row.get("host_run_id") or ""):
+                run_agent_task_id = str(row.get("task_id") or "") or run_agent_task_id
+            node = str(metadata.get("host_stage_node") or "").strip().lower()
+            if node and status in {"ready", "running", "leased", "claimed"}:
+                active_nodes.add(node)
+        if not active_nodes & self._FANOUT_VALIDATION_NODES:
+            return
+        now = time.monotonic()
+        if now - self._fanout_dispatch_at.get(engagement_id, 0.0) < self._FANOUT_DISPATCH_INTERVAL:
+            return
+        self._fanout_dispatch_at[engagement_id] = now
+        query = f"?parent_agent_id={quote(run_agent_task_id, safe='')}" if run_agent_task_id else ""
+        try:
+            plan = client.post_json(
+                f"/engagements/{quote(engagement_id, safe='')}/subagent-fanout:plan{query}",
+                {},
+            )
+        except Exception:  # noqa: BLE001 - fan-out is an accelerator, never a blocker.
+            return
+        requests = plan.get("requests") if isinstance(plan, dict) else None
+        if not isinstance(requests, list) or not requests:
+            return
+        spawned = 0
+        for request in requests[:6]:
+            if not isinstance(request, dict):
+                continue
+            try:
+                client.post_json(
+                    f"/engagements/{quote(engagement_id, safe='')}/agent-graph/agents",
+                    request,
+                )
+                spawned += 1
+            except Exception:  # noqa: BLE001 - one failed spawn must not stop the rest.
+                continue
+        if spawned:
+            print(
+                f"[daemon] coverage fan-out dispatched {spawned} validator(s) for {engagement_id}",
+                flush=True,
+            )
+
+    def _settle_completed_engagement_pool(
+        self,
+        client: Any,
+        *,
+        engagement_id: str,
+        tasks: Any,
+    ) -> None:
+        """Turn the worker pool off once a finished engagement has no claimable work.
+
+        r8 and r9 both ended their acceptance runs with ``desired_state=running``
+        and needed a manual operator stop, because nothing in the system ever
+        retires the pool when the report is written.  The settle happens exactly
+        once, and only after every Host run is terminal *and* nothing claimable
+        is left, so it can never cut a real worker short.  A pending
+        report-writer task postpones the settle: the idempotent report fallback
+        runs inside the worker loop that a disabled pool skips.
+        """
+
+        if engagement_id in self._completed_pool_settled:
+            return
+        rows = _rows_of(tasks)
+        if any(_is_real_ready_task(row) for row in rows):
+            return
+        pending_statuses = {"planned", "ready", "running", "waiting_user", "deferred", "blocked"}
+        if any(
+            _is_report_writer_task(row)
+            and str(row.get("status") or "").strip().lower() in pending_statuses
+            for row in rows
+        ):
+            return
+        self._completed_pool_settled.add(engagement_id)
+        try:
+            client.put_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/worker-pool",
+                {
+                    "actor_id": "embedded_agent_worker",
+                    "enabled": False,
+                    "paused": False,
+                    "reason": (
+                        "engagement completed: every Host run is terminal and no "
+                        "claimable task remains"
+                    ),
+                    "notes": (
+                        "Settled automatically. Enable the pool again (or continue a "
+                        "session) to start new work for this engagement."
+                    ),
+                },
+            )
+        except Exception:  # noqa: BLE001 - retry the settle on a later poll.
+            self._completed_pool_settled.discard(engagement_id)
+
+    def _watch_unclaimed_ready_tasks(
+        self,
+        client: Any,
+        *,
+        engagement_id: str,
+        tasks: Any,
+    ) -> None:
+        """Annotate ready work that stayed unclaimed past the watchdog window.
+
+        A ready task the daemon will not claim is a *silent* stall: the board
+        shows pending work, the poll keeps returning nothing and no event says
+        why -- which is exactly how the r9 acceptance run parked for 15 minutes.
+        The daemon already re-claims every poll, so the actionable value is
+        diagnosability: record one bounded update on the task naming how long it
+        waited and what the pool policy was, so a stall shows up in the event
+        stream instead of looking like an idle project.
+        """
+
+        ready_ids = tuple(
+            sorted(
+                str(row.get("task_id") or "")
+                for row in _rows_of(tasks)
+                if _is_real_ready_task(row) and str(row.get("task_id") or "")
+            )
+        )
+        if not ready_ids:
+            self._unclaimed_ready_since.pop(engagement_id, None)
+            self._unclaimed_ready_warned.pop(engagement_id, None)
+            return
+        policy = self._last_pool_policy.get(engagement_id)
+        if policy is not None and (not policy[0] or policy[1]):
+            # Disabled/paused pools are supposed to leave ready work untouched:
+            # that is operator intent, not a stall.
+            self._unclaimed_ready_since.pop(engagement_id, None)
+            return
+        now_mono = time.monotonic()
+        since, seen_ids = self._unclaimed_ready_since.get(engagement_id, (now_mono, ()))
+        if seen_ids != ready_ids:
+            self._unclaimed_ready_since[engagement_id] = (now_mono, ready_ids)
+            self._unclaimed_ready_warned.pop(engagement_id, None)
+            return
+        waited = now_mono - since
+        if waited < self._UNCLAIMED_READY_WATCHDOG_SECONDS:
+            return
+        if self._unclaimed_ready_warned.get(engagement_id) == ready_ids:
+            return
+        self._unclaimed_ready_warned[engagement_id] = ready_ids
+        print(
+            f"[daemon] {len(ready_ids)} ready task(s) unclaimed for {waited:.0f}s in "
+            f"{engagement_id}: {', '.join(ready_ids[:5])}",
+            flush=True,
+        )
+        for row in _rows_of(tasks):
+            if not _is_real_ready_task(row):
+                continue
+            task_id = str(row.get("task_id") or "")
+            if not task_id:
+                continue
+            try:
+                client.post_json(
+                    (
+                        f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/"
+                        f"tasks/{quote(task_id, safe='')}:update"
+                    ),
+                    {
+                        "status": "ready",
+                        "summary": (
+                            f"Ready for {waited / 60.0:.0f} minute(s) with no claimant; "
+                            "the worker pool is enabled and not paused."
+                        ),
+                        "actor_id": "embedded_agent_worker",
+                        "metadata": {
+                            "unclaimed_watchdog": {
+                                "waited_seconds": int(waited),
+                                "ready_task_ids": list(ready_ids[:20]),
+                                "pool_enabled": bool(policy[0]) if policy else None,
+                                "pool_paused": bool(policy[1]) if policy else None,
+                            }
+                        },
+                    },
+                )
+            except Exception:  # noqa: BLE001 - one annotation failure must not break the poll
+                continue
 
     def _pause_engagement_on_budget_exhaustion(
         self,

@@ -345,6 +345,11 @@ from .readiness import ReadinessResponse
 from .operator_intake import build_operator_intake_plan
 from .reporting import EngagementReportResponse
 from .endpoint_coverage import build_endpoint_coverage
+from .skill_selection import (
+    node_skill_context_terms,
+    render_skill_recommendations,
+    select_node_skills,
+)
 
 __all__ = [
     '_ACCEPTED_EVIDENCE_JUDGEMENT_STATUSES',
@@ -4240,6 +4245,26 @@ def _build_agent_context_response_impl(
         mission_id,
         conversation_id,
     )
+    # Node-level Skill selection: the stage, technology stack, services and
+    # vulnerability families this node actually faces pick the methodology
+    # Skills, instead of the model having to find them from a flat catalog
+    # preview every time (and instead of an orchestrator table that has to be
+    # edited for every new Skill).
+    skill_selection = select_node_skills(
+        skills=(
+            skill
+            for skill in skill_registry.list_skills(statuses=(SkillStatus.APPROVED,))
+            if skill.kind.value != "experience"
+        ),
+        terms=node_skill_context_terms(
+            phase=flow_state.current_phase,
+            agent_role=agent_role,
+            worker_kind=str(effective_request.worker_kind or ""),
+            assessment=assessment,
+            host_run=host_run,
+            target_assets=target_assets,
+        ),
+    )
     safety_policy = _build_agent_safety_policy(
         agent_role=agent_role,
         flow_state=flow_state,
@@ -4289,6 +4314,7 @@ def _build_agent_context_response_impl(
         conversation_memory=conversation_memory,
         tool_manifest_hash=tool_manifest_hash,
         recorded_tool_manifest_hash=recorded_tool_manifest_hash,
+        skill_selection=skill_selection,
     )
     if knowledge_bootstrap_warning:
         context_plan = context_plan.model_copy(
@@ -4326,6 +4352,7 @@ def _build_agent_context_response_impl(
         tool_catalog=tool_catalog,
         context_plan=context_plan,
         mcp_servers_path=mcp_servers_path,
+        skill_selection=skill_selection,
     )
     _scope = engagement.scope_snapshot
     _intake_goal = str(intake_history.latest_plan.normalized_goal or "") if intake_history.latest_plan else ""
@@ -4771,6 +4798,66 @@ def _llm_usage_from_ledger(
         except Exception:  # noqa: BLE001 - cost is advisory, never fatal.
             continue
     return total, uncached, round(cost, 6)
+
+
+def _llm_usage_breakdown(
+    events: tuple[AgentEvent, ...],
+    usage_ledger: tuple[ModelUsageRecord, ...] = (),
+) -> dict[str, Any]:
+    """One reconciled usage record for dashboards, budgets and reports.
+
+    ``uncached_llm_tokens`` is ``prompt_cache_miss + completion`` -- the part a
+    prompt cache cannot discount.  Publishing only that number (without its
+    components or its source) invited a false "the metrics disagree with the
+    event stream" reading: r8's 638,430 looked inconsistent with a hand-summed
+    ``prompt_cache_miss`` of 479,222 even though 479,222 + 159,208 *is* 638,430.
+    The breakdown names every component and which store produced it.
+    """
+
+    cached_prompt = 0
+    uncached_prompt = 0
+    completion = 0
+    source = "events"
+    calls = 0
+    if usage_ledger:
+        source = "usage_ledger"
+        for row in usage_ledger:
+            cached_prompt += row.cached_prompt_tokens
+            uncached_prompt += row.uncached_prompt_tokens
+            completion += row.completion_tokens
+        calls = len(usage_ledger)
+    else:
+        for event in events:
+            if event.event_type != "agent_runtime.model_call_completed":
+                continue
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+
+            def _num(value: Any) -> int:
+                try:
+                    return max(0, int(value or 0))
+                except (TypeError, ValueError):
+                    return 0
+
+            cached_prompt += _num(usage.get("cached_prompt_tokens")) or _num(
+                usage.get("prompt_cache_hit_tokens")
+            )
+            uncached_prompt += _num(usage.get("uncached_prompt_tokens")) or _num(
+                usage.get("prompt_cache_miss_tokens")
+            )
+            completion += _num(usage.get("completion_tokens")) or _num(usage.get("completion"))
+            calls += 1
+    prompt_total = cached_prompt + uncached_prompt
+    return {
+        "prompt_tokens": prompt_total,
+        "cached_prompt_tokens": cached_prompt,
+        "uncached_prompt_tokens": uncached_prompt,
+        "completion_tokens": completion,
+        "total_llm_tokens": prompt_total + completion,
+        "uncached_llm_tokens": uncached_prompt + completion,
+        "model_call_count": calls,
+        "usage_source": source,
+    }
 
 
 def _engagement_summary(
@@ -6101,10 +6188,16 @@ def _build_agent_prompt_brief(
     tool_catalog: AgentToolCapabilityCatalog | None = None,
     context_plan: AgentContextPackPlan | None = None,
     mcp_servers_path: str = "configs/runtime.defaults.yaml",
+    skill_selection: Any = None,
 ) -> AgentPromptBrief:
     language_instruction = response_language_instruction(request.response_language)
     language_label = response_language_label(request.response_language)
     target_summary = ", ".join(f"{asset.asset_type.value}:{asset.value}" for asset in target_assets[:4]) or "no explicit target"
+    skill_recommendation_lines, skill_tier_policy = (
+        render_skill_recommendations(skill_selection)
+        if skill_selection is not None
+        else ([], "")
+    )
     catalog_preview = "; ".join(
         f"{item.name}: {item.description}" for item in available_skill_catalog[:12]
     ) or "none"
@@ -6153,12 +6246,21 @@ def _build_agent_prompt_brief(
         for finding in (assessment.candidate_findings if assessment is not None else ())
         if getattr(finding, "channel_type", None) or getattr(finding, "url", None)
     )
+    # The Host run agent is where the handed-over channels actually arrive: the
+    # assessment that carries them is a Stage-1 *output*, so the supervisor's
+    # count is still 0 when it plans.  Reading the handoff hypotheses keeps the
+    # "fan out independent channels" rule reachable on the node that validates
+    # them (r8/r9 never spawned a subagent at all).
+    if agent_role == "host_pentest" and host_run is not None:
+        handoff = getattr(host_run, "handoff", None)
+        handed_over = len(tuple(getattr(handoff, "hypotheses", ()) or ()))
+        candidate_channel_count = max(candidate_channel_count, handed_over)
     parallel_validation_guidance = (
         f"Parallel validation: {candidate_channel_count} independent attack channels were handed over. "
         "If they are truly independent, prefer agent_spawn per-channel validators (profiles: sql_injection_validator, "
         "xss_validator, web_access_control_validator, access_strategy_researcher), then agent_wait and synthesize "
         "the completion reports; do not validate every channel serially in this context. Keep live subagents <= 4."
-        if agent_role == "supervisor" and candidate_channel_count >= 2
+        if agent_role in {"supervisor", "host_pentest"} and candidate_channel_count >= 2
         else ""
     )
     system_prompt = (
@@ -6189,6 +6291,7 @@ def _build_agent_prompt_brief(
         "is found through skill_search/skill_suggest (fuzzy metadata search across the whole library), "
         "then skill_load loads it by exact name.",
         f"Enabled Skill catalog: {catalog_preview}.",
+        *skill_recommendation_lines,
         f"External MCP servers (approved+enabled): {_external_mcp_server_index(mcp_servers_path)}. "
         "Call their tools directly by external_mcp:<server>:<tool> when the task needs that external "
         "capability (CVE community intel, OSINT, GitHub security); tool_search also indexes them.",
@@ -11240,6 +11343,7 @@ def _build_flow_state(
     else:
         total_llm_tokens, uncached_llm_tokens = _llm_token_usage_from_events(events)
         estimated_cost_usd = _llm_cost_usd_from_events(events)
+    _usage_breakdown = _llm_usage_breakdown(events, usage_ledger)
     _evidence_lifecycle = _evidence_lifecycle_counts(events, evidence_refs)
     result = FlowStateResponse(
         engagement_id=engagement_id,
@@ -11279,13 +11383,25 @@ def _build_flow_state(
             "cancelled_host_run_count": len(cancelled_runs),
             "total_llm_tokens": total_llm_tokens,
             "uncached_llm_tokens": uncached_llm_tokens,
+            # Components + source for the two figures above, so a reader can
+            # reconcile them without re-deriving the arithmetic (see
+            # _llm_usage_breakdown).
+            "prompt_tokens": _usage_breakdown["prompt_tokens"],
+            "cached_prompt_tokens": _usage_breakdown["cached_prompt_tokens"],
+            "uncached_prompt_tokens": _usage_breakdown["uncached_prompt_tokens"],
+            "completion_tokens": _usage_breakdown["completion_tokens"],
+            "usage_source": _usage_breakdown["usage_source"],
             "estimated_cost_usd": estimated_cost_usd,
             # A hit *ratio* is a diagnostic, not the objective.  It can improve
             # while a run gets more expensive (a slimmer prompt raises the ratio
             # and can still cost more per finding), so publish the absolute
             # per-call figures next to it instead of leaving the ratio to be read
             # as "cost went down".
-            "model_call_count": len(usage_ledger),
+            # Completion count from the same reconciliation as the token
+            # figures: with no ledger the event stream is the source, and a
+            # hard-coded ``len(usage_ledger)`` reported 0 completed calls for a
+            # run that had already made 80 of them.
+            "model_call_count": _usage_breakdown["model_call_count"],
             # Tool calls are counted per engagement: Stage 1's tools are invoked
             # by the derived worker tasks, so a per-run-agent counter never sees
             # them.  The engagement-level tool budget reads this number.
@@ -11295,10 +11411,14 @@ def _build_flow_state(
                 if str(getattr(event, "event_type", "") or "") == "agent_runtime.tool_call_started"
             ),
             "uncached_llm_tokens_per_call": (
-                round(uncached_llm_tokens / len(usage_ledger), 1) if usage_ledger else 0
+                round(uncached_llm_tokens / _usage_breakdown["model_call_count"], 1)
+                if _usage_breakdown["model_call_count"]
+                else 0
             ),
             "cost_usd_per_model_call": (
-                round(estimated_cost_usd / len(usage_ledger), 6) if usage_ledger else 0
+                round(estimated_cost_usd / _usage_breakdown["model_call_count"], 6)
+                if _usage_breakdown["model_call_count"]
+                else 0
             ),
             "model_provider_configured": model_configured,
             "model_provider": model_provider.provider if model_provider else "invalid",
@@ -12352,13 +12472,22 @@ def _build_llm_intake_router_from_model_config(
         # timeout keeps the Web "planning" spinner from hanging for the full
         # provider timeout when the model route is slow; route_operator_intake
         # falls back to deterministic routing.
-        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="intake-router") as executor:
-            future = executor.submit(_provider_chat, prompt, schema_hint)
-            try:
-                return future.result(timeout=20)
-            except FutureTimeoutError:
-                future.cancel()
-                raise TimeoutError("intake router exceeded the 20s planning budget")
+        # One attempt was not enough in production: both r8 and r9 hit the 20s
+        # ceiling, fell back to the deterministic router and started the whole
+        # engagement at ``asset_discovery`` (an extra stage before the Web
+        # surface work the operator actually asked for).  A single retry with a
+        # larger budget absorbs a slow first token / cold route while the total
+        # wait stays bounded.
+        last_error: str = ""
+        for attempt, budget in enumerate((20.0, 40.0), start=1):
+            with ThreadPoolExecutor(max_workers=1, thread_name_prefix="intake-router") as executor:
+                future = executor.submit(_provider_chat, prompt, schema_hint)
+                try:
+                    return future.result(timeout=budget)
+                except FutureTimeoutError:
+                    future.cancel()
+                    last_error = f"attempt {attempt} exceeded the {budget:.0f}s planning budget"
+        raise TimeoutError(f"intake router timed out ({last_error})")
 
     return call
 

@@ -1,0 +1,100 @@
+"""Supervisor-plan projection rows must never advertise work nobody can claim.
+
+r9 acceptance run: ``task.evidence.judge`` / ``task.knowledge.retriever`` /
+``task.skill.loader`` sat at ``status="ready"`` with zero leases for 15 minutes
+while the worker daemon skipped them (they are ``execution_owner ==
+projection_only`` read models).  The board read as a stalled run.  These tests
+pin the two truthful outcomes: mirror the real lane that ran, or report the
+lane as not used on this route once the engagement is terminal.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from netsec_control_plane.agent_runtime import (
+    _host_runs_all_terminal,
+    _reconcile_projection_lanes,
+    _task_is_projection_only,
+)
+from netsec_control_plane.app_models import AgentRuntimeTask
+
+
+def _task(
+    task_id: str,
+    *,
+    status: str = "completed",
+    worker_kind: str = "",
+    agent_role: str = "",
+    projection: bool = False,
+) -> AgentRuntimeTask:
+    metadata = (
+        {"source": "derived_projection", "execution_owner": "projection_only"}
+        if projection
+        else {}
+    )
+    return AgentRuntimeTask(
+        task_id=task_id,
+        engagement_id="eng-1",
+        title=task_id,
+        objective=task_id,
+        status=status,
+        phase="host_run_review",
+        worker_kind=worker_kind or None,
+        agent_role=agent_role or "supervisor",
+        metadata=metadata,
+    )
+
+
+def test_projection_lane_mirrors_the_real_lane_that_ran() -> None:
+    tasks = (
+        _task("task.knowledge.retriever.eng-1", status="ready", worker_kind="knowledge_retriever", agent_role="knowledge", projection=True),
+        _task("task.skill.loader.eng-1", status="ready", worker_kind="skill_loader", agent_role="skill_distiller", projection=True),
+        _task("task.evidence.judge.eng-1", status="ready", worker_kind="evidence_judge", agent_role="evidence_judge", projection=True),
+        _task("operator.knowledge...", worker_kind="knowledge_retriever", agent_role="knowledge"),
+        _task("operator.skills...", worker_kind="skill_loader"),
+        # The evidence judge lane runs as a Host stage node: same role, different kind.
+        _task("host_stage...host_evidence_judge", worker_kind="host_pentest", agent_role="evidence_judge"),
+        _task("task.web.safe_validation.eng-1", status="ready", worker_kind="safe_validation", agent_role="web_asset_intelligence", projection=True),
+    )
+
+    by_id = {task.task_id: task for task in _reconcile_projection_lanes(tasks, engagement_terminal=True)}
+
+    for task_id in ("task.knowledge.retriever.eng-1", "task.skill.loader.eng-1", "task.evidence.judge.eng-1"):
+        row = by_id[task_id]
+        assert row.status == "completed"
+        assert row.metadata["satisfaction"] == "real_lane"
+        assert row.metadata["satisfied_by"]
+    # A projection with no counterpart on the route is not left looking pending…
+    assert by_id["task.web.safe_validation.eng-1"].status == "ready"
+    # …and other projections are never touched by this pass.
+
+
+def test_unused_projection_lane_stops_looking_pending_after_the_run_ends() -> None:
+    tasks = (
+        _task("task.knowledge.retriever.eng-1", status="ready", worker_kind="knowledge_retriever", agent_role="knowledge", projection=True),
+    )
+    (row,) = _reconcile_projection_lanes(tasks, engagement_terminal=True)
+    assert row.status == "cancelled"
+    assert row.metadata["route_excluded"] is True
+    assert row.metadata["projection_superseded"] == "engagement_completed"
+
+    # While the engagement is still running the lane is a live plan item.
+    (pending,) = _reconcile_projection_lanes(tasks, engagement_terminal=False)
+    assert pending.status == "ready"
+
+
+def test_real_lanes_are_never_rewritten() -> None:
+    tasks = (_task("task.knowledge.retriever.eng-1", status="ready", worker_kind="knowledge_retriever", agent_role="knowledge"),)
+    (row,) = _reconcile_projection_lanes(tasks, engagement_terminal=True)
+    assert row.status == "ready"
+    assert not _task_is_projection_only(row)
+
+
+def test_host_runs_all_terminal_requires_every_run_terminal() -> None:
+    def run(status: str) -> SimpleNamespace:
+        return SimpleNamespace(status=status)
+
+    assert _host_runs_all_terminal(()) is False
+    assert _host_runs_all_terminal((run("succeeded"), run("cancelled"))) is True
+    assert _host_runs_all_terminal((run("succeeded"), run("running"))) is False
