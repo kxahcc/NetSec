@@ -455,7 +455,12 @@ def register_engagement_report_routes(
             report_kind=kind,
         )
         report = _resolve_report_view(live, view=view)
-        payload = findings_csv(report, level=level)
+        # A revision persisted before rows were stored carries markdown only;
+        # exporting rows from it would produce a header-only file, so the rows
+        # come from the live report and the response says which source was used.
+        rows_report = report if report.sections else live
+        source = "snapshot" if report.sections else "live"
+        payload = findings_csv(rows_report, level=level)
         return PlainTextResponse(
             payload,
             media_type="text/csv; charset=utf-8",
@@ -465,7 +470,8 @@ def register_engagement_report_routes(
                 "X-NetSec-Report-Lifecycle": report.lifecycle_status,
                 "X-NetSec-Report-Revision": str(report.revision),
                 "X-NetSec-Findings-Level": level,
-                "X-NetSec-Findings-Rows": str(len(findings_for_level(report, level))),
+                "X-NetSec-Findings-Rows": str(len(findings_for_level(rows_report, level))),
+                "X-NetSec-Export-Source": source,
             },
         )
     @app.get("/engagements/{engagement_id}/report.pdf")

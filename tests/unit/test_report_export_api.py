@@ -81,3 +81,28 @@ def test_mission_scope_exports_are_registered() -> None:
     paths = {route.path for route in app.routes if getattr(route, "path", "")}
     assert "/missions/{mission_id}/report.md" in paths
     assert "/missions/{mission_id}/report.csv" in paths
+
+
+def test_persisted_revision_keeps_its_structured_rows() -> None:
+    """A frozen revision must carry the rows the exports and modules read.
+
+    Persisted reports used to store markdown only, so `view=latest` (what the
+    console exports) resolved to a snapshot with zero rows -- which is how a
+    "confirmed findings CSV" ended up containing just a header.
+    """
+
+    client = _client()
+    eng_id = "eng-report-export-snapshot"
+    _seed(client, eng_id)
+    draft = client.post(
+        f"/engagements/{eng_id}/reports:draft",
+        json={"actor_id": "operator", "response_language": "zh-CN"},
+    )
+    assert draft.status_code == 200, draft.text
+    latest = client.get(f"/engagements/{eng_id}/report?language=zh-CN&view=latest").json()
+    live = client.get(f"/engagements/{eng_id}/report?language=zh-CN&view=live").json()
+    assert len(latest["sections"]) == len(live["sections"]) > 0
+    assert latest["report_id"].startswith("reportdoc_")
+    response = client.get(f"/engagements/{eng_id}/report.csv?language=zh-CN&view=latest")
+    assert response.status_code == 200, response.text
+    assert response.headers["x-netsec-export-source"] == "snapshot"

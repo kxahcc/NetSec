@@ -2076,7 +2076,12 @@ def _report_with_full_markdown(report: EngagementReportResponse, markdown: str) 
     return report.model_copy(
         update={
             "title": title,
-            "sections": (),
+            # The structured rows stay part of the frozen revision.  Dropping
+            # them (the previous behaviour) left every persisted report with
+            # markdown only, so anything that reads rows -- the findings CSV,
+            # the observation module, an export -- saw an empty report as soon
+            # as a draft existed.  That is exactly the "CSV has only a header"
+            # defect the operator hit.
             "narrative": "",
             "executive_summary": first_line[:600],
             "markdown": markdown,
@@ -6290,6 +6295,7 @@ def _create_persisted_report_draft(
     actor_id: str,
     note: str = "",
     in_place: bool = False,
+    attach_narrative: bool = True,
  active_model_config_store, active_settings, active_store) -> EngagementReportResponse:
     projection = _report_lifecycle_projection(
         engagement_id=live_report.engagement_id,
@@ -6318,12 +6324,15 @@ def _create_persisted_report_draft(
         next_report_id = str(open_revisions[0].report_id)
         supersedes_report_id = ""
         supersede_open_revisions = False
-    # A full LLM-authored report (report_writer) carries its own markdown
-    # and empty sections; do not overwrite it with the generic narrative.
+    # A full LLM-authored report (report_writer) already *is* the document:
+    # attaching a generic narrative would re-render the markdown from the
+    # sections and throw the model's prose away.  The writer passes
+    # attach_narrative=False for exactly that reason; the stage-boundary and
+    # manual drafts keep the behaviour of attaching a short overview.
     narrative_report = (
-        live_report
-        if not live_report.sections
-        else _with_report_narrative(live_report, active_model_config_store=active_model_config_store)
+        _with_report_narrative(live_report, active_model_config_store=active_model_config_store)
+        if attach_narrative and live_report.sections
+        else live_report
     )
     draft, _lifecycle = create_report_draft(
         narrative_report,
@@ -11789,6 +11798,7 @@ def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenera
         results_report,
         actor_id=actor_id,
         note=results_note,
+        attach_narrative=False,
         active_model_config_store=runtime.active_model_config_store,
         active_settings=runtime.active_settings,
         active_store=runtime.active_store,
@@ -11797,6 +11807,7 @@ def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenera
         audit_report,
         actor_id=actor_id,
         note=audit_note,
+        attach_narrative=False,
         active_model_config_store=runtime.active_model_config_store,
         active_settings=runtime.active_settings,
         active_store=runtime.active_store,
@@ -11854,6 +11865,7 @@ def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenera
                 mission_results,
                 actor_id=actor_id,
                 note="Report Writer Agent generated full mission results report (LLM).",
+                attach_narrative=False,
                 active_model_config_store=runtime.active_model_config_store,
                 active_settings=runtime.active_settings,
                 active_store=runtime.active_store,
@@ -11862,6 +11874,7 @@ def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenera
                 mission_audit,
                 actor_id=actor_id,
                 note="Report Writer Agent generated full mission audit report (LLM).",
+                attach_narrative=False,
                 active_model_config_store=runtime.active_model_config_store,
                 active_settings=runtime.active_settings,
                 active_store=runtime.active_store,

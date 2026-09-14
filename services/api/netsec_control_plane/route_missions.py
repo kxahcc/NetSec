@@ -226,8 +226,10 @@ def register_missions_routes(
             report_kind=kind,
         )
         report = _resolve_report_view(live, view=view)
+        rows_report = report if report.sections else live
+        source = "snapshot" if report.sections else "live"
         return PlainTextResponse(
-            findings_csv(report, level=level),
+            findings_csv(rows_report, level=level),
             media_type="text/csv; charset=utf-8",
             headers={
                 "Content-Disposition": f'attachment; filename="{export_filename(report, extension="csv", level=level)}"',
@@ -235,7 +237,8 @@ def register_missions_routes(
                 "X-NetSec-Report-Lifecycle": report.lifecycle_status,
                 "X-NetSec-Report-Revision": str(report.revision),
                 "X-NetSec-Findings-Level": level,
-                "X-NetSec-Findings-Rows": str(len(findings_for_level(report, level))),
+                "X-NetSec-Findings-Rows": str(len(findings_for_level(rows_report, level))),
+                "X-NetSec-Export-Source": source,
             },
         )
     @app.get("/missions/{mission_id}/report.pdf")
