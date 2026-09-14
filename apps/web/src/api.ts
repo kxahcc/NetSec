@@ -161,6 +161,34 @@ export async function requestForm<T>(path: string, body: FormData, options: Requ
   return payload as T;
 }
 
+/**
+ * Download a file produced by the control plane (report Markdown / findings
+ * CSV).  The file name comes from `Content-Disposition` so the downloaded
+ * artefact keeps the server's identity (engagement, revision, lifecycle,
+ * findings level) instead of a browser-invented name.
+ */
+export async function downloadFile(path: string, fallbackName: string): Promise<void> {
+  const headers = new Headers();
+  const token = getAccessToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch(apiUrl(path), { headers });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(errorMessage(payload, `HTTP ${response.status}`));
+  }
+  const blob = await response.blob();
+  const disposition = response.headers.get("Content-Disposition") || "";
+  const match = /filename="?([^";]+)"?/i.exec(disposition);
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = (match?.[1] || fallbackName).trim();
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
 function validateControlPlaneHealth(payload: unknown): unknown {
   if (!payload || typeof payload !== "object") {
     throw new Error("Control Plane health response is not a JSON object");

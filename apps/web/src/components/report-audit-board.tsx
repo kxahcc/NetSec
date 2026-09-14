@@ -1,10 +1,15 @@
 ﻿import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Alert, Button, Form, Input, Modal, Pagination, Select, Space, Switch, Tag, Typography } from "antd";
-import { FilePdfOutlined } from "@ant-design/icons";
+import { Alert, Button, Dropdown, Form, Input, Modal, Pagination, Select, Space, Switch, Tag, Typography } from "antd";
+import {
+  DownloadOutlined,
+  FileExcelOutlined,
+  FileMarkdownOutlined,
+  FilePdfOutlined,
+} from "@ant-design/icons";
 import { useState } from "react";
 
-import { api } from "../api";
+import { api, downloadFile } from "../api";
 
 import { Badge, Empty, Panel } from "./ui";
 import { AdvancedSection } from "./product-workspace";
@@ -20,13 +25,65 @@ export function ReportPanel({
   report,
   responseLanguage,
   group = "report",
+  exportScope,
 }: {
   report: ReportResponse | null;
   responseLanguage: string;
   group?: "report" | "audit";
+  // Which document the export endpoints should read.  The panel itself only
+  // knows the report payload, and a mission-scope report is served by a
+  // different route than an engagement one, so the caller states the scope.
+  exportScope?: { kind: "engagement" | "mission"; id: string };
 }) {
   const { locale, t, L } = useI18n();
-  const mature = Boolean(report?.markdown) && String(report?.report_id || "").startsWith("reportdoc_");
+  const [exportError, setExportError] = useState("");
+  const [exporting, setExporting] = useState("");
+  // A report is readable/exportable as soon as it has content.  The old gate
+  // required a persisted `reportdoc_` revision, so the live report the operator
+  // was looking at (a perfectly good document) had no export at all.
+  const hasContent = Boolean(report && (report.markdown || (report.sections || []).length));
+  const finalized = String(report?.lifecycle_status || "") === "final";
+
+  const runExport = async (format: "markdown" | "csv" | "pdf") => {
+    if (!report || !hasContent) return;
+    if (format === "pdf") {
+      window.print();
+      return;
+    }
+    const target =
+      exportScope || { kind: "engagement" as const, id: String(report.engagement_id || "") };
+    const base =
+      target.kind === "mission"
+        ? `/missions/${encodeURIComponent(target.id)}`
+        : `/engagements/${encodeURIComponent(target.id)}`;
+    const params = new URLSearchParams({
+      language: responseLanguage,
+      kind: group === "audit" ? "audit" : "results",
+      view: "latest",
+    });
+    if (format === "csv") params.set("level", "confirmed");
+    const path = `${base}${format === "markdown" ? "/report.md" : "/report.csv"}?${params.toString()}`;
+    setExporting(format);
+    setExportError("");
+    try {
+      await downloadFile(path, `report.${format === "markdown" ? "md" : "csv"}`);
+    } catch (error) {
+      setExportError(L("generated.exportFailed", { message: String((error as Error)?.message || error || "unknown error") }));
+    } finally {
+      setExporting("");
+    }
+  };
+
+  const exportMenu = {
+    items: [
+      { key: "markdown", icon: <FileMarkdownOutlined />, label: L("generated.exportMarkdown") },
+      { key: "csv", icon: <FileExcelOutlined />, label: L("generated.exportFindingsCsv") },
+      { key: "pdf", icon: <FilePdfOutlined />, label: L("generated.exportPdfPrint") },
+    ],
+    onClick: ({ key }: { key: string }) => {
+      void runExport(key as "markdown" | "csv" | "pdf");
+    },
+  };
   return (
     <Panel title={t("report.title")} eyebrow={t("report.eyebrow")} span="span-8">
       {report ? (
@@ -42,16 +99,45 @@ export function ReportPanel({
             </Badge>
             {report.revision > 0 ? <span>{L("report.lifecycle.revision", { revision: report.revision })}</span> : null}
             {!report.is_source_current ? <Badge tone="warn">{L("report.lifecycle.sourceChanged")}</Badge> : null}
-            <Button type="default" size="small" className="report-export-pdf-btn" icon={<FilePdfOutlined />} onClick={() => window.print()} disabled={!mature}>
-              {L("generated.exportPdf")}
-            </Button>
+            <Dropdown menu={exportMenu} trigger={["click"]} disabled={!hasContent}>
+              <Button
+                type="primary"
+                ghost
+                size="small"
+                className="report-export-btn"
+                icon={<DownloadOutlined />}
+                loading={Boolean(exporting)}
+                disabled={!hasContent}
+              >
+                {L("generated.exportMenu")}
+              </Button>
+            </Dropdown>
           </div>
-          {mature ? (
-            <article id="report-print-area" className="report-markdown">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                {normalizeReportMarkdown(report.markdown, L)}
-              </ReactMarkdown>
-            </article>
+          {!finalized && hasContent ? (
+            <p className="muted report-export-note">{L("generated.reportLiveVersion")}</p>
+          ) : null}
+          {exportError ? (
+            <Alert type="error" showIcon className="report-export-error" message={exportError} />
+          ) : null}
+          {hasContent ? (
+            report.markdown ? (
+              <article id="report-print-area" className="report-markdown">
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                  {normalizeReportMarkdown(report.markdown, L)}
+                </ReactMarkdown>
+              </article>
+            ) : (
+              // Sections exist but the narrative has not been written yet: the
+              // export route renders the deterministic Markdown, and the panel
+              // says so instead of pretending there is nothing to export.
+              <Alert
+                type="info"
+                showIcon
+                className="report-maturity-placeholder"
+                message={L("generated.reportSectionsOnly")}
+                description={L("generated.reportSectionsOnlyHint")}
+              />
+            )
           ) : (
             <Alert
               type="info"

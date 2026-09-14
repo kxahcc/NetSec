@@ -8501,11 +8501,18 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
         assert "secret-from-web" not in response.text
         assert "report-model" in response.json()["markdown"]
 
-        blocked_markdown = client.get("/engagements/eng-report-api-1/report.md")
-        assert blocked_markdown.status_code == 400
-        live_markdown = client.get("/engagements/eng-report-api-1/report.md?allow_unfinalized=true")
+        # Raw Markdown export now serves the report the operator is actually
+        # reading.  It used to require a finalized document, which meant the
+        # console's own live report could not be downloaded at all.
+        live_markdown = client.get("/engagements/eng-report-api-1/report.md")
         assert live_markdown.status_code == 200
         assert live_markdown.headers["x-netsec-report-lifecycle"] == "live_summary"
+        assert live_markdown.text.strip()
+        # Asking explicitly for the finalized document still fails while none exists.
+        blocked_markdown = client.get("/engagements/eng-report-api-1/report.md?view=final")
+        assert blocked_markdown.status_code == 400
+        legacy_markdown = client.get("/engagements/eng-report-api-1/report.md?allow_unfinalized=true")
+        assert legacy_markdown.status_code == 200
 
         draft_one = client.post(
             "/engagements/eng-report-api-1/reports:draft",
@@ -8563,9 +8570,7 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
         assert "secret-from-web" not in zh_response.text
 
         assert zh_response.json()["document_id"] != response.json()["document_id"]
-        zh_markdown_blocked = client.get("/engagements/eng-report-api-1/report.md?language=zh-CN")
-        assert zh_markdown_blocked.status_code == 400
-        zh_markdown = client.get("/engagements/eng-report-api-1/report.md?language=zh-CN&allow_unfinalized=true")
+        zh_markdown = client.get("/engagements/eng-report-api-1/report.md?language=zh-CN")
         assert zh_markdown.status_code == 200
         assert zh_markdown.headers["x-netsec-report-lifecycle"] == "live_summary"
         assert "## 执行摘要" in zh_markdown.text

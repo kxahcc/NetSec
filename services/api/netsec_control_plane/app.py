@@ -289,6 +289,7 @@ from .reporting import (
     report_lifecycle_revision,
     transition_report,
 )
+from .report_export import findings_csv
 from .runtime_status import control_plane_contract, database_runtime_status
 from .server import ServerSettings, require_safe_bind, resolve_server_settings_paths
 from .system_config import (
@@ -5665,14 +5666,22 @@ def _write_report_markdown(report: EngagementReportResponse, *, active_settings)
 
     Reports are persisted as lifecycle events in the control-plane store;
     this mirrors each revision to a readable .md file under
-    runtime/reports/<engagement_id>/.
+    runtime/reports/<engagement_id>/, plus the confirmed-findings CSV of that
+    same revision.  The operator asked to keep deliverables as files rather
+    than render findings in a bespoke UI, so the two artefacts are written
+    together -- a revision that exists on screen always has both files, and the
+    CSV is derived from the same rows the report shows.
     """
     try:
         export_dir = Path(active_settings.report_export_dir) / report.engagement_id
         export_dir.mkdir(parents=True, exist_ok=True)
         token = re.sub(r"[^A-Za-z0-9_.-]+", "_", report.mission_id or "project")[:80] or "project"
-        filename = f"{report.report_level}-{token}-r{report.revision}-{report.lifecycle_status}.md"
-        (export_dir / filename).write_text(report.markdown or "", encoding="utf-8")
+        stem = f"{report.report_level}-{token}-r{report.revision}-{report.lifecycle_status}"
+        (export_dir / f"{stem}.md").write_text(report.markdown or "", encoding="utf-8")
+        (export_dir / f"{stem}-confirmed.csv").write_text(
+            findings_csv(report, level="confirmed"),
+            encoding="utf-8",
+        )
     except Exception as exc:  # noqa: BLE001 - export is best-effort
         print(f"[report-export] {report.engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 

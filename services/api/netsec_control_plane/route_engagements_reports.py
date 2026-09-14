@@ -26,6 +26,7 @@ from .reporting import (
     EngagementReportResponse,
     markdown_report_filename,
 )
+from .report_export import export_filename, findings_csv, findings_for_level, markdown_export
 from .app_helpers import (
     _build_flow_state,
     _offline_eval_for_engagement,
@@ -390,14 +391,38 @@ def register_engagement_report_routes(
     def download_engagement_report_markdown(
         engagement_id: str,
         language: str = Query("en-US"),
+        kind: Literal["results", "audit"] = Query("results"),
+        view: Literal["live", "latest", "final"] = Query("latest"),
         allow_unfinalized: bool = Query(False),
     ) -> PlainTextResponse:
-        live = current_engagement_report(engagement_id, response_language=normalize_response_language(language))
-        report = _resolve_report_view(live, view="final" if not allow_unfinalized else "latest")
-        if not allow_unfinalized and report.lifecycle_status != "final":
-            raise ContractViolation("Markdown export requires a finalized report")
+        """Download the report markdown.
+
+        The export used to require a *finalized* document, so the console's own
+        live report -- the one the operator is reading -- could not be
+        downloaded at all.  It now serves the same view the report endpoint
+        serves (``latest`` by default, which is the persisted revision when one
+        exists and the live report otherwise), and falls back to the
+        deterministic section rendering when a report has no narrative yet, so
+        the file is never silently empty.
+        """
+
+        effective_view = "latest" if allow_unfinalized else view
+        live = current_engagement_report(
+            engagement_id,
+            response_language=normalize_response_language(language),
+            report_kind=kind,
+        )
+        report = _resolve_report_view(live, view=effective_view)
+        # The deterministic section rendering lives next to the report writer;
+        # importing it here keeps the module graph acyclic (app.py imports this
+        # router at start-up).
+        from .app import _sections_markdown_fallback
+
+        markdown = markdown_export(report, fallback=_sections_markdown_fallback(report))
+        if not markdown.strip():
+            raise ContractViolation("report markdown export is empty: no report content is available yet")
         return PlainTextResponse(
-            report.markdown,
+            markdown,
             media_type="text/markdown; charset=utf-8",
             headers={
                 "Content-Disposition": f'attachment; filename="{markdown_report_filename(report)}"',
@@ -406,5 +431,38 @@ def register_engagement_report_routes(
                 "X-NetSec-Report-Markdown-Sha256": report.markdown_sha256,
                 "X-NetSec-Report-Lifecycle": report.lifecycle_status,
                 "X-NetSec-Report-Revision": str(report.revision),
+            },
+        )
+    @app.get("/engagements/{engagement_id}/report.csv", response_class=PlainTextResponse)
+    def download_engagement_report_findings(
+        engagement_id: str,
+        language: str = Query("en-US"),
+        kind: Literal["results", "audit"] = Query("results"),
+        view: Literal["live", "latest", "final"] = Query("latest"),
+        level: Literal["confirmed", "candidate", "all"] = Query("confirmed"),
+    ) -> PlainTextResponse:
+        """Download the findings as CSV (confirmed findings by default).
+
+        Derived from the same report rows the console renders, so the CSV and
+        the report cannot disagree about what was confirmed.
+        """
+
+        live = current_engagement_report(
+            engagement_id,
+            response_language=normalize_response_language(language),
+            report_kind=kind,
+        )
+        report = _resolve_report_view(live, view=view)
+        payload = findings_csv(report, level=level)
+        return PlainTextResponse(
+            payload,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{export_filename(report, extension="csv", level=level)}"',
+                "X-NetSec-Report-Id": report.report_id,
+                "X-NetSec-Report-Lifecycle": report.lifecycle_status,
+                "X-NetSec-Report-Revision": str(report.revision),
+                "X-NetSec-Findings-Level": level,
+                "X-NetSec-Findings-Rows": str(len(findings_for_level(report, level))),
             },
         )

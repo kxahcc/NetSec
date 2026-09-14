@@ -1530,12 +1530,31 @@ h3 {
   font-weight: 800;
 }
 
-.report-export-pdf-btn {
+/* Export control: one button that opens the file menu (raw Markdown, confirmed
+   findings CSV, PDF).  It sits at the end of the report's status strip, so the
+   strip reads as "state on the left, action on the right". */
+.report-export-btn {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  border-radius: 8px;
+  margin-left: auto;
+  border-radius: 10px;
   box-shadow: none;
+}
+
+.report-lifecycle-summary .report-export-btn span {
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.report-export-note {
+  margin: -0.35rem 0 0.7rem;
+  font-size: 0.82rem;
+}
+
+.report-export-error {
+  margin-bottom: 0.7rem;
 }
 
 .report-markdown {
@@ -1637,6 +1656,9 @@ h3 {
 }
 
 @media print {
+  @page {
+    margin: 14mm 12mm;
+  }
   body * {
     visibility: hidden;
   }
@@ -1650,9 +1672,36 @@ h3 {
     top: 0;
     width: 100%;
     max-height: none;
+    overflow: visible;
+    padding: 0;
+    font-size: 11pt;
     border: none;
     border-radius: 0;
     box-shadow: none;
+  }
+  /* Keep a heading with the content it introduces and never split a row. */
+  #report-print-area h1,
+  #report-print-area h2,
+  #report-print-area h3 {
+    break-after: avoid-page;
+    page-break-after: avoid;
+  }
+  #report-print-area table,
+  #report-print-area tr,
+  #report-print-area img {
+    break-inside: avoid-page;
+    page-break-inside: avoid;
+  }
+  #report-print-area pre,
+  #report-print-area code {
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow: visible;
+  }
+  #report-print-area a[href]::after {
+    content: " (" attr(href) ")";
+    font-size: 9pt;
+    color: #4b5563;
   }
 }
 

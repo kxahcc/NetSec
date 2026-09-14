@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import time
 
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Literal
 from fastapi import Query, Request
 from fastapi.responses import PlainTextResponse
@@ -28,6 +27,7 @@ from .reporting import (
     EngagementReportResponse,
     markdown_report_filename,
 )
+from .report_export import export_filename, findings_csv, findings_for_level, markdown_export
 from .app_helpers import (
     _engagement_skill_selection,
     _mission_conversation_graph_run_id,
@@ -208,6 +208,34 @@ def register_missions_routes(
             report_kind=kind,
         )
         return _resolve_report_view(live, view=view)
+    @app.get("/missions/{mission_id}/report.csv", response_class=PlainTextResponse)
+    def download_mission_report_findings(
+        mission_id: str,
+        language: str = Query("en-US"),
+        kind: Literal["results", "audit"] = Query("results"),
+        view: Literal["live", "latest", "final"] = Query("latest"),
+        level: Literal["confirmed", "candidate", "all"] = Query("confirmed"),
+    ) -> PlainTextResponse:
+        """Download the mission-scope confirmed findings as CSV."""
+
+        live = current_mission_report(
+            mission_id,
+            response_language=normalize_response_language(language),
+            report_kind=kind,
+        )
+        report = _resolve_report_view(live, view=view)
+        return PlainTextResponse(
+            findings_csv(report, level=level),
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{export_filename(report, extension="csv", level=level)}"',
+                "X-NetSec-Report-Id": report.report_id,
+                "X-NetSec-Report-Lifecycle": report.lifecycle_status,
+                "X-NetSec-Report-Revision": str(report.revision),
+                "X-NetSec-Findings-Level": level,
+                "X-NetSec-Findings-Rows": str(len(findings_for_level(report, level))),
+            },
+        )
     @app.get("/missions/{mission_id}/reports", response_model=ReportLifecycleListResponse)
     def list_mission_reports(
         mission_id: str,
@@ -256,18 +284,33 @@ def register_missions_routes(
         mission_id: str,
         language: str = Query("en-US"),
         conversation_id: str = Query(default="", max_length=180),
+        kind: Literal["results", "audit"] = Query("results"),
+        view: Literal["live", "latest", "final"] = Query("latest"),
         allow_unfinalized: bool = Query(False),
     ) -> PlainTextResponse:
+        """Download the mission-scope report markdown.
+
+        Same contract as the engagement route: ``latest`` by default (which is
+        the persisted revision when one exists and the live report otherwise)
+        and the deterministic section rendering when no narrative exists yet,
+        so the file is never silently empty even before finalization.
+        """
+
+        effective_view = "latest" if allow_unfinalized else view
         live = current_mission_report(
             mission_id,
             conversation_id=conversation_id,
             response_language=normalize_response_language(language),
+            report_kind=kind,
         )
-        report = _resolve_report_view(live, view="final" if not allow_unfinalized else "latest")
-        if not allow_unfinalized and report.lifecycle_status != "final":
-            raise ContractViolation("Markdown export requires a finalized report")
+        report = _resolve_report_view(live, view=effective_view)
+        from .app import _sections_markdown_fallback  # noqa: PLC0415 - app imports this router
+
+        markdown = markdown_export(report, fallback=_sections_markdown_fallback(report))
+        if not markdown.strip():
+            raise ContractViolation("report markdown export is empty: no report content is available yet")
         return PlainTextResponse(
-            report.markdown,
+            markdown,
             media_type="text/markdown; charset=utf-8",
             headers={
                 "Content-Disposition": f'attachment; filename="{markdown_report_filename(report)}"',

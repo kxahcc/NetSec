@@ -205,7 +205,12 @@ function ResultsReportTab({
         onSelectReport={setSelected}
         reportKind="results"
       />
-      <ReportPanel {...({ report, responseLanguage } as ReportPanelProps)} report={report} group="report" />
+      <ReportPanel
+        {...({ report, responseLanguage } as ReportPanelProps)}
+        report={report}
+        group="report"
+        exportScope={{ kind: effectiveScope, id: effectiveScope === "mission" ? missionId : engagementId }}
+      />
     </div>
   );
 }
@@ -292,7 +297,12 @@ function AuditReportTab({
         onSelectReport={setSelected}
         reportKind="audit"
       />
-      <ReportPanel {...({ report, responseLanguage } as ReportPanelProps)} report={report} group="audit" />
+      <ReportPanel
+        {...({ report, responseLanguage } as ReportPanelProps)}
+        report={report}
+        group="audit"
+        exportScope={{ kind: effectiveScope, id: effectiveScope === "mission" ? missionId : engagementId }}
+      />
       <div className="report-audit-side">
         <EvidenceExplorerPanel
           evidenceRefs={evidenceRefs}
