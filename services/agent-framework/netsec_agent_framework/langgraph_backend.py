@@ -372,12 +372,21 @@ def _route_after_asm_depth(state: NetSecV2GraphState) -> str:
 
 
 def _route_after_stage1_summary(state: NetSecV2GraphState) -> str:
-    if _service_handler_pending(state, "stage1_summary"):
-        return "service_handler_pending"
     metrics = state.get("metrics") if isinstance(state.get("metrics"), dict) else {}
     completion = str(metrics.get("stage1_completion_status") or "").strip()
+    # A node that already produced a handoff-ready summary must advance, even if
+    # the handler bookkeeping still looks "pending".  Measured live
+    # (eng_v2d_accept_20260914_dvwa_full_r3): `stage1_summary`'s handler executed
+    # 16 times with status `completed` (and `report_recovery` 16 times alongside
+    # it) while the graph never left the node -- the pending check ran first and
+    # sent every pass back to `service_handler_pending`, which re-executed the
+    # same node instead of handing off.  The completion signal and the handoff
+    # basis are both decisive; only fall back to the pending gate when neither
+    # exists yet.
     if completion == "handoff_ready" or (not completion and _has_target_selection_basis(state)):
         return "stage1_handoff_ready"
+    if _service_handler_pending(state, "stage1_summary"):
+        return "service_handler_pending"
     return "stage1_completed_without_handoff_or_blocked"
 
 
