@@ -462,6 +462,28 @@ def build_engagement_report(
     metrics["confirmed_finding_count"] = confirmed_rows
     metrics["candidate_finding_count"] = candidate_rows
     metrics["observation_row_count"] = observation_rows
+    # The header row is built by `_summary_section` from the assessment, so it
+    # kept printing 43 while the rows below carried 8.  Rebuild that row from the
+    # same row-derived counts (the assessment numbers stay, explicitly named), so
+    # markdown header, `metrics` and the section rows all report one fact once.
+    def _summary_row_from_rows(section: Any) -> Any:
+        if str(getattr(section, "section_id", "")) != "summary":
+            return section
+        items = tuple(getattr(section, "items", ()) or ())
+        if not items:
+            return section
+        head = dict(items[0])
+        head.setdefault("channel_level_confirmed_count", head.get("confirmed_finding_count"))
+        head.setdefault("channel_level_candidate_count", head.get("candidate_finding_count"))
+        head["confirmed_finding_count"] = confirmed_rows
+        head["candidate_finding_count"] = candidate_rows
+        head["observation_row_count"] = observation_rows
+        return section.model_copy(update={"items": (head, *items[1:])})
+
+    if isinstance(sections, tuple):
+        sections = tuple(_summary_row_from_rows(section) for section in sections)
+    elif isinstance(sections, list):
+        sections = [_summary_row_from_rows(section) for section in sections]
     executive_summary = _executive_summary(
         assets=assets,
         assessment=assessment,
