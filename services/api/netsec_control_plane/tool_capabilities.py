@@ -542,6 +542,10 @@ def build_agent_tool_catalog(
         # The bounded Stage 1 port/liveness lane must survive the catalog cap;
         # the deep-sweep intents stay blocked by PolicyEngine instead.
         required |= _STAGE1_PORT_LANE_TOOL_IDS
+        # Same for the surface-probing lane: without this the ready-made probes
+        # lose the cap race to curl and the agent hand-rolls HTTP instead.
+        if current_phase in {"web_surface_assessment", "web_surface_coverage"}:
+            required |= _STAGE1_SURFACE_LANE_TOOL_IDS
     if stable_tool_catalog:
         # Stabilising must be a strict superset: the phase union enlarges the
         # candidate set, and the ``max_tools`` slice below then truncates a
@@ -790,7 +794,17 @@ def _build_platform_tool_inventory(
                 tool_ids=(tool.id,),
                 phases=tool.phases,
                 risk_level=tool.risk_level,
-                notes=tool.notes or "",
+                # `notes` is the field the model actually sees next to the
+                # function (AgentToolCapability has no `description`; an earlier
+                # attempt to add one was rejected by extra="forbid").  Prefer the
+                # registry's own text, then the adapter fallback map -- measured:
+                # the agent called curl_http_probe 45 times and httpx_probe twice
+                # because these rows carried a developer note or nothing at all.
+                notes=(
+                    str(getattr(tool, "description", "") or "")
+                    or str(tool.notes or "")
+                    or _native_adapter_description(str(tool.id or ""), "")
+                ),
                 repair_hint=None if availability != "missing" else _install_hint(tool.binary),
             )
         )
@@ -1447,6 +1461,30 @@ _STAGE1_PORT_LANE_TOOL_IDS = frozenset(
         "nmap_service_scan",
         "nmap_scan",
         "naabu_top_ports",
+    }
+)
+
+# The Web/ASM surface lane must always *see* the purpose-built surface probes.
+# Measured on a URL-target acceptance run: the eager tool list for
+# `web_surface_assessment` contained `curl_http_probe` but not `httpx_probe` or
+# `katana_crawl` -- the registry declaration resolved correctly, they simply fell
+# outside the ``max_tools`` slice (32 for this role), so the agent probed HTTP
+# with curl 45 times and with httpx twice.  Pinning them as required keeps every
+# one inside the cap, exactly like the Stage-1 port lane above.
+_STAGE1_SURFACE_LANE_TOOL_IDS = frozenset(
+    {
+        "httpx_probe",
+        "katana_crawl",
+        "tlsx_probe",
+        "cdncheck_probe",
+        "whatweb_fingerprint",
+        "wafw00f_probe",
+        "nuclei_fingerprint",
+        "nuclei_safe_templates",
+        "ffuf_content_discovery",
+        "subfinder_passive",
+        "dnsx_probe",
+        "curl_http_probe",
     }
 )
 
