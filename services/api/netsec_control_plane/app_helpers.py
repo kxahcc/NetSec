@@ -6432,14 +6432,34 @@ def _host_run_capability_probe_pass(
     # `skipped` is deliberately *not* terminal: a class skipped before its
     # prerequisites existed must still get its real chance later.
     _terminal_probe_outcomes = {"confirmed", "not_confirmed"}
-    already_settled_classes = {
-        str((event.payload or {}).get("probe_class") or "")
+    probe_events = [
+        event
         for event in events
         if str(event.event_type or "") == "agent_runtime.capability_probe_executed"
         and str((event.payload or {}).get("host_run_id") or "") == host_run.run_id
-        and str((event.payload or {}).get("outcome") or "") in _terminal_probe_outcomes
+    ]
+    already_settled_classes = {
+        str((event.payload or {}).get("probe_class") or "")
+        for event in probe_events
+        if str((event.payload or {}).get("outcome") or "") in _terminal_probe_outcomes
     }
     already_settled_classes.discard("")
+    # Root cause of the repeated probes measured on r8 (249 events for three
+    # classes): this pass is called from the host node execution handler for
+    # every probe-first node *and* again when the run reaches a terminal status,
+    # and the only existing guard skipped a class that a *signal* had already
+    # confirmed -- nothing remembered the pass's own verdict.  Repeating the
+    # pass cannot change an outcome unless new evidence arrived, so when
+    # nothing has been recorded since the last pass this is a no-op.
+    if probe_events and not force:
+        last_probe_at = max(getattr(event, "created_at", None) or datetime.min.replace(tzinfo=timezone.utc) for event in probe_events)
+        newer_evidence = any(
+            (getattr(event, "created_at", None) or datetime.min.replace(tzinfo=timezone.utc)) > last_probe_at
+            and bool(getattr(event, "evidence_refs", ()))
+            for event in events
+        )
+        if not newer_evidence:
+            return [], []
     credentials = list(_lab_default_credentials(_host_lab_profile_ref(host_run))) + list(discover_credentials(events))
     cookie_jars = discover_cookie_jars(events)
     run_dir = ""

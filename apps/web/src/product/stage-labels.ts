@@ -61,6 +61,22 @@ export function stageTitle(missionType: string | null | undefined, target: strin
   return `${stagePrefixForMissionType(missionType)}${STAGE_SEPARATOR}${target}`;
 }
 
+/**
+ * Prefix a stored mission/conversation title exactly once.
+ *
+ * Stored titles already carry their prefix (the backend writes
+ * `Recon · <target>`), while some callers add one for display; prefixing
+ * blindly produced `Host · Host · <target>` in every project/sub-item
+ * selector.  Stripping first makes the operation idempotent.
+ */
+export function withStagePrefix(
+  missionType: string | null | undefined,
+  title: string | null | undefined,
+): string {
+  const rest = stripStagePrefix(title);
+  return `${stagePrefixForMissionType(missionType)}${STAGE_SEPARATOR}${rest}`;
+}
+
 /** Split `Recon · name` into its fixed prefix and its editable remainder. */
 export function splitStageTitle(value: string | null | undefined): { prefix: string; rest: string } {
   const raw = String(value || "").trim();

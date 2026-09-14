@@ -5,7 +5,7 @@ import { SwapOutlined } from "@ant-design/icons";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import { netsecQueryKeys } from "../product/query-keys";
-import { STAGE_PREFIX, stagePrefixForMissionType } from "../product/stage-labels";
+import { STAGE_PREFIX, stagePrefixForMissionType, withStagePrefix } from "../product/stage-labels";
 
 export type MissionOption = {
   mission_id: string;
@@ -71,9 +71,9 @@ export function TaskScopeSwitcher({
           value: `mission:${mission.mission_id}`,
           // Every project/sub-item selector renders the same stage-prefixed
           // label: the raw stored title used to show "Recon"/"Host" on some
-          // pages and nothing (or the project name) on others.
-          title: `${stagePrefixForMissionType(mission.mission_type)} · ${mission.title}`,
-          searchLabel: mission.title,
+          // pages and nothing (or the project name) on others.  `withStagePrefix`
+          // strips a stored prefix first, so it cannot double up.
+          title: withStagePrefix(mission.mission_type, mission.title),
           type: mission.mission_type,
         })),
     }))
@@ -82,7 +82,7 @@ export function TaskScopeSwitcher({
   const current = currentMission
     ? {
         id: `mission:${currentMission.mission_id}`,
-        title: `${stagePrefixForMissionType(currentMission.mission_type)} · ${currentMission.title}`,
+        title: withStagePrefix(currentMission.mission_type, currentMission.title),
         type: stagePrefixForMissionType(currentMission.mission_type),
       }
     : selectedEngagement
