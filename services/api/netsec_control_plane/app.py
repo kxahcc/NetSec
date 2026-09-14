@@ -6278,6 +6278,7 @@ def _create_persisted_report_draft(
     *,
     actor_id: str,
     note: str = "",
+    in_place: bool = False,
  active_model_config_store, active_settings, active_store) -> EngagementReportResponse:
     projection = _report_lifecycle_projection(
         engagement_id=live_report.engagement_id,
@@ -6290,6 +6291,22 @@ def _create_persisted_report_draft(
     next_report_id = report_revision_id(live_report.document_id, revision)
     open_revisions = tuple(item for item in projection.revisions if item.status in {"draft", "in_review"})
     supersedes_report_id = open_revisions[0].report_id if open_revisions else ""
+    supersede_open_revisions = True
+    if in_place and open_revisions:
+        # Refresh the open draft **in place** instead of minting a revision.
+        #
+        # Measured on eng_v2d_accept_20260914_dvwa_full_r6: one document was
+        # re-created 12 times (others 4 and 3), 22 `report.draft_created` /
+        # 16 `report.superseded` events in a single run -- because every stage
+        # boundary changed the material signal, so "only on change" gating could
+        # not help.  Reusing the open revision keeps one draft per document while
+        # the run is live; the frozen-revision guarantee still holds for anything
+        # an operator submits or reviews, and the markdown is rewritten so the
+        # live summary never goes stale.
+        revision = int(open_revisions[0].revision)
+        next_report_id = str(open_revisions[0].report_id)
+        supersedes_report_id = ""
+        supersede_open_revisions = False
     # A full LLM-authored report (report_writer) carries its own markdown
     # and empty sections; do not overwrite it with the generic narrative.
     narrative_report = (
@@ -6304,16 +6321,17 @@ def _create_persisted_report_draft(
         note=note,
         supersedes_report_id=supersedes_report_id,
     )
-    for current in open_revisions:
-        prior = _report_snapshot_by_id(current.report_id, active_store=active_store)
-        superseded, _ = transition_report(
-            prior,
-            status="superseded",
-            actor_id=actor_id,
-            note=f"Superseded by report revision {revision}.",
-            superseded_by=next_report_id,
-        )
-        _append_report_lifecycle_event(superseded, actor_id=actor_id, active_store=active_store)
+    if supersede_open_revisions:
+        for current in open_revisions:
+            prior = _report_snapshot_by_id(current.report_id, active_store=active_store)
+            superseded, _ = transition_report(
+                prior,
+                status="superseded",
+                actor_id=actor_id,
+                note=f"Superseded by report revision {revision}.",
+                superseded_by=next_report_id,
+            )
+            _append_report_lifecycle_event(superseded, actor_id=actor_id, active_store=active_store)
     _append_report_lifecycle_event(draft, actor_id=actor_id, note=note, active_store=active_store)
     _write_report_markdown(draft, active_settings=active_settings)
     return draft
@@ -11873,7 +11891,8 @@ def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system", *, r
                 _create_persisted_report_draft(
                     live_refresh,
                     actor_id=actor_id,
-                    note="Auto draft refreshed on content change",
+                    note="Auto draft refreshed in place on content change",
+                    in_place=True,
                     active_model_config_store=runtime.active_model_config_store,
                     active_settings=runtime.active_settings,
                     active_store=runtime.active_store,
