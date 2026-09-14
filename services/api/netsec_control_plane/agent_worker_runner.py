@@ -715,6 +715,10 @@ _PERSISTED_SENT_PROMPT_CHARS_KEY = "persisted_tool_loop_sent_prompt_chars"
 # equal length (114,281), different sha, prefix and tool payload identical, so
 # the substitution is inside the durable transcript region.
 _PERSISTED_SENT_MESSAGE_SHAS_KEY = "persisted_tool_loop_sent_message_shas"
+# The node-scoped tool catalogue pinned on the first claim of a task.  The
+# provider serialises tools before messages, so a per-node tool payload makes
+# every node transition a full prefix-cache miss (see the tools build below).
+_PINNED_TOOL_CATALOG_KEY = "pinned_tool_catalog"
 
 
 def _load_persisted_tool_loop_turns(task: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1024,9 +1028,38 @@ def _assemble_claimed_task_messages_and_tools(
         "persist_from": len(claim_prefix_messages) + len(persisted_turns),
         "baseline_prompt": claim_baseline_prompt,
     }
+    stable_catalog = bool(config.stable_tool_catalog) or stable_tool_catalog_enabled()
     tools = native_tool_runtime_model_tools(include_knowledge=True)
     if config.dynamic_bootstrap_tools:
-        tools.extend(_direct_model_tools(envelope=envelope, registry=runtime.registry, cap=64))
+        # The direct-tool schemas are derived from the *node-scoped* catalog in
+        # this envelope, so the payload changed at every node transition -- and
+        # because the provider serialises the tool payload *before* the messages,
+        # each change invalidated the whole cached prompt (measured on
+        # eng_v2d_accept_20260914_dvwa_full_r4: three distinct tools_sha values,
+        # and the claim boundaries that flipped payload credited 0-85% of the
+        # prompt while in-claim calls stayed at ~92%).  With the stable catalogue
+        # on (the product default) the first claim's catalogue is already the
+        # strict superset of every node's tools, so pinning it keeps *all*
+        # capability while making the bytes identical for the whole run.
+        bootstrap_envelope = envelope
+        if stable_catalog:
+            _task_meta = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+            pinned_catalog = _task_meta.get(_PINNED_TOOL_CATALOG_KEY)
+            if isinstance(pinned_catalog, dict) and pinned_catalog:
+                bootstrap_envelope = {**envelope, "tool_catalog": pinned_catalog}
+            elif isinstance(envelope.get("tool_catalog"), dict):
+                try:
+                    client.post_json(
+                        f"{task_path}:update",
+                        {
+                            "actor_id": config.actor_id,
+                            "status": None,
+                            "metadata": {_PINNED_TOOL_CATALOG_KEY: envelope.get("tool_catalog")},
+                        },
+                    )
+                except Exception:  # noqa: BLE001 - a failed pin only risks cache, never correctness
+                    pass
+        tools.extend(_direct_model_tools(envelope=bootstrap_envelope, registry=runtime.registry, cap=64))
     # Strict providers reject duplicate function names. Built-in harness tools
     # must win over any catalog/registry row that shadows them, and every name
     # must appear exactly once in the payload sent to the model.
