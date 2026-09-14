@@ -203,13 +203,21 @@
     gap: 0.75rem;
   }
 
-  .agent-console-panel,
-  .agent-product-console {
+  /* The panel owns the viewport-derived height; the console inside it must fill
+     the panel's *content* box.  Repeating the same calc on both made the console
+     taller than the panel by exactly the panel's vertical padding, so the
+     panel's `overflow: hidden` clipped the last ~26px of the panes -- their own
+     scrollbars could not reach the bottom, which read as "the layout is locked
+     and the bottom of the right-hand pane cannot be seen". */
+  .agent-console-panel {
     height: calc(100dvh - var(--topbar-height) - 2rem);
     overflow: hidden;
   }
 
   .agent-product-console {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
     grid-template-columns: minmax(420px, 1fr) minmax(260px, 300px);
   }
 
@@ -226,6 +234,16 @@
     max-height: none;
     overflow-x: hidden;
     overflow-y: auto;
+  }
+}
+
+/* Stacked layout (<=960px): the console becomes a single column, so it needs two
+   explicit rows.  With the inherited `grid-template-rows: minmax(0, 1fr)` the
+   implicit auto row of the inspector consumed the whole box and the chat pane
+   collapsed to 0px -- the conversation disappeared entirely on narrow windows. */
+@media (max-width: 960px) {
+  .agent-product-console {
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
   }
 }
 
