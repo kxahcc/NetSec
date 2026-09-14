@@ -341,8 +341,18 @@ class WebSurfaceArtifactStore:
             "asset_id": asset.asset_id,
             "asset_type": asset.asset_type.value,
             "asset_value": asset.value,
-            "command": command.model_dump(mode="json"),
-            "result": result.model_dump(mode="json"),
+            # The executed argv may carry a session cookie; the artefact keeps
+            # the request shape and drops the secret.
+            "command": command.model_copy(
+                update={"argv": redact_command_arguments(command.argv)}
+            ).model_dump(mode="json"),
+            "result": result.model_copy(
+                update={
+                    "command": result.command.model_copy(
+                        update={"argv": redact_command_arguments(result.command.argv)}
+                    )
+                }
+            ).model_dump(mode="json"),
         }
         payload = json.dumps(document, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8")
         digest = hashlib.sha256(payload).hexdigest()
@@ -767,6 +777,37 @@ class WebSurfaceProbeWorker:
         )
 
 
+_SENSITIVE_HEADER_NAMES = (
+    "cookie",
+    "set-cookie",
+    "authorization",
+    "proxy-authorization",
+    "x-api-key",
+    "x-auth-token",
+    "x-csrf-token",
+)
+
+
+def redact_command_arguments(argv: tuple[str, ...]) -> tuple[str, ...]:
+    """Replace the value of a sensitive ``-H`` header in a command.
+
+    An authenticated probe passes the session cookie on the command line.  The
+    command *is* the evidence of what was requested, but the credential inside
+    it must not be copied into the artefact, the event ledger (and therefore
+    every prompt and report built from it) or any export.  The header name is
+    kept so the request shape is still auditable.
+    """
+
+    redacted = list(argv)
+    for index, token in enumerate(redacted):
+        if token not in ("-H", "--header") or index + 1 >= len(redacted):
+            continue
+        name, separator, _value = str(redacted[index + 1]).partition(":")
+        if separator and name.strip().lower() in _SENSITIVE_HEADER_NAMES:
+            redacted[index + 1] = f"{name.strip()}: [REDACTED]"
+    return tuple(redacted)
+
+
 def _web_tool_result_envelope(
     *,
     run_id: str,
@@ -816,7 +857,7 @@ def _web_tool_result_envelope(
         worker_kind="web_surface",
         tool_id=command.tool_name,
         tool_family=tool_family,
-        command=tuple(command.argv[:16]),
+        command=redact_command_arguments(tuple(command.argv))[:16],
         request_arguments={
             "asset_id": asset.asset_id,
             "asset_type": asset.asset_type.value,

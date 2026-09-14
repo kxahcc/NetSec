@@ -26,7 +26,10 @@ from netsec_web_intel_agent import (  # noqa: E402
     parse_tlsx_jsonl,
     web_probe_target,
 )
-from netsec_web_intel_agent.web_surface import _commands_for_asset  # noqa: E402
+from netsec_web_intel_agent.web_surface import (  # noqa: E402
+    _commands_for_asset,
+    redact_command_arguments,
+)
 
 
 def test_web_surface_probe_profile_defaults_enable_tech_detect() -> None:
@@ -697,3 +700,27 @@ def test_probe_without_a_session_carries_no_cookie_header() -> None:
     profile = WebSurfaceProbeProfile(dry_run=True, include_httpx=True, include_katana=True)
     commands = tuple(_commands_for_asset(asset, "http://app.example.test/", profile=profile))
     assert not any("Cookie:" in token for command in commands for token in command.argv)
+
+
+def test_persisted_command_arguments_redact_sensitive_headers() -> None:
+    """Evidence keeps the request shape, never the session credential."""
+
+    argv = (
+        "pd-httpx",
+        "-u",
+        "http://app.example.test/",
+        "-H",
+        "Cookie: PHPSESSID=abc123",
+        "-H",
+        "X-Test-Identity: reader",
+        "-H",
+        "Authorization: Bearer secret-token-value",
+    )
+    redacted = redact_command_arguments(argv)
+    assert "Cookie: [REDACTED]" in redacted
+    assert "Authorization: [REDACTED]" in redacted
+    # a non-sensitive header and the request target stay readable
+    assert "X-Test-Identity: reader" in redacted
+    assert "http://app.example.test/" in redacted
+    assert not any("abc123" in token for token in redacted)
+    assert not any("secret-token-value" in token for token in redacted)

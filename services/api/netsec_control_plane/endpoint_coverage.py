@@ -61,6 +61,9 @@ _CAPABILITY_PROBE_SKIPPED_OUTCOMES = frozenset({"skipped", "not_run", "blocked"}
 _URL_RE = re.compile(r"https?://[^\s'\"<>)\]},;|\\]+", re.IGNORECASE)
 
 # Structured places a request target may hide inside a tool-call payload.
+# Deliberately conservative: only fields that *are* the request target count.
+# A URL mentioned inside a request body or a wordlist parameter is not proof
+# that the endpoint was requested, and counting it would hide a real gap.
 _TARGET_STRING_KEYS = frozenset(
     {
         "url",
@@ -76,11 +79,8 @@ _TARGET_STRING_KEYS = frozenset(
         "argv",
         "arguments",
         "arguments_preview",
-        "params",
-        "parameters",
         "input",
         "stdin",
-        "body",
     }
 )
 
