@@ -1043,6 +1043,34 @@
 
 .conv-failure-head { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
 
+.http-exchange-section {
+  min-width: 0;
+}
+
+/* Bounded, scrollable trail: previously an unbounded run of rows with a dark
+   hairline (#222) and grey text on the light theme. */
+.http-exchange-list {
+  max-height: 320px;
+  overflow-y: auto;
+  padding-right: 0.2rem;
+}
+
+.http-exchange-row {
+  padding: 0.4rem 0 0.45rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.http-exchange-row:last-child {
+  border-bottom: 0;
+}
+
+.http-exchange-summary {
+  margin-top: 0.15rem;
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 .conversation-raw-detail .advanced-product-body {
   padding-bottom: 0.72rem;
 }

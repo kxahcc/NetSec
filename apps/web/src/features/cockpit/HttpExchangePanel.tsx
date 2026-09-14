@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Space, Tag, Tooltip, Typography } from "antd";
 
 import { api } from "../../api";
@@ -23,6 +23,8 @@ export function HttpExchangePanel({
   const { L } = useI18n();
   const [exchanges, setExchanges] = useState<HttpExchange[]>([]);
   const [error, setError] = useState("");
+  const [activeKey, setActiveKey] = useState<string[]>([]);
+  const sectionRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!engagementId) return;
@@ -46,44 +48,79 @@ export function HttpExchangePanel({
     };
   }, [engagementId]);
 
-  if (!exchanges.length && !error) return null;
-
   return (
-    <AdvancedSection title={L("ui.httpHistoryTitle")} className="compact-advanced">
-      {error ? (
-        <Typography.Text type="danger" style={{ fontSize: 12 }}>
-          {L("ui.httpHistoryLoadFailed", { error })}
-        </Typography.Text>
-      ) : (
-        <div style={{ maxHeight: 260, overflowY: "auto" }}>
-          {exchanges.map((exchange) => (
-            <div key={exchange.exchange_id} style={{ marginBottom: 6, paddingBottom: 6, borderBottom: "1px solid #222" }}>
-              <Space size={6} wrap>
-                <Tooltip title={exchange.tool_id}>
-                  <Tag style={{ fontSize: 11 }}>{toolLabel(exchange.tool_id, L)}</Tag>
-                </Tooltip>
-                {exchange.method ? <Tag style={{ fontSize: 11 }}>{exchange.method}</Tag> : null}
-                <Typography.Text style={{ fontSize: 12 }} ellipsis>
-                  {exchange.url || exchange.target || exchange.task_id}
-                </Typography.Text>
-                <Tooltip title={exchange.status || (exchange.returncode !== null && exchange.returncode !== undefined ? `code ${exchange.returncode}` : "")}>
-                  <Typography.Text type={exchangeTone(exchange.status, exchange.returncode)} style={{ fontSize: 11 }}>
-                    {exchange.status ? statusLabel(exchange.status, L) : exchange.returncode ?? ""}
+    <div className="http-exchange-section" ref={sectionRef}>
+      {/* Always render the section: hiding it when the trail was empty (or when
+          the first fetch had not landed yet) made "click to expand" open onto
+          nothing.  The header now carries the count, the body always explains
+          itself, and expanding scrolls the revealed body into view so a section
+          that sits at the bottom of the rail is actually readable. */}
+      <AdvancedSection
+        title={L("ui.httpHistoryTitle")}
+        meta={L("ui.httpExchangeCount", { count: exchanges.length })}
+        className="compact-advanced"
+        activeKey={activeKey}
+        onActiveKeyChange={(keys) => {
+          setActiveKey(keys);
+          if (keys.length) {
+            // Expand animation (~300ms) grows the body *after* this handler, so
+            // scrolling immediately would compute against the collapsed box and
+            // leave the revealed rows below the fold.  Scroll once on the next
+            // frame and again after the motion settles.
+            const reveal = () => {
+              const body = sectionRef.current?.querySelector<HTMLElement>(".advanced-product-body");
+              (body ?? sectionRef.current)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+            };
+            window.requestAnimationFrame(reveal);
+            window.setTimeout(reveal, 340);
+          }
+        }}
+      >
+        {error ? (
+          <Typography.Text type="danger" style={{ fontSize: 12 }}>
+            {L("ui.httpHistoryLoadFailed", { error })}
+          </Typography.Text>
+        ) : exchanges.length === 0 ? (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {L("ui.noHttpExchanges")}
+          </Typography.Text>
+        ) : (
+          <div className="http-exchange-list">
+            {exchanges.map((exchange) => (
+              <div className="http-exchange-row" key={exchange.exchange_id}>
+                <Space size={6} wrap>
+                  <Tooltip title={exchange.tool_id}>
+                    <Tag style={{ fontSize: 11 }}>{toolLabel(exchange.tool_id, L)}</Tag>
+                  </Tooltip>
+                  {exchange.method ? <Tag style={{ fontSize: 11 }}>{exchange.method}</Tag> : null}
+                  <Typography.Text style={{ fontSize: 12 }} ellipsis>
+                    {exchange.url || exchange.target || exchange.task_id}
                   </Typography.Text>
-                </Tooltip>
-              </Space>
-              <div style={{ fontSize: 11, color: "#999", marginTop: 2 }}>
-                {new Date(exchange.observed_at).toLocaleTimeString()} · {exchange.summary || exchange.result_preview}
+                  <Tooltip
+                    title={
+                      exchange.status ||
+                      (exchange.returncode !== null && exchange.returncode !== undefined
+                        ? `code ${exchange.returncode}`
+                        : "")
+                    }
+                  >
+                    <Typography.Text
+                      type={exchangeTone(exchange.status, exchange.returncode)}
+                      style={{ fontSize: 11 }}
+                    >
+                      {exchange.status ? statusLabel(exchange.status, L) : exchange.returncode ?? ""}
+                    </Typography.Text>
+                  </Tooltip>
+                </Space>
+                <div className="http-exchange-summary">
+                  {new Date(exchange.observed_at).toLocaleTimeString()} ·{" "}
+                  {exchange.summary || exchange.result_preview}
+                </div>
               </div>
-            </div>
-          ))}
-          {exchanges.length === 0 ? (
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {L("ui.noHttpExchanges")}
-            </Typography.Text>
-          ) : null}
-        </div>
-      )}
-    </AdvancedSection>
+            ))}
+          </div>
+        )}
+      </AdvancedSection>
+    </div>
   );
 }
