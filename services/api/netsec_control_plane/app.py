@@ -377,6 +377,7 @@ from .app_helpers import (
     _READINESS_CACHE_MAX_AGE_SECONDS,
     _readiness_cache,
     _SAFE_RUNTIME_DISPATCH_WORKERS,
+    _actionable_agent_action_candidates,
     _action_request_effective_asset_ids,
     _accepted_evidence_ids_from_judgements,
     _agent_runtime_cache_lock,
@@ -10379,6 +10380,19 @@ def current_engagement_report(
             report_kind=report_kind,
             aggregates_from=aggregates_from,
             child_mission_reports=tuple(child_mission_reports),
+            # The console hides worker-report cards whose source task is gone or
+            # already requeued; the report must count the same set, so the
+            # runtime projection is injected here instead of guessed.
+            agent_action_filter=partial(
+    _actionable_agent_action_candidates,
+                engagement_id,
+                host_runs=host_runs,
+                runtime_snapshot_builder=partial(
+                    current_engagement_agent_runtime,
+                    active_model_config_store=runtime.active_model_config_store,
+                    active_store=runtime.active_store,
+                ),
+            ),
         )
 
     return _live_report_cached(cache_key, signature, _build)

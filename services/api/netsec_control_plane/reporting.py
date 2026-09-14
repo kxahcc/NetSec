@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 from datetime import datetime, timezone
-from typing import Any, Iterable, Literal, Mapping, Sequence
+from typing import Any, Callable, Iterable, Literal, Mapping, Sequence
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -296,6 +296,7 @@ def build_engagement_report(
     mission_title: str = "",
     workspace_validation_findings: tuple[dict[str, Any], ...] = (),
     workspace_only: bool = False,
+    agent_action_filter: Callable[[tuple[Any, ...]], tuple[Any, ...]] | None = None,
 ) -> EngagementReportResponse:
     flow = flow_state.model_dump(mode="json")
     generated_at = datetime.now(timezone.utc)
@@ -306,10 +307,17 @@ def build_engagement_report(
     all_evidence_refs = merge_evidence_refs(evidence_refs, host_evidence_refs)
     host_syncs_by_run = _syncs_by_run(host_evidence_syncs)
     agent_action_candidates = collect_agent_action_candidates(events)
-    agent_actions = _actionable_agent_actions(
-        agent_action_candidates,
-        engagement_id=engagement.engagement_id,
-        host_runs=host_runs,
+    # The caller (which owns the runtime projection) decides what "still
+    # actionable" means; without it the built-in rule is used so a pure caller
+    # still does not report cards the console would hide.
+    agent_actions = (
+        tuple(agent_action_filter(agent_action_candidates))
+        if callable(agent_action_filter)
+        else _actionable_agent_actions(
+            agent_action_candidates,
+            engagement_id=engagement.engagement_id,
+            host_runs=host_runs,
+        )
     )
     dispatch_decisions = _runtime_dispatch_decisions(events)
     capability_usage = _capability_usage_summary(events)
