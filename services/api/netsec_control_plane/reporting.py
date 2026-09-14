@@ -382,7 +382,10 @@ def build_engagement_report(
         sections = _localize_sections((
             _summary_section(candidate_findings, host_validation_findings, events, host_runs=host_runs),
             *( (stage_reports_section,) if stage_reports_section is not None else () ),
-            _scope_section(engagement.scope_snapshot),
+            _scope_section(
+                engagement.scope_snapshot,
+                scope_note=_scope_note_for(report_level, response_language),
+            ),
             _asset_section(assets),
             _web_surface_section(assessment),
             _endpoint_coverage_section(endpoint_coverage, response_language=response_language),
@@ -978,22 +981,25 @@ def build_deterministic_narrative(
     return " ".join(lines)
 
 
-def _scope_section(scope: ScopePolicySnapshot) -> ReportSection:
+def _scope_section(scope: ScopePolicySnapshot, *, scope_note: str = "") -> ReportSection:
+    item: dict[str, Any] = {
+        "snapshot_id": scope.snapshot_id,
+        "allowed_roots": list(scope.allowed_roots),
+        "risk_mode": scope.risk_mode.value,
+        "denied_patterns": list(scope.denied_patterns),
+        "quotas": scope.quotas.model_dump(mode="json"),
+        "credential_ref_count": len(scope.credential_refs),
+        "created_at": scope.created_at.isoformat(),
+    }
+    if scope_note:
+        # The report level decides what "confirmed" can mean here, so it belongs
+        # to the scope statement rather than to a footnote.
+        item["scope_note"] = scope_note
     return ReportSection(
         section_id="scope",
         title="Scope and authorization",
         summary="Immutable authorization snapshot used by Stage 1 and Stage 2.",
-        items=(
-            {
-                "snapshot_id": scope.snapshot_id,
-                "allowed_roots": list(scope.allowed_roots),
-                "risk_mode": scope.risk_mode.value,
-                "denied_patterns": list(scope.denied_patterns),
-                "quotas": scope.quotas.model_dump(mode="json"),
-                "credential_ref_count": len(scope.credential_refs),
-                "created_at": scope.created_at.isoformat(),
-            },
-        ),
+        items=(item,),
     )
 
 
