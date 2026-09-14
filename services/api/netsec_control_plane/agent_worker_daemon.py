@@ -973,6 +973,12 @@ class AgentWorkerDaemon:
             task_id = str(task.get("task_id") or "")
             if not task_id:
                 continue
+            # A host stage node that never left "ready"/"planned" was not part
+            # of the route this run took (e.g. the L1-L3 service lane on a
+            # web-led Host run).  Saying "cancelled" makes the runtime board read
+            # as if work had been started and aborted, so the flag lets the UI
+            # say "not used on this route" instead.
+            route_excluded = "host_stage." in task_id.lower()
             try:
                 client.post_json(
                     (
@@ -981,9 +987,17 @@ class AgentWorkerDaemon:
                     ),
                     {
                         "status": "cancelled",
-                        "summary": "Superseded: the engagement reached a terminal Host run.",
+                        "summary": (
+                            "Not used on this route: the engagement reached a terminal Host run "
+                            "without this Host stage node."
+                            if route_excluded
+                            else "Superseded: the engagement reached a terminal Host run."
+                        ),
                         "actor_id": "embedded_agent_worker",
-                        "metadata": {"superseded_by": "engagement_completed"},
+                        "metadata": {
+                            "superseded_by": "engagement_completed",
+                            "route_excluded": route_excluded,
+                        },
                     },
                 )
                 cancelled += 1
@@ -2089,7 +2103,19 @@ def _is_closure_task(task: dict[str, Any]) -> bool:
     metadata = _runtime_task_metadata(task)
     worker_kind = str(task.get("worker_kind") or "")
     task_id = str(task.get("task_id") or "").lower()
-    if worker_kind == "evidence_judge" or worker_kind == "report_writer":
+    if worker_kind in {
+        "evidence_judge",
+        "report_writer",
+        # Post-run deliverables: distilling the successful path into a Skill
+        # draft, and the knowledge/skill loading lanes, are part of finishing a
+        # run -- not a re-open of the proof-loop.  On the r8 acceptance run the
+        # sweep cancelled the freshly materialised `skill_distiller` task
+        # ("Superseded: the engagement reached a terminal Host run"), so a run
+        # with confirmed findings ended without any experience distillation.
+        "skill_distiller",
+        "knowledge_retriever",
+        "skill_loader",
+    }:
         return True
     if bool(metadata.get("host_stage_run_agent")):
         return False

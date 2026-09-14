@@ -6423,6 +6423,23 @@ def _host_run_capability_probe_pass(
     origin = f"{parsed_base.scheme}://{parsed_base.netloc}" if parsed_base.netloc else base_url
     channels = _host_stage_attack_channels(host_run, events, store=store)
     already = {str(f.get("signal") or "") for f in collect_signal_findings(events)}
+    # Idempotence: this pass is invoked from several places (host node
+    # execution, the report writer, the deterministic completion layer), and a
+    # class that already reached a terminal outcome for THIS run must not be
+    # probed again.  Measured on the r8 acceptance run: three probe classes
+    # produced 249 events (80 not_confirmed + 28 skipped + 4 confirmed for
+    # `weak_session` alone) because every invocation re-ran every class.
+    # `skipped` is deliberately *not* terminal: a class skipped before its
+    # prerequisites existed must still get its real chance later.
+    _terminal_probe_outcomes = {"confirmed", "not_confirmed"}
+    already_settled_classes = {
+        str((event.payload or {}).get("probe_class") or "")
+        for event in events
+        if str(event.event_type or "") == "agent_runtime.capability_probe_executed"
+        and str((event.payload or {}).get("host_run_id") or "") == host_run.run_id
+        and str((event.payload or {}).get("outcome") or "") in _terminal_probe_outcomes
+    }
+    already_settled_classes.discard("")
     credentials = list(_lab_default_credentials(_host_lab_profile_ref(host_run))) + list(discover_credentials(events))
     cookie_jars = discover_cookie_jars(events)
     run_dir = ""
@@ -6555,6 +6572,10 @@ def _host_run_capability_probe_pass(
         )
 
     for key, urls in candidates.items():
+        if key in already_settled_classes and not force:
+            # Terminal outcome already recorded for this run: re-running the
+            # class cannot change it and only inflates the event stream.
+            continue
         if probe_spec_execution_mode(specs.get(key), spec_key=key) == "guidance_only":
             print(f"[capability-probe] skip {key}: approved spec is guidance-only", flush=True)
             _record_probe_outcome(

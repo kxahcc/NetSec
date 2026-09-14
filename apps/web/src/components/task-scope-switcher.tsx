@@ -5,6 +5,7 @@ import { SwapOutlined } from "@ant-design/icons";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import { netsecQueryKeys } from "../product/query-keys";
+import { STAGE_PREFIX, stagePrefixForMissionType } from "../product/stage-labels";
 
 export type MissionOption = {
   mission_id: string;
@@ -68,15 +69,28 @@ export function TaskScopeSwitcher({
         .filter((mission) => mission.engagement_id === engagement.engagement_id)
         .map((mission) => ({
           value: `mission:${mission.mission_id}`,
-          title: mission.title,
+          // Every project/sub-item selector renders the same stage-prefixed
+          // label: the raw stored title used to show "Recon"/"Host" on some
+          // pages and nothing (or the project name) on others.
+          title: `${stagePrefixForMissionType(mission.mission_type)} · ${mission.title}`,
+          searchLabel: mission.title,
+          type: mission.mission_type,
         })),
     }))
     .filter((node) => !missionTypes?.length || node.children.length || selectedEngagementId === node.value.slice(4));
   const currentMission = missions.find((mission) => mission.mission_id === selectedMissionId) || null;
   const current = currentMission
-    ? { id: `mission:${currentMission.mission_id}`, title: currentMission.title, type: currentMission.mission_type }
+    ? {
+        id: `mission:${currentMission.mission_id}`,
+        title: `${stagePrefixForMissionType(currentMission.mission_type)} · ${currentMission.title}`,
+        type: stagePrefixForMissionType(currentMission.mission_type),
+      }
     : selectedEngagement
-      ? { id: `eng:${selectedEngagement.engagement_id}`, title: projectDisplayTitle(selectedEngagement), type: "Proj" }
+      ? {
+          id: `eng:${selectedEngagement.engagement_id}`,
+          title: projectDisplayTitle(selectedEngagement),
+          type: STAGE_PREFIX.project,
+        }
       : null;
   const change = (value: string) => {
     if (!value) return;

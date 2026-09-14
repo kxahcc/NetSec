@@ -89,7 +89,11 @@ export function hostStatusLabel(value: string | null | undefined, L: (keyOrZh: s
     completed: "generated.completed.522d802f",
     succeeded: "generated.succeeded.66a8d090",
     failed: "generated.failed.a15f8ba3",
-    cancelled: "generated.cancelled.ae345620",
+    // "cancelled" here means the runtime board retired the node when the run
+    // reached its terminal Host state -- on a web-led run the L1-L3 service
+    // lane is materialised but never part of the route, and labelling that
+    // "cancelled" reads as "we started it and aborted" (operator report).
+    cancelled: "generated.stageNotUsedByRoute",
     interrupted: "generated.interrupted.f2acde95",
     not_loaded: "generated.notLoaded",
     prepared: "generated.prepared",

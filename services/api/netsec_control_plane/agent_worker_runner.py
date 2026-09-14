@@ -863,7 +863,7 @@ def _bound_persisted_turns(
     turns: list[dict[str, Any]],
     max_tokens: int,
     *,
-    compact_to_ratio: float = 0.75,
+    compact_to_ratio: float = 0.6,
 ) -> list[dict[str, Any]]:
     """Bound the persisted transcript, compacting in chunks rather than per turn.
 
@@ -882,6 +882,16 @@ def _bound_persisted_turns(
     ``(max_tokens * (1 - compact_to_ratio))`` of growth instead of on every
     claim.  Each compaction costs one cold start and that cost is inherent to
     bounding context; it is no longer silently assumed away.
+
+    ``compact_to_ratio`` was 0.75 and is now 0.6: measured on the r8 acceptance
+    run, one host run hit **15 claim boundaries and re-billed 812,970
+    characters** (≈40% of the run's uncached prompt), and the transcript
+    oscillated 341k chars → 94k chars → … → 341k chars.  A deeper single
+    compaction buys ~47k tokens of append-only growth instead of ~29k, i.e.
+    roughly a third fewer compactions (and therefore a third fewer cold
+    starts) for the same ceiling.  The real prompt peaked at 104,830 tokens
+    against a 131,072 window, so the ceiling itself is not the constraint --
+    the number of compactions is.
     """
 
     if not turns or max_tokens <= 0:

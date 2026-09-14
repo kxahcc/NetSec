@@ -205,12 +205,12 @@ def build_mission_control_projection(
         # engagement already carries a readable display title, so reuse it and
         # only fall back to the target label.
         stage1_title = (
-            str(getattr(engagement.scope_snapshot, "title", "") or "").strip()
-            # The stage prefix for a stored title is the same fixed English name
-            # the console uses ("Recon" / "Host"); localizing it here is what
-            # made the same stage appear as "测绘" on one page and "ASM" on
-            # another.
-            or f"Recon · {_engagement_target_label(engagement, events)}"
+            # Name the stage after its *target*, exactly like the Host mission.
+            # Using the project display title here made the Recon mission read
+            # "Recon · <the project name>" -- indistinguishable from the project
+            # row in every project/sub-item selector (operator report).  A
+            # rename still wins (see `renamed_missions` below).
+            f"Recon · {_engagement_target_label(engagement, events)}"
         )
         stage1_conversations = tuple(stage1_sessions)
         primary_conversation = _primary_session(stage1_conversations) or primary_stage1
