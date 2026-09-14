@@ -434,6 +434,34 @@ def build_engagement_report(
     metrics["deduped_category_count"] = deduped_category_count
     metrics["verified_finding_count"] = verified_finding_count
     metrics["downgraded_finding_count"] = downgraded_finding_count
+    # One source of truth for "how many findings were confirmed".
+    #
+    # The summary section row is built from the *assessment* (`confirmed` /
+    # `len(candidate_findings)`), while the section below lists deduplicated
+    # finding rows; on eng_v2d_accept_20260914_dvwa_full_r6 the same report said
+    # 43 in the header, 45 channel-level candidates in `metrics`, and the rows
+    # themselves carried only 8 `status=confirmed`.  Three numbers for one fact
+    # is exactly what makes a report unauditable, so the finding-level counts are
+    # derived from the rows here and the assessment-level number is kept under an
+    # explicit channel-level name.
+    finding_items = tuple(findings_section.items) if findings_section is not None else ()
+    confirmed_rows = sum(
+        1 for item in finding_items if str(item.get("status") or "").strip().lower() == "confirmed"
+    )
+    candidate_rows = sum(
+        1 for item in finding_items if str(item.get("status") or "").strip().lower() == "candidate"
+    )
+    # A row with neither a status nor evidence is a surface observation (e.g.
+    # "DVWA module present behind auth gate"), not a finding.
+    observation_rows = sum(
+        1
+        for item in finding_items
+        if not str(item.get("status") or "").strip() and not item.get("evidence_ids")
+    )
+    metrics.setdefault("channel_level_candidate_count", metrics.get("candidate_finding_count"))
+    metrics["confirmed_finding_count"] = confirmed_rows
+    metrics["candidate_finding_count"] = candidate_rows
+    metrics["observation_row_count"] = observation_rows
     executive_summary = _executive_summary(
         assets=assets,
         assessment=assessment,
