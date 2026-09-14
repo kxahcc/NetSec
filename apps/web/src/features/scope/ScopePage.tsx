@@ -21,6 +21,7 @@ import { phaseLabel } from "../../components/agent-conversation-labels";
 import { useAuth } from "../../features/auth/auth-context";
 import { useI18n } from "../../i18n";
 import { api } from "../../api";
+import { STAGE_PREFIX, stripStagePrefix } from "../../product/stage-labels";
 import type { EngagementSummary, LayeredQuotas, QuotaStateResponse } from "../../types";
 
 type EngagementFormState = {
@@ -184,7 +185,7 @@ export function ScopePage({
       title: L("scope.renameProject"),
       content: (
         <Space.Compact style={{ width: "100%" }}>
-          <Input disabled value="Proj ·" style={{ width: 92 }} />
+          <Input disabled value={`${STAGE_PREFIX.project} ·`} style={{ width: 92 }} />
           <Input defaultValue={currentTitle} placeholder={L("scope.projectName")} maxLength={200} id="project-rename-input" />
         </Space.Compact>
       ),
@@ -527,8 +528,6 @@ function formatCreatedAt(value: string): string {
 }
 
 function stripProjectPrefix(value: string): string {
-  return value
-    .replace(/^\s*Proj\s*[·\u00b7\-\u2013]\s*/i, "")
-    .replace(/^\s*Proj\s+/i, "")
-    .trim();
+  // Shared with the task centre: prefix stripping must agree across pages.
+  return stripStagePrefix(value);
 }

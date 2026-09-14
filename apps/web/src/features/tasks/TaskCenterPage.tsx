@@ -39,6 +39,12 @@ import {
   missionProductObjective,
   missionProductTitle,
 } from "../../product/mission-presentation";
+import {
+  STAGE_PREFIX,
+  splitStageTitle,
+  stagePrefixForMissionType,
+  stripStagePrefix,
+} from "../../product/stage-labels";
 
 const { Text, Title } = Typography;
 type SessionCockpitCardProps = ComponentProps<typeof SessionCockpitCard>;
@@ -205,7 +211,7 @@ export function TaskCenterPage({
       title: L("scope.renameProject"),
       content: (
         <Space.Compact style={{ width: "100%" }}>
-          <Input disabled value="Proj ·" style={{ width: 92 }} />
+          <Input disabled value={`${STAGE_PREFIX.project} ·`} style={{ width: 92 }} />
           <Input defaultValue={currentTitle} placeholder={L("scope.projectName")} maxLength={200} id="task-project-rename-input" />
         </Space.Compact>
       ),
@@ -224,9 +230,7 @@ export function TaskCenterPage({
 
   function handleRenameMission(mission: Mission) {
     const full = missionProductTitle(mission, L);
-    const match = full.match(/^(测绘|深测|ASM|Host)\s*·\s*(.*)$/);
-    const prefix = match ? match[1] : "";
-    const rest = match ? match[2] : full;
+    const { prefix, rest } = splitStageTitle(full);
     Modal.confirm({
       title: L("generated.renameConversation"),
       content: (
@@ -327,9 +331,9 @@ export function TaskCenterPage({
             onChange={setMissionTypeFilter}
             options={[
               { value: "all", label: L("generated.allTypes") },
-              { value: "web_asset", label: `ASM` },
-              { value: "host_pentest", label: `Host` },
-              { value: "proj", label: `Proj` },
+              { value: "web_asset", label: STAGE_PREFIX.recon },
+              { value: "host_pentest", label: STAGE_PREFIX.host },
+              { value: "proj", label: STAGE_PREFIX.project },
             ]}
           />
           <Select
@@ -436,7 +440,7 @@ export function TaskCenterPage({
                                   <Title level={5}>{compact(missionProductTitle(mission, L), 96)}</Title>
                                   <Badge tone={runtimeTaskTone(mission.status)}>{shortStatusLabel(mission.status)}</Badge>
                                   <Badge tone={mission.mission_type === "host_pentest" ? "host" : "asm"}>
-                                    {mission.mission_type === "host_pentest" ? L("generated.hostPentest") : L("generated.assetsWeb")}
+                                    {stagePrefixForMissionType(mission.mission_type)}
                                   </Badge>
                                 </Flex>
                                 <Text type="secondary">{compact(missionProductObjective(mission, L), 180)}</Text>
@@ -625,8 +629,7 @@ function projectStatus(projectMissions: Mission[], engagement?: EngagementSummar
 }
 
 function stripProjectPrefix(value: string): string {
-  return value
-    .replace(/^\s*Proj\s*[·\u00b7\-\u2013]\s*/i, "")
-    .replace(/^\s*Proj\s+/i, "")
-    .trim();
+  // One implementation for every prefix the platform stores (Proj/Recon/Host
+  // and their historical spellings) so a rename never doubles or drops one.
+  return stripStagePrefix(value);
 }

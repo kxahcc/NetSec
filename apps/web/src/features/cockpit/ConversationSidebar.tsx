@@ -16,6 +16,7 @@ import type { AgentConversationSummary, EngagementSummary } from "../../types";
 import { api } from "../../api";
 import { compact } from "../../ui-format";
 import { conversationProductTitle } from "../../product/mission-presentation";
+import { STAGE_SEPARATOR, splitStageTitle } from "../../product/stage-labels";
 
 function sidebarRank(conversation: AgentConversationSummary): number {
   if (conversation.is_branch) return 2;
@@ -154,9 +155,7 @@ export function ConversationSidebar({
                       L,
                       branchOrdinalById.get(conversation.conversation_id) || 1,
                     );
-                    const match = full.match(/^(ASM|Host)\s*·\s*(.*)$/);
-                    const prefix = match ? match[1] : "";
-                    const rest = match ? match[2] : full;
+                    const { prefix, rest } = splitStageTitle(full);
                     return (
                       <>
                         <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
@@ -180,8 +179,8 @@ export function ConversationSidebar({
                       L,
                       branchOrdinalById.get(conversation.conversation_id) || 1,
                     );
-                    const match = full.match(/^(ASM|Host)\s*·\s*/);
-                    const nextTitle = match ? `${match[1]} · ${rest}` : rest;
+                    const { prefix } = splitStageTitle(full);
+                    const nextTitle = prefix ? `${prefix}${STAGE_SEPARATOR}${rest}` : rest;
                     await api.renameConversation(conversation.conversation_id, nextTitle);
                     onRenamed();
                   },

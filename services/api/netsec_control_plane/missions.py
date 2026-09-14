@@ -206,7 +206,11 @@ def build_mission_control_projection(
         # only fall back to the target label.
         stage1_title = (
             str(getattr(engagement.scope_snapshot, "title", "") or "").strip()
-            or f"攻击面测绘 · {_engagement_target_label(engagement, events)}"
+            # The stage prefix for a stored title is the same fixed English name
+            # the console uses ("Recon" / "Host"); localizing it here is what
+            # made the same stage appear as "测绘" on one page and "ASM" on
+            # another.
+            or f"Recon · {_engagement_target_label(engagement, events)}"
         )
         stage1_conversations = tuple(stage1_sessions)
         primary_conversation = _primary_session(stage1_conversations) or primary_stage1
