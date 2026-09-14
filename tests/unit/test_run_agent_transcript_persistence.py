@@ -122,3 +122,14 @@ def test_bound_persisted_turns_drops_oldest_pairs() -> None:
 def test_is_run_agent_task() -> None:
     assert _is_run_agent_task({"metadata": {"host_stage_run_agent": True}}) is True
     assert _is_run_agent_task({"metadata": {}}) is False
+    # Auto-continuing service-handler node workers ("segment N") are re-claimed
+    # for the same node, so they need the durable transcript too -- without it
+    # every continuation re-sent its whole prompt (measured: 52.7-65.2% of the
+    # previous claim re-billed at three live boundaries).
+    assert (
+        _is_run_agent_task(
+            {"metadata": {"source": "agent_framework_service_handler"}}
+        )
+        is True
+    )
+    assert _is_run_agent_task({"metadata": {"source": "derived_projection"}}) is False

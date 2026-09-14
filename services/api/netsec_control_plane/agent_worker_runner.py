@@ -711,7 +711,18 @@ def _load_persisted_tool_loop_turns(task: dict[str, Any]) -> list[dict[str, Any]
 
 
 def _is_run_agent_task(task: dict[str, Any]) -> bool:
-    return bool((task.get("metadata") or {}).get("host_stage_run_agent"))
+    """Whether this task's transcript must survive a claim boundary.
+
+    Delegates to ``runner_helpers.is_persistent_run_agent``: one definition of
+    "this task can be re-claimed to continue the same work" (Host/ASM run-agents
+    *and* auto-continuing service-handler node workers).  The local copy this
+    replaced checked ``host_stage_run_agent`` only, so ASM depth run-agents and
+    every stage-1 node worker that continued as "segment N" re-sent its whole
+    prompt at each claim boundary -- measured live: 52.7-65.2% of the previous
+    claim re-billed across three boundaries.
+    """
+
+    return is_persistent_run_agent(task)
 
 
 def _apply_node_tool_preference(
@@ -860,7 +871,16 @@ def _persist_run_agent_transcript(
             },
         )
     except Exception:  # noqa: BLE001 - a failed persist only costs cache next claim.
-        pass
+        # ...but it costs it silently, which is how the whole append-only
+        # contract went inert in production without anyone noticing (measured
+        # 2026-09-14: 3 claim boundaries re-billed 118,912 characters and no
+        # event in the whole run carried the transcript).  Keep going, but leave
+        # a trace an operator can grep.
+        print(
+            f"[runner] transcript-persist failed task={task.get('task_id')} "
+            f"turns={len(bounded)}: persist request rejected; the next claim will re-send its prompt",
+            flush=True,
+        )
 
 
 def _assemble_claimed_task_messages_and_tools(
@@ -3695,7 +3715,7 @@ class _TaskToolRuntime(
             tool_id = nested_tool_id
             arguments = {
                 **nested_arguments,
-                **( 
+                **(
                     {"reason": str(arguments.get("reason") or nested_arguments.get("reason"))}
                     if arguments.get("reason") or nested_arguments.get("reason")
                     else {}
@@ -4645,7 +4665,6 @@ def _post_tool_loop_turn(
     # itself failed, the task was marked failed with a misleading
     # model_provider error and the retry loop repeated the same mistake.
     turn_index = max(1, safe_int(turn_index, default=1))
-    task_metadata_for_meta = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
     # Run-level cumulative accounting lives on the persistent run-agent task so
     # it survives across claims: the provider's ``per_run_token_budget`` and
     # ``max_tool_calls`` are per-claim only, so without it a long run burns

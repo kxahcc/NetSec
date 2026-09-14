@@ -308,12 +308,30 @@ DEFAULT_PER_CLAIM_LLM_TOKENS = 250_000
 
 
 def is_persistent_run_agent(task: dict[str, Any] | None) -> bool:
-    """True when ``task`` is a persistent run-agent (Host *or* Stage 1/ASM)."""
+    """True when ``task`` may be re-claimed to continue the same work.
+
+    Two kinds qualify:
+
+    * the Host and ASM depth run-agents (``host_stage_run_agent`` /
+      ``asm_depth_run_agent``); and
+    * any Agent-framework service-handler task, because those are the node
+      workers that auto-continue as "segment N" once they hit the per-claim turn
+      cap.  Measured live on 2026-09-14 (host-chain probe
+      ``eng_probe_host_20260914_r1``): three such boundaries re-billed 118,912
+      characters of already-seen prompt -- 52.7% / 54.5% / 65.2% of the previous
+      claim's prompt -- because the durable transcript was never written for
+      them, so every continuation re-sent everything.
+
+    The transcript is what makes claim N+1 a byte-extension of claim N, so any
+    task that can be re-claimed for the same node must persist it.
+    """
 
     if not isinstance(task, dict):
         return False
     metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-    return bool(metadata.get("host_stage_run_agent") or metadata.get("asm_depth_run_agent"))
+    if metadata.get("host_stage_run_agent") or metadata.get("asm_depth_run_agent"):
+        return True
+    return str(metadata.get("source") or "").strip().lower() == "agent_framework_service_handler"
 
 
 def accumulate_run_agent_usage(
