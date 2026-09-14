@@ -583,6 +583,30 @@ def _entity_id(raw: Mapping[str, Any]) -> str:
     ).strip()
 
 
+def normalize_evidence_ref_ids(values: Any) -> tuple[str, ...]:
+    """Normalize an evidence list into plain evidence ids.
+
+    One shared rule for every producer: the model may hand back evidence
+    **objects** (the shape it receives) or plain ids, and both must end up as
+    ids.  Storing ``str(object)`` used to produce
+    ``"{'schema_version': ..., 'evidence_id': 'ev_tool_...'}"``, which can never
+    match a real evidence id -- that is why a run with readback proof reported
+    ``confirmed_without_evidence_ref`` for its confirmed channels and counted
+    zero accepted evidence.
+    """
+
+    normalized: list[str] = []
+    for item in values or ():
+        if isinstance(item, Mapping):
+            candidate = str(item.get("evidence_id") or item.get("id") or "").strip()
+        else:
+            candidate = str(item or "").strip()
+        if not candidate or candidate.startswith("{"):
+            continue
+        normalized.append(candidate)
+    return tuple(dict.fromkeys(normalized))
+
+
 def normalize_channel_update(raw: Any) -> tuple[dict[str, Any] | None, str | None]:
     """Strict-but-tolerant contract parser for a single channel update.
 
@@ -631,7 +655,7 @@ def normalize_channel_update(raw: Any) -> tuple[dict[str, Any] | None, str | Non
     if item.get("level") is not None:
         normalized["level"] = str(item.get("level") or "").strip()
     normalized["evidence_refs"] = [
-        str(r) for r in (item.get("evidence_refs") or ()) if str(r).strip()
+        str(r) for r in normalize_evidence_ref_ids(item.get("evidence_refs"))
     ]
     normalized["reason"] = str(item.get("reason") or "").strip()
     if item.get("validation_depth") is not None:

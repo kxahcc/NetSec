@@ -25,6 +25,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from .workspace_state import normalize_evidence_ref_ids
+
 
 CHANNEL_JOURNAL_SCHEMA_VERSION = "netsec.channel_journal/1"
 DIFFICULTY_SCHEMA_VERSION = "netsec.difficulty_signals/1"
@@ -344,7 +346,25 @@ class ChannelJournalStore:
                 "deferred": "deferred",
                 "unresolved": "open",
             }
-            evidence = tuple(dict.fromkeys((*entry.evidence_ref_ids, *evidence_ref_ids)))[:32]
+            supplied = normalize_evidence_ref_ids(evidence_ref_ids)
+            evidence = tuple(dict.fromkeys((*entry.evidence_ref_ids, *supplied)))[:32]
+            if verdict == "confirmed" and not supplied:
+                # The model recorded a verdict without repeating the evidence
+                # ids.  The channel's own attempts already carry the tool
+                # evidence that was executed against *this* channel, so bind
+                # that instead of leaving a confirmed verdict with no
+                # target-bound ref -- which the terminal-state projection
+                # correctly refuses to count (`confirmed_without_evidence_ref`,
+                # measured on eng_..r8: 13 confirmed L4/L5 channels downgraded to
+                # unresolved, so a run with readback proof reported 9 findings).
+                attempt_evidence = tuple(
+                    dict.fromkeys(
+                        ref
+                        for attempt in entry.attempts
+                        for ref in normalize_evidence_ref_ids(attempt.evidence_ref_ids)
+                    )
+                )
+                evidence = tuple(dict.fromkeys((*entry.evidence_ref_ids, *attempt_evidence)))[:32]
             attempts = entry.attempts
             verdict_attempt = ChannelAttempt(
                 attempt_id=(
@@ -456,9 +476,7 @@ class ChannelJournalStore:
                 failure_category=str(envelope.get("failure_category") or "")[:160],
                 envelope_id=str(envelope.get("envelope_id") or ""),
                 evidence_ref_ids=tuple(
-                    str(item)
-                    for item in (envelope.get("evidence_refs") or ())
-                    if isinstance(item, dict) and str(item.get("evidence_id") or "").strip()
+                    normalize_evidence_ref_ids(envelope.get("evidence_refs"))
                 )[:8],
                 duration_ms=_safe_int(envelope.get("duration_ms")),
             )
@@ -497,13 +515,11 @@ class ChannelJournalStore:
                 verdict=verdict_value,  # type: ignore[arg-type]
                 summary=str(verdict.get("summary") or ""),
                 evidence_ref_ids=tuple(
-                    str(item)
-                    for item in (
+                    normalize_evidence_ref_ids(
                         verdict.get("evidence_refs")
                         or verdict.get("evidence_ref_ids")
                         or ()
                     )
-                    if str(item or "").strip()
                 ),
                 source_turn_index=turn_index,
                 next_action=str(verdict.get("next_action") or ""),
