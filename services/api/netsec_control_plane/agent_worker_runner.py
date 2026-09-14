@@ -709,6 +709,12 @@ _PERSISTED_TRANSCRIPT_KEY = "persisted_tool_loop_transcript"
 # turns "the assembly is self-consistent" into "the assembly equals reality".
 _PERSISTED_SENT_PROMPT_SHA_KEY = "persisted_tool_loop_sent_prompt_sha"
 _PERSISTED_SENT_PROMPT_CHARS_KEY = "persisted_tool_loop_sent_prompt_chars"
+# Per-message shas of the prompt that was actually sent.  The whole-prompt sha
+# above proves *that* the rebuilt baseline differs; this chain names *where*
+# (first differing message index), which is what a fix needs -- measured live:
+# equal length (114,281), different sha, prefix and tool payload identical, so
+# the substitution is inside the durable transcript region.
+_PERSISTED_SENT_MESSAGE_SHAS_KEY = "persisted_tool_loop_sent_message_shas"
 
 
 def _load_persisted_tool_loop_turns(task: dict[str, Any]) -> list[dict[str, Any]]:
@@ -884,6 +890,12 @@ def _persist_run_agent_transcript(
                         sent_prompt.encode("utf-8")
                     ).hexdigest()[:16],
                     _PERSISTED_SENT_PROMPT_CHARS_KEY: len(sent_prompt),
+                    _PERSISTED_SENT_MESSAGE_SHAS_KEY: [
+                        hashlib.sha256(
+                            json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                        ).hexdigest()[:12]
+                        for message in messages
+                    ],
                 },
             },
         )
@@ -969,11 +981,39 @@ def _assemble_claimed_task_messages_and_tools(
             (task.get("metadata") or {}).get(_PERSISTED_SENT_PROMPT_CHARS_KEY), default=0
         )
         if recorded_sha and recorded_sha != rebuilt_sha:
+            # Name the message: equal-length/different-sha means an in-place
+            # substitution, and only a per-message diff says which one.
+            recorded_chain = (task.get("metadata") or {}).get(_PERSISTED_SENT_MESSAGE_SHAS_KEY)
+            rebuilt_chain = [
+                hashlib.sha256(
+                    json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                ).hexdigest()[:12]
+                for message in [*claim_prefix_messages, *persisted_turns]
+            ]
+            first_diff = ""
+            if isinstance(recorded_chain, (list, tuple)):
+                limit = min(len(recorded_chain), len(rebuilt_chain))
+                index = next(
+                    (i for i in range(limit) if recorded_chain[i] != rebuilt_chain[i]),
+                    None,
+                )
+                if index is None and len(recorded_chain) != len(rebuilt_chain):
+                    index = limit
+                if index is not None:
+                    side = (
+                        [*claim_prefix_messages, *persisted_turns][index]
+                        if index < len([*claim_prefix_messages, *persisted_turns])
+                        else {}
+                    )
+                    first_diff = (
+                        f" first_diff_message={index}/{len(recorded_chain)}"
+                        f" role={side.get('role')} content_head={str(side.get('content'))[:120]!r}"
+                    )
             print(
                 f"[runner] claim-boundary byte mismatch task={task.get('task_id')} "
                 f"sent={recorded_sha}/{recorded_chars} rebuilt={rebuilt_sha}/"
-                f"{len(claim_baseline_prompt)}; the rebuilt baseline is not the "
-                f"prompt the provider cached",
+                f"{len(claim_baseline_prompt)}{first_diff}; the rebuilt baseline is "
+                f"not the prompt the provider cached",
                 flush=True,
             )
     messages.extend(_claim_tail_messages(task, dynamic_messages))
