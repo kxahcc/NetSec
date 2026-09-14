@@ -2340,6 +2340,44 @@ def prompt_segment_contract_violation(
     return None
 
 
+_OVERSIZED_DYNAMIC_BLOCK_CHARS = 20_000
+
+
+def _log_oversized_dynamic_block(dynamic_user: dict[str, Any], *, task: dict[str, Any]) -> None:
+    """Print a per-key size breakdown when the per-claim block is oversized.
+
+    Measured live (``eng_probe_stage2_20260914_r1``): the volatile per-claim
+    block reached 77,720-99,764 characters -- roughly two thirds of a 120k-char
+    prompt -- and it is rebuilt on every node advance, so it can never be served
+    from the provider prefix cache.  That reset is what keeps a run's hit rate
+    parked around 89-91% no matter how well the prefix and the durable
+    transcript behave.
+
+    Capping it requires knowing *which* key carries the weight; shrinking the
+    wrong key would cost the model information it needs.  This prints the top
+    keys once per oversized assembly (bounded, one line) so the cap can be aimed
+    at measured content.  It changes no bytes of the prompt.
+    """
+
+    sizes: list[tuple[int, str]] = []
+    for key, value in dynamic_user.items():
+        try:
+            size = len(json.dumps(value, ensure_ascii=False, default=str))
+        except Exception:  # noqa: BLE001 - diagnostics must never break assembly.
+            continue
+        sizes.append((size, str(key)))
+    total = sum(size for size, _ in sizes)
+    if total < _OVERSIZED_DYNAMIC_BLOCK_CHARS:
+        return
+    sizes.sort(reverse=True)
+    top = ", ".join(f"{key}={size}" for size, key in sizes[:6])
+    print(
+        f"[runner] oversized per-claim block task={task.get('task_id')} "
+        f"chars={total} keys={len(sizes)} top: {top}",
+        flush=True,
+    )
+
+
 def assert_prompt_segment_contract(prefix_messages: list[dict[str, Any]]) -> None:
     """判定即契约: refuse to assemble a prefix that carries volatile content."""
 
@@ -2433,6 +2471,7 @@ def _initial_messages_parts(
     dynamic_messages = [
         {"role": "user", "content": json.dumps(redact_secrets(dynamic_user), ensure_ascii=False, default=str)},
     ]
+    _log_oversized_dynamic_block(dynamic_user, task=task)
     # 判定即契约: the two prefix user payloads must be provably claim-invariant.
     # Anything the classifier calls volatile raises here instead of silently
     # invalidating the durable transcript on the next node change.
