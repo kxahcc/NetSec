@@ -1038,7 +1038,10 @@ def _build_platform_tool_inventory(
                 # schema -- measured on a URL-target run: the agent called
                 # `curl_http_probe` 45 times and `httpx_probe` twice, because
                 # nothing told it what the adapters do or when to use them.
-                description=schema.description or "",
+                description=_native_adapter_description(
+                    str(getattr(schema, "id", "") or getattr(schema, "tool_id", "") or ""),
+                    str(schema.description or ""),
+                ),
                 notes=schema.notes or schema.description,
                 credential_mode=credential_mode or "ready",
                 missing_credentials=missing_credentials,
@@ -1826,6 +1829,33 @@ def _dedupe_capabilities(capabilities: tuple[AgentToolCapability, ...]) -> tuple
     return tuple(by_id.values())
 
 
+
+
+_ADAPTER_DESCRIPTIONS: dict[str, str] = {
+    "tlsx_probe": "TLS/certificate probe - certificate chains, SANs, expiry and protocol facts for allowlisted hosts.",
+    "cdncheck_probe": "CDN/WAF/cloud-edge check - says whether a host sits behind a CDN/WAF and which provider before probing.",
+    "subfinder_passive": "Passive subdomain discovery - finds subdomains from public sources without touching the target.",
+    "dnsx_probe": "DNS resolution/records - A/AAAA/CNAME/MX/TXT for discovered hostnames; use instead of ad-hoc dig when structured records are needed.",
+    "naabu_port_scan": "Port discovery - fast allowlisted port sweep to find services before fingerprinting them.",
+    "katana_crawl": "Web crawler - follows links/JS/forms to enumerate reachable URLs and parameters on a Web surface.",
+    "nuclei_fingerprint": "Template-based fingerprinting - identifies technologies and known exposures with safe templates.",
+    "nuclei_safe_templates": "Safe template checks - non-destructive template validation of candidate exposures.",
+    "wafw00f_probe": "WAF detection - identifies the web application firewall in front of a target.",
+    "whatweb_fingerprint": "CMS/technology fingerprint - identifies products and versions from HTTP responses.",
+    "ffuf_content_discovery": "Content/path discovery - finds hidden paths and parameters with a wordlist.",
+}
+
+
+def _native_adapter_description(tool_id: str, registry_description: str) -> str:
+    """Model-facing description for a native adapter.
+
+    Registry entries win; this map covers the adapters whose registry row carries
+    only a developer note.  Measured on a URL-target acceptance run: the agent
+    called `curl_http_probe` 45 times and `httpx_probe` twice, because the
+    provider's tools payload showed bare function names for the adapters.
+    """
+
+    return str(registry_description or "").strip() or _ADAPTER_DESCRIPTIONS.get(str(tool_id or "").strip(), "")
 
 
 def _string_tuple(value: Any) -> tuple[str, ...]:
