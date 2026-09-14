@@ -1074,7 +1074,55 @@ def _web_surface_section(assessment: WebAssessmentRecord | None) -> ReportSectio
 def _is_surface_observation(item: Mapping[str, Any]) -> bool:
     """A row with no verdict and no evidence is a surface observation."""
 
-    return not str(item.get("status") or "").strip() and not item.get("evidence_ids")
+    status = str(item.get("status") or "").strip().lower()
+    if status == "observation":
+        # An explicit deterministic verdict ("this is a scanner/technology
+        # observation, not a finding") belongs in the observations module too.
+        return True
+    return not status and not item.get("evidence_ids")
+
+
+#: Scanner/template titles that describe an observation, not a proven
+#: vulnerability.  Measured on the r8 acceptance run: 12 of the 26 finding rows
+#: were rows like "Cookies without HttpOnly attribute - Detect",
+#: "Wappalyzer Technology Detection" or "Web server disclosure: Apache/2.4.25"
+#: that carried evidence but no verdict at all, so they sat in the findings
+#: section as "unrated" and made the report look like it had 17 unresolved
+#: findings.  They are observations; the deterministic rule below says so
+#: explicitly instead of leaving the bucket empty.
+_OBSERVATION_TITLE_MARKERS = (
+    " - detect",
+    " detection",
+    "detection -",
+    "fingerprint",
+    "disclosure:",
+    "autoindex",
+    "directory listing",
+    "missing security header",
+    "cookie",
+)
+
+
+def _deterministic_observation_verdict(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Label scanner/technology rows as observations when no proof is bound.
+
+    Only rows that *have no target-bound host proof* are eligible: the moment a
+    channel carries L4/L5/command evidence it is a finding and must be judged on
+    that evidence, never reclassified by its title.
+    """
+
+    if str(row.get("status") or "").strip() or row.get("host_proof_refs") or row.get("verified"):
+        return dict(row)
+    title = str(row.get("title") or "").lower()
+    if not any(marker in title for marker in _OBSERVATION_TITLE_MARKERS):
+        return dict(row)
+    updated = dict(row)
+    updated["status"] = "observation"
+    updated["downgrade_reason"] = "scanner_observation_without_target_bound_proof"
+    updated["downgrade_reason_label"] = (
+        "扫描器/技术指纹观测（无目标绑定实证），不是漏洞结论"
+    )
+    return updated
 
 
 def _scope_note_for(report_level: str, response_language: ResponseLanguage) -> str:
@@ -2128,6 +2176,7 @@ def _vulnerability_findings_section(
             if path in auth_gated_paths:
                 continue
         row = _candidate_finding_row(finding, response_language, host_validation_findings)
+        row = _deterministic_observation_verdict(row)
         instance_key = _finding_instance_key(
             url=url,
             category=str(row.get("category") or ""),

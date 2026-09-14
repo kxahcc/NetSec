@@ -74,3 +74,37 @@ def test_no_observations_means_no_empty_section() -> None:
     assert [section.section_id for section in _with_attack_surface_observations(sections, ())] == [
         "vulnerability_findings",
     ]
+
+
+def test_scanner_template_rows_are_observations_not_unrated_findings() -> None:
+    """A scanner-template row with no target-bound proof is an observation.
+
+    r8 listed 12 such rows as "unrated findings" (Cookie flags, Wappalyzer,
+    directory listing, server disclosure).  They are observations; the
+    deterministic verdict says so instead of leaving the bucket empty.
+    """
+
+    from netsec_control_plane.reporting import _deterministic_observation_verdict
+
+    scanner_row = _deterministic_observation_verdict(
+        {"title": "Cookies without HttpOnly attribute - Detect", "category": "exposed-config"}
+    )
+    assert scanner_row["status"] == "observation"
+    assert scanner_row["downgrade_reason"] == "scanner_observation_without_target_bound_proof"
+    assert _is_surface_observation(scanner_row) is True
+
+    # A row that carries host proof is a finding: never reclassified by title.
+    proven_row = _deterministic_observation_verdict(
+        {
+            "title": "Directory listing detection - readback",
+            "category": "security_misconfiguration",
+            "host_proof_refs": ["l5_impact:x"],
+        }
+    )
+    assert "status" not in proven_row
+
+    # An ordinary candidate title is untouched.
+    candidate_row = _deterministic_observation_verdict(
+        {"title": "SQL injection at /vulnerabilities/sqli/?id=1", "category": "sqli"}
+    )
+    assert "status" not in candidate_row
