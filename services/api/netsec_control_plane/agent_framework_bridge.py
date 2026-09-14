@@ -1425,6 +1425,14 @@ def _engagement_graph_production_service_caller(
         if stage1_completion_status:
             metrics["stage1_completion_status"] = stage1_completion_status
         state_patch: dict[str, Any] = {"next_action": stage1_next_action} if stage1_next_action else {}
+        # The router reads `state["metrics"]["stage1_completion_status"]`
+        # (`langgraph_backend._route_after_stage1_summary`), and the handler
+        # result's `metrics` field is not merged into the graph state by the
+        # runner -- measured live: the field stayed `None` on every poll while
+        # this handler kept computing it, so the Stage 1 -> Stage 2 handoff never
+        # fired.  Put it in the patch, which the framework does apply (the same
+        # patch already carries `next_action` / `host_run_ids`).
+        state_patch["metrics"] = {**dict(global_state.metrics or {}), **metrics}
         if handoff_host_run_ids:
             state_patch["selected_target_ids"] = list(effective_global_state.selected_target_ids)
             state_patch["host_run_ids"] = list(handoff_host_run_ids)
