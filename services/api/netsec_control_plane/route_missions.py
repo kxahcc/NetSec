@@ -4,6 +4,7 @@ import time
 
 from typing import Any, Literal
 from fastapi import Query, Request
+from fastapi import Response
 from fastapi.responses import PlainTextResponse
 from netsec_knowledge_service import (
     KnowledgeStatus,
@@ -28,6 +29,7 @@ from .reporting import (
     markdown_report_filename,
 )
 from .report_export import export_filename, findings_csv, findings_for_level, markdown_export
+from .report_pdf import ReportPdfUnavailable, pdf_for_report
 from .app_helpers import (
     _engagement_skill_selection,
     _mission_conversation_graph_run_id,
@@ -234,6 +236,46 @@ def register_missions_routes(
                 "X-NetSec-Report-Revision": str(report.revision),
                 "X-NetSec-Findings-Level": level,
                 "X-NetSec-Findings-Rows": str(len(findings_for_level(report, level))),
+            },
+        )
+    @app.get("/missions/{mission_id}/report.pdf")
+    def download_mission_report_pdf(
+        mission_id: str,
+        language: str = Query("en-US"),
+        kind: Literal["results", "audit"] = Query("results"),
+        view: Literal["live", "latest", "final"] = Query("latest"),
+    ) -> Response:
+        """Server-rendered PDF of the mission-scope report."""
+
+        live = current_mission_report(
+            mission_id,
+            response_language=normalize_response_language(language),
+            report_kind=kind,
+        )
+        report = _resolve_report_view(live, view=view)
+        from .app import _sections_markdown_fallback  # noqa: PLC0415 - app imports this router
+
+        body = markdown_export(report, fallback=_sections_markdown_fallback(report))
+        try:
+            payload = pdf_for_report(
+                report,
+                body_markdown=body,
+                language=language,
+                scope_label=report.report_level,
+            )
+        except ReportPdfUnavailable as exc:
+            raise ContractViolation(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - the renderer is an external process
+            raise ContractViolation(f"PDF rendering failed: {exc}") from exc
+        return Response(
+            content=payload,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="{export_filename(report, extension="pdf")}"',
+                "X-NetSec-Report-Id": report.report_id,
+                "X-NetSec-Report-Lifecycle": report.lifecycle_status,
+                "X-NetSec-Report-Revision": str(report.revision),
+                "X-NetSec-Report-Pdf-Bytes": str(len(payload)),
             },
         )
     @app.get("/missions/{mission_id}/reports", response_model=ReportLifecycleListResponse)

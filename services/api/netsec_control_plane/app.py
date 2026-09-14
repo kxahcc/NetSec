@@ -7523,6 +7523,54 @@ def _remember_mission_report_scope(
         print(f"[report-scope-cache] {mission_id}: {type(exc).__name__}: {exc}", flush=True)
 
 
+def _normalize_report_text(value: Any) -> str:
+    """Fold a fact or a piece of prose into a comparable token string.
+
+    Used to check that the writer's prose really contains each row: whitespace,
+    punctuation, casing and URL decoration differ between the fact bundle and
+    the prose, and a naive substring test would reject valid reports.
+    """
+
+    text = str(value or "").lower()
+    text = re.sub(r"https?://", "", text)
+    text = re.sub(r"[^0-9a-z\u4e00-\u9fff]+", " ", text)
+    return " ".join(text.split())
+
+
+def _missing_report_rows(
+    markdown: str,
+    rows: tuple[dict[str, Any], ...],
+    *,
+    title_chars: int = 18,
+) -> list[str]:
+    """Rows the report claims to cover but does not actually mention.
+
+    A row matches when its normalised title appears, or a leading fragment of
+    that title does (the writer may shorten a heading), or its target *and* its
+    category both appear.  Anything else is reported back to the writer, which
+    then either writes the missing row or fixes its wording.
+    """
+
+    haystack = _normalize_report_text(markdown)
+    missing: list[str] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        title = _normalize_report_text(row.get("title") or row.get("observation"))
+        target = _normalize_report_text(row.get("target"))
+        category = _normalize_report_text(row.get("category"))
+        if title and title in haystack:
+            continue
+        fragment = title[:title_chars]
+        if fragment and fragment in haystack:
+            continue
+        if target and category and target in haystack and category in haystack:
+            continue
+        if title:
+            missing.append(str(row.get("title") or row.get("observation"))[:70])
+    return missing
+
+
 def _report_writer_full_markdown(
     provider: Any,
     dossier: dict[str, Any],
@@ -7543,8 +7591,12 @@ def _report_writer_full_markdown(
     counting or regex item counting is used.
     """
     evidence_set = {str(item) for item in (dossier.get("evidence_ids") or ()) if str(item)}
+    verified_findings = tuple(dossier.get("verified_findings") or ())
+    candidate_findings = tuple(dossier.get("candidate_findings") or ())
+    observation_rows = tuple(dossier.get("observations") or ())
     confirmed_total = len(dossier.get("verified_findings") or [])
     candidate_total = len(dossier.get("candidate_findings") or [])
+    observation_total = len(observation_rows)
     zh = response_language == "zh-CN"
 
     if kind == "results":
@@ -7553,7 +7605,12 @@ def _report_writer_full_markdown(
             "业务/运维读者的中文测试结果报告（Markdown）。\n"
             "第一行必须是 `# <项目名> 测试报告`，随后依次包含：\n"
             "## 执行摘要\n## 范围与授权\n## 测试方法与限制\n## 判定反馈\n"
-            "## 漏洞发现\n## 修复建议汇总\n\n"
+            "## 攻击面观测\n## 漏洞发现\n## 修复建议汇总\n\n"
+            "### 攻击面观测章节要求\n"
+            f"事实上下文中共有 {observation_total} 条攻击面观测（technology fingerprint、接口/目录存在性等）。"
+            "这一节**必须逐条写入**（表格：观测 | 类别 | 目标 | 参数 | 说明 | 下一步），"
+            "并在开头一句话说明「这些是观测，不是漏洞结论，未绑定证据」；"
+            "如果事实上下文里观测数为 0，写「本范围没有需要单独记录的观测」而不是省略该章节。\n\n"
             "### 漏洞发现章节要求\n"
             "在 `## 漏洞发现` 下用 `### 已确认漏洞` 与 `### 候选发现与观察` 组织。"
             f"事实上下文中共有 {confirmed_total} 条已确认发现、{candidate_total} 条候选发现，必须全部写入，"
@@ -7580,7 +7637,7 @@ def _report_writer_full_markdown(
         user = "完整事实上下文（请据此生成完整测试结果报告，不要遗漏任何发现）：\n" + _json_dumps_readable(_readable_results_dossier(dossier))
         required = [
             "## 执行摘要", "## 范围与授权", "## 测试方法与限制",
-            "## 判定反馈", "## 漏洞发现", "## 修复建议汇总",
+            "## 判定反馈", "## 攻击面观测", "## 漏洞发现", "## 修复建议汇总",
         ]
         if not zh:
             system = (
@@ -7588,7 +7645,14 @@ def _report_writer_full_markdown(
                 "write one complete, professional, business/operations-facing English test report (Markdown).\n"
                 "The first line must be `# <project name> Test Report`, followed by:\n"
                 "## Executive Summary\n## Scope & Authorization\n## Testing Approach & Limitations\n"
-                "## Judgement Feedback\n## Vulnerability Findings\n## Remediation Summary\n\n"
+                "## Judgement Feedback\n## Attack-Surface Observations\n## Vulnerability Findings\n## Remediation Summary\n\n"
+                "### Attack-Surface Observations requirements\n"
+                f"The factual context contains {observation_total} attack-surface observation(s) "
+                "(technology fingerprints, interface/directory existence, and so on). "
+                "Write every one of them in that section (table: Observation | Category | Target | Parameter | Note | Next step), "
+                "and open the section with one sentence stating that these are observations, not findings, and carry no evidence. "
+                "If the factual context contains no observation, write \"No observations to record for this scope\" "
+                "instead of omitting the section.\n\n"
                 "### Vulnerability Findings requirements\n"
                 "Under `## Vulnerability Findings`, use `### Confirmed Findings` and `### Candidate Findings & Observations`. "
                 f"The factual context contains {confirmed_total} confirmed finding(s) and {candidate_total} candidate finding(s); "
@@ -7617,7 +7681,8 @@ def _report_writer_full_markdown(
             user = "Complete factual context (generate the full test report from it, do not omit any finding):\n" + _json_dumps_readable(_readable_results_dossier(dossier))
             required = [
                 "## Executive Summary", "## Scope & Authorization", "## Testing Approach & Limitations",
-                "## Judgement Feedback", "## Vulnerability Findings", "## Remediation Summary",
+                "## Judgement Feedback", "## Attack-Surface Observations",
+                "## Vulnerability Findings", "## Remediation Summary",
             ]
     else:
         system = (
@@ -7685,10 +7750,32 @@ def _report_writer_full_markdown(
                 r"<!--\s*coverage:\s*confirmed=(\d+)\s+candidate=(\d+)\s*-->",
                 markdown,
             )
-            if m and (int(m.group(1)) != confirmed_total or int(m.group(2)) != candidate_total):
+            # The self-report is *required*, not optional: it is the only
+            # machine-checkable statement the writer makes about completeness,
+            # and a report without it cannot be checked at all.
+            if not m:
+                raise ValueError(
+                    "报告末尾缺少自报覆盖注释 `<!-- coverage: confirmed=N candidate=M -->`，"
+                    "请补上后重新输出完整报告"
+                )
+            if int(m.group(1)) != confirmed_total or int(m.group(2)) != candidate_total:
                 raise ValueError(
                     f"自报覆盖与实际不符：事实为已确认 {confirmed_total}、候选 {candidate_total}，"
                     f"报告自报已确认 {m.group(1)}、候选 {m.group(2)}，请补全后重新输出完整报告"
+                )
+            # Per-item coverage: the counts can agree while an individual
+            # finding is missing (the writer merges two rows and adds a filler
+            # one).  Every row the report prints must be represented in the
+            # text, matched on the normalised title or on target+category.
+            missing = _missing_report_rows(
+                markdown,
+                (*verified_findings, *candidate_findings, *observation_rows),
+            )
+            if missing:
+                raise ValueError(
+                    "以下条目在正文中没有出现（不得遗漏或合并）："
+                    + "、".join(missing[:6])
+                    + "，请逐条写入后重新输出完整报告"
                 )
         # CVSS 3.1 sanity check: every rendered score must be a number in
         # [0, 10]; reject out-of-range scores so the report stays coherent.
@@ -11309,6 +11396,7 @@ def _report_writer_dossier(
             report_kind="audit", runtime=runtime
         )
     findings: list[dict[str, Any]] = []
+    observations: list[dict[str, Any]] = []
     evidence_ids: list[str] = []
     for section in results.sections:
         if section.section_id == "vulnerability_findings":
@@ -11344,6 +11432,21 @@ def _report_writer_dossier(
                     }
                 )
                 evidence_ids.extend(item.get("evidence_ids") or [])
+        elif section.section_id == "attack_surface_observations":
+            # The observations are a separate module of the report.  They must
+            # still reach the writer (the operator wants them documented), just
+            # not mixed into the findings list.
+            for item in section.items:
+                observations.append(
+                    {
+                        "observation": str(item.get("observation") or ""),
+                        "category": str(item.get("category") or ""),
+                        "target": str(item.get("target") or ""),
+                        "parameter": str(item.get("parameter") or ""),
+                        "verdict": str(item.get("verdict") or ""),
+                        "next_step": str(item.get("next_step") or ""),
+                    }
+                )
     # Mission reports must stay focused on their own stage: a Host mission
     # report shows verified host findings, an ASM mission report shows the
     # web candidates; the project report aggregates everything.
@@ -11464,6 +11567,8 @@ def _report_writer_dossier(
         "findings": findings,
         "verified_findings": [item for item in findings if item.get("verified")],
         "candidate_findings": [item for item in findings if not item.get("verified")],
+        "observations": observations,
+        "observation_count": len(observations),
         "judgement_rows": judgement_rows,
         "proof_channels": proof_channels,
         "submission_rows": submission_rows,

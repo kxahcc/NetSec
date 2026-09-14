@@ -167,7 +167,10 @@ export async function requestForm<T>(path: string, body: FormData, options: Requ
  * artefact keeps the server's identity (engagement, revision, lifecycle,
  * findings level) instead of a browser-invented name.
  */
-export async function downloadFile(path: string, fallbackName: string): Promise<void> {
+export async function downloadFile(
+  path: string,
+  fallbackName: string,
+): Promise<{ filename: string; rows: number | null }> {
   const headers = new Headers();
   const token = getAccessToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
@@ -179,6 +182,8 @@ export async function downloadFile(path: string, fallbackName: string): Promise<
   const blob = await response.blob();
   const disposition = response.headers.get("Content-Disposition") || "";
   const match = /filename="?([^";]+)"?/i.exec(disposition);
+  const renderedRows = response.headers.get("X-NetSec-Findings-Rows");
+  const rowCount = renderedRows === null ? null : Number(renderedRows);
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
@@ -187,6 +192,10 @@ export async function downloadFile(path: string, fallbackName: string): Promise<
   anchor.click();
   anchor.remove();
   URL.revokeObjectURL(url);
+  return {
+    filename: (match?.[1] || fallbackName).trim(),
+    rows: Number.isFinite(rowCount) ? rowCount : null,
+  };
 }
 
 function validateControlPlaneHealth(payload: unknown): unknown {

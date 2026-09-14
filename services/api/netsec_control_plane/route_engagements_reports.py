@@ -6,6 +6,7 @@ import time
 from typing import Any, Literal
 import anyio
 from fastapi import Query
+from fastapi import Response
 from fastapi.responses import PlainTextResponse
 from fastapi.responses import StreamingResponse
 from netsec_v2_contracts import (
@@ -27,6 +28,7 @@ from .reporting import (
     markdown_report_filename,
 )
 from .report_export import export_filename, findings_csv, findings_for_level, markdown_export
+from .report_pdf import ReportPdfUnavailable, pdf_for_report
 from .app_helpers import (
     _build_flow_state,
     _offline_eval_for_engagement,
@@ -464,5 +466,45 @@ def register_engagement_report_routes(
                 "X-NetSec-Report-Revision": str(report.revision),
                 "X-NetSec-Findings-Level": level,
                 "X-NetSec-Findings-Rows": str(len(findings_for_level(report, level))),
+            },
+        )
+    @app.get("/engagements/{engagement_id}/report.pdf")
+    def download_engagement_report_pdf(
+        engagement_id: str,
+        language: str = Query("en-US"),
+        kind: Literal["results", "audit"] = Query("results"),
+        view: Literal["live", "latest", "final"] = Query("latest"),
+    ) -> Response:
+        """Server-rendered PDF of the same document the console shows."""
+
+        live = current_engagement_report(
+            engagement_id,
+            response_language=normalize_response_language(language),
+            report_kind=kind,
+        )
+        report = _resolve_report_view(live, view=view)
+        from .app import _sections_markdown_fallback  # noqa: PLC0415 - app imports this router
+
+        body = markdown_export(report, fallback=_sections_markdown_fallback(report))
+        try:
+            payload = pdf_for_report(
+                report,
+                body_markdown=body,
+                language=language,
+                scope_label=report.report_level,
+            )
+        except ReportPdfUnavailable as exc:
+            raise ContractViolation(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - the renderer is an external process
+            raise ContractViolation(f"PDF rendering failed: {exc}") from exc
+        return Response(
+            content=payload,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="{export_filename(report, extension="pdf")}"',
+                "X-NetSec-Report-Id": report.report_id,
+                "X-NetSec-Report-Lifecycle": report.lifecycle_status,
+                "X-NetSec-Report-Revision": str(report.revision),
+                "X-NetSec-Report-Pdf-Bytes": str(len(payload)),
             },
         )

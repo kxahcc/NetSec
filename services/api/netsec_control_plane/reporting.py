@@ -465,19 +465,37 @@ def build_engagement_report(
     # derived from the rows here and the assessment-level number is kept under an
     # explicit channel-level name.
     finding_items = tuple(findings_section.items) if findings_section is not None else ()
+    # "Vulnerability findings" must contain findings.  A row that carries
+    # neither a verdict nor evidence is a *surface observation* (the crawler
+    # saw a catalogue page, a technology fingerprint, an interface) and used to
+    # sit in the same list, which is why an all-observation report looked like
+    # it had dozens of unverified findings.  The observations move to their own
+    # section, with their own columns, and the four buckets still partition
+    # every row across the two sections.
+    observation_items = tuple(item for item in finding_items if _is_surface_observation(item))
+    if observation_items:
+        finding_items = tuple(item for item in finding_items if not _is_surface_observation(item))
+        sections = _with_attack_surface_observations(
+            sections,
+            observation_items,
+            response_language=response_language,
+        )
+        if findings_section is not None:
+            updated = findings_section.model_copy(update={"items": finding_items})
+            sections = tuple(
+                updated if section.section_id == "vulnerability_findings" else section
+                for section in sections
+            )
+            findings_section = updated
     confirmed_rows = sum(
         1 for item in finding_items if str(item.get("status") or "").strip().lower() == "confirmed"
     )
     candidate_rows = sum(
         1 for item in finding_items if str(item.get("status") or "").strip().lower() == "candidate"
     )
-    # A row with neither a status nor evidence is a surface observation (e.g.
-    # "catalogue module present behind the auth gate"), not a finding.
-    observation_rows = sum(
-        1
-        for item in finding_items
-        if not str(item.get("status") or "").strip() and not item.get("evidence_ids")
-    )
+    # The observation rows now live in their own section; the count follows the
+    # rows themselves so the four buckets still add up to every reported row.
+    observation_rows = len(observation_items)
     unrated_rows = sum(
         1
         for item in finding_items
@@ -519,6 +537,7 @@ def build_engagement_report(
         agent_actions=agent_actions,
         flow=flow,
         response_language=response_language,
+        scope_note=_scope_note_for(report_level, response_language),
     )
     safety_boundary = _safety_boundary(response_language)
     source_sha256 = _sha256_json(
@@ -749,11 +768,13 @@ def _executive_summary(
     agent_actions: tuple[Any, ...],
     flow: dict[str, Any],
     response_language: ResponseLanguage = "en-US",
+    scope_note: str = "",
 ) -> str:
     approved_count = sum(1 for asset in assets if asset.status.value == "approved")
     url_count = len(assessment.web_surface.urls) if assessment else 0
     finding_count = len(assessment.candidate_findings) if assessment else 0
     open_action_count = sum(1 for action in agent_actions if action.status.value in {"awaiting_user", "ready_for_retry", "proposed"})
+    suffix = f"\n\n{scope_note}" if scope_note else ""
     if response_language == "zh-CN":
         phase_label = _zh_flow_phase(str(flow.get("current_phase") or "unknown"))
         return (
@@ -761,14 +782,14 @@ def _executive_summary(
             f"本次任务包含 {len(assets)} 个资产、{approved_count} 个已批准资产、"
             f"{url_count} 个已观测 Web URL、{finding_count} 个非破坏性 Web 候选发现、"
             f"{len(host_runs)} 条 Host Agent run 记录、{len(host_evidence_syncs)} 个已同步 Host 证据包，"
-            f"以及 {open_action_count} 个等待修复、重试、审批或恢复的 Agent 动作。"
+            f"以及 {open_action_count} 个等待修复、重试、审批或恢复的 Agent 动作。{suffix}"
         )
     return (
         f"Current phase is {flow.get('current_phase', 'unknown')}. "
         f"The engagement contains {len(assets)} asset(s), {approved_count} approved asset(s), "
         f"{url_count} observed Web URL(s), {finding_count} non-destructive Web candidate finding(s), "
         f"{len(host_runs)} Host Agent run record(s), {len(host_evidence_syncs)} synced host evidence package(s), "
-        f"and {open_action_count} open agent action(s) for repair, retry, approval or recovery."
+        f"and {open_action_count} open agent action(s) for repair, retry, approval or recovery.{suffix}"
     )
 
 
@@ -1042,6 +1063,110 @@ def _web_surface_section(assessment: WebAssessmentRecord | None) -> ReportSectio
         summary="Approved Stage 1 Web surface observations and asset-service relations.",
         items=_bounded_items(items),
     )
+
+
+def _is_surface_observation(item: Mapping[str, Any]) -> bool:
+    """A row with no verdict and no evidence is a surface observation."""
+
+    return not str(item.get("status") or "").strip() and not item.get("evidence_ids")
+
+
+def _scope_note_for(report_level: str, response_language: ResponseLanguage) -> str:
+    """Say what a single-mission report does and does not conclude.
+
+    A Stage-1 (ASM) or Host mission report only owns its own evidence, so it can
+    legitimately contain zero confirmed findings; without this sentence an
+    operator reading the mission scope concludes that reporting is broken (and
+    the confirmed-findings CSV really is header-only).  The project scope is
+    where the confirmed result lives, and the note points there.
+    """
+
+    level = str(report_level or "")
+    if not level.startswith("mission_"):
+        return ""
+    if str(response_language).lower().startswith("zh"):
+        return (
+            "**报告范围说明**：本报告只覆盖该任务自身的证据与结论；"
+            "如果“已确认发现”为 0，表示**本任务范围内**没有已确认结论，"
+            "跨任务汇总的确认结论见“项目范围”报告，"
+            "本报告中的攻击面观测不计为漏洞发现。"
+        )
+    return (
+        "**Scope note**: this report covers only this mission's own evidence and conclusions. "
+        "An empty confirmed-findings list means nothing was confirmed *within this mission*; "
+        "the aggregated confirmed result is in the project-scope report, and the "
+        "attack-surface observations in this report are not findings."
+    )
+
+
+def _attack_surface_observations_section(
+    items: tuple[Mapping[str, Any], ...],
+    *,
+    response_language: ResponseLanguage = "en-US",
+) -> ReportSection:
+    """The attack-surface observations, in their own section with own columns.
+
+    These rows are what the crawler/surface probe actually *saw* (a module
+    index, a technology fingerprint, an exposed interface).  They carry no
+    evidence and no verdict, so they are not findings; keeping them in the
+    findings list inflated the report and made "N findings" mean nothing.  The
+    section is deliberately explicit about that difference instead of hiding
+    the rows: an unprobed or unexplained observation must stay visible.
+    """
+
+    zh = response_language == "zh-CN"
+    rows = [
+        {
+            "observation": str(item.get("title") or ""),
+            "category": str(item.get("category_label") or item.get("category") or ""),
+            "target": str(item.get("target") or ""),
+            "parameter": str(item.get("param") or ""),
+            "verdict": "观察（无证据、未定级）" if zh else "observation (no evidence, no verdict)",
+            "next_step": (
+                "需要升级为发现时，用工具对端点取实证并写入证据引用"
+                if zh
+                else "to promote it, probe the endpoint with a tool and bind evidence"
+            ),
+        }
+        for item in items
+    ]
+    return ReportSection(
+        section_id="attack_surface_observations",
+        title="攻击面观测" if zh else "Attack-surface observations",
+        summary=(
+            f"共 {len(rows)} 条测绘观测：这些是爬取/探测看到的事实，"
+            "没有证据引用也没有结论，因此不计入漏洞发现。"
+            if zh
+            else f"{len(rows)} mapping observation(s): facts the crawl/probe saw, "
+            "with no evidence reference and no verdict, so they are not counted as findings."
+        ),
+        items=tuple(rows),
+    )
+
+
+def _with_attack_surface_observations(
+    sections: Sequence[ReportSection],
+    items: tuple[Mapping[str, Any], ...],
+    *,
+    response_language: ResponseLanguage = "en-US",
+) -> tuple[ReportSection, ...]:
+    """Insert the observations section directly before the findings section."""
+
+    if not items:
+        # An empty module is noise: say nothing rather than print a heading with
+        # "0 observations" and no rows.
+        return tuple(sections)
+    observations = _attack_surface_observations_section(items, response_language=response_language)
+    result: list[ReportSection] = []
+    inserted = False
+    for section in sections:
+        if section.section_id == "vulnerability_findings" and not inserted:
+            result.append(observations)
+            inserted = True
+        result.append(section)
+    if not inserted:
+        result.append(observations)
+    return tuple(result)
 
 
 def _endpoint_coverage_section(

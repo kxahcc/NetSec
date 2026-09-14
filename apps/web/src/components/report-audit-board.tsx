@@ -37,16 +37,28 @@ export function ReportPanel({
 }) {
   const { locale, t, L } = useI18n();
   const [exportError, setExportError] = useState("");
+  const [exportNotice, setExportNotice] = useState("");
   const [exporting, setExporting] = useState("");
   // A report is readable/exportable as soon as it has content.  The old gate
   // required a persisted `reportdoc_` revision, so the live report the operator
   // was looking at (a perfectly good document) had no export at all.
   const hasContent = Boolean(report && (report.markdown || (report.sections || []).length));
   const finalized = String(report?.lifecycle_status || "") === "final";
+  // Row buckets of the report the operator is looking at: used to explain an
+  // empty confirmed-findings CSV instead of leaving a bare header file.
+  const findingRows = (report?.sections || []).find(
+    (section) => section.section_id === "vulnerability_findings",
+  )?.items || [];
+  const observationRowCount =
+    (report?.sections || []).find((section) => section.section_id === "attack_surface_observations")
+      ?.items?.length || 0;
+  const confirmedRowCount = findingRows.filter(
+    (row) => String((row as { status?: unknown }).status || "").toLowerCase() === "confirmed",
+  ).length;
 
-  const runExport = async (format: "markdown" | "csv" | "pdf") => {
+  const runExport = async (format: "markdown" | "csv" | "csv-all" | "pdf" | "print") => {
     if (!report || !hasContent) return;
-    if (format === "pdf") {
+    if (format === "print") {
       window.print();
       return;
     }
@@ -62,11 +74,32 @@ export function ReportPanel({
       view: "latest",
     });
     if (format === "csv") params.set("level", "confirmed");
-    const path = `${base}${format === "markdown" ? "/report.md" : "/report.csv"}?${params.toString()}`;
+    if (format === "csv-all") params.set("level", "all");
+    const path = `${
+      base
+    }${
+      format === "markdown" ? "/report.md" : format === "pdf" ? "/report.pdf" : "/report.csv"
+    }?${params.toString()}`;
     setExporting(format);
     setExportError("");
+    setExportNotice("");
     try {
-      await downloadFile(path, `report.${format === "markdown" ? "md" : "csv"}`);
+      const fallbackName = `report.${format === "markdown" ? "md" : format === "pdf" ? "pdf" : "csv"}`;
+      const result = await downloadFile(path, fallbackName);
+      if (format === "csv" && result.rows === 0) {
+        // Never let an empty file look like a broken export: say what the scope
+        // actually contains and point at the export that does have rows.
+        setExportNotice(
+          L("generated.exportCsvEmpty", {
+            findings: confirmedRowCount,
+            observations: observationRowCount,
+          }),
+        );
+      } else if (format === "csv" && result.rows !== null) {
+        setExportNotice(L("generated.exportCsvRows", { rows: result.rows }));
+      } else if (format === "csv-all" && result.rows !== null) {
+        setExportNotice(L("generated.exportCsvRows", { rows: result.rows }));
+      }
     } catch (error) {
       setExportError(L("generated.exportFailed", { message: String((error as Error)?.message || error || "unknown error") }));
     } finally {
@@ -78,10 +111,12 @@ export function ReportPanel({
     items: [
       { key: "markdown", icon: <FileMarkdownOutlined />, label: L("generated.exportMarkdown") },
       { key: "csv", icon: <FileExcelOutlined />, label: L("generated.exportFindingsCsv") },
-      { key: "pdf", icon: <FilePdfOutlined />, label: L("generated.exportPdfPrint") },
+      { key: "csv-all", icon: <FileExcelOutlined />, label: L("generated.exportFindingsCsvAll") },
+      { key: "pdf", icon: <FilePdfOutlined />, label: L("generated.exportPdfServer") },
+      { key: "print", icon: <FilePdfOutlined />, label: L("generated.exportPdfPrint") },
     ],
     onClick: ({ key }: { key: string }) => {
-      void runExport(key as "markdown" | "csv" | "pdf");
+      void runExport(key as "markdown" | "csv" | "csv-all" | "pdf" | "print");
     },
   };
   return (
@@ -118,6 +153,9 @@ export function ReportPanel({
           ) : null}
           {exportError ? (
             <Alert type="error" showIcon className="report-export-error" message={exportError} />
+          ) : null}
+          {exportNotice ? (
+            <Alert type="info" showIcon className="report-export-notice" message={exportNotice} />
           ) : null}
           {hasContent ? (
             report.markdown ? (

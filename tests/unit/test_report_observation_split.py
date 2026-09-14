@@ -1,0 +1,76 @@
+"""Surface observations are reported as their own module, not as findings.
+
+The findings section used to mix confirmed/candidate findings with rows that
+carry neither a verdict nor evidence (a crawled module index, a technology
+fingerprint, an exposed interface).  That made "N findings" meaningless and made
+the confirmed-findings CSV look broken next to it.  The observations now travel
+in their own section, next to the attack surface they were observed on, and the
+four row buckets still partition every row the report prints.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+from netsec_control_plane.reporting import (  # noqa: E402
+    ReportSection,
+    _attack_surface_observations_section,
+    _is_surface_observation,
+    _with_attack_surface_observations,
+)
+
+
+def _row(**overrides) -> dict:
+    row = {"title": "catalogue module present", "category": "xss", "target": "http://app.test/"}
+    row.update(overrides)
+    return row
+
+
+def test_only_verdictless_evidence_less_rows_are_observations() -> None:
+    assert _is_surface_observation(_row()) is True
+    assert _is_surface_observation(_row(status="candidate")) is False
+    assert _is_surface_observation(_row(status="confirmed", evidence_ids=["e1"])) is False
+    assert _is_surface_observation(_row(evidence_ids=["e1"])) is False
+
+
+def test_observation_section_states_that_rows_are_not_findings() -> None:
+    section = _attack_surface_observations_section(
+        (_row(), _row(title="fingerprint: Apache")),
+        response_language="zh-CN",
+    )
+    assert section.section_id == "attack_surface_observations"
+    assert len(section.items) == 2
+    assert "不计入漏洞发现" in section.summary
+    first = section.items[0]
+    assert first["observation"] == "catalogue module present"
+    assert first["verdict"].startswith("观察")
+    assert first["next_step"]
+    # column set is stable for readers/consumers
+    assert list(first.keys()) == ["observation", "category", "target", "parameter", "verdict", "next_step"]
+
+
+def test_observations_are_inserted_before_the_findings_section() -> None:
+    sections = (
+        ReportSection(section_id="summary", title="s", summary=""),
+        ReportSection(section_id="vulnerability_findings", title="f", summary=""),
+        ReportSection(section_id="remediation", title="r", summary=""),
+    )
+    result = _with_attack_surface_observations(sections, (_row(),))
+    assert [section.section_id for section in result] == [
+        "summary",
+        "attack_surface_observations",
+        "vulnerability_findings",
+        "remediation",
+    ]
+
+
+def test_no_observations_means_no_empty_section() -> None:
+    sections = (ReportSection(section_id="vulnerability_findings", title="f", summary=""),)
+    assert [section.section_id for section in _with_attack_surface_observations(sections, ())] == [
+        "vulnerability_findings",
+    ]
