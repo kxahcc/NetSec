@@ -844,9 +844,17 @@ def _transcript_context_ceiling(provider_meta: dict[str, Any] | None) -> int:
     """
 
     meta = provider_meta if isinstance(provider_meta, dict) else {}
+    # Prefer the *model window* over the role cap: measured on
+    # eng_v2d_accept_20260914_dvwa_full_r6, host prompts reached ~312k chars
+    # (~100k tokens) while the role cap is 117,964 -> 0.8 x that ceiling made the
+    # durable transcript compact mid-run, and every compaction rewrote the middle
+    # of the prompt: 7 `middle_changed` calls re-sent 2,261,434 characters, more
+    # than the whole 18-boundary total (849,145) the tool-payload fix had just
+    # reduced.  The window is the real limit; the role cap is a per-request input
+    # budget, not the transcript budget.
     return (
-        safe_int(meta.get("max_context_tokens"), default=0)
-        or safe_int(meta.get("context_window_tokens"), default=0)
+        safe_int(meta.get("context_window_tokens"), default=0)
+        or safe_int(meta.get("max_context_tokens"), default=0)
         or 131072
     )
 
@@ -855,7 +863,7 @@ def _bound_persisted_turns(
     turns: list[dict[str, Any]],
     max_tokens: int,
     *,
-    compact_to_ratio: float = 0.6,
+    compact_to_ratio: float = 0.75,
 ) -> list[dict[str, Any]]:
     """Bound the persisted transcript, compacting in chunks rather than per turn.
 
@@ -917,7 +925,10 @@ def _persist_run_agent_transcript(
     combined = previous_turns + new_turns
     if not combined:
         return
-    ceiling = int(max(0, max_context_tokens) * 0.8) or 100_000
+    # 0.9 rather than 0.8: the ceiling now tracks the model window (see
+    # `_transcript_context_ceiling`), and the extra headroom means a long host run
+    # finishes its node without compacting the transcript mid-claim.
+    ceiling = int(max(0, max_context_tokens) * 0.9) or 100_000
     bounded = _bound_persisted_turns(combined, ceiling)
     if not bounded:
         return
