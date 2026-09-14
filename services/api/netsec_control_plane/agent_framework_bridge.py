@@ -1460,9 +1460,20 @@ def _task_specs_for_graph_node(
     store: ControlPlaneStore,
     source_metrics: dict[str, int | float | str | bool],
 ) -> tuple[_RuntimeTaskSpec, ...]:
-    if call.node_id in {"web_asset_discovery", "stage1_summary"}:
-        # V2-D ASM: asset discovery and the final Stage1 summary are deterministic;
-        # web_surface_assessment materializes exactly one adaptive LLM Stage1 agent.
+    if call.node_id == "web_asset_discovery":
+        # V2-D ASM: asset discovery is deterministic; web_surface_assessment
+        # materializes exactly one adaptive LLM Stage1 agent.
+        #
+        # `stage1_summary` used to be listed here too, which made the branch
+        # further down that materializes the Attack Correlator -- and with it the
+        # whole Stage 1 -> Stage 2 handoff -- unreachable dead code.  Measured
+        # live (`eng_v2d_accept_20260914_dvwa_full_r3`): a URL-target run parked
+        # at `stage1_summary` forever with `stage1_completion_status=None`,
+        # `selected_target_ids=[]`, `host_run_ids=[]`, no gate and no action
+        # request, while `web_assessment_id` and `stage2_ready_asset_ids` were
+        # already present.  The direct-host intake path never hits this node
+        # (it calls prepare_host_runs itself), which is why only URL targets
+        # dead-ended.
         return ()
     eval_retry = _eval_retry_spec_for_node(call, global_state, store=store)
     if eval_retry is not None:
