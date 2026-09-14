@@ -10,7 +10,13 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from netsec_v2_contracts import AgentEvent, Asset, HostRunRecord, ScopePolicySnapshot
+from netsec_v2_contracts import (
+    AgentEvent,
+    Asset,
+    HostRunRecord,
+    ScopePolicySnapshot,
+    endpoint_origin,
+)
 
 from agent.core.common import dedupe_strings
 
@@ -1698,10 +1704,53 @@ def _category_family(category: str) -> frozenset[str]:
     return _CATEGORY_FAMILIES.get(key, frozenset({key}))
 
 
-def _category_family_label(family: frozenset[str]) -> str:
-    """Stable single label for a category family (used as a dedupe key)."""
+_URL_IN_TEXT_RE = re.compile(r"https?://[^\s'\"<>)\]},;]+", re.IGNORECASE)
 
-    return sorted(family)[0] if family else ""
+
+def _normalized_report_category(value: Any) -> str:
+    return str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+
+
+def _finding_instance_key(
+    *,
+    url: str,
+    category: str,
+    param: str,
+    title: str,
+) -> tuple[str, ...]:
+    """Identity of one finding *instance* for report de-duplication.
+
+    One endpoint (plus parameter) is one instance.  The model's wording is not
+    part of the identity, and neither is the query string: "X module at /path/",
+    "X (signal confirmed)" and "X readback" all describe /path/.  This is what
+    stops a single channel from occupying several report rows.
+
+    A row that carries no target URL usually embeds it in the title (the
+    classifier records "server disclosure: Apache/2.4.25: http://host/path");
+    that origin identifies the instance, so the same disclosure observed at four
+    paths on one host is one row.  When there is no URL at all, the normalised
+    title is the only identity available and genuinely different subjects
+    ("fingerprint: Apache" vs "fingerprint: Debian") keep their own rows.
+    """
+
+    normalized_category = _normalized_report_category(category)
+    normalized_param = str(param or "").strip().lower()
+    path = ""
+    try:
+        parsed = urlparse(str(url or "").strip())
+        if parsed.scheme and parsed.netloc:
+            path = (parsed.path or "/").rstrip("/").lower()
+    except Exception:  # noqa: BLE001 - best-effort identity
+        path = ""
+    if path:
+        return (normalized_category, path, normalized_param)
+    embedded = _URL_IN_TEXT_RE.search(str(title or ""))
+    if embedded:
+        origin = endpoint_origin(embedded.group(0))
+        if origin:
+            return (normalized_category, origin, normalized_param)
+    normalized_title = " ".join(re.findall(r"[a-z0-9]+", str(title or "").lower()))
+    return (normalized_category, "", normalized_param, normalized_title)
 
 
 def _merge_finding_instance_rows(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
@@ -1863,10 +1912,12 @@ def _vulnerability_findings_section(
     # "X module at /path/", "X (signal confirmed)" and "X readback" used to
     # occupy three rows (the dedupe key was the exact category string plus the
     # raw URL, so a different query string or a reworded category made a new
-    # row).  Rows now collapse on (category family, endpoint path) -- the query
-    # string and the model's wording are not identities -- and the merge keeps
-    # the best evidence plus an explicit instance count.
-    instance_index: dict[tuple[str, str], int] = {}
+    # row).  Rows now collapse on `_finding_instance_key` -- (category, endpoint
+    # path, parameter), with the origin/title fallback for rows without a target
+    # -- so the query string and the model's wording are not identities, while a
+    # different parameter or a different endpoint stays its own row.  The merge
+    # keeps the best evidence and records how many rows collapsed.
+    instance_index: dict[tuple[str, ...], int] = {}
     for finding in candidate_findings:
         url = str(getattr(finding, "url", "") or "")
         normalized = _normalized_report_url(url)
@@ -1887,9 +1938,11 @@ def _vulnerability_findings_section(
             if path in auth_gated_paths:
                 continue
         row = _candidate_finding_row(finding, response_language, host_validation_findings)
-        instance_key = (
-            _category_family_label(family) or str(row.get("category") or "").lower(),
-            normalized or str(row.get("target") or "").lower(),
+        instance_key = _finding_instance_key(
+            url=url,
+            category=str(row.get("category") or ""),
+            param=str(row.get("param") or ""),
+            title=str(row.get("title") or ""),
         )
         existing = instance_index.get(instance_key)
         if existing is None:
