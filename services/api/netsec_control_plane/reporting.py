@@ -305,7 +305,12 @@ def build_engagement_report(
     host_evidence_refs = collect_host_evidence_refs(events)
     all_evidence_refs = merge_evidence_refs(evidence_refs, host_evidence_refs)
     host_syncs_by_run = _syncs_by_run(host_evidence_syncs)
-    agent_actions = collect_agent_action_candidates(events)
+    agent_action_candidates = collect_agent_action_candidates(events)
+    agent_actions = _actionable_agent_actions(
+        agent_action_candidates,
+        engagement_id=engagement.engagement_id,
+        host_runs=host_runs,
+    )
     dispatch_decisions = _runtime_dispatch_decisions(events)
     capability_usage = _capability_usage_summary(events)
     endpoint_coverage = build_endpoint_coverage(assessment, events)
@@ -399,6 +404,7 @@ def build_engagement_report(
         "evidence_ref_count": len(all_evidence_refs),
         "host_validation_finding_count": len(host_validation_findings),
         "agent_action_count": len(agent_actions),
+        "agent_action_recorded_count": len(agent_action_candidates),
         "agent_action_awaiting_user_count": _agent_action_status_count(agent_actions, "awaiting_user"),
         "agent_action_ready_for_retry_count": _agent_action_status_count(agent_actions, "ready_for_retry"),
         "agent_action_completed_count": _agent_action_status_count(agent_actions, "completed"),
@@ -695,6 +701,35 @@ def markdown_report_filename(report: EngagementReportResponse) -> str:
     engagement_token = _filename_token(report.engagement_id)
     mission_token = f"-{_filename_token(report.mission_id)}" if report.mission_id else ""
     return f"netsec-v2-{engagement_token}{mission_token}-{report.report_id}.md"
+
+
+def _actionable_agent_actions(
+    candidates: tuple[Any, ...],
+    *,
+    engagement_id: str,
+    host_runs: tuple[Any, ...],
+) -> tuple[Any, ...]:
+    """Operator cards that are still actionable, using the console's own rule.
+
+    The console has always hidden stale worker-report cards
+    (`_actionable_agent_action_candidates`), while the report counted the raw
+    candidate stream: the same engagement reported "7 open agent actions" while
+    the operator saw none.  Report and console must agree, so the filtered set
+    is the one that gets counted (the raw count is kept under an explicit
+    ``agent_action_recorded_count``).  The import is function-level because
+    ``app_helpers`` imports this module.
+    """
+
+    try:
+        from .app_helpers import _actionable_agent_action_candidates
+
+        return _actionable_agent_action_candidates(
+            engagement_id,
+            tuple(candidates),
+            host_runs=tuple(host_runs),
+        )
+    except Exception:  # noqa: BLE001 - a projection failure must not fail the report
+        return tuple(candidates)
 
 
 def _executive_summary(
