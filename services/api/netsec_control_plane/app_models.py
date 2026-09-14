@@ -1386,6 +1386,13 @@ class AsmDepthViewResponse(BaseModel):
     engagement_id: str
     node: str = ""
     complete: bool = False
+    # `build_asm_depth_view` has always returned these two keys, but this model
+    # is ``extra="forbid"`` and never declared them, so constructing the response
+    # raised and `GET /engagements/{id}/asm-depth` answered 500 for *every*
+    # engagement (the asset page rendered "读取测绘深度失败").  The Web panel
+    # reads `depth_status` directly, so the field is part of the contract.
+    depth_status: str = "pending"
+    gates_without_evidence: tuple[str, ...] = Field(default_factory=tuple)
     intensity: str = ""
     floor_intensity: str = ""
     rationale: str = ""
