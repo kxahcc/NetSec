@@ -1091,7 +1091,17 @@ def _assemble_claimed_task_messages_and_tools(
                 mcp_servers_path=str(getattr(config, "mcp_servers_path", "") or "configs/runtime.defaults.yaml"),
             )
             if pinned_catalog:
-                bootstrap_envelope = {**envelope, "tool_catalog": pinned_catalog}
+                # `_direct_model_tools` also reads `node_phase` (and the phase
+                # filters inside it) straight off the envelope, which is why the
+                # payload kept changing at node transitions even with the
+                # catalogue pinned: same tool *count* (46), different bytes, and
+                # those boundaries still credited only 9-14%.  Pin the phase to
+                # the same canonical value the pinned catalogue was built for.
+                bootstrap_envelope = {
+                    **envelope,
+                    "tool_catalog": pinned_catalog,
+                    "node_phase": "web_surface_assessment",
+                }
         tools.extend(_direct_model_tools(envelope=bootstrap_envelope, registry=runtime.registry, cap=64))
     # Strict providers reject duplicate function names. Built-in harness tools
     # must win over any catalog/registry row that shadows them, and every name
