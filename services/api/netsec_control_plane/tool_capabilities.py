@@ -1031,7 +1031,15 @@ def _build_platform_tool_inventory(
                 tool_ids=(f"external_mcp:{schema.server_id}:{schema.tool_name}",),
                 phases=("all",),
                 risk_level=(server.risk_level if server else "low"),
-                notes=schema.description or schema.notes,
+                # The model-facing `description` is what the provider's tools
+                # payload shows; `notes` is the developer-facing field.  Mapping
+                # the registry description into `notes` only (as this did) left
+                # every native adapter with an empty description in the function
+                # schema -- measured on a URL-target run: the agent called
+                # `curl_http_probe` 45 times and `httpx_probe` twice, because
+                # nothing told it what the adapters do or when to use them.
+                description=schema.description or "",
+                notes=schema.notes or schema.description,
                 credential_mode=credential_mode or "ready",
                 missing_credentials=missing_credentials,
                 repair_hint=(
