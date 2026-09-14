@@ -340,6 +340,7 @@ tools:
     binary: pd-httpx
     category: web_enumeration
     phases: [service_enumeration, web_enumeration]
+    description: "ProjectDiscovery httpx — HTTP liveness/status/title/tech probe for allowlisted URLs or hosts. Use it for surface facts instead of raw curl; it returns structured fields (status, title, technologies, TLS/CDN hints) that the evidence pipeline can bind."
     min_mode: safe_mode
     risk_level: low
     timeout_seconds: 120
