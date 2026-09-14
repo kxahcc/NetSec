@@ -5133,29 +5133,39 @@ def _host_stage_turn_cap(host_stage_node: str, default_cap: int) -> int:
     Coordination/synthesis nodes (channel review, hypothesis generation,
     evidence judge) should finish in a handful of turns instead of running
     long probe loops; only validation nodes need more room.
+
+    Raised ~40% on 2026-09-14 after measuring what a claim boundary costs: the
+    runner-side prompt really is "previous request + append" (four boundaries in
+    `eng_probe_diff_20260914_r1` produced zero byte-mismatch reports), but the
+    provider credited anywhere from 41% to 100% of the prompt at those
+    boundaries while in-claim calls stayed at 92-99%.  The residual loss is
+    therefore on the provider side and scales with how often a node stops and
+    re-claims, so the lever we control is the number of boundaries per run.
+    Caps stay well below `max_total_turns_per_task` (120), so the anti-runaway
+    budget is unchanged.
     """
 
     caps = {
-        "host_context_bootstrap": 4,
-        "host_high_risk_gate": 4,
-        "host_checkpoint_resume": 4,
-        "web_attack_channel_review": 4,
-        "l1_service_recheck": 6,
-        "l2_hypothesis_generation": 8,
-        "web_existence_validation": 5,
-        "l3_safe_validation": 10,
+        "host_context_bootstrap": 6,
+        "host_high_risk_gate": 6,
+        "host_checkpoint_resume": 6,
+        "web_attack_channel_review": 6,
+        "l1_service_recheck": 8,
+        "l2_hypothesis_generation": 12,
+        "web_existence_validation": 8,
+        "l3_safe_validation": 14,
         # web_access must fit: login-handling chain + per-channel deep probes
         # (sqlmap/ffuf/browser) + verdicts. 10 was exhausted by the auth chain
         # alone, leaving injection channels unprobed before the contract was
         # emitted.
-        "web_access_validation": 10,
-        "host_evidence_judge": 6,
-        "host_repair_reflection": 6,
-        "host_report_recovery": 6,
-        "poc_strategy_selection": 10,
-        "command_primitive_verification": 12,
-        "l4_control_validation": 12,
-        "l5_impact_validation": 12,
+        "web_access_validation": 14,
+        "host_evidence_judge": 8,
+        "host_repair_reflection": 8,
+        "host_report_recovery": 8,
+        "poc_strategy_selection": 14,
+        "command_primitive_verification": 16,
+        "l4_control_validation": 16,
+        "l5_impact_validation": 16,
     }
     return min(default_cap, caps.get(host_stage_node, default_cap))
 def _bounded_text(value: Any, limit: int) -> str:
