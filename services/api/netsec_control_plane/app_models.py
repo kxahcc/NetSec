@@ -1393,6 +1393,7 @@ class AsmDepthViewResponse(BaseModel):
     # reads `depth_status` directly, so the field is part of the contract.
     depth_status: str = "pending"
     gates_without_evidence: tuple[str, ...] = Field(default_factory=tuple)
+    endpoint_coverage: dict[str, Any] = Field(default_factory=dict)
     intensity: str = ""
     floor_intensity: str = ""
     rationale: str = ""

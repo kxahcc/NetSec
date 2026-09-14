@@ -123,6 +123,21 @@ def redact_text(text: str) -> str:
     )
     text = re.sub(r"(?i)(\btoken\b\s*[:=]\s*['\"]?)[^'\"\s,}]+", r"\1[REDACTED]", text)
     text = re.sub(r"(?i)((?:b)?['\"]token['\"]\s*:\s*(?:b)?['\"])[^'\"]+(['\"])", r"\1[REDACTED]\2", text)
+    # A session cookie is as sensitive as a token and travels inside a command
+    # line or a header dump: keep the header name so the evidence stays
+    # readable, drop the value.
+    text = re.sub(
+        r"(?i)\b(cookie|set-cookie)(\s*[:=]\s*)['\"]?[^'\"\r\n]+",
+        r"\1\2[REDACTED]",
+        text,
+    )
+    # ``curl -b 'name=value'`` carries the same credential without a header.
+    # A bare ``-b jar.txt`` is a filename and stays readable.
+    text = re.sub(
+        r"(?i)(--cookie|-b)(\s+)(?=['\"]?[^\s'\"]+=)['\"]?[^\s'\"]+",
+        r"\1\2[REDACTED]",
+        text,
+    )
     return text
 
 

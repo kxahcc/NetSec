@@ -57,6 +57,11 @@ export function AsmDepthPanel({
     return counts;
   }, [view]);
 
+  // Discovered-but-never-requested endpoints.  Shown next to the gate counts
+  // because "we assessed the asset" is not the same claim as "we looked at
+  // every endpoint we found".
+  const endpointCoverage = view?.endpoint_coverage;
+
   const filteredHypotheses = useMemo(() => {
     const query = hypothesisQuery.trim().toLowerCase();
     const all = view?.hypotheses || [];
@@ -251,6 +256,70 @@ export function AsmDepthPanel({
               ))}
             </ul>
           ) : null}
+        </AdvancedSection>
+
+        <AdvancedSection
+          className="asm-depth-subsection"
+          defaultOpen
+          title={L("asmDepth.endpointCoverage")}
+          meta={L("asmDepth.endpointCoverageSummary", {
+            probed: endpointCoverage?.probed_count ?? 0,
+            discovered: endpointCoverage?.discovered_count ?? 0,
+            unprobed: endpointCoverage?.unprobed_count ?? 0,
+          })}
+          description={L("asmDepth.endpointCoverageHint")}
+        >
+          {endpointCoverage && endpointCoverage.discovered_count ? (
+            <>
+              <ul className="asm-depth-list">
+                <li>
+                  <Badge tone="ok">{L("asmDepth.endpointProbed")}</Badge>{" "}
+                  <span>
+                    {endpointCoverage.probed_count}/{endpointCoverage.discovered_count}
+                  </span>
+                  {endpointCoverage.probe_tools?.length ? (
+                    <span className="muted"> · {endpointCoverage.probe_tools.join(", ")}</span>
+                  ) : null}
+                </li>
+                <li>
+                  <Badge tone={endpointCoverage.unprobed_count ? "warn" : "ok"}>
+                    {L("asmDepth.endpointUnprobed")}
+                  </Badge>{" "}
+                  <span>{endpointCoverage.unprobed_count}</span>
+                  {endpointCoverage.probed_off_target_count ? (
+                    <span className="muted">
+                      {" "}
+                      · {L("asmDepth.endpointOffTarget", { count: endpointCoverage.probed_off_target_count })}
+                    </span>
+                  ) : null}
+                </li>
+              </ul>
+              {endpointCoverage.unprobed_limited?.length ? (
+                <>
+                  <p className="muted">{L("asmDepth.endpointUnprobedList")}</p>
+                  <ul className="asm-depth-list">
+                    {endpointCoverage.unprobed_limited.map((url) => (
+                      <li key={url}>
+                        <span>{url}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : (
+                <p className="muted">{L("asmDepth.endpointFullCoverage")}</p>
+              )}
+              {endpointCoverage.unprobed_truncated ? (
+                <p className="muted">
+                  {L("asmDepth.truncated", {
+                    shown: endpointCoverage.unprobed_limited?.length ?? 0,
+                    total: endpointCoverage.unprobed_count,
+                  })}
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <p className="muted">{L("asmDepth.endpointCoverageEmpty")}</p>
+          )}
         </AdvancedSection>
 
         <AdvancedSection

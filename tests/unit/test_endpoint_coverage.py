@@ -1,0 +1,134 @@
+"""Endpoint-level coverage: discovered endpoints vs endpoints actually probed.
+
+The defect this guards: a crawler finds a module index full of endpoints, the
+run probes three of them, and the remaining ones disappear without a trace -
+neither the report, the depth panel nor the agent context mentions that they
+were seen and never requested.  Coverage must therefore be *derived* from the
+recorded surface and the recorded tool calls, and the unprobed remainder must
+be reported explicitly.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+from netsec_control_plane.endpoint_coverage import (  # noqa: E402
+    build_endpoint_coverage,
+    canonical_endpoint,
+)
+from netsec_v2_contracts import canonical_endpoint as contract_canonical  # noqa: E402
+
+
+def _assessment(
+    *,
+    urls: tuple[str, ...] = ("http://app.test:8080/",),
+    observed_paths: tuple[str, ...] = (),
+    api_endpoints: tuple[str, ...] = (),
+    admin_interfaces: tuple[str, ...] = (),
+    login_interfaces: tuple[str, ...] = (),
+) -> SimpleNamespace:
+    surface = SimpleNamespace(
+        urls=urls,
+        observed_paths=observed_paths,
+        api_endpoints=api_endpoints,
+        admin_interfaces=admin_interfaces,
+        login_interfaces=login_interfaces,
+        upload_endpoints=(),
+        service_observations=(),
+    )
+    return SimpleNamespace(web_surface=surface)
+
+
+def _tool_call(tool_id: str, arguments: dict) -> SimpleNamespace:
+    return SimpleNamespace(
+        event_type="agent_runtime.tool_call_completed",
+        payload={"tool_id": tool_id, "metadata": {"arguments_preview": arguments}},
+    )
+
+
+def test_canonical_endpoint_is_shared_with_the_contracts_package() -> None:
+    assert canonical_endpoint is contract_canonical
+    assert canonical_endpoint("http://App.TEST:8080/x/?id=1") == "http://app.test:8080/x"
+    assert canonical_endpoint("/relative/path") == ""
+    assert canonical_endpoint("") == ""
+
+
+def test_discovered_endpoints_include_crawled_paths_and_surface_urls() -> None:
+    coverage = build_endpoint_coverage(
+        _assessment(
+            urls=("http://app.test:8080/login.php",),
+            observed_paths=("/vulnerabilities/exec/", "/vulnerabilities/captcha/"),
+            admin_interfaces=("/admin/",),
+        ),
+        events=(),
+    )
+    assert coverage["discovered_count"] == 4
+    assert coverage["probed_count"] == 0
+    assert coverage["unprobed_count"] == 4
+    assert "http://app.test:8080/vulnerabilities/captcha" in [
+        canonical_endpoint(item) for item in coverage["unprobed"]
+    ]
+
+
+def test_probed_endpoints_come_from_structured_targets_and_shell_commands() -> None:
+    assessment = _assessment(
+        observed_paths=(
+            "/vulnerabilities/exec/",
+            "/vulnerabilities/captcha/",
+            "/vulnerabilities/brute/",
+        ),
+    )
+    events = (
+        _tool_call("httpx", {"url": "http://app.test:8080/vulnerabilities/exec/"}),
+        SimpleNamespace(
+            event_type="agent_runtime.tool_call_completed",
+            payload={
+                "tool_id": "kali_bash_exec",
+                "metadata": {
+                    "command": [
+                        "curl -sk 'http://app.test:8080/vulnerabilities/captcha/' && "
+                        "curl -sk 'http://app.test:8080/'",
+                    ]
+                },
+            },
+        ),
+        _tool_call("curl_http_probe", {"url": "https://intel.example.test/vulns"}),
+    )
+    coverage = build_endpoint_coverage(assessment, events=events)
+    assert coverage["discovered_count"] == 4
+    assert coverage["probed_count"] == 3
+    assert [canonical_endpoint(item) for item in coverage["unprobed"]] == [
+        "http://app.test:8080/vulnerabilities/brute"
+    ]
+    assert coverage["probed_off_target_count"] == 1
+    assert coverage["unprobed_truncated"] == 0
+
+
+def test_unprobed_list_is_bounded_but_the_count_is_not() -> None:
+    paths = tuple(f"/p{index}/" for index in range(75))
+    coverage = build_endpoint_coverage(_assessment(observed_paths=paths), events=())
+    assert coverage["discovered_count"] == 76
+    assert coverage["unprobed_count"] == 76
+    assert len(coverage["unprobed_limited"]) == 60
+    assert coverage["unprobed_truncated"] == 16
+
+
+def test_non_probe_events_do_not_count_as_coverage() -> None:
+    assessment = _assessment(observed_paths=("/x/",))
+    events = (
+        SimpleNamespace(
+            event_type="agent_runtime.model_call_completed",
+            payload={
+                "tool_id": "curl",
+                "metadata": {"arguments_preview": {"url": "http://app.test:8080/x/"}},
+            },
+        ),
+    )
+    coverage = build_endpoint_coverage(assessment, events=events)
+    assert coverage["probed_count"] == 0
+    assert coverage["unprobed_count"] == 2

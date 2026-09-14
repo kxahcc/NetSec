@@ -33,6 +33,8 @@ from typing import Any, Iterable, Literal, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .endpoint_coverage import build_endpoint_coverage
+
 ReconIntensity = Literal["direct", "standard", "deep"]
 
 #: Highest support a Stage 1 hypothesis may claim.  Mirrors
@@ -986,6 +988,10 @@ def build_asm_depth_view(
         "complete": bool(state.complete) if state is not None else False,
         "depth_status": (state.depth_status if state is not None else "pending"),
         "gates_without_evidence": list(state.gates_without_evidence) if state is not None else [],
+        # Endpoint-level coverage: what the crawl found vs what a tool actually
+        # requested.  Without it the panel can show "Web surface: 35 paths" and
+        # still hide that 12 of them were never touched.
+        "endpoint_coverage": build_endpoint_coverage(assessment, events),
         "intensity": effective_plan.intensity if effective_plan else "",
         "floor_intensity": effective_plan.floor_intensity if effective_plan else "",
         "rationale": effective_plan.rationale if effective_plan else "",

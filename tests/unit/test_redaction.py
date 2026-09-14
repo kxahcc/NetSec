@@ -59,3 +59,18 @@ def test_redaction_preserves_integrity_hashes_but_not_credential_hashes() -> Non
     assert redacted["content_sha256"] == "d" * 64
     assert redacted["password_hash"] == "[REDACTED]"
     assert redacted["ntlm_hash"] == "[REDACTED]"
+
+
+def test_redact_text_drops_session_cookie_values() -> None:
+    """Session cookies travel inside commands and header dumps: values go away."""
+
+    command = (
+        "curl -s -H 'Cookie: PHPSESSID=abc123; security=low' "
+        "-b \"PHPSESSID=abc123\" http://app.test/vulnerabilities/"
+    )
+    redacted = redact_text(command)
+    assert "abc123" not in redacted
+    assert "Cookie: [REDACTED]" in redacted
+
+    headers = "Set-Cookie: PHPSESSID=abc123; path=/; HttpOnly"
+    assert "abc123" not in redact_text(headers)

@@ -260,6 +260,18 @@ export interface AsmDepthHypothesisView {
   evidence_refs?: string[];
 }
 
+export interface AsmEndpointCoverageView {
+  schema_version?: string;
+  discovered_count: number;
+  probed_count: number;
+  unprobed_count: number;
+  probed_off_target_count?: number;
+  unprobed: string[];
+  unprobed_limited?: string[];
+  unprobed_truncated?: number;
+  probe_tools?: string[];
+}
+
 export interface AsmDepthViewResponse {
   schema_version: string;
   engagement_id: string;
@@ -269,6 +281,10 @@ export interface AsmDepthViewResponse {
   // machine finished but at least one gate had no evidence.
   depth_status?: string;
   gates_without_evidence?: string[];
+  // Discovered vs actually-requested endpoints.  A crawler can find endpoints
+  // no tool ever touches; the panel states that instead of letting the surface
+  // count imply coverage.
+  endpoint_coverage?: AsmEndpointCoverageView;
   intensity: string;
   floor_intensity: string;
   rationale: string;

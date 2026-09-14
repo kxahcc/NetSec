@@ -35,6 +35,77 @@ def test_web_surface_probe_profile_defaults_enable_tech_detect() -> None:
     assert profile.dry_run is True
 
 
+def test_endpoint_closure_probes_crawled_endpoints_exactly_once() -> None:
+    """A crawled endpoint must be requested, not merely recorded."""
+
+    asset = approved_asset(AssetType.URL, "http://app.example.test/")
+    runner = FakeWebSurfaceRunner(
+        {
+            "katana": "\n".join(
+                [
+                    '{"request":"http://app.example.test/vulnerabilities/exec/"}',
+                    '{"request":"http://app.example.test/vulnerabilities/captcha/"}',
+                ]
+            ),
+            "httpx": '{"url":"http://app.example.test/","status_code":200,"title":"Home"}',
+        }
+    )
+    profile = WebSurfaceProbeProfile(
+        dry_run=False,
+        include_httpx=True,
+        include_katana=True,
+        endpoint_closure_max_targets=10,
+    )
+    WebSurfaceProbeWorker(runner=runner).run((asset,), profile=profile)
+    httpx_targets = [
+        command.argv[command.argv.index("-u") + 1]
+        for command in runner.commands
+        if command.tool_name == "httpx"
+    ]
+    assert httpx_targets.count("http://app.example.test/vulnerabilities/exec/") == 1
+    assert httpx_targets.count("http://app.example.test/vulnerabilities/captcha/") == 1
+    # the already-probed target itself is not probed a second time
+    assert httpx_targets.count("http://app.example.test/") == 1
+
+
+def test_endpoint_closure_can_be_disabled_and_is_bounded() -> None:
+    asset = approved_asset(AssetType.URL, "http://app.example.test/")
+    katana = "\n".join(
+        f'{{"request":"http://app.example.test/p{index}/"}}' for index in range(10)
+    )
+    disabled_runner = FakeWebSurfaceRunner({"katana": katana, "httpx": ""})
+    WebSurfaceProbeWorker(runner=disabled_runner).run(
+        (asset,),
+        profile=WebSurfaceProbeProfile(
+            dry_run=False,
+            include_httpx=True,
+            include_katana=True,
+            include_endpoint_closure=False,
+        ),
+    )
+    seed_only = [c for c in disabled_runner.commands if c.tool_name == "httpx"]
+
+    bounded_runner = FakeWebSurfaceRunner({"katana": katana, "httpx": ""})
+    WebSurfaceProbeWorker(runner=bounded_runner).run(
+        (asset,),
+        profile=WebSurfaceProbeProfile(
+            dry_run=False,
+            include_httpx=True,
+            include_katana=True,
+            endpoint_closure_max_targets=3,
+        ),
+    )
+    closure = [
+        c
+        for c in bounded_runner.commands
+        if c.tool_name == "httpx"
+        and c.argv[c.argv.index("-u") + 1] not in {
+            seed.argv[seed.argv.index("-u") + 1] for seed in seed_only
+        }
+    ]
+    assert len(closure) == 3
+
+
 def test_httpx_tech_detect_skipped_without_dit_model(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     asset = approved_asset()
@@ -600,3 +671,29 @@ def test_httpx_jsonl_parser_promotes_deterministic_http_findings() -> None:
     assert "technology-disclosure" in categories
     assert "waf-detected" in categories
     assert parsed.web_surface.security_headers.get("strict-transport-security") == "max-age=31536000"
+
+
+def test_session_cookies_and_headers_reach_every_header_capable_probe() -> None:
+    """An authenticated session is a probe input, not a per-tool special case."""
+
+    asset = approved_asset(AssetType.URL, "http://app.example.test/")
+    profile = WebSurfaceProbeProfile(
+        dry_run=True,
+        include_httpx=True,
+        include_katana=True,
+        include_nuclei_safe=True,
+        session_cookies=(("PHPSESSID", "abc123"),),
+        session_headers=(("X-Test-Identity", "reader"),),
+    )
+    commands = tuple(_commands_for_asset(asset, "http://app.example.test/", profile=profile))
+    for tool in ("httpx", "katana", "nuclei_safe"):
+        argv = next(command.argv for command in commands if command.tool_name == tool)
+        assert "Cookie: PHPSESSID=abc123" in argv, tool
+        assert "X-Test-Identity: reader" in argv, tool
+
+
+def test_probe_without_a_session_carries_no_cookie_header() -> None:
+    asset = approved_asset(AssetType.URL, "http://app.example.test/")
+    profile = WebSurfaceProbeProfile(dry_run=True, include_httpx=True, include_katana=True)
+    commands = tuple(_commands_for_asset(asset, "http://app.example.test/", profile=profile))
+    assert not any("Cookie:" in token for command in commands for token in command.argv)

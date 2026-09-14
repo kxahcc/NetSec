@@ -67,6 +67,7 @@ from .models import (
     normalize_risk_mode,
     risk_mode_value,
 )
+from .endpoints import canonical_endpoint, endpoint_origin
 from .validation import (
     ContractViolation,
     require_asset_approved,
@@ -146,6 +147,8 @@ __all__ = [
     "CONTRACT_MODELS",
     "contract_json_schemas",
     "contract_model_map",
+    "canonical_endpoint",
+    "endpoint_origin",
     "require_asset_approved",
     "require_handoff_target_approved",
     "require_quota_available",

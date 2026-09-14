@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 
 from pathlib import Path
 
-from typing import Any, Literal
+from typing import Any, Literal, Sequence
 
 from urllib.parse import quote, urlparse
 
@@ -123,6 +123,7 @@ from netsec_v2_contracts import (
     ToolResultFreshness,
     TargetBinding,
     WebSurface,
+    endpoint_origin,
     require_asset_approved,
     require_quota_available,
 )
@@ -1985,6 +1986,81 @@ def _missing_web_retry_tools(profile: WebSurfaceProbeProfile) -> tuple[str, ...]
     required = {command.argv[0] for command in _commands_for_tool_readiness(profile)}
     availability = {tool.binary: tool.available for tool in LocalWebSurfaceCommandRunner().inspect_tools()}
     return tuple(sorted(binary for binary in required if not availability.get(binary, False)))
+
+
+def web_probe_session_binding(
+    engagement_id: str,
+    assets: Sequence[Asset],
+    *,
+    browser_session_store: Any,
+) -> dict[str, Any]:
+    """Resolve an authenticated session for a Web probe batch.
+
+    A login-wall target only exposes its real endpoint set to an authenticated
+    crawler, so the deterministic probe reuses the durable browser session the
+    platform already recorded for this origin instead of crawling anonymously
+    and reporting a shallow surface.  When no session matches, the reason is
+    returned so the caller can record ``auth_session_unavailable`` rather than
+    silently probing anonymously.
+
+    ``cookies``/``headers`` are ``(name, value)`` tuples: the profile is a
+    frozen model, so its inputs have to stay hashable.
+    """
+
+    url_origins = {
+        endpoint_origin(str(getattr(asset, "value", "") or ""))
+        for asset in assets
+        if getattr(asset, "asset_type", "") in {AssetType.URL, AssetType.SERVICE}
+        or "://" in str(getattr(asset, "value", "") or "")
+    }
+    url_origins.discard("")
+    if not url_origins:
+        return {
+            "cookies": (),
+            "headers": (),
+            "session_id": "",
+            "origin": "",
+            "reason": "no URL asset in this probe batch",
+        }
+    if browser_session_store is None:
+        return {
+            "cookies": (),
+            "headers": (),
+            "session_id": "",
+            "origin": "",
+            "reason": "browser session store is unavailable",
+        }
+    try:
+        sessions = browser_session_store.list(engagement_id)
+    except Exception as exc:  # noqa: BLE001 - session lookup must not fail the probe
+        return {
+            "cookies": (),
+            "headers": (),
+            "session_id": "",
+            "origin": "",
+            "reason": f"browser session lookup failed: {exc}",
+        }
+    for session in sessions:
+        origin = endpoint_origin(str(getattr(session, "target", "") or ""))
+        cookies = dict(getattr(session, "cookies", {}) or {})
+        if origin and origin in url_origins and cookies:
+            return {
+                "cookies": tuple((str(name), str(value)) for name, value in cookies.items()),
+                "headers": tuple(
+                    (str(name), str(value))
+                    for name, value in (getattr(session, "headers", {}) or {}).items()
+                ),
+                "session_id": str(getattr(session, "session_id", "") or ""),
+                "origin": origin,
+                "reason": "",
+            }
+    return {
+        "cookies": (),
+        "headers": (),
+        "session_id": "",
+        "origin": sorted(url_origins)[0],
+        "reason": "no recorded browser session with cookies matches this target",
+    }
 
 def _commands_for_tool_readiness(profile: WebSurfaceProbeProfile) -> tuple[WebSurfaceProbeCommand, ...]:
     asset = Asset(

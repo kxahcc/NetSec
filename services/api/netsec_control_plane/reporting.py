@@ -34,6 +34,7 @@ from .workspace_state_engine import (
     workspace_completion_advisory_from_state,
 )
 from .agent_actions import collect_agent_action_candidates
+from .endpoint_coverage import MAX_UNPROBED_LISTED, build_endpoint_coverage
 from .readiness import ReadinessResponse
 from .localization import ResponseLanguage
 from .recovery import build_host_run_recovery_response
@@ -301,6 +302,7 @@ def build_engagement_report(
     agent_actions = collect_agent_action_candidates(events)
     dispatch_decisions = _runtime_dispatch_decisions(events)
     capability_usage = _capability_usage_summary(events)
+    endpoint_coverage = build_endpoint_coverage(assessment, events)
     workspace_state = build_workspace_state_from_events(
         engagement.engagement_id,
         tuple(event.model_dump(mode="json") for event in events),
@@ -364,6 +366,7 @@ def build_engagement_report(
             _scope_section(engagement.scope_snapshot),
             _asset_section(assets),
             _web_surface_section(assessment),
+            _endpoint_coverage_section(endpoint_coverage, response_language=response_language),
             _vulnerability_findings_section(
                 () if workspace_only else candidate_findings,
                 host_validation_findings,
@@ -423,13 +426,20 @@ def build_engagement_report(
     metrics["deduped_category_count"] = finding_counts["deduped_category_count"]
     metrics["verified_finding_count"] = finding_counts["verified_finding_count"]
     metrics["downgraded_finding_count"] = finding_counts["downgraded_finding_count"]
+    # Endpoint-level coverage: "we assessed the asset" is not the same claim as
+    # "we requested every endpoint we found on it".  Both numbers are derived
+    # from the stored surface and tool calls, so a partial run cannot look
+    # complete.
+    metrics["endpoint_discovered_count"] = endpoint_coverage["discovered_count"]
+    metrics["endpoint_probed_count"] = endpoint_coverage["probed_count"]
+    metrics["endpoint_unprobed_count"] = endpoint_coverage["unprobed_count"]
     # One source of truth for "how many findings were confirmed".
     #
     # The summary section row is built from the *assessment* (`confirmed` /
     # `len(candidate_findings)`), while the section below lists deduplicated
-    # finding rows; on eng_v2d_accept_20260914_dvwa_full_r6 the same report said
-    # 43 in the header, 45 channel-level candidates in `metrics`, and the rows
-    # themselves carried only 8 `status=confirmed`.  Three numbers for one fact
+    # finding rows; an acceptance report was measured saying dozens of findings
+    # in the header and in the channel-level `metrics`, while the rows
+    # themselves carried only a handful of `status=confirmed`.  Three numbers for one fact
     # is exactly what makes a report unauditable, so the finding-level counts are
     # derived from the rows here and the assessment-level number is kept under an
     # explicit channel-level name.
@@ -441,7 +451,7 @@ def build_engagement_report(
         1 for item in finding_items if str(item.get("status") or "").strip().lower() == "candidate"
     )
     # A row with neither a status nor evidence is a surface observation (e.g.
-    # "DVWA module present behind auth gate"), not a finding.
+    # "catalogue module present behind the auth gate"), not a finding.
     observation_rows = sum(
         1
         for item in finding_items
@@ -977,6 +987,64 @@ def _web_surface_section(assessment: WebAssessmentRecord | None) -> ReportSectio
     )
 
 
+def _endpoint_coverage_section(
+    coverage: Mapping[str, Any],
+    *,
+    response_language: ResponseLanguage = "en-US",
+) -> ReportSection:
+    """Report which discovered endpoints were never requested by a tool."""
+
+    zh = response_language == "zh-CN"
+    discovered = int(coverage.get("discovered_count") or 0)
+    probed = int(coverage.get("probed_count") or 0)
+    unprobed = int(coverage.get("unprobed_count") or 0)
+    if not discovered:
+        return ReportSection(
+            section_id="endpoint_coverage",
+            title="端点覆盖" if zh else "Endpoint coverage",
+            summary=(
+                "本次运行没有记录到任何 Web 端点，因此无法给出端点级覆盖。"
+                if zh
+                else "No Web endpoint was recorded in this run, so endpoint-level coverage cannot be stated."
+            ),
+        )
+    summary = (
+        f"发现 {discovered} 个端点：{probed} 个已被工具实际请求探测，"
+        f"{unprobed} 个只被发现、从未被请求。"
+        if zh
+        else f"Discovered {discovered} endpoint(s): {probed} requested by a tool, "
+        f"{unprobed} discovered but never requested."
+    )
+    items: list[dict[str, Any]] = [
+        {
+            "endpoint": str(value),
+            "status": "unprobed",
+            "detail": "未记录到任何指向该端点的工具请求" if zh else "no tool request against this endpoint was recorded",
+        }
+        for value in (coverage.get("unprobed_limited") or ())
+    ]
+    truncated = int(coverage.get("unprobed_truncated") or 0)
+    if truncated:
+        items.append(
+            {
+                "endpoint": "",
+                "status": "unprobed",
+                "detail": (
+                    f"另有 {truncated} 个未探测端点未逐条列出（列表上限 {MAX_UNPROBED_LISTED}）"
+                    if zh
+                    else f"{truncated} further unprobed endpoint(s) are not listed "
+                    f"(list capped at {MAX_UNPROBED_LISTED})"
+                ),
+            }
+        )
+    return ReportSection(
+        section_id="endpoint_coverage",
+        title="端点覆盖" if zh else "Endpoint coverage",
+        summary=summary,
+        items=tuple(items),
+    )
+
+
 def _remediation_for_category(category: str, response_language: ResponseLanguage) -> str:
     normalized = str(category or "").lower()
     zh: dict[str, str] = {
@@ -1079,9 +1147,8 @@ def _finding_level_counts(findings_section: ReportSection | None) -> dict[str, i
     / distinct categories".  The report used to take the confirmed count from the
     channel-level host-validation rows and the candidate count from the
     assessment while the section below listed deduplicated findings, so a single
-    report could say 43, 45 and 8 for the same fact (measured on
-    eng_v2d_accept_20260914_dvwa_full_r6).  Anything channel-level must be named
-    channel-level.
+    report could name three different totals for the same fact (measured on a
+    real acceptance run).  Anything channel-level must be named channel-level.
     """
 
     items = tuple(getattr(findings_section, "items", ()) or ())
@@ -1631,6 +1698,53 @@ def _category_family(category: str) -> frozenset[str]:
     return _CATEGORY_FAMILIES.get(key, frozenset({key}))
 
 
+def _category_family_label(family: frozenset[str]) -> str:
+    """Stable single label for a category family (used as a dedupe key)."""
+
+    return sorted(family)[0] if family else ""
+
+
+def _merge_finding_instance_rows(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
+    """Collapse two report rows that describe the same endpoint instance.
+
+    Keeps the more heavily evidenced wording and unions the evidence, so
+    merging never loses a reference; records how many source rows collapsed so
+    the report stays auditable.
+    """
+
+    merged = dict(base)
+    for key in ("evidence_ids", "artifact_uris", "host_proof_refs"):
+        combined = [
+            *list(base.get(key) or []),
+            *list(extra.get(key) or []),
+        ]
+        merged[key] = list(dict.fromkeys(str(item) for item in combined))
+    if len(extra.get("evidence_ids") or []) > len(base.get("evidence_ids") or []):
+        for key in (
+            "title",
+            "description",
+            "poc",
+            "repro",
+            "test_tool",
+            "test_command",
+            "param",
+            "method",
+            "finding_id",
+        ):
+            if extra.get(key):
+                merged[key] = extra[key]
+    if _risk_rank(str(extra.get("risk_level") or "info")) > _risk_rank(
+        str(base.get("risk_level") or "info")
+    ):
+        merged["risk_level"] = extra.get("risk_level") or merged.get("risk_level")
+        merged["risk_label"] = extra.get("risk_label") or merged.get("risk_label")
+    merged["verified"] = bool(base.get("verified") or extra.get("verified"))
+    merged["instance_count"] = int(base.get("instance_count") or 1) + int(
+        extra.get("instance_count") or 1
+    )
+    return merged
+
+
 def _is_unauth_access_claim(finding: Any) -> bool:
     title = str(getattr(finding, "title", "") or "").lower()
     return any(
@@ -1745,12 +1859,15 @@ def _vulnerability_findings_section(
         target = _normalized_report_url(str(row.get("target") or ""))
         if target:
             confirmed_cover.setdefault(target, []).append(_category_family(str(row.get("category") or "")))
-    seen: set[tuple[str, str]] = set()
+    # One endpoint instance is one row: the same module described as
+    # "X module at /path/", "X (signal confirmed)" and "X readback" used to
+    # occupy three rows (the dedupe key was the exact category string plus the
+    # raw URL, so a different query string or a reworded category made a new
+    # row).  Rows now collapse on (category family, endpoint path) -- the query
+    # string and the model's wording are not identities -- and the merge keeps
+    # the best evidence plus an explicit instance count.
+    instance_index: dict[tuple[str, str], int] = {}
     for finding in candidate_findings:
-        key = (str(getattr(finding, "category", "") or "").lower(), str(getattr(finding, "url", "") or "").lower())
-        if key in seen:
-            continue
-        seen.add(key)
         url = str(getattr(finding, "url", "") or "")
         normalized = _normalized_report_url(url)
         family = _category_family(str(getattr(finding, "category") or ""))
@@ -1769,7 +1886,17 @@ def _vulnerability_findings_section(
                 path = normalized
             if path in auth_gated_paths:
                 continue
-        rows.append(_candidate_finding_row(finding, response_language, host_validation_findings))
+        row = _candidate_finding_row(finding, response_language, host_validation_findings)
+        instance_key = (
+            _category_family_label(family) or str(row.get("category") or "").lower(),
+            normalized or str(row.get("target") or "").lower(),
+        )
+        existing = instance_index.get(instance_key)
+        if existing is None:
+            instance_index[instance_key] = len(rows)
+            rows.append(row)
+            continue
+        rows[existing] = _merge_finding_instance_rows(rows[existing], row)
     rows.sort(key=lambda item: -_risk_rank(str(item.get("risk_level") or "info")))
     confirmed = sum(1 for item in rows if item.get("verified"))
     downgraded = [item for item in rows if str(item.get("downgrade_reason") or "")]

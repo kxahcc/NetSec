@@ -513,6 +513,7 @@ from .app_helpers import (
     _write_host_agent_context_file,
     _write_json_file,
     _live_report_cache,
+    web_probe_session_binding,
 )
 from .app_models import (
     ActionRequestProposalRequest,
@@ -12147,6 +12148,18 @@ def _schedule_web_surface_retry(engagement_id: str, actor: str, runtime: Any) ->
     ).start()
 
 
+def _has_auth_session_unavailable_event(engagement_id: str, runtime: Any) -> bool:
+    """True once this engagement has recorded that the crawl ran anonymously."""
+
+    try:
+        return any(
+            event.event_type == "web_surface.auth_session_unavailable"
+            for event in runtime.active_store.list_events(engagement_id)
+        )
+    except Exception:  # noqa: BLE001 - the guard is advisory only
+        return False
+
+
 def _run_web_surface_bootstrap(engagement_id: str, actor: str, runtime: Any) -> None:
     selected_asset_ids: tuple[str, ...] = ()
     try:
@@ -12298,6 +12311,35 @@ def _run_web_surface_bootstrap(engagement_id: str, actor: str, runtime: Any) -> 
         runner = LocalWebSurfaceCommandRunner()
         artifact_store = WebSurfaceArtifactStore()
         selected_asset_ids = tuple(asset.asset_id for asset in probe_assets)
+        # An authenticated target only reveals its endpoint set to a session
+        # that is already logged in.  Bind the durable browser session (if the
+        # platform has one for this origin) into every probe of this batch, and
+        # when there is none say so instead of crawling anonymously and
+        # presenting a login-wall surface as the whole surface.
+        web_probe_session = web_probe_session_binding(
+            engagement_id,
+            probe_assets,
+            browser_session_store=getattr(runtime, "active_browser_session_store", None),
+        )
+        if web_probe_session["reason"] and not _has_auth_session_unavailable_event(engagement_id, runtime):
+            try:
+                runtime.active_store.append_event(
+                    engagement_id,
+                    event_type="web_surface.auth_session_unavailable",
+                    actor=actor,
+                    payload={
+                        "schema_version": "netsec.web_surface_auth_session/1",
+                        "origin": str(web_probe_session.get("origin") or ""),
+                        "reason": str(web_probe_session["reason"]),
+                        "note": (
+                            "Web surface probing continues unauthenticated; endpoints behind the "
+                            "login gate can only be covered after a browser session with cookies "
+                            "is recorded for this origin."
+                        ),
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 - the note must not fail the probe
+                logging.getLogger(__name__).warning("auth_session_unavailable event failed: %s", exc)
         with _web_surface_bootstrap_lock:
             in_flight.update(selected_asset_ids)
         try:
@@ -12371,6 +12413,8 @@ def _run_web_surface_bootstrap(engagement_id: str, actor: str, runtime: Any) -> 
                             include_nuclei_safe=True,
                             include_naabu=include_port_lane,
                             include_nmap=include_port_lane,
+                            session_cookies=web_probe_session["cookies"],
+                            session_headers=web_probe_session["headers"],
                         ),
                         agent_context=agent_context.model_dump(mode="json"),
                     )

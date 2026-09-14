@@ -38,6 +38,8 @@ from netsec_v2_contracts import (
     ToolResultFreshness,
     WebServiceObservation,
     WebSurface,
+    canonical_endpoint,
+    endpoint_origin,
     require_asset_approved,
     require_stage1_action_allowed,
 )
@@ -105,6 +107,20 @@ class WebSurfaceProbeProfile(BaseModel):
     include_naabu: bool = False
     include_nmap: bool = False
     nuclei_safe_policy: NucleiSafeTemplatePolicy = Field(default_factory=NucleiSafeTemplatePolicy)
+    # A crawl discovers endpoints; it does not describe them.  After the first
+    # pass, every endpoint that was discovered but never requested is probed
+    # once (status/title/location) so that "found by the crawler" and "looked
+    # at by a tool" cannot be confused.  The bound keeps a large crawl from
+    # turning into an unbounded sweep.
+    include_endpoint_closure: bool = True
+    endpoint_closure_max_targets: int = Field(default=40, ge=0, le=200)
+    # Cookies/headers of an already-authenticated session for this target.
+    # Login-wall targets expose their real endpoint set only to an
+    # authenticated crawler, so the session is a probe *input*, not a per-tool
+    # special case.  Stored as (name, value) pairs so the frozen profile stays
+    # hashable.
+    session_cookies: tuple[tuple[str, str], ...] = Field(default_factory=tuple)
+    session_headers: tuple[tuple[str, str], ...] = Field(default_factory=tuple)
 
 
 class WebSurfaceProbeCommand(BaseModel):
@@ -626,7 +642,16 @@ class WebSurfaceProbeWorker:
         has_successful_observation = False
         relation_hints: list[WebSurfaceRelationHint] = []
         findings: list[CandidateFinding] = []
-        for command in commands:
+
+        def _execute_command(command: WebSurfaceProbeCommand) -> None:
+            """Run one planned command and fold its parsed output in.
+
+            Shared by the first pass and the endpoint-closure pass so both
+            produce the same evidence refs, tool envelopes and repaired
+            failures.
+            """
+
+            nonlocal has_successful_observation
             result = self.runner.run(command)
             results.append(result)
             failure: WebSurfaceCommandFailure | None = None
@@ -685,6 +710,26 @@ class WebSurfaceProbeWorker:
                 relation_hints.extend(parsed.relation_hints)
                 findings.extend(parsed.candidate_findings)
             warnings.extend(parsed.warnings)
+
+        for command in commands:
+            _execute_command(command)
+        # First pass done: the crawl told us which endpoints exist.  Close the
+        # loop by probing the ones no command has requested yet, so "the
+        # crawler saw it" can never be mistaken for "we looked at it".
+        closure_commands: tuple[WebSurfaceProbeCommand, ...] = ()
+        if profile.include_endpoint_closure and profile.endpoint_closure_max_targets > 0:
+            closure_commands = _endpoint_closure_commands(
+                asset,
+                target,
+                surface=_merge_web_surfaces(surface_fragments),
+                already_requested=_requested_endpoints(commands),
+                profile=profile,
+                selected_tools=set(profile.tool_names),
+            )
+            for command in closure_commands:
+                _execute_command(command)
+        all_commands = (*commands, *closure_commands)
+        commands = all_commands
         web_surface = _merge_web_surfaces(surface_fragments)
         relations = tuple(
             _dedupe_relations(
@@ -1638,6 +1683,7 @@ def _commands_for_asset(
     profile: WebSurfaceProbeProfile,
 ) -> Iterable[WebSurfaceProbeCommand]:
     selected = set(profile.tool_names)
+    session_args = _session_header_args(profile)
     urls = _candidate_urls(target)
     host = _host_for_tools(target)
     if profile.include_httpx and _tool_enabled("httpx", selected):
@@ -1661,6 +1707,7 @@ def _commands_for_asset(
                     str(profile.httpx_timeout_seconds),
                     "-retries",
                     "0",
+                    *session_args,
                 ),
                 evidence_hint=f"web-surface://{asset.asset_id}/httpx/{url}",
             )
@@ -1683,6 +1730,7 @@ def _commands_for_asset(
                     str(profile.httpx_timeout_seconds),
                     "-retries",
                     "0",
+                    *session_args,
                 ),
                 evidence_hint=f"web-surface://{asset.asset_id}/httpx/{url}",
             )
@@ -1728,7 +1776,7 @@ def _commands_for_asset(
             yield WebSurfaceProbeCommand(
                 tool_name="katana",
                 asset_id=asset.asset_id,
-            argv=("katana", "-u", url, "-jsonl", "-silent"),
+                argv=("katana", "-u", url, "-jsonl", "-silent", *session_args),
                 evidence_hint=f"web-surface://{asset.asset_id}/katana/{url}",
             )
     if profile.include_nuclei_safe and _tool_enabled("nuclei_safe", selected):
@@ -1743,6 +1791,7 @@ def _commands_for_asset(
                     "-jsonl",
                     "-silent",
                     *profile.nuclei_safe_policy.command_args(),
+                    *session_args,
                 ),
                 evidence_hint=f"web-surface://{asset.asset_id}/nuclei-safe/{url}",
             )
@@ -1756,6 +1805,134 @@ def _approved_assets(assets: Sequence[Asset]) -> list[Asset]:
             raise ContractViolation(f"asset {asset.asset_id} must be approved")
         approved.append(asset)
     return approved
+
+
+def _session_header_args(profile: WebSurfaceProbeProfile) -> tuple[str, ...]:
+    """``-H`` arguments carrying the authenticated session, if one is bound.
+
+    Applied to every header-capable probe (httpx/katana/nuclei) so an
+    authenticated crawl sees the same endpoint set an operator would, without
+    each tool growing its own cookie logic.
+    """
+
+    args: list[str] = []
+    cookies = tuple((str(name), str(value)) for name, value in profile.session_cookies if str(name).strip())
+    if cookies:
+        args.extend(("-H", "Cookie: " + "; ".join(f"{name}={value}" for name, value in cookies)))
+    for name, value in profile.session_headers:
+        header = f"{str(name).strip()}: {str(value).strip()}".strip()
+        if header and header != ":":
+            args.extend(("-H", header))
+    return tuple(args)
+
+
+def _requested_endpoints(commands: Iterable[WebSurfaceProbeCommand]) -> set[str]:
+    """Endpoints a planned command actually requests.
+
+    Derived from the argv rather than from the asset target, so a command that
+    probes a specific discovered path counts for that path and nothing else.
+    """
+
+    requested: set[str] = set()
+    for command in commands:
+        for token in command.argv:
+            canonical = canonical_endpoint(str(token))
+            if canonical:
+                requested.add(canonical)
+    return requested
+
+
+def _endpoint_closure_targets(
+    target: str,
+    surface: WebSurface,
+    *,
+    already_requested: set[str],
+    limit: int,
+) -> tuple[str, ...]:
+    """Discovered endpoints of ``surface`` that no command has requested yet.
+
+    The crawl output is the only source: whatever the tools actually observed
+    becomes a bounded, deterministic follow-up probe list.  Cross-origin URLs
+    are dropped - Stage 1 must not start walking off the approved target.
+    """
+
+    if limit <= 0:
+        return ()
+    origin = endpoint_origin(target)
+    if not origin:
+        return ()
+    candidates: list[str] = []
+    for value in (*surface.urls, *surface.api_endpoints, *surface.upload_endpoints):
+        text = str(value or "").strip()
+        if text:
+            candidates.append(text)
+    for value in (*surface.observed_paths, *surface.admin_interfaces, *surface.login_interfaces):
+        text = str(value or "").strip()
+        if not text:
+            continue
+        candidates.append(text if "://" in text else f"{origin}{text}")
+
+    picked: list[str] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        canonical = canonical_endpoint(candidate)
+        if not canonical or canonical in seen or canonical in already_requested:
+            continue
+        if endpoint_origin(candidate) != origin:
+            continue
+        parsed = urlsplit(candidate)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            continue
+        seen.add(canonical)
+        picked.append(candidate)
+        if len(picked) >= limit:
+            break
+    return tuple(picked)
+
+
+def _endpoint_closure_commands(
+    asset: Asset,
+    target: str,
+    *,
+    surface: WebSurface,
+    already_requested: set[str],
+    profile: WebSurfaceProbeProfile,
+    selected_tools: set[str],
+) -> tuple[WebSurfaceProbeCommand, ...]:
+    """Liveness/title probes for endpoints the first pass discovered only."""
+
+    if not profile.include_httpx or not _tool_enabled("httpx", selected_tools):
+        return ()
+    targets = _endpoint_closure_targets(
+        target,
+        surface,
+        already_requested=already_requested,
+        limit=profile.endpoint_closure_max_targets,
+    )
+    return tuple(
+        WebSurfaceProbeCommand(
+            tool_name="httpx",
+            asset_id=asset.asset_id,
+            argv=(
+                "pd-httpx",
+                "-u",
+                url,
+                "-json",
+                "-silent",
+                "-title",
+                "-td=false",
+                "-status-code",
+                "-location",
+                "-timeout",
+                str(profile.httpx_timeout_seconds),
+                "-retries",
+                "0",
+                *_session_header_args(profile),
+            ),
+            evidence_hint=f"web-surface://{asset.asset_id}/httpx/{url}",
+        )
+        for url in targets
+    )
 
 
 def _surface_from_target(target: str) -> WebSurface:
