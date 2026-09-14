@@ -1777,7 +1777,22 @@ def _group_summaries(capabilities: tuple[AgentToolCapability, ...]) -> tuple[Age
 
 def _prompt_instructions(agent_role: AgentToolRole) -> tuple[str, ...]:
     common = (
-        "Specialist tools (sqlmap/ffuf/nuclei/zap/hydra/browser/arjun/katana/nmap/fscan) are exposed directly; call them by name with exact arguments. Use tool_search/tool_detail only for long-tail tools or exact schema review.",
+        # Awareness, not steering: measured on a URL-target acceptance run the
+        # agent called `curl_http_probe` 45 times while `httpx_probe` ran twice,
+        # because this list named only the exploitation specialists and omitted
+        # every enumeration/probing adapter -- so the model never learned they
+        # exist.  Each entry now says what the tool is *for*, which is what lets
+        # the model pick the right one instead of defaulting to raw HTTP.
+        "Specialist adapters are exposed directly; call them by name with exact arguments and prefer them over raw curl/kali_bash for the job they do: "
+        "httpx_probe (HTTP liveness, status, title, tech), tlsx_probe (TLS/certificate facts), "
+        "cdncheck_probe (CDN/WAF/cloud edge), subfinder_passive (passive subdomain discovery), "
+        "dnsx_probe (DNS resolution/records), naabu_port_scan (port discovery), "
+        "katana_crawl (crawl URLs/JS/forms), nuclei_fingerprint (template fingerprint), nuclei_safe_templates (safe template checks), "
+        "wafw00f_probe (WAF detection), whatweb_fingerprint (CMS/tech fingerprint), "
+        "ffuf_content_discovery (path/param discovery), sqlmap_* (injection proof), "
+        "zap_* (proxy/scan), hydra_* (credential testing), browser_verify/browser_challenge_solve (JS/login walls), "
+        "arjun_parameter_discovery (hidden params), nmap_* (service/version), fscan_* (internal sweep). "
+        "Use tool_search/tool_detail to discover the rest of the registry and exact schemas.",
         "Do not repeat failed tool calls without changing target, parameters, tool, timeout, or evidence objective.",
         "Missing tools should produce a repair/action candidate or local setup recommendation, not silent stopping.",
     )
