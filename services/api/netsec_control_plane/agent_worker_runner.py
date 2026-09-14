@@ -1072,7 +1072,13 @@ def _assemble_claimed_task_messages_and_tools(
     }
     stable_catalog = bool(config.stable_tool_catalog) or stable_tool_catalog_enabled()
     tools = native_tool_runtime_model_tools(include_knowledge=True)
-    if config.dynamic_bootstrap_tools:
+    # `dynamic_bootstrap_tools` itself decides whether the direct-tool schemas
+    # are appended, and it is not constant across the claims of a run (measured
+    # on eng_v2d_accept_20260914_dvwa_full_r5: one claim sent 32 tools -- the
+    # builtins alone -- while the surrounding claims sent 47, and that boundary
+    # credited 8,576/96,614 = 9%).  With the stable catalogue on, the payload must
+    # not depend on a per-claim switch: always include the pinned extension.
+    if config.dynamic_bootstrap_tools or stable_catalog:
         # The direct-tool schemas are derived from the *node-scoped* catalog in
         # this envelope, so the payload changed at every node transition -- and
         # because the provider serialises the tool payload *before* the messages,
