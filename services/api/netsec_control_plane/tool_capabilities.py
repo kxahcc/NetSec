@@ -1038,11 +1038,13 @@ def _build_platform_tool_inventory(
                 # schema -- measured on a URL-target run: the agent called
                 # `curl_http_probe` 45 times and `httpx_probe` twice, because
                 # nothing told it what the adapters do or when to use them.
-                description=_native_adapter_description(
-                    str(getattr(schema, "id", "") or getattr(schema, "tool_id", "") or ""),
-                    str(schema.description or ""),
-                ),
-                notes=schema.notes or schema.description,
+                # NOTE: this constructor is the platform tool *inventory* row
+                # (it has no `description` field); wiring the model-facing
+                # description belongs on AgentToolCapability further up.  An
+                # earlier attempt put `description=` here and made
+                # `GET /system/status` raise ValidationError, which is why it is
+                # reverted to the original single field.
+                notes=schema.description or schema.notes,
                 credential_mode=credential_mode or "ready",
                 missing_credentials=missing_credentials,
                 repair_hint=(

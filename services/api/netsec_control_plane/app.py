@@ -13,7 +13,7 @@ from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
-from typing import Any, Literal, Mapping, Sequence
+from typing import Any, Iterable, Literal, Mapping, Sequence
 from urllib.parse import parse_qs, quote, unquote, urlparse
 from uuid import uuid4
 from types import SimpleNamespace
@@ -1673,6 +1673,32 @@ def _live_report_cached(
         for key in list(_live_report_cache)[:64]:
             _live_report_cache.pop(key, None)
     return report
+
+def _report_material_signal(report: EngagementReportResponse) -> tuple:
+    """Finding-level signal used to decide whether a draft deserves a revision.
+
+    Revisions are frozen snapshots by design (`create_report_draft` freezes the
+    content and `transition_report` never mutates it), so "update in place" is
+    not available -- but re-minting a revision for every cosmetic/procedural
+    content diff is what produced, on a single Stage-1 run, 7 `report.draft_created`
+    events and 5 `report.superseded` ones.  Only a change in the *findings*
+    warrants a new frozen snapshot; process prose and counters do not.
+    """
+
+    by_id = {section.section_id: section for section in report.sections}
+    summary = by_id.get("summary")
+    highest_risk = "none"
+    candidates = 0
+    confirmed = 0
+    if summary is not None and summary.items:
+        row = summary.items[0]
+        highest_risk = str(row.get("highest_risk_level") or "none")
+        candidates = int(row.get("candidate_finding_count") or 0)
+        confirmed = int(row.get("confirmed_finding_count") or 0)
+    host_rows = len(by_id.get("host_validation").items) if by_id.get("host_validation") is not None else 0
+    web_rows = len(by_id.get("web_findings").items) if by_id.get("web_findings") is not None else 0
+    return (highest_risk, candidates, confirmed, web_rows, host_rows)
+
 
 def _report_result_signature(report: EngagementReportResponse) -> str:
     """Result-only fingerprint used to decide whether an open draft needs a
@@ -11837,6 +11863,13 @@ def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system", *, r
                 )
                 if _report_result_signature(prior) == _report_result_signature(live_refresh):
                     continue
+                # ...but a *finding-level* change is what earns a new frozen
+                # revision.  Process prose, counters and event growth change the
+                # signature on every stage boundary, which is how one Stage-1 run
+                # produced 7 `report.draft_created` / 5 `report.superseded`
+                # events.  Measured live on eng_v2d_accept_20260914_dvwa_full_r3.
+                if _report_material_signal(prior) == _report_material_signal(live_refresh):
+                    continue
                 _create_persisted_report_draft(
                     live_refresh,
                     actor_id=actor_id,
@@ -13335,7 +13368,7 @@ def _execute_engagement_agent_graph(
         request=request,
         graph_response=graph_response, runtime=runtime
     )
-    asm_depth_materialization = _materialize_asm_depth_after_graph_run(
+    _materialize_asm_depth_after_graph_run(
         engagement_id=engagement_id,
         request=request,
         graph_response=graph_response,
