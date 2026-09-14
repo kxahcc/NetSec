@@ -601,3 +601,45 @@ def test_report_header_states_the_deduped_category_count() -> None:
     assert "`3`" in markdown
     assert "Findings downgraded for insufficient evidence" in markdown
     assert "`1`" in markdown
+
+
+def test_finding_level_counts_are_derived_from_the_rows() -> None:
+    """Regression for the r6 report: header 43, metrics 45, rows 8.
+
+    One report said three different numbers for "how many findings were
+    confirmed": the header came from the channel-level host-validation rows, the
+    metrics candidate count from the assessment, and the deduplicated section
+    rows carried 8 `status=confirmed`.  The finding-level counts are derived from
+    the rows only, and a row with neither a status nor evidence is an
+    observation, not a finding.
+    """
+
+    from netsec_control_plane.reporting import ReportSection, _finding_level_counts
+
+    section = ReportSection(
+        section_id="vulnerability_findings",
+        title="Findings",
+        summary="",
+        items=(
+            {"title": "SQLi", "category": "sqli", "status": "confirmed", "verified": True, "evidence_ids": ["e1"]},
+            {"title": "XSS", "category": "xss", "status": "candidate", "verified": False, "evidence_ids": ["e2"]},
+            {"title": "XSS stored", "category": "xss", "status": "candidate", "verified": False, "evidence_ids": ["e3"]},
+            {
+                "title": "LFI",
+                "category": "lfi",
+                "verified": False,
+                "evidence_ids": ["e4"],
+                "downgrade_reason": "evidence_level_below_confirmation",
+            },
+            {"title": "DVWA module present behind auth gate", "category": "recon"},
+        ),
+    )
+    counts = _finding_level_counts(section)
+    assert counts["confirmed_finding_count"] == 1
+    assert counts["candidate_finding_count"] == 2
+    assert counts["observation_row_count"] == 1
+    assert counts["deduped_category_count"] == 4
+    assert counts["downgraded_finding_count"] == 1
+    assert counts["verified_finding_count"] == 1
+    # No section at all is a valid report state: zeros, never an exception.
+    assert _finding_level_counts(None)["confirmed_finding_count"] == 0

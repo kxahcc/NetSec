@@ -416,24 +416,13 @@ def build_engagement_report(
         (section for section in sections if section.section_id == "vulnerability_findings"),
         None,
     )
-    deduped_category_count = 0
-    downgraded_finding_count = 0
-    verified_finding_count = 0
-    if findings_section is not None:
-        deduped_category_count = len(
-            {
-                _category_family(str(item.get("category") or ""))
-                for item in findings_section.items
-                if str(item.get("category") or "").strip()
-            }
-        )
-        downgraded_finding_count = sum(
-            1 for item in findings_section.items if str(item.get("downgrade_reason") or "")
-        )
-        verified_finding_count = sum(1 for item in findings_section.items if item.get("verified"))
-    metrics["deduped_category_count"] = deduped_category_count
-    metrics["verified_finding_count"] = verified_finding_count
-    metrics["downgraded_finding_count"] = downgraded_finding_count
+    finding_counts = _finding_level_counts(findings_section)
+    confirmed_rows = finding_counts["confirmed_finding_count"]
+    candidate_rows = finding_counts["candidate_finding_count"]
+    observation_rows = finding_counts["observation_row_count"]
+    metrics["deduped_category_count"] = finding_counts["deduped_category_count"]
+    metrics["verified_finding_count"] = finding_counts["verified_finding_count"]
+    metrics["downgraded_finding_count"] = finding_counts["downgraded_finding_count"]
     # One source of truth for "how many findings were confirmed".
     #
     # The summary section row is built from the *assessment* (`confirmed` /
@@ -1081,6 +1070,49 @@ def _risk_level(severity_signal: str) -> str:
     if normalized in {"low", "info", "informational"}:
         return "low" if normalized == "low" else "info"
     return normalized or "info"
+
+
+def _finding_level_counts(findings_section: ReportSection | None) -> dict[str, int]:
+    """Finding-level counts, derived from the deduplicated finding rows only.
+
+    One source of truth for "how many were confirmed / candidates / observations
+    / distinct categories".  The report used to take the confirmed count from the
+    channel-level host-validation rows and the candidate count from the
+    assessment while the section below listed deduplicated findings, so a single
+    report could say 43, 45 and 8 for the same fact (measured on
+    eng_v2d_accept_20260914_dvwa_full_r6).  Anything channel-level must be named
+    channel-level.
+    """
+
+    items = tuple(getattr(findings_section, "items", ()) or ())
+
+    def _status(item: Any) -> str:
+        return str((item or {}).get("status") or "").strip().lower()
+
+    confirmed = sum(1 for item in items if _status(item) == "confirmed")
+    candidate = sum(1 for item in items if _status(item) == "candidate")
+    # No status and no evidence == a surface observation (e.g. "module present
+    # behind auth gate"), never a finding.
+    observation = sum(
+        1 for item in items if not _status(item) and not (item or {}).get("evidence_ids")
+    )
+    deduped_categories = len(
+        {
+            _category_family(str((item or {}).get("category") or ""))
+            for item in items
+            if str((item or {}).get("category") or "").strip()
+        }
+    )
+    downgraded = sum(1 for item in items if str((item or {}).get("downgrade_reason") or ""))
+    verified = sum(1 for item in items if (item or {}).get("verified"))
+    return {
+        "confirmed_finding_count": confirmed,
+        "candidate_finding_count": candidate,
+        "observation_row_count": observation,
+        "deduped_category_count": deduped_categories,
+        "downgraded_finding_count": downgraded,
+        "verified_finding_count": verified,
+    }
 
 
 def _summary_section(
