@@ -5153,19 +5153,19 @@ def _host_stage_turn_cap(host_stage_node: str, default_cap: int) -> int:
         "l1_service_recheck": 8,
         "l2_hypothesis_generation": 12,
         "web_existence_validation": 8,
-        "l3_safe_validation": 14,
+        "l3_safe_validation": 16,
         # web_access must fit: login-handling chain + per-channel deep probes
         # (sqlmap/ffuf/browser) + verdicts. 10 was exhausted by the auth chain
         # alone, leaving injection channels unprobed before the contract was
         # emitted.
-        "web_access_validation": 14,
+        "web_access_validation": 16,
         "host_evidence_judge": 8,
         "host_repair_reflection": 8,
         "host_report_recovery": 8,
-        "poc_strategy_selection": 14,
-        "command_primitive_verification": 16,
-        "l4_control_validation": 16,
-        "l5_impact_validation": 16,
+        "poc_strategy_selection": 16,
+        "command_primitive_verification": 20,
+        "l4_control_validation": 20,
+        "l5_impact_validation": 20,
     }
     return min(default_cap, caps.get(host_stage_node, default_cap))
 def _bounded_text(value: Any, limit: int) -> str:

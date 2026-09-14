@@ -3095,7 +3095,13 @@ def _run_claimed_task_impl(
             node_phase = str(task_metadata.get("phase") or task.get("phase") or "")
             repeated_proof_gap = (
                 node_phase in {"l4_control_validation", "l5_impact_validation"}
-                and auto_continue_count >= 2
+                # 3 segments, not 2: on the r6 acceptance run the L4/L5 nodes
+                # degraded to "limited conclusion" after two segments and the
+                # report ended with 8 confirmed against 6 candidates + 9
+                # evidence-bearing rows that never reached L4/L5 depth.  One more
+                # segment is what the proof loop needs to actually try the
+                # confirmation tools before the node is allowed to degrade.
+                and auto_continue_count >= 3
             )
             if repeated_proof_gap:
                 # Do not let the run agent replay a proof-loop node forever when
