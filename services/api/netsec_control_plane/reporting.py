@@ -429,6 +429,7 @@ def build_engagement_report(
     confirmed_rows = finding_counts["confirmed_finding_count"]
     candidate_rows = finding_counts["candidate_finding_count"]
     observation_rows = finding_counts["observation_row_count"]
+    unrated_rows = finding_counts["unrated_row_count"]
     metrics["deduped_category_count"] = finding_counts["deduped_category_count"]
     metrics["verified_finding_count"] = finding_counts["verified_finding_count"]
     metrics["downgraded_finding_count"] = finding_counts["downgraded_finding_count"]
@@ -463,10 +464,16 @@ def build_engagement_report(
         for item in finding_items
         if not str(item.get("status") or "").strip() and not item.get("evidence_ids")
     )
+    unrated_rows = sum(
+        1
+        for item in finding_items
+        if not str(item.get("status") or "").strip() and item.get("evidence_ids")
+    )
     metrics.setdefault("channel_level_candidate_count", metrics.get("candidate_finding_count"))
     metrics["confirmed_finding_count"] = confirmed_rows
     metrics["candidate_finding_count"] = candidate_rows
     metrics["observation_row_count"] = observation_rows
+    metrics["unrated_row_count"] = unrated_rows
     # The header row is built by `_summary_section` from the assessment, so it
     # kept printing 43 while the rows below carried 8.  Rebuild that row from the
     # same row-derived counts (the assessment numbers stay, explicitly named), so
@@ -483,6 +490,7 @@ def build_engagement_report(
         head["confirmed_finding_count"] = confirmed_rows
         head["candidate_finding_count"] = candidate_rows
         head["observation_row_count"] = observation_rows
+        head["unrated_row_count"] = unrated_rows
         return section.model_copy(update={"items": (head, *items[1:])})
 
     if isinstance(sections, tuple):
@@ -1169,6 +1177,13 @@ def _finding_level_counts(findings_section: ReportSection | None) -> dict[str, i
     observation = sum(
         1 for item in items if not _status(item) and not (item or {}).get("evidence_ids")
     )
+    # Evidence but no adjudicated status: the row was proven (or partially
+    # proven) and the level was never written.  Counting it as neither a finding
+    # nor an observation is what made the header numbers fail to add up to the
+    # row count, so it gets its own bucket and the four buckets partition rows.
+    unrated = sum(
+        1 for item in items if not _status(item) and (item or {}).get("evidence_ids")
+    )
     deduped_categories = len(
         {
             _category_family(str((item or {}).get("category") or ""))
@@ -1181,6 +1196,7 @@ def _finding_level_counts(findings_section: ReportSection | None) -> dict[str, i
     return {
         "confirmed_finding_count": confirmed,
         "candidate_finding_count": candidate,
+        "unrated_row_count": unrated,
         "observation_row_count": observation,
         "deduped_category_count": deduped_categories,
         "downgraded_finding_count": downgraded,
