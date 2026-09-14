@@ -47,7 +47,7 @@ from agent.storage.session import SessionStore
 from .agent_interrupts import agent_task_interrupt_requested, clear_agent_task_interrupt
 from .degradation import degradation_strategy_for
 from .provider_capabilities import probe_provider_capabilities
-from .tool_capabilities import stable_tool_catalog_enabled
+from .tool_capabilities import build_agent_tool_catalog, stable_tool_catalog_enabled
 from .worker_pool_runner import UrlLibJsonHttpClient
 from .runner_tool_mixins import _TestIdentityToolMixin, _AgentGraphToolMixin, _InteractionToolMixin, _AttackChainToolMixin, _KnowledgeToolMixin, _ToolInspectionMixin, _OnlineSearchMixin, _WebTrafficToolMixin, _BrowserSessionToolMixin, _PocToolMixin, _CveToolMixin, _GovernanceToolMixin, _SpaSnapshotToolMixin, _ZapToolMixin, _ApiContractToolMixin, _SelfBuiltToolMixin, _ExternalMcpToolMixin
 from .runner_helpers import (
@@ -719,6 +719,48 @@ _PERSISTED_SENT_MESSAGE_SHAS_KEY = "persisted_tool_loop_sent_message_shas"
 # provider serialises tools before messages, so a per-node tool payload makes
 # every node transition a full prefix-cache miss (see the tools build below).
 _PINNED_TOOL_CATALOG_KEY = "pinned_tool_catalog"
+# Process-level cache of the run-stable bootstrap catalogue (see the tools build
+# in `_assemble_claimed_task_messages_and_tools`).  Keyed by role + registry, it
+# makes the direct-tool payload byte-identical for every node of a run even
+# though the control plane hands each node its own node-scoped catalogue.
+_STABLE_BOOTSTRAP_CATALOG_CACHE: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+
+def _run_stable_bootstrap_catalog(
+    *, agent_role: str, tools_path: str, mcp_servers_path: str
+) -> dict[str, Any]:
+    """The pinned catalogue used to build the model tool payload for a run.
+
+    Measured on eng_v2d_accept_20260914_dvwa_full_r5 (host run-agent timeline):
+    the payload changed at node transitions (44 -> 38 -> 41 tools), and every
+    boundary that crossed such a change credited 54-71% of the prompt while the
+    one boundary with an unchanged payload credited 73%.  Tools serialise before
+    messages, so the change invalidates the whole cached prefix.  With
+    `stable_tool_catalog=True` the catalogue is phase-independent (it pins the
+    union of every node-scoped tool set), so building it once per role gives one
+    payload for the whole run without dropping any capability.
+    """
+
+    key = (str(agent_role), str(tools_path), str(mcp_servers_path))
+    cached = _STABLE_BOOTSTRAP_CATALOG_CACHE.get(key)
+    if cached is not None:
+        return cached
+    try:
+        catalog = build_agent_tool_catalog(
+            agent_role=agent_role,  # type: ignore[arg-type]
+            current_phase="web_surface_assessment",
+            tools_path=tools_path,
+            mcp_servers_path=mcp_servers_path,
+            max_tools=64,
+            stable_tool_catalog=True,
+        )
+        payload = catalog.model_dump(mode="json")
+    except Exception:  # noqa: BLE001 - fall back to the node-scoped envelope
+        return {}
+    if not isinstance(payload, dict) or not payload:
+        return {}
+    _STABLE_BOOTSTRAP_CATALOG_CACHE[key] = payload
+    return payload
 
 
 def _load_persisted_tool_loop_turns(task: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1043,22 +1085,13 @@ def _assemble_claimed_task_messages_and_tools(
         # capability while making the bytes identical for the whole run.
         bootstrap_envelope = envelope
         if stable_catalog:
-            _task_meta = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-            pinned_catalog = _task_meta.get(_PINNED_TOOL_CATALOG_KEY)
-            if isinstance(pinned_catalog, dict) and pinned_catalog:
+            pinned_catalog = _run_stable_bootstrap_catalog(
+                agent_role=str(task.get("agent_role") or "supervisor"),
+                tools_path=str(config.tools_path),
+                mcp_servers_path=str(getattr(config, "mcp_servers_path", "") or "configs/runtime.defaults.yaml"),
+            )
+            if pinned_catalog:
                 bootstrap_envelope = {**envelope, "tool_catalog": pinned_catalog}
-            elif isinstance(envelope.get("tool_catalog"), dict):
-                try:
-                    client.post_json(
-                        f"{task_path}:update",
-                        {
-                            "actor_id": config.actor_id,
-                            "status": None,
-                            "metadata": {_PINNED_TOOL_CATALOG_KEY: envelope.get("tool_catalog")},
-                        },
-                    )
-                except Exception:  # noqa: BLE001 - a failed pin only risks cache, never correctness
-                    pass
         tools.extend(_direct_model_tools(envelope=bootstrap_envelope, registry=runtime.registry, cap=64))
     # Strict providers reject duplicate function names. Built-in harness tools
     # must win over any catalog/registry row that shadows them, and every name
