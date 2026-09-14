@@ -1879,12 +1879,25 @@ class AgentWorkerDaemon:
         # starve active runs.  Task updated_at is refreshed by lease sweeps,
         # so the authoritative signal is the in-process completion tracker.
         if not (statuses & {"ready", "running", "waiting_user"}):
+            # A closed generation must still be advanced when the worker
+            # completion is old.  Measured live (eng_v2d_accept_20260914_dvwa_full_r3):
+            # a URL-target run parked at `stage1_summary` forever -- its only
+            # worker completions were more than 300s old, so every later poll
+            # returned here and the run was left with no executor at all (graph
+            # state: current_node=stage1_summary, stage1_completion_status=None,
+            # last_service_handler_node=None, while the handoff basis
+            # web_assessment_id + stage2_ready_asset_ids was already present).
+            # Retry on a slow cadence instead of giving up permanently; the
+            # no-op detector below still backs off a graph that keeps executing
+            # an already-complete node.
             if now - self._last_worker_completion_at.get(engagement_id, 0.0) > 300.0:
-                print(
-                    f"[daemon] idle-advance {engagement_id}: no recent worker completion, skip",
-                    flush=True,
-                )
-                return
+                if now - self._last_idle_graph_advance_at.get(engagement_id, 0.0) < 300.0:
+                    print(
+                        f"[daemon] idle-advance {engagement_id}: slow-cadence wait "
+                        f"(no recent worker completion)",
+                        flush=True,
+                    )
+                    return
         # A generation that ended with only failures must not trigger an
         # endless advance loop (observed: the graph re-materialized the same
         # failed task every 120s, flooding logs and blocking progress).
