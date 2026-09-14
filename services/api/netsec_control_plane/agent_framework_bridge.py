@@ -2211,10 +2211,38 @@ def _generation_has_active_tasks(task_records: tuple[dict[str, Any], ...]) -> bo
     )
 
 
+_HOST_ONLY_ASSET_ID_PREFIXES = ("asset_cidr_", "asset_ip_", "asset_service_", "asset_asn_")
+
+
+def _is_host_only_asset_id(asset_id: str) -> bool:
+    """True for assets the web-surface lane can never cover.
+
+    Stage-1 coverage is a *web* coverage question.  A CIDR / single IP / service
+    asset is a Stage-2 host target; counting it as missing web coverage makes
+    Stage 1 un-completable for any URL-target run that also carries a host root.
+    """
+
+    return str(asset_id or "").strip().lower().startswith(_HOST_ONLY_ASSET_ID_PREFIXES)
+
+
 def _stage1_completion(global_state: NetSecAgentGlobalState) -> tuple[str, str]:
     metadata = global_state.metadata if isinstance(global_state.metadata, dict) else {}
     stage2_ready = tuple(_strings(metadata.get("stage2_ready_asset_ids")))
-    unmeasured_web = tuple(_strings(metadata.get("web_coverage_missing_asset_ids")))
+    # Only web-capable assets can be "missing web coverage".  A bare IP / CIDR
+    # approved for direct host testing can never be covered by the web-surface
+    # lane, so requiring it made Stage 1 permanently "blocked": measured live
+    # (`eng_v2d_accept_20260914_dvwa_full_r3`) the approved set was
+    # [asset_cidr_..., asset_url_...] and `web_coverage_missing_asset_ids` held
+    # the CIDR, so `_stage1_completion` returned blocked on every pass and the
+    # graph ping-ponged `stage1_summary` <-> `report_recovery` (17 executions
+    # each) without ever creating a gate or a handoff -- while the URL-target
+    # path is exactly the one that goes through this node (direct-host intake
+    # calls prepare_host_runs itself and never asks).
+    unmeasured_web = tuple(
+        asset_id
+        for asset_id in _strings(metadata.get("web_coverage_missing_asset_ids"))
+        if not _is_host_only_asset_id(asset_id)
+    )
     if global_state.candidate_asset_ids:
         return "waiting_user", "Review and resolve every discovered candidate asset before Web/API assessment."
     if global_state.blockers:
