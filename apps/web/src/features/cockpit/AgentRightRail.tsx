@@ -243,9 +243,11 @@ export function AgentRightRail({
         <AgentGraphPanel engagementId={currentEngagementId} />
       ) : null}
 
-      {taskCreated ? (
-        <HttpExchangePanel engagementId={currentEngagementId} />
-      ) : null}
+      {/* The HTTP trail is a property of the engagement, not of the composer
+          state: gating it on `taskCreated` made it disappear after a refresh,
+          which lands the console in "new task" mode even when the selected
+          engagement has a finished run with recorded exchanges. */}
+      {currentEngagementId ? <HttpExchangePanel engagementId={currentEngagementId} /> : null}
 
       {debugSlot ? (
         <AdvancedSection title={L("generated.developerDiagnostics")} className="compact-advanced">

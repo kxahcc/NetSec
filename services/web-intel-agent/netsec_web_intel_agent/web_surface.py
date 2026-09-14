@@ -477,6 +477,7 @@ class WebSurfaceProbeWorker:
         *,
         profile: WebSurfaceProbeProfile | None = None,
         agent_context: WebAgentContextSummary | Mapping[str, Any] | None = None,
+        extra_probe_urls: Sequence[str] = (),
     ) -> WebSurfaceProbeRunResult:
         active_profile = profile or WebSurfaceProbeProfile()
         context_summary = summarize_web_agent_context(agent_context)
@@ -503,6 +504,9 @@ class WebSurfaceProbeWorker:
                 profile=active_profile,
                 run_id=run_id,
                 agent_context=context_summary,
+                extra_probe_urls=tuple(
+                    url for url in extra_probe_urls if str(url).strip()
+                ),
             )
 
         parallel_workers = max(1, active_profile.max_parallel_assets)
@@ -561,6 +565,7 @@ class WebSurfaceProbeWorker:
         profile: WebSurfaceProbeProfile,
         run_id: str,
         agent_context: WebAgentContextSummary | None,
+        extra_probe_urls: tuple[str, ...] = (),
     ) -> WebSurfaceProbeAssetResult:
         context_fingerprint = agent_context.context_fingerprint if agent_context is not None else None
         context_warnings: list[str] = []
@@ -726,6 +731,55 @@ class WebSurfaceProbeWorker:
         # First pass done: the crawl told us which endpoints exist.  Close the
         # loop by probing the ones no command has requested yet, so "the
         # crawler saw it" can never be mistaken for "we looked at it".
+        # Explicit closure targets supplied by the caller (the control plane
+        # passes the endpoints its coverage read model reports as "discovered
+        # but never requested", which includes endpoints found *after* this
+        # stage-1 crawl -- the crawler/agent discovers more later in the run).
+        # They are probed with the same bounded httpx sweep as the crawl-derived
+        # ones, so a discovered endpoint cannot stay unprobed just because it
+        # was found late.
+        requested_so_far = _requested_endpoints(commands)
+        explicit_closure: tuple[WebSurfaceProbeCommand, ...] = ()
+        if profile.include_httpx and extra_probe_urls:
+            explicit_targets: list[str] = []
+            seen_targets: set[str] = set()
+            for value in extra_probe_urls:
+                canonical = canonical_endpoint(value)
+                if not canonical or canonical in seen_targets or canonical in requested_so_far:
+                    continue
+                if endpoint_origin(value) != endpoint_origin(target):
+                    continue
+                seen_targets.add(canonical)
+                explicit_targets.append(value)
+                if len(explicit_targets) >= profile.endpoint_closure_max_targets:
+                    break
+            explicit_closure = tuple(
+                WebSurfaceProbeCommand(
+                    tool_name="httpx",
+                    asset_id=asset.asset_id,
+                    argv=(
+                        "pd-httpx",
+                        "-u",
+                        url,
+                        "-json",
+                        "-silent",
+                        "-title",
+                        "-td=false",
+                        "-status-code",
+                        "-location",
+                        "-timeout",
+                        str(profile.httpx_timeout_seconds),
+                        "-retries",
+                        "0",
+                        *_session_header_args(profile),
+                    ),
+                    evidence_hint=f"web-surface://{asset.asset_id}/httpx/{url}",
+                )
+                for url in explicit_targets
+            )
+            for command in explicit_closure:
+                _execute_command(command)
+            requested_so_far = _requested_endpoints(commands)
         closure_commands: tuple[WebSurfaceProbeCommand, ...] = ()
         if profile.include_endpoint_closure and profile.endpoint_closure_max_targets > 0:
             closure_commands = _endpoint_closure_commands(
@@ -738,7 +792,7 @@ class WebSurfaceProbeWorker:
             )
             for command in closure_commands:
                 _execute_command(command)
-        all_commands = (*commands, *closure_commands)
+        all_commands = (*commands, *explicit_closure, *closure_commands)
         commands = all_commands
         web_surface = _merge_web_surfaces(surface_fragments)
         relations = tuple(

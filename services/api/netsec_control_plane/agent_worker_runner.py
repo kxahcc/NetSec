@@ -939,7 +939,22 @@ def _persist_run_agent_transcript(
     # `_transcript_context_ceiling`), and the extra headroom means a long host run
     # finishes its node without compacting the transcript mid-claim.
     ceiling = int(max(0, max_context_tokens) * 0.9) or 100_000
-    bounded = _bound_persisted_turns(combined, ceiling)
+    # Measure before bounding.  The previous claim recorded the character count
+    # of the prompt the provider actually billed, so it can be converted with
+    # the observed ratio (~0.34 tokens/char for this prompt mix; measured on r8:
+    # 341,951 chars -> 104,830 tokens) instead of relying on a local estimate.
+    # While that measurement is still under the ceiling there is nothing to
+    # bound: keeping the transcript append-only is what preserves the provider
+    # prefix cache across the claim boundary.  r8 compacted on *every* boundary
+    # (15 boundaries, 812,970 re-billed characters) even though its largest real
+    # prompt was 104,830 of a 131,072 window.
+    sent_prompt_chars = safe_int((task.get("metadata") or {}).get(_PERSISTED_SENT_PROMPT_CHARS_KEY), default=0)
+    measured_tokens = int(sent_prompt_chars * 0.34) if sent_prompt_chars else 0
+    bounded = (
+        combined
+        if measured_tokens and measured_tokens < ceiling
+        else _bound_persisted_turns(combined, ceiling)
+    )
     if not bounded:
         return
     try:

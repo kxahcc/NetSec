@@ -377,6 +377,7 @@ from .app_helpers import (
     _READINESS_CACHE_MAX_AGE_SECONDS,
     _readiness_cache,
     _SAFE_RUNTIME_DISPATCH_WORKERS,
+    run_endpoint_coverage_closure,
     _actionable_agent_action_candidates,
     _action_request_effective_asset_ids,
     _accepted_evidence_ids_from_judgements,
@@ -3660,7 +3661,11 @@ def _inherit_host_mission_context(record: HostRunRecord, *, actor_id: str, activ
         inherited_skill_refs = tuple(
             dict.fromkeys((*record.handoff.skill_refs, *source_skill_refs, *current_skill_refs))
         )
-        if inherited_skill_refs or source_skill_event is not None:
+        # Emit whenever the mission actually carries Skill context: the UI shows
+        # "loaded skills" from the Host stage state, and without this event the
+        # selection was invisible in the stream (r8 showed three loaded skills
+        # and zero `agent_context.skills_selected` events).
+        if inherited_skill_refs:
             created.append(
                 active_store.append_event(
                     record.engagement_id,
@@ -17367,6 +17372,26 @@ def _run_host_stage_framework(
                     logger.exception(
                         "in-run host capability probe pass could not load the host run"
                     )
+                # Endpoint coverage closure: probe whatever the coverage read
+                # model reports as "discovered, never requested" before the
+                # model reviews channels.  Endpoints are still being discovered
+                # at this point (host-stage crawls, directory listings), and
+                # without this step a discovered endpoint (e.g. a module page
+                # behind an index) can stay unprobed for the whole run.
+                try:
+                    closure = run_endpoint_coverage_closure(
+                        store=runtime.active_store,
+                        engagement_id=engagement_id,
+                        actor=request.actor_id,
+                    )
+                    if int(closure.get("probed_endpoint_count") or 0):
+                        logger.info(
+                            "endpoint coverage closure probed %s endpoint(s) for %s",
+                            closure.get("probed_endpoint_count"),
+                            engagement_id,
+                        )
+                except Exception:  # noqa: BLE001 - closure must never block the node
+                    logger.exception("endpoint coverage closure failed")
                 if probe_host_run is not None:
                     try:
                         _host_run_capability_probe_pass(

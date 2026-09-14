@@ -131,6 +131,7 @@ from netsec_v2_contracts import (
 from netsec_web_intel_agent import build_asset_assessment_package
 
 from netsec_web_intel_agent import (
+    WebSurfaceArtifactStore,
     LocalWebSurfaceCommandRunner,
     WebSurfaceProbeCommand,
     WebSurfaceProbeProfile,
@@ -343,6 +344,7 @@ from .subagent_profiles import SubagentProfileRegistry
 from .readiness import ReadinessResponse
 from .operator_intake import build_operator_intake_plan
 from .reporting import EngagementReportResponse
+from .endpoint_coverage import build_endpoint_coverage
 
 __all__ = [
     '_ACCEPTED_EVIDENCE_JUDGEMENT_STATUSES',
@@ -949,6 +951,99 @@ def _bootstrap_disabled_for_tests() -> bool:
     """Allow deterministic unit tests to disable background scanner bootstraps."""
 
     return os.environ.get("NETSEC_TEST_DISABLE_BOOTSTRAP", "").strip().lower() in {"1", "true", "yes"}
+
+def run_endpoint_coverage_closure(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    actor: str,
+    limit: int = 40,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Probe the endpoints the coverage model reports as never requested.
+
+    Stage 1 already closes the crawl it performed itself.  Endpoints keep being
+    discovered *after* that (host-stage channel review, model-driven katana/ffuf,
+    directory listings read by the agent), and nothing closed them: on the r8
+    acceptance run 13 of 27 discovered endpoints were never probed -- including
+    `/vulnerabilities/captcha/`, which the report could only list as
+    "discovered but never requested".  This helper is that closure step, and it
+    is deliberately *generic*: it takes whatever the coverage read model says is
+    unprobed, probes it with the same bounded httpx sweep the Stage 1 worker
+    uses, and records the result through the normal assessment path so the event
+    stream, the report and the coverage numbers all see it.
+    """
+
+    from netsec_v2_contracts import AssetStatus, AssetType
+
+    assessment = store.get_web_assessment(engagement_id)
+    events = tuple(store.list_events(engagement_id))
+    coverage = build_endpoint_coverage(assessment, events)
+    unprobed = [str(url) for url in (coverage.get("unprobed_limited") or ()) if str(url).strip()]
+    if not unprobed:
+        return {"probed_endpoint_count": 0, "unprobed_before": int(coverage.get("unprobed_count") or 0), "asset_id": ""}
+
+    url_assets = [
+        asset
+        for asset in store.list_assets(engagement_id)
+        if asset.status is AssetStatus.APPROVED and asset.asset_type is AssetType.URL
+    ]
+    if not url_assets:
+        return {
+            "probed_endpoint_count": 0,
+            "unprobed_before": int(coverage.get("unprobed_count") or 0),
+            "asset_id": "",
+            "reason": "no approved URL asset to anchor the closure probe",
+        }
+    asset = url_assets[0]
+    targets = tuple(unprobed[: max(1, int(limit))])
+    profile = WebSurfaceProbeProfile(
+        dry_run=dry_run,
+        max_parallel_assets=1,
+        httpx_timeout_seconds=10,
+        include_httpx=True,
+        include_tlsx=False,
+        include_wafw00f=False,
+        include_cdncheck=False,
+        include_katana=False,
+        include_nuclei_safe=False,
+        include_naabu=False,
+        include_nmap=False,
+        # The crawl-derived closure is already covered by Stage 1; this call is
+        # about the endpoints handed in explicitly.
+        include_endpoint_closure=False,
+        endpoint_closure_max_targets=max(1, int(limit)),
+    )
+    runner = None if dry_run else LocalWebSurfaceCommandRunner()
+    artifact_store = None if dry_run else WebSurfaceArtifactStore()
+    probe_run = WebSurfaceProbeWorker(runner=runner, artifact_store=artifact_store).run(
+        (asset,),
+        profile=profile,
+        extra_probe_urls=targets,
+    )
+    assessed_asset_ids = _successful_web_surface_asset_ids(probe_run)
+    if assessed_asset_ids:
+        _record_web_surface_probe_assessment(
+            store=store,
+            engagement_id=engagement_id,
+            requested_asset_ids=(asset.asset_id,),
+            assessed_asset_ids=assessed_asset_ids,
+            probe_run=probe_run,
+            agent_context=None,
+            actor=actor,
+            extra_payload={
+                "endpoint_closure": True,
+                "endpoint_closure_targets": list(targets),
+                "unprobed_before": int(coverage.get("unprobed_count") or 0),
+            },
+        )
+    return {
+        "probed_endpoint_count": len(targets),
+        "unprobed_before": int(coverage.get("unprobed_count") or 0),
+        "asset_id": asset.asset_id,
+        "command_failure_count": len(probe_run.command_failures),
+    }
+
 
 def _successful_web_surface_asset_ids(probe_run: WebSurfaceProbeRunResult) -> tuple[str, ...]:
     """Return assets with planned coverage or at least one real observation.
