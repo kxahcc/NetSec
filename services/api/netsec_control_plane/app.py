@@ -7523,52 +7523,86 @@ def _remember_mission_report_scope(
         print(f"[report-scope-cache] {mission_id}: {type(exc).__name__}: {exc}", flush=True)
 
 
-def _normalize_report_text(value: Any) -> str:
-    """Fold a fact or a piece of prose into a comparable token string.
+def _report_section_body(markdown: str, heading: str) -> str:
+    """Text between ``heading`` and the next heading of the same/higher level."""
 
-    Used to check that the writer's prose really contains each row: whitespace,
-    punctuation, casing and URL decoration differ between the fact bundle and
-    the prose, and a naive substring test would reject valid reports.
+    index = markdown.find(heading)
+    if index < 0:
+        return ""
+    rest = markdown[index + len(heading) :]
+    # The report's own sub-sections are `### ...`, so only an `#`/`##` heading
+    # ends this section -- cutting at `###` would drop every finding entry.
+    match = re.search(r"^#{1,2}\s", rest, re.MULTILINE)
+    return rest[: match.start()] if match else rest
+
+
+def _count_finding_entries(section: str) -> int:
+    """Finding entries in a section: one per ``#### <n>. Title`` (or bare number).
+
+    Sub-section headings such as ``### 已确认漏洞`` sit between the section
+    heading and its entries and must not be counted as findings, otherwise a
+    dropped entry could be masked by an extra heading.
     """
 
-    text = str(value or "").lower()
-    text = re.sub(r"https?://", "", text)
-    text = re.sub(r"[^0-9a-z\u4e00-\u9fff]+", " ", text)
-    return " ".join(text.split())
+    level4 = len(re.findall(r"(?m)^####\s+\S", section))
+    numbered = len(re.findall(r"(?m)^\s*(?:\*\*)?\d+[.、)]\s*\S", section))
+    return max(level4, numbered)
 
 
-def _missing_report_rows(
+def _count_listed_items(section: str) -> int:
+    """Rows of a section's table, or its bullet/numbered lines, whichever is more."""
+
+    table_rows = 0
+    for line in section.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            continue
+        cells = stripped.strip("|").replace("|", "")
+        if cells.strip() and set(cells.strip()) <= set("-: "):
+            continue  # header separator
+        table_rows += 1
+    # the first counted row is the table header
+    table_rows = max(0, table_rows - 1)
+    bullets = len(re.findall(r"(?m)^\s*[-*+]\s+\S", section))
+    numbered = len(re.findall(r"(?m)^\s*\d+[.、)]\s+\S", section))
+    return max(table_rows, bullets, numbered)
+
+
+def _coverage_gaps(
     markdown: str,
-    rows: tuple[dict[str, Any], ...],
     *,
-    title_chars: int = 18,
-) -> list[str]:
-    """Rows the report claims to cover but does not actually mention.
+    findings_heading: str,
+    observations_heading: str,
+    expected_findings: int,
+    expected_observations: int,
+) -> str:
+    """What the prose is missing, as a sentence for the retry feedback.
 
-    A row matches when its normalised title appears, or a leading fragment of
-    that title does (the writer may shorten a heading), or its target *and* its
-    category both appear.  Anything else is reported back to the writer, which
-    then either writes the missing row or fixes its wording.
+    Deliberately **count-based, not title-based**: the writer is explicitly
+    allowed to rewrite titles professionally, so matching title text would
+    reject correct reports (measured: it rejected every attempt and forced the
+    deterministic fallback).  The format is contractual instead -- one entry per
+    finding, one row per observation -- and the counts are compared against the
+    fact bundle, which catches both omission and merging while staying
+    independent of wording.
     """
 
-    haystack = _normalize_report_text(markdown)
-    missing: list[str] = []
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        title = _normalize_report_text(row.get("title") or row.get("observation"))
-        target = _normalize_report_text(row.get("target"))
-        category = _normalize_report_text(row.get("category"))
-        if title and title in haystack:
-            continue
-        fragment = title[:title_chars]
-        if fragment and fragment in haystack:
-            continue
-        if target and category and target in haystack and category in haystack:
-            continue
-        if title:
-            missing.append(str(row.get("title") or row.get("observation"))[:70])
-    return missing
+    problems: list[str] = []
+    if expected_findings:
+        entries = _count_finding_entries(_report_section_body(markdown, findings_heading))
+        if entries < expected_findings:
+            problems.append(
+                f"漏洞发现章节只有 {entries} 条条目，事实上下文中为 {expected_findings} 条"
+                "（每条发现必须有独立编号条目，不得合并或省略）"
+            )
+    if expected_observations:
+        items = _count_listed_items(_report_section_body(markdown, observations_heading))
+        if items < expected_observations:
+            problems.append(
+                f"攻击面观测章节只有 {items} 条记录，事实上下文中为 {expected_observations} 条"
+                "（每条观测必须单独列出）"
+            )
+    return "；".join(problems)
 
 
 def _report_writer_full_markdown(
@@ -7591,15 +7625,14 @@ def _report_writer_full_markdown(
     counting or regex item counting is used.
     """
     evidence_set = {str(item) for item in (dossier.get("evidence_ids") or ()) if str(item)}
-    verified_findings = tuple(dossier.get("verified_findings") or ())
-    candidate_findings = tuple(dossier.get("candidate_findings") or ())
-    observation_rows = tuple(dossier.get("observations") or ())
     confirmed_total = len(dossier.get("verified_findings") or [])
     candidate_total = len(dossier.get("candidate_findings") or [])
-    observation_total = len(observation_rows)
+    observation_total = len(dossier.get("observations") or ())
     zh = response_language == "zh-CN"
 
     if kind == "results":
+        findings_heading = "## 漏洞发现"
+        observations_heading = "## 攻击面观测"
         system = (
             "你是资深渗透测试报告撰写者。请基于提供的事实上下文，一次性输出一份完整、专业、面向"
             "业务/运维读者的中文测试结果报告（Markdown）。\n"
@@ -7640,6 +7673,8 @@ def _report_writer_full_markdown(
             "## 判定反馈", "## 攻击面观测", "## 漏洞发现", "## 修复建议汇总",
         ]
         if not zh:
+            findings_heading = "## Vulnerability Findings"
+            observations_heading = "## Attack-Surface Observations"
             system = (
                 "You are a senior penetration-test report writer. Based on the factual context, "
                 "write one complete, professional, business/operations-facing English test report (Markdown).\n"
@@ -7685,6 +7720,8 @@ def _report_writer_full_markdown(
                 "## Vulnerability Findings", "## Remediation Summary",
             ]
     else:
+        findings_heading = ""
+        observations_heading = ""
         system = (
             "你是安全评估平台的过程审计报告撰写者。请基于提供的过程事实，一次性输出一份完整、人类可读的"
             "中文过程审计报告（Markdown）。\n"
@@ -7763,20 +7800,18 @@ def _report_writer_full_markdown(
                     f"自报覆盖与实际不符：事实为已确认 {confirmed_total}、候选 {candidate_total}，"
                     f"报告自报已确认 {m.group(1)}、候选 {m.group(2)}，请补全后重新输出完整报告"
                 )
-            # Per-item coverage: the counts can agree while an individual
-            # finding is missing (the writer merges two rows and adds a filler
-            # one).  Every row the report prints must be represented in the
-            # text, matched on the normalised title or on target+category.
-            missing = _missing_report_rows(
+            # Per-item coverage: the totals can agree while an individual row is
+            # missing (the writer merges two entries and adds a filler one), so
+            # the number of entries is checked against the fact bundle.
+            gaps = _coverage_gaps(
                 markdown,
-                (*verified_findings, *candidate_findings, *observation_rows),
+                findings_heading=findings_heading,
+                observations_heading=observations_heading,
+                expected_findings=confirmed_total + candidate_total,
+                expected_observations=observation_total,
             )
-            if missing:
-                raise ValueError(
-                    "以下条目在正文中没有出现（不得遗漏或合并）："
-                    + "、".join(missing[:6])
-                    + "，请逐条写入后重新输出完整报告"
-                )
+            if gaps:
+                raise ValueError(gaps + "。请补全后重新输出完整报告")
         # CVSS 3.1 sanity check: every rendered score must be a number in
         # [0, 10]; reject out-of-range scores so the report stays coherent.
         for _score_text in _re.findall(r"CVSS[^:：]*[:：]\s*(\d+(?:\.\d+)?)\s*[（(]", markdown):

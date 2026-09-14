@@ -1,13 +1,19 @@
-"""The model writes the narrative, so the platform has to verify it.
+"""The model writes the narrative, so the platform verifies it.
 
-Mature agent reports do not trust the writer: a complete fact bundle goes in,
-the output is checked against that bundle, and a deterministic rendering is the
-safety net.  These tests pin the two checks added here:
+Mature agent reporting does not trust the writer: a complete fact bundle goes
+in, the output is checked against that bundle, and the deterministic rendering
+is the safety net.  The checks here are deliberately **count-based, not
+title-based** -- the writer is explicitly allowed to rewrite titles
+professionally (a title-matching check was measured rejecting every attempt and
+forcing the fallback for a report whose content was actually complete).
+
+Two contracts are pinned:
 
 * the completeness self-report (`<!-- coverage: confirmed=N candidate=M -->`)
   is required, so the writer cannot silently skip it;
-* every row the report prints must actually appear in the prose -- matching on
-  the normalised title, a shortened heading, or target+category together.
+* the findings section carries one entry per finding and the observation
+  section one row per observation, so a merged or dropped row is caught
+  without depending on wording.
 """
 
 from __future__ import annotations
@@ -26,52 +32,50 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "agent-framework"))
 
 from netsec_control_plane.app import (  # noqa: E402
-    _missing_report_rows,
+    _count_finding_entries,
+    _count_listed_items,
+    _coverage_gaps,
+    _report_section_body,
     _report_writer_full_markdown,
 )
 
 
-def _row(title: str, *, target: str = "", category: str = "", verified: bool = True) -> dict:
+_COMPLETE_REPORT_ZH = (
+    "# 演示项目 测试报告\n\n"
+    "## 执行摘要\n完成。\n\n"
+    "## 范围与授权\n范围。\n\n"
+    "## 测试方法与限制\n方法。\n\n"
+    "## 判定反馈\n无证明通道。\n\n"
+    "## 攻击面观测\n"
+    "| 观测 | 类别 | 目标 | 参数 | 说明 | 下一步 |\n"
+    "| --- | --- | --- | --- | --- | --- |\n"
+    "| Technology fingerprint: Apache HTTP Server 2.4.25 | technology | http://app.test/ |  | 指纹 | 需要时取实证 |\n"
+    "| Apache Detection | technology | http://app.test/ |  | 指纹 | 需要时取实证 |\n\n"
+    "## 漏洞发现\n"
+    "### 已确认漏洞\n"
+    "#### 1. SQL 注入（/search id 参数）\n- 目标：http://app.test/search\n\n"
+    "### 候选发现与观察\n"
+    "#### 2. 存储型 XSS 候选（/guestbook）\n- 目标：http://app.test/guestbook\n\n"
+    "## 修复建议汇总\n修复。\n\n"
+)
+
+
+def _dossier(confirmed: int = 1, candidates: int = 1, observations: int = 2) -> dict:
     return {
-        "title": title,
-        "target": target,
-        "category": category,
-        "verified": verified,
+        "verified_findings": [
+            {"title": f"finding-{index}", "target": "http://app.test/search", "category": "sqli"}
+            for index in range(confirmed)
+        ],
+        "candidate_findings": [
+            {"title": f"candidate-{index}", "target": "http://app.test/guestbook", "category": "xss"}
+            for index in range(candidates)
+        ],
+        "observations": [
+            {"observation": f"observation-{index}", "target": "http://app.test/", "category": "technology"}
+            for index in range(observations)
+        ],
+        "evidence_ids": [],
     }
-
-
-def test_missing_rows_matches_normalised_titles() -> None:
-    rows = (
-        _row("SQL injection on /search (id parameter)"),
-        _row('XSS, "stored" on /guestbook'),
-    )
-    markdown = (
-        "# Report\n\n"
-        "### SQL injection on /search (id parameter)\n"
-        "confirmed...\n\n"
-        "### XSS stored on /guestbook\n"
-    )
-    assert _missing_report_rows(markdown, rows) == []
-
-
-def test_missing_rows_reports_the_row_that_was_dropped() -> None:
-    rows = (
-        _row("Command injection on /exec (ip parameter)"),
-        _row("Directory listing enabled on /files"),
-    )
-    markdown = "# Report\n\n### Command injection on /exec (ip parameter)\n"
-    missing = _missing_report_rows(markdown, rows)
-    assert missing == ["Directory listing enabled on /files"]
-
-
-def test_missing_rows_accepts_target_plus_category_formulation() -> None:
-    rows = (_row("Default credentials accepted", target="http://app.test/login.php", category="auth"),)
-    markdown = "# Report\n\n登录接口 http://app.test/login.php 存在 auth 类问题。\n"
-    assert _missing_report_rows(markdown, rows) == []
-
-
-def test_missing_rows_ignores_rows_without_a_title() -> None:
-    assert _missing_report_rows("# Report\n", ({"target": "http://app.test/"},)) == []
 
 
 class _FakeProvider:
@@ -86,62 +90,70 @@ class _FakeProvider:
         return SimpleNamespace(message={"content": self.content})
 
 
-def _dossier() -> dict:
-    return {
-        "verified_findings": [
-            {
-                "title": "SQL injection on /search (id parameter)",
-                "target": "http://app.test/search",
-                "category": "sqli",
-            }
-        ],
-        "candidate_findings": [],
-        "observations": [
-            {
-                "observation": "Technology fingerprint: Apache HTTP Server 2.4.25",
-                "target": "http://app.test/",
-                "category": "technology",
-            }
-        ],
-        "evidence_ids": [],
-    }
+def test_section_body_stops_at_the_next_heading() -> None:
+    markdown = "## 漏洞发现\nbody\n\n## 修复建议汇总\nother\n"
+    assert _report_section_body(markdown, "## 漏洞发现").strip() == "body"
 
 
-_SECTIONS_ZH = (
-    "# 演示项目 测试报告\n\n## 执行摘要\n完成。\n\n## 范围与授权\n范围。\n\n"
-    "## 测试方法与限制\n方法。\n\n## 判定反馈\n无证明通道。\n\n"
-    "## 攻击面观测\n| 观测 | 类别 | 目标 | 参数 | 说明 | 下一步 |\n| --- | --- | --- | --- | --- | --- |\n"
-    "| Technology fingerprint: Apache HTTP Server 2.4.25 | technology | http://app.test/ |  | 指纹 | 需要时取实证 |\n\n"
-    "## 漏洞发现\n### 已确认漏洞\n#### 1. SQL injection on /search (id parameter)\n- 目标：http://app.test/search\n\n"
-    "## 修复建议汇总\n修复。\n\n"
-)
+def test_counts_are_wording_independent() -> None:
+    assert _count_finding_entries("#### 1. 任意标题\n#### 2) 另一个标题\n") == 2
+    # a sub-section heading is not an entry: counting it would mask a dropped row
+    assert _count_finding_entries("### 已确认漏洞\n#### 1. 标题\n") == 1
+    assert _count_finding_entries("1. 标题\n2、标题\n") == 2
+    table = "| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n"
+    assert _count_listed_items(table) == 2
+    assert _count_listed_items("- one\n- two\n- three\n") == 3
+    assert _count_listed_items("some prose only\n") == 0
+
+
+def test_coverage_gap_is_reported_per_section() -> None:
+    gaps = _coverage_gaps(
+        _COMPLETE_REPORT_ZH,
+        findings_heading="## 漏洞发现",
+        observations_heading="## 攻击面观测",
+        expected_findings=3,  # one more than the prose has
+        expected_observations=2,
+    )
+    assert "漏洞发现" in gaps and "3" in gaps
+    assert "攻击面观测" not in gaps
 
 
 def test_coverage_comment_is_required() -> None:
-    provider = _FakeProvider(_SECTIONS_ZH)  # complete prose, no coverage comment
+    provider = _FakeProvider(_COMPLETE_REPORT_ZH)  # complete prose, no coverage comment
     with pytest.raises(ValueError) as excinfo:
         _report_writer_full_markdown(provider, _dossier(), "results", "zh-CN")
     assert "自报覆盖" in str(excinfo.value)
-    assert provider.calls == 3, "the writer must be given the feedback retries"
+    assert provider.calls == 3, "the writer must get the feedback retries"
 
 
-def test_missing_row_is_fed_back_and_blocks_acceptance() -> None:
-    prose_without_observation = _SECTIONS_ZH.replace(
-        "| Technology fingerprint: Apache HTTP Server 2.4.25 | technology | http://app.test/ |  | 指纹 | 需要时取实证 |\n",
+def test_missing_entry_is_fed_back_and_blocks_acceptance() -> None:
+    two_findings_but_one_entry = _COMPLETE_REPORT_ZH.replace(
+        "#### 2. 存储型 XSS 候选（/guestbook）\n- 目标：http://app.test/guestbook\n\n",
         "",
     )
     provider = _FakeProvider(
-        prose_without_observation + "<!-- coverage: confirmed=1 candidate=0 -->\n"
+        two_findings_but_one_entry + "<!-- coverage: confirmed=1 candidate=1 -->\n"
     )
     with pytest.raises(ValueError) as excinfo:
         _report_writer_full_markdown(provider, _dossier(), "results", "zh-CN")
-    assert "没有出现" in str(excinfo.value)
+    assert "漏洞发现" in str(excinfo.value)
 
 
-def test_complete_report_is_accepted() -> None:
+def test_dropped_observation_is_fed_back() -> None:
+    one_observation = _COMPLETE_REPORT_ZH.replace(
+        "| Apache Detection | technology | http://app.test/ |  | 指纹 | 需要时取实证 |\n",
+        "",
+    )
+    provider = _FakeProvider(one_observation + "<!-- coverage: confirmed=1 candidate=1 -->\n")
+    with pytest.raises(ValueError) as excinfo:
+        _report_writer_full_markdown(provider, _dossier(), "results", "zh-CN")
+    assert "攻击面观测" in str(excinfo.value)
+
+
+def test_complete_report_is_accepted_with_rewritten_titles() -> None:
     provider = _FakeProvider(
-        _SECTIONS_ZH + "<!-- coverage: confirmed=1 candidate=0 -->\n"
+        _COMPLETE_REPORT_ZH + "<!-- coverage: confirmed=1 candidate=1 -->\n"
     )
     markdown = _report_writer_full_markdown(provider, _dossier(), "results", "zh-CN")
-    assert "SQL injection on /search" in markdown
+    assert "SQL 注入" in markdown
     assert provider.calls == 1
