@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -699,6 +700,15 @@ def _fetch_channel_journal_summary(
 
 
 _PERSISTED_TRANSCRIPT_KEY = "persisted_tool_loop_transcript"
+# The sha of the prompt that was actually sent last in this task.  The durable
+# transcript alone cannot prove the *bytes* match: the prefix diagnostics compare
+# the new prompt against a baseline the runner rebuilds from the same inputs, so
+# they report a perfect prefix-extension by construction while the provider's
+# own counters disagree (measured live: claim boundaries credited 40-80% of the
+# prompt while in-claim calls credited 92-99%).  Recording the sent bytes is what
+# turns "the assembly is self-consistent" into "the assembly equals reality".
+_PERSISTED_SENT_PROMPT_SHA_KEY = "persisted_tool_loop_sent_prompt_sha"
+_PERSISTED_SENT_PROMPT_CHARS_KEY = "persisted_tool_loop_sent_prompt_chars"
 
 
 def _load_persisted_tool_loop_turns(task: dict[str, Any]) -> list[dict[str, Any]]:
@@ -860,6 +870,7 @@ def _persist_run_agent_transcript(
     if not bounded:
         return
     try:
+        sent_prompt = json.dumps(messages, ensure_ascii=False, separators=(",", ":"))
         client.post_json(
             f"{task_path}:update",
             {
@@ -867,6 +878,12 @@ def _persist_run_agent_transcript(
                 "status": None,
                 "metadata": {
                     _PERSISTED_TRANSCRIPT_KEY: bounded,
+                    # What actually went out, so the next claim can prove (or
+                    # disprove) that the rebuilt baseline equals reality.
+                    _PERSISTED_SENT_PROMPT_SHA_KEY: hashlib.sha256(
+                        sent_prompt.encode("utf-8")
+                    ).hexdigest()[:16],
+                    _PERSISTED_SENT_PROMPT_CHARS_KEY: len(sent_prompt),
                 },
             },
         )
@@ -939,6 +956,26 @@ def _assemble_claimed_task_messages_and_tools(
         if persisted_turns
         else None
     )
+    if claim_baseline_prompt is not None:
+        # Reality check for the append-only contract.  Everything above proves
+        # the *assembly* is self-consistent; only the recorded bytes of the
+        # previous request prove the provider saw the same prefix.  Measured
+        # live, the provider credited 40-80% at claim boundaries while the
+        # self-referential ratio read 1.0, so disagreement here is the signal
+        # that actually explains the miss.
+        recorded_sha = str((task.get("metadata") or {}).get(_PERSISTED_SENT_PROMPT_SHA_KEY) or "")
+        rebuilt_sha = hashlib.sha256(claim_baseline_prompt.encode("utf-8")).hexdigest()[:16]
+        recorded_chars = safe_int(
+            (task.get("metadata") or {}).get(_PERSISTED_SENT_PROMPT_CHARS_KEY), default=0
+        )
+        if recorded_sha and recorded_sha != rebuilt_sha:
+            print(
+                f"[runner] claim-boundary byte mismatch task={task.get('task_id')} "
+                f"sent={recorded_sha}/{recorded_chars} rebuilt={rebuilt_sha}/"
+                f"{len(claim_baseline_prompt)}; the rebuilt baseline is not the "
+                f"prompt the provider cached",
+                flush=True,
+            )
     messages.extend(_claim_tail_messages(task, dynamic_messages))
     assembly = {
         # Index where this claim's own volatile block starts; persistence must
