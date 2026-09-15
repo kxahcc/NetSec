@@ -451,6 +451,10 @@ class JudgementRecord(BaseModel):
 
     schema_version: str = LEDGER_SCHEMA_VERSION
     claim_id: str = Field(min_length=1)
+    #: ``declared`` when the producer named the claim (channel/finding id);
+    #: ``hashed`` when the id had to be derived from the claim text, which is
+    #: the case that makes a re-worded claim a new record (self-audit A-1).
+    claim_id_source: str = "hashed"
     claim_kind: str = CLAIM_KIND_OBSERVATION
     claim: str = ""
     target: str = ""
@@ -564,6 +568,14 @@ def _record_from_item(
     depth = depth_for_shapes(shapes) if status == STATUS_ACCEPTED else depth_for_shapes(shapes)
     return JudgementRecord(
         claim_id=claim_id_for(item, task_id=task_id),
+        claim_id_source=(
+            "declared"
+            if any(
+                str(item.get(key) or "").strip()
+                for key in ("claim_id", "channel_id", "finding_id", "hypothesis_id")
+            )
+            else "hashed"
+        ),
         claim_kind=claim_kind,
         claim=str(item.get("claim") or item.get("judgement") or item.get("summary") or "")[:600],
         target=str(
@@ -754,6 +766,12 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
         "schema_version": LEDGER_SCHEMA_VERSION,
         "claim_count": len(ledger.records),
         "skipped_entry_count": ledger.skipped_entry_count,
+        "declared_claim_id_count": sum(
+            1 for record in ledger.records.values() if record.claim_id_source == "declared"
+        ),
+        "hash_fallback_claim_count": sum(
+            1 for record in ledger.records.values() if record.claim_id_source == "hashed"
+        ),
         "finding_claim_count": kind_counts.get(CLAIM_KIND_FINDING, 0),
         "observation_claim_count": kind_counts.get(CLAIM_KIND_OBSERVATION, 0),
         "coverage_claim_count": kind_counts.get(CLAIM_KIND_COVERAGE, 0),
