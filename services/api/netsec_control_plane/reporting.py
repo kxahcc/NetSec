@@ -1916,7 +1916,8 @@ def _report_partial_state(
     """
 
     reasons: list[str] = []
-    for run in host_runs or ():
+    runs = tuple(host_runs or ())
+    for run in runs:
         status = str(getattr(getattr(run, "status", ""), "value", getattr(run, "status", "")) or "").lower()
         if status in {"completed", "succeeded", "failed", "cancelled"}:
             continue
@@ -1925,14 +1926,10 @@ def _report_partial_state(
             reasons.append(f"host run {run_id} is paused (resumable): {getattr(run, 'last_message', '') or 'budget or operator stop'}")
         else:
             reasons.append(f"host run {run_id} is still {status or 'open'}")
-    open_tasks = [
-        event
-        for event in events or ()
-        if str(getattr(event, "event_type", "") or "") == "agent_runtime.task_created"
-        and str(((getattr(event, "payload", None) or {}) if isinstance(getattr(event, "payload", None), dict) else {}).get("task", {}).get("status") or "") in {"ready", "planned", "running", "waiting_user"}
-    ]
-    if not reasons and open_tasks:
-        reasons.append(f"{len(open_tasks)} task materialisation(s) recorded without a terminal run")
+    if not runs:
+        # No deep-test run at all: the engagement has not reached its second
+        # stage, so this is a reconnaissance snapshot, not a result.
+        reasons.append("no host run has been recorded yet")
     return {
         "is_partial": bool(reasons),
         "partial_reason": "; ".join(reasons)[:400],

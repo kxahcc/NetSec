@@ -188,3 +188,41 @@ def test_a_finished_run_is_not_marked_partial() -> None:
     )
     assert report.is_partial is False
     assert report.partial_reason == ""
+
+
+def test_a_recon_only_engagement_is_partial() -> None:
+    """No deep-test run means the engagement has not reached stage 2.
+
+    The first version of this check looked at *task creation events* and counted
+    every task whose creation payload said ready/planned -- i.e. historical
+    creations, not currently open work -- so a finished run (r11) reported
+    "29 task materialisation(s) without a terminal run" and was called partial.
+    Partialness follows the runs' own terminal state.
+    """
+
+    from netsec_control_plane.app import _build_flow_state
+    from netsec_control_plane.engagements import EngagementCreateRequest
+    from netsec_control_plane.reporting import build_engagement_report
+
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-recon-only", root_domains=("target.test",))
+    )
+    events = tuple(store.list_events(engagement.engagement_id))
+    report = build_engagement_report(
+        engagement=engagement,
+        assets=store.list_assets(engagement.engagement_id),
+        assessment=store.get_web_assessment(engagement.engagement_id),
+        host_runs=(),
+        events=events,
+        flow_state=_build_flow_state(
+            engagement.engagement_id,
+            assets=store.list_assets(engagement.engagement_id),
+            assessment=store.get_web_assessment(engagement.engagement_id),
+            host_runs=(),
+            model_provider=None,
+            events=events,
+        ),
+    )
+    assert report.is_partial is True
+    assert "no host run" in report.partial_reason
