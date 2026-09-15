@@ -202,7 +202,7 @@ def check_completion(
         )
     for channel in state.channels.values():
         record = _ledger_record_for_channel(ledger, channel)
-        if record is not None and record.accepted:
+        if record is not None and record.accepted_finding:
             continue
         required = required_depth_for(definitions, coverage_depth, channel.category)
         if not _channel_ready(channel, required):
@@ -213,7 +213,11 @@ def check_completion(
                 "required_depth": required,
             }
             if record is not None:
-                blocker["reason"] = f"ledger_{record.status}"
+                blocker["reason"] = (
+                    "ledger_observation_only"
+                    if record.accepted
+                    else f"ledger_{record.status}"
+                )
                 blocker["ledger_missing"] = list(record.missing)
             blockers.append(blocker)
     return (not blockers, tuple(blockers))
@@ -314,9 +318,14 @@ def channel_terminal_states(
             row["verdict_source"] = "ledger"
             row["ledger_status"] = record.status
             row["ledger_missing"] = list(record.missing)
-            if record.status == "accepted":
+            if record.accepted_finding:
                 row["terminal_state"] = CONFIRMED_TERMINAL
                 row["terminal_reason"] = ""
+            elif record.accepted:
+                # A confirmed *observation* ("the target is reachable") does not
+                # close an attack channel: channels are class-level claims.
+                row["terminal_state"] = UNRESOLVED_TERMINAL
+                row["terminal_reason"] = "ledger_observation_only"
             elif record.status == "refuted":
                 row["terminal_state"] = REFUTED_TERMINAL
                 row["terminal_reason"] = record.reason or "ledger_refuted"
