@@ -456,6 +456,7 @@ class JudgementRecord(BaseModel):
     record_type: str = "judgement"
     applicability: dict[str, Any] | None = None
     skill_contract: dict[str, Any] | None = None
+    subagent_usage: dict[str, Any] | None = None
     #: ``declared`` when the producer named the claim (channel/finding id);
     #: ``hashed`` when the id had to be derived from the claim text, which is
     #: the case that makes a re-worded claim a new record (self-audit A-1).
@@ -698,6 +699,23 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
         # model with its basis (review 03 §4.10).  They live in the same ledger
         # so "who decided this" has exactly one answer.
         metadata = body.get("metadata")
+        for raw in (metadata.get("subagent_usage") if isinstance(metadata, Mapping) else ()) or ():
+            if not isinstance(raw, Mapping):
+                continue
+            task_id = str(raw.get("task_id") or raw.get("subagent_task_id") or "").strip()
+            if not task_id:
+                continue
+            key = f"subagent_usage:{task_id}"
+            ledger.records[key] = JudgementRecord(
+                claim_id=key,
+                record_type="subagent_usage",
+                claim_kind=CLAIM_KIND_COVERAGE,
+                claim=f"parent decision about sub-agent {task_id}",
+                status=STATUS_ACCEPTED,
+                decided_by="model",
+                decided_at=decided_at,
+                subagent_usage=dict(raw),
+            )
         if isinstance(metadata, Mapping) and isinstance(metadata.get("skill_contract"), Mapping):
             # Per-turn skill contract (review 06 §4.1): the model states what it
             # was required, recommends (with basis), loads, and rejects (with

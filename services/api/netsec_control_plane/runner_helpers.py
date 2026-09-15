@@ -2666,6 +2666,11 @@ def _initial_messages_parts(
                         + _json.dumps(knowledge_evidence.get("unknown_result_shape"), ensure_ascii=False)[:300]
                     )
                 guidance_lines.append("== 知识依据（本轮可用） ==\n" + "\n".join(lines))
+            guidance_lines.append(
+                "子 agent 结果交接：收到子 agent 的发现/结论后，请在你的结构化输出 metadata 里给出 "
+                "subagent_usage = [{task_id, decision: accepted|rejected|escalated, reason}]，"
+                "逐条写清采纳/拒绝及理由；只记录不处置的结果不会进入台账与报告。"
+            )
             if guidance_lines:
                 dynamic_messages.append(
                     {

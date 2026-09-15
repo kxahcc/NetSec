@@ -46,6 +46,7 @@ from .skill_usage import build_skill_usage
 from .knowledge_usage import build_knowledge_usage
 from .applicability import build_applicability, summarize_applicability
 from .class_coverage import classes_for_input
+from .subagent_lifecycle import collect_subagents, summarize_subagents
 from .judgement_ledger import (
     CLAIM_KIND_FINDING as LEDGER_KIND_FINDING,
     STATUS_ACCEPTED as LEDGER_STATUS_ACCEPTED,
@@ -619,6 +620,19 @@ def build_engagement_report(
     metrics["zero_skill_contract_turns"] = _ledger_summary_for_coverage.get(
         "zero_skill_contract_turns", True
     )
+    # Sub-agent lifecycle (Wave 6 §4.4): creating a sub-agent is not the same as
+    # executing it, and executing it is not the same as using its result.
+    _subagent_decisions = [
+        record.subagent_usage
+        for record in ledger_for_events_cached(engagement.engagement_id, events).records.values()
+        if record.record_type == "subagent_usage" and record.subagent_usage
+    ]
+    _subagents = summarize_subagents(collect_subagents(events), _subagent_decisions)
+    metrics["subagent_spawned_count"] = _subagents["subagent_spawned_count"]
+    metrics["subagent_executed_count"] = _subagents["subagent_executed_count"]
+    metrics["subagent_never_executed_count"] = _subagents["subagent_never_executed_count"]
+    metrics["subagent_results_reported_count"] = _subagents["subagent_results_reported_count"]
+    metrics["unconsumed_subagent_result_count"] = _subagents["unconsumed_subagent_result_count"]
     # One source of truth for "how many findings were confirmed".
     #
     # The summary section row is built from the *assessment* (`confirmed` /
