@@ -32,6 +32,7 @@ from agent.integrations.mcp import (
     mcp_tools_to_deepseek_tools,
 )
 from netsec_v2_contracts import ToolResourceReadResponse
+from .claim_registry import PROOF_CHANNEL_BINDING_KEYS, PROOF_OBJECT_KEYS
 from .external_policy import load_tool_policy
 from .context_planner import _required_tool_ids
 from .probe_spec_registry import normalize_probe_spec_lists, probe_spec_execution_mode
@@ -3187,29 +3188,6 @@ def _channel_verdict_coverage_keys(verdicts: Any) -> tuple[set[str], set[str]]:
     return refuted, unresolved
 
 
-#: Keys on a proof object that name the channel the proof validates.  This is
-#: the structured substitute for the deleted "same class word" match: the model
-#: says which channel it is about instead of the platform guessing from text.
-_PROOF_CHANNEL_BINDING_KEYS: tuple[str, ...] = (
-    "channel_finding_id",
-    "channel_id",
-    "control_channel",
-    "finding_id",
-    "channel",
-)
-
-#: Proof objects whose declared channel binding closes a channel.  The key list
-#: mirrors the accepted shapes of the command-primitive / L4 / L5 workbenches.
-_PROOF_OBJECT_KEYS: tuple[str, ...] = (
-    "command_primitives",
-    "command_primitive_proofs",
-    "control_validations",
-    "l4_controls",
-    "impact_validations",
-    "l5_impacts",
-)
-
-
 def _proof_confirmed_channel_keys(
     parsed: dict[str, Any],
     structured_refs: dict[str, Any],
@@ -3244,17 +3222,17 @@ def _proof_confirmed_channel_keys(
     for name in ("command_primitive_refs", "l4_control_refs", "l5_impact_refs"):
         for ref in _strings(structured_refs.get(name)):
             add(ref)
-    for name in _PROOF_OBJECT_KEYS:
+    for name in PROOF_OBJECT_KEYS:
         for item in _dict_tuple(parsed.get(name)):
             add(item.get("id"))
-            for binding in _PROOF_CHANNEL_BINDING_KEYS:
+            for binding in PROOF_CHANNEL_BINDING_KEYS:
                 add(item.get(binding))
     for item in _dict_tuple(parsed.get("channel_verdicts")):
         if str(item.get("verdict") or item.get("status") or "").strip().lower() != "confirmed":
             continue
         if not str(item.get("evidence_ref") or item.get("evidence_refs") or "").strip():
             continue
-        for binding in _PROOF_CHANNEL_BINDING_KEYS:
+        for binding in PROOF_CHANNEL_BINDING_KEYS:
             add(item.get(binding))
     return keys
 

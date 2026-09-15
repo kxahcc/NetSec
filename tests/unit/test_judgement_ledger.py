@@ -539,6 +539,85 @@ def test_opened_but_unjudged_channels_are_not_negative_experience() -> None:
     assert collect_negative_records(ledger.records.values()) == ()
 
 
+def test_proof_refs_and_verdicts_are_recorded_without_granting_acceptance() -> None:
+    """A proof ref or a model "confirmed" verdict is not an accepted finding."""
+
+    ledger = ledger_from_events(
+        (
+            _registration_turn(
+                refs={"l4_control_refs": ["l4_control:sqli"]},
+                judgements=[],
+            ),
+            _Event(
+                "agent_runtime.host_stage_tool_loop_progress",
+                {
+                    "task_id": "task-2",
+                    "metadata": {
+                        "channel_verdicts": [
+                            {
+                                "channel_finding_id": "candidate.xss.1",
+                                "verdict": "refuted",
+                                "reason": "no reflection across two shapes",
+                                "evidence_ref": "ev:xss-negative",
+                                "attempted_alternatives": ["probe A", "probe B"],
+                            },
+                            {
+                                "channel_finding_id": "candidate.sqli.1",
+                                "verdict": "confirmed",
+                                "reason": "the model says so",
+                                "evidence_ref": "ev:sqli",
+                            },
+                        ]
+                    },
+                },
+            ),
+        )
+    )
+    proof = ledger.record_for_claim("l4_control:sqli")
+    assert proof is not None
+    assert proof.status == STATUS_NEEDS_EVIDENCE
+    assert MISSING_PLATFORM_JUDGEMENT in proof.missing
+
+    refuted = ledger.record_for_claim("candidate.xss.1")
+    assert refuted is not None
+    assert refuted.status == STATUS_REFUTED
+    assert refuted.evidence_refs == ("ev:xss-negative",)
+
+    model_confirmed = ledger.record_for_claim("candidate.sqli.1")
+    assert model_confirmed is not None
+    assert model_confirmed.status == STATUS_NEEDS_EVIDENCE
+    assert model_confirmed.accepted_finding is False
+    assert summarize(ledger)["accepted_finding_claim_count"] == 0
+
+
+def test_a_later_opening_cannot_walk_a_claim_back() -> None:
+    ledger = ledger_from_events(
+        (
+            _Event(
+                "agent_runtime.host_stage_tool_loop_progress",
+                {
+                    "task_id": "task-1",
+                    "metadata": {
+                        "channel_verdicts": [
+                            {
+                                "channel_finding_id": "candidate.xss.1",
+                                "verdict": "refuted",
+                                "reason": "no reflection",
+                                "evidence_ref": "ev:xss-negative",
+                                "attempted_alternatives": ["probe A"],
+                            }
+                        ]
+                    },
+                },
+            ),
+            _registration_turn(refs={"l3_candidate_refs": ["candidate.xss.1"]}),
+        )
+    )
+    record = ledger.record_for_claim("candidate.xss.1")
+    assert record is not None
+    assert record.status == STATUS_REFUTED
+
+
 def test_channel_terminal_states_separates_openings_from_verdicts() -> None:
     from netsec_control_plane.workspace_state import (
         Channel,

@@ -28,13 +28,17 @@ _NEGATIVE_STATUSES = ("needs_evidence", "inconclusive", "refuted", "not_attempte
 def is_negative_experience_candidate(record: Any) -> bool:
     """Judgements that were *attempted* and did not reach a confirmation.
 
-    A channel that was merely opened (``source`` ends in
-    ``channel_registration``) is not an attempt: nothing was tried, so there is
-    no lesson about why it failed.  Those records are counted by the coverage
-    readings instead, which is where "opened and never reached" belongs.
+    A channel that was merely opened and never touched is not an attempt:
+    nothing was tried, so there is no lesson about why it failed.  Those records
+    are counted by the coverage readings instead, which is where "opened and
+    never reached" belongs.  A projection-written record *does* qualify once it
+    says something happened (a bounded refutation, a downgrade with a reason),
+    because then "what was missing" is a real answer.
     """
 
-    if is_registration_source(getattr(record, "source", "")):
+    if is_registration_source(getattr(record, "source", "")) and str(
+        getattr(record, "status", "")
+    ) == "not_attempted":
         return False
     return (
         getattr(record, "record_type", "judgement") == "judgement"

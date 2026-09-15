@@ -45,6 +45,23 @@ SURFACE_REF_KEYS: tuple[str, ...] = ("web_existence_refs", "web_access_refs")
 
 REGISTERED_REF_KEYS: tuple[str, ...] = CHANNEL_REF_KEYS + SURFACE_REF_KEYS
 
+#: Proof refs.  A proof reference is not a registration: it says "this validated
+#: something", so the claim it concerns is recorded as *declared but not judged*
+#: until a platform judgement accepts it (only the Judge may write `accepted`).
+PROOF_REF_KEYS: tuple[str, ...] = (
+    "command_primitive_refs",
+    "l4_control_refs",
+    "l5_impact_refs",
+)
+
+#: Ledger terminal vocabulary the *projection* may write.  `accepted` is absent
+#: on purpose: acceptance belongs to a platform judgement (review 01), never to
+#: a projection reading a model's own wording.
+DECLARED_NOT_ATTEMPTED = "not_attempted"
+DECLARED_NEEDS_EVIDENCE = "needs_evidence"
+DECLARED_INCONCLUSIVE = "inconclusive"
+DECLARED_REFUTED = "refuted"
+
 #: The category a claim carries when nothing structured declared one.  Explicit
 #: and countable: "we opened this and nobody classified it yet" is a fact worth
 #: seeing, unlike a guess derived from the id.
@@ -62,6 +79,28 @@ def registration_source(event_type: str) -> str:
 
 def is_registration_source(source: Any) -> bool:
     return str(source or "").endswith(REGISTRATION_SOURCE_SUFFIX)
+
+#: Keys on a proof object that name the channel the proof validates.  This is
+#: the structured substitute for a "same class word" match: the model says which
+#: channel it is about instead of the platform guessing from text.
+PROOF_CHANNEL_BINDING_KEYS: tuple[str, ...] = (
+    "channel_finding_id",
+    "channel_id",
+    "control_channel",
+    "finding_id",
+    "channel",
+)
+
+#: Proof objects whose declared channel binding closes a channel.  Mirrors the
+#: accepted shapes of the command-primitive / L4 / L5 workbenches.
+PROOF_OBJECT_KEYS: tuple[str, ...] = (
+    "command_primitives",
+    "command_primitive_proofs",
+    "control_validations",
+    "l4_controls",
+    "impact_validations",
+    "l5_impacts",
+)
 
 #: ``(container, list key)`` pairs holding the *objects* a producer emitted.
 #: These mirror the key lists ``runner_helpers._structured_refs_from_response``
@@ -215,3 +254,134 @@ def channel_registrations(body: Mapping[str, Any]) -> tuple[dict[str, str], ...]
             }
         )
     return tuple(rows)
+
+
+def _downgrade_actions(body: Mapping[str, Any]) -> Iterable[Mapping[str, Any]]:
+    """Downgrade repair actions, as structured rows.
+
+    The action is a string (``downgrade_to_evidence_only:<channel-id>:reason=…``)
+    because that is what the runtime records; parsing it here keeps the parsing
+    in one place and out of ``workspace_state``.
+    """
+
+    raw = body.get("repair_actions")
+    if isinstance(raw, str):
+        raw = (raw,)
+    for action in raw or ():
+        text = str(action or "").strip()
+        lowered = text.lower()
+        if not (
+            lowered.startswith("downgrade_to_evidence_only:")
+            or lowered.startswith("skip_l4_control:")
+            or lowered.startswith("skip_l5_impact:")
+        ):
+            continue
+        rest = text.split(":", 1)[1] if ":" in text else ""
+        claim_id = rest.split(":", 1)[0].strip() if rest else ""
+        if not claim_id:
+            continue
+        reason = rest.split(":reason=", 1)[1].strip() if ":reason=" in rest else ""
+        yield {"claim_id": claim_id, "verdict": "downgraded", "reason": reason}
+
+
+def declared_verdicts(body: Mapping[str, Any]) -> tuple[dict[str, Any], ...]:
+    """Claims whose state this payload already declares, short of acceptance.
+
+    Three producers, one rule: record what was declared, never more.
+
+    * ``channel_verdicts`` -- a rich entry cites the channel it is about.  A
+      refuted entry with a bounded probe is ``refuted``; ``unresolved`` is
+      ``inconclusive`` (tried, not reproduced); ``confirmed`` is
+      ``needs_evidence`` because a model's confirmation is an input, not a
+      platform verdict.
+    * a proof ref or a proof object bound to a channel -- ``needs_evidence``
+      with the evidence it cites, or with ``missing=target_bound_ref`` when it
+      cites none.
+    * a downgrade repair action -- ``needs_evidence``: the channel was closed at
+      a downgraded level, which is not the same as an accepted finding.
+    """
+
+    declared = declared_claim_facts(body)
+    metadata = body.get("metadata") if isinstance(body.get("metadata"), Mapping) else {}
+    rows: dict[str, dict[str, Any]] = {}
+
+    def row(claim_id: str) -> dict[str, Any] | None:
+        claim_id = str(claim_id or "").strip()
+        if not claim_id:
+            return None
+        facts = declared.get(claim_id) or {}
+        return rows.setdefault(
+            claim_id,
+            {
+                "claim_id": claim_id,
+                "category": normalize_category(facts.get("category")) or UNCLASSIFIED,
+                "target": str(facts.get("target") or ""),
+                "claim": str(facts.get("claim") or ""),
+                "status": DECLARED_NEEDS_EVIDENCE,
+                "missing": [],
+                "evidence_refs": [],
+                "reason": "",
+            },
+        )
+
+    def evidence(item: Mapping[str, Any]) -> list[str]:
+        refs: list[str] = []
+        for key in ("evidence_ref", "evidence_refs", "before_after_evidence_ref", "evidence_ref_ids"):
+            refs.extend(_text_list(item.get(key)))
+        return list(dict.fromkeys(refs))
+
+    for source in (body.get("channel_verdicts"), metadata.get("channel_verdicts")):
+        for item in source or ():
+            if not isinstance(item, Mapping):
+                continue
+            verdict = str(item.get("verdict") or item.get("status") or "").strip().lower()
+            entry = row(_first_text(item, ("channel_finding_id", "channel_id", "channel", "finding_id")))
+            if entry is None:
+                continue
+            refs = evidence(item)
+            entry["evidence_refs"] = list(dict.fromkeys([*entry["evidence_refs"], *refs]))
+            entry["reason"] = str(item.get("reason") or entry["reason"])
+            alternatives = _text_list(item.get("attempted_alternatives"))
+            repairs = _text_list(item.get("repair_actions"))
+            if verdict == "refuted" and refs and alternatives:
+                entry["status"] = DECLARED_REFUTED
+                entry["missing"] = []
+            elif verdict == "unresolved" and repairs:
+                entry["status"] = DECLARED_INCONCLUSIVE
+                entry["missing"] = ["counterexample"]
+            else:
+                entry["status"] = DECLARED_NEEDS_EVIDENCE
+
+    for key in PROOF_REF_KEYS:
+        for ref in _text_list(body.get(key)):
+            entry = row(ref)
+            if entry is not None:
+                entry["missing"] = ["target_bound_ref"]
+
+    for name in PROOF_OBJECT_KEYS:
+        for item in body.get(name) or ():
+            if not isinstance(item, Mapping):
+                continue
+            for binding in PROOF_CHANNEL_BINDING_KEYS:
+                entry = row(item.get(binding))
+                if entry is None:
+                    continue
+                refs = evidence(item)
+                entry["evidence_refs"] = list(dict.fromkeys([*entry["evidence_refs"], *refs]))
+                if not refs and "target_bound_ref" not in entry["missing"]:
+                    entry["missing"] = [*entry["missing"], "target_bound_ref"]
+
+    for action in _downgrade_actions(body):
+        entry = row(action["claim_id"])
+        if entry is None:
+            continue
+        entry["reason"] = str(action.get("reason") or entry["reason"])
+        if "target_bound_ref" not in entry["missing"]:
+            entry["missing"] = [*entry["missing"], "target_bound_ref"]
+
+    for entry in rows.values():
+        if entry["status"] == DECLARED_NEEDS_EVIDENCE:
+            entry["missing"] = list(
+                dict.fromkeys([*entry["missing"], "platform_judgement"])
+            )
+    return tuple(rows[claim_id] for claim_id in sorted(rows))

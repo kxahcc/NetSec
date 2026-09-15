@@ -30,7 +30,13 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .claim_registry import UNCLASSIFIED, channel_registrations, is_registration_source, registration_source
+from .claim_registry import (
+    UNCLASSIFIED,
+    channel_registrations,
+    declared_verdicts,
+    is_registration_source,
+    registration_source,
+)
 
 LEDGER_SCHEMA_VERSION = "netsec.judgement_ledger/1"
 
@@ -651,6 +657,19 @@ def _registration_record(
     """
 
     category = str(registration.get("category") or "").strip()
+    status = str(registration.get("status") or STATUS_NOT_ATTEMPTED).strip()
+    if status not in TERMINAL_STATUSES:
+        status = STATUS_NOT_ATTEMPTED
+    missing = tuple(
+        str(item).strip()
+        for item in (registration.get("missing") or ())
+        if str(item).strip()
+    ) or ((MISSING_PLATFORM_JUDGEMENT,) if status == STATUS_NOT_ATTEMPTED else ())
+    evidence_refs = tuple(
+        str(item).strip()
+        for item in (registration.get("evidence_refs") or ())
+        if str(item).strip()
+    )
     claim_kind = (
         CLAIM_KIND_FINDING if is_vulnerability_class(category) else CLAIM_KIND_COVERAGE
     )
@@ -660,10 +679,12 @@ def _registration_record(
         claim_class=category,
         claim=str(registration.get("claim") or ""),
         target=str(registration.get("target") or ""),
-        status=STATUS_NOT_ATTEMPTED,
+        evidence_refs=evidence_refs,
+        status=status,
         depth=DEPTH_EVIDENCE_ONLY,
-        missing=(MISSING_PLATFORM_JUDGEMENT,),
-        reason=(
+        missing=missing,
+        reason=str(registration.get("reason") or "")
+        or (
             "the orchestrator opened this channel; no evidence verdict has been "
             "recorded for it yet"
         ),
@@ -677,6 +698,18 @@ def _registration_record(
     )
 
 
+#: How far a projection-written record has got.  A later event may move a claim
+#: up this ladder (never down): an opening can be replaced by "declared, not
+#: judged", which can be replaced by "attempted and refuted".  `accepted` is not
+#: on the ladder because only a judgement may write it.
+_DECLARED_STATUS_RANK: dict[str, int] = {
+    STATUS_NOT_ATTEMPTED: 0,
+    STATUS_NEEDS_EVIDENCE: 1,
+    STATUS_INCONCLUSIVE: 2,
+    STATUS_REFUTED: 3,
+}
+
+
 def _ingest_channel_registrations(
     ledger: JudgementLedger,
     body: Mapping[str, Any],
@@ -685,28 +718,37 @@ def _ingest_channel_registrations(
     task_id: str,
     decided_at: str,
 ) -> None:
-    """Register every claim this payload opened, without overwriting verdicts.
+    """Record every claim this payload opened or declared, short of a verdict.
 
     The rule that makes the ledger the single id space: an opening may create a
-    record and may *refine* an earlier opening, but it can never replace a
-    record a judge wrote.  That way re-running the projection over the same
-    events converges, and a registration emitted late cannot resurrect a claim
-    that has already been decided.
+    record and a declaration may *refine* an earlier projection-written record,
+    but nothing here can replace a record a judge wrote, and nothing can walk a
+    claim back down the ladder.  That way re-running the projection over the
+    same events converges, and a late event cannot resurrect a decided claim.
     """
 
-    for registration in channel_registrations(body):
+    declared = [
+        {**row, "status": row.get("status") or STATUS_NOT_ATTEMPTED}
+        for row in channel_registrations(body)
+    ] + [dict(row) for row in declared_verdicts(body)]
+    for registration in declared:
         claim_id = str(registration.get("claim_id") or "").strip()
         if not claim_id:
             continue
+        status = str(registration.get("status") or STATUS_NOT_ATTEMPTED).strip()
         previous = ledger.records.get(claim_id)
         if previous is not None and not is_registration_source(previous.source):
             continue
         if previous is not None:
-            same = (
+            new_rank = _DECLARED_STATUS_RANK.get(status, 0)
+            old_rank = _DECLARED_STATUS_RANK.get(previous.status, 0)
+            if new_rank < old_rank:
+                continue
+            same_facts = (
                 previous.claim_class == str(registration.get("category") or "")
                 and previous.target == str(registration.get("target") or "")
             )
-            if same and previous.status == STATUS_NOT_ATTEMPTED:
+            if new_rank == old_rank and same_facts:
                 continue
         history = (
             (
