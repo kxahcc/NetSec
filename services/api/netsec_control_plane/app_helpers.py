@@ -970,7 +970,7 @@ def run_endpoint_coverage_closure(
     discovered *after* that (host-stage channel review, model-driven katana/ffuf,
     directory listings read by the agent), and nothing closed them: on the r8
     acceptance run 13 of 27 discovered endpoints were never probed -- including
-    `/vulnerabilities/captcha/`, which the report could only list as
+    a module directory the crawler had reached, which the report could only list as
     "discovered but never requested".  This helper is that closure step, and it
     is deliberately *generic*: it takes whatever the coverage read model says is
     unprobed, probes it with the same bounded httpx sweep the Stage 1 worker

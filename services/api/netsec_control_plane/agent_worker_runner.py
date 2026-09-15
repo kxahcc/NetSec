@@ -732,7 +732,7 @@ def _run_stable_bootstrap_catalog(
 ) -> dict[str, Any]:
     """The pinned catalogue used to build the model tool payload for a run.
 
-    Measured on eng_v2d_accept_20260914_dvwa_full_r5 (host run-agent timeline):
+    Measured on a full acceptance run (host run-agent timeline):
     the payload changed at node transitions (44 -> 38 -> 41 tools), and every
     boundary that crossed such a change credited 54-71% of the prompt while the
     one boundary with an unchanged payload credited 73%.  Tools serialise before
@@ -5582,7 +5582,6 @@ def _poll_operator_steering_messages(
 
 # Trailing assistant/tool messages kept whole while compacting; older turns
 # collapse into one bounded summary message (G2/G20).
-
 
 
 
