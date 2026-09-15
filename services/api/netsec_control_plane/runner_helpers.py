@@ -5797,6 +5797,22 @@ def _required_knowledge_argument(arguments: dict[str, Any], name: str, tool_id: 
     return value
 
 
+def _as_mapping(value: Any) -> dict[str, Any]:
+    """JSON object from a mapping or a JSON string (tool envelopes vary)."""
+
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("{"):
+            try:
+                parsed = json.loads(text)
+            except (TypeError, ValueError):
+                return {}
+            return parsed if isinstance(parsed, dict) else {}
+    return {}
+
+
 def _knowledge_tool_usage_metadata(
     tool_id: str,
     envelope_payload: dict[str, Any],
@@ -5814,9 +5830,21 @@ def _knowledge_tool_usage_metadata(
 
     if str(tool_id or "") not in NATIVE_KNOWLEDGE_TOOL_IDS:
         return {}
-    stdout = envelope_payload.get("stdout") if isinstance(envelope_payload.get("stdout"), dict) else {}
-    result = stdout.get("result") if isinstance(stdout.get("result"), dict) else {}
+    stdout = _as_mapping(envelope_payload.get("stdout")) or _as_mapping(envelope_payload.get("output"))
+    if not stdout:
+        # Some adapters hand the *result body itself* as the envelope payload
+        # (`{result: {...}, information_source: ...}`).  r11 recorded 3-4 cited
+        # hits per search in the tool summary while the journal event said 0,
+        # because only the ``stdout.result.hits`` shape was read.
+        stdout = envelope_payload
+    result = _as_mapping(stdout.get("result")) or stdout
     hits = result.get("hits") if isinstance(result.get("hits"), list) else []
+    if not hits and isinstance(result.get("results"), list):
+        hits = result["results"]
+    if not hits and isinstance(result.get("citations"), list):
+        hits = result["citations"]
+    if not hits and isinstance(result.get("nodes"), list):
+        hits = result["nodes"]
     source_ids: list[str] = []
     for hit in hits:
         row = hit if isinstance(hit, dict) else {}
@@ -5832,6 +5860,13 @@ def _knowledge_tool_usage_metadata(
         source_ids.append(str(chunk.get("source_id")).strip())
     deduped_source_ids = list(dict.fromkeys(source_ids))
     hit_count = len(hits) if hits else (1 if deduped_source_ids else 0)
+    if not hit_count:
+        # Last resort: the tool's own human-readable summary ("Knowledge search
+        # returned 3 cited hit(s)").  A retrieval that happened must be countable
+        # even when the body shape is one we do not recognise.
+        match = re.search(r"returned\s+(\d+)\s+cited hit", str(envelope_payload.get("summary") or ""), re.I)
+        if match:
+            hit_count = int(match.group(1))
     return {
         "knowledge_tool_id": str(tool_id or ""),
         "knowledge_hit_count": hit_count,
