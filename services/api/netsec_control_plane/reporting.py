@@ -41,6 +41,7 @@ from .workspace_state_engine import (
 from .agent_actions import collect_agent_action_candidates
 from .endpoint_coverage import MAX_UNPROBED_LISTED, build_endpoint_coverage
 from .judgement_ledger import (
+    CLAIM_KIND_FINDING as LEDGER_KIND_FINDING,
     STATUS_ACCEPTED as LEDGER_STATUS_ACCEPTED,
     ledger_from_events,
     summarize as summarize_judgement_ledger,
@@ -2084,6 +2085,12 @@ def _host_finding_verification(row: dict[str, Any]) -> tuple[bool, str]:
     ledger_status = str(row.get("ledger_status") or "")
     if ledger_status:
         if ledger_status == LEDGER_STATUS_ACCEPTED:
+            # Findings and observations never share a count (review 07): a
+            # confirmed fact about the surface ("it is reachable", "it runs
+            # technology T") is not a confirmed vulnerability.
+            ledger_kind = str(row.get("ledger_claim_kind") or "")
+            if ledger_kind and ledger_kind != LEDGER_KIND_FINDING:
+                return False, "observation_not_finding"
             return True, ""
         return False, f"ledger_{ledger_status}"
     stage = str((row.get("proof_refs") or [""])[0]).lower().split("/", 1)[0]
@@ -2119,6 +2126,10 @@ _DOWNGRADE_REASON_LABELS: dict[str, tuple[str, str]] = {
     "ledger_not_attempted": (
         "判定台账记录为未尝试（未执行/预算或授权限制）",
         "the judgement ledger recorded it as not attempted (budget or authorisation)",
+    ),
+    "observation_not_finding": (
+        "台账判定为已确认的观测（攻击面事实），不是漏洞发现",
+        "the ledger confirms this as an attack-surface observation, not a vulnerability finding",
     ),
 }
 
@@ -2918,6 +2929,7 @@ def _attach_ledger_records(
             {
                 **row,
                 "ledger_claim_id": record.claim_id if record is not None else "",
+                "ledger_claim_kind": record.claim_kind if record is not None else "",
                 "ledger_status": record.status if record is not None else "",
                 "ledger_depth": record.depth if record is not None else "",
                 "ledger_missing": list(record.missing) if record is not None else [],

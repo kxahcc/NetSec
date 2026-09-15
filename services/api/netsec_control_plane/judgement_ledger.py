@@ -104,6 +104,30 @@ MISSING_VOCABULARY: tuple[str, ...] = (
     MISSING_PLATFORM_JUDGEMENT,
 )
 
+#: What kind of claim a record is about (design review 07: findings and
+#: observations must never share a count).
+#:
+#: * ``finding``      -- "this target has vulnerability class X here";
+#: * ``observation``  -- a fact about the surface ("it is reachable", "it runs
+#:                       technology T", "version V is plausible");
+#: * ``coverage``     -- "this endpoint/input point/class was (not) tested".
+CLAIM_KIND_FINDING = "finding"
+CLAIM_KIND_OBSERVATION = "observation"
+CLAIM_KIND_COVERAGE = "coverage"
+CLAIM_KINDS: tuple[str, ...] = (
+    CLAIM_KIND_FINDING,
+    CLAIM_KIND_OBSERVATION,
+    CLAIM_KIND_COVERAGE,
+)
+
+#: Structured fields that make a claim a *finding* claim.  A class/category or
+#: a finding id is what separates "this is vulnerable" from "this exists";
+#: nothing here is target-specific.
+_FINDING_SIGNAL_KEYS = ("category", "vulnerability_class", "class", "cwe", "finding_id")
+
+#: Shapes that describe the surface rather than a vulnerability.
+_OBSERVATION_SHAPES = frozenset({"version_association", "response_bound"})
+
 #: Evidence shape -> (depth, verifier).  Nothing here mentions a target, a
 #: module or a response string: only "who initiated it, is there a comparison,
 #: is there a unique read-back".
@@ -222,6 +246,31 @@ def depth_for_shapes(shapes: Iterable[str]) -> str:
     return best
 
 
+def infer_claim_kind(item: Mapping[str, Any], *, shape: str = "") -> str:
+    """Classify a claim as finding / observation / coverage from structure only.
+
+    The default is ``observation``: a claim is only treated as a *finding* when
+    it carries a class signal (category / class / cwe / finding id), so a weak
+    producer can never inflate the findings count -- the same reason the report
+    keeps observations in their own section.
+    """
+
+    explicit = str(item.get("claim_kind") or item.get("kind") or "").strip().lower()
+    if explicit in CLAIM_KINDS:
+        return explicit
+    if str(item.get("coverage_unit") or "").strip() or explicit == "coverage":
+        return CLAIM_KIND_COVERAGE
+    if any(str(item.get(key) or "").strip() for key in _FINDING_SIGNAL_KEYS):
+        return CLAIM_KIND_FINDING
+    if str(item.get("hypothesis_id") or "").strip():
+        return CLAIM_KIND_FINDING
+    if shape in _OBSERVATION_SHAPES:
+        return CLAIM_KIND_OBSERVATION
+    if str(item.get("information_source") or "").strip().lower() in {"knowledge", "observation"}:
+        return CLAIM_KIND_OBSERVATION
+    return CLAIM_KIND_OBSERVATION
+
+
 def verifiers_for_shapes(shapes: Iterable[str]) -> tuple[str, ...]:
     found = [
         EVIDENCE_SHAPES[str(shape).strip().lower()][1]
@@ -300,6 +349,7 @@ class JudgementRecord(BaseModel):
 
     schema_version: str = LEDGER_SCHEMA_VERSION
     claim_id: str = Field(min_length=1)
+    claim_kind: str = CLAIM_KIND_OBSERVATION
     claim: str = ""
     target: str = ""
     evidence_refs: tuple[str, ...] = ()
@@ -320,6 +370,12 @@ class JudgementRecord(BaseModel):
     def accepted(self) -> bool:
         return self.status == STATUS_ACCEPTED
 
+    @property
+    def accepted_finding(self) -> bool:
+        """True only for an accepted claim about a vulnerability class."""
+
+        return self.accepted and self.claim_kind == CLAIM_KIND_FINDING
+
 
 class JudgementLedger(BaseModel):
     """All records plus the evidence-reference index the consumers read."""
@@ -335,6 +391,15 @@ class JudgementLedger(BaseModel):
     def accepted_claim_ids(self) -> frozenset[str]:
         return frozenset(
             claim_id for claim_id, record in self.records.items() if record.accepted
+        )
+
+    def accepted_finding_claim_ids(self) -> frozenset[str]:
+        """The set the report's findings section must equal (review 01 §5.1)."""
+
+        return frozenset(
+            claim_id
+            for claim_id, record in self.records.items()
+            if record.accepted_finding
         )
 
     def record_for_evidence(self, evidence_id: str) -> JudgementRecord | None:
@@ -361,6 +426,7 @@ def _record_from_item(
     refs = _refs_of(item)
     shape = infer_evidence_shape(item)
     shapes = (shape,)
+    claim_kind = infer_claim_kind(item, shape=shape)
     status = _coerce_status(item.get("status") or item.get("decision") or item.get("judgement_status"))
     missing = list(
         str(entry).strip()
@@ -396,6 +462,7 @@ def _record_from_item(
     depth = depth_for_shapes(shapes) if status == STATUS_ACCEPTED else depth_for_shapes(shapes)
     return JudgementRecord(
         claim_id=claim_id_for(item, task_id=task_id),
+        claim_kind=claim_kind,
         claim=str(item.get("claim") or item.get("judgement") or item.get("summary") or "")[:600],
         target=str(
             item.get("target")
@@ -505,15 +572,23 @@ def summarize(ledger: JudgementLedger) -> dict[str, Any]:
     """Counts used by the report header and the console."""
 
     counts = {status: 0 for status in TERMINAL_STATUSES}
+    kind_counts = {kind: 0 for kind in CLAIM_KINDS}
     missing_counter: dict[str, int] = {}
     for record in ledger.records.values():
         counts[record.status] = counts.get(record.status, 0) + 1
+        kind_counts[record.claim_kind] = kind_counts.get(record.claim_kind, 0) + 1
         for item in record.missing:
             missing_counter[item] = missing_counter.get(item, 0) + 1
     return {
         "schema_version": LEDGER_SCHEMA_VERSION,
         "claim_count": len(ledger.records),
         "skipped_entry_count": ledger.skipped_entry_count,
+        "finding_claim_count": kind_counts.get(CLAIM_KIND_FINDING, 0),
+        "observation_claim_count": kind_counts.get(CLAIM_KIND_OBSERVATION, 0),
+        "coverage_claim_count": kind_counts.get(CLAIM_KIND_COVERAGE, 0),
+        "accepted_finding_claim_count": sum(
+            1 for record in ledger.records.values() if record.accepted_finding
+        ),
         "accepted_claim_count": counts.get(STATUS_ACCEPTED, 0),
         "needs_evidence_claim_count": counts.get(STATUS_NEEDS_EVIDENCE, 0),
         "refuted_claim_count": counts.get(STATUS_REFUTED, 0),

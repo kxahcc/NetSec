@@ -241,13 +241,42 @@ def test_report_rows_read_the_ledger_and_expose_legacy_rows() -> None:
                 "evidence_ref": "ev_judged",
                 "status": "confirmed",
                 "evidence_shape": "readback",
+                "category": "command_injection",
+                "cwe": "CWE-78",
             }
         ],
     )
     rows = reporting._host_validation_findings((judged,), ())
     assert rows, "the turn should produce one Host validation row"
     assert rows[0]["ledger_status"] == STATUS_ACCEPTED
+    assert rows[0]["ledger_claim_kind"] == "finding"
     assert reporting._host_finding_verification(rows[0]) == (True, "")
+
+
+def test_confirmed_observation_is_not_a_finding() -> None:
+    """Findings and observations never share a count (review 07)."""
+
+    observed = _turn(
+        evidence_ref="ev_obs",
+        judgements=[
+            {
+                "claim": "the target is reachable and serves a web application",
+                "evidence_ref": "ev_obs",
+                "status": "confirmed",
+                "evidence_shape": "response_bound",
+                "information_source": "observation",
+            }
+        ],
+    )
+    rows = reporting._host_validation_findings((observed,), ())
+    assert rows
+    assert rows[0]["ledger_claim_kind"] == "observation"
+    verified, reason = reporting._host_finding_verification(rows[0])
+    assert verified is False
+    assert reason == "observation_not_finding"
+
+
+def test_report_row_legacy_path_is_unchanged() -> None:
 
     unjudged = _turn(ref_id="l4/control/proof-2", evidence_ref="ev_unjudged")
     legacy_rows = reporting._host_validation_findings((unjudged,), ())
