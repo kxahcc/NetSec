@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from netsec_control_plane.runner_helpers import (
     _DYNAMIC_KEY_MAX_CHARS,
+    _VOLATILE_NON_CONTRACT_BUDGET_CHARS,
+    _dynamic_block_size,
     trim_oversized_dynamic_block,
 )
 
@@ -45,3 +47,44 @@ def test_small_values_are_untouched() -> None:
     trimmed, omitted = trim_oversized_dynamic_block(dynamic)
     assert trimmed == dynamic
     assert omitted == {}
+
+
+def test_many_medium_keys_cannot_outgrow_the_total_budget() -> None:
+    """The per-key cap is not a budget (30 keys x 3.5k = ~105k of uncacheable prompt)."""
+
+    dynamic = {
+        f"lane_{index}": [{"id": f"{index}-{row}", "note": "x" * 700} for row in range(5)]
+        for index in range(30)
+    }
+    assert _dynamic_block_size(dynamic) > _VOLATILE_NON_CONTRACT_BUDGET_CHARS
+
+    trimmed, omitted = trim_oversized_dynamic_block(dynamic)
+
+    assert _dynamic_block_size(trimmed) <= _VOLATILE_NON_CONTRACT_BUDGET_CHARS
+    assert omitted, "the trim must be reported so it is auditable"
+    # Shape preserved: a stubbed list still ends with the pointer marker.
+    stubbed = [value for value in trimmed.values() if isinstance(value, list)]
+    assert any(
+        isinstance(row, dict) and "_how_to_read" in row for value in stubbed for row in value
+    )
+
+
+def test_contract_keys_do_not_pay_for_the_budget_and_are_flagged(capsys) -> None:
+    """Truncating the contract to win a cache hit trades a miss for a failed claim."""
+
+    dynamic = {
+        "output_contract": {"keys": ["x" * 12_000]},
+        "task_prompt": "p" * 12_000,
+        "lane_a": ["y" * 2_000 for _ in range(20)],
+        "lane_b": ["z" * 2_000 for _ in range(20)],
+    }
+    trimmed, omitted = trim_oversized_dynamic_block(dynamic, task_label="task-1")
+
+    # Contract keys survive untouched even though they alone blow the budget.
+    assert trimmed["output_contract"] == dynamic["output_contract"]
+    assert trimmed["task_prompt"] == dynamic["task_prompt"]
+    # The non-contract part is bounded to what is left of the budget.
+    assert "lane_a" in omitted and "lane_b" in omitted
+    non_contract = {"lane_a": trimmed["lane_a"], "lane_b": trimmed["lane_b"]}
+    assert _dynamic_block_size(non_contract) <= _VOLATILE_NON_CONTRACT_BUDGET_CHARS
+    assert "contract keys alone exceed the volatile budget" in capsys.readouterr().out

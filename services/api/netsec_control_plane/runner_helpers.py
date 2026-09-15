@@ -2377,6 +2377,81 @@ _CONTRACT_CRITICAL_DYNAMIC_KEYS = frozenset(
 _DYNAMIC_KEY_MAX_CHARS = 4_000
 _DYNAMIC_LIST_KEEP_ITEMS = 8
 
+#: Budget for the **whole** non-contract part of the volatile block.  The
+#: per-key cap above is not a budget: a node workbench with 30 list keys, each
+#: under its own 4k cap, still rebuilt ~120k of prompt on every claim -- and
+#: this block sits after the durable transcript, so every one of those bytes is
+#: uncacheable by construction.  Measured live, the block reached 302,259
+#: characters in one claim while each individual value looked acceptable.
+_VOLATILE_NON_CONTRACT_BUDGET_CHARS = 20_000
+
+#: What a non-contract value is replaced with once the block is over budget.
+#: Small enough that the remaining keys still fit, big enough to keep the shape
+#: and the "read the rest from the resource" pointer.
+_DYNAMIC_STUB_STRING_CHARS = 400
+_DYNAMIC_STUB_LIST_ITEMS = 2
+
+
+def _dynamic_block_size(mapping: Any) -> int:
+    try:
+        return len(json.dumps(mapping, ensure_ascii=False, default=str))
+    except Exception:  # noqa: BLE001 - a size probe must never break assembly
+        return 0
+
+
+def _stub_dynamic_value(value: Any) -> tuple[Any, int]:
+    """Replace a non-contract value with a shape-preserving pointer.
+
+    Used only when the block is still over budget after the per-key cap, i.e.
+    when the total came from *many* medium keys rather than one fat one.
+    """
+
+    before = _dynamic_block_size(value)
+    if isinstance(value, list):
+        kept = value[:_DYNAMIC_STUB_LIST_ITEMS]
+        stubbed: Any = [
+            *kept,
+            {
+                "_omitted_items": max(0, len(value) - len(kept)),
+                "_how_to_read": "resource_read / tool_detail for the full list",
+            },
+        ]
+    elif isinstance(value, str):
+        stubbed = (
+            value[:_DYNAMIC_STUB_STRING_CHARS]
+            + f" ... [truncated {max(0, len(value) - _DYNAMIC_STUB_STRING_CHARS)} chars; "
+            "use resource_read / tool_detail for the full text]"
+        )
+    elif isinstance(value, dict):
+        stubbed = {
+            "_truncated_mapping": True,
+            "_how_to_read": "resource_read for the full mapping",
+            "keys": sorted(str(key) for key in value),
+        }
+    else:
+        return value, 0
+    return stubbed, max(0, before - _dynamic_block_size(stubbed))
+
+
+def _pointer_stub(value: Any) -> tuple[Any, int]:
+    """Last-resort stub: keep only where to read the value from.
+
+    Used when even the shape-preserving stub is too big (a list of long records
+    is still large after keeping two of them), which is the difference between
+    "bounded in principle" and "bounded by 20k".
+    """
+
+    before = _dynamic_block_size(value)
+    stub: dict[str, Any] = {
+        "_omitted_value": True,
+        "_how_to_read": "resource_read / tool_detail for the full value",
+    }
+    if isinstance(value, (list, tuple)):
+        stub["_omitted_items"] = len(value)
+    elif isinstance(value, dict):
+        stub["keys"] = sorted(str(key) for key in value)[:20]
+    return stub, max(0, before - _dynamic_block_size(stub))
+
 
 def _trim_dynamic_value(value: Any) -> tuple[Any, int]:
     """Bound one dynamic value; returns ``(value, omitted_chars)``."""
@@ -2413,12 +2488,29 @@ def _trim_dynamic_value(value: Any) -> tuple[Any, int]:
 
 def trim_oversized_dynamic_block(
     dynamic_user: dict[str, Any],
+    *,
+    budget_chars: int = _VOLATILE_NON_CONTRACT_BUDGET_CHARS,
+    task_label: str = "",
 ) -> tuple[dict[str, Any], dict[str, int]]:
     """Bound the volatile per-claim block without touching contract keys.
 
     Returns the (possibly) trimmed mapping plus ``{key: omitted_chars}`` so the
     caller can record what was summarised.  Contract-critical keys are copied
-    through untouched; the rest are bounded per value kind.
+    through untouched; the rest are bounded per value kind **and then** by a
+    total budget.
+
+    The second pass is the one that actually bounds the block.  A per-key cap
+    cannot: thirty keys under 4k each still rebuild ~120k of uncacheable prompt
+    on every claim, which is exactly how the per-claim block reached 302,259
+    characters in one measured claim while every single value looked fine.  The
+    pass stubs the largest non-contract keys first (shape and pointer kept) and
+    stops as soon as the non-contract part fits the budget.
+
+    Contract keys stay exempt on purpose -- truncating `output_contract` to save
+    a cache hit would trade a cheap miss for an expensive failed claim -- so
+    when they *alone* exceed the budget the block is left intact and a warning
+    names the cause; that is a node-contract size problem, not something this
+    function may silently paper over.
     """
 
     trimmed: dict[str, Any] = {}
@@ -2431,6 +2523,53 @@ def trim_oversized_dynamic_block(
         trimmed[key] = new_value
         if dropped:
             omitted[str(key)] = dropped
+    def _non_contract_subset(mapping: dict[str, Any]) -> dict[str, Any]:
+        return {
+            key: value
+            for key, value in mapping.items()
+            if key not in _CONTRACT_CRITICAL_DYNAMIC_KEYS
+        }
+
+    contract_chars = _dynamic_block_size(
+        {key: value for key, value in trimmed.items() if key in _CONTRACT_CRITICAL_DYNAMIC_KEYS}
+    )
+    if contract_chars > budget_chars:
+        oversized_contract = sorted(
+            (
+                (_dynamic_block_size(value), str(key))
+                for key, value in trimmed.items()
+                if key in _CONTRACT_CRITICAL_DYNAMIC_KEYS
+            ),
+            reverse=True,
+        )
+        print(
+            f"[runner] contract keys alone exceed the volatile budget "
+            f"task={task_label or '?'} chars={contract_chars} budget={budget_chars} "
+            + "top: "
+            + ", ".join(f"{key}={size}" for size, key in oversized_contract[:4]),
+            flush=True,
+        )
+    # The budget is a budget for the *non-contract* part: contract keys keep
+    # their own exemption (flagged above), and the volatile context is what has
+    # to fit.  Each round shrinks the largest remaining value, first to a
+    # shape-preserving stub and then to a pointer; a value that can shrink no
+    # further leaves the candidate set so the loop always terminates.
+    candidates = list(_non_contract_subset(trimmed))
+    while candidates:
+        if _dynamic_block_size(_non_contract_subset(trimmed)) <= budget_chars:
+            break
+        largest = max(candidates, key=lambda item: _dynamic_block_size(trimmed.get(item)))
+        stubbed, dropped = _stub_dynamic_value(trimmed[largest])
+        if dropped:
+            trimmed[largest] = stubbed
+            omitted[largest] = omitted.get(largest, 0) + dropped
+            continue
+        pointer, dropped = _pointer_stub(trimmed[largest])
+        if dropped:
+            trimmed[largest] = pointer
+            omitted[largest] = omitted.get(largest, 0) + dropped
+            continue
+        candidates.remove(largest)
     return trimmed, omitted
 
 
@@ -2564,7 +2703,9 @@ def _initial_messages_parts(
     # claim, so its volume is a permanent cache tax (design review 04 §4.2).
     # Contract-critical keys are never trimmed; everything else is summarised
     # with an explicit marker that points at resource_read.
-    dynamic_user, _dynamic_omitted = trim_oversized_dynamic_block(dynamic_user)
+    dynamic_user, _dynamic_omitted = trim_oversized_dynamic_block(
+        dynamic_user, task_label=str(task.get("task_id") or "")
+    )
     if _dynamic_omitted:
         print(
             f"[runner] trimmed per-claim block task={task.get('task_id')} "
