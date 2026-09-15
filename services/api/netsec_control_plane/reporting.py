@@ -55,6 +55,14 @@ from .judgement_ledger import (
     ledger_for_events_cached,
     summarize as summarize_judgement_ledger,
 )
+#: All class knowledge (vocabulary, aliases, de-duplication families) comes from
+#: one module; the report must not keep its own copy of any of it.
+from .class_vocabulary import (
+    class_alias,
+    class_family,
+    dedupe_family,
+    is_known_class,
+)
 from .readiness import ReadinessResponse
 from .localization import ResponseLanguage
 from .recovery import build_host_run_recovery_response
@@ -1849,33 +1857,6 @@ def _risk_band_for_score(score: float) -> str:
     return "info"
 
 
-# Category spellings that mean the same vulnerability class as a reference
-# entry.  Kept private to the risk band on purpose: `_CATEGORY_FAMILIES` also
-# drives report de-duplication and the "distinct category" count, and widening
-# it mid-acceptance would silently change those readings.
-_RISK_REFERENCE_ALIASES: dict[str, str] = {
-    "cmdi": "command_injection",
-    "cmd_injection": "command_injection",
-    "os_command_injection": "command_injection",
-    "sql_injection": "sqli",
-    "blind_sqli": "sqli",
-    "blind_sql_injection": "sqli",
-    "sqli_blind": "sqli",  # lab-shape-ok: 类名缩写(通用词汇) → 类别归并
-    "reflected_xss": "xss",
-    "stored_xss": "xss",
-    "dom_xss": "xss",
-    "xss_r": "xss",  # lab-shape-ok: 类名缩写(通用词汇) → 类别归并
-    "xss_s": "xss",  # lab-shape-ok: 类名缩写(通用词汇) → 类别归并
-    "file_inclusion": "path_traversal",
-    "directory_traversal": "path_traversal",
-    "upload": "file_upload",
-    "captcha": "captcha",
-    "autoindex": "info_disclosure",
-    "default_credentials": "default_credentials",
-    "setup_unauth": "access_control",
-}
-
-
 def _risk_level_for_finding(category: Any, severity_signal: Any) -> tuple[str, str]:
     """Risk band for a finding row plus the basis that produced it.
 
@@ -1892,7 +1873,8 @@ def _risk_level_for_finding(category: Any, severity_signal: Any) -> tuple[str, s
     if level and level not in {"info", "none"}:
         return level, "severity_signal"
     key = _normalized_report_category(category)
-    candidates = (key, _RISK_REFERENCE_ALIASES.get(key, ""), *sorted(_category_family(key)))
+    # Alias resolution comes from the one class vocabulary, not a private copy.
+    candidates = (key, class_alias(key), *sorted(_category_family(key)))
     for candidate in candidates:
         if not candidate:
             continue
@@ -2175,7 +2157,13 @@ def _zh_category_label(category: str) -> str:
     normalized = key.lower().replace("-", "_").replace(" ", "_")
     if normalized in _ZH_CATEGORY_LABELS:
         return _ZH_CATEGORY_LABELS[normalized]
-    return key or "其他"
+    if is_known_class(normalized):
+        return key or "其他"
+    # Not a class at all: a tool/template id ("readme-md"), a CWE number
+    # ("cwe_284") or free text.  Printing it as the category label made the
+    # report look like it carried classes the platform does not know; the raw
+    # value stays on the row as ``category_raw`` and the label says what it is.
+    return "未分类"
 
 
 def _candidate_finding_row(
@@ -2191,6 +2179,7 @@ def _candidate_finding_row(
         "finding_id": getattr(finding, "finding_id", "") or "",
         "title": str(getattr(finding, "title", "") or ""),
         "category": category,
+        "category_raw": category,
         "category_label": _zh_category_label(category),
         "cwe": _cwe_for_category(category),
         "risk_level": risk_level,
@@ -2575,8 +2564,9 @@ _CATEGORY_FAMILIES: dict[str, frozenset[str]] = {
 
 
 def _category_family(category: str) -> frozenset[str]:
-    key = str(category or "").strip().lower().replace("-", "_").replace(" ", "_")
-    return _CATEGORY_FAMILIES.get(key, frozenset({key}))
+    """Spellings that count as the same de-duplication family (one source)."""
+
+    return dedupe_family(category)
 
 
 _URL_IN_TEXT_RE = re.compile(r"https?://[^\s'\"<>)\]},;]+", re.IGNORECASE)
@@ -2722,27 +2712,12 @@ def _vulnerability_findings_section(
     # title once per proof ("… rce", "… rce uid33 readback", "… cmd injection").
     # Rows describing the same channel now collapse, and the deepest proof stage
     # reported for that channel wins instead of each stage becoming its own row.
-    _category_families = {
-        "rce": "command_injection",
-        "os_command_injection": "command_injection",
-        "cmdi": "command_injection",
-        "sql_injection": "sqli",
-        "blind_sqli": "sqli",
-        "blind_sql_injection": "sqli",
-        "reflected_xss": "xss",
-        "stored_xss": "xss",
-        "dom_xss": "xss",
-        "lfi": "path_traversal",
-        "file_inclusion": "path_traversal",
-        "directory_traversal": "path_traversal",
-        "cross_site_request_forgery": "csrf",
-        "insecure_direct_object_reference": "idor",
-    }
     _stage_depth = {"l3": 1, "candidate": 1, "l4": 2, "command": 3, "l5": 4}
 
     def _finding_category_family(category: str) -> str:
-        key = str(category or "").strip().lower().replace("-", "_")
-        return _category_families.get(key, key)
+        # One alias table for the whole system (``class_vocabulary``): this local
+        # copy is how "rce" became a command injection in one place only.
+        return class_family(category)
 
     def _normalised_target(target: str) -> str:
         return str(target or "").strip().lower().rstrip("/")
@@ -3419,6 +3394,7 @@ def _rows_for_ledger_only_claims(
                 "finding_id": claim_id,
                 "title": str(record.claim or category or claim_id)[:200],
                 "category": category,
+                "category_raw": category,
                 "target": str(record.target or ""),
                 "status": "confirmed",
                 "summary": str(record.reason or "")[:600],

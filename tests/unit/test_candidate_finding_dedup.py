@@ -197,3 +197,45 @@ def test_the_report_does_not_call_a_healthy_merge_a_duplicate() -> None:
     assert "asset_graph_distinct_key_count" in source
     assert "asset_graph_key_alias_row_count" in source
     assert "asset_graph_duplicate_key_count" not in source
+
+
+def test_class_knowledge_lives_in_one_module() -> None:
+    """Vocabulary, aliases and de-duplication families come from one place.
+
+    The report used to carry its own copies: a private alias table for the risk
+    band and a local one inside the findings section, so "rce" counted as a
+    command injection for the risk column and for nothing else.
+    """
+
+    from netsec_control_plane import reporting
+    from netsec_control_plane.class_vocabulary import (
+        class_alias,
+        class_family,
+        dedupe_family,
+        is_known_class,
+    )
+
+    assert class_alias("rce") == class_family("rce") == "command_injection"
+    assert class_alias("sqli_blind") == "sqli"
+    assert dedupe_family("upload") == frozenset({"file_upload", "upload"})
+    assert is_known_class("dom_xss") and not is_known_class("readme-md")
+    # The report module must not define its own alias/family tables any more.
+    source = Path(reporting.__file__).read_text(encoding="utf-8")
+    assert "_RISK_REFERENCE_ALIASES" not in source
+    assert "cross_site_request_forgery" not in source
+
+
+def test_a_non_class_category_is_not_printed_as_a_class() -> None:
+    """A template id or CWE number is not a class label.
+
+    Measured on the r11 live report: rows carried `category: "readme-md"` (a
+    nuclei template id) and `category: "cwe_284"`, and the label printed them
+    verbatim -- as if the platform had classes by those names.
+    """
+
+    from netsec_control_plane.reporting import _zh_category_label
+
+    assert _zh_category_label("readme-md") == "未分类"
+    assert _zh_category_label("cwe_284") == "未分类"
+    assert _zh_category_label("sqli") == "SQL 注入"
+    assert _zh_category_label("dom_xss") == "dom_xss", "a known class keeps its own spelling"

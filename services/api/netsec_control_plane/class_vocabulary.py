@@ -120,3 +120,90 @@ def is_surface_category(value: Any) -> bool:
 
     key = normalize_class_token(value)
     return bool(key) and key in OBSERVATION_CATEGORIES
+
+
+#: Spellings that mean the same *class*: one canonical name per alias.  Used for
+#: severity baselines and for the class family a row belongs to.
+#:
+#: This is the only alias table.  It used to exist twice in ``reporting`` (a
+#: private ``_RISK_REFERENCE_ALIASES`` for the risk band and a local map inside
+#: the findings section), so "rce" was a command injection for the risk column
+#: and for nothing else.
+CLASS_ALIASES: dict[str, str] = {
+    "cmdi": "command_injection",
+    "cmd_injection": "command_injection",
+    "os_command_injection": "command_injection",
+    "rce": "command_injection",
+    "sql_injection": "sqli",
+    "blind_sqli": "sqli",
+    "blind_sql_injection": "sqli",
+    "sqli_blind": "sqli",
+    "reflected_xss": "xss",
+    "stored_xss": "xss",
+    "dom_xss": "xss",
+    "xss_r": "xss",
+    "xss_s": "xss",
+    "file_inclusion": "path_traversal",
+    "directory_traversal": "path_traversal",
+    "lfi": "path_traversal",
+    "upload": "file_upload",
+    "cross_site_request_forgery": "csrf",
+    "insecure_direct_object_reference": "idor",
+    "information_disclosure": "info_disclosure",
+    "misconfiguration": "security_misconfiguration",
+}
+
+#: Classes that a report may treat as one *family* when de-duplicating
+#: instances and counting "distinct categories".  Deliberately overlapping
+#: (``autoindex`` sits inside ``info_disclosure``, which sits inside
+#: ``security_misconfiguration``): a config-backup exposure and a missing-header
+#: finding on the same channel are one family, not two findings.
+CLASS_DEDUPE_FAMILIES: dict[str, frozenset[str]] = {
+    "auth": frozenset({"auth", "default_credential", "default_credentials", "brute_force", "credential"}),
+    "default_credential": frozenset({"auth", "default_credential", "default_credentials", "brute_force", "credential"}),
+    "default_credentials": frozenset({"auth", "default_credential", "default_credentials", "brute_force", "credential"}),
+    "brute_force": frozenset({"auth", "brute_force", "default_credential", "default_credentials"}),
+    "sqli": frozenset({"sqli"}),
+    "xss": frozenset({"xss"}),
+    "command_injection": frozenset({"command_injection", "rce"}),
+    "path_traversal": frozenset({"path_traversal", "lfi", "file_inclusion"}),
+    "csrf": frozenset({"csrf"}),
+    "file_upload": frozenset({"file_upload", "upload"}),
+    "csp": frozenset({"csp"}),
+    "open_redirect": frozenset({"open_redirect"}),
+    "weak_session": frozenset({"weak_session"}),
+    "captcha": frozenset({"captcha"}),
+    "autoindex": frozenset({"autoindex", "info_disclosure", "security_misconfiguration"}),
+    "info_disclosure": frozenset({"info_disclosure", "config_backup", "autoindex", "phpinfo", "source_docs", "security_misconfiguration"}),
+    "security_misconfiguration": frozenset({"security_misconfiguration", "missing_headers", "autoindex", "setup", "setup_unauth", "info_disclosure"}),
+    "access_control": frozenset({"access_control", "setup", "setup_unauth", "security_misconfiguration"}),
+}
+
+
+def class_alias(value: Any) -> str:
+    """Canonical class for a spelling: ``rce`` -> ``command_injection``."""
+
+    key = normalize_class_token(value)
+    return CLASS_ALIASES.get(key, key)
+
+
+def class_family(value: Any) -> str:
+    """The class a row belongs to, for grouping and counting distinct classes."""
+
+    return class_alias(value)
+
+
+def dedupe_family(value: Any) -> frozenset[str]:
+    """All spellings that count as the same family as ``value``."""
+
+    key = class_alias(value)
+    return CLASS_DEDUPE_FAMILIES.get(key, frozenset({key}))
+
+
+def is_known_class(value: Any) -> bool:
+    """True when the value names a class or a known spelling of one."""
+
+    key = normalize_class_token(value)
+    if not key:
+        return False
+    return key in CLASS_ALIASES or is_vulnerability_class(key)
