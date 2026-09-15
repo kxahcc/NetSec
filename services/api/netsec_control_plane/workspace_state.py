@@ -19,6 +19,13 @@ import copy
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
+from .claim_registry import (
+    CHANNEL_REF_KEYS,
+    SURFACE_REF_KEYS,
+    UNCLASSIFIED,
+    declared_claim_facts,
+)
+
 # ---- canonical status vocabulary ------------------------------------------
 
 CANDIDATE = "candidate"
@@ -334,47 +341,6 @@ def _refs(value: Any) -> tuple[str, ...]:
     return tuple(out)
 
 
-def _category_for_ref(value: str) -> str:
-    lowered = str(value or "").lower()
-    for token, category in (
-        ("sqli", "sqli"),
-        ("sql", "sqli"),
-        ("xss", "xss"),
-        ("command", "command_injection"),
-        ("exec", "command_injection"),
-        ("rce", "command_injection"),
-        ("csrf", "csrf"),
-        ("captcha", "captcha"),
-        ("ssrf", "ssrf"),
-        ("csp", "csp"),
-        ("redirect", "open_redirect"),
-        ("weak", "weak_session"),
-        ("javascript", "javascript"),
-        ("client", "javascript"),
-        ("phpinfo", "info_disclosure"),
-        ("cve", "info_disclosure"),
-        ("setup", "setup_unauth"),
-        ("autoindex", "autoindex"),
-        ("directory", "autoindex"),
-        ("listing", "autoindex"),
-        ("security", "security_misconfiguration"),
-        ("header", "security_misconfiguration"),
-        ("discovery", "content_discovery"),
-        ("upload", "upload"),
-        ("lfi", "lfi"),
-        ("file", "lfi"),
-        ("brute", "brute_force"),
-        ("cred", "auth"),
-        ("login", "auth"),
-        ("auth", "auth"),
-        ("config", "info_disclosure"),
-        ("version", "info_disclosure"),
-    ):
-        if token in lowered:
-            return category
-    return "other"
-
-
 def apply_legacy_event_refs(state: WorkspaceState, event: Mapping[str, Any]) -> WorkspaceState:
     """Project legacy graph state refs into the shared workspace view.
 
@@ -386,6 +352,13 @@ def apply_legacy_event_refs(state: WorkspaceState, event: Mapping[str, Any]) -> 
     if not payload:
         return copy.deepcopy(state)
     new_state = copy.deepcopy(state)
+    # Categories and targets come from the objects the producer declared, never
+    # from the id text (see ``claim_registry``): renaming a claim must not change
+    # what it is, because the category picks the required validation depth.
+    declared = declared_claim_facts(payload)
+
+    def declared_category(claim_id: str) -> str:
+        return str((declared.get(claim_id) or {}).get("category") or UNCLASSIFIED)
 
     for item in payload.get("attack_channels") or ():
         if not isinstance(item, Mapping):
@@ -394,7 +367,7 @@ def apply_legacy_event_refs(state: WorkspaceState, event: Mapping[str, Any]) -> 
         if not channel_id:
             continue
         target = str(item.get("url") or item.get("target") or "").strip()
-        category = str(item.get("category") or _category_for_ref(channel_id)).strip()
+        category = str(item.get("category") or declared_category(channel_id)).strip()
         new_state.channels.setdefault(
             channel_id,
             Channel(
@@ -407,26 +380,28 @@ def apply_legacy_event_refs(state: WorkspaceState, event: Mapping[str, Any]) -> 
             ),
         )
 
-    for key in ("l3_candidate_refs", "candidate_finding_refs", "work_order_refs", "poc_strategy_refs"):
+    for key in CHANNEL_REF_KEYS:
         for ref in _refs(payload.get(key)):
             new_state.channels.setdefault(
                 ref,
                 Channel(
                     channel_id=ref,
-                    category=_category_for_ref(ref),
+                    category=declared_category(ref),
+                    target=str((declared.get(ref) or {}).get("target") or ""),
                     status=CANDIDATE,
                     validation_depth=VALIDATION_NONE,
                     seed_source=key,
                 ),
             )
 
-    for key in ("web_existence_refs", "web_access_refs"):
+    for key in SURFACE_REF_KEYS:
         for ref in _refs(payload.get(key)):
             channel = new_state.channels.get(ref)
             if channel is None:
                 new_state.channels[ref] = Channel(
                     channel_id=ref,
-                    category=_category_for_ref(ref),
+                    category=declared_category(ref),
+                    target=str((declared.get(ref) or {}).get("target") or ""),
                     status=CANDIDATE,
                     validation_depth=VALIDATION_EVIDENCE_ONLY,
                     seed_source=key,
@@ -440,7 +415,7 @@ def apply_legacy_event_refs(state: WorkspaceState, event: Mapping[str, Any]) -> 
             {
                 "hypothesis_id": ref,
                 "status": CANDIDATE,
-                "category": _category_for_ref(ref),
+                "category": declared_category(ref),
                 "evidence_refs": [],
             },
         )
@@ -454,11 +429,11 @@ def apply_legacy_event_refs(state: WorkspaceState, event: Mapping[str, Any]) -> 
         for ref in _refs(payload.get(key)):
             channel = new_state.channels.get(ref) or Channel(
                 channel_id=ref,
-                category=_category_for_ref(ref),
+                category=declared_category(ref),
             )
             new_state.channels[ref] = Channel(
                 channel_id=channel.channel_id,
-                category=channel.category or _category_for_ref(ref),
+                category=channel.category or declared_category(ref),
                 target=channel.target,
                 status=CONFIRMED,
                 evidence_refs=list(channel.evidence_refs),
@@ -478,7 +453,7 @@ def apply_legacy_event_refs(state: WorkspaceState, event: Mapping[str, Any]) -> 
             continue
         new_state.channels[ref] = Channel(
             channel_id=channel.channel_id if channel is not None else ref,
-            category=(channel.category if channel is not None else "") or _category_for_ref(ref),
+            category=(channel.category if channel is not None else "") or declared_category(ref),
             target=channel.target if channel is not None else "",
             status=REFUTED,
             evidence_refs=list(channel.evidence_refs) if channel is not None else [],
@@ -521,7 +496,7 @@ def apply_legacy_event_refs(state: WorkspaceState, event: Mapping[str, Any]) -> 
             continue
         new_state.channels[cid] = Channel(
             channel_id=channel.channel_id if channel is not None else cid,
-            category=(channel.category if channel is not None else "") or _category_for_ref(cid),
+            category=(channel.category if channel is not None else "") or declared_category(cid),
             target=channel.target if channel is not None else "",
             status=REFUTED,
             evidence_refs=list(channel.evidence_refs) if channel is not None else [],
@@ -549,7 +524,7 @@ def apply_legacy_event_refs(state: WorkspaceState, event: Mapping[str, Any]) -> 
         channel = new_state.channels.get(channel_id)
         new_state.channels[channel_id] = Channel(
             channel_id=channel.channel_id if channel is not None else channel_id,
-            category=(channel.category if channel is not None else "") or _category_for_ref(channel_id),
+            category=(channel.category if channel is not None else "") or declared_category(channel_id),
             target=channel.target if channel is not None else "",
             status=DEGRADED,
             evidence_refs=list(channel.evidence_refs) if channel is not None else [],

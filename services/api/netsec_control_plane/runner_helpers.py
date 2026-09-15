@@ -1331,6 +1331,7 @@ def _node_output_contract_node_variant(base: dict[str, Any], node_id: str, envel
                 "command_primitives": [
                     {
                         "id": "command_primitive:<id>",
+                        "channel_finding_id": "candidate:<id> (the channel this proof validates)",
                         "proof_type": "callback|readback",
                         "evidence_ref": "ev:<target-bound-id>",
                     }
@@ -1349,10 +1350,12 @@ def _node_output_contract_node_variant(base: dict[str, Any], node_id: str, envel
                 ],
             },
             "verdict_rule": (
-                "confirmed channels are declared via the proof refs + evidence_ref_ids. Every OTHER attack "
-                "channel must be closed with a channel_verdicts entry: refuted requires a bounded probe "
-                "evidence_ref AND attempted_alternatives, unresolved requires repair_actions. A bare refuted "
-                "token or an evidence-less verdict does NOT close a channel and is rejected as a fake verdict."
+                "confirmed channels are declared via the proof refs + evidence_ref_ids AND each proof must name "
+                "the channel it validates (channel_finding_id); a proof that only names a class does not close a "
+                "sibling channel. Every OTHER attack channel must be closed with a channel_verdicts entry: "
+                "refuted requires a bounded probe evidence_ref AND attempted_alternatives, unresolved requires "
+                "repair_actions. A bare refuted token or an evidence-less verdict does NOT close a channel and is "
+                "rejected as a fake verdict."
             ),
             "final_response_boundary": (
                 "command_primitive_refs and evidence_ref_ids must be TOP-LEVEL keys. Every claimed "
@@ -1371,7 +1374,8 @@ def _node_output_contract_node_variant(base: dict[str, Any], node_id: str, envel
                 "control_validations": [
                     {
                         "id": "l4_control:<id>",
-                        "control_channel": "...",
+                        "channel_finding_id": "candidate:<id> (the channel this proof validates)",
+                        "control_channel": "same channel id; kept as an alias",
                         "evidence_ref": "ev:<target-bound-id>",
                     }
                 ],
@@ -1389,10 +1393,12 @@ def _node_output_contract_node_variant(base: dict[str, Any], node_id: str, envel
                 ],
             },
             "verdict_rule": (
-                "confirmed channels are declared via the proof refs + evidence_ref_ids. Every OTHER attack "
-                "channel must be closed with a channel_verdicts entry: refuted requires a bounded probe "
-                "evidence_ref AND attempted_alternatives, unresolved requires repair_actions. A bare refuted "
-                "token or an evidence-less verdict does NOT close a channel and is rejected as a fake verdict."
+                "confirmed channels are declared via the proof refs + evidence_ref_ids AND each proof must name "
+                "the channel it validates (channel_finding_id); a proof that only names a class does not close a "
+                "sibling channel. Every OTHER attack channel must be closed with a channel_verdicts entry: "
+                "refuted requires a bounded probe evidence_ref AND attempted_alternatives, unresolved requires "
+                "repair_actions. A bare refuted token or an evidence-less verdict does NOT close a channel and is "
+                "rejected as a fake verdict."
             ),
             "completion_standard": (
                 "Feedback-control proof means the SAME channel produced a distinguishable before/after "
@@ -1423,6 +1429,7 @@ def _node_output_contract_node_variant(base: dict[str, Any], node_id: str, envel
                 "impact_validations": [
                     {
                         "id": "l5_impact:<id>",
+                        "channel_finding_id": "candidate:<id> (the channel this proof validates)",
                         "impact_type": "...",
                         "before_after_evidence_ref": "ev:<target-bound-id>",
                     }
@@ -1441,10 +1448,12 @@ def _node_output_contract_node_variant(base: dict[str, Any], node_id: str, envel
                 ],
             },
             "verdict_rule": (
-                "confirmed channels are declared via the proof refs + evidence_ref_ids. Every OTHER attack "
-                "channel must be closed with a channel_verdicts entry: refuted requires a bounded probe "
-                "evidence_ref AND attempted_alternatives, unresolved requires repair_actions. A bare refuted "
-                "token or an evidence-less verdict does NOT close a channel and is rejected as a fake verdict."
+                "confirmed channels are declared via the proof refs + evidence_ref_ids AND each proof must name "
+                "the channel it validates (channel_finding_id); a proof that only names a class does not close a "
+                "sibling channel. Every OTHER attack channel must be closed with a channel_verdicts entry: "
+                "refuted requires a bounded probe evidence_ref AND attempted_alternatives, unresolved requires "
+                "repair_actions. A bare refuted token or an evidence-less verdict does NOT close a channel and is "
+                "rejected as a fake verdict."
             ),
             "completion_standard": (
                 "Impact proof requires target-observable evidence, not self-report: file content readback, "
@@ -3176,6 +3185,80 @@ def _channel_verdict_coverage_keys(verdicts: Any) -> tuple[set[str], set[str]]:
         if key:
             target.add(key)
     return refuted, unresolved
+
+
+#: Keys on a proof object that name the channel the proof validates.  This is
+#: the structured substitute for the deleted "same class word" match: the model
+#: says which channel it is about instead of the platform guessing from text.
+_PROOF_CHANNEL_BINDING_KEYS: tuple[str, ...] = (
+    "channel_finding_id",
+    "channel_id",
+    "control_channel",
+    "finding_id",
+    "channel",
+)
+
+#: Proof objects whose declared channel binding closes a channel.  The key list
+#: mirrors the accepted shapes of the command-primitive / L4 / L5 workbenches.
+_PROOF_OBJECT_KEYS: tuple[str, ...] = (
+    "command_primitives",
+    "command_primitive_proofs",
+    "control_validations",
+    "l4_controls",
+    "impact_validations",
+    "l5_impacts",
+)
+
+
+def _proof_confirmed_channel_keys(
+    parsed: dict[str, Any],
+    structured_refs: dict[str, Any],
+) -> set[str]:
+    """Identities a *confirmed* proof claims to cover.
+
+    Three structured sources, no text parsing:
+
+    * a proof object that names its channel (``channel_finding_id`` /
+      ``control_channel`` / ``channel_id``);
+    * a proof ref or object id that *is* the channel id (identity, so a model
+      that reuses the channel id as its proof id still covers it);
+    * a ``channel_verdicts`` entry with verdict ``confirmed`` and an evidence
+      ref.
+
+    Everything is lower-cased and normalised through the same identity helper
+    the channel side uses, so prefix/hash differences between the two sides do
+    not turn a genuine binding into a false "uncovered".
+    """
+
+    keys: set[str] = set()
+
+    def add(value: Any) -> None:
+        text = str(value or "").strip().lower()
+        if not text:
+            return
+        keys.add(text)
+        norm = _proof_channel_normalized_token(text)
+        if norm:
+            keys.add(norm)
+
+    for name in ("command_primitive_refs", "l4_control_refs", "l5_impact_refs"):
+        for ref in _strings(structured_refs.get(name)):
+            add(ref)
+    for name in _PROOF_OBJECT_KEYS:
+        for item in _dict_tuple(parsed.get(name)):
+            add(item.get("id"))
+            for binding in _PROOF_CHANNEL_BINDING_KEYS:
+                add(item.get(binding))
+    for item in _dict_tuple(parsed.get("channel_verdicts")):
+        if str(item.get("verdict") or item.get("status") or "").strip().lower() != "confirmed":
+            continue
+        if not str(item.get("evidence_ref") or item.get("evidence_refs") or "").strip():
+            continue
+        for binding in _PROOF_CHANNEL_BINDING_KEYS:
+            add(item.get(binding))
+    return keys
+
+
 def _proof_node_coverage_problems(
     envelope: dict[str, Any],
     parsed: dict[str, Any],
@@ -3185,18 +3268,22 @@ def _proof_node_coverage_problems(
     """Channels in the proof-loop workbench that received no verdict.
 
     A channel is covered when it is confirmed (command_primitive/l4/l5 refs,
-    matched by canonical module key), explicitly refuted with a bounded probe
-    evidence_ref plus attempted_alternatives (a rich channel_verdicts entry),
-    or downgraded with a reason (repair_actions). A bare refuted_refs token or
-    an evidence-less verdict does NOT count as covered, so the model cannot
-    silently close a channel (V2-D B5 fake-verdict defense)."""
+    **bound to the channel that proof is about**), explicitly refuted with a
+    bounded probe evidence_ref plus attempted_alternatives (a rich
+    channel_verdicts entry), or downgraded with a reason (repair_actions). A bare
+    refuted_refs token or an evidence-less verdict does NOT count as covered, so
+    the model cannot silently close a channel (V2-D B5 fake-verdict defense).
+
+    The confirmed-ref match used to be "same class word anywhere in the
+    reference": ``l4_control:sqli`` closed every SQLi channel.  That let one
+    confirmation cover a sibling channel it had never touched, so it is gone --
+    a proof closes a channel only when it *declares* which channel it validates
+    (``channel_finding_id`` / ``control_channel`` / the channel id as its id).
+    """
     channels = _envelope_attack_channels(envelope)
     if not channels:
         return []
-    confirmed_keys = set()
-    for key in ("command_primitive_refs", "l4_control_refs", "l5_impact_refs"):
-        for ref in _strings(structured_refs.get(key)):
-            confirmed_keys.add(_proof_channel_module_key(ref))
+    confirmed_keys = _proof_confirmed_channel_keys(parsed, structured_refs)
     refuted_keys, _ = _channel_verdict_coverage_keys(parsed.get("channel_verdicts"))
     downgrade_blob = " ".join(str(a) for a in repair_actions).lower()
     downgrade_ok = {

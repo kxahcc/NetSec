@@ -18,6 +18,7 @@ from netsec_control_plane.judgement_ledger import (
     DEPTH_L5,
     MISSING_BASELINE_PAIR,
     MISSING_COUNTEREXAMPLE,
+    MISSING_PLATFORM_JUDGEMENT,
     MISSING_TARGET_BOUND_REF,
     STATUS_ACCEPTED,
     STATUS_INCONCLUSIVE,
@@ -427,3 +428,149 @@ def test_channel_terminal_state_follows_the_ledger() -> None:
     assert ready is False
     assert blockers[0]["reason"] == "ledger_needs_evidence"
     assert blockers[0]["ledger_missing"] == ["baseline_pair"]
+
+
+# ---- openings enter the ledger too (review 01 decision 5) ------------------
+
+
+def _registration_turn(
+    *,
+    refs: dict | None = None,
+    work_orders: list[dict] | None = None,
+    judgements: list[dict] | None = None,
+) -> _Event:
+    metadata: dict = {}
+    if work_orders:
+        metadata["agent_work_orders"] = work_orders
+    return _Event(
+        "agent_runtime.host_stage_tool_loop_progress",
+        {
+            "task_id": "task-1",
+            "status": "completed",
+            "metadata": metadata,
+            **(refs or {}),
+            "evidence_judgements": judgements or [],
+        },
+    )
+
+
+def test_an_opened_channel_gets_a_ledger_record() -> None:
+    """Every channel is lookup-able in the ledger from the moment it is opened.
+
+    The recorded acceptance runs left 52 of 64 and 41 of 41 channels with no
+    ledger record at all, so "what happened to this channel" had no answer and
+    the blind spot was only visible in the projection.  An opening now writes a
+    ``not_attempted`` record keyed by the channel id.
+    """
+
+    ledger = ledger_from_events(
+        (
+            _registration_turn(
+                refs={"work_order_refs": ["work_order:wo-1", "work_order:wo-2"]},
+                work_orders=[
+                    {
+                        "id": "work_order:wo-1",
+                        "channel_type": "sql_injection",
+                        "channel_url": "http://host/login",
+                    }
+                ],
+            ),
+        )
+    )
+    record = ledger.record_for_claim("work_order:wo-1")
+    assert record is not None
+    assert record.status == STATUS_NOT_ATTEMPTED
+    assert record.claim_id_source == "declared"
+    assert record.claim_kind == "finding"
+    assert record.claim_class == "sql_injection"
+    assert record.target == "http://host/login"
+    assert MISSING_PLATFORM_JUDGEMENT in record.missing
+    assert record.accepted is False and record.accepted_finding is False
+
+    unnamed = ledger.record_for_claim("work_order:wo-2")
+    assert unnamed is not None
+    assert unnamed.status == STATUS_NOT_ATTEMPTED
+    assert unnamed.claim_class == "unclassified"
+    assert unnamed.claim_kind == "coverage"
+
+    summary = summarize(ledger)
+    assert summary["registration_claim_count"] == 2
+    assert summary["registered_unjudged_claim_count"] == 2
+    assert summary["registered_unclassified_claim_count"] == 1
+    assert summary["accepted_finding_claim_count"] == 0
+
+
+def test_a_verdict_wins_over_a_later_opening() -> None:
+    """An opening may create or refine a record; it can never undo a verdict."""
+
+    ledger = ledger_from_events(
+        (
+            _registration_turn(
+                refs={"work_order_refs": ["work_order:wo-1"]},
+                judgements=[
+                    {
+                        "channel_id": "work_order:wo-1",
+                        "claim": "row read back from the parameter",
+                        "evidence_ref": "ev_1",
+                        "status": "confirmed",
+                        "evidence_shape": "readback",
+                        "category": "sqli",
+                    }
+                ],
+            ),
+            _registration_turn(refs={"work_order_refs": ["work_order:wo-1"]}),
+        )
+    )
+    record = ledger.record_for_claim("work_order:wo-1")
+    assert record is not None
+    assert record.status == STATUS_ACCEPTED
+    assert record.accepted_finding is True
+    assert summarize(ledger)["registration_claim_count"] == 0
+
+
+def test_opened_but_unjudged_channels_are_not_negative_experience() -> None:
+    """Nothing was tried, so there is no lesson; coverage readings own this."""
+
+    from netsec_control_plane.negative_experience import collect_negative_records
+
+    ledger = ledger_from_events(
+        (_registration_turn(refs={"work_order_refs": ["work_order:wo-1"]}),)
+    )
+    assert collect_negative_records(ledger.records.values()) == ()
+
+
+def test_channel_terminal_states_separates_openings_from_verdicts() -> None:
+    from netsec_control_plane.workspace_state import (
+        Channel,
+        VALIDATION_NONE,
+        WorkspaceState,
+    )
+    from netsec_control_plane.workspace_state_engine import (
+        UNRESOLVED_TERMINAL,
+        channel_terminal_states,
+        load_definitions,
+    )
+
+    state = WorkspaceState(
+        engagement_id="eng-test",
+        channels={
+            "work_order:wo-1": Channel(
+                channel_id="work_order:wo-1",
+                category="unclassified",
+                status="candidate",
+                validation_depth=VALIDATION_NONE,
+            )
+        },
+    )
+    ledger = ledger_from_events(
+        (_registration_turn(refs={"work_order_refs": ["work_order:wo-1"]}),)
+    )
+    view = channel_terminal_states(state, load_definitions(), ledger=ledger)
+    row = view["channels"][0]
+    assert row["terminal_state"] == UNRESOLVED_TERMINAL
+    assert row["verdict_source"] == "registration"
+    assert row["ledger_record_missing"] is False
+    assert row["terminal_reason"].startswith("registered_unjudged")
+    assert view["channels_without_ledger_record"] == 0
+    assert view["channels_registered_unjudged"] == 1
+    assert view["ledger_judged_channel_count"] == 0

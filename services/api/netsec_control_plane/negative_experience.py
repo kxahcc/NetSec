@@ -13,7 +13,9 @@ used as proof.  It never claims a vulnerability.
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Sequence
+
+from .claim_registry import is_registration_source
 
 NEGATIVE_EXPERIENCE_KIND = "negative_experience"
 MAX_CLAIMS_IN_BODY = 12
@@ -24,6 +26,16 @@ _NEGATIVE_STATUSES = ("needs_evidence", "inconclusive", "refuted", "not_attempte
 
 
 def is_negative_experience_candidate(record: Any) -> bool:
+    """Judgements that were *attempted* and did not reach a confirmation.
+
+    A channel that was merely opened (``source`` ends in
+    ``channel_registration``) is not an attempt: nothing was tried, so there is
+    no lesson about why it failed.  Those records are counted by the coverage
+    readings instead, which is where "opened and never reached" belongs.
+    """
+
+    if is_registration_source(getattr(record, "source", "")):
+        return False
     return (
         getattr(record, "record_type", "judgement") == "judgement"
         and str(getattr(record, "status", "")) in _NEGATIVE_STATUSES

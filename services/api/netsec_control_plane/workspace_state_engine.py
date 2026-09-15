@@ -30,6 +30,7 @@ from .workspace_state import (
     apply_channel_transition,
 )
 from .host_phase_policy import legal_phase_transitions_for
+from .claim_registry import is_registration_source
 from .evidence_promotion import (
     judgements_to_workspace_effects,
     tool_envelope_to_evidence_fact,
@@ -256,6 +257,7 @@ def channel_terminal_states(
     )
     rows: list[dict[str, Any]] = []
     ledger_judged = 0
+    registered_unjudged = 0
     for channel in state.channels.values():
         required = (
             channel.required_depth
@@ -317,29 +319,42 @@ def channel_terminal_states(
         # object says CONFIRMED" (design review 01, decision 5).
         record = _ledger_record_for_channel(ledger, channel)
         if record is not None:
-            ledger_judged += 1
             row = rows[-1]
-            row["verdict_source"] = "ledger"
             row["ledger_record_missing"] = False
             row["ledger_status"] = record.status
             row["ledger_missing"] = list(record.missing)
-            if record.accepted_finding:
-                row["terminal_state"] = CONFIRMED_TERMINAL
-                row["terminal_reason"] = ""
-            elif record.accepted:
-                # A confirmed *observation* ("the target is reachable") does not
-                # close an attack channel: channels are class-level claims.
+            if is_registration_source(record.source):
+                # The orchestrator opened this channel; no judge has touched it.
+                # It still gets a terminal row -- "opened and never adjudicated"
+                # is a result, and the ledger is where it is recorded -- but it
+                # is not counted as a judged channel, because nothing decided it.
+                registered_unjudged += 1
+                row["verdict_source"] = "registration"
                 row["terminal_state"] = UNRESOLVED_TERMINAL
-                row["terminal_reason"] = "ledger_observation_only"
-            elif record.status == "refuted":
-                row["terminal_state"] = REFUTED_TERMINAL
-                row["terminal_reason"] = record.reason or "ledger_refuted"
+                missing = ", ".join(str(item) for item in (record.missing or ()))
+                row["terminal_reason"] = (
+                    f"registered_unjudged{': ' + missing if missing else ''}"
+                )
             else:
-                row["terminal_state"] = UNRESOLVED_TERMINAL
-                reason = f"ledger_{record.status}"
-                if record.reason:
-                    reason = f"{reason}: {record.reason[:300]}"
-                row["terminal_reason"] = reason
+                ledger_judged += 1
+                row["verdict_source"] = "ledger"
+                if record.accepted_finding:
+                    row["terminal_state"] = CONFIRMED_TERMINAL
+                    row["terminal_reason"] = ""
+                elif record.accepted:
+                    # A confirmed *observation* ("the target is reachable") does not
+                    # close an attack channel: channels are class-level claims.
+                    row["terminal_state"] = UNRESOLVED_TERMINAL
+                    row["terminal_reason"] = "ledger_observation_only"
+                elif record.status == "refuted":
+                    row["terminal_state"] = REFUTED_TERMINAL
+                    row["terminal_reason"] = record.reason or "ledger_refuted"
+                else:
+                    row["terminal_state"] = UNRESOLVED_TERMINAL
+                    reason = f"ledger_{record.status}"
+                    if record.reason:
+                        reason = f"{reason}: {record.reason[:300]}"
+                    row["terminal_reason"] = reason
     rows.sort(key=lambda row: (row["terminal_state"], row["channel_id"]))
     missing = [row["channel_id"] for row in rows if not row["terminal_state"]]
     without_evidence = [
@@ -355,7 +370,12 @@ def channel_terminal_states(
         "refuted": sum(1 for row in rows if row["terminal_state"] == REFUTED_TERMINAL),
         "unresolved": sum(1 for row in rows if row["terminal_state"] == UNRESOLVED_TERMINAL),
         "ledger_judged_channel_count": ledger_judged,
-        "legacy_channel_verdict_count": len(rows) - ledger_judged,
+        "channels_registered_unjudged": registered_unjudged,
+        # A channel with no ledger record at all is the residual blind spot; it
+        # should be 0 now that every opening registers itself.
+        "legacy_channel_verdict_count": sum(
+            1 for row in rows if row.get("ledger_record_missing")
+        ),
         "channels_without_ledger_record": sum(
             1 for row in rows if row.get("ledger_record_missing")
         ),

@@ -8622,12 +8622,48 @@ def test_proof_node_refutation_requires_bound_evidence() -> None:
     assert bare["blocker"] == "proof_channel_coverage_incomplete"
     assert any("xss" in item for item in bare["failure_attribution"]["unverdict_channels"])
 
-    # Evidence-bound refuted verdict closes the xss channel.
+    # A proof that only names a *class* no longer closes a channel: the deleted
+    # rule matched the reference text, so `l4_control:sqli` used to mark every
+    # SQLi channel covered without ever touching it.
+    class_only = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "sqli claimed by class name only",
+            "l4_control_refs": ["l4_control:sqli"],
+            "evidence_ref_ids": ["ev:sqli-feedback"],
+            "channel_verdicts": [
+                {
+                    "channel_finding_id": "candidate.xss.1",
+                    "verdict": "refuted",
+                    "reason": "no reflection across two probe shapes",
+                    "evidence_ref": "ev:xss-negative",
+                    "attempted_alternatives": ["curl_http_probe payload A", "nuclei_safe_templates reflection check"],
+                }
+            ],
+        },
+        message={"role": "assistant", "content": "{}"},
+        envelope=envelope,
+        task=task,
+    )
+    assert class_only["status"] == "deferred"
+    assert any(
+        "sqli" in item for item in class_only["failure_attribution"]["unverdict_channels"]
+    )
+
+    # Evidence-bound refuted verdict plus a proof that names the channel closes
+    # both channels.
     covered = _normalize_final_agent_response(
         {
             "status": "completed",
             "summary": "sqli proven, xss refuted with negative evidence",
             "l4_control_refs": ["l4_control:sqli"],
+            "control_validations": [
+                {
+                    "id": "l4_control:sqli",
+                    "channel_finding_id": "candidate.sqli.1",
+                    "evidence_ref": "ev:sqli-feedback",
+                }
+            ],
             "evidence_ref_ids": ["ev:sqli-feedback"],
             "channel_verdicts": [
                 {

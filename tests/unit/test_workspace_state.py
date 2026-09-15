@@ -5,7 +5,6 @@ from netsec_control_plane.workspace_state import (
     REFUTED,
     Channel,
     WorkspaceState,
-    _category_for_ref,
     apply_channel_transition,
     apply_legacy_event_refs,
     check_completion,
@@ -15,31 +14,73 @@ from netsec_control_plane.workspace_state import (
 )
 
 
-def test_category_for_ref_classifies_legacy_refs():
-    cases = {
-        "candidate:sqli": "sqli",
-        "candidate:xss": "xss",
-        "work_order:exec": "command_injection",
-        "candidate:upload": "upload",
-        "candidate:lfi": "lfi",
-        "candidate:csrf": "csrf",
-        "candidate:captcha-insecure": "captcha",
-        "candidate:csp-bypass": "csp",
-        "work_order:observed-open_redirect": "open_redirect",
-        "candidate:weak-id-sequential": "weak_session",
-        "candidate:javascript-client-side": "javascript",
-        "candidate:observed-phpinfo": "info_disclosure",
-        "work_order:apache-cve-pending": "info_disclosure",
-        "candidate:observed-config": "info_disclosure",
-        "candidate:public-setup-page": "setup_unauth",
-        "candidate:directory-listing": "autoindex",
-        "candidate:missing-security-headers": "security_misconfiguration",
-        "work_order:content-discovery": "content_discovery",
-        "candidate:server-version-disclosure": "info_disclosure",
-        "work_order:observed-ssrf": "ssrf",
-    }
-    for ref, expected in cases.items():
-        assert _category_for_ref(ref) == expected, (ref, _category_for_ref(ref))
+def test_a_telling_id_does_not_classify_itself():
+    """The category must never come from the id text.
+
+    ``work_order:wo-info-disclosure-root-redirect`` used to be classified as
+    ``open_redirect`` because the word appears in the id, and
+    ``work_order:apache-cve-pending`` as ``info_disclosure`` -- a name deciding a
+    class, which then decided the required validation depth.  An id with no
+    structured declaration stays ``unclassified`` now.
+    """
+
+    names = (
+        "work_order:wo-info-disclosure-root-redirect",
+        "candidate:sqli",
+        "candidate:observed-phpinfo",
+        "work_order:apache-cve-pending",
+        "candidate:public-setup-page",
+    )
+    for name in names:
+        ws = apply_legacy_event_refs(
+            WorkspaceState(engagement_id="eng_1"),
+            {"payload": {"work_order_refs": [name]}},
+        )
+        assert ws.channels[name].category == "unclassified", name
+
+
+def test_channel_category_comes_from_the_declared_object():
+    ws = apply_legacy_event_refs(
+        WorkspaceState(engagement_id="eng_1"),
+        {
+            "payload": {
+                "work_order_refs": ["work_order:wo-1"],
+                "metadata": {
+                    "agent_work_orders": [
+                        {
+                            "id": "work_order:wo-1",
+                            "channel_type": "sql_injection",
+                            "channel_url": "http://host/login",
+                        }
+                    ]
+                },
+            }
+        },
+    )
+    assert ws.channels["work_order:wo-1"].category == "sql_injection"
+    assert ws.channels["work_order:wo-1"].target == "http://host/login"
+
+
+def test_renaming_a_claim_cannot_change_its_class():
+    """Rename invariance, stated as a property instead of a lookup table."""
+
+    def seed(claim_id: str) -> str:
+        state = apply_legacy_event_refs(
+            WorkspaceState(engagement_id="eng_1"),
+            {
+                "payload": {
+                    "work_order_refs": [claim_id],
+                    "metadata": {
+                        "agent_work_orders": [
+                            {"id": claim_id, "channel_type": "open_redirect"}
+                        ]
+                    },
+                }
+            },
+        )
+        return state.channels[claim_id].category
+
+    assert seed("work_order:wo-open_redirect") == seed("work_order:wo-7f3a91") == "open_redirect"
 
 
 def _ch(channel_id, status=CANDIDATE, evidence_refs=()):

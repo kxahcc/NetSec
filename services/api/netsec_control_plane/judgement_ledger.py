@@ -30,6 +30,8 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .claim_registry import UNCLASSIFIED, channel_registrations, is_registration_source, registration_source
+
 LEDGER_SCHEMA_VERSION = "netsec.judgement_ledger/1"
 
 #: Event type for explicitly recorded judgements (new writers).  Historical
@@ -630,6 +632,103 @@ def _iter_judgement_lists(payload: Mapping[str, Any]) -> Iterable[tuple[str, lis
             yield ("metadata", nested)
 
 
+def _registration_record(
+    registration: Mapping[str, Any],
+    *,
+    event_type: str,
+    task_id: str,
+    decided_at: str,
+    revision: int,
+    history: Sequence[Mapping[str, Any]] = (),
+) -> JudgementRecord:
+    """The record an *opening* writes: not a verdict, an obligation.
+
+    ``not_attempted`` is the honest state of a channel nobody has judged yet.
+    It is a terminal ledger status (so "never adjudicated" is expressible and
+    countable instead of silently missing) but it is explicitly not an accepted
+    finding, so it can never close coverage, satisfy the high-risk gate, or be
+    counted as a vulnerability.
+    """
+
+    category = str(registration.get("category") or "").strip()
+    claim_kind = (
+        CLAIM_KIND_FINDING if is_vulnerability_class(category) else CLAIM_KIND_COVERAGE
+    )
+    return JudgementRecord(
+        claim_id=str(registration.get("claim_id") or ""),
+        claim_kind=claim_kind,
+        claim_class=category,
+        claim=str(registration.get("claim") or ""),
+        target=str(registration.get("target") or ""),
+        status=STATUS_NOT_ATTEMPTED,
+        depth=DEPTH_EVIDENCE_ONLY,
+        missing=(MISSING_PLATFORM_JUDGEMENT,),
+        reason=(
+            "the orchestrator opened this channel; no evidence verdict has been "
+            "recorded for it yet"
+        ),
+        source=registration_source(event_type),
+        task_id=task_id,
+        decided_by="platform",
+        decided_at=decided_at,
+        claim_id_source="declared",
+        revision=revision,
+        history=tuple(dict(entry) for entry in history),
+    )
+
+
+def _ingest_channel_registrations(
+    ledger: JudgementLedger,
+    body: Mapping[str, Any],
+    *,
+    event_type: str,
+    task_id: str,
+    decided_at: str,
+) -> None:
+    """Register every claim this payload opened, without overwriting verdicts.
+
+    The rule that makes the ledger the single id space: an opening may create a
+    record and may *refine* an earlier opening, but it can never replace a
+    record a judge wrote.  That way re-running the projection over the same
+    events converges, and a registration emitted late cannot resurrect a claim
+    that has already been decided.
+    """
+
+    for registration in channel_registrations(body):
+        claim_id = str(registration.get("claim_id") or "").strip()
+        if not claim_id:
+            continue
+        previous = ledger.records.get(claim_id)
+        if previous is not None and not is_registration_source(previous.source):
+            continue
+        if previous is not None:
+            same = (
+                previous.claim_class == str(registration.get("category") or "")
+                and previous.target == str(registration.get("target") or "")
+            )
+            if same and previous.status == STATUS_NOT_ATTEMPTED:
+                continue
+        history = (
+            (
+                {
+                    "status": previous.status,
+                    "reason": previous.reason,
+                    "at": previous.decided_at,
+                },
+            )
+            if previous is not None
+            else ()
+        )
+        ledger.records[claim_id] = _registration_record(
+            registration,
+            event_type=event_type,
+            task_id=task_id,
+            decided_at=decided_at,
+            revision=(previous.revision + 1) if previous is not None else 1,
+            history=history,
+        )
+
+
 def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
     """Build the ledger from recorded run events (read-only, deterministic)."""
 
@@ -663,6 +762,16 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
             getattr(event, "created_at", "")
             or (event.get("created_at") if isinstance(event, Mapping) else "")
             or ""
+        )
+        # Openings first, verdicts second: a judgement recorded in the same turn
+        # as the channel it judges must win, and an opening must never overwrite
+        # a verdict written by an earlier turn.
+        _ingest_channel_registrations(
+            ledger,
+            body,
+            event_type=event_type,
+            task_id=task_id,
+            decided_at=decided_at,
         )
         for source, items in _iter_judgement_lists(body):
             for raw in items:
@@ -862,6 +971,9 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
     accepted_by_class: dict[str, int] = {}
     claims_by_class: dict[str, int] = {}
     missing_counter: dict[str, int] = {}
+    registration_records = [
+        record for record in ledger.records.values() if is_registration_source(record.source)
+    ]
     for record in ledger.records.values():
         counts[record.status] = counts.get(record.status, 0) + 1
         kind_counts[record.claim_kind] = kind_counts.get(record.claim_kind, 0) + 1
@@ -876,6 +988,18 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
     return {
         "schema_version": LEDGER_SCHEMA_VERSION,
         "claim_count": len(ledger.records),
+        # Openings (review 01 decision 5): every channel the orchestrator opens
+        # gets a record at birth, so "how many channels were never adjudicated"
+        # is a ledger count instead of a missing row in another projection.
+        "registration_claim_count": len(registration_records),
+        "registered_unjudged_claim_count": sum(
+            1 for record in registration_records if record.status == STATUS_NOT_ATTEMPTED
+        ),
+        "registered_unclassified_claim_count": sum(
+            1
+            for record in registration_records
+            if record.claim_class in {"", UNCLASSIFIED}
+        ),
         "applicability_record_count": len(applicability_records),
         "skill_contract_turn_count": len(skill_contracts),
         "recommended_skill_count": len(recommended),
