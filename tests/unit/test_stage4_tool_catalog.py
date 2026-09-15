@@ -275,3 +275,28 @@ def test_required_tool_sets_are_known_to_planner() -> None:
             # strategy from recorded evidence and must not execute probes.
             "poc_strategy_selection",
         }
+
+
+def test_host_surface_exposes_the_enumeration_tools_it_names() -> None:
+    """A tool the model cannot call is a tool it does not have.
+
+    The r11 acceptance run measured curl_http_probe 72 calls against
+    httpx_probe 2, with katana / nuclei / naabu never called as tools at all,
+    while the node prompt listed the professional tools.  The host_pentest
+    role's function-calling surface simply did not include them, so describing
+    them in prose could not help.
+    """
+
+    bootstrap_phase = set(_required_tool_ids("host_pentest", "host_context_bootstrap"))
+    for tool_id in ("httpx_probe", "tlsx_probe", "cdncheck_probe", "naabu_top_ports"):
+        assert tool_id in bootstrap_phase, f"{tool_id} missing from host_context_bootstrap"
+
+    for phase in (
+        "web_attack_channel_review",
+        "web_existence_validation",
+        "web_access_validation",
+        "l2_hypothesis_generation",
+        "l3_safe_validation",
+    ):
+        required = set(_required_tool_ids("host_pentest", phase))
+        assert {"httpx_probe", "katana_crawl"} <= required, phase

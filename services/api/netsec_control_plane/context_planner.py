@@ -642,6 +642,16 @@ def _required_tool_ids(agent_role: str, current_phase: str, worker_kind: str = "
                 *common_web,
                 *common_intel,
                 "nmap_scan",
+                # The IP/service fact-gathering tools.  They were missing from
+                # this role's surface, so the model could not see them as
+                # function-calling tools and fell back to raw curl (measured r11:
+                # curl_http_probe 72 calls vs httpx_probe 2; katana/nuclei/naabu
+                # never used as tools at all).  Naming them in a prompt is not
+                # enough -- a tool the model cannot call is a tool it does not have.
+                "httpx_probe",
+                "tlsx_probe",
+                "cdncheck_probe",
+                "naabu_top_ports",
                 "whatweb_fingerprint",
                 "test_identity_read",
             )
@@ -650,6 +660,8 @@ def _required_tool_ids(agent_role: str, current_phase: str, worker_kind: str = "
                 *bootstrap,
                 *common_web,
                 *common_intel,
+                "httpx_probe",
+                "katana_crawl",
                 "nuclei_safe_templates",
                 "ffuf_content_discovery",
                 "sqlmap_safe_probe",
@@ -668,6 +680,8 @@ def _required_tool_ids(agent_role: str, current_phase: str, worker_kind: str = "
                 *common_web,
                 *common_intel,
                 "nmap_scan",
+                "httpx_probe",
+                "katana_crawl",
                 "test_identity_read",
                 "external_mcp:cve:attackerkb_assess",
                 "external_mcp:cve:circl_cve",
@@ -677,6 +691,8 @@ def _required_tool_ids(agent_role: str, current_phase: str, worker_kind: str = "
                 *bootstrap,
                 *common_web,
                 *common_intel,
+                "httpx_probe",
+                "katana_crawl",
                 "nuclei_safe_templates",
                 "ffuf_content_discovery",
                 "sqlmap_safe_probe",

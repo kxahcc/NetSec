@@ -2143,12 +2143,12 @@ def _httpx_tech_detect_model_missing() -> bool:
 
 
 def _build_subfinder_passive(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
-    domain = _required(args, "domain")
+    domain = _passive_enum_domain(args)
     return CommandPlan(argv=[_binary(tool), "-d", str(domain), "-silent", "-json"])
 
 
 def _build_amass_passive(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
-    domain = _required(args, "domain")
+    domain = _passive_enum_domain(args)
     # amass treats the -json value as a *file path*: "-" creates a file named
     # "-" and leaves stdout empty.  /dev/stdout streams JSONL lines to the
     # captured stdout on Kali (v3.x CLI; v4/v5 removed this flag and are
@@ -2973,6 +2973,50 @@ def _required(args: dict[str, Any], key: str) -> str:
     if value in (None, ""):
         raise ToolExecutionError(f"Missing required argument: {key}")
     return str(value)
+
+
+def _ip_literal(value: str) -> bool:
+    """True only for a bare IPv4/IPv6 literal (never for a hostname)."""
+
+    from ipaddress import ip_address  # local import keeps module load light
+
+    try:
+        ip_address(str(value or "").strip().strip("[]"))
+    except ValueError:
+        return False
+    return True
+
+
+def _passive_enum_domain(args: dict[str, Any]) -> str:
+    """The domain name a passive subdomain enumeration may run against.
+
+    Subdomain enumeration needs a *name*.  An IP literal has no subdomains, and
+    a recorded run showed the passive lane calling `subfinder -d 192.168.78.1`
+    on a /32 target, which could only return warnings.  Refusing with a readable
+    reason tells the model to switch tools (and names which ones) instead of
+    burning a turn on a call that cannot succeed.
+    """
+
+    raw = _required(args, "domain").strip()
+    candidate = raw
+    if "://" in candidate:
+        candidate = candidate.split("://", 1)[1]
+    candidate = candidate.split("/", 1)[0].split("?", 1)[0]
+    candidate = candidate.rsplit("@", 1)[-1]
+    if candidate.startswith("["):
+        candidate = candidate.split("]", 1)[0] + "]"
+    elif ":" in candidate:
+        candidate = candidate.split(":", 1)[0]
+    candidate = candidate.strip().strip(".").lower()
+    if not candidate:
+        raise ToolExecutionError(f"domain must name a host, got {raw!r}")
+    if _ip_literal(candidate):
+        raise ToolExecutionError(
+            f"subdomain enumeration needs a domain name, not the IP literal {candidate!r}: "
+            "there are no subdomains to enumerate. Use httpx_probe / tlsx_probe / "
+            "naabu_top_ports / nmap_scan for an IP target instead."
+        )
+    return candidate
 
 
 def _apply_tool_defaults(tool: ToolSpec, args: dict[str, Any]) -> dict[str, Any]:

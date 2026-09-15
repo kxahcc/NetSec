@@ -2598,7 +2598,6 @@ def test_ffuf_and_nuclei_adapters_accept_headers_and_cookie() -> None:
     from pathlib import Path as P
     sys.path.insert(0, str(P(__file__).resolve().parents[2] / "agent"))
     from core.executor import _build_ffuf_content_discovery, _build_nuclei_safe_templates
-    from core.tool_discovery import REGISTRATION_TEMPLATES
 
     ffuf = type("ToolSpec", (), {"id": "ffuf_content_discovery", "binary": "ffuf", "policy": {}})()
     ffuf_cmd = _build_ffuf_content_discovery(
@@ -2651,3 +2650,31 @@ def test_nuclei_always_gets_a_bounded_template_scope() -> None:
     narrowed = _build_nuclei_safe_templates(tool, {"target": "http://target", "tags": ["cve"]})
     assert narrowed[narrowed.index("-tags") + 1] == "cve"
     assert default_cmd[default_cmd.index("-tags") + 1] not in narrowed
+
+
+def test_passive_enumeration_refuses_an_ip_literal() -> None:
+    """`subfinder -d 192.168.78.1` can only return warnings (recorded on r11)."""
+
+    import sys
+    from pathlib import Path as P
+
+    import pytest
+
+    sys.path.insert(0, str(P(__file__).resolve().parents[2] / "agent"))
+    from core.executor import (
+        ToolExecutionError,
+        _build_amass_passive,
+        _build_subfinder_passive,
+    )
+
+    tool = type("ToolSpec", (), {"id": "subfinder_passive", "binary": "subfinder", "policy": {}})()
+
+    # A URL is normalised to its hostname instead of being passed through.
+    argv = _build_subfinder_passive(tool, {"domain": "https://app.example.test/x?y=1"}).argv
+    assert argv[argv.index("-d") + 1] == "app.example.test"
+
+    for bad in ("192.168.78.1", "http://192.168.78.1:9100/", "10.0.0.5"):
+        with pytest.raises(ToolExecutionError, match="needs a domain name"):
+            _build_subfinder_passive(tool, {"domain": bad})
+        with pytest.raises(ToolExecutionError, match="needs a domain name"):
+            _build_amass_passive(tool, {"domain": bad})
