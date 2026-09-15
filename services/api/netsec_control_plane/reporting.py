@@ -40,6 +40,7 @@ from .workspace_state_engine import (
 )
 from .agent_actions import collect_agent_action_candidates
 from .endpoint_coverage import MAX_UNPROBED_LISTED, build_endpoint_coverage
+from .class_coverage import build_class_coverage, merge_ledger_verdicts
 from .input_coverage import build_input_coverage
 from .judgement_ledger import (
     CLAIM_KIND_FINDING as LEDGER_KIND_FINDING,
@@ -545,6 +546,19 @@ def build_engagement_report(
     metrics["input_tested_count"] = _input_coverage["tested_count"]
     metrics["input_untested_count"] = _input_coverage["untested_count"]
     metrics["input_untested_reason"] = _input_coverage["untested_reason"]
+    # Per-class coverage (design review 03 §4.3): the structural floor says which
+    # classes *could* apply to the input points we found; the ledger supplies the
+    # numerator.  A class with units but no claim at all is the "we never even
+    # looked" signal that used to be invisible.
+    _class_coverage = merge_ledger_verdicts(
+        build_class_coverage(inputs=_recorded_input_points(events)),
+        _ledger_summary.get("accepted_claims_by_class"),
+        _ledger_summary.get("claims_by_class"),
+    )
+    metrics["class_coverage_class_count"] = _class_coverage["class_count"]
+    metrics["class_coverage_unit_count"] = _class_coverage["unit_count"]
+    metrics["class_coverage_without_any_claim"] = _class_coverage["classes_without_any_claim"]
+    metrics["class_coverage_with_accepted_claim"] = _class_coverage["classes_with_accepted_claim"]
     # One source of truth for "how many findings were confirmed".
     #
     # The summary section row is built from the *assessment* (`confirmed` /
@@ -2978,6 +2992,23 @@ def _host_validation_findings(
             }
         )
     return _attach_ledger_records(tuple(items), events)
+
+
+def _recorded_input_points(events: Sequence[Any]) -> list[dict[str, Any]]:
+    """Input points the Stage 1 probe recorded (``web_surface.assessed``)."""
+
+    rows: list[dict[str, Any]] = []
+    for event in events:
+        if str(getattr(event, "event_type", "") or "") != "web_surface.assessed":
+            continue
+        payload = getattr(event, "payload", None)
+        if not isinstance(payload, Mapping):
+            continue
+        body = payload.get("payload") if isinstance(payload.get("payload"), Mapping) else payload
+        for item in body.get("input_points") or ():
+            if isinstance(item, Mapping) and str(item.get("endpoint") or ""):
+                rows.append(dict(item))
+    return rows
 
 
 def _attach_ledger_records(

@@ -456,6 +456,9 @@ class JudgementRecord(BaseModel):
     #: the case that makes a re-worded claim a new record (self-audit A-1).
     claim_id_source: str = "hashed"
     claim_kind: str = CLAIM_KIND_OBSERVATION
+    #: Vulnerability class the claim is about (from the judgement's own
+    #: category/class/cwe signals).  Empty for observation/coverage claims.
+    claim_class: str = ""
     claim: str = ""
     target: str = ""
     evidence_refs: tuple[str, ...] = ()
@@ -533,6 +536,12 @@ def _record_from_item(
     shape = infer_evidence_shape(item)
     shapes = (shape,)
     claim_kind = infer_claim_kind(item, shape=shape)
+    claim_class = ""
+    for key in ("category", "vulnerability_class", "class", "cwe"):
+        value = str(item.get(key) or "").strip().lower().replace("-", "_").replace(" ", "_")
+        if value:
+            claim_class = value
+            break
     status = _coerce_status(item.get("status") or item.get("decision") or item.get("judgement_status"))
     missing = list(
         str(entry).strip()
@@ -577,6 +586,7 @@ def _record_from_item(
             else "hashed"
         ),
         claim_kind=claim_kind,
+        claim_class=claim_class,
         claim=str(item.get("claim") or item.get("judgement") or item.get("summary") or "")[:600],
         target=str(
             item.get("target")
@@ -756,10 +766,18 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
 
     counts = {status: 0 for status in TERMINAL_STATUSES}
     kind_counts = {kind: 0 for kind in CLAIM_KINDS}
+    accepted_by_class: dict[str, int] = {}
+    claims_by_class: dict[str, int] = {}
     missing_counter: dict[str, int] = {}
     for record in ledger.records.values():
         counts[record.status] = counts.get(record.status, 0) + 1
         kind_counts[record.claim_kind] = kind_counts.get(record.claim_kind, 0) + 1
+        if record.claim_class:
+            claims_by_class[record.claim_class] = claims_by_class.get(record.claim_class, 0) + 1
+            if record.accepted_finding:
+                accepted_by_class[record.claim_class] = (
+                    accepted_by_class.get(record.claim_class, 0) + 1
+                )
         for item in record.missing:
             missing_counter[item] = missing_counter.get(item, 0) + 1
     return {
@@ -778,6 +796,8 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
         "accepted_finding_claim_count": sum(
             1 for record in ledger.records.values() if record.accepted_finding
         ),
+        "claims_by_class": dict(sorted(claims_by_class.items())),
+        "accepted_claims_by_class": dict(sorted(accepted_by_class.items())),
         "accepted_claim_count": counts.get(STATUS_ACCEPTED, 0),
         "needs_evidence_claim_count": counts.get(STATUS_NEEDS_EVIDENCE, 0),
         "refuted_claim_count": counts.get(STATUS_REFUTED, 0),
