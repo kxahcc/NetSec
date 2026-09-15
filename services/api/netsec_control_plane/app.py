@@ -4433,6 +4433,32 @@ def _coverage_gap_guidance(events: list[Any]) -> dict[str, Any]:
     }
 
 
+def _knowledge_evidence_guidance(events: list[Any]) -> dict[str, Any]:
+    """Knowledge the run already retrieved, and what found nothing.
+
+    Review 06 §4.2: retrieval results must reach the contract, and a search that
+    returned nothing must be stated instead of being an invisible zero.  The
+    guidance is built from recorded facts (the same read model the report uses),
+    so the model sees exactly what the deliverables will show.
+    """
+
+    try:
+        from .knowledge_usage import build_knowledge_usage
+    except Exception:  # noqa: BLE001 - guidance must never block a node
+        return {}
+    usage = build_knowledge_usage(tuple(events))
+    if not usage.get("knowledge_tool_call_count"):
+        return {}
+    return {
+        "hit_count": int(usage.get("matched_count") or 0),
+        "refs": [str(item) for item in (usage.get("source_ids") or ())][:10],
+        "queries": [str(item) for item in (usage.get("queries") or ())][:5],
+        "misses": [str(item) for item in (usage.get("misses") or ())][:5],
+        "unknown_result_shape": [str(item) for item in (usage.get("unknown_result_shape") or ())][:3],
+        "reason": str(usage.get("reason") or ""),
+    }
+
+
 def _host_stage_guidance(
     engagement_id: str,
     run_id: str,
@@ -4514,8 +4540,14 @@ def _host_stage_guidance(
                 str(item) for item in (_strings_from_any(metadata.get("repair_actions")) or ())
             ] or repair_actions
     coverage_gaps = _coverage_gap_guidance(events)
+    knowledge_evidence = _knowledge_evidence_guidance(events)
     if not recent_tools and not channels:
-        return {"feedback": "", "workbench": {"coverage_gaps": coverage_gaps} if coverage_gaps else {}}
+        workbench: dict[str, Any] = {}
+        if coverage_gaps:
+            workbench["coverage_gaps"] = coverage_gaps
+        if knowledge_evidence:
+            workbench["knowledge_evidence"] = knowledge_evidence
+        return {"feedback": "", "workbench": workbench}
     # Detect endpoints the model probed but never registered as channels.
     # Without registration the probed surface never reaches L4/L5 or the
     # report (observed: real modules were tested with tools, but only
@@ -4635,6 +4667,7 @@ def _host_stage_guidance(
             "channels": channels[:20],
             "recent_tool_calls": recent_tools,
             "coverage_gaps": coverage_gaps,
+            "knowledge_evidence": knowledge_evidence,
         },
     }
 
@@ -23253,12 +23286,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
-
-
-
-
-
 
 
 

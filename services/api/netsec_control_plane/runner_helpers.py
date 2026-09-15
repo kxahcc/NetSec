@@ -2643,6 +2643,29 @@ def _initial_messages_parts(
                 "{required[], recommended[{skill, basis}], loaded[], rejected[{skill, reason}]}。"
                 "推荐必须写依据（引用的观察事实/证据），拒绝必须写理由；没有可推荐的技能就留空数组。"
             )
+            knowledge_evidence = (
+                workbench.get("knowledge_evidence") if isinstance(workbench, dict) else None
+            )
+            if isinstance(knowledge_evidence, dict) and (
+                knowledge_evidence.get("refs") or knowledge_evidence.get("misses")
+            ):
+                import json as _json
+
+                lines = [
+                    f"命中 {knowledge_evidence.get('hit_count', 0)} 条知识依据（source ids）："
+                    + _json.dumps(knowledge_evidence.get("refs") or [], ensure_ascii=False)[:600]
+                ]
+                if knowledge_evidence.get("misses"):
+                    lines.append(
+                        "**检索未命中的查询**（说明知识库没有可用依据，不要假装引用）："
+                        + _json.dumps(knowledge_evidence.get("misses"), ensure_ascii=False)[:400]
+                    )
+                if knowledge_evidence.get("unknown_result_shape"):
+                    lines.append(
+                        "结果形状未知的查询（记下来，不要当成未命中）："
+                        + _json.dumps(knowledge_evidence.get("unknown_result_shape"), ensure_ascii=False)[:300]
+                    )
+                guidance_lines.append("== 知识依据（本轮可用） ==\n" + "\n".join(lines))
             if guidance_lines:
                 dynamic_messages.append(
                     {

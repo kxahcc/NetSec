@@ -7,6 +7,7 @@ still decides whether a gap becomes a channel/work order.
 from __future__ import annotations
 
 from netsec_control_plane.app import _coverage_gap_guidance
+from netsec_control_plane.app import _knowledge_evidence_guidance
 
 
 class _Event:
@@ -65,3 +66,35 @@ def test_claimed_classes_drop_out_of_the_gap_list() -> None:
     guidance = _coverage_gap_guidance(events)
     classes = {row["class"] for row in guidance.get("untried_classes", [])}
     assert "sqli" not in classes, "a class with a claim is no longer a gap"
+
+
+def test_knowledge_guidance_states_hits_and_misses() -> None:
+    """Review 06 §4.2: retrieval results reach the contract, and a search that
+    found nothing says so."""
+
+    events = [
+        _Event(
+            "agent_runtime.tool_call_started",
+            {
+                "tool_id": "knowledge_search",
+                "tool_call_id": "c1",
+                "metadata": {"arguments_preview": {"query": "framework x"}},
+            },
+        ),
+        _Event(
+            "agent_runtime.tool_call_completed",
+            {
+                "tool_id": "knowledge_search",
+                "tool_call_id": "c1",
+                "metadata": {"knowledge_hit_count": 0, "knowledge_source_ids": []},
+            },
+        ),
+    ]
+    guidance = _knowledge_evidence_guidance(events)
+    assert guidance["misses"] == ["framework x"]
+    assert guidance["refs"] == []
+    assert guidance["hit_count"] == 0
+
+
+def test_knowledge_guidance_is_empty_without_calls() -> None:
+    assert _knowledge_evidence_guidance([]) == {}
