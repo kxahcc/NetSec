@@ -348,7 +348,14 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                       <div className="host-proof-timeline">
                         {orderedTasks.map((task: any) => {
                           const normalizedStatus = String(task.status || "").toLowerCase();
-                          const taskNeedsGate = normalizedStatus === "waiting_user";
+                          // The platform decides whether a human is needed
+                          // (`task.needs_operator`); the console only renders it.
+                          // Falling back to the status keeps a stale backend from
+                          // hiding a real gate.
+                          const taskNeedsGate =
+                            typeof task.needs_operator === "boolean"
+                              ? task.needs_operator
+                              : normalizedStatus === "waiting_user";
                           const taskHasExecution = !["ready", "planned"].includes(normalizedStatus);
                           const evidenceCount = Array.isArray(task.evidence_refs)
                             ? task.evidence_refs.length
@@ -362,7 +369,10 @@ export function HostEvidencePanel(props: HostEvidencePanelProps) {
                                 <span className="host-proof-timeline-branch">{branchLabel(task.node_id)}</span>
                               </div>
                               <p className="host-proof-timeline-next">
-                                {taskNeedsGate ? L("generated.needsOperatorApproval") : ""}
+                                {taskNeedsGate
+                                  ? L("generated.needsOperatorApproval") +
+                                    (task.operator_action ? `${task.operator_action} ` : "")
+                                  : ""}
                                 {hostNextActionSummary(task.next_action, task.node_id, L)}
                               </p>
                               <div className="host-proof-timeline-meta">

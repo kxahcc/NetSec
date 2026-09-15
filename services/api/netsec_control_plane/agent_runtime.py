@@ -178,6 +178,12 @@ class AgentRuntimeTask(BaseModel):
     next_action: str = ""
     blockers: tuple[str, ...] = Field(default_factory=tuple)
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
+    #: True only when the platform is genuinely waiting for a human: a task in
+    #: ``waiting_user``, or one blocked on a declared human gate.  A blocked task
+    #: that the platform can retry itself is not operator work.
+    needs_operator: bool = False
+    #: What the operator is expected to do, when ``needs_operator`` is true.
+    operator_action: str = ""
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -556,6 +562,12 @@ def build_agent_runtime_snapshot(
         tasks = _apply_task_runtime_events((*derived_tasks, *explicit_tasks), events=events)
     tasks = _expire_stale_task_leases(tasks, now=datetime.now(timezone.utc))
     tasks = _link_child_tasks(tasks)
+    # ``needs_operator`` is a *projection*, computed once here from the same task
+    # facts the gate and the console read.  The frontend used to infer "this card
+    # is waiting for me" from the event timeline, which is how a run with no
+    # human gate at all could still show stacked approval cards (review 08 §4.1:
+    # the console renders the platform's state, it does not derive it).
+    tasks = _annotate_operator_attention(tasks)
     tasks = _reconcile_projection_lanes(
         tasks,
         engagement_terminal=_host_runs_all_terminal(host_runs),
@@ -2668,6 +2680,8 @@ def _archived_session_ids(events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
 
 
 def _link_child_tasks(tasks: tuple[AgentRuntimeTask, ...]) -> tuple[AgentRuntimeTask, ...]:
+    """Fill each task's ``child_task_ids`` from its ``parent_task_id``."""
+
     child_ids: dict[str, list[str]] = {}
     for task in tasks:
         if task.parent_task_id:
@@ -2676,6 +2690,50 @@ def _link_child_tasks(tasks: tuple[AgentRuntimeTask, ...]) -> tuple[AgentRuntime
         task.model_copy(update={"child_task_ids": tuple(sorted(child_ids.get(task.task_id, ())))})
         for task in sorted(tasks, key=lambda item: (-item.priority, item.created_at, item.task_id))
     )
+
+
+def _annotate_operator_attention(
+    tasks: tuple[AgentRuntimeTask, ...],
+) -> tuple[AgentRuntimeTask, ...]:
+    """Mark the tasks the platform is genuinely waiting on a human for.
+
+    Only two shapes qualify (review 08 §4.1):
+
+    * ``waiting_user`` -- the platform parked the work for a decision;
+    * a task whose blockers or metadata name a human gate it cannot open itself.
+
+    A ``blocked`` task the platform can retry (a failed probe, a missing
+    capability) is *not* operator work: the daemon retries it, and showing a card
+    for it is how the console ended up with stacked approval cards on runs that
+    had no human gate at all.
+    """
+
+    updated: list[AgentRuntimeTask] = []
+    for task in tasks:
+        metadata = task.metadata if isinstance(task.metadata, dict) else {}
+        gate_owned = bool(metadata.get("langgraph_gate_required")) or bool(
+            metadata.get("requires_human_gate")
+        )
+        blocked_on_gate = task.status == "blocked" and (
+            gate_owned
+            or any("gate" in str(item).lower() or "approval" in str(item).lower() for item in task.blockers)
+        )
+        waiting = task.status == "waiting_user"
+        needs_operator = bool(waiting or blocked_on_gate)
+        action = ""
+        if needs_operator:
+            action = (
+                str(task.next_action or "").strip()
+                or (str(task.blockers[0]) if task.blockers else "")
+                or "Review this gate in the console and approve or reject it."
+            )
+        if task.needs_operator == needs_operator and task.operator_action == action:
+            updated.append(task)
+            continue
+        updated.append(
+            task.model_copy(update={"needs_operator": needs_operator, "operator_action": action})
+        )
+    return tuple(updated)
 
 
 def _context_worker_plan(

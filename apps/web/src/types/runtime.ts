@@ -84,6 +84,10 @@ export interface AgentRuntimeTask {
   next_action: string;
   blockers: string[];
   evidence_refs: string[];
+  /** True only when the platform is waiting on a human for this task. */
+  needs_operator?: boolean;
+  /** What the operator is expected to do, when `needs_operator` is true. */
+  operator_action?: string;
   created_at: string;
   updated_at: string;
   metadata: Record<string, unknown>;
