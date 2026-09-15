@@ -1770,6 +1770,26 @@ def _report_narrative_facts(report: EngagementReportResponse) -> dict[str, Any]:
         "host_run_count": int(report.metrics.get("host_run_count") or 0),
         "completed_host_run_count": int(report.metrics.get("completed_host_run_count") or 0),
         "top_findings": tuple(top_findings),
+        # Report/ledger consistency (ledger R10): the narrative must be able to
+        # say "these two counts disagree and here is why" instead of presenting a
+        # confirmed total that the ledger cannot back.
+        "confirmed_rows_vs_ledger": {
+            "confirmed_row_count": int(report.metrics.get("report_ledger_confirmed_row_count") or 0),
+            "ledger_accepted_finding_count": int(
+                report.metrics.get("ledger_accepted_finding_claim_count") or 0
+            ),
+            "unmatched_row_count": int(report.metrics.get("report_ledger_unmatched_row_count") or 0),
+            "ledger_only_claim_count": int(
+                report.metrics.get("report_ledger_ledger_only_claim_count") or 0
+            ),
+            "consistent": bool(report.metrics.get("report_ledger_consistent")),
+            "guidance": (
+                "全体一致时可直接引用确认数；不一致时必须说明差异来源（历史行未经台账判定 / 台账确认被观测过滤），"
+                "不得只写确认总数。"
+                if str(report.metrics.get("report_ledger_consistent")) 
+                else "不一致：正文必须指出确认行的证据来源与台账的差异，不得暗示两者一致。"
+            ),
+        },
     }
 
 def _runtime_entities_from_report_metadata(metadata: dict[str, Any]) -> list[dict[str, Any]]:
@@ -23388,7 +23408,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
 
 
 

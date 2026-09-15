@@ -1165,6 +1165,7 @@ def build_deterministic_narrative(
     evidence_count: int = 0,
     host_run_count: int = 0,
     completed_host_run_count: int = 0,
+    confirmed_rows_vs_ledger: Mapping[str, Any] | None = None,
 ) -> str:
     """Fact-only fallback narrative used when the LLM narrative is disabled or unavailable."""
     zh = response_language == "zh-CN"
@@ -1182,6 +1183,13 @@ def build_deterministic_narrative(
                 for item in top_findings[:5]
             )
             lines.append(f"主要发现：{names}。")
+        if isinstance(confirmed_rows_vs_ledger, Mapping) and not confirmed_rows_vs_ledger.get("consistent", True):
+            lines.append(
+                f"注意：确认行（{confirmed_rows_vs_ledger.get('confirmed_row_count', 0)}）与判定台账的"
+                f"已接受发现（{confirmed_rows_vs_ledger.get('ledger_accepted_finding_count', 0)}）**尚不一致**"
+                f"（未匹配行 {confirmed_rows_vs_ledger.get('unmatched_row_count', 0)}，台账独有 "
+                f"{confirmed_rows_vs_ledger.get('ledger_only_claim_count', 0)}）——引用确认总数时须说明差异来源。"
+            )
         return " ".join(lines)
     lines = [
         f"The assessment of {target_label or 'the target'} completed with {confirmed_count} confirmed "
@@ -1195,6 +1203,14 @@ def build_deterministic_narrative(
             for item in top_findings[:5]
         )
         lines.append(f"Key findings: {names}.")
+    if isinstance(confirmed_rows_vs_ledger, Mapping) and not confirmed_rows_vs_ledger.get("consistent", True):
+        lines.append(
+            f"Note: the confirmed rows ({confirmed_rows_vs_ledger.get('confirmed_row_count', 0)}) and the "
+            f"ledger's accepted findings ({confirmed_rows_vs_ledger.get('ledger_accepted_finding_count', 0)}) "
+            f"do not agree yet (unmatched rows {confirmed_rows_vs_ledger.get('unmatched_row_count', 0)}, "
+            f"ledger-only claims {confirmed_rows_vs_ledger.get('ledger_only_claim_count', 0)}); state the "
+            "source of the difference whenever a confirmed total is quoted."
+        )
     return " ".join(lines)
 
 
