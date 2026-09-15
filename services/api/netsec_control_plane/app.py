@@ -15080,6 +15080,27 @@ def _evaluate_host_stage_node(
     context_summary = _host_stage_context_summary(stage_state)
     node = _host_stage_graph_node(node_id)
     node_task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
+    if node_id == "host_report_recovery":
+        # Final coverage sweep: endpoints discovered by the *last* nodes (the
+        # model-driven existence/access validation) were never closed because the
+        # closure only ran *before* a probe-first node.  r11 ended with 8 of 36
+        # discovered endpoints unrequested for exactly that reason.  Probing them
+        # once before the report is frozen keeps "discovered but never requested"
+        # an honest number instead of a moving target.
+        try:
+            final_closure = run_endpoint_coverage_closure(
+                store=runtime.active_store,
+                engagement_id=engagement_id,
+                actor=actor_id,
+            )
+            if int(final_closure.get("probed_endpoint_count") or 0):
+                logger.info(
+                    "final endpoint coverage closure probed %s endpoint(s) for %s",
+                    final_closure.get("probed_endpoint_count"),
+                    engagement_id,
+                )
+        except Exception:  # noqa: BLE001 - the report must still be produced.
+            logger.exception("final endpoint coverage closure failed")
     if node_id in {"host_context_bootstrap", "l1_service_recheck"}:
         try:
             bootstrap_host_session(

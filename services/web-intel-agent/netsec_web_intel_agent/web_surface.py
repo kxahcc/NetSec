@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import json
 import shutil
 import subprocess
@@ -10,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Protocol
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urljoin
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -2383,11 +2384,54 @@ def _extract_redirect_targets(document: dict[str, Any], *, base_url: str) -> tup
     return tuple(_dedupe(targets))
 
 
+# File-ish suffixes mark a relative reference, not a bare hostname: ``Location:
+# login.php`` used to be turned into ``http://login.php`` because "has a dot"
+# was read as "is a host".
+_BARE_HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", re.IGNORECASE)
+
+_RELATIVE_PATH_SUFFIXES = (
+    ".php",
+    ".html",
+    ".htm",
+    ".asp",
+    ".aspx",
+    ".jsp",
+    ".txt",
+    ".json",
+    ".xml",
+    ".js",
+    ".css",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".svg",
+    ".ico",
+    ".zip",
+    ".pdf",
+)
+
+
+def _looks_like_bare_host(value: str) -> bool:
+    """True for a host-like token (``example.com``, ``api.example.com:8443``)."""
+
+    candidate = value.strip()
+    if not candidate or "/" in candidate or " " in candidate or candidate.startswith((".", "-")):
+        return False
+    if candidate.lower().endswith(_RELATIVE_PATH_SUFFIXES):
+        return False
+    host = candidate.split(":", 1)[0]
+    if not host or "." not in host:
+        return False
+    return bool(_BARE_HOST_RE.fullmatch(host))
+
+
 def _absolute_url(value: str, *, base_url: str) -> str | None:
     candidate = value.strip()
     if not candidate:
         return None
-    base = urlsplit(base_url if "://" in base_url else f"https://{base_url}")
+    base_text = base_url if "://" in base_url else f"https://{base_url}"
+    base = urlsplit(base_text)
     if candidate.startswith("//"):
         return f"{base.scheme or 'https'}:{candidate}"
     if candidate.startswith("/"):
@@ -2396,8 +2440,14 @@ def _absolute_url(value: str, *, base_url: str) -> str | None:
         return f"{base.scheme or 'https'}://{base.netloc}{candidate}"
     if "://" in candidate:
         return candidate
-    if "." in candidate and not candidate.startswith("."):
+    if _looks_like_bare_host(candidate):
+        # A redirect to another host arrives as a bare hostname.
         return f"{base.scheme or 'https'}://{candidate}"
+    if base.netloc:
+        # Anything else is a relative reference and must be resolved against the
+        # page it came from, not glued onto a bare scheme.
+        resolved = urljoin(base_text, candidate)
+        return resolved if resolved.startswith(("http://", "https://")) else None
     return None
 
 
