@@ -1,0 +1,48 @@
+"""Skill usage read model (Wave 6: "did we use the skills?")."""
+
+from __future__ import annotations
+
+from netsec_control_plane.skill_usage import build_skill_usage
+
+
+class _Event:
+    def __init__(self, event_type: str, payload: dict) -> None:
+        self.event_type = event_type
+        self.payload = payload
+
+
+def test_searches_loads_and_chains_are_listed() -> None:
+    events = (
+        _Event(
+            "agent_runtime.tool_call_completed",
+            {"tool_id": "skill_search", "arguments": '{"query": "sql injection"}'},
+        ),
+        _Event(
+            "agent_runtime.tool_call_completed",
+            {"tool_id": "skill_load", "arguments": {"skill_name": "sql_injection"}},
+        ),
+        _Event(
+            "agent_runtime.tool_loop_turn_recorded",
+            {
+                "tool_calls": [
+                    {"tool_id": "skill_chain", "arguments": {"name": "xss"}},
+                    {"tool_id": "curl_http_probe", "arguments": {"url": "http://h/"}},
+                ]
+            },
+        ),
+    )
+    usage = build_skill_usage(events)
+    assert usage["searched"] == ["sql injection"]
+    assert usage["loaded"] == ["sql_injection"]
+    assert usage["chained"] == ["xss"]
+    assert usage["skill_tool_call_count"] == 3
+    assert usage["reason"] == ""
+
+
+def test_no_skill_calls_says_so() -> None:
+    usage = build_skill_usage(
+        (_Event("agent_runtime.tool_call_completed", {"tool_id": "curl_http_probe"}),)
+    )
+    assert usage["skill_tool_call_count"] == 0
+    assert usage["reason"] == "no_skill_tool_calls"
+    assert usage["loaded"] == []

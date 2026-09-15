@@ -42,6 +42,7 @@ from .agent_actions import collect_agent_action_candidates
 from .endpoint_coverage import MAX_UNPROBED_LISTED, build_endpoint_coverage
 from .class_coverage import build_class_coverage, merge_ledger_verdicts
 from .input_coverage import build_input_coverage
+from .skill_usage import build_skill_usage
 from .judgement_ledger import (
     CLAIM_KIND_FINDING as LEDGER_KIND_FINDING,
     STATUS_ACCEPTED as LEDGER_STATUS_ACCEPTED,
@@ -559,6 +560,15 @@ def build_engagement_report(
     metrics["class_coverage_unit_count"] = _class_coverage["unit_count"]
     metrics["class_coverage_without_any_claim"] = _class_coverage["classes_without_any_claim"]
     metrics["class_coverage_with_accepted_claim"] = _class_coverage["classes_with_accepted_claim"]
+    # Skill usage from recorded tool calls (Wave 6): the console already counts
+    # searches/loads; the report now also carries *which* skills and whether the
+    # absence of any call is explained.
+    _skill_usage = build_skill_usage(events)
+    metrics["skill_searched_count"] = _skill_usage["searched_count"]
+    metrics["skill_loaded_count"] = _skill_usage["loaded_count"]
+    metrics["skill_tool_call_count"] = _skill_usage["skill_tool_call_count"]
+    metrics["skill_usage_reason"] = _skill_usage["reason"]
+    metrics["skill_names_loaded"] = ", ".join(_skill_usage["loaded"][:10])
     # One source of truth for "how many findings were confirmed".
     #
     # The summary section row is built from the *assessment* (`confirmed` /
