@@ -59,6 +59,28 @@ def test_host_high_risk_gate_safe_mode_blocks():
     assert decision.failure_category == "risk_mode_block"
 
 
+def test_declared_refs_alone_do_not_satisfy_the_high_risk_gate():
+    """Design review 01 §4.2: routing follows accepted evidence, not the model
+    declaring a Command-Primitive reference."""
+
+    decision = decide_host_high_risk_gate(
+        risk_mode="manual_review",
+        has_command_primitive_refs=True,
+        gate_approved=False,
+    )
+    assert decision.status == "waiting_user"
+
+    # An accepted judgement at Command-Primitive depth (or deeper) does satisfy it.
+    satisfied = decide_host_high_risk_gate(
+        risk_mode="manual_review",
+        has_command_primitive_refs=False,
+        gate_approved=False,
+        ledger_accepted_deep_claim=True,
+    )
+    assert satisfied.status == "completed"
+    assert "host_high_risk_action" in satisfied.resolved_gate_ids
+
+
 def test_budget_policy_from_mapping():
     policy = BudgetPolicy.from_mapping({
         "max_turns": 5,

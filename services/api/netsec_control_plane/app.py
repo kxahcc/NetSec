@@ -3653,6 +3653,38 @@ def _host_stage_graph_node(node_id: str) -> Any:
     graph = build_host_pentest_graph_spec()
     return next(iter(graph.nodes))
 
+def _ledger_has_accepted_deep_claim(engagement_id: str, *, runtime: Any) -> bool:
+    """True when the judgement ledger holds an accepted claim at Command-Primitive
+    depth or deeper.
+
+    Design review 01 §4.2: routing to the high-risk gate follows *accepted
+    evidence*, not a model-declared reference, so the coordinator asks the
+    ledger instead of trusting ``command_primitive_refs``.
+    """
+
+    try:
+        from .judgement_ledger import DEPTH_COMMAND, DEPTH_ORDER, ledger_from_events
+    except Exception:  # noqa: BLE001 - a missing module must not block the gate
+        return False
+    store = getattr(runtime, "active_store", None) or globals().get("active_store")
+    if store is None:
+        return False
+    try:
+        events = store.list_recent_events(engagement_id, limit=5000)
+    except Exception:  # noqa: BLE001 - reading the ledger is best effort
+        return False
+    payloads = tuple(
+        event.model_dump(mode="json") if hasattr(event, "model_dump") else dict(event)
+        for event in events
+    )
+    ledger = ledger_from_events(payloads)
+    floor = DEPTH_ORDER.get(DEPTH_COMMAND, 0)
+    return any(
+        record.accepted and DEPTH_ORDER.get(record.depth, 0) >= floor
+        for record in ledger.records.values()
+    )
+
+
 def _host_stage_proof_evidence_channels(state: HostPentestStageState) -> tuple[dict[str, Any], ...]:
     """Proof-loop workbench = channels the model already validated at L3.
 
@@ -16129,6 +16161,7 @@ def _evaluate_host_stage_node(
             gate_approved=high_risk_gate_approved,
             risk_policy=risk_policy,
             gate_policy=runtime.active_gate_policy,
+            ledger_accepted_deep_claim=_ledger_has_accepted_deep_claim(engagement_id, runtime=runtime),
         )
         status = decision.status
         summary = decision.summary
@@ -23095,9 +23128,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
-
-
 
 
 

@@ -302,6 +302,10 @@ def channel_terminal_states(
                 "verdict_source": "legacy",
                 "ledger_status": "",
                 "ledger_missing": [],
+                # A channel with no ledger record is a blind spot: nothing has
+                # judged it, so its unresolved state is bookkeeping, not a
+                # verdict.  Counted so the gap is visible instead of silent.
+                "ledger_record_missing": True,
                 "evidence_ref": evidence_refs[0] if evidence_refs else "",
                 "evidence_ref_count": len(evidence_refs),
                 "attempt_count": channel.attempt_count,
@@ -316,6 +320,7 @@ def channel_terminal_states(
             ledger_judged += 1
             row = rows[-1]
             row["verdict_source"] = "ledger"
+            row["ledger_record_missing"] = False
             row["ledger_status"] = record.status
             row["ledger_missing"] = list(record.missing)
             if record.accepted_finding:
@@ -351,6 +356,9 @@ def channel_terminal_states(
         "unresolved": sum(1 for row in rows if row["terminal_state"] == UNRESOLVED_TERMINAL),
         "ledger_judged_channel_count": ledger_judged,
         "legacy_channel_verdict_count": len(rows) - ledger_judged,
+        "channels_without_ledger_record": sum(
+            1 for row in rows if row.get("ledger_record_missing")
+        ),
         "missing_terminal_state_count": len(missing),
         "missing_terminal_state": missing,
         "terminal_without_evidence": without_evidence,

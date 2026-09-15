@@ -134,15 +134,24 @@ def decide_host_high_risk_gate(
     gate_approved: bool,
     risk_policy: RiskPolicy | None = None,
     gate_policy: GatePolicy | None = None,
+    ledger_accepted_deep_claim: bool = False,
 ) -> GateDecision:
     mode = normalize_risk_mode(risk_mode)
     risk_policy = risk_policy or RiskPolicy(risk_mode=mode)
     gate_policy = gate_policy or GatePolicy()
 
-    if has_command_primitive_refs:
+    # Design review 01 §4.2: the gate is satisfied by *accepted evidence*, not
+    # by the model declaring proof references.  A model-declared ref is a
+    # proposal; until the judgement ledger holds an accepted claim at
+    # Command-Primitive depth or deeper, the high-risk action still needs
+    # approval (manual mode) or the open-mode auto-approval below.
+    if ledger_accepted_deep_claim:
         return GateDecision(
             status="completed",
-            summary="High-risk gate is already satisfied by existing Command Primitive evidence refs.",
+            summary=(
+                "High-risk gate is already satisfied by an accepted judgement at "
+                "Command-Primitive depth or deeper."
+            ),
             next_action="Continue to Command Primitive/L4/L5 evidence calibration.",
             resolved_gate_ids=("host_high_risk_action",),
         )
@@ -158,7 +167,15 @@ def decide_host_high_risk_gate(
     if gate_approved:
         return GateDecision(
             status="completed",
-            summary="High-risk Host action gate was approved for this coordinator run.",
+            summary=(
+                "High-risk Host action gate was approved for this coordinator run."
+                + (
+                    " (The model also proposed Command Primitive refs, but declared refs do not"
+                    " satisfy the gate on their own.)"
+                    if has_command_primitive_refs
+                    else ""
+                )
+            ),
             next_action="Continue to Command Primitive verification; the Host runtime must still produce proof evidence before success is claimed.",
             resolved_gate_ids=("host_high_risk_action",),
         )
