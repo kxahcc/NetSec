@@ -37,6 +37,11 @@ from .claim_registry import (
     is_registration_source,
     registration_source,
 )
+#: The class vocabulary lives in ``class_vocabulary`` -- one table, one place
+#: (review 02 §1.1).  ``is_vulnerability_class`` is re-exported because the
+#: ledger is the module most consumers already import it from; a second list
+#: somewhere else is how "one class silently stops confirming" starts.
+from .class_vocabulary import is_vulnerability_class  # noqa: F401 - re-exported
 
 LEDGER_SCHEMA_VERSION = "netsec.judgement_ledger/1"
 
@@ -135,103 +140,6 @@ _FINDING_SIGNAL_KEYS = ("category", "vulnerability_class", "class", "cwe", "find
 
 #: Shapes that describe the surface rather than a vulnerability.
 _OBSERVATION_SHAPES = frozenset({"version_association", "response_bound"})
-
-#: Categories that describe the *surface*, not a vulnerability class.  These
-#: are the pseudo-categories the Stage 1 candidate derivation emits for pure
-#: observations (technology / WAF / CDN / service facts).  Protocol vocabulary,
-#: never target knowledge.
-OBSERVATION_CATEGORIES: frozenset[str] = frozenset(
-    {
-        "technology",
-        "waf",
-        "cdn",
-        "service",
-        "port",
-        "tls",
-        "headers",
-        "asset",
-        "endpoint",
-        "url",
-        "content_discovery",
-        "version",
-        "version_disclosure",
-        "exposure_signal",
-        "info",
-        "unverified",
-        "unknown",
-        "other",
-    }
-)
-
-#: Vulnerability class vocabulary shared by the ledger, the producer-side
-#: normalizer and the report.  This is protocol vocabulary (design review 02
-#: §1.1, third allowed fixed table) and is deliberately the *only* class list:
-#: keeping a second list somewhere else is how "one class silently stops
-#: confirming" regressions start.
-VULNERABILITY_CLASS_VOCABULARY: frozenset[str] = OBSERVATION_CATEGORIES | frozenset(
-    {
-        # baseline classes
-        "access_control",
-        "auth",
-        "brute_force",
-        "command_injection",
-        "csrf",
-        "default_credentials",
-        "file_upload",
-        "upload",
-        "info_disclosure",
-        "known_cve",
-        "lfi",
-        "path_traversal",
-        "rce",
-        "security_misconfiguration",
-        "sqli",
-        "xss",
-        # aliases / sub-classes
-        "autoindex",
-        "blind_sql_injection",
-        "blind_sqli",
-        "captcha",
-        "cmdi",
-        "directory_traversal",
-        "dom_xss",
-        "file_inclusion",
-        "os_command_injection",
-        "reflected_xss",
-        "stored_xss",
-        "sql_injection",
-        "setup_unauth",
-        # real classes without a CVSS baseline yet
-        "open_redirect",
-        "weak_session",
-        "idor",
-        "bola",
-        "bopla",
-        "ssti",
-        "ssrf",
-        "xxe",
-        "deserialization",
-        "jwt",
-        "jwt_none",
-        "business_logic",
-        "session_fixation",
-        "cors_misconfiguration",
-        "clickjacking",
-        "subdomain_takeover",
-        "secret_leak",
-        "mass_assignment",
-        "race_condition",
-    }
-)
-
-
-def is_vulnerability_class(value: Any) -> bool:
-    """True when ``value`` names a vulnerability class (not a surface fact)."""
-
-    key = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
-    if not key:
-        return False
-    return key in VULNERABILITY_CLASS_VOCABULARY and key not in OBSERVATION_CATEGORIES
 
 #: Evidence shape -> (depth, verifier).  Nothing here mentions a target, a
 #: module or a response string: only "who initiated it, is there a comparison,

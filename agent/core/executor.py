@@ -2991,10 +2991,10 @@ def _passive_enum_domain(args: dict[str, Any]) -> str:
     """The domain name a passive subdomain enumeration may run against.
 
     Subdomain enumeration needs a *name*.  An IP literal has no subdomains, and
-    a recorded run showed the passive lane calling `subfinder -d 192.168.78.1`
-    on a /32 target, which could only return warnings.  Refusing with a readable
-    reason tells the model to switch tools (and names which ones) instead of
-    burning a turn on a call that cannot succeed.
+    a recorded run showed the passive lane running subfinder against a bare
+    address on a /32 target, which could only return warnings.  Refusing with a
+    readable reason tells the model to switch tools (and names which ones)
+    instead of burning a turn on a call that cannot succeed.
     """
 
     raw = _required(args, "domain").strip()

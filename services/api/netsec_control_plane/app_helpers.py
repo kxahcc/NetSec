@@ -266,6 +266,8 @@ from .channel_journal import (
     ChannelAttempt,
     ChannelJournalStore,
 )
+from .class_vocabulary import is_vulnerability_class, normalize_class_token
+from .claim_registry import UNCLASSIFIED
 
 from .zap_bridge import (
     zap_scan_id,
@@ -6683,20 +6685,40 @@ def _unique_terms(*values: object) -> tuple[str, ...]:
 
 _MAX_PROBE_URLS_PER_CLASS = 6
 
+#: Declared vulnerability class -> the built-in probe that can decide it.
+#: Exact vocabulary, declared by the producer (see ``claim_registry``): a
+#: channel is probed as DOM-XSS because its class *is* DOM-XSS, not because the
+#: word appears somewhere in its id.
+_PROBE_CLASS_BY_DECLARED_CATEGORY: dict[str, str] = {
+    "weak_session": "weak_session",
+    "dom_xss": "dom_xss",
+    "xss": "dom_xss",
+    "setup_unauth": "setup_unauth",
+}
 
-def _probe_verdict_for_outcome(outcome: str) -> str:
-    """Map a deterministic probe outcome onto a channel verdict.
 
-    ``confirmed`` closes a channel as validated, ``not_confirmed`` closes it as
-    refuted, everything else stays open (a skip is not a verdict).  This is what
-    lets the Host finalize gate see closed channels instead of 38 open ones.
+def _probe_declaration_for_outcome(outcome: str) -> str:
+    """What a deterministic probe's outcome *declares* in the ledger.
+
+    Two states, neither of them a verdict:
+
+    * ``needs_evidence`` + a target-bound evidence ref when the probe's own
+      protocol behaviour read back a result (sequential session ids, an executed
+      DOM sink, an unauthenticated install page).  The evidence is real, but
+      acceptance belongs to the Evidence Judge -- a probe writing "confirmed"
+      itself was the bypass that let an index page's folder name close a
+      channel.
+    * ``inconclusive`` when the probe ran and did not reproduce, because "tried
+      and did not reproduce" is not a refutation (review 01 decision 4).
+
+    A skip declares nothing: it is not a verdict and must not close a channel.
     """
 
     value = str(outcome or "").strip().lower()
     if value == "confirmed":
-        return "confirmed"
+        return "needs_evidence"
     if value == "not_confirmed":
-        return "refuted"
+        return "inconclusive"
     return ""
 
 
@@ -6716,7 +6738,7 @@ def _channel_url_path(value: str) -> str:
     return path.rstrip("/").casefold() or "/"
 
 
-def _close_channel_from_probe(
+def _declare_probe_outcome_on_channel(
     *,
     store: Any,
     engagement_id: str,
@@ -6728,18 +6750,22 @@ def _close_channel_from_probe(
     evidence_ref: Any = None,
     channel_journal: Any = None,
 ) -> None:
-    """Give the channel a probe touched its terminal verdict.
+    """Record what a probe found on its channel -- as evidence, not as a verdict.
 
-    The deterministic probe pass produced 31 outcomes in r11 (confirmed /
-    not_confirmed / skipped) but no consumer ever mapped them onto the channel
-    journal, so all 38 host channels stayed ``in_progress``/``unresolved`` and
-    the finalize gate saw 50 un-adjudicated channels.  Matching is by the run's
-    own channel identity (target URL first, then class keywords), never by a
-    target name.
+    The probe pass used to *close* channels itself: ``confirmed`` mapped onto a
+    journal verdict ``validated`` and ``not_confirmed`` onto ``refuted``.  That
+    is a second, weaker authority next to the Evidence Judge, and it is how a
+    probe hit could become a finding without anything judging it.  Now the
+    channel keeps its evidence (an appended attempt with the target-bound ref),
+    stays open, and the ledger gets a declaration the Judge can accept or
+    challenge.
+
+    Matching is by the run's own channel identity (target URL first, then the
+    path), never by a target name.
     """
 
-    verdict = _probe_verdict_for_outcome(outcome)
-    if not verdict:
+    declaration = _probe_declaration_for_outcome(outcome)
+    if not declaration:
         return
     # Prefer the caller's store: the control plane owns one journal instance, and
     # a second one writing the same file would race it (lost updates), which is
@@ -6780,22 +6806,69 @@ def _close_channel_from_probe(
     if matched is None:
         return
     try:
-        journal.set_verdict(
+        from .channel_journal import ChannelAttempt  # noqa: PLC0415
+
+        evidence_ids = (
+            (str(getattr(evidence_ref, "evidence_id")),) if evidence_ref is not None else ()
+        )
+        journal.append_attempt(
             engagement_id,
             str(getattr(matched, "channel_id")),
-            verdict=verdict,  # type: ignore[arg-type]
-            summary=f"capability probe {probe_class}: {outcome} ({reason or 'no reason'})",
-            evidence_ref_ids=(
-                (str(getattr(evidence_ref, "evidence_id")),) if evidence_ref is not None else ()
-            ),
-            next_action=(
-                "confirmed by the deterministic probe; bind it to a finding"
-                if verdict == "confirmed"
-                else "the deterministic probe refuted this channel"
+            ChannelAttempt(
+                attempt_id=f"capability_probe_{probe_class}_{_probe_attempt_digest(url)}",
+                tool_id=f"capability_probe:{probe_class}",
+                status="completed",
+                summary=f"capability probe {probe_class}: {outcome} ({reason or 'no reason'})",
+                evidence_ref_ids=evidence_ids,
             ),
         )
-    except Exception:  # noqa: BLE001 - a probe verdict must never break the pass
+        journal.set_next_action(
+            engagement_id,
+            str(getattr(matched, "channel_id")),
+            (
+                "probe evidence recorded; awaiting evidence judgment before this channel can close"
+                if declaration == "needs_evidence"
+                else "probe ran and did not reproduce; needs a counterexample to refute"
+            ),
+        )
+    except Exception:  # noqa: BLE001 - recording evidence must never break the pass
+        pass
+    try:
+        # The declaration goes through the same event type the ledger reads, so
+        # the probe has exactly one way to influence a verdict: give the Judge
+        # something to judge.
+        store.append_event(
+            engagement_id,
+            event_type="agent_runtime.evidence_judgement_recorded",
+            actor="capability_probe",
+            run_id=str(getattr(host_run, "run_id", "") or ""),
+            payload={
+                "schema_version": "netsec.agent_tool_loop_turn/1",
+                "task_id": f"capability_probe.{getattr(host_run, 'run_id', '')}",
+                "host_run_id": str(getattr(host_run, "run_id", "") or ""),
+                "evidence_judgements": [
+                    {
+                        "channel_id": str(getattr(matched, "channel_id")),
+                        "claim": f"capability probe {probe_class} on {url}",
+                        "status": declaration,
+                        "evidence_ref": evidence_ids[0] if evidence_ids else "",
+                        "missing": (
+                            ["platform_judgement"]
+                            if declaration == "needs_evidence"
+                            else ["counterexample"]
+                        ),
+                        "reason": reason or f"capability probe outcome {outcome}",
+                        "decided_by": "probe",
+                    }
+                ],
+            },
+        )
+    except Exception:  # noqa: BLE001 - the probe record above is the audit trail
         return
+
+
+def _probe_attempt_digest(url: str) -> str:
+    return hashlib.sha256(str(url or "").encode("utf-8", errors="replace")).hexdigest()[:12]
 
 
 def _observed_web_roots(events: Iterable[Any], origin: str) -> tuple[str, ...]:
@@ -6928,17 +7001,18 @@ def _host_run_capability_probe_pass(
     for ch in channels:
         if not isinstance(ch, dict):
             continue
-        blob = " ".join(
-            str(ch.get(key_name) or "")
-            for key_name in ("finding_id", "title", "url", "category", "channel_type")
-        ).lower()
-        key = _proof_channel_module_key(str(ch.get("finding_id") or ch.get("title") or ""))
-        if "weak" in blob or "session" in blob:
-            key = "weak_session"
-        elif "dom" in blob:
-            key = "dom_xss"
-        elif "setup" in blob or "install" in blob:
-            key = "setup_unauth"
+        # Which probe class this channel belongs to comes from the class the
+        # producer *declared*, never from words in its id/title/url.  The old
+        # version keyword-matched the channel's text ("weak"/"session" ->
+        # weak_session, "dom" -> dom_xss, "setup"/"install" -> setup_unauth),
+        # which is how an index page listing a folder named `sqli_blind/` ended
+        # up driving a class decision, and how a module called
+        # "checkout-reviews" could be probed as a DOM-XSS sink.
+        key = _PROBE_CLASS_BY_DECLARED_CATEGORY.get(
+            str(ch.get("category") or "").strip().lower()
+        ) or ""
+        if not key:
+            continue
         url = str(ch.get("url") or "")
         if key in specs and url:
             candidates.setdefault(key, set()).add(url)
@@ -6996,10 +7070,10 @@ def _host_run_capability_probe_pass(
             continue
         ordered = sorted(
             urls,
-            key=lambda item: (
-                0 if any(hint in item.lower() for hint in (specs.get(key) or {}).get("url_hint", ())) else 1,
-                item,
-            ),
+            # Deterministic, and free of any per-spec hint list: ordering by the
+            # URL itself keeps the choice reproducible without letting a table of
+            # path words decide which candidates survive the cap.
+            key=lambda item: (item,),
         )
         candidates[key] = set(ordered[:_MAX_PROBE_URLS_PER_CLASS])
     print(
@@ -7019,7 +7093,7 @@ def _host_run_capability_probe_pass(
     ) -> None:
         """Append one probe record so skips and failures stay auditable."""
 
-        _close_channel_from_probe(
+        _declare_probe_outcome_on_channel(
             store=store,
             engagement_id=engagement_id,
             host_run=host_run,
@@ -7405,21 +7479,17 @@ def _host_stage_attack_channels(
     for order in _host_stage_work_orders_from_events(events):
         url = str(order.get("channel_url") or order.get("url") or "").strip()
         strategy = str(order.get("validation_strategy") or "").strip().lower()
-        category = "other"
-        if "sqlmap" in strategy or "sqli" in strategy or "sql injection" in strategy:
-            category = "sqli"
-        elif "upload" in strategy or "file upload" in strategy:
-            category = "file_upload"
-        elif "xss" in strategy:
-            category = "xss"
-        elif "lfi" in strategy or "file inclusion" in strategy or "path traversal" in strategy:
-            category = "path_traversal"
-        elif "command" in strategy or "cmdi" in strategy:
-            category = "command_injection"
-        elif "auth" in strategy or "credential" in strategy or "brute" in strategy:
-            category = "auth"
-        elif "content" in strategy or "ffuf" in strategy or "discovery" in strategy:
-            category = "content_discovery"
+        # The class is what the work order *declares*.  It used to be read out
+        # of the validation-strategy prose ("sqlmap" in the strategy -> class
+        # `sqli`), which is the same name-decides-class defect that let an index
+        # page's folder name close a blind-SQLi channel: a strategy sentence
+        # mentioning sqlmap is not a claim that this channel *is* SQLi.
+        category = normalize_class_token(
+            order.get("category") or order.get("vulnerability_class") or ""
+        )
+        if not category:
+            declared_type = normalize_class_token(order.get("channel_type") or "")
+            category = declared_type if is_vulnerability_class(declared_type) else UNCLASSIFIED
         if not url and not strategy:
             continue
         if url and url.strip().lower() in seen_urls:

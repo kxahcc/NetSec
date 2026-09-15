@@ -28,6 +28,8 @@ from __future__ import annotations
 
 from typing import Any, Iterable, Mapping
 
+from .class_vocabulary import is_vulnerability_class, normalize_class_token
+
 #: Ref lists that *open* an attack channel.  Single source of truth: the
 #: workspace projection seeds channels from exactly these keys and the ledger
 #: registers a claim for every id it finds, so the two cannot drift apart.
@@ -133,13 +135,18 @@ _ID_KEYS: tuple[str, ...] = (
     "hypothesis_id",
     "candidate_id",
 )
+#: Keys whose value *is* the vulnerability class, most specific first.
 _CATEGORY_KEYS: tuple[str, ...] = (
     "category",
-    "channel_type",
     "vulnerability_class",
     "class",
     "cwe",
 )
+#: ``channel_type`` is usually a *surface* kind ("query_param", "form",
+#: "upload"), so it only counts as a class when it actually names one.  Treating
+#: it blindly as the class put surface words into ``claims_by_class`` and made
+#: the probe pass aim at the wrong class.
+_CATEGORY_FALLBACK_KEYS: tuple[str, ...] = ("channel_type",)
 _TARGET_KEYS: tuple[str, ...] = (
     "url",
     "target",
@@ -151,7 +158,7 @@ _TARGET_KEYS: tuple[str, ...] = (
 def normalize_category(value: Any) -> str:
     """Class vocabulary form (``SQL Injection`` -> ``sql_injection``)."""
 
-    return str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+    return normalize_class_token(value)
 
 
 def _first_text(item: Mapping[str, Any], keys: Iterable[str]) -> str:
@@ -197,6 +204,10 @@ def declared_claim_facts(body: Mapping[str, Any]) -> dict[str, dict[str, str]]:
             continue
         row = facts.setdefault(claim_id, {})
         category = normalize_category(_first_text(item, _CATEGORY_KEYS))
+        if not category:
+            fallback = normalize_category(_first_text(item, _CATEGORY_FALLBACK_KEYS))
+            if is_vulnerability_class(fallback):
+                category = fallback
         if category:
             row["category"] = category
         target = _first_text(item, _TARGET_KEYS)
