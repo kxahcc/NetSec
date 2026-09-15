@@ -3717,9 +3717,13 @@ def _normalize_evidence_judgement_schema(judgements: tuple[dict[str, Any], ...])
         if kind in {"finding", "observation", "coverage"}:
             item["claim_kind"] = kind
         else:
+            # A class signal only counts when it names a real vulnerability
+            # class: "technology"/"waf"/"cdn" are surface facts, not findings.
+            from .judgement_ledger import is_vulnerability_class
+
             has_class_signal = any(
-                str(item.get(key) or "").strip()
-                for key in ("category", "vulnerability_class", "class", "cwe", "finding_id")
+                is_vulnerability_class(item.get(key)) or str(item.get(key) or "").upper().startswith("CWE-")
+                for key in ("category", "vulnerability_class", "class", "cwe")
             )
             item["claim_kind"] = "finding" if has_class_signal else "observation"
         normalized.append(item)

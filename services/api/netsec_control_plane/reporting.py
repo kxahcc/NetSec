@@ -43,6 +43,7 @@ from .endpoint_coverage import MAX_UNPROBED_LISTED, build_endpoint_coverage
 from .judgement_ledger import (
     CLAIM_KIND_FINDING as LEDGER_KIND_FINDING,
     STATUS_ACCEPTED as LEDGER_STATUS_ACCEPTED,
+    is_vulnerability_class,
     ledger_from_events,
     summarize as summarize_judgement_ledger,
 )
@@ -2138,41 +2139,12 @@ def _row_is_class_anchored(row: dict[str, Any]) -> bool:
         value = str(row.get(key) or "").strip().lower().replace("-", "_").replace(" ", "_")
         if not value:
             continue
-        if value in _FINDING_CATEGORY_VOCABULARY:
+        if is_vulnerability_class(value):
             return True
         _level, basis = _risk_level_for_finding(value, "")
         if basis == "category_reference":
             return True
     return False
-
-
-#: Real vulnerability classes that have no CVSS baseline entry yet.  Kept as
-#: category vocabulary (not target knowledge) so a confirmed SSRF/IDOR/JWT row
-#: is still a finding while an unclassified placeholder stays an observation.
-_FINDING_CATEGORY_VOCABULARY: frozenset[str] = frozenset(
-    {
-        "open_redirect",
-        "weak_session",
-        "captcha",
-        "idor",
-        "bola",
-        "bopla",
-        "ssti",
-        "ssrf",
-        "xxe",
-        "deserialization",
-        "jwt",
-        "jwt_none",
-        "business_logic",
-        "session_fixation",
-        "cors_misconfiguration",
-        "clickjacking",
-        "subdomain_takeover",
-        "secret_leak",
-        "mass_assignment",
-        "race_condition",
-    }
-)
 
 
 _DOWNGRADE_REASON_LABELS: dict[str, tuple[str, str]] = {
