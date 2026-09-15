@@ -591,6 +591,38 @@ def _required_tool_ids(agent_role: str, current_phase: str, worker_kind: str = "
             # advertising phantom v2_* ids made the model call unknown tools
             # and burn turns on tool_detail failures.
             return (*bootstrap, *knowledge_tools, *skill_tools, "subfinder_passive", "amass_passive")
+        if current_phase == "asm_depth_assessment":
+            # The ASM depth run-agent executes the recon *plan*: its required
+            # channels name concrete facts to establish (subdomains, ownership,
+            # TLS, CDN/WAF, ports, crawl, safe templates), so the adapters that
+            # establish them must be callable.  This phase used to fall through
+            # to the web-surface list below, so a plan that required 18 recon
+            # channels met a worker that could not run a single enumeration tool
+            # (ledger O12: the plan existed only in the view and in metadata).
+            return (
+                *bootstrap,
+                *knowledge_tools,
+                *skill_tools,
+                "subfinder_passive",
+                "amass_passive",
+                "dnsx_probe",
+                "tlsx_probe",
+                "httpx_probe",
+                "whatweb_fingerprint",
+                "cdncheck_probe",
+                "katana_crawl",
+                "urlfinder_extract",
+                "nuclei_fingerprint",
+                "naabu_top_ports",
+                "nmap_service_scan",
+                "asnmap_lookup",
+                "mapcidr_expand",
+                "tldfinder_lookup",
+                "cloudlist_assets",
+                "shuffledns_bruteforce",
+                "alterx_generate",
+                "cve_lookup",
+            )
         # Web surface assessment must keep the enumeration/validation
         # scenario tools in the DIRECT function list (not only the catalog):
         # the 20-tool direct cap for non-host roles otherwise truncates them

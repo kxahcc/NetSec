@@ -86,6 +86,64 @@ RECON_CHANNELS: dict[str, tuple[str, str]] = {
 
 _CHANNEL_TIER_ORDER = {"M": 0, "A": 1, "O": 2}
 
+#: Channel -> the tool that implements it.  Protocol vocabulary only: a channel
+#: is a *kind of fact to establish* ("which subdomains exist", "which ports are
+#: open") and this names the adapter that establishes it.  Without it
+#: ``channels_required`` was a list of nouns the model could not act on -- the
+#: ASM run-agent's tool surface had no enumeration tools at all (ledger O12).
+RECON_CHANNEL_TOOLS: dict[str, str] = {
+    "passive_subdomains": "subfinder_passive",
+    "dns_ownership": "dnsx_probe",
+    "certificate_transparency": "amass_passive",
+    "active_subdomain_bruteforce": "shuffledns_bruteforce",
+    "permutation_words": "alterx_generate",
+    "web_fingerprint": "httpx_probe",
+    "tls_fingerprint": "tlsx_probe",
+    "cdn_waf_detection": "cdncheck_probe",
+    "endpoint_crawl": "katana_crawl",
+    "safe_templates": "nuclei_fingerprint",
+    "passive_url_archive": "urlfinder_extract",
+    "liveness_sweep": "httpx_probe",
+    "top_ports": "naabu_top_ports",
+    "light_service_id": "nmap_service_scan",
+    "cdn_origin_lookup": "cdncheck_probe",
+    "cloud_asset_inventory": "cloudlist_assets",
+    "asn_cidr_expansion": "asnmap_lookup",
+    "related_tld_lookup": "tldfinder_lookup",
+}
+
+
+def recon_channels_with_tools(plan: ReconPlan | None) -> list[dict[str, str]]:
+    """The plan's required channels, each with the tool that establishes it."""
+
+    if plan is None:
+        return []
+    rows: list[dict[str, str]] = []
+    for channel in plan.channels_required:
+        lane, tier = RECON_CHANNELS.get(channel, ("", ""))
+        rows.append(
+            {
+                "channel": channel,
+                "lane": lane,
+                "tier": tier,
+                # Empty when no adapter implements it yet: the model may still
+                # pick a tool itself, but it is told the gap instead of guessing.
+                "tool": RECON_CHANNEL_TOOLS.get(channel, ""),
+            }
+        )
+    return rows
+
+
+def recon_channel_tool_ids(plan: ReconPlan | None) -> tuple[str, ...]:
+    """Tool ids the plan's required channels need, de-duplicated and ordered."""
+
+    seen: list[str] = []
+    for row in recon_channels_with_tools(plan):
+        tool = row["tool"]
+        if tool and tool not in seen:
+            seen.append(tool)
+    return tuple(seen)
+
 
 class ChannelsSkipped(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -662,6 +720,9 @@ def asm_depth_task_metadata(state: AsmDepthState, plan: ReconPlan | None) -> dic
     }
     if plan is not None:
         metadata["recon_plan"] = plan.model_dump(mode="json")
+        # The plan names channels; the model needs to know *what establishes
+        # each one*, or the list is a set of nouns it cannot act on.
+        metadata["recon_channels"] = recon_channels_with_tools(plan)
     return metadata
 
 

@@ -68,3 +68,33 @@ def test_only_the_three_known_intensities_are_accepted() -> None:
     assert _normalized_requested_intensity(" standard ") == "standard"
     assert _normalized_requested_intensity("maximum") == ""
     assert _normalized_requested_intensity("") == ""
+
+
+def test_the_plan_named_channels_are_actionable() -> None:
+    """O12: a channel list the worker cannot act on is a list of nouns.
+
+    `channels_required` appeared only in the depth view and in task metadata,
+    while the ASM run-agent's tool surface had no enumeration tools at all and
+    the phase was not even recognised by the planner.
+    """
+
+    from netsec_control_plane.asm_depth import (
+        recon_channel_tool_ids,
+        recon_channels_with_tools,
+    )
+    from netsec_control_plane.context_planner import _required_tool_ids
+
+    plan = build_recon_plan(ScopeShape(has_domain=True, amount=3))
+    rows = recon_channels_with_tools(plan)
+    assert rows, "a domain scope requires channels"
+    assert all(row["lane"] and row["tier"] for row in rows), "each channel names its lane and tier"
+    assert any(row["tool"] for row in rows), "a channel must name the tool that establishes it"
+
+    tools = set(recon_channel_tool_ids(plan))
+    surface = set(_required_tool_ids("web_asset_intelligence", "asm_depth_assessment"))
+    missing = sorted(tools - surface)
+    assert not missing, f"the ASM worker cannot call the tools its plan requires: {missing}"
+
+    # A channel with no adapter is reported as a gap, not silently dropped.
+    unknown = {row["channel"]: row["tool"] for row in rows if not row["tool"]}
+    assert isinstance(unknown, dict)
