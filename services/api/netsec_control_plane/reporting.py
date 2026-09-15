@@ -633,6 +633,18 @@ def build_engagement_report(
     metrics["subagent_never_executed_count"] = _subagents["subagent_never_executed_count"]
     metrics["subagent_results_reported_count"] = _subagents["subagent_results_reported_count"]
     metrics["unconsumed_subagent_result_count"] = _subagents["unconsumed_subagent_result_count"]
+    # Report vs ledger consistency (review 01 §5.1 / ledger R10).  The two sets
+    # are not forced equal yet -- a row may predate the ledger and a ledger claim
+    # may be an observation the findings section correctly excludes -- so the
+    # differences are *counted and named* instead of being invisible.
+    metrics.update(
+        report_ledger_consistency(
+            confirmed_rows=tuple(
+                row for row in host_validation_findings if _host_finding_verification(row)[0]
+            ),
+            accepted_finding_claim_ids=_ledger.accepted_finding_claim_ids(),
+        )
+    )
     # One source of truth for "how many findings were confirmed".
     #
     # The summary section row is built from the *assessment* (`confirmed` /
@@ -3142,6 +3154,48 @@ def _host_validation_findings(
             }
         )
     return _attach_ledger_records(tuple(items), events)
+
+
+def report_ledger_consistency(
+    *,
+    confirmed_rows: Sequence[Mapping[str, Any]],
+    accepted_finding_claim_ids: Iterable[str],
+) -> dict[str, Any]:
+    """Compare the report's confirmed rows with the ledger's accepted findings.
+
+    Review 01 §5.1 wants the two sets to be identical.  They cannot be forced
+    equal yet -- a row may predate the ledger, and a ledger claim may be an
+    observation the findings section correctly excludes -- so this returns the
+    counts *and* the two differences, which is what makes the remaining gap
+    actionable instead of invisible (ledger R10).
+    """
+
+    accepted = {str(item) for item in accepted_finding_claim_ids if str(item)}
+    rows = list(confirmed_rows)
+    row_claims = {
+        str(row.get("ledger_claim_id") or "")
+        for row in rows
+        if str(row.get("ledger_claim_id") or "")
+    }
+    unmatched = [
+        row
+        for row in rows
+        if str(row.get("ledger_claim_id") or "") not in accepted
+    ]
+    ledger_only = accepted - row_claims
+    return {
+        "report_ledger_confirmed_row_count": len(rows),
+        "ledger_accepted_finding_claim_count": len(accepted),
+        "report_ledger_unmatched_row_count": len(unmatched),
+        "report_ledger_ledger_only_claim_count": len(ledger_only),
+        "report_ledger_consistent": not unmatched and not ledger_only,
+        # Metric values must be scalar: keep the ids as a short joined string.
+        "report_ledger_unmatched_claim_ids": ", ".join(
+            str(row.get("ledger_claim_id") or row.get("finding_id") or "")[:120]
+            for row in unmatched[:10]
+        ),
+        "report_ledger_ledger_only_claim_ids": ", ".join(sorted(ledger_only)[:10]),
+    }
 
 
 def _recorded_input_points(events: Sequence[Any]) -> list[dict[str, Any]]:
