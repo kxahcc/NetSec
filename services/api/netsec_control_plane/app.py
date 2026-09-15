@@ -3669,10 +3669,29 @@ def _ledger_has_accepted_deep_claim(engagement_id: str, *, runtime: Any) -> bool
     store = getattr(runtime, "active_store", None) or globals().get("active_store")
     if store is None:
         return False
+    # Read the *whole* stream when the store can provide it: a recent-events
+    # window silently drops an accepted claim made early in a long run, which
+    # would ask the operator for a gate the ledger had already satisfied
+    # (self-audit A-6).  The recent-events path stays as a bounded fallback and
+    # says so when it truncates.
+    events: Any = None
+    truncated_window = False
     try:
-        events = store.list_recent_events(engagement_id, limit=5000)
-    except Exception:  # noqa: BLE001 - reading the ledger is best effort
-        return False
+        events = store.list_events(engagement_id)
+    except Exception:  # noqa: BLE001 - fall through to the bounded window
+        events = None
+    if not events:
+        try:
+            events = store.list_recent_events(engagement_id, limit=5000)
+            truncated_window = len(events) >= 5000
+        except Exception:  # noqa: BLE001 - reading the ledger is best effort
+            return False
+    if truncated_window:
+        print(
+            f"[gate] ledger event window truncated for {engagement_id}: "
+            "only the most recent 5000 events were read",
+            flush=True,
+        )
     payloads = tuple(
         event.model_dump(mode="json") if hasattr(event, "model_dump") else dict(event)
         for event in events
@@ -23128,7 +23147,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
 
 
 

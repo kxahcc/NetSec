@@ -81,6 +81,21 @@ def test_declared_refs_alone_do_not_satisfy_the_high_risk_gate():
     assert "host_high_risk_action" in satisfied.resolved_gate_ids
 
 
+def test_open_mode_without_auto_approval_asks_the_operator():
+    """Self-audit E-5: open mode with auto-approval off is a decision, not a
+    safe-mode block -- reporting it as a block points at the wrong remedy."""
+
+    decision = decide_host_high_risk_gate(
+        risk_mode="open_mode",
+        has_command_primitive_refs=False,
+        gate_approved=False,
+        gate_policy=GatePolicy(open_mode_auto_approve=False),
+    )
+    assert decision.status == "waiting_user"
+    assert decision.failure_category == "operator_gate"
+    assert decision.requires_user_confirmation is True
+
+
 def test_budget_policy_from_mapping():
     policy = BudgetPolicy.from_mapping({
         "max_turns": 5,

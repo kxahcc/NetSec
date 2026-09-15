@@ -191,6 +191,23 @@ def decide_host_high_risk_gate(
             failure_category="operator_gate",
         )
 
+    if mode == OPEN_MODE:
+        # Auto-approval is switched off for this run: the action is not
+        # forbidden, it needs a decision.  Reporting this as a safe-mode block
+        # would point the operator at the wrong remedy (self-audit E-5).
+        return GateDecision(
+            status="waiting_user",
+            summary=(
+                "Open mode has automatic high-risk approval disabled for this run; "
+                "the proposed Host action is waiting for an operator decision."
+            ),
+            next_action="Approve or reject the proposed Host action, or re-enable automatic approval for this run.",
+            blockers=("host_high_risk_action_requires_operator_decision",),
+            requires_user_confirmation=True,
+            pending_gate_ids=("host_high_risk_action",),
+            failure_category="operator_gate",
+        )
+
     return GateDecision(
         status="blocked",
         summary="High-risk Host action is outside safe_mode execution.",
