@@ -38,6 +38,26 @@ def _query_of(arguments: Any) -> str:
     return ""
 
 
+def _arguments_of(body: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Where the request arguments live on a recorded knowledge tool call.
+
+    ``tool_call_started`` records them as ``metadata.arguments_preview`` (the
+    completed event may only carry the result), which is why a read model that
+    looks for ``arguments`` alone reports calls with no query at all.
+    """
+
+    for candidate in (
+        body.get("arguments"),
+        body.get("request_arguments"),
+        (body.get("metadata") or {}).get("arguments_preview")
+        if isinstance(body.get("metadata"), Mapping)
+        else None,
+    ):
+        if isinstance(candidate, Mapping):
+            return candidate
+    return {}
+
+
 def _hits_of(payload: Mapping[str, Any]) -> tuple[int | None, tuple[str, ...]]:
     metadata = payload.get("metadata")
     metadata = metadata if isinstance(metadata, Mapping) else {}
@@ -73,6 +93,7 @@ def build_knowledge_usage(events: Sequence[Any]) -> dict[str, Any]:
             or ""
         )
         if event_type not in {
+            "agent_runtime.tool_call_started",
             "agent_runtime.tool_call_completed",
             "agent_runtime.tool_loop_turn_recorded",
         }:
@@ -89,7 +110,7 @@ def build_knowledge_usage(events: Sequence[Any]) -> dict[str, Any]:
         if not tool_id.startswith("knowledge_"):
             continue
         calls += 1
-        query = _query_of(body.get("arguments") or body.get("request_arguments"))
+        query = _query_of(_arguments_of(body))
         if query:
             queries.append(query)
         count, ids = _hits_of(payload)

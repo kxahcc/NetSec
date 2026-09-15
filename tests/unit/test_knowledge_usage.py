@@ -57,3 +57,22 @@ def test_no_knowledge_calls_says_so() -> None:
     )
     assert usage["reason"] == "no_knowledge_tool_calls"
     assert usage["query_count"] == 0
+
+
+def test_query_is_read_from_the_started_event_preview() -> None:
+    """Real runs record the query on ``tool_call_started``
+    (``metadata.arguments_preview``), not on the completed event."""
+
+    usage = build_knowledge_usage(
+        (
+            _Event(
+                "agent_runtime.tool_call_started",
+                {
+                    "tool_id": "knowledge_search",
+                    "metadata": {"arguments_preview": {"query": "framework coverage guidance"}},
+                },
+            ),
+        )
+    )
+    assert usage["queries"] == ["framework coverage guidance"]
+    assert usage["query_count"] == 1
