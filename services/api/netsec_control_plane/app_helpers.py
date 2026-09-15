@@ -1707,6 +1707,68 @@ def _derive_candidate_findings_from_web_surface(surface: WebSurface) -> tuple[Ca
     return tuple(findings)
 
 
+MAX_RECORDED_INPUT_POINTS = 200
+
+
+def _first_url_in_argv(argv: Any) -> str:
+    for token in argv or ():
+        text = str(token or "").strip()
+        if text.startswith(("http://", "https://")):
+            return text
+    return ""
+
+
+def _derive_probe_input_points(probe_run: Any) -> tuple[Any, ...]:
+    """Input points the Stage 1 probe actually observed (design review 03 §4.2).
+
+    Two sources, both from the probe's own output: the HTML it fetched (forms,
+    upload controls, token fields) and the URLs it saw (query parameters).
+    Everything is bounded and de-duplicated by the surface model's unit key so
+    the recorded payload stays small and cannot double-count.
+    """
+
+    from netsec_web_intel_agent.surface_inputs import (
+        SurfaceInput,
+        build_input_inventory,
+        inputs_from_html,
+        inputs_from_url,
+    )
+
+    documents: list[tuple[str, str]] = []
+    for result in getattr(probe_run, "command_results", ()) or ():
+        stdout = str(getattr(result, "stdout", "") or "")
+        if "<form" not in stdout.lower():
+            continue
+        endpoint = _first_url_in_argv(getattr(getattr(result, "command", None), "argv", ()))
+        if not endpoint:
+            continue
+        documents.append((endpoint, stdout))
+    urls: list[str] = []
+    surface = getattr(probe_run, "web_surface", None)
+    for value in getattr(surface, "urls", ()) or ():
+        urls.append(str(value))
+    for result in getattr(probe_run, "command_results", ()) or ():
+        endpoint = _first_url_in_argv(getattr(getattr(result, "command", None), "argv", ()))
+        if endpoint:
+            urls.append(endpoint)
+
+    collected: list[SurfaceInput] = []
+    collected.extend(build_input_inventory(urls=urls, documents=documents))
+    if not collected:
+        for url in urls:
+            collected.extend(inputs_from_url(url))
+    seen: set[tuple[str, str, str, str]] = set()
+    bounded: list[SurfaceInput] = []
+    for item in collected:
+        if item.unit_key in seen:
+            continue
+        seen.add(item.unit_key)
+        bounded.append(item)
+        if len(bounded) >= MAX_RECORDED_INPUT_POINTS:
+            break
+    return tuple(bounded)
+
+
 def _record_web_surface_probe_assessment(
     *,
     store: ControlPlaneStore,
@@ -1743,6 +1805,23 @@ def _record_web_surface_probe_assessment(
         "command_failures": [failure.model_dump(mode="json") for failure in probe_run.command_failures],
         "repair_plan": probe_run.repair_plan.model_dump(mode="json") if probe_run.repair_plan else None,
         "worker_reports": [report.model_dump(mode="json") for report in probe_run.worker_reports],
+        # Input points derived from what the probe actually fetched: the surface
+        # model used to describe only *where pages are*, never *where a value can
+        # be supplied*, which is why hypotheses had to be guessed from field
+        # mappings and path names (design review 03 §4.2, ledger A6).
+        "input_points": [
+            {
+                "endpoint": item.endpoint,
+                "method": item.method,
+                "location": item.location,
+                "name": item.name,
+                "declared_type": item.declared_type,
+                "required": item.required,
+                "is_token": item.is_token,
+                "source_ref": item.source_ref,
+            }
+            for item in _derive_probe_input_points(probe_run)
+        ],
         "agent_context_fingerprint": agent_context.context_fingerprint,
         "agent_context_role": agent_context.agent_role,
         "warnings": list(probe_run.warnings),

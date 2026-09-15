@@ -75,3 +75,37 @@ def test_form_inputs_join_the_same_inventory() -> None:
     untested = {row["param"]: row for row in coverage["untested"]}
     assert untested["body"]["location"] == "body_form"
     assert untested["body"]["method"] == "POST"
+
+
+def test_recorded_input_points_are_read_from_events() -> None:
+    """What Stage 1 recorded as ``input_points`` must flow into the read model
+    without a second wiring step (design review 03 §4.2)."""
+
+    events = (
+        _Event(
+            "web_surface.assessed",
+            {
+                "urls": ["http://h/search?q=abc"],
+                "input_points": [
+                    {
+                        "endpoint": "http://h/comment",
+                        "method": "POST",
+                        "location": "body_form",
+                        "name": "body",
+                        "source_ref": "ev_form",
+                    },
+                    {
+                        "endpoint": "http://h/upload",
+                        "method": "POST",
+                        "location": "upload",
+                        "name": "file",
+                        "source_ref": "ev_form",
+                    },
+                ],
+            },
+        ),
+    )
+    coverage = build_input_coverage(events)
+    assert coverage["discovered_count"] == 3
+    locations = {row["location"] for row in coverage["untested"]}
+    assert {"body_form", "upload"} <= locations

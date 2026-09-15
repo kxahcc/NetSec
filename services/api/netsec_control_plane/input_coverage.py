@@ -108,6 +108,23 @@ def build_input_coverage(
                 discovered.setdefault(key, url)
                 if is_request:
                     tested[key] = url
+        # Structured input points recorded by the surface model (form fields,
+        # uploads, token fields) join the same inventory as query parameters
+        # instead of living in a parallel count (design review 03 §4.2/4.3).
+        for item in body.get("input_points") or ():
+            if not isinstance(item, Mapping):
+                continue
+            endpoint = str(item.get("endpoint") or "")
+            name = str(item.get("name") or "")
+            if not endpoint or not name:
+                continue
+            key = (
+                endpoint,
+                str(item.get("method") or "GET").upper(),
+                str(item.get("location") or "query"),
+                name,
+            )
+            discovered.setdefault(key, str(item.get("source_ref") or endpoint))
     for url in extra_urls:
         for endpoint, param in _pairs(str(url)):
             discovered.setdefault((endpoint, "GET", "query", param), str(url))
