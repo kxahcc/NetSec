@@ -11826,6 +11826,7 @@ def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenera
                 host_run=host_run,
                 events=existing_events,
                 actor_id=actor_id,
+                channel_journal=runtime.active_channel_journal_store,
             )
             _distill_evidence_learned_pass(
                 store=runtime.active_store,
@@ -17813,6 +17814,7 @@ def _run_host_stage_framework(
                             host_run=probe_host_run,
                             events=tuple(runtime.active_store.list_events(engagement_id)),
                             actor_id=request.actor_id,
+                            channel_journal=runtime.active_channel_journal_store,
                         )
                     except Exception:  # noqa: BLE001 - probes must never block the node
                         logger.exception(
@@ -23063,8 +23065,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
-
 
 
 

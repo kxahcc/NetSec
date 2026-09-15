@@ -6634,6 +6634,7 @@ def _close_channel_from_probe(
     outcome: str,
     reason: str,
     evidence_ref: Any = None,
+    channel_journal: Any = None,
 ) -> None:
     """Give the channel a probe touched its terminal verdict.
 
@@ -6648,7 +6649,10 @@ def _close_channel_from_probe(
     verdict = _probe_verdict_for_outcome(outcome)
     if not verdict:
         return
-    journal = getattr(store, "channel_journal", None)
+    # Prefer the caller's store: the control plane owns one journal instance, and
+    # a second one writing the same file would race it (lost updates), which is
+    # why the pass receives ``runtime.active_channel_journal_store``.
+    journal = channel_journal if channel_journal is not None else getattr(store, "channel_journal", None)
     if journal is None:
         try:
             from .channel_journal import ChannelJournalStore  # noqa: PLC0415
@@ -6749,6 +6753,7 @@ def _host_run_capability_probe_pass(
     events: tuple[AgentEvent, ...],
     actor_id: str = "operator",
     force: bool = False,
+    channel_journal: Any = None,
 ) -> tuple[list[str], list[AgentEvent]]:
     """Run bounded system-side class probes for spec-driven capabilities that
     must not depend on the host model's probe quality (weak_session / dom_xss /
@@ -6946,6 +6951,7 @@ def _host_run_capability_probe_pass(
             outcome=status,
             reason=reason,
             evidence_ref=evidence_ref,
+            channel_journal=channel_journal,
         )
         payload: dict[str, Any] = {
             "schema_version": "netsec.agent_tool_loop_turn/1",
