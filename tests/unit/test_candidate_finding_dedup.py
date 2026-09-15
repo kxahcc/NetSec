@@ -216,7 +216,10 @@ def test_class_knowledge_lives_in_one_module() -> None:
     )
 
     assert class_alias("rce") == class_family("rce") == "command_injection"
-    assert class_alias("sqli_blind") == "sqli"
+    assert class_alias("blind_sqli") == "sqli"
+    # A product's module name is not a generic spelling of a class and must not
+    # be carried in the vocabulary (the generality guard fails the build for it).
+    assert class_alias("xss_r") == "xss_r"
     assert dedupe_family("upload") == frozenset({"file_upload", "upload"})
     assert is_known_class("dom_xss") and not is_known_class("readme-md")
     # The report module must not define its own alias/family tables any more.

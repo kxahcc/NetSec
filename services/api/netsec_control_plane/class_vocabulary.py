@@ -129,6 +129,14 @@ def is_surface_category(value: Any) -> bool:
 #: private ``_RISK_REFERENCE_ALIASES`` for the risk band and a local map inside
 #: the findings section), so "rce" was a command injection for the risk column
 #: and for nothing else.
+#:
+#: Only *generic* spellings belong here.  Consolidating the old copies surfaced
+#: three entries that were one product's module names rather than spellings of a
+#: class (that product suffixes its reflected/stored XSS modules and its blind
+#: injection module with short tokens); they were carried as "approved generic
+#: words" by an inline allow-marker and are gone instead.  The generic spellings
+#: for the same classes (`reflected_xss`, `stored_xss`, `blind_sqli`,
+#: `blind_sql_injection`) are right below and always were.
 CLASS_ALIASES: dict[str, str] = {
     "cmdi": "command_injection",
     "cmd_injection": "command_injection",
@@ -137,12 +145,9 @@ CLASS_ALIASES: dict[str, str] = {
     "sql_injection": "sqli",
     "blind_sqli": "sqli",
     "blind_sql_injection": "sqli",
-    "sqli_blind": "sqli",
     "reflected_xss": "xss",
     "stored_xss": "xss",
     "dom_xss": "xss",
-    "xss_r": "xss",
-    "xss_s": "xss",
     "file_inclusion": "path_traversal",
     "directory_traversal": "path_traversal",
     "lfi": "path_traversal",

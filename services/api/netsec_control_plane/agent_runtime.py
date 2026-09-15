@@ -700,7 +700,29 @@ def task_from_create_request(
 ) -> AgentRuntimeTask:
     role = _agent_role(request.agent_role)
     worker_kind = request.worker_kind or _worker_kind_for_role(role, current_phase=request.phase or current_phase)
-    task_id = _task_id("operator", role, worker_kind, request.title, uuid4().hex[:8])
+    # Deterministic identity for one logical task (O1/U7 family, found by the
+    # flaky rematerialization test): the id used to end with ``uuid4()[:8]``, so
+    # re-materializing the same lane produced a *different* id.  The set of
+    # tasks then grew on every pass ("the graph re-created work for a partially
+    # updated asset set"), the console could not tell a restatement from a new
+    # unit of work, and the re-materialization guard could not recognise its own
+    # task.  Identity is what the task *is* -- role, worker kind, title, phase,
+    # the assets it covers and the run it belongs to -- never a random suffix;
+    # the digest keeps distinct logical units distinct.
+    task_id = _task_id(
+        "operator",
+        role,
+        worker_kind,
+        request.title,
+        _stable_identity_digest(
+            role,
+            worker_kind,
+            request.title,
+            request.phase or current_phase,
+            request.host_run_id or "",
+            *sorted(request.target_asset_ids),
+        ),
+    )
     session_id = request.conversation_id or _session_id(engagement_id, role, request.host_run_id)
     mission_id = request.mission_id or mission_id_for(engagement_id, host_run_id=request.host_run_id)
     return AgentRuntimeTask(
@@ -3256,6 +3278,13 @@ def _task_id(*parts: Any) -> str:
         return raw
     digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:10]
     return f"{raw[:139]}.{digest}"
+
+
+def _stable_identity_digest(*parts: Any) -> str:
+    """Short digest over a task's *identity*, stable across materializations."""
+
+    payload = "\u0000".join(str(part or "") for part in parts)
+    return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:8]
 
 
 def _session_id(engagement_id: str, role: str, host_run_id: str | None) -> str:
