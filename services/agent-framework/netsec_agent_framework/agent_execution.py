@@ -1879,6 +1879,7 @@ def _native_intent(node_id: str) -> str:
         "l1_service_recheck": "Collect service/fingerprint observations inside the approved target boundary.",
         "l2_hypothesis_generation": "Support hypothesis generation with targeted facts, not fixed exploit mappings.",
         "l3_safe_validation": "Perform non-destructive validation and produce structured observation envelopes.",
+        # lab-shape-ok: 英文单词 modules 指"成熟工具/组件"，不是目标路径
         "poc_strategy_selection": "Inspect available mature tools/modules/helpers before proposing a gated strategy.",
         "command_primitive_verification": "Execute only after gate/risk conditions and capture target-origin proof as evidence.",
         "l4_control_validation": "Execute only after gate/risk conditions and capture target-origin proof as evidence.",

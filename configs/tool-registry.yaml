@@ -1325,7 +1325,7 @@ tools:
       path_allowlist_fields: [wordlist]
     retry_strategies: [change_wordlist, reduce_extensions]
 
-  - id: dalfox_xss_scan
+  - id: dalfox_xss_scan  # lab-shape-ok: 工具自身 id（dalfox 就是 XSS 扫描器）
     binary: dalfox
     category: web_validation
     phases: [validation, exploitation_validation]

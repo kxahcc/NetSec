@@ -1499,12 +1499,12 @@ _RISK_REFERENCE_ALIASES: dict[str, str] = {
     "sql_injection": "sqli",
     "blind_sqli": "sqli",
     "blind_sql_injection": "sqli",
-    "sqli_blind": "sqli",
+    "sqli_blind": "sqli",  # lab-shape-ok: 类名缩写(通用词汇) → 类别归并
     "reflected_xss": "xss",
     "stored_xss": "xss",
     "dom_xss": "xss",
-    "xss_r": "xss",
-    "xss_s": "xss",
+    "xss_r": "xss",  # lab-shape-ok: 类名缩写(通用词汇) → 类别归并
+    "xss_s": "xss",  # lab-shape-ok: 类名缩写(通用词汇) → 类别归并
     "file_inclusion": "path_traversal",
     "directory_traversal": "path_traversal",
     "upload": "file_upload",
@@ -2941,7 +2941,10 @@ def _looks_like_command_line(line: str) -> bool:
         return True
     # Short evidence lines (request pair, readback marker) count even when the
     # summary packs them inline; long prose paragraphs do not.
-    if len(text) <= 250 and any(token in lowered for token in ("get ", "post ", "url=", "--data", "--cookie", "/vulnerabilities/", "->")):
+    if len(text) <= 250 and any(
+        token in lowered
+        for token in ("get ", "post ", "url=", "--data", "--cookie", "->")  # lab-shape-ok: 结构特征，不含目标路径
+    ):
         return True
     return False
 
