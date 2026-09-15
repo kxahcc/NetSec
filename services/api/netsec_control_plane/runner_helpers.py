@@ -2343,6 +2343,85 @@ def prompt_segment_contract_violation(
 
 _OVERSIZED_DYNAMIC_BLOCK_CHARS = 20_000
 
+#: Keys whose content the model *needs* to satisfy the node contract.  They are
+#: never trimmed: dropping them would trade a cache hit for a failed claim.
+_CONTRACT_CRITICAL_DYNAMIC_KEYS = frozenset(
+    {
+        "node",
+        "node_contract",
+        "output_contract",
+        "expected_outputs",
+        "success_criteria",
+        "evidence_requirements",
+        "task_prompt",
+        "contract_notes",
+        "budget",
+    }
+)
+
+#: Cap for one non-contract key's serialized size.  Beyond this the value is
+#: summarised with an explicit marker, because a volatile block is rebuilt every
+#: claim and can never be served from the provider prefix cache (design review
+#: 04 §4.2: keep the position, bound the volume, point at the resource).
+_DYNAMIC_KEY_MAX_CHARS = 4_000
+_DYNAMIC_LIST_KEEP_ITEMS = 8
+
+
+def _trim_dynamic_value(value: Any) -> tuple[Any, int]:
+    """Bound one dynamic value; returns ``(value, omitted_chars)``."""
+
+    try:
+        size = len(json.dumps(value, ensure_ascii=False, default=str))
+    except Exception:  # noqa: BLE001 - diagnostics must never break assembly
+        return value, 0
+    if size <= _DYNAMIC_KEY_MAX_CHARS:
+        return value, 0
+    if isinstance(value, list):
+        kept = value[:_DYNAMIC_LIST_KEEP_ITEMS]
+        marker = {
+            "_omitted_items": len(value) - len(kept),
+            "_how_to_read": "resource_read / tool_detail for the full list",
+        }
+        trimmed = [*kept, marker]
+    elif isinstance(value, str):
+        trimmed = value[:_DYNAMIC_KEY_MAX_CHARS] + f" ... [truncated {size - _DYNAMIC_KEY_MAX_CHARS} chars]"
+    elif isinstance(value, dict):
+        trimmed = {
+            "_truncated_mapping": True,
+            "_how_to_read": "resource_read for the full mapping",
+            "keys": sorted(str(key) for key in value),
+        }
+    else:
+        return value, 0
+    try:
+        new_size = len(json.dumps(trimmed, ensure_ascii=False, default=str))
+    except Exception:  # noqa: BLE001
+        new_size = 0
+    return trimmed, max(0, size - new_size)
+
+
+def trim_oversized_dynamic_block(
+    dynamic_user: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, int]]:
+    """Bound the volatile per-claim block without touching contract keys.
+
+    Returns the (possibly) trimmed mapping plus ``{key: omitted_chars}`` so the
+    caller can record what was summarised.  Contract-critical keys are copied
+    through untouched; the rest are bounded per value kind.
+    """
+
+    trimmed: dict[str, Any] = {}
+    omitted: dict[str, int] = {}
+    for key, value in dynamic_user.items():
+        if key in _CONTRACT_CRITICAL_DYNAMIC_KEYS:
+            trimmed[key] = value
+            continue
+        new_value, dropped = _trim_dynamic_value(value)
+        trimmed[key] = new_value
+        if dropped:
+            omitted[str(key)] = dropped
+    return trimmed, omitted
+
 
 def _log_oversized_dynamic_block(dynamic_user: dict[str, Any], *, task: dict[str, Any]) -> None:
     """Print a per-key size breakdown when the per-claim block is oversized.
@@ -2469,10 +2548,21 @@ def _initial_messages_parts(
         {"role": "user", "content": json.dumps(redact_secrets(stable_policy), ensure_ascii=False, default=str)},
         {"role": "user", "content": json.dumps(redact_secrets(scope_user), ensure_ascii=False, default=str)},
     ]
+    _log_oversized_dynamic_block(dynamic_user, task=task)
+    # Bound the volatile block *before* it is serialised: it is rebuilt on every
+    # claim, so its volume is a permanent cache tax (design review 04 §4.2).
+    # Contract-critical keys are never trimmed; everything else is summarised
+    # with an explicit marker that points at resource_read.
+    dynamic_user, _dynamic_omitted = trim_oversized_dynamic_block(dynamic_user)
+    if _dynamic_omitted:
+        print(
+            f"[runner] trimmed per-claim block task={task.get('task_id')} "
+            + ", ".join(f"{key}=-{chars}" for key, chars in sorted(_dynamic_omitted.items())),
+            flush=True,
+        )
     dynamic_messages = [
         {"role": "user", "content": json.dumps(redact_secrets(dynamic_user), ensure_ascii=False, default=str)},
     ]
-    _log_oversized_dynamic_block(dynamic_user, task=task)
     # 判定即契约: the two prefix user payloads must be provably claim-invariant.
     # Anything the classifier calls volatile raises here instead of silently
     # invalidating the durable transcript on the next node change.
