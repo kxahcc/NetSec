@@ -480,3 +480,98 @@ def test_agent_graph_tools_dispatch_via_nested_tool_call_and_resolve_agent_id() 
         {"tool_id": "agent_finish", "arguments": {"result_summary": "done", "report_to_parent": True}},
     )
     assert client.posts[-1][0].endswith("/agents/subagent_abc:finish")
+
+
+def test_a_blocked_subagent_reports_to_its_parent_and_stops() -> None:
+    """S6: 'blocked' is a subagent's final answer, not an open-ended state.
+
+    A subagent that reported ``blocked`` used to leave its graph node open and
+    never report to the parent (the sync mapped completed/failed/cancelled only),
+    so its blocker stayed on a child task nobody owned -- the state r10 was found
+    in: one blocked and one cancelled subagent on a finished run.
+    """
+
+    from netsec_control_plane.app import _sync_subagent_graph_status_from_task
+    from netsec_control_plane.engagements import EngagementCreateRequest
+    from netsec_control_plane.store import InMemoryControlPlaneStore
+    from netsec_control_plane.model_config import LocalModelConfigStore, ModelProviderDefaults
+
+    # Hermetic: never read the developer machine's real model config.
+    model_store = LocalModelConfigStore(ModelProviderDefaults(), environ={})
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-subagent-blocked", root_domains=("t.test",))
+    )
+    store.append_event(
+        engagement.engagement_id,
+        event_type="agent_graph.registered",
+        actor="system",
+        payload={
+            "agent_id": "subagent_x",
+            "parent_id": "task.parent",
+            "name": "xss-validator",
+            "role": "subagent",
+            "worker_kind": "subagent",
+            "task_id": "task.sub",
+        },
+    )
+    store.append_event(
+        engagement.engagement_id,
+        event_type="agent_graph.registered",
+        actor="system",
+        payload={
+            "agent_id": "parent_agent",
+            "parent_id": "",
+            "name": "parent",
+            "role": "supervisor",
+            "worker_kind": "supervisor",
+            "task_id": "task.parent",
+        },
+    )
+    task = AgentRuntimeTask(
+        task_id="task.sub",
+        engagement_id=engagement.engagement_id,
+        agent_role="web_asset_intelligence",
+        title="xss-validator",
+        objective="validate the xss channel",
+        status="blocked",
+        phase="subagent",
+        worker_kind="safe_validation",
+        blockers=("needs_browser", "re_dispatch_channel_validation"),
+        metadata={
+            "agent_graph_agent_id": "subagent_x",
+            "agent_graph_parent": "parent_agent",
+            "summary": "could not open a browser",
+        },
+    )
+
+    events = _sync_subagent_graph_status_from_task(
+        engagement_id=engagement.engagement_id,
+        task=task,
+        actor_id="embedded_agent_worker",
+        active_model_config_store=model_store,
+        active_store=store,
+    )
+    kinds = [event.event_type for event in events]
+    assert "agent_graph.completed" in kinds, "the parent must receive a completion report"
+    assert "agent_graph.status_changed" in kinds
+
+    completion = next(event for event in events if event.event_type == "agent_graph.completed")
+    assert completion.payload["success"] is False
+    assert completion.payload["failure_meta"]["status"] == "blocked"
+    assert "needs_browser" in str(completion.payload["failure_meta"]["blockers"])
+
+    closed = [
+        event
+        for event in events
+        if event.event_type == "agent_runtime.task_updated"
+        and (event.payload.get("update") or {}).get("status") == "failed"
+    ]
+    assert closed, "a blocked subagent task must not stay open"
+    update = closed[0].payload["update"]
+    assert update["metadata"]["failure_category"] == "blocked"
+    assert update["metadata"]["closed_because"] == "subagent_blocked_reported"
+    assert update["metadata"]["preserved_blockers"] == [
+        "needs_browser",
+        "re_dispatch_channel_validation",
+    ]

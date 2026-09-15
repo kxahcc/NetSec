@@ -9943,12 +9943,18 @@ def _sync_subagent_graph_status_from_task(
         "completed": "completed",
         "failed": "failed",
         "cancelled": "stopped",
+        # A subagent that reports ``blocked`` cannot proceed on its own: it has no
+        # owner to retry it (the parent decides whether to send it back with
+        # different parameters), so leaving it open left the child's blocker
+        # stranded and its graph node unclosed forever (ledger S6).  It ends as
+        # a stopped child with the blocker in its failure report.
+        "blocked": "stopped",
     }.get(str(task.status or ""))
     if status is None:
         return ()
     events: list[AgentEvent] = []
     parent_id = str(metadata.get("agent_graph_parent") or "")
-    if task.status in {"failed", "cancelled"} and parent_id:
+    if task.status in {"failed", "cancelled", "blocked"} and parent_id:
         already_reported = any(
             str(event.event_type or "") == "agent_graph.completed"
             and isinstance(event.payload, dict)
@@ -9970,7 +9976,11 @@ def _sync_subagent_graph_status_from_task(
             reason = (
                 "subagent budget exhausted"
                 if budget_exceeded
-                else f"runtime task ended with status {task.status}"
+                else (
+                    "subagent reported blocked"
+                    if task.status == "blocked"
+                    else f"runtime task ended with status {task.status}"
+                )
             )
             result_summary = (
                 f"子 Agent 未完成即终止：{reason}；blockers={blockers or '-'}；"
@@ -10058,6 +10068,41 @@ def _sync_subagent_graph_status_from_task(
             },
         )
     )
+    if task.status == "blocked":
+        # The child has reported and the parent has been told, so the task itself
+        # must not stay open: a subagent's "blocked" is its final answer, and a
+        # lingering blocked task is counted as open work with no owner (r10 left
+        # one behind; the console then reported an open task with two blockers on
+        # a run that was over).  Close it as failed with the blocker kept.
+        events.append(
+            active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.task_updated",
+                actor=actor_id,
+                run_id=task.host_run_id,
+                mission_id=task.mission_id or None,
+                conversation_id=task.conversation_id or None,
+                graph_run_id=task.graph_run_id or None,
+                payload={
+                    "task_id": task.task_id,
+                    "update": {
+                        "status": "failed",
+                        "summary": (
+                            "Subagent finished its turn as blocked; the blocker was reported to "
+                            "the parent, which decides whether to retry with different parameters."
+                        ),
+                        "metadata": {
+                            "failure_category": "blocked",
+                            "preserved_status_before_close": "blocked",
+                            "preserved_blockers": [
+                                str(item) for item in (task.blockers or ()) if str(item).strip()
+                            ],
+                            "closed_because": "subagent_blocked_reported",
+                        },
+                    },
+                },
+            )
+        )
     return tuple(events)
 
 
