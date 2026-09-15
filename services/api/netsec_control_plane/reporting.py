@@ -235,6 +235,7 @@ def build_report_writer_workspace_context(
     completion_advisory = workspace_completion_advisory_from_state(
         state,
         load_definitions(),
+        ledger=ledger_from_events(tuple(event_dicts)),
     )
 
     terminal_statuses = {CONFIRMED, REFUTED, DEGRADED}
@@ -350,6 +351,7 @@ def build_engagement_report(
     workspace_completion = workspace_completion_advisory_from_state(
         workspace_state,
         load_definitions(),
+        ledger=ledger_from_events(tuple(events)),
     )
     # Findings come from the work the run actually did: the model's candidate
     # rows and the Host validation rows the evidence pipeline accepted.  There

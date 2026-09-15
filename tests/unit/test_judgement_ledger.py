@@ -319,3 +319,78 @@ def test_ledger_summary_reports_counts_and_missing_reasons() -> None:
     assert summary["accepted_claim_count"] == 1
     assert summary["needs_evidence_claim_count"] == 1
     assert summary["missing_reasons"]["baseline_pair"] == 1
+
+
+def test_channel_terminal_state_follows_the_ledger() -> None:
+    """The channel projection must read the ledger, not its own bookkeeping."""
+
+    from netsec_control_plane.workspace_state import VALIDATION_NONE, Channel, WorkspaceState
+    from netsec_control_plane.workspace_state_engine import (
+        CONFIRMED_TERMINAL,
+        UNRESOLVED_TERMINAL,
+        channel_terminal_states,
+        check_completion,
+        load_definitions,
+    )
+
+    state = WorkspaceState(
+        engagement_id="eng-test",
+        channels={
+            "chan-1": Channel(
+                channel_id="chan-1",
+                category="sqli",
+                status="candidate",
+                evidence_refs=["ev_chan"],
+                validation_depth=VALIDATION_NONE,
+            )
+        },
+    )
+    definitions = load_definitions()
+
+    accepted = ledger_from_events(
+        (
+            _turn(
+                evidence_ref="ev_chan",
+                judgements=[
+                    {
+                        "claim": "row read back from the parameter",
+                        "evidence_ref": "ev_chan",
+                        "status": "confirmed",
+                        "evidence_shape": "readback",
+                        "category": "sqli",
+                    }
+                ],
+            ),
+        )
+    )
+    view = channel_terminal_states(state, definitions, ledger=accepted)
+    row = view["channels"][0]
+    assert row["terminal_state"] == CONFIRMED_TERMINAL
+    assert row["verdict_source"] == "ledger"
+    assert view["legacy_channel_verdict_count"] == 0
+    assert check_completion(state, definitions, ledger=accepted) == (True, ())
+
+    pending = ledger_from_events(
+        (
+            _turn(
+                evidence_ref="ev_chan",
+                judgements=[
+                    {
+                        "claim": "row read back from the parameter",
+                        "evidence_ref": "ev_chan",
+                        "status": "needs_evidence",
+                        "category": "sqli",
+                        "missing": ["baseline_pair"],
+                    }
+                ],
+            ),
+        )
+    )
+    pending_view = channel_terminal_states(state, definitions, ledger=pending)
+    pending_row = pending_view["channels"][0]
+    assert pending_row["terminal_state"] == UNRESOLVED_TERMINAL
+    assert pending_row["terminal_reason"].startswith("ledger_needs_evidence")
+    ready, blockers = check_completion(state, definitions, ledger=pending)
+    assert ready is False
+    assert blockers[0]["reason"] == "ledger_needs_evidence"
+    assert blockers[0]["ledger_missing"] == ["baseline_pair"]

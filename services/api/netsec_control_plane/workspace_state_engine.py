@@ -173,8 +173,16 @@ def _channel_ready(channel: Channel, required_depth: str) -> bool:
 def check_completion(
     state: WorkspaceState,
     definitions: Mapping[str, Any],
+    *,
+    ledger: Any = None,
 ) -> tuple[bool, tuple[dict[str, Any], ...]]:
-    """Return (ready, blockers) against coverage-depth completion invariants."""
+    """Return (ready, blockers) against coverage-depth completion invariants.
+
+    When the judgement ledger is supplied it is authoritative: a channel whose
+    claim the ledger accepted is ready even if the legacy depth bookkeeping
+    disagrees, because the ledger is the record the report and the console both
+    read (design review 01, decision 5).
+    """
     coverage_depth = state.coverage_depth or str(
         definitions.get("default_coverage_depth") or "standard"
     )
@@ -193,16 +201,21 @@ def check_completion(
             }
         )
     for channel in state.channels.values():
+        record = _ledger_record_for_channel(ledger, channel)
+        if record is not None and record.accepted:
+            continue
         required = required_depth_for(definitions, coverage_depth, channel.category)
         if not _channel_ready(channel, required):
-            blockers.append(
-                {
-                    "channel_id": channel.channel_id,
-                    "status": channel.status,
-                    "validation_depth": channel.validation_depth,
-                    "required_depth": required,
-                }
-            )
+            blocker: dict[str, Any] = {
+                "channel_id": channel.channel_id,
+                "status": channel.status,
+                "validation_depth": channel.validation_depth,
+                "required_depth": required,
+            }
+            if record is not None:
+                blocker["reason"] = f"ledger_{record.status}"
+                blocker["ledger_missing"] = list(record.missing)
+            blockers.append(blocker)
     return (not blockers, tuple(blockers))
 
 
@@ -214,6 +227,8 @@ UNRESOLVED_TERMINAL = "unresolved"
 def channel_terminal_states(
     state: WorkspaceState,
     definitions: Mapping[str, Any],
+    *,
+    ledger: Any = None,
 ) -> dict[str, Any]:
     """P2 invariant: every opened validation channel must land on a terminal state.
 
@@ -236,6 +251,7 @@ def channel_terminal_states(
         definitions.get("default_coverage_depth") or "standard"
     )
     rows: list[dict[str, Any]] = []
+    ledger_judged = 0
     for channel in state.channels.values():
         required = (
             channel.required_depth
@@ -279,12 +295,37 @@ def channel_terminal_states(
                 "required_depth": required,
                 "terminal_state": terminal,
                 "terminal_reason": reason,
+                "verdict_source": "legacy",
+                "ledger_status": "",
+                "ledger_missing": [],
                 "evidence_ref": evidence_refs[0] if evidence_refs else "",
                 "evidence_ref_count": len(evidence_refs),
                 "attempt_count": channel.attempt_count,
                 "last_error": channel.last_error,
             }
         )
+        # The ledger decides when it has a record for this channel: confirmation
+        # means "the platform accepted this claim's evidence", not "the channel
+        # object says CONFIRMED" (design review 01, decision 5).
+        record = _ledger_record_for_channel(ledger, channel)
+        if record is not None:
+            ledger_judged += 1
+            row = rows[-1]
+            row["verdict_source"] = "ledger"
+            row["ledger_status"] = record.status
+            row["ledger_missing"] = list(record.missing)
+            if record.status == "accepted":
+                row["terminal_state"] = CONFIRMED_TERMINAL
+                row["terminal_reason"] = ""
+            elif record.status == "refuted":
+                row["terminal_state"] = REFUTED_TERMINAL
+                row["terminal_reason"] = record.reason or "ledger_refuted"
+            else:
+                row["terminal_state"] = UNRESOLVED_TERMINAL
+                reason = f"ledger_{record.status}"
+                if record.reason:
+                    reason = f"{reason}: {record.reason[:300]}"
+                row["terminal_reason"] = reason
     rows.sort(key=lambda row: (row["terminal_state"], row["channel_id"]))
     missing = [row["channel_id"] for row in rows if not row["terminal_state"]]
     without_evidence = [
@@ -299,6 +340,8 @@ def channel_terminal_states(
         "confirmed": sum(1 for row in rows if row["terminal_state"] == CONFIRMED_TERMINAL),
         "refuted": sum(1 for row in rows if row["terminal_state"] == REFUTED_TERMINAL),
         "unresolved": sum(1 for row in rows if row["terminal_state"] == UNRESOLVED_TERMINAL),
+        "ledger_judged_channel_count": ledger_judged,
+        "legacy_channel_verdict_count": len(rows) - ledger_judged,
         "missing_terminal_state_count": len(missing),
         "missing_terminal_state": missing,
         "terminal_without_evidence": without_evidence,
@@ -310,12 +353,34 @@ def _validation_depth_rank(value: Any) -> int:
     return _VALIDATION_DEPTH_RANK.get(str(value or VALIDATION_NONE).strip().lower(), 0)
 
 
+def _ledger_record_for_channel(ledger: Any, channel: Channel) -> Any:
+    """Look the channel up in the judgement ledger (claim id first, then by
+    any evidence reference the channel cites)."""
+
+    if ledger is None:
+        return None
+    by_claim = getattr(ledger, "record_for_claim", None)
+    if callable(by_claim):
+        record = by_claim(channel.channel_id)
+        if record is not None:
+            return record
+    by_evidence = getattr(ledger, "record_for_evidence", None)
+    if callable(by_evidence):
+        for ref in channel.evidence_refs or ():
+            record = by_evidence(str(ref))
+            if record is not None:
+                return record
+    return None
+
+
 def evaluate_state(
     state: WorkspaceState,
     definitions: Mapping[str, Any],
+    *,
+    ledger: Any = None,
 ) -> StateSnapshot:
     phase = state.phase or "recon"
-    _, blockers = check_completion(state, definitions)
+    _, blockers = check_completion(state, definitions, ledger=ledger)
     return StateSnapshot(
         engagement_id=state.engagement_id,
         phase=phase,
@@ -572,12 +637,22 @@ def workspace_completion_advisory(
     runner, and does not make ``WorkspaceState`` the recovery source.
     """
     state = build_workspace_state_from_events(engagement_id, events)
-    return workspace_completion_advisory_from_state(state, definitions)
+    # Build the judgement ledger from the same events: the terminal-state view
+    # and the report must read the same authority (design review 01).
+    try:
+        from .judgement_ledger import ledger_from_events
+
+        ledger = ledger_from_events(tuple(events))
+    except Exception:  # noqa: BLE001 - the advisory must never fail a run
+        ledger = None
+    return workspace_completion_advisory_from_state(state, definitions, ledger=ledger)
 
 
 def workspace_completion_advisory_from_state(
     state: WorkspaceState,
     definitions: Mapping[str, Any],
+    *,
+    ledger: Any = None,
 ) -> dict[str, Any]:
     """Compute the completion/coverage advisory from an existing projection.
 
@@ -585,7 +660,7 @@ def workspace_completion_advisory_from_state(
     already hold a ``WorkspaceState`` (for example the Report Writer context)
     can use this form to avoid projecting the same event stream twice.
     """
-    ready, blockers = check_completion(state, definitions)
+    ready, blockers = check_completion(state, definitions, ledger=ledger)
     registration_problems = list(state.registration_problems or [])
     if registration_problems:
         ready = False
@@ -602,8 +677,8 @@ def workspace_completion_advisory_from_state(
                 for problem in registration_problems
             ),
         ]
-    snapshot = evaluate_state(state, definitions)
-    terminal_states = channel_terminal_states(state, definitions)
+    snapshot = evaluate_state(state, definitions, ledger=ledger)
+    terminal_states = channel_terminal_states(state, definitions, ledger=ledger)
     return {
         "ready": ready,
         "phase": snapshot.phase,
