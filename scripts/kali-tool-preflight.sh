@@ -33,7 +33,11 @@ check_bin masscan "apt install masscan"
 check_bin fscan "download release from https://github.com/shadow1ng/fscan/releases"
 check_bin hydra "apt install hydra"
 check_bin whatweb "apt install whatweb"
-check_bin httpx "go install github.com/projectdiscovery/httpx/cmd/httpx@latest"
+# ProjectDiscovery's httpx is installed as `pd-httpx` on purpose: the name
+# `httpx` belongs to the Python HTTP client (/usr/bin/httpx), so a bare `httpx`
+# call from the model's shell runs the wrong program. The native adapter uses
+# pd-httpx; check that name, not the shadowed one.
+check_bin pd-httpx "go install github.com/projectdiscovery/httpx/cmd/httpx@latest && mv ~/go/bin/httpx ~/.local/bin/pd-httpx"
 check_bin wafw00f "apt install wafw00f"
 check_bin cdncheck "go install github.com/projectdiscovery/cdncheck/cmd/cdncheck@latest"
 
@@ -85,6 +89,32 @@ else
   printf 'FAIL  %-24s NOT FOUND (apt install zaproxy or start ZAP daemon on 8080)\n' zaproxy
   FAIL=$((FAIL+1))
 fi
+
+echo
+echo "== One canonical copy per tool (duplicates waste disk and invite a version mismatch) =="
+dup_info() {
+  local name="$1"
+  local copies
+  copies=$(type -a "$name" 2>/dev/null | awk '{print $NF}' | sort -u)
+  local count
+  count=$(printf '%s\n' "$copies" | grep -c . || true)
+  if [ "${count:-0}" -le 1 ]; then
+    return 0
+  fi
+  printf 'INFO  %-24s %s copies: %s\n' "$name" "$count" "$(printf '%s' "$copies" | tr '\n' ' ')"
+  printf '      canonical wins: %s  (remove the others, or keep them and expect a future PATH change to switch versions)\n' "$(command -v "$name")"
+}
+for tool in nuclei naabu subfinder katana tlsx cdncheck dnsx alterx asnmap shuffledns pd-httpx; do
+  dup_info "$tool"
+done
+if command -v httpx >/dev/null 2>&1; then
+  target=$(readlink -f "$(command -v httpx)" 2>/dev/null || command -v httpx)
+  if printf '%s' "$target" | grep -qi python; then
+    printf 'INFO  %-24s bare `httpx` resolves to %s\n' httpx-shadow "$target"
+    echo "      The ProjectDiscovery binary is exposed as pd-httpx; native adapters use that name."
+  fi
+fi
+echo "      Disk: $(df -h / | awk 'NR==2 {print $3" used of "$2" ("$5")"}')"
 
 echo
 echo "== Result =="

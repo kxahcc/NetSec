@@ -8672,6 +8672,11 @@ def _cancel_superseded_stage1_tasks(
             continue
         if task.status not in {"ready", "planned"}:
             continue
+        # Distinguish "superseded after doing its job" from "never got a chance":
+        # a task with no lease/attempt was cancelled before any worker executed it
+        # (r11's three validators).  Recording that lets the cockpit and the
+        # report say so instead of implying the enrichment ran and was redundant.
+        never_executed = not getattr(task, "lease", None) and not getattr(task, "attempt_count", 0)
         active_store.append_event(
             engagement_id,
             event_type="agent_runtime.task_updated",
@@ -8684,8 +8689,15 @@ def _cancel_superseded_stage1_tasks(
                 "task_id": task.task_id,
                 "update": {
                     "status": "cancelled",
-                    "next_action": "Superseded by Stage 2 Host run preparation.",
-                    "metadata": {"superseded_by_stage2": True},
+                    "next_action": (
+                        "Superseded by Stage 2 Host run preparation before a worker claimed it."
+                        if never_executed
+                        else "Superseded by Stage 2 Host run preparation."
+                    ),
+                    "metadata": {
+                        "superseded_by_stage2": True,
+                        "superseded_without_execution": bool(never_executed),
+                    },
                 },
             },
         )
@@ -23092,7 +23104,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
 
 
 

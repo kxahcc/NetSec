@@ -7571,6 +7571,37 @@ def spawn_subagent_fanout(
         event.model_dump(mode="json") if hasattr(event, "model_dump") else dict(event)
         for event in events
     ]
+    # Stage-1 enrichment belongs to Stage 1.  When the handoff already produced a
+    # host run, spawning validators here creates work that the Stage-2 sweep
+    # cancels moments later (r11: three validators + a correlator created during
+    # the host stage, never leased, then superseded).  Skip instead of orphaning.
+    try:
+        stage2_started = any(
+            str(getattr(run, "status", "") or "").lower()
+            in {"prepared", "queued", "running", "succeeded", "paused"}
+            for run in store.list_host_runs(engagement_id)
+        )
+    except Exception:  # noqa: BLE001 - the guard must not block the node
+        stage2_started = False
+    if stage2_started:
+        try:
+            store.append_event(
+                engagement_id,
+                event_type="agent_runtime.subagent_fanout_skipped",
+                actor=actor_id,
+                run_id=run_id,
+                payload={
+                    "schema_version": "netsec.subagent_fanout/1",
+                    "reason": "stage2_already_started",
+                    "detail": (
+                        "Coverage validation fan-out is Stage-1 enrichment; the handoff already "
+                        "produced a Host run, so no subagent task was created."
+                    ),
+                },
+            )
+        except Exception:  # noqa: BLE001 - observability only
+            pass
+        return 0
     dispatched = dispatched_fanout_categories(event_dicts)
     host_run = store.get_host_run(engagement_id, run_id)
     scope_snapshot_id = ""
