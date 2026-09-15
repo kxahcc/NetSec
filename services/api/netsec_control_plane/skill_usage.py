@@ -22,13 +22,26 @@ SKILL_CHAIN_TOOLS = frozenset({"skill_chain"})
 SKILL_UNLOAD_TOOLS = frozenset({"skill_unload"})
 _SKILL_TOOLS = SKILL_SEARCH_TOOLS | SKILL_LOAD_TOOLS | SKILL_CHAIN_TOOLS | SKILL_UNLOAD_TOOLS
 
-_NAME_KEYS = ("skill_name", "name", "skill_id", "skill", "query")
+_NAME_KEYS = (
+    "skill_name",
+    "skill_names",
+    "names",
+    "skills",
+    "name",
+    "skill_id",
+    "skill",
+    "id",
+    "query",
+)
 
 
 def _name_from_arguments(arguments: Any) -> str:
     if isinstance(arguments, Mapping):
         for key in _NAME_KEYS:
-            value = str(arguments.get(key) or "").strip()
+            raw = arguments.get(key)
+            if isinstance(raw, (list, tuple)):
+                raw = ", ".join(str(item).strip() for item in raw if str(item).strip())
+            value = str(raw or "").strip()
             if value:
                 return value[:120]
         return ""

@@ -46,3 +46,19 @@ def test_no_skill_calls_says_so() -> None:
     assert usage["skill_tool_call_count"] == 0
     assert usage["reason"] == "no_skill_tool_calls"
     assert usage["loaded"] == []
+
+
+def test_load_with_a_list_of_names_is_parsed() -> None:
+    """Real runs load skill families by list; an unparsed name would show up as
+    a bare tool id in the report."""
+
+    usage = build_skill_usage(
+        (
+            _Event(
+                "agent_runtime.tool_call_completed",
+                {"tool_id": "skill_load", "arguments": {"skill_names": ["wstg-injection", "xss"]}},
+            ),
+        )
+    )
+    assert usage["loaded"] == ["wstg-injection, xss"]
+    assert "<skill_load>" not in usage["loaded"]
