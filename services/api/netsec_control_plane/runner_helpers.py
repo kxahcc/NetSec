@@ -1939,7 +1939,7 @@ def _initial_messages_user_payload(
             "autonomy_mode": envelope.get("autonomy_mode"),
         },
         "context_refs": _compact_context_refs_for_prompt(envelope.get("context_refs")),
-        "resource_read_plan": envelope.get("resource_read_plan"),
+        "resource_read_plan": _bound_prompt_list_value(envelope.get("resource_read_plan")),
         "tool_intents": _compact_tool_intents_for_prompt(envelope.get("tool_intents")),
         "expected_outputs": envelope.get("expected_outputs"),
         "evidence_requirements": envelope.get("evidence_requirements"),
@@ -3278,7 +3278,7 @@ def _compact_context_refs_for_prompt(value: Any) -> dict[str, Any]:
 
     if not isinstance(value, dict):
         return {}
-    compact = dict(value)
+    compact = _bound_prompt_lists(dict(value))
     skill_context = compact.get("skill_context")
     if isinstance(skill_context, dict):
         catalog = skill_context.get("available_catalog")
@@ -3297,7 +3297,72 @@ def _compact_context_refs_for_prompt(value: Any) -> dict[str, Any]:
     return compact
 
 
+# The per-claim block is rebuilt on every claim and can never be served from
+# the provider prefix cache, so its size *is* the cache ceiling: measured on
+# eng_accept_20260915_dvwa_full_r10 the volatile tail ran 17k-57k characters
+# (vs a 9.4k stable prefix), which is why the whole run parked at ~86% instead
+# of the 90%+ target.  Reference lists are pointers, not evidence: the model
+# reads the body with resource_read when it needs one.
+_PROMPT_REF_LIST_LIMIT = 12
+_PROMPT_REF_STRING_LIMIT = 600
+
+
+def _bound_prompt_lists(payload: dict[str, Any]) -> dict[str, Any]:
+    """Keep the first N entries of every reference list, plus its total count.
+
+    Applied to the pointer-shaped blocks (context refs, resource-read plan); it
+    never touches the node contract, budget or response format, which the model
+    needs in full to answer the claim.
+    """
+
+    bounded: dict[str, Any] = {}
+    truncated = False
+    for key, item in payload.items():
+        if isinstance(item, (list, tuple)) and len(item) > _PROMPT_REF_LIST_LIMIT:
+            bounded[key] = list(item)[:_PROMPT_REF_LIST_LIMIT]
+            bounded[f"{key}_count"] = len(item)
+            truncated = True
+            continue
+        if isinstance(item, str) and len(item) > _PROMPT_REF_STRING_LIMIT:
+            bounded[key] = item[:_PROMPT_REF_STRING_LIMIT] + " ...[truncated]"
+            truncated = True
+            continue
+        bounded[key] = item
+    if truncated:
+        bounded["_ref_list_policy"] = (
+            f"Lists are capped at {_PROMPT_REF_LIST_LIMIT} entries; the matching "
+            "<key>_count gives the real total. Read a specific item with "
+            "resource_read (or the owning API) instead of expecting the full list here."
+        )
+    return bounded
+
+
 def _compact_tool_intents_for_prompt(value: Any) -> list[dict[str, Any]]:
+    return _bounded_tool_intents(value)
+
+
+def _bound_prompt_list_value(value: Any) -> Any:
+    """Cap a plain reference list (e.g. ``resource_read_plan``) the same way."""
+
+    if isinstance(value, (list, tuple)):
+        if len(value) <= _PROMPT_REF_LIST_LIMIT:
+            return list(value)
+        return {
+            "items": list(value)[:_PROMPT_REF_LIST_LIMIT],
+            "count": len(value),
+            "_ref_list_policy": (
+                f"capped at {_PROMPT_REF_LIST_LIMIT} entries; the full plan is "
+                "available through resource_read"
+            ),
+        }
+    if isinstance(value, dict):
+        return _bound_prompt_lists(dict(value))
+    if isinstance(value, str) and len(value) > _PROMPT_REF_STRING_LIMIT:
+        return value[:_PROMPT_REF_STRING_LIMIT] + " ...[truncated]"
+    return value
+
+
+def _bounded_tool_intents(value: Any) -> list[dict[str, Any]]:
     """Keep the intent per tool without the argument hints that duplicate the
     provider-side tool schemas."""
 

@@ -13648,6 +13648,35 @@ def _materialize_asm_depth_after_graph_run(
     graph_response: EngagementAgentGraphRunResponse,
     runtime,
 ) -> dict[str, Any] | None:
+    return _materialize_asm_depth_after_graph_run_impl(
+        engagement_id=engagement_id,
+        request=request,
+        graph_response=graph_response,
+        runtime=runtime,
+    )
+
+
+def _engagement_has_asm_run_agent(engagement_id: str, *, runtime) -> bool:
+    """True when this engagement already has the persistent ASM run-agent task."""
+
+    try:
+        snapshot = current_engagement_agent_runtime(
+            engagement_id,
+            active_model_config_store=runtime.active_model_config_store,
+            active_store=runtime.active_store,
+        )
+    except Exception:  # noqa: BLE001 - a missing snapshot simply means "no task yet"
+        return False
+    return bool(select_asm_run_agent_tasks(snapshot.tasks))
+
+
+def _materialize_asm_depth_after_graph_run_impl(
+    *,
+    engagement_id: str,
+    request: EngagementAgentGraphRunRequest,
+    graph_response: EngagementAgentGraphRunResponse,
+    runtime,
+) -> dict[str, Any] | None:
     """Materialize the ASM run-agent once the graph has entered the depth node."""
 
     # "interrupted" is the normal state once the run parks at the Stage 2
@@ -13657,12 +13686,20 @@ def _materialize_asm_depth_after_graph_run(
     if str(graph_response.graph_run.status) not in {"completed", "interrupted"}:
         return None
     final_state = graph_response.graph_run.final_state
-    if str(getattr(final_state, "current_node", "")) not in {
+    current_node = str(getattr(final_state, "current_node", ""))
+    if current_node not in {
         _ASM_DEPTH_PHASE,
         "web_surface_assessment",
         "stage1_summary",
         "target_selection",
-    }:
+    } and not _engagement_has_asm_run_agent(engagement_id, runtime=runtime):
+        # The current-node gate exists to decide when to *create* the ASM
+        # run-agent.  Applying it to the advance step froze the ladder: the
+        # r11 run-agent recorded 7 turns while the graph was parked on other
+        # nodes, so no advance ran and /asm-depth still reported
+        # node=asset_classification / depth_status=pending at the end of a
+        # finished run.  Once the task exists, worker progress is what licenses
+        # an advance.
         return None
     try:
         return _materialize_asm_depth_runtime_task(
@@ -23026,8 +23063,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
-
 
 
 
