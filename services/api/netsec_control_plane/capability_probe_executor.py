@@ -676,19 +676,16 @@ def discover_credentials(events: Iterable[Any]) -> list[tuple[str, str]]:
 def _classification_tokens(spec_key: str) -> tuple[str, ...]:
     """Tokens that decide whether an *already observed* URL belongs to a class.
 
-    Classification only -- these never build a URL.  The table is the generic
-    web-vulnerability vocabulary (``weak``, ``session``, ``dom``, ``setup``),
-    so it works the same on a lab framework and on a product that names its
-    endpoints differently; a target with no such path simply yields no
-    candidate, which is the honest outcome instead of probing a guessed path.
+    Classification only -- these never build a URL.  The vocabulary lives in
+    `configs/hint-vocabulary.yaml` (one table, source per entry) and can be
+    switched off entirely (``NETSEC_HINT_VOCABULARY=0``); with it off a target
+    simply yields no name-based candidate, which is the honest outcome instead of
+    probing a guessed path.
     """
 
-    spec = CLASS_PROBE_SPECS.get(str(spec_key)) or {}
-    return tuple(
-        str(item).strip().casefold()
-        for item in (spec.get("url_classify") or ())
-        if str(item).strip()
-    )
+    from .hint_vocabulary import probe_tokens
+
+    return tuple(token.casefold() for token in probe_tokens(str(spec_key)))
 
 
 def discover_class_urls(events: Iterable[Any], spec_key: str) -> list[str]:

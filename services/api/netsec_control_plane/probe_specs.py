@@ -13,8 +13,10 @@ Everything else is the Agent's job (hypothesis -> tool -> evidence -> Evidence
 Judge).  There is deliberately no table of per-class response patterns here:
 such a table cannot generalise and it can confirm findings on its own.
 
-``url_classify`` lists *classification tokens* only: they decide whether an
-already-observed URL belongs to the class.  They never generate URLs.
+Classification tokens live in `configs/hint-vocabulary.yaml` (one table, with a
+declared source per entry) and are read through `hint_vocabulary.probe_tokens`:
+they decide whether an already-observed URL *might* belong to the class.  They
+never generate URLs and never decide a verdict (design review 09 §4.1).
 """
 from __future__ import annotations
 
@@ -36,7 +38,6 @@ CLASS_PROBE_SPECS: dict[str, dict[str, Any]] = {
             "判定由证据裁判做，不要只给一句结论。"
         ),
         "verdict_markers": ("WEAK_SESSION_CONFIRMED", "WEAK_SESSION_SEQUENTIAL=1"),
-        "url_classify": ("weak", "session"),
     },
     "dom_xss": {
         "category": "xss",
@@ -54,9 +55,6 @@ CLASS_PROBE_SPECS: dict[str, dict[str, Any]] = {
             "把执行证据（载荷、DOM 变化/对话框记录）写进 evidence_refs 与 channel_verdicts。"
         ),
         "verdict_markers": ("DOM_XSS_CONFIRMED", "DOM_SINK_EXECUTED=1"),
-        # "dom" is a generic DOM-sink marker; the xss-d/dom-xss spellings come
-        # from the generic class vocabulary, not from one product's layout.
-        "url_classify": ("dom-xss", "dom_xss", "xss_d", "xss-d"),
     },
     "setup_unauth": {
         "category": "access_control",
@@ -72,6 +70,5 @@ CLASS_PROBE_SPECS: dict[str, dict[str, Any]] = {
             "把请求与响应摘要写入 evidence_refs 与 channel_verdicts；非 200 或已认证跳转则记为 refuted。"
         ),
         "verdict_markers": ("SETUP_UNAUTH_CONFIRMED", "SETUP_UNAUTH_CODE=200", "SETUP_UNAUTH=1"),
-        "url_classify": ("setup", "install"),
     },
 }

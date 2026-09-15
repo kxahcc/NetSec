@@ -7496,34 +7496,26 @@ def _host_stage_attack_channels(
                 "source": "observed_surface",
             }
         )
-    # Module index expansion: when the target exposes a module index (e.g.
-    # /vulnerabilities/, /challenges/, /modules/), seed a bounded OWASP module
-    # wordlist as channels awaiting verdicts. This makes lab coverage
-    # deterministic instead of depending on what the content-discovery model
-    # happened to enumerate that run. The model must confirm, refute, or
-    # downgrade every seeded module; nonexistent paths are refuted with 404
-    # evidence.
-    index_suffixes = tuple(f"/{suffix}" for suffix in _INDEX_ROOT_SUFFIXES)
+    # Module index expansion: when the engagement carries a module profile, its
+    # entries are seeded as channels awaiting verdicts so coverage does not depend
+    # on what the content-discovery step happened to enumerate.  The index roots
+    # themselves come from the *observed* surface below -- there is no fixed list
+    # of "index-looking" path names any more (design review 09, action 1): a root
+    # is whatever the run actually saw, and an unrecognised name is a gap in the
+    # profile, not a reason to invent a path.
     index_urls = [
         str(ch.get("url") or "").strip().rstrip("/")
         for ch in channels
-        if str(ch.get("url") or "").strip().rstrip("/").endswith(index_suffixes)
+        if str(ch.get("url") or "").strip()
     ]
-    index_urls.extend(
-        str(p).strip().rstrip("/")
-        for p in observed_paths
-        if str(p).strip().rstrip("/").endswith(index_suffixes)
-    )
-    # Derive the index root from observed child paths (e.g. /vulnerabilities/xss_d/
-    # proves the /vulnerabilities/ index exists), so lab module seeding does not
-    # depend on the model fetching the bare index page. Generic for any index
-    # root suffix; entries themselves stay data-driven via the module profile.
-    for p in observed_paths:
-        low = str(p).strip().rstrip("/").lower()
-        for suffix in index_suffixes:
-            pos = low.find(suffix + "/")
-            if pos >= 0:
-                index_urls.append(str(p).strip().rstrip("/")[: pos + len(suffix)])
+    index_urls.extend(str(p).strip().rstrip("/") for p in observed_paths if str(p).strip())
+    # Derive the index root from observed child paths: a child path proves its
+    # parent directory exists, whatever it is called.  This replaces the old
+    # fixed-suffix search (design review 09, action 1).
+    for path_value in observed_paths:
+        parts = [part for part in str(path_value).strip().split("/") if part]
+        if len(parts) > 1:
+            index_urls.append("/" + "/".join(parts[:-1]))
     # Content-derived index roots: any page the agent actually fetched whose
     # links advertise several child directories. This is what lets a target whose
     # layout is not one of the conventional index paths still produce
@@ -7795,56 +7787,18 @@ def spawn_subagent_fanout(
 def _observed_path_module(low_path: str) -> tuple[str, str] | None:
     """Classify an observed path or module name into ``(category, module_hint)``.
 
-    The token table is **universal web-vulnerability vocabulary** ("sqli", "xss",
-    "upload", "csrf", "traversal", ...), not any one framework's module layout,
-    so it classifies a real target exactly as well as a lab framework.  It is
-    deliberately only a *hint* layer: callers that read the target's own index
-    links must fall back to an ``unclassified`` candidate rather than dropping an
-    unrecognised name, because an unknown name is a gap in this table, not
-    evidence that the path is uninteresting.
+    The vocabulary lives in one data file (`configs/hint-vocabulary.yaml`) with a
+    declared source per entry, and is only a *hint* layer: callers that read the
+    target's own links fall back to an ``unclassified`` candidate rather than
+    dropping an unrecognised name, because an unknown name is a gap in the
+    vocabulary, not evidence that the path is uninteresting.  A class is never
+    confirmed from a name (review 03 §4.2).
     """
 
-    rules = (
-        (("sqli", "sql-injection", "sql_injection", "sqlmap"), ("sqli", "sqli")),
-        (("dom-xss", "dom_xss", "xss-dom"), ("xss", "xss_dom")),
-        (("xss", "cross-site-scripting"), ("xss", "xss")),
-        (
-            ("command", "cmd", "exec", "rce", "shell", "code-injection"),
-            ("command_injection", "exec"),
-        ),
-        (("csrf", "cross-site-request-forgery"), ("csrf", "csrf")),
-        (("csp", "content-security-policy"), ("csp", "csp")),
-        (
-            ("traversal", "lfi", "rfi", "file-inclusion", "file_inclusion", "include"),
-            ("path_traversal", "path_traversal"),
-        ),
-        (("upload",), ("file_upload", "upload")),
-        (("captcha",), ("captcha", "captcha")),
-        (("brute", "bruteforce", "brute-force"), ("brute_force", "brute")),
-        # "weak" is the generic English marker for a weak-identifier finding; it
-        # keeps entries like "<framework>/weak_id/" classifiable without naming
-        # that framework, which is the whole point of this table.
-        (("weak", "session-fixation", "session-fixation-id"), ("weak_session", "weak_session")),
-        (("redirect",), ("open_redirect", "open_redirect")),
-        (("javascript",), ("xss", "javascript_src")),
-        (("phpinfo", "server-status", "server-info"), ("info_disclosure", "phpinfo")),
-        (("setup", "installer", "install"), ("access_control", "setup")),
-        (("config", ".env", "backup", "phpmyadmin", "directory-listing"), ("info_disclosure", "config")),
-    )
-    for tokens, output in rules:
-        if any(token in low_path for token in tokens):
-            return output
-    stripped = low_path.rstrip("/")
-    if stripped and stripped.rsplit("/", 1)[-1] in _INDEX_ROOT_SUFFIXES:
-        return ("security_misconfiguration", "autoindex")
-    return None
+    from .hint_vocabulary import path_hint
 
+    return path_hint(low_path)
 
-# Directory names that conventionally expose a browsable listing of sub-modules.
-# This is a *path-shape* heuristic (it decides which observed pages are treated
-# as module indexes), not a module vocabulary: the module names themselves always
-# come from the target's own links or from content discovery.
-_INDEX_ROOT_SUFFIXES = ("vulnerabilities", "challenges", "modules", "labs", "vulns")
 
 def _l3_ref_to_attack_channel(ref_id: str, observed_paths: list[str]) -> dict[str, Any] | None:
     """Turn an L3 candidate ref (candidate:<target>-sqli-blind-...) into a

@@ -1,0 +1,67 @@
+# Hint vocabulary: naming conventions that may *suggest* what an observed path
+# or reference is about.  It never decides a verdict.
+#
+# Rules (design review 09 §4.1, action 2):
+#   1. entries are universal web vocabulary, not any single product's layout;
+#   2. every entry declares its `source` (OWASP WSTG / CWE / common HTTP naming);
+#   3. this layer may only *rank* or *hint*; a class is never derived from a name
+#      alone -- structure (form/parameter/object/state change) must confirm it;
+#   4. disabling this file (`NETSEC_HINT_VOCABULARY=0`) must not reduce the
+#      system's capability: coverage units, inputs and hypotheses stay the same.
+#
+# `layer` selects where a hint is allowed to be used:
+#   path  -> classify an observed path/segment name
+#   ref   -> group proof references by class so one confirmation cannot cover a
+#            sibling (coverage bookkeeping only)
+#   probe -> classification tokens for the built-in capability probes
+schema_version: netsec.hint_vocabulary/1
+
+path_hints:
+  - {layer: path, tokens: [sqli, sql-injection, sql_injection, sqlmap], hint: sqli, category: sqli, source: "OWASP WSTG INPV-05 SQL injection; CWE-89"}
+  - {layer: path, tokens: [dom-xss, dom_xss, xss-dom], hint: dom_xss, category: xss, source: "OWASP WSTG CLNT-01 DOM XSS; CWE-79"}
+  - {layer: path, tokens: [xss, cross-site-scripting], hint: xss, category: xss, source: "OWASP WSTG INPV-01/02/03 XSS; CWE-79"}
+  - {layer: path, tokens: [command, cmd, exec, rce, shell, code-injection], hint: exec, category: command_injection, source: "OWASP WSTG INPV-12 OS command injection; CWE-78"}
+  - {layer: path, tokens: [csrf, cross-site-request-forgery], hint: csrf, category: csrf, source: "OWASP WSTG SESS-05 CSRF; CWE-352"}
+  - {layer: path, tokens: [csp, content-security-policy], hint: csp, category: csp, source: "OWASP WSTG CLNT-03 CSP; CWE-693"}
+  - {layer: path, tokens: [traversal, lfi, rfi, file-inclusion, file_inclusion, include], hint: path_traversal, category: path_traversal, source: "OWASP WSTG INPV-01 path traversal / file inclusion; CWE-22/CWE-98"}
+  - {layer: path, tokens: [upload], hint: upload, category: file_upload, source: "OWASP WSTG INPV-08 file upload; CWE-434"}
+  - {layer: path, tokens: [captcha], hint: captcha, category: captcha, source: "OWASP WSTG ATHN-01 anti-automation; CWE-804"}
+  - {layer: path, tokens: [brute, bruteforce, brute-force], hint: brute, category: brute_force, source: "OWASP WSTG ATHN-03 weak lockout / credential brute force"}
+  - {layer: path, tokens: [weak, session-fixation, session-fixation-id], hint: weak_session, category: weak_session, source: "OWASP WSTG SESS-01/02 session token; CWE-330/CWE-384"}
+  - {layer: path, tokens: [redirect], hint: open_redirect, category: open_redirect, source: "OWASP WSTG CLNT-04 open redirect; CWE-601"}
+  - {layer: path, tokens: [javascript], hint: javascript_src, category: xss, source: "common HTTP naming: a JavaScript asset path"}
+  - {layer: path, tokens: [phpinfo, server-status, server-info], hint: phpinfo, category: info_disclosure, source: "common server diagnostics endpoints (phpinfo / mod_status)"}
+  - {layer: path, tokens: [setup, installer, install], hint: setup, category: access_control, source: "common installer/setup page naming"}
+  - {layer: path, tokens: [config, .env, backup, phpmyadmin, directory-listing], hint: config, category: info_disclosure, source: "OWASP WSTG CONF-02/04 backup and config exposure; CWE-538"}
+
+ref_hints:
+  - {layer: ref, mode: all, tokens: [sqli, blind], hint: blind_sqli, source: "OWASP WSTG INPV-05 blind SQL injection"}
+  - {layer: ref, mode: all, tokens: [xss, stored], hint: stored_xss, source: "OWASP WSTG INPV-02 stored XSS"}
+  - {layer: ref, mode: all, tokens: [xss, reflect], hint: reflected_xss, source: "OWASP WSTG INPV-01 reflected XSS"}
+  - {layer: ref, mode: all, tokens: [xss, echo], hint: reflected_xss, source: "OWASP WSTG INPV-01 reflected XSS (echo)"}
+  - {layer: ref, mode: any, tokens: [interface], hint: "", source: "coverage bookkeeping: interfaces are not class-specific"}
+  - {layer: ref, mode: any, tokens: [sqli], hint: sqli, category: sqli, source: "OWASP WSTG INPV-05"}
+  - {layer: ref, mode: any, tokens: [stored-xss], hint: stored_xss, source: "OWASP WSTG INPV-02"}
+  - {layer: ref, mode: any, tokens: [reflected-xss], hint: reflected_xss, source: "OWASP WSTG INPV-01"}
+  - {layer: ref, mode: any, tokens: [dom-xss], hint: dom_xss, category: xss, source: "OWASP WSTG CLNT-01"}
+  - {layer: ref, mode: any, tokens: [dom], hint: dom_xss, category: xss, source: "OWASP WSTG CLNT-01 DOM XSS"}
+  - {layer: ref, mode: any, tokens: [xss], hint: xss, category: xss, source: "OWASP WSTG INPV-01/02/03"}
+  - {layer: ref, mode: any, tokens: [command, cmdi, rce, exec], hint: exec, category: command_injection, source: "OWASP WSTG INPV-12"}
+  - {layer: ref, mode: any, tokens: [csrf], hint: csrf, category: csrf, source: "OWASP WSTG SESS-05"}
+  - {layer: ref, mode: any, tokens: [lfi, -fi, /fi, file-inclusion, path-traversal], hint: lfi, source: "OWASP WSTG INPV-01 file inclusion"}
+  - {layer: ref, mode: any, tokens: [upload], hint: upload, category: file_upload, source: "OWASP WSTG INPV-08"}
+  - {layer: ref, mode: any, tokens: [brute], hint: brute, source: "OWASP WSTG ATHN-03"}
+  - {layer: ref, mode: any, tokens: [csp], hint: csp, category: csp, source: "OWASP WSTG CLNT-03"}
+  - {layer: ref, mode: any, tokens: [phpinfo], hint: phpinfo, category: info_disclosure, source: "common diagnostics endpoint"}
+  - {layer: ref, mode: any, tokens: [weak-session, weak-id, weak-identifier], hint: weak_session, category: weak_session, source: "OWASP WSTG SESS-01/02"}
+  - {layer: ref, mode: any, tokens: [captcha], hint: captcha, category: captcha, source: "OWASP WSTG ATHN-01"}
+  - {layer: ref, mode: any, tokens: [open-redirect, redirect], hint: open_redirect, category: open_redirect, source: "OWASP WSTG CLNT-04"}
+  - {layer: ref, mode: any, tokens: [config, backup], hint: config_backup, source: "OWASP WSTG CONF-02/04"}
+  - {layer: ref, mode: any, tokens: [autoindex, directory], hint: autoindex, source: "directory listing exposure"}
+  - {layer: ref, mode: any, tokens: [header], hint: missing_headers, source: "OWASP WSTG CONF-07 missing security headers"}
+  - {layer: ref, mode: any, tokens: [setup, installer], hint: setup_unauth, source: "common installer/setup page naming"}
+
+probe_hints:
+  - {layer: probe, spec: weak_session, tokens: [weak, session], source: "OWASP WSTG SESS-01/02"}
+  - {layer: probe, spec: dom_xss, tokens: [dom-xss, dom-xss-reflected, dom-sink], source: "OWASP WSTG CLNT-01 DOM XSS"}
+  - {layer: probe, spec: setup_unauth, tokens: [setup, install, installer], source: "common installer/setup naming"}

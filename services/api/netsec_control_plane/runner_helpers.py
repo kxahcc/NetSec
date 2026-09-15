@@ -3108,47 +3108,17 @@ def _envelope_attack_channels(envelope: dict[str, Any]) -> tuple[dict[str, Any],
     return tuple(item for item in channels if isinstance(item, dict))
 def _proof_channel_module_key(value: str) -> str:
     """Canonical module key used only to check proof-loop coverage (never to
-    declare findings). Distinguishes e.g. sqli from sqli_blind and
-    xss_reflected from xss_stored so one confirmation cannot cover a sibling."""
-    t = str(value or "").lower().replace("_", "-")
-    all_rules = (
-        (("sqli", "blind"), "sqli_blind"),
-        (("xss", "stored"), "xss_stored"),
-        (("xss", "reflect"), "xss_reflected"),
-        (("xss", "echo"), "xss_reflected"),
-    )
-    any_rules = (
-        (("interface",), ""),
-        (("sqli",), "sqli"),
-        (("xss-s",), "xss_stored"),
-        (("xss-r",), "xss_reflected"),
-        (("xss-d",), "xss_dom"),
-        (("dom",), "xss_dom"),
-        (("xss",), "xss"),
-        (("command", "cmdi", "rce", "exec"), "command_injection"),
-        (("csrf",), "csrf"),
-        (("lfi", "-fi", "/fi", "file-inclusion", "path-traversal"), "lfi"),
-        (("upload",), "file_upload"),
-        (("brute",), "brute"),
-        (("csp",), "csp"),
-        (("phpinfo",), "phpinfo"),
-        (("weak-session", "weak-id", "weak_id"), "weak_session"),
-        (("captcha",), "captcha"),
-        (("open-redirect", "redirect"), "open_redirect"),
-        (("config", "backup"), "config_backup"),
-        (("autoindex", "directory"), "autoindex"),
-        (("header",), "missing_headers"),
-        (("security-level",), "security_level"),
-        (("setup",), "setup_unauth"),
-        (("credential", "auth", "login"), "default_credentials"),
-    )
-    for tokens, key in all_rules:
-        if all(token in t for token in tokens):
-            return key
-    for tokens, key in any_rules:
-        if any(token in t for token in tokens):
-            return key
-    return ""
+    declare findings). Distinguishes sibling classes -- a blind SQL injection
+    proof must not cover the error-based sibling, nor a reflected XSS proof the
+    stored one -- so one confirmation cannot close a family."""
+    from .hint_vocabulary import class_key_for_ref
+
+    # One vocabulary, declared with its source in configs/hint-vocabulary.yaml;
+    # disabling it (NETSEC_HINT_VOCABULARY=0) degrades to "no grouping" without
+    # changing any coverage figure.
+    return class_key_for_ref(value)
+
+
 def _proof_channel_normalized_token(value: str) -> str:
     """Strip candidate:/finding: prefixes and hash suffixes so a channel id
     matches downgrade/refuted verdicts that cite the bare id."""
