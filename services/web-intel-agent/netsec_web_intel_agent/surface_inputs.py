@@ -20,6 +20,8 @@ token field (hidden + a name that reads like a nonce) and is only a hint.
 
 from __future__ import annotations
 
+import json
+import re
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import Iterable, Sequence
@@ -27,7 +29,14 @@ from urllib.parse import parse_qsl, urljoin, urlparse
 
 QUERY = "query"
 BODY_FORM = "body_form"
+BODY_JSON = "body_json"
 UPLOAD = "upload"
+COOKIE = "cookie"
+PATH_PARAM = "path"
+
+#: Bounds for the JSON walker: a document is a surface map, not a data store.
+MAX_JSON_KEYS = 120
+MAX_JSON_DEPTH = 4
 
 _TOKEN_NAME_HINTS = ("csrf", "xsrf", "token", "nonce", "authenticity", "_token", "anticsrf")
 _UPLOAD_TYPES = {"file"}
@@ -221,10 +230,140 @@ def inputs_from_html(
     return tuple(found)
 
 
+def inputs_from_json_body(
+    body: str,
+    *,
+    endpoint: str,
+    method: str = "POST",
+    source_ref: str = "",
+) -> tuple[SurfaceInput, ...]:
+    """Field names of an observed JSON request/response body.
+
+    Nested objects are flattened with dots (``user.email``) so a nested field is
+    still an addressable input point; depth and key count are bounded because
+    this is a surface map, not a data store.
+    """
+
+    text = str(body or "").strip()
+    if not text or text[0] not in "[{":
+        return ()
+    try:
+        parsed = json.loads(text)
+    except (ValueError, TypeError):
+        return ()
+
+    found: list[SurfaceInput] = []
+
+    def walk(value: object, prefix: str, depth: int) -> None:
+        if len(found) >= MAX_JSON_KEYS or depth > MAX_JSON_DEPTH:
+            return
+        if isinstance(value, dict):
+            for key, child in value.items():
+                name = f"{prefix}.{key}" if prefix else str(key)
+                if isinstance(child, (dict, list)):
+                    walk(child, name, depth + 1)
+                    continue
+                found.append(
+                    SurfaceInput(
+                        endpoint=str(endpoint or ""),
+                        method=str(method or "POST").upper(),
+                        location=BODY_JSON,
+                        name=name,
+                        declared_type=type(child).__name__,
+                        source_ref=source_ref,
+                    )
+                )
+                if len(found) >= MAX_JSON_KEYS:
+                    return
+        elif isinstance(value, list) and value:
+            # A list is represented once: the array itself is the input point.
+            found.append(
+                SurfaceInput(
+                    endpoint=str(endpoint or ""),
+                    method=str(method or "POST").upper(),
+                    location=BODY_JSON,
+                    name=f"{prefix}[]" if prefix else "[]",
+                    declared_type="list",
+                    source_ref=source_ref,
+                )
+            )
+
+    walk(parsed, "", 0)
+    return tuple(found)
+
+
+_SET_COOKIE_RE = re.compile(r"^\s*set-cookie:\s*([^=;\s]+)=", re.IGNORECASE | re.MULTILINE)
+
+
+def inputs_from_cookies(
+    raw_response: str,
+    *,
+    endpoint: str,
+    source_ref: str = "",
+) -> tuple[SurfaceInput, ...]:
+    """Cookie names a response asks the client to send back.
+
+    A cookie is an input point we control (`location="cookie"`), which is what
+    makes session/identity hypotheses (and their evidence shapes) addressable.
+    """
+
+    text = str(raw_response or "")
+    names = _SET_COOKIE_RE.findall(text)
+    found: list[SurfaceInput] = []
+    for name in dict.fromkeys(names):
+        found.append(
+            SurfaceInput(
+                endpoint=str(endpoint or ""),
+                method="GET",
+                location=COOKIE,
+                name=str(name),
+                declared_type="cookie",
+                is_token=False,
+                source_ref=source_ref,
+            )
+        )
+    return tuple(found)
+
+
+_OBJECT_ID_RE = re.compile(r"^(\d{1,12}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", re.IGNORECASE)
+
+
+def inputs_from_path(url: str, *, source_ref: str = "") -> tuple[SurfaceInput, ...]:
+    """Path segments that look like object identifiers.
+
+    These are the inputs horizontal-access hypotheses are about ("can I read
+    someone else's object by changing this number"), so they belong in the same
+    inventory rather than being inferred later from a URL string.
+    """
+
+    parsed = urlparse(str(url or ""))
+    if not parsed.scheme or not parsed.netloc:
+        return ()
+    endpoint = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}"
+    found: list[SurfaceInput] = []
+    for segment in [part for part in parsed.path.split("/") if part]:
+        if not _OBJECT_ID_RE.match(segment):
+            continue
+        found.append(
+            SurfaceInput(
+                endpoint=endpoint,
+                method="GET",
+                location=PATH_PARAM,
+                name="path_id",
+                declared_type="object_id",
+                sample=segment,
+                source_ref=source_ref,
+            )
+        )
+    return tuple(found)
+
+
 def build_input_inventory(
     *,
     urls: Iterable[str] = (),
     documents: Sequence[tuple[str, str]] = (),
+    json_documents: Sequence[tuple[str, str, str]] = (),
+    raw_responses: Sequence[tuple[str, str]] = (),
     source_ref: str = "",
 ) -> tuple[SurfaceInput, ...]:
     """Merge URL and document inputs into one de-duplicated inventory.
@@ -241,6 +380,21 @@ def build_input_inventory(
         collected.extend(
             inputs_from_html(str(html), endpoint=str(endpoint), source_ref=source_ref)
         )
+    for endpoint, method, body in json_documents:
+        collected.extend(
+            inputs_from_json_body(
+                str(body),
+                endpoint=str(endpoint),
+                method=str(method),
+                source_ref=source_ref,
+            )
+        )
+    for endpoint, raw in raw_responses:
+        collected.extend(
+            inputs_from_cookies(str(raw), endpoint=str(endpoint), source_ref=source_ref)
+        )
+    for url in urls:
+        collected.extend(inputs_from_path(str(url), source_ref=source_ref))
     seen: set[tuple[str, str, str, str]] = set()
     unique: list[SurfaceInput] = []
     for item in collected:

@@ -1735,14 +1735,21 @@ def _derive_probe_input_points(probe_run: Any) -> tuple[Any, ...]:
     )
 
     documents: list[tuple[str, str]] = []
+    json_documents: list[tuple[str, str, str]] = []
+    raw_responses: list[tuple[str, str]] = []
     for result in getattr(probe_run, "command_results", ()) or ():
         stdout = str(getattr(result, "stdout", "") or "")
-        if "<form" not in stdout.lower():
-            continue
         endpoint = _first_url_in_argv(getattr(getattr(result, "command", None), "argv", ()))
         if not endpoint:
             continue
-        documents.append((endpoint, stdout))
+        lowered = stdout.lower()
+        if "<form" in lowered:
+            documents.append((endpoint, stdout))
+        if "set-cookie:" in lowered:
+            raw_responses.append((endpoint, stdout))
+        stripped = stdout.lstrip()
+        if stripped[:1] in ("{", "["):
+            json_documents.append((endpoint, "POST", stdout))
     urls: list[str] = []
     surface = getattr(probe_run, "web_surface", None)
     for value in getattr(surface, "urls", ()) or ():
@@ -1753,7 +1760,14 @@ def _derive_probe_input_points(probe_run: Any) -> tuple[Any, ...]:
             urls.append(endpoint)
 
     collected: list[SurfaceInput] = []
-    collected.extend(build_input_inventory(urls=urls, documents=documents))
+    collected.extend(
+        build_input_inventory(
+            urls=urls,
+            documents=documents,
+            json_documents=json_documents,
+            raw_responses=raw_responses,
+        )
+    )
     if not collected:
         for url in urls:
             collected.extend(inputs_from_url(url))
