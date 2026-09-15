@@ -11918,14 +11918,91 @@ def _build_asset_graph(
     assessment: WebAssessmentRecord | None,
     events: tuple[AgentEvent, ...] = (),
 ) -> AssetGraphResponse:
-    nodes_by_id: dict[str, AssetGraphNode] = {}
+    """Build the asset graph with one node per canonical identity.
+
+    Design review 05: three sources used to each invent their own node id, so
+    the same host:port appeared two or three times (``obs-1`` next to a service
+    observation with the same URL, ``jetdirect://h:9100`` next to
+    ``tcp/9100://h:9100``, a relative URL turned into a bogus absolute node).
+    Nodes are now keyed by :func:`_canonical_graph_key`; the protocol name is an
+    attribute rather than part of the identity, and values that cannot be
+    canonicalised land in a separate ``unresolved_ref`` layer instead of
+    becoming first-class assets.
+    """
+
+    nodes_by_key: dict[str, AssetGraphNode] = {}
+    node_id_alias: dict[str, str] = {}
+    unresolved: list[dict[str, str]] = []
+
+    def _add_node(
+        node_id: str,
+        node_type: str,
+        label: str,
+        status: str | None,
+        metadata: dict[str, Any],
+        *,
+        layer: str,
+    ) -> None:
+        key = _canonical_graph_key(node_type, label)
+        if not key:
+            unresolved.append(
+                {
+                    "node_id": node_id,
+                    "label": label,
+                    "reason": (
+                        "missing_base_url"
+                        if "://" in str(label)
+                        else "uncanonical_value"
+                    ),
+                }
+            )
+            return
+        enriched = {
+            **metadata,
+            "canonical_key": key,
+            "layer": layer,
+            "aliases": [label],
+        }
+        existing = nodes_by_key.get(key)
+        if existing is None:
+            nodes_by_key[key] = AssetGraphNode(
+                node_id=node_id,
+                node_type=node_type,
+                label=label,
+                status=status,
+                metadata=enriched,
+            )
+            node_id_alias[node_id] = node_id
+            return
+        merged = dict(existing.metadata)
+        merged["aliases"] = list(
+            dict.fromkeys([*(merged.get("aliases") or []), label])
+        )
+        merged["canonical_key"] = key
+        for field_name in ("technologies", "evidence_ids", "risk_flags", "source_types"):
+            values = list(
+                dict.fromkeys(
+                    [*(merged.get(field_name) or []), *(metadata.get(field_name) or [])]
+                )
+            )
+            if values:
+                merged[field_name] = values
+        for field_name, value in metadata.items():
+            if field_name in merged and merged[field_name] not in (None, "", [], {}):
+                continue
+            merged[field_name] = value
+        nodes_by_key[key] = existing.model_copy(
+            update={"status": existing.status or status, "metadata": merged}
+        )
+        node_id_alias[node_id] = existing.node_id
+
     for asset in assets:
-        nodes_by_id[asset.asset_id] = AssetGraphNode(
-            node_id=asset.asset_id,
-            node_type=asset.asset_type.value,
-            label=asset.value,
-            status=asset.status.value,
-            metadata={
+        _add_node(
+            asset.asset_id,
+            asset.asset_type.value,
+            asset.value,
+            asset.status.value,
+            {
                 "ownership_confidence": asset.ownership_confidence.value,
                 "risk_flags": list(asset.risk_flags),
                 "web_coverage": asset.web_coverage,
@@ -11934,6 +12011,7 @@ def _build_asset_graph(
                 "scope_snapshot_id": asset.scope_snapshot_id,
                 "approved_at": asset.approved_at.isoformat() if asset.approved_at else None,
             },
+            layer="A",
         )
 
     edges: list[AssetGraphEdge] = []
@@ -11941,12 +12019,12 @@ def _build_asset_graph(
     graph_relations.extend(_passive_discovery_relations_from_events(events))
     if assessment is not None:
         for observation in assessment.web_surface.service_observations:
-            nodes_by_id[observation.service_id] = AssetGraphNode(
-                node_id=observation.service_id,
-                node_type="web_service",
-                label=_web_service_label(observation.model_dump(mode="json")),
-                status=None,
-                metadata={
+            _add_node(
+                observation.service_id,
+                "web_service",
+                _web_service_label(observation.model_dump(mode="json")),
+                None,
+                {
                     "host": observation.host,
                     "port": observation.port,
                     "service": observation.service,
@@ -11958,24 +12036,44 @@ def _build_asset_graph(
                     "source_tool": observation.source_tool,
                     "evidence_ids": [ref.evidence_id for ref in observation.evidence_refs],
                 },
+                layer="B",
             )
 
         graph_relations.extend(assessment.relations)
+
+    for item in unresolved:
+        key = f"unresolved:{item['node_id']}"
+        nodes_by_key[key] = AssetGraphNode(
+            node_id=item["node_id"],
+            node_type="unresolved_ref",
+            label=item["label"],
+            status=None,
+            metadata={
+                "canonical_key": key,
+                "layer": "C",
+                "unresolved_reason": item["reason"],
+                "aliases": [item["label"]],
+            },
+        )
+
+    def _resolve(node_id: str) -> str:
+        return node_id_alias.get(node_id, node_id)
 
     for relation in _dedupe_asset_relations(
         item
         for item in graph_relations
         if getattr(item, "from_asset_id", None) and getattr(item, "to_asset_id", None)
     ):
-        if relation.from_asset_id not in nodes_by_id:
-            nodes_by_id[relation.from_asset_id] = _external_ref_node(relation.from_asset_id)
-        if relation.to_asset_id not in nodes_by_id:
-            nodes_by_id[relation.to_asset_id] = _external_ref_node(relation.to_asset_id)
+        source_id = _resolve(relation.from_asset_id)
+        target_id = _resolve(relation.to_asset_id)
+        for node_id in (source_id, target_id):
+            if not any(node.node_id == node_id for node in nodes_by_key.values()):
+                nodes_by_key[f"external:{node_id}"] = _external_ref_node(node_id)
         edges.append(
             AssetGraphEdge(
                 edge_id=relation.relation_id,
-                source_id=relation.from_asset_id,
-                target_id=relation.to_asset_id,
+                source_id=source_id,
+                target_id=target_id,
                 relation_type=relation.relation_type.value,
                 confidence=relation.confidence,
                 evidence_ids=tuple(ref.evidence_id for ref in relation.evidence_refs),
@@ -11984,9 +12082,150 @@ def _build_asset_graph(
 
     return AssetGraphResponse(
         engagement_id=engagement_id,
-        nodes=tuple(sorted(nodes_by_id.values(), key=lambda node: (node.node_type, node.label, node.node_id))),
+        nodes=tuple(
+            sorted(
+                nodes_by_key.values(),
+                key=lambda node: (node.node_type, node.label, node.node_id),
+            )
+        ),
         edges=tuple(sorted(edges, key=lambda edge: (edge.relation_type, edge.source_id, edge.target_id, edge.edge_id))),
     )
+
+
+def _looks_like_ip_literal(value: str) -> bool:
+    """True for a bare IPv4/IPv6 literal (no scheme, no path)."""
+
+    import ipaddress
+
+    text = str(value or "").strip().strip("[]")
+    if not text:
+        return False
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _split_host_port(value: str) -> tuple[str, int | None]:
+    """Split ``host[:port]`` (IPv6 in brackets allowed) out of a value."""
+
+    text = str(value or "").strip()
+    if not text:
+        return "", None
+    if text.startswith("["):
+        host, _, rest = text.partition("]")
+        host = host.lstrip("[")
+        port_text = rest.lstrip(":").split("/")[0]
+    else:
+        host, _, port_text = text.partition(":")
+        host = host.split("/")[0]
+        port_text = port_text.split("/")[0]
+    port = int(port_text) if port_text.isdigit() else None
+    return host.strip(), port
+
+
+def _canonical_graph_key(node_type: str, value: str) -> str:
+    """One canonical identity per node, shared by graph / coverage / report.
+
+    * ``url:``   scheme + host + non-default port + path;
+    * ``service:`` host:port -- the protocol name is an *attribute*, so
+      ``jetdirect://h:9100`` and ``tcp/9100://h:9100`` are one node;
+    * ``cidr:`` / ``ip:`` / ``host:`` for the remaining shapes.
+
+    Values that cannot be canonicalised (a relative URL such as
+    ``http://login.php``) return an empty key so the caller can record them as
+    an unresolved reference instead of a first-class asset.
+    """
+
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if text.startswith(("http://", "https://")):
+        try:
+            parsed = urlparse(text)
+        except Exception:  # noqa: BLE001 - a bad URL is simply not canonical
+            return ""
+        host = (parsed.hostname or "").lower()
+        if not host or host.rsplit(".", 1)[-1] in _FILE_EXTENSION_LABELS:
+            # "http://login.php" is a relative path that was mistaken for an
+            # absolute URL: a file extension is never a top-level label, so the
+            # value cannot be canonicalised as a URL.
+            return ""
+        scheme = (parsed.scheme or "").lower()
+        try:
+            port = parsed.port
+        except ValueError:
+            port = None
+        default_port = {"http": 80, "https": 443}.get(scheme)
+        port_part = "" if port in (None, default_port) else f":{port}"
+        path = parsed.path or "/"
+        if len(path) > 1:
+            path = path.rstrip("/")
+        return f"url:{scheme}://{host}{port_part}{path}"
+    if "://" in text:
+        scheme, _, rest = text.partition("://")
+        host, port = _split_host_port(rest)
+        if host and port:
+            return f"service:{host.lower()}:{port}"
+        if host:
+            return f"host:{host.lower()}"
+        return ""
+    if "/" in text:
+        network, _, prefix = text.partition("/")
+        if prefix.isdigit() and _looks_like_ip_literal(network):
+            return f"cidr:{network}/{prefix}"
+    if _looks_like_ip_literal(text):
+        return f"ip:{text}"
+    host, port = _split_host_port(text)
+    if host and port:
+        return f"service:{host.lower()}:{port}"
+    if host:
+        return f"host:{host.lower()}"
+    return ""
+
+
+#: File extensions that must never be mistaken for a top-level domain label
+#: (the shape that produced the bogus ``url:http://login.php`` asset node).
+_FILE_EXTENSION_LABELS: frozenset[str] = frozenset(
+    {
+        "php",
+        "phtml",
+        "html",
+        "htm",
+        "xhtml",
+        "asp",
+        "aspx",
+        "jsp",
+        "jspx",
+        "do",
+        "cgi",
+        "js",
+        "json",
+        "xml",
+        "txt",
+        "css",
+        "png",
+        "jpg",
+        "jpeg",
+        "gif",
+        "svg",
+        "ico",
+        "pdf",
+        "zip",
+        "tar",
+        "gz",
+        "bak",
+        "old",
+        "sql",
+        "yml",
+        "yaml",
+        "env",
+        "ini",
+        "conf",
+        "log",
+    }
+)
 
 def _web_service_label(observation: dict[str, Any]) -> str:
     if observation.get("url"):
