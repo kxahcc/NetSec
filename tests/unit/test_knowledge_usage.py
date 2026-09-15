@@ -76,3 +76,33 @@ def test_query_is_read_from_the_started_event_preview() -> None:
     )
     assert usage["queries"] == ["framework coverage guidance"]
     assert usage["query_count"] == 1
+
+
+def test_started_and_completed_events_are_one_call() -> None:
+    """The query arrives on ``started`` and the hit count on ``completed``; they
+    are the same call and must be classified once."""
+
+    call_id = "call_1"
+    usage = build_knowledge_usage(
+        (
+            _Event(
+                "agent_runtime.tool_call_started",
+                {
+                    "tool_id": "knowledge_search",
+                    "tool_call_id": call_id,
+                    "metadata": {"arguments_preview": {"query": "q"}},
+                },
+            ),
+            _Event(
+                "agent_runtime.tool_call_completed",
+                {
+                    "tool_id": "knowledge_search",
+                    "tool_call_id": call_id,
+                    "metadata": {"knowledge_hit_count": 0, "knowledge_source_ids": []},
+                },
+            ),
+        )
+    )
+    assert usage["knowledge_tool_call_count"] == 1
+    assert usage["misses"] == ["q"]
+    assert usage["unknown_result_shape"] == []

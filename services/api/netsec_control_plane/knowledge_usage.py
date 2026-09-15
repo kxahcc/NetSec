@@ -80,12 +80,11 @@ def _hits_of(payload: Mapping[str, Any]) -> tuple[int | None, tuple[str, ...]]:
 def build_knowledge_usage(events: Sequence[Any]) -> dict[str, Any]:
     """Queries, hits, source ids and misses for one run."""
 
-    queries: list[str] = []
-    matched: list[dict[str, Any]] = []
-    misses: list[str] = []
-    unknown: list[str] = []
-    source_ids: list[str] = []
-    calls = 0
+    # Aggregate per tool call: a query is recorded on the *started* event and the
+    # hit count on the *completed* one, so counting events would double the call
+    # count and put the same query in both "miss" and "unknown".
+    calls: dict[str, dict[str, Any]] = {}
+    anonymous = 0
     for event in events:
         event_type = str(
             getattr(event, "event_type", None)
@@ -109,25 +108,43 @@ def build_knowledge_usage(events: Sequence[Any]) -> dict[str, Any]:
         tool_id = str(body.get("tool_id") or "").strip()
         if not tool_id.startswith("knowledge_"):
             continue
-        calls += 1
+        call_id = str(body.get("tool_call_id") or "").strip()
+        if not call_id:
+            anonymous += 1
+            call_id = f"anonymous-{anonymous}"
+        record = calls.setdefault(call_id, {"query": "", "count": None, "ids": []})
         query = _query_of(_arguments_of(body))
+        if query and not record["query"]:
+            record["query"] = query
+        count, ids = _hits_of(payload)
+        if count is not None or ids:
+            record["count"] = count if count is not None else len(ids)
+            record["ids"] = list(dict.fromkeys([*record["ids"], *ids]))
+
+    queries: list[str] = []
+    matched: list[dict[str, Any]] = []
+    misses: list[str] = []
+    unknown: list[str] = []
+    source_ids: list[str] = []
+    for record in calls.values():
+        query = str(record["query"] or "")
         if query:
             queries.append(query)
-        count, ids = _hits_of(payload)
+        ids = list(record["ids"])
         source_ids.extend(ids)
-        if count is None and not ids:
-            # The call happened but the result shape is unknown: say so instead
+        if record["count"] is None and not ids:
+            # The call happened but no result shape was recorded: say so instead
             # of calling it a miss (a wrong miss is worse than an unknown).
             if query:
                 unknown.append(query)
             continue
-        if (count or 0) > 0 or ids:
-            matched.append({"query": query, "hits": count or len(ids), "ids": list(ids[:5])})
+        if int(record["count"] or 0) > 0 or ids:
+            matched.append({"query": query, "hits": record["count"] or len(ids), "ids": ids[:5]})
         elif query:
             misses.append(query)
     return {
         "schema_version": KNOWLEDGE_USAGE_SCHEMA_VERSION,
-        "knowledge_tool_call_count": calls,
+        "knowledge_tool_call_count": len(calls),
         "query_count": len(set(queries)),
         "queries": list(dict.fromkeys(queries))[:MAX_QUERIES_LISTED],
         "matched": matched[:MAX_QUERIES_LISTED],
