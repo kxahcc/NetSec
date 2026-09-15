@@ -1496,6 +1496,11 @@
 
 .agent-inspector-pane {
   display: grid;
+  /* Implicit `auto` columns size to the widest child's min-content width, so a
+     nowrap badge row (375px in an 285px pane at 1100px viewport) made the grid
+     overflow sideways; `overflow-x: hidden` then clipped ~90px of every card --
+     the reported "right-hand panel content is cut off / cannot be read". */
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 0.75rem;
   min-height: 0;
@@ -1505,6 +1510,11 @@
   padding-right: 0.18rem;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+}
+
+.agent-inspector-pane > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .task-progress-tree-card {
@@ -1797,11 +1807,15 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 0.65rem;
+  /* Wrap instead of forcing the card wider than the pane. */
+  flex-wrap: wrap;
 }
 
 .inspector-metrics {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  /* `repeat(3, 1fr)` kept a 3-up row at every width; on a narrow pane the
+     min-content of the labels made the row wider than the card. */
+  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
   gap: 0.45rem;
 }
 
@@ -1813,11 +1827,15 @@
   background: #f5f9fb;
   color: var(--muted);
   font-size: 0.78rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .inspector-metrics strong {
   color: var(--ink);
   font-size: 1.05rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .inspector-actions {
