@@ -349,6 +349,20 @@ def build_engagement_report(
     dispatch_decisions = _runtime_dispatch_decisions(events)
     capability_usage = _capability_usage_summary(events)
     endpoint_coverage = build_endpoint_coverage(assessment, events)
+    # Input-point and per-class coverage are needed by both the metrics block
+    # and the coverage-gap section, so they are computed once here.
+    _input_coverage = build_input_coverage(
+        events,
+        extra_urls=(tuple(assessment.web_surface.urls) if assessment is not None else ()),
+    )
+    _ledger_summary_for_coverage = summarize_judgement_ledger(
+        ledger_for_events_cached(engagement.engagement_id, events)
+    )
+    _class_coverage = merge_ledger_verdicts(
+        build_class_coverage(inputs=_recorded_input_points(events)),
+        _ledger_summary_for_coverage.get("accepted_claims_by_class"),
+        _ledger_summary_for_coverage.get("claims_by_class"),
+    )
     workspace_state = build_workspace_state_from_events(
         engagement.engagement_id,
         tuple(event.model_dump(mode="json") for event in events),
@@ -418,6 +432,11 @@ def build_engagement_report(
             _asset_section(assets),
             _web_surface_section(assessment),
             _endpoint_coverage_section(endpoint_coverage, response_language=response_language),
+            _coverage_gap_section(
+                input_coverage=_input_coverage,
+                class_coverage=_class_coverage,
+                response_language=response_language,
+            ),
             _vulnerability_findings_section(
                 () if workspace_only else candidate_findings,
                 host_validation_findings,
@@ -532,29 +551,10 @@ def build_engagement_report(
     metrics["endpoint_discovered_count"] = endpoint_coverage["discovered_count"]
     metrics["endpoint_probed_count"] = endpoint_coverage["probed_count"]
     metrics["endpoint_unprobed_count"] = endpoint_coverage["unprobed_count"]
-    # Input-point coverage (design review 03 §4.3): "we requested the endpoint"
-    # is not "we supplied a value to every input point we found".
-    _input_coverage = build_input_coverage(
-        events,
-        extra_urls=(
-            tuple(assessment.web_surface.urls)
-            if assessment is not None
-            else ()
-        ),
-    )
     metrics["input_discovered_count"] = _input_coverage["discovered_count"]
     metrics["input_tested_count"] = _input_coverage["tested_count"]
     metrics["input_untested_count"] = _input_coverage["untested_count"]
     metrics["input_untested_reason"] = _input_coverage["untested_reason"]
-    # Per-class coverage (design review 03 §4.3): the structural floor says which
-    # classes *could* apply to the input points we found; the ledger supplies the
-    # numerator.  A class with units but no claim at all is the "we never even
-    # looked" signal that used to be invisible.
-    _class_coverage = merge_ledger_verdicts(
-        build_class_coverage(inputs=_recorded_input_points(events)),
-        _ledger_summary.get("accepted_claims_by_class"),
-        _ledger_summary.get("claims_by_class"),
-    )
     metrics["class_coverage_class_count"] = _class_coverage["class_count"]
     metrics["class_coverage_unit_count"] = _class_coverage["unit_count"]
     metrics["class_coverage_without_any_claim"] = _class_coverage["classes_without_any_claim"]
@@ -1405,6 +1405,82 @@ def _with_attack_surface_observations(
     if not inserted:
         result.append(observations)
     return tuple(result)
+
+
+#: How many per-class coverage rows the report lists before summarising.
+MAX_COVERAGE_CLASS_ROWS = 24
+
+
+def _coverage_gap_section(
+    *,
+    input_coverage: Mapping[str, Any],
+    class_coverage: Mapping[str, Any],
+    response_language: ResponseLanguage = "en-US",
+) -> ReportSection:
+    """What we *could* have tested and never did (design review 03 §4.3).
+
+    "N endpoints requested" says nothing about whether a class was ever looked
+    at.  This section lists, per applicable class, how many input units could
+    carry it and how many of them produced any claim at all -- the number that
+    used to be invisible and is now actionable.
+    """
+
+    zh = response_language == "zh-CN"
+    classes = class_coverage.get("classes") or {}
+    rows = [
+        {
+            "class": str(class_name),
+            "units": int((row or {}).get("units") or 0),
+            "claims": int((row or {}).get("claims") or 0),
+            "accepted_claims": int((row or {}).get("accepted_claims") or 0),
+            "status": "untried" if not int((row or {}).get("claims") or 0) else "attempted",
+        }
+        for class_name, row in classes.items()
+    ]
+    untried = [row for row in rows if row["status"] == "untried"]
+    rows.sort(key=lambda row: (row["claims"], -row["units"], row["class"]))
+    summary = (
+        (
+            f"覆盖单元 {class_coverage.get('unit_count', 0)} 个（{class_coverage.get('class_count', 0)} 个适用类别）；"
+            f"其中 {len(untried)} 个类别**从未被尝试**。输入点：发现 "
+            f"{input_coverage.get('discovered_count', 0)}，已喂值 {input_coverage.get('tested_count', 0)}，"
+            f"未喂值 {input_coverage.get('untested_count', 0)}。"
+        )
+        if zh
+        else (
+            f"{class_coverage.get('unit_count', 0)} coverage unit(s) across "
+            f"{class_coverage.get('class_count', 0)} applicable class(es); "
+            f"{len(untried)} class(es) were never attempted. Input points: "
+            f"{input_coverage.get('discovered_count', 0)} discovered, "
+            f"{input_coverage.get('tested_count', 0)} exercised, "
+            f"{input_coverage.get('untested_count', 0)} never exercised."
+        )
+    )
+    items = [
+        {
+            "class": row["class"],
+            "status": row["status"],
+            "units": row["units"],
+            "claims": row["claims"],
+            "accepted_claims": row["accepted_claims"],
+            "detail": (
+                (
+                    f"有 {row['units']} 个输入单元可能承载该类，但没有任何 claim"
+                    if zh
+                    else f"{row['units']} input unit(s) could carry this class, but no claim exists"
+                )
+                if row["status"] == "untried"
+                else ""
+            ),
+        }
+        for row in rows[:MAX_COVERAGE_CLASS_ROWS]
+    ]
+    return ReportSection(
+        section_id="coverage_gaps",
+        title="覆盖缺口" if zh else "Coverage gaps",
+        summary=summary,
+        items=tuple(items),
+    )
 
 
 def _endpoint_coverage_section(
