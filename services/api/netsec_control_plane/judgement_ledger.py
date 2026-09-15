@@ -1,0 +1,497 @@
+"""The single judgement ledger (design reviews 01/02).
+
+One authoritative record per claim (``channel + class``), shared by the
+report, the graph and the UI.  Three rules make it different from the
+per-node projections it replaces:
+
+* **Only recorded platform facts produce a record.**  A model's ``confirmed``
+  prose is an input, not a verdict; the record keeps the status the platform
+  actually wrote (post independent-verification) together with its reason and
+  the structured ``missing`` list.
+* **Depth comes from the shape of the evidence**, never from a reference name.
+  ``readback``/``callback``/``state_change_readback`` are impact-grade, a
+  ``differential`` pair or a ``cross_identity`` comparison is control-grade,
+  and a bare bound response is only observational.  Renaming a reference cannot
+  change a verdict, which is what the rename-invariance test pins down.
+* **Terminal states are four, and three of them are not "refuted".**  Only a
+  reproducible counterexample may be recorded as ``refuted``; "we tried and did
+  not reproduce it" is ``inconclusive``; "we never tried" is
+  ``not_attempted`` with a reason.
+
+The module is I/O free: callers pass the event payloads they already hold, so
+the report, the graph and the console cannot disagree with the events.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any, Iterable, Mapping, Sequence
+
+from pydantic import BaseModel, ConfigDict, Field
+
+LEDGER_SCHEMA_VERSION = "netsec.judgement_ledger/1"
+
+#: Event type for explicitly recorded judgements (new writers).  Historical
+#: runs are derived from the turn payloads they already wrote, so the ledger is
+#: useful before any producer is migrated.
+JUDGEMENT_LEDGER_EVENT_TYPE = "agent_runtime.evidence_judgement_recorded"
+
+# Terminal states (review 01 decision 4).
+STATUS_ACCEPTED = "accepted"
+STATUS_NEEDS_EVIDENCE = "needs_evidence"
+STATUS_REFUTED = "refuted"
+STATUS_INCONCLUSIVE = "inconclusive"
+STATUS_NOT_ATTEMPTED = "not_attempted"
+
+TERMINAL_STATUSES: tuple[str, ...] = (
+    STATUS_ACCEPTED,
+    STATUS_NEEDS_EVIDENCE,
+    STATUS_REFUTED,
+    STATUS_INCONCLUSIVE,
+    STATUS_NOT_ATTEMPTED,
+)
+
+# Depth names (kept vocabulary-compatible with the existing stage ladder).
+DEPTH_EVIDENCE_ONLY = "evidence_only"
+DEPTH_L3 = "l3"
+DEPTH_COMMAND = "command"
+DEPTH_L4 = "l4"
+DEPTH_L5 = "l5"
+
+DEPTH_ORDER: dict[str, int] = {
+    DEPTH_EVIDENCE_ONLY: 0,
+    DEPTH_L3: 1,
+    DEPTH_COMMAND: 2,
+    DEPTH_L4: 3,
+    DEPTH_L5: 4,
+}
+
+# Structured "what is missing" vocabulary (review 01 section 4.1).
+MISSING_TARGET_BOUND_REF = "target_bound_ref"
+MISSING_BASELINE_PAIR = "baseline_pair"
+MISSING_AUTHENTICATED_VARIANT = "authenticated_variant"
+MISSING_COUNTER_IDENTITY = "counter_identity"
+MISSING_CANARY_REGISTRATION = "canary_registration"
+MISSING_RAW_ARTIFACT = "raw_artifact"
+MISSING_INPUT_POINT = "input_point"
+MISSING_STATE_CHANGE_READBACK = "state_change_readback"
+MISSING_SENSITIVITY_RATIONALE = "sensitivity_rationale"
+MISSING_IDENTITY_PAIR = "identity_pair"
+MISSING_WRITE_FORBIDDEN = "write_forbidden"
+MISSING_AUTHORIZATION = "authorization"
+MISSING_BUDGET = "budget"
+MISSING_NO_CAPABILITY = "no_capability"
+MISSING_COUNTEREXAMPLE = "counterexample"
+MISSING_PLATFORM_JUDGEMENT = "platform_judgement"
+
+MISSING_VOCABULARY: tuple[str, ...] = (
+    MISSING_TARGET_BOUND_REF,
+    MISSING_BASELINE_PAIR,
+    MISSING_AUTHENTICATED_VARIANT,
+    MISSING_COUNTER_IDENTITY,
+    MISSING_CANARY_REGISTRATION,
+    MISSING_RAW_ARTIFACT,
+    MISSING_INPUT_POINT,
+    MISSING_STATE_CHANGE_READBACK,
+    MISSING_SENSITIVITY_RATIONALE,
+    MISSING_IDENTITY_PAIR,
+    MISSING_WRITE_FORBIDDEN,
+    MISSING_AUTHORIZATION,
+    MISSING_BUDGET,
+    MISSING_NO_CAPABILITY,
+    MISSING_COUNTEREXAMPLE,
+    MISSING_PLATFORM_JUDGEMENT,
+)
+
+#: Evidence shape -> (depth, verifier).  Nothing here mentions a target, a
+#: module or a response string: only "who initiated it, is there a comparison,
+#: is there a unique read-back".
+EVIDENCE_SHAPES: dict[str, tuple[str, str]] = {
+    "readback": (DEPTH_L5, "artifact_recheck"),
+    "callback": (DEPTH_L5, "canary"),
+    "state_change_readback": (DEPTH_L5, "differential"),
+    "browser_execution": (DEPTH_L5, "artifact_recheck"),
+    "credential_accepted": (DEPTH_L5, "differential"),
+    "cross_identity": (DEPTH_L4, "counter_identity"),
+    "differential": (DEPTH_L4, "differential"),
+    "unauthenticated_reachable": (DEPTH_L4, "artifact_recheck"),
+    "response_bound": (DEPTH_L3, "artifact_recheck"),
+    "version_association": (DEPTH_L3, ""),
+}
+
+#: Model vocabulary -> ledger status.  ``rejected``/``not_confirmed`` are *not*
+#: refutations: without a reproducible counterexample they are inconclusive.
+_STATUS_ALIASES: dict[str, str] = {
+    "accepted": STATUS_ACCEPTED,
+    "accepted_with_evidence": STATUS_ACCEPTED,
+    "confirmed": STATUS_ACCEPTED,
+    "validated": STATUS_ACCEPTED,
+    "verified": STATUS_ACCEPTED,
+    "needs_evidence": STATUS_NEEDS_EVIDENCE,
+    "insufficient": STATUS_NEEDS_EVIDENCE,
+    "insufficient_evidence": STATUS_NEEDS_EVIDENCE,
+    "unresolved": STATUS_NEEDS_EVIDENCE,
+    "deferred": STATUS_NEEDS_EVIDENCE,
+    "refuted": STATUS_REFUTED,
+    "rejected": STATUS_INCONCLUSIVE,
+    "not_confirmed": STATUS_INCONCLUSIVE,
+    "inconclusive": STATUS_INCONCLUSIVE,
+    "not_attempted": STATUS_NOT_ATTEMPTED,
+    "untried": STATUS_NOT_ATTEMPTED,
+}
+
+_ACCEPTED_ALIASES = frozenset(
+    key for key, value in _STATUS_ALIASES.items() if value == STATUS_ACCEPTED
+)
+
+#: Evidence-reference fields a judgement may use.
+_REF_KEYS = ("evidence_id", "evidence_ref_id", "evidence_ref", "ref")
+
+#: Keys that carry an explicit evidence shape when a producer supplies one.
+_SHAPE_KEYS = ("evidence_shape", "evidence_kind", "shape")
+
+
+def _coerce_status(raw: Any) -> str:
+    """Map whatever the producer wrote onto one of the four terminal states."""
+
+    text = str(raw or "").strip().lower()
+    if text in _STATUS_ALIASES:
+        return _STATUS_ALIASES[text]
+    if text.startswith("accept") or text.startswith("confirm") or text.startswith("validat"):
+        return STATUS_ACCEPTED
+    if text.startswith("need") or "insufficient" in text:
+        return STATUS_NEEDS_EVIDENCE
+    if text.startswith("refut"):
+        return STATUS_REFUTED
+    if text.startswith("not_attempt") or text.startswith("untried"):
+        return STATUS_NOT_ATTEMPTED
+    return STATUS_INCONCLUSIVE
+
+
+def _refs_of(item: Mapping[str, Any]) -> tuple[str, ...]:
+    refs: list[str] = []
+    for key in _REF_KEYS:
+        value = item.get(key)
+        if isinstance(value, str) and value.strip():
+            refs.append(value.strip())
+        elif isinstance(value, (list, tuple)):
+            refs.extend(str(entry).strip() for entry in value if str(entry).strip())
+    for key in ("evidence_refs", "evidence_ids", "artifact_refs"):
+        value = item.get(key)
+        if isinstance(value, (list, tuple)):
+            refs.extend(str(entry).strip() for entry in value if str(entry).strip())
+    return tuple(dict.fromkeys(refs))
+
+
+def infer_evidence_shape(item: Mapping[str, Any]) -> str:
+    """Infer the evidence shape from structured facts only."""
+
+    for key in _SHAPE_KEYS:
+        value = str(item.get(key) or "").strip().lower()
+        if value in EVIDENCE_SHAPES:
+            return value
+    if str(item.get("canary_id") or "").strip():
+        return "callback"
+    if str(item.get("browser_event") or item.get("browser_execution") or "").strip():
+        return "browser_execution"
+    if str(item.get("counter_identity") or item.get("identity_pair") or "").strip():
+        return "cross_identity"
+    diff = item.get("diff")
+    if isinstance(diff, Mapping) and (
+        diff.get("baseline_artifact_uri") or diff.get("candidate_artifact_uri")
+    ):
+        return "differential"
+    if item.get("readback") or item.get("unique_marker") or item.get("state_change"):
+        return "state_change_readback" if item.get("state_change") else "readback"
+    if str(item.get("unauthenticated") or "").strip():
+        return "unauthenticated_reachable"
+    if str(item.get("version_only") or "").strip():
+        return "version_association"
+    return "response_bound"
+
+
+def depth_for_shapes(shapes: Iterable[str]) -> str:
+    """Strongest depth reachable by the given evidence shapes."""
+
+    best = DEPTH_EVIDENCE_ONLY
+    for shape in shapes:
+        depth = EVIDENCE_SHAPES.get(str(shape).strip().lower(), (DEPTH_EVIDENCE_ONLY, ""))[0]
+        if DEPTH_ORDER.get(depth, 0) > DEPTH_ORDER.get(best, 0):
+            best = depth
+    return best
+
+
+def verifiers_for_shapes(shapes: Iterable[str]) -> tuple[str, ...]:
+    found = [
+        EVIDENCE_SHAPES[str(shape).strip().lower()][1]
+        for shape in shapes
+        if str(shape).strip().lower() in EVIDENCE_SHAPES
+    ]
+    return tuple(dict.fromkeys(item for item in found if item))
+
+
+def _has_counterexample(item: Mapping[str, Any]) -> bool:
+    for key in ("counterexample", "reproducible_counterexample", "falsified_by"):
+        value = item.get(key)
+        if isinstance(value, str) and value.strip():
+            return True
+        if isinstance(value, (list, tuple)) and any(str(entry).strip() for entry in value):
+            return True
+    text = " ".join(
+        str(item.get(key) or "")
+        for key in ("reason", "summary", "judgement", "notes")
+    ).lower()
+    return any(
+        marker in text
+        for marker in (
+            "baseline also",
+            "without the payload",
+            "counterexample",
+            "same response without",
+            "already public",
+        )
+    )
+
+
+def claim_id_for(item: Mapping[str, Any], *, task_id: str = "") -> str:
+    """Stable claim identity, independent of any target-specific naming."""
+
+    for key in ("claim_id", "channel_id", "finding_id", "hypothesis_id"):
+        value = str(item.get(key) or "").strip()
+        if value:
+            return value
+    subject = " ".join(
+        str(item.get(key) or "")
+        for key in ("claim", "judgement", "summary", "objective")
+    ).strip()
+    if not subject:
+        subject = ",".join(_refs_of(item))
+    digest = hashlib.sha256(f"{task_id}|{subject}".encode("utf-8")).hexdigest()[:16]
+    return f"claim_{digest}"
+
+
+class JudgementRecord(BaseModel):
+    """One claim's terminal record (last write wins, history retained)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = LEDGER_SCHEMA_VERSION
+    claim_id: str = Field(min_length=1)
+    claim: str = ""
+    target: str = ""
+    evidence_refs: tuple[str, ...] = ()
+    evidence_shapes: tuple[str, ...] = ()
+    status: str = STATUS_INCONCLUSIVE
+    depth: str = DEPTH_EVIDENCE_ONLY
+    verified_by: tuple[str, ...] = ()
+    missing: tuple[str, ...] = ()
+    reason: str = ""
+    source: str = ""
+    task_id: str = ""
+    decided_by: str = "platform"
+    decided_at: str = ""
+    revision: int = 1
+    history: tuple[dict[str, Any], ...] = ()
+
+    @property
+    def accepted(self) -> bool:
+        return self.status == STATUS_ACCEPTED
+
+
+class JudgementLedger(BaseModel):
+    """All records plus the evidence-reference index the consumers read."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = LEDGER_SCHEMA_VERSION
+    records: dict[str, JudgementRecord] = Field(default_factory=dict)
+    status_by_evidence_ref: dict[str, str] = Field(default_factory=dict)
+    record_by_evidence_ref: dict[str, str] = Field(default_factory=dict)
+
+    def accepted_claim_ids(self) -> frozenset[str]:
+        return frozenset(
+            claim_id for claim_id, record in self.records.items() if record.accepted
+        )
+
+    def record_for_evidence(self, evidence_id: str) -> JudgementRecord | None:
+        claim_id = self.record_by_evidence_ref.get(str(evidence_id or "").strip())
+        return self.records.get(claim_id) if claim_id else None
+
+    def status_for_evidence(self, evidence_id: str) -> str:
+        record = self.record_for_evidence(evidence_id)
+        return record.status if record is not None else ""
+
+    def record_for_claim(self, claim_id: str) -> JudgementRecord | None:
+        return self.records.get(str(claim_id or "").strip())
+
+
+def _record_from_item(
+    item: Mapping[str, Any],
+    *,
+    task_id: str = "",
+    decided_at: str = "",
+    source: str = "",
+    revision: int = 1,
+    history: Sequence[Mapping[str, Any]] = (),
+) -> JudgementRecord:
+    refs = _refs_of(item)
+    shape = infer_evidence_shape(item)
+    shapes = (shape,)
+    status = _coerce_status(item.get("status") or item.get("decision") or item.get("judgement_status"))
+    missing = list(
+        str(entry).strip()
+        for entry in (item.get("missing") or ())
+        if str(entry).strip()
+    )
+    reason = str(item.get("reason") or item.get("summary") or item.get("judgement") or "").strip()
+
+    if status == STATUS_ACCEPTED:
+        if not refs:
+            status = STATUS_NEEDS_EVIDENCE
+            missing.append(MISSING_TARGET_BOUND_REF)
+            reason = (reason + " " if reason else "") + (
+                "accepted judgements must cite a target-bound evidence reference"
+            )
+        elif shape == "version_association":
+            status = STATUS_NEEDS_EVIDENCE
+            missing.append(MISSING_BASELINE_PAIR)
+            reason = (reason + " " if reason else "") + (
+                "a version/fingerprint association can only produce a candidate"
+            )
+    elif _has_counterexample(item):
+        # A reproducible counterexample *is* a refutation, whatever word the
+        # producer used for it.
+        status = STATUS_REFUTED
+    elif status in {STATUS_REFUTED, STATUS_INCONCLUSIVE}:
+        # Three-state discipline: "tried and did not reproduce" stays
+        # inconclusive and must say what would be needed to refute it, so
+        # nobody reads it as "we proved it is not there".
+        status = STATUS_INCONCLUSIVE
+        missing.append(MISSING_COUNTEREXAMPLE)
+
+    depth = depth_for_shapes(shapes) if status == STATUS_ACCEPTED else depth_for_shapes(shapes)
+    return JudgementRecord(
+        claim_id=claim_id_for(item, task_id=task_id),
+        claim=str(item.get("claim") or item.get("judgement") or item.get("summary") or "")[:600],
+        target=str(
+            item.get("target")
+            or item.get("target_binding")
+            or item.get("url")
+            or item.get("endpoint")
+            or ""
+        )[:400],
+        evidence_refs=refs,
+        evidence_shapes=shapes,
+        status=status,
+        depth=depth if status in {STATUS_ACCEPTED, STATUS_NEEDS_EVIDENCE} else DEPTH_EVIDENCE_ONLY,
+        verified_by=verifiers_for_shapes(shapes) if status == STATUS_ACCEPTED else (),
+        missing=tuple(dict.fromkeys(missing)),
+        reason=reason[:1200],
+        source=source,
+        task_id=task_id,
+        decided_by="platform" if status == STATUS_ACCEPTED else "platform+model",
+        decided_at=decided_at,
+        revision=revision,
+        history=tuple(dict(entry) for entry in history),
+    )
+
+
+def _iter_judgement_lists(payload: Mapping[str, Any]) -> Iterable[tuple[str, list[Any]]]:
+    """Yield (source label, judgement list) pairs from one event payload."""
+
+    direct = payload.get("evidence_judgements")
+    if isinstance(direct, list) and direct:
+        yield ("event", direct)
+    metadata = payload.get("metadata")
+    if isinstance(metadata, Mapping):
+        nested = metadata.get("evidence_judgements")
+        if isinstance(nested, list) and nested:
+            yield ("metadata", nested)
+
+
+def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
+    """Build the ledger from recorded run events (read-only, deterministic)."""
+
+    ledger = JudgementLedger()
+    for event in events:
+        event_type = str(
+            getattr(event, "event_type", None)
+            or (event.get("event_type") if isinstance(event, Mapping) else "")
+            or ""
+        )
+        payload = (
+            getattr(event, "payload", None)
+            if not isinstance(event, Mapping)
+            else event.get("payload")
+        )
+        if not isinstance(payload, Mapping):
+            continue
+        body: Mapping[str, Any] = payload
+        nested_body = payload.get("payload")
+        if isinstance(nested_body, Mapping):
+            body = nested_body
+        if event_type not in {
+            "agent_runtime.tool_loop_turn_recorded",
+            "agent_runtime.host_stage_tool_loop_progress",
+            "agent_runtime.worker_reported",
+            JUDGEMENT_LEDGER_EVENT_TYPE,
+        }:
+            continue
+        task_id = str(body.get("task_id") or payload.get("task_id") or "")
+        decided_at = str(
+            getattr(event, "created_at", "")
+            or (event.get("created_at") if isinstance(event, Mapping) else "")
+            or ""
+        )
+        for source, items in _iter_judgement_lists(body):
+            for raw in items:
+                if not isinstance(raw, Mapping):
+                    continue
+                claim_id = claim_id_for(raw, task_id=task_id)
+                previous = ledger.records.get(claim_id)
+                record = _record_from_item(
+                    raw,
+                    task_id=task_id,
+                    decided_at=decided_at,
+                    source=f"{event_type}:{source}",
+                    revision=(previous.revision + 1) if previous is not None else 1,
+                    history=(
+                        (
+                            {
+                                "status": previous.status,
+                                "reason": previous.reason,
+                                "at": previous.decided_at,
+                            },
+                        )
+                        if previous is not None
+                        else ()
+                    ),
+                )
+                ledger.records[claim_id] = record
+                for ref in record.evidence_refs:
+                    ledger.status_by_evidence_ref[ref] = record.status
+                    ledger.record_by_evidence_ref[ref] = claim_id
+    return ledger
+
+
+def summarize(ledger: JudgementLedger) -> dict[str, Any]:
+    """Counts used by the report header and the console."""
+
+    counts = {status: 0 for status in TERMINAL_STATUSES}
+    missing_counter: dict[str, int] = {}
+    for record in ledger.records.values():
+        counts[record.status] = counts.get(record.status, 0) + 1
+        for item in record.missing:
+            missing_counter[item] = missing_counter.get(item, 0) + 1
+    return {
+        "schema_version": LEDGER_SCHEMA_VERSION,
+        "claim_count": len(ledger.records),
+        "accepted_claim_count": counts.get(STATUS_ACCEPTED, 0),
+        "needs_evidence_claim_count": counts.get(STATUS_NEEDS_EVIDENCE, 0),
+        "refuted_claim_count": counts.get(STATUS_REFUTED, 0),
+        "inconclusive_claim_count": counts.get(STATUS_INCONCLUSIVE, 0),
+        "not_attempted_claim_count": counts.get(STATUS_NOT_ATTEMPTED, 0),
+        "missing_reasons": dict(sorted(missing_counter.items(), key=lambda item: (-item[1], item[0]))),
+        "readable": json.dumps(counts, sort_keys=True),
+    }

@@ -40,6 +40,11 @@ from .workspace_state_engine import (
 )
 from .agent_actions import collect_agent_action_candidates
 from .endpoint_coverage import MAX_UNPROBED_LISTED, build_endpoint_coverage
+from .judgement_ledger import (
+    STATUS_ACCEPTED as LEDGER_STATUS_ACCEPTED,
+    ledger_from_events,
+    summarize as summarize_judgement_ledger,
+)
 from .readiness import ReadinessResponse
 from .localization import ResponseLanguage
 from .recovery import build_host_run_recovery_response
@@ -466,6 +471,21 @@ def build_engagement_report(
     metrics["deduped_category_count"] = finding_counts["deduped_category_count"]
     metrics["verified_finding_count"] = finding_counts["verified_finding_count"]
     metrics["downgraded_finding_count"] = finding_counts["downgraded_finding_count"]
+    # Judgement ledger (design review 01): the report header now carries the
+    # ledger's own counts, and the number of Host rows that still fell back to
+    # proof-reference naming.  The fallback is a migration counter: it must read
+    # 0 on a real run before the name-based path can be deleted.
+    _ledger = ledger_from_events(events)
+    _ledger_summary = summarize_judgement_ledger(_ledger)
+    metrics["judgement_ledger_claim_count"] = _ledger_summary["claim_count"]
+    metrics["judgement_ledger_accepted_claim_count"] = _ledger_summary["accepted_claim_count"]
+    metrics["judgement_ledger_missing_reasons"] = ", ".join(
+        f"{reason}={count}"
+        for reason, count in (_ledger_summary["missing_reasons"] or {}).items()
+    )
+    metrics["legacy_depth_inference_count"] = sum(
+        1 for row in host_validation_findings if not str(row.get("ledger_status") or "")
+    )
     # Endpoint-level coverage: "we assessed the asset" is not the same claim as
     # "we requested every endpoint we found on it".  Both numbers are derived
     # from the stored surface and tool calls, so a partial run cannot look
@@ -2047,11 +2067,25 @@ _PROOF_STAGE_DEPTH = {"l3": 1, "candidate": 1, "l4": 2, "command": 3, "l5": 4}
 
 
 def _host_finding_verification(row: dict[str, Any]) -> tuple[bool, str]:
-    """Return ``(verified, downgrade_reason)`` for one Host finding row."""
+    """Return ``(verified, downgrade_reason)`` for one Host finding row.
+
+    The single judgement ledger is authoritative when it has a record for the
+    row's evidence: only ``accepted`` confirms, and every other terminal state
+    (needs_evidence / refuted / inconclusive / not_attempted) downgrades the row
+    with the ledger's own status as the reason.  The proof-reference **name**
+    only remains as a fallback for rows no producer has judged yet; those rows
+    are counted in ``legacy_depth_inference_count`` so the fallback can be
+    removed once it reads zero on a real run.
+    """
 
     evidence_ids = _clean_evidence_ids(row.get("evidence_refs"))
     if not evidence_ids:
         return False, "confirmed_without_evidence_ref"
+    ledger_status = str(row.get("ledger_status") or "")
+    if ledger_status:
+        if ledger_status == LEDGER_STATUS_ACCEPTED:
+            return True, ""
+        return False, f"ledger_{ledger_status}"
     stage = str((row.get("proof_refs") or [""])[0]).lower().split("/", 1)[0]
     if (
         _PROOF_STAGE_DEPTH.get(stage, 0) < 2
@@ -2069,6 +2103,22 @@ _DOWNGRADE_REASON_LABELS: dict[str, tuple[str, str]] = {
     "evidence_level_below_confirmation": (
         "证据等级不足（仅 L3 候选证明），已降级为候选",
         "evidence level below confirmation (L3 candidate proof only); downgraded to candidate",
+    ),
+    "ledger_needs_evidence": (
+        "判定台账要求补充证据，已降级为候选",
+        "the judgement ledger requires more evidence; downgraded to candidate",
+    ),
+    "ledger_inconclusive": (
+        "已尝试但未复现，判定台账记为未决",
+        "attempted without reproduction; the judgement ledger recorded it as inconclusive",
+    ),
+    "ledger_refuted": (
+        "存在可复现反例，判定台账已证伪",
+        "a reproducible counterexample exists; the judgement ledger refuted it",
+    ),
+    "ledger_not_attempted": (
+        "判定台账记录为未尝试（未执行/预算或授权限制）",
+        "the judgement ledger recorded it as not attempted (budget or authorisation)",
     ),
 }
 
@@ -2834,7 +2884,47 @@ def _host_validation_findings(
                 "repro": repro,
             }
         )
-    return tuple(items)
+    return _attach_ledger_records(tuple(items), events)
+
+
+def _attach_ledger_records(
+    rows: tuple[dict[str, Any], ...],
+    events: Sequence[Any],
+) -> tuple[dict[str, Any], ...]:
+    """Attach the single judgement ledger's verdict to each Host validation row.
+
+    The report must not invent its own confirmation rule (design review 01,
+    decision 5).  A row counts as verified only when the ledger holds an
+    ``accepted`` record citing one of that row's evidence references; the
+    record's ``missing``/``reason`` travel with the row so the console can say
+    *why* something is not confirmed.
+
+    Rows the ledger never judged keep ``ledger_status=""`` and are counted as
+    ``legacy_depth_inference_count`` metrics, so the remaining name-based
+    fallback is visible and can be driven to zero as producers are migrated.
+    """
+
+    ledger = ledger_from_events(tuple(events or ()))
+    attached: list[dict[str, Any]] = []
+    for row in rows:
+        record = None
+        for ref in row.get("evidence_refs") or ():
+            candidate = ledger.record_for_evidence(str(ref))
+            if candidate is None:
+                continue
+            if record is None or candidate.accepted:
+                record = candidate
+        attached.append(
+            {
+                **row,
+                "ledger_claim_id": record.claim_id if record is not None else "",
+                "ledger_status": record.status if record is not None else "",
+                "ledger_depth": record.depth if record is not None else "",
+                "ledger_missing": list(record.missing) if record is not None else [],
+                "ledger_reason": record.reason if record is not None else "",
+            }
+        )
+    return tuple(attached)
 
 
 def _clean_host_validation_summary(raw: str) -> str:

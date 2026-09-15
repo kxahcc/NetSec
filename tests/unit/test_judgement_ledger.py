@@ -1,0 +1,270 @@
+"""Regression tests for the single judgement ledger (reviews 01/02).
+
+These pin the three properties the ledger exists for:
+
+* depth/status come from the **shape** of the evidence, not from a reference
+  name (rename invariance);
+* ``refuted`` needs a reproducible counterexample -- "tried, not reproduced" is
+  ``inconclusive``, "never tried" is ``not_attempted``;
+* the report reads the ledger instead of inventing its own confirmation rule,
+  and rows the ledger never judged are counted as legacy inferences.
+"""
+
+from __future__ import annotations
+
+from netsec_control_plane import reporting
+from netsec_control_plane.judgement_ledger import (
+    DEPTH_L3,
+    DEPTH_L5,
+    MISSING_BASELINE_PAIR,
+    MISSING_COUNTEREXAMPLE,
+    MISSING_TARGET_BOUND_REF,
+    STATUS_ACCEPTED,
+    STATUS_INCONCLUSIVE,
+    STATUS_NEEDS_EVIDENCE,
+    STATUS_NOT_ATTEMPTED,
+    STATUS_REFUTED,
+    ledger_from_events,
+    summarize,
+)
+
+
+class _Event:
+    """Minimal stand-in for an AgentEvent (only what the readers touch)."""
+
+    def __init__(self, event_type: str, payload: dict, created_at: str = "2026-09-15T00:00:00Z") -> None:
+        self.event_type = event_type
+        self.payload = payload
+        self.created_at = created_at
+
+
+def _turn(
+    *,
+    ref_id: str = "command_primitive:proof-1",
+    proof_type: str = "readback",
+    evidence_ref: str = "ev_alpha",
+    judgements: list[dict] | None = None,
+    with_ref: bool = True,
+) -> _Event:
+    metadata: dict = {}
+    if with_ref:
+        metadata["command_primitive_refs"] = [
+            {
+                "id": ref_id,
+                "proof_type": proof_type,
+                "note": "note",
+                "evidence_ref": evidence_ref,
+            }
+        ]
+    return _Event(
+        "agent_runtime.tool_loop_turn_recorded",
+        {
+            "task_id": "task-1",
+            "status": "completed",
+            "summary": "Read back the marker from the response.",
+            "metadata": metadata,
+            "evidence_judgements": judgements or [],
+        },
+    )
+
+
+def test_depth_comes_from_evidence_shape_not_reference_name() -> None:
+    """A read-back is impact-grade whatever the reference is called, and a
+    reference *named* like a deep proof is still only observational."""
+
+    high = ledger_from_events(
+        (
+            _turn(
+                ref_id="plain/ref-1",
+                evidence_ref="ev_readback",
+                judgements=[
+                    {
+                        "claim": "marker read back from the response",
+                        "evidence_ref": "ev_readback",
+                        "status": "confirmed",
+                        "evidence_shape": "readback",
+                    }
+                ],
+            ),
+        )
+    )
+    assert high.status_for_evidence("ev_readback") == STATUS_ACCEPTED
+    assert high.record_for_evidence("ev_readback").depth == DEPTH_L5
+
+    low = ledger_from_events(
+        (
+            _turn(
+                ref_id="l5/impact/definitely-deep",
+                evidence_ref="ev_bound",
+                judgements=[
+                    {
+                        "claim": "page responded",
+                        "evidence_ref": "ev_bound",
+                        "status": "confirmed",
+                        "evidence_shape": "response_bound",
+                    }
+                ],
+            ),
+        )
+    )
+    record = low.record_for_evidence("ev_bound")
+    assert record is not None
+    assert record.depth == DEPTH_L3, "a bound response cannot become L5 by being named so"
+
+
+def test_refuted_requires_a_counterexample() -> None:
+    without = ledger_from_events(
+        (
+            _turn(
+                evidence_ref="ev_neg",
+                judgements=[
+                    {
+                        "claim": "blind injection",
+                        "evidence_ref": "ev_neg",
+                        "status": "rejected",
+                        "reason": "no stable difference in the time budget",
+                    }
+                ],
+            ),
+        )
+    )
+    record = without.record_for_evidence("ev_neg")
+    assert record is not None
+    assert record.status == STATUS_INCONCLUSIVE
+    assert MISSING_COUNTEREXAMPLE in record.missing
+
+    with_counterexample = ledger_from_events(
+        (
+            _turn(
+                evidence_ref="ev_neg2",
+                judgements=[
+                    {
+                        "claim": "blind injection",
+                        "evidence_ref": "ev_neg2",
+                        "status": "rejected",
+                        "counterexample": "baseline response is identical without the payload",
+                    }
+                ],
+            ),
+        )
+    )
+    counter_record = with_counterexample.record_for_evidence("ev_neg2")
+    assert counter_record is not None
+    assert counter_record.status == STATUS_REFUTED
+
+
+def test_version_only_evidence_cannot_confirm() -> None:
+    ledger = ledger_from_events(
+        (
+            _turn(
+                evidence_ref="ev_version",
+                judgements=[
+                    {
+                        "claim": "component version looks affected",
+                        "evidence_ref": "ev_version",
+                        "status": "confirmed",
+                        "evidence_shape": "version_association",
+                    }
+                ],
+            ),
+        )
+    )
+    record = ledger.record_for_evidence("ev_version")
+    assert record is not None
+    assert record.status == STATUS_NEEDS_EVIDENCE
+    assert MISSING_BASELINE_PAIR in record.missing
+
+
+def test_accepted_without_evidence_reference_needs_evidence() -> None:
+    ledger = ledger_from_events(
+        (
+            _turn(
+                with_ref=False,
+                judgements=[{"claim": "looks vulnerable", "status": "confirmed"}],
+            ),
+        )
+    )
+    record = next(iter(ledger.records.values()))
+    assert record.status == STATUS_NEEDS_EVIDENCE
+    assert MISSING_TARGET_BOUND_REF in record.missing
+
+
+def test_not_attempted_is_kept_separate() -> None:
+    ledger = ledger_from_events(
+        (
+            _turn(
+                evidence_ref="ev_untried",
+                judgements=[
+                    {
+                        "claim": "write-based validation",
+                        "evidence_ref": "ev_untried",
+                        "status": "not_attempted",
+                        "missing": ["authorization"],
+                    }
+                ],
+            ),
+        )
+    )
+    record = ledger.record_for_evidence("ev_untried")
+    assert record is not None
+    assert record.status == STATUS_NOT_ATTEMPTED
+
+
+def test_report_rows_read_the_ledger_and_expose_legacy_rows() -> None:
+    judged = _turn(
+        evidence_ref="ev_judged",
+        judgements=[
+            {
+                "claim": "marker read back",
+                "evidence_ref": "ev_judged",
+                "status": "confirmed",
+                "evidence_shape": "readback",
+            }
+        ],
+    )
+    rows = reporting._host_validation_findings((judged,), ())
+    assert rows, "the turn should produce one Host validation row"
+    assert rows[0]["ledger_status"] == STATUS_ACCEPTED
+    assert reporting._host_finding_verification(rows[0]) == (True, "")
+
+    unjudged = _turn(ref_id="l4/control/proof-2", evidence_ref="ev_unjudged")
+    legacy_rows = reporting._host_validation_findings((unjudged,), ())
+    assert legacy_rows
+    assert legacy_rows[0]["ledger_status"] == "", "no judgement means the ledger has no verdict"
+    # The name-based path still confirms for now, which is exactly why the
+    # report counts these rows: the counter must reach zero before it is deleted.
+    assert reporting._host_finding_verification(legacy_rows[0]) == (True, "")
+
+
+def test_ledger_summary_reports_counts_and_missing_reasons() -> None:
+    ledger = ledger_from_events(
+        (
+            _turn(
+                evidence_ref="ev_a",
+                judgements=[
+                    {
+                        "claim": "accepted one",
+                        "evidence_ref": "ev_a",
+                        "status": "confirmed",
+                        "evidence_shape": "readback",
+                    }
+                ],
+            ),
+            _turn(
+                evidence_ref="ev_b",
+                judgements=[
+                    {
+                        "claim": "needs one",
+                        "evidence_ref": "ev_b",
+                        "status": "needs_evidence",
+                        "missing": ["baseline_pair"],
+                    }
+                ],
+            ),
+        )
+    )
+    summary = summarize(ledger)
+    assert summary["claim_count"] == 2
+    assert summary["accepted_claim_count"] == 1
+    assert summary["needs_evidence_claim_count"] == 1
+    assert summary["missing_reasons"]["baseline_pair"] == 1
