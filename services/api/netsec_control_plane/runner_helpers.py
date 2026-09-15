@@ -3709,6 +3709,19 @@ def _normalize_evidence_judgement_schema(judgements: tuple[dict[str, Any], ...])
             item.pop("verdict", None)
         source = str(item.get("information_source") or "").strip().lower()
         item["information_source"] = source or "observation"
+        # Record what kind of claim this is, so the judgement ledger can keep
+        # findings and observations in separate counts (design review 07).  A
+        # producer may declare it; otherwise it is derived from the judgement's
+        # own structured class signals -- never from a target name.
+        kind = str(item.get("claim_kind") or item.get("kind") or "").strip().lower()
+        if kind in {"finding", "observation", "coverage"}:
+            item["claim_kind"] = kind
+        else:
+            has_class_signal = any(
+                str(item.get(key) or "").strip()
+                for key in ("category", "vulnerability_class", "class", "cwe", "finding_id")
+            )
+            item["claim_kind"] = "finding" if has_class_signal else "observation"
         normalized.append(item)
     return tuple(normalized)
 

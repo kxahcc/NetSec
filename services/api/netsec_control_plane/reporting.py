@@ -487,6 +487,17 @@ def build_engagement_report(
     metrics["legacy_depth_inference_count"] = sum(
         1 for row in host_validation_findings if not str(row.get("ledger_status") or "")
     )
+    # Rows whose ledger record is an observation but which are anchored to a
+    # class by the row itself.  Historical producers wrote the class on the row,
+    # not on the judgement; this counter must reach 0 once judgements carry
+    # ``claim_kind``/class signals, after which only the ledger decides.
+    metrics["ledger_kind_upgraded_by_row_class_count"] = sum(
+        1
+        for row in host_validation_findings
+        if str(row.get("ledger_status") or "") == LEDGER_STATUS_ACCEPTED
+        and str(row.get("ledger_claim_kind") or "") != LEDGER_KIND_FINDING
+        and _row_is_class_anchored(row)
+    )
     # Endpoint-level coverage: "we assessed the asset" is not the same claim as
     # "we requested every endpoint we found on it".  Both numbers are derived
     # from the stored surface and tool calls, so a partial run cannot look
@@ -2087,11 +2098,16 @@ def _host_finding_verification(row: dict[str, Any]) -> tuple[bool, str]:
         if ledger_status == LEDGER_STATUS_ACCEPTED:
             # Findings and observations never share a count (review 07): a
             # confirmed fact about the surface ("it is reachable", "it runs
-            # technology T") is not a confirmed vulnerability.
+            # technology T") is not a confirmed vulnerability.  A row counts as
+            # a finding when either the ledger says so or the row itself is
+            # anchored to a class (category/cwe/finding id), because historical
+            # producers recorded the class on the row rather than on the
+            # judgement; the second path is counted so it can be removed once
+            # the producers write ``claim_kind`` themselves.
             ledger_kind = str(row.get("ledger_claim_kind") or "")
-            if ledger_kind and ledger_kind != LEDGER_KIND_FINDING:
-                return False, "observation_not_finding"
-            return True, ""
+            if ledger_kind == LEDGER_KIND_FINDING or _row_is_class_anchored(row):
+                return True, ""
+            return False, "observation_not_finding"
         return False, f"ledger_{ledger_status}"
     stage = str((row.get("proof_refs") or [""])[0]).lower().split("/", 1)[0]
     if (
@@ -2100,6 +2116,61 @@ def _host_finding_verification(row: dict[str, Any]) -> tuple[bool, str]:
     ):
         return False, "evidence_level_below_confirmation"
     return True, ""
+
+
+def _row_is_class_anchored(row: dict[str, Any]) -> bool:
+    """True when the row names a vulnerability class (not just a surface fact).
+
+    Target-neutral: only a real class/category/CWE anchor counts -- which is
+    what separates "this is vulnerable" from "this exists".  A raw proof
+    reference id is deliberately *not* an anchor: rows built from a proof turn
+    without a matched candidate carry the reference id as their finding id and
+    must stay out of the findings count.
+
+    The class vocabulary comes from the report's own category references plus a
+    short list of real classes that have no CVSS baseline yet.  That is protocol
+    vocabulary (allowed by design review 02 §1.1), never target knowledge.
+    """
+
+    for key in ("category", "vulnerability_class", "cwe"):
+        value = str(row.get(key) or "").strip().lower().replace("-", "_").replace(" ", "_")
+        if not value:
+            continue
+        if value in _FINDING_CATEGORY_VOCABULARY:
+            return True
+        _level, basis = _risk_level_for_finding(value, "")
+        if basis == "category_reference":
+            return True
+    return False
+
+
+#: Real vulnerability classes that have no CVSS baseline entry yet.  Kept as
+#: category vocabulary (not target knowledge) so a confirmed SSRF/IDOR/JWT row
+#: is still a finding while an unclassified placeholder stays an observation.
+_FINDING_CATEGORY_VOCABULARY: frozenset[str] = frozenset(
+    {
+        "open_redirect",
+        "weak_session",
+        "captcha",
+        "idor",
+        "bola",
+        "bopla",
+        "ssti",
+        "ssrf",
+        "xxe",
+        "deserialization",
+        "jwt",
+        "jwt_none",
+        "business_logic",
+        "session_fixation",
+        "cors_misconfiguration",
+        "clickjacking",
+        "subdomain_takeover",
+        "secret_leak",
+        "mass_assignment",
+        "race_condition",
+    }
+)
 
 
 _DOWNGRADE_REASON_LABELS: dict[str, tuple[str, str]] = {
