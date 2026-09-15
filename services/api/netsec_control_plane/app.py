@@ -8369,6 +8369,16 @@ def _runtime_worker_pool_status(engagement_id: str, *, active_model_config_store
     elif stale_runner_count and not active_lease_count:
         desired_state = "running"
         next_action = "Start or restart the background worker runner; latest runner heartbeat is stale."
+    elif not active_lease_count and not open_tasks:
+        # Enabled, unpaused, and yet nothing a worker could take.  Telling the
+        # operator to "run the next worker-pool tick" here is what made a
+        # finished run read as a stalled one (r9/r10 acceptance runs): the pool
+        # is idle, not blocked, and the run is not waiting on an executor.
+        desired_state = "running"
+        next_action = (
+            "Nothing to claim: 0 open task(s) and 0 lease, so the run is not waiting on a "
+            "worker. The pool disables itself once the run reaches a terminal state."
+        )
     else:
         desired_state = "running"
         next_action = (
@@ -8376,6 +8386,26 @@ def _runtime_worker_pool_status(engagement_id: str, *, active_model_config_store
             if not active_lease_count
             else "Wait for active leases to report or expire before increasing concurrency."
         )
+    # "no dispatch job recorded yet" used to be printed for an idle pool, which
+    # read as "something is waiting and nobody ran it" (r9: a finished run with
+    # no claimable work looked stalled).  Say what is true instead, and give the
+    # idle case its own stop hint so a console can tell it apart from a real
+    # unclaimed backlog.
+    if desired_state == "disabled" and not open_tasks and not active_lease_count:
+        decision_summary = "Worker Pool disabled; no open tasks and no leases (run finished)."
+        decision_stop_hint = "pool_disabled_no_open_tasks"
+    elif not open_tasks and not active_lease_count:
+        decision_summary = (
+            f"Worker Pool {desired_state} and idle: no claimable task and no lease, "
+            "so nothing is waiting on an executor."
+        )
+        decision_stop_hint = "pool_idle_nothing_to_claim"
+    else:
+        decision_summary = (
+            f"Worker Pool desired_state={desired_state}; "
+            f"{len(open_tasks)} open task(s), no dispatch job recorded yet."
+        )
+        decision_stop_hint = "no_dispatch_job"
     return AgentRuntimeWorkerPoolStatusResponse(
         engagement_id=engagement_id,
         desired_state=desired_state,
@@ -8390,20 +8420,9 @@ def _runtime_worker_pool_status(engagement_id: str, *, active_model_config_store
                 severity="idle" if desired_state != "running" else "ok",
                 # Say what is actually true: a finished engagement with nothing
                 # open is not "a dispatch job that never ran".
-                summary=(
-                    f"Worker Pool disabled; no open tasks and no leases (run finished)."
-                    if desired_state == "disabled" and not open_tasks and not active_lease_count
-                    else (
-                        f"Worker Pool desired_state={desired_state}; "
-                        f"{len(open_tasks)} open task(s), no dispatch job recorded yet."
-                    )
-                ),
+                summary=decision_summary,
                 next_action=next_action,
-                stop_reason_hint=(
-                    "pool_disabled_no_open_tasks"
-                    if desired_state == "disabled" and not open_tasks
-                    else "no_dispatch_job"
-                ),
+                stop_reason_hint=decision_stop_hint,
             )
         ),
         active_lease_count=active_lease_count,
@@ -23398,6 +23417,4 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
-
 

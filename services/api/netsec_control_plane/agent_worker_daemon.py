@@ -964,23 +964,45 @@ class AgentWorkerDaemon:
         engagement_id: str,
         tasks: tuple[Any, ...],
     ) -> int:
-        """Cancel never-claimed lane materialisations on a finished engagement.
+        """Close every open, unattended task on a structurally finished engagement.
 
-        A completed project can still carry ready/planned Stage-1 lane tasks
-        that were materialised but never claimed.  They are already excluded
-        from claiming, yet they keep the project's open-task accounting,
-        runtime metrics and projections noisy (and made sessions look pausable).
-        Closure tasks (evidence judge / report recovery) are preserved, running
-        or leased tasks are never touched, and cancelling makes the sweep
-        idempotent because the task is no longer ready on the next poll.
+        A completed project can still carry Stage-1 lane tasks that were
+        materialised but never claimed.  They are excluded from claiming, yet
+        they keep the project's open-task accounting, runtime metrics and
+        projections noisy (and made sessions look pausable).
+
+        The first version of this sweep only looked at ``ready``/``planned``,
+        which left the *other* unattended statuses behind: r10 finished with a
+        ``blocked`` channel-validation subagent task, so the console reported
+        "1 open task, 2 blockers" on a run that was over and had no executor for
+        it.  A run that reached its terminal state cannot consume any of these
+        anymore, so each one is closed with a reason and its blockers preserved
+        as metadata (the channel's real state belongs to the ledger/coverage
+        readings, not to a permanently open runtime task).
+
+        Clause tasks (evidence judge / report recovery) are preserved, and a
+        task someone is actively executing (``running``/``leased`` or holding a
+        lease) is never touched.  Cancelling makes the sweep idempotent: the
+        task is terminal on the next poll.
         """
+
+        abandonable = {
+            "ready",
+            "planned",
+            "blocked",
+            "deferred",
+            "queued",
+            "waiting_user",
+            "waiting_agent",
+            "waiting_worker",
+        }
         cancelled = 0
         for task in tuple(tasks)[:200]:
             if cancelled >= 20:
                 break
             if not isinstance(task, dict):
                 continue
-            if str(task.get("status") or "") not in {"ready", "planned"}:
+            if str(task.get("status") or "") not in abandonable:
                 continue
             if _is_closure_task(task):
                 continue
@@ -996,6 +1018,21 @@ class AgentWorkerDaemon:
             # as if work had been started and aborted, so the flag lets the UI
             # say "not used on this route" instead.
             route_excluded = "host_stage." in task_id.lower()
+            status = str(task.get("status") or "")
+            blockers = [str(item) for item in (task.get("blockers") or []) if str(item).strip()]
+            if route_excluded:
+                summary = (
+                    "Not used on this route: the engagement reached a terminal Host run "
+                    "without this Host stage node."
+                )
+            elif blockers:
+                summary = (
+                    "Superseded: the engagement reached a terminal Host run while this task was "
+                    f"{status}. Its {len(blockers)} blocker(s) are preserved as metadata; the "
+                    "unfinished work is recorded in the judgement ledger / coverage readings."
+                )
+            else:
+                summary = "Superseded: the engagement reached a terminal Host run."
             try:
                 client.post_json(
                     (
@@ -1004,16 +1041,15 @@ class AgentWorkerDaemon:
                     ),
                     {
                         "status": "cancelled",
-                        "summary": (
-                            "Not used on this route: the engagement reached a terminal Host run "
-                            "without this Host stage node."
-                            if route_excluded
-                            else "Superseded: the engagement reached a terminal Host run."
-                        ),
+                        "summary": summary,
                         "actor_id": "embedded_agent_worker",
                         "metadata": {
                             "superseded_by": "engagement_completed",
                             "route_excluded": route_excluded,
+                            # Nothing is thrown away: the blockers that made the
+                            # task unattended stay readable after it is closed.
+                            "preserved_status_before_supersede": status,
+                            "preserved_blockers": blockers,
                         },
                     },
                 )

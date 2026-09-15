@@ -109,3 +109,76 @@ def test_unclaimed_ready_watchdog_ignores_operator_paused_pools() -> None:
     daemon._watch_unclaimed_ready_tasks(client, engagement_id="eng-10", tasks=tasks)
     daemon._watch_unclaimed_ready_tasks(client, engagement_id="eng-10", tasks=tasks)
     assert client.posts == []
+
+
+# ---- finished engagements close every unattended task (O2) -----------------
+
+
+def test_finished_engagement_closes_a_blocked_subagent_task() -> None:
+    """r10 finished with a `blocked` channel-validation subagent task open.
+
+    The sweep only looked at ready/planned, so the console kept reporting
+    "1 open task, 2 blockers" on a run that was over -- and nothing could ever
+    claim it.  Every unattended status must be closed, with the blockers kept
+    as metadata so the information is not lost.
+    """
+
+    daemon = _daemon()
+    client = _RecordingClient()
+    tasks = (
+        {
+            "task_id": "operator.web_asset_intelligence.safe_validation.xss-validator.1",
+            "status": "blocked",
+            "worker_kind": "safe_validation",
+            "blockers": ["re_dispatch_channel_validation", "needs_browser"],
+            "metadata": {"source": "agent_spawn", "execution_owner": "agent_worker"},
+        },
+        # An agent that is still executing must never be cancelled.
+        {
+            "task_id": "operator.web_asset_intelligence.safe_validation.sqli-validator.2",
+            "status": "running",
+            "worker_kind": "safe_validation",
+            "metadata": {"source": "agent_spawn"},
+        },
+        # Closure work still has to run after the Host run finishes.
+        {
+            "task_id": "task.evidence.judge.eng-11",
+            "status": "ready",
+            "worker_kind": "evidence_judge",
+            "metadata": {"source": "derived_projection"},
+        },
+    )
+
+    cancelled = daemon._supersede_finished_engagement_lane_tasks(
+        client, engagement_id="eng-11", tasks=tasks
+    )
+
+    assert cancelled == 1
+    path, payload = client.posts[0]
+    assert path.endswith("xss-validator.1:update")
+    assert payload["status"] == "cancelled"
+    assert payload["metadata"]["preserved_status_before_supersede"] == "blocked"
+    assert payload["metadata"]["preserved_blockers"] == [
+        "re_dispatch_channel_validation",
+        "needs_browser",
+    ]
+    assert "2 blocker(s)" in payload["summary"]
+
+
+def test_finished_engagement_keeps_leased_work_alive() -> None:
+    daemon = _daemon()
+    client = _RecordingClient()
+    tasks = (
+        {
+            "task_id": "task.lane-1",
+            "status": "ready",
+            "worker_kind": "web_surface",
+            "lease": {"status": "active", "lease_id": "lease-1"},
+            "metadata": {},
+        },
+        {"task_id": "task.lane-2", "status": "completed", "worker_kind": "web_surface", "metadata": {}},
+    )
+    assert daemon._supersede_finished_engagement_lane_tasks(
+        client, engagement_id="eng-12", tasks=tasks
+    ) == 0
+    assert client.posts == []
