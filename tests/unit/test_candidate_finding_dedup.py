@@ -178,18 +178,22 @@ def test_a_declared_candidate_parameter_is_an_input_point() -> None:
     assert len(again) == 1
 
 
-def test_the_report_counts_duplicate_asset_graph_keys() -> None:
-    """A duplicate canonical key is 'the same host:port is two nodes' (A3).
+def test_the_report_does_not_call_a_healthy_merge_a_duplicate() -> None:
+    """Shared canonical keys are the merge working, not a defect (A3).
 
-    Each of r11/r10 had two such pairs merged (jetdirect/tcp-9100 and
-    postgresql/tcp-5432).  The report has to say so as a number, otherwise the
-    only way to notice a regression is to open the graph and eyeball it.
+    Measured on r11: the first version of this metric counted rows sharing a key
+    and reported 3 "duplicates" -- but those were an asset row plus two HTTP
+    service rows for one endpoint, and two protocol names for one port.  Those
+    are exactly the merges the identity work performs.  The defect is the
+    opposite shape (one identity, two *keys*), which only the merged graph can
+    answer and which ``asset_graph_probe.py`` already checks (duplicates 0).
     """
-
-    from netsec_control_plane.reporting import build_engagement_report
 
     import inspect
 
+    from netsec_control_plane.reporting import build_engagement_report
+
     source = inspect.getsource(build_engagement_report)
-    assert "asset_graph_duplicate_key_count" in source
-    assert "asset_graph_duplicate_key_rows" in source
+    assert "asset_graph_distinct_key_count" in source
+    assert "asset_graph_key_alias_row_count" in source
+    assert "asset_graph_duplicate_key_count" not in source

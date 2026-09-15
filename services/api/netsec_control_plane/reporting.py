@@ -427,6 +427,13 @@ def build_engagement_report(
         host_validation_findings,
         workspace_state,
     )
+    # The ledger is authoritative (decision 5): an accepted finding claim with no
+    # producer row still has to appear, so the confirmed set cannot silently lose
+    # a result the platform accepted (ledger R10).
+    host_validation_findings = (
+        *host_validation_findings,
+        *_rows_for_ledger_only_claims(host_validation_findings, events),
+    )
     # Report/ledger consistency (ledger R10) is computed once, here, so the
     # section and the metrics cannot disagree with each other.
     _ledger_for_consistency = ledger_for_events_cached(engagement.engagement_id, events)
@@ -565,22 +572,19 @@ def build_engagement_report(
     metrics["asset_graph_nodes_without_canonical_key"] = sum(
         1 for key in _asset_keys if not key
     )
-    # A duplicate key means "the same host:port is two nodes" -- the defect the
-    # identity work removed (each of r11/r10 merged two such pairs, e.g.
-    # ``jetdirect://h:9100`` vs ``tcp/9100://h:9100``).  Counted from the same
-    # keys the graph is built from, so a regression shows up as a number in the
-    # report instead of something a reader has to eyeball.  The deeper
-    # graph-level check stays in ``docs/v2/tools/asset_graph_probe.py``.
-    _key_counts: dict[str, int] = {}
-    for key in _asset_keys:
-        if key:
-            _key_counts[key] = _key_counts.get(key, 0) + 1
-    metrics["asset_graph_duplicate_key_count"] = sum(
-        1 for count in _key_counts.values() if count > 1
-    )
-    metrics["asset_graph_duplicate_key_rows"] = sum(
-        count - 1 for count in _key_counts.values() if count > 1
-    )
+    # Two rows sharing a canonical key is the *merge working*, not a defect: an
+    # asset row and an HTTP service row describe one endpoint, and two protocol
+    # names for one port are one node with two aliases.  The defect the identity
+    # work removed is the opposite shape -- one identity rendered as two nodes
+    # with two keys -- and that can only be read from the merged graph, which is
+    # what ``docs/v2/tools/asset_graph_probe.py`` does (r11/r10: duplicates 0).
+    # (A first version of this metric counted shared keys and reported 3
+    # "duplicates" for r11, i.e. it cried wolf about healthy merges.)
+    _distinct_keys = {key for key in _asset_keys if key}
+    metrics["asset_graph_distinct_key_count"] = len(_distinct_keys)
+    metrics["asset_graph_key_alias_row_count"] = sum(
+        1 for key in _asset_keys if key
+    ) - len(_distinct_keys)
     # Rows whose ledger record is an observation but which are anchored to a
     # class by the row itself.  Historical producers wrote the class on the row,
     # not on the judgement; this counter must reach 0 once judgements carry
@@ -3372,6 +3376,65 @@ def _attach_ledger_records(
             }
         )
     return tuple(attached)
+
+
+def _rows_for_ledger_only_claims(
+    rows: tuple[dict[str, Any], ...],
+    events: Sequence[Any],
+) -> tuple[dict[str, Any], ...]:
+    """Turn accepted ledger findings that have no row into rows (ledger R10).
+
+    Decision 5 makes the ledger authoritative: the report's confirmed set must
+    equal the ledger's accepted *finding* claims.  Today a row is built by the
+    producer and only *then* matched to a claim by evidence ref, so a claim whose
+    evidence no row cites simply disappears from the report -- measured on r11:
+    the ledger held 2 accepted finding claims while the report showed 0 confirmed
+    rows (`report_ledger_consistent=false`, `ledger_only_claim_ids` naming both).
+
+    A claim that the platform accepted is a result, so it gets a row of its own,
+    derived from the claim's own fields (class, target, evidence, reason) and
+    marked with its source so a reader can tell it apart from a producer row.
+    """
+
+    if not rows and not events:
+        return ()
+    events = tuple(events or ())
+    ledger = ledger_for_events_cached(engagement_id_from_events(events), events)
+    covered = {
+        str(row.get("ledger_claim_id") or "")
+        for row in rows
+        if str(row.get("ledger_claim_id") or "")
+    }
+    synthesized: list[dict[str, Any]] = []
+    for claim_id in sorted(ledger.accepted_finding_claim_ids()):
+        if claim_id in covered:
+            continue
+        record = ledger.record_for_claim(claim_id)
+        if record is None:
+            continue
+        category = str(record.claim_class or "")
+        risk_level, risk_basis = _risk_level_for_finding(category, "")
+        synthesized.append(
+            {
+                "finding_id": claim_id,
+                "title": str(record.claim or category or claim_id)[:200],
+                "category": category,
+                "target": str(record.target or ""),
+                "status": "confirmed",
+                "summary": str(record.reason or "")[:600],
+                "risk_level": risk_level,
+                "risk_basis": risk_basis,
+                "evidence_refs": list(record.evidence_refs),
+                "source": "judgement_ledger",
+                "ledger_claim_id": claim_id,
+                "ledger_claim_kind": record.claim_kind,
+                "ledger_status": record.status,
+                "ledger_depth": record.depth,
+                "ledger_missing": list(record.missing),
+                "ledger_reason": record.reason,
+            }
+        )
+    return tuple(synthesized)
 
 
 def _clean_host_validation_summary(raw: str) -> str:
