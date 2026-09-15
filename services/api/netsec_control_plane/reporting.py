@@ -153,6 +153,15 @@ class EngagementReportResponse(BaseModel):
     supersedes_report_id: str = ""
     superseded_by: str = ""
     is_source_current: bool = True
+    #: True when this snapshot was taken while the engagement was still open
+    #: (a run paused for budget, a run still going, or unfinished work).  Design
+    #: decision 7: a budget stop may publish a *partial* report, but it must say
+    #: so and carry the watermark of what it covered.
+    is_partial: bool = False
+    partial_reason: str = ""
+    #: How many events this snapshot covers -- the watermark a reader can compare
+    #: against the run's event count once it continues.
+    covered_event_count: int = 0
     generated_at: datetime
     response_language: ResponseLanguage = "en-US"
     title: str
@@ -837,6 +846,7 @@ def build_engagement_report(
         metrics=metrics,
         sections=sections,
         markdown="",
+        **_report_partial_state(host_runs, events),
     )
     markdown = _markdown_report(response)
     return response.model_copy(
@@ -1888,6 +1898,46 @@ def _risk_level_for_finding(category: Any, severity_signal: Any) -> tuple[str, s
             continue
         return _risk_band_for_score(reference[0]), "category_reference"
     return (level or "info"), "unclassified"
+
+
+def _report_partial_state(
+    host_runs: tuple[Any, ...],
+    events: Sequence[Any],
+) -> dict[str, Any]:
+    """Whether this snapshot is a *partial* report, and why (decision 7).
+
+    A budget stop parks a run as ``paused`` (resumable) and may publish what has
+    been established so far.  That report must say so, or a reader cannot tell a
+    mid-run snapshot from a finished engagement -- and "the report said 2
+    confirmed findings" would look final while the run was still going.
+
+    ``covered_event_count`` is the watermark: compare it against the run's event
+    count after it continues to see how much the partial view missed.
+    """
+
+    reasons: list[str] = []
+    for run in host_runs or ():
+        status = str(getattr(getattr(run, "status", ""), "value", getattr(run, "status", "")) or "").lower()
+        if status in {"completed", "succeeded", "failed", "cancelled"}:
+            continue
+        run_id = str(getattr(run, "run_id", "") or "")
+        if status == "paused":
+            reasons.append(f"host run {run_id} is paused (resumable): {getattr(run, 'last_message', '') or 'budget or operator stop'}")
+        else:
+            reasons.append(f"host run {run_id} is still {status or 'open'}")
+    open_tasks = [
+        event
+        for event in events or ()
+        if str(getattr(event, "event_type", "") or "") == "agent_runtime.task_created"
+        and str(((getattr(event, "payload", None) or {}) if isinstance(getattr(event, "payload", None), dict) else {}).get("task", {}).get("status") or "") in {"ready", "planned", "running", "waiting_user"}
+    ]
+    if not reasons and open_tasks:
+        reasons.append(f"{len(open_tasks)} task materialisation(s) recorded without a terminal run")
+    return {
+        "is_partial": bool(reasons),
+        "partial_reason": "; ".join(reasons)[:400],
+        "covered_event_count": len(tuple(events or ())),
+    }
 
 
 def _finding_level_counts(findings_section: ReportSection | None) -> dict[str, int]:
@@ -4486,6 +4536,26 @@ def _markdown_report(report: EngagementReportResponse) -> str:
         lines.extend(
             [
                 f"{'生成模型' if zh else 'Model'}: `{model_label}`",
+                "",
+            ]
+        )
+    if report.is_partial:
+        # Decision 7: a snapshot taken while the engagement is still open is a
+        # partial report, and it says so in the document itself -- in the .md,
+        # the .pdf and the CSV exports that share this markdown.
+        lines.extend(
+            [
+                (
+                    f"> **部分报告（未完成）** — 本快照覆盖 {report.covered_event_count} 条事件；"
+                    f"原因：{report.partial_reason or 'run 尚未结束'}。"
+                    "提高预算并恢复后会从断点继续，届时请以新版本为准。"
+                    if zh
+                    else f"> **Partial report (not final)** — this snapshot covers "
+                    f"{report.covered_event_count} event(s); reason: "
+                    f"{report.partial_reason or 'the run has not finished'}. "
+                    "Raising the budget and resuming continues from the breakpoint; "
+                    "supersede this version when it does."
+                ),
                 "",
             ]
         )

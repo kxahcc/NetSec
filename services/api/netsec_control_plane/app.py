@@ -12323,12 +12323,16 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
     engagement) instead of waiting for the next daemon poll -- the daemon
     dispatch remains only an idempotent fallback."""
     try:
-        # Only enqueue after the Host run reaches a terminal state; the
-        # ASM stage's graph completions must not trigger a premature
-        # report-writer run that would freeze a partial report forever.
+        # Only enqueue after the Host run reaches a terminal state, *or* while it
+        # is parked as ``paused``: decision 7 says a budget stop may publish what
+        # has been established so far, and the report marks itself partial (with
+        # the event watermark) so nobody reads it as final.  The ASM stage's
+        # graph completions still must not trigger a premature report -- that
+        # case has no host run at all.
         host_runs = runtime.active_store.list_host_runs(engagement_id)
         if not any(
-            str(run.status or "").lower() in {"completed", "succeeded", "failed", "cancelled"}
+            str(run.status or "").lower()
+            in {"completed", "succeeded", "failed", "cancelled", "paused"}
             for run in host_runs
         ):
             return
