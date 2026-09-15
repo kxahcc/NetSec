@@ -545,6 +545,11 @@ def build_engagement_report(
     metrics["deduped_category_count"] = finding_counts["deduped_category_count"]
     metrics["verified_finding_count"] = finding_counts["verified_finding_count"]
     metrics["downgraded_finding_count"] = finding_counts["downgraded_finding_count"]
+    # Candidate → confirmed conversion (ledger R9): the false-positive cost story
+    # in one number, so the next run's "how much of this output still needs
+    # evidence" is a reading instead of an impression.
+    metrics["adjudicated_finding_row_count"] = finding_counts["adjudicated_finding_row_count"]
+    metrics["finding_confirmation_ratio"] = finding_counts["finding_confirmation_ratio"]
     # Judgement ledger (design review 01): the report header now carries the
     # ledger's own counts, and the number of Host rows that still fell back to
     # proof-reference naming.  The fallback is a migration counter: it must read
@@ -1924,6 +1929,12 @@ def _finding_level_counts(findings_section: ReportSection | None) -> dict[str, i
     )
     downgraded = sum(1 for item in items if str((item or {}).get("downgrade_reason") or ""))
     verified = sum(1 for item in items if (item or {}).get("verified"))
+    # False-positive work is expensive (a human has to re-check every claim), so
+    # the report carries its own conversion reading: of the finding-level rows
+    # that reached a verdict, how many the platform accepted.  A candidate that
+    # never converted is not an error -- it is the number that says how much of
+    # the pipeline's output still needs evidence (ledger R9).
+    adjudicated = confirmed + candidate
     return {
         "confirmed_finding_count": confirmed,
         "candidate_finding_count": candidate,
@@ -1932,6 +1943,13 @@ def _finding_level_counts(findings_section: ReportSection | None) -> dict[str, i
         "deduped_category_count": deduped_categories,
         "downgraded_finding_count": downgraded,
         "verified_finding_count": verified,
+        "adjudicated_finding_row_count": adjudicated,
+        # 0.0 with ``adjudicated_finding_row_count == 0`` means "nothing reached
+        # a verdict", which is a different fact from "nothing confirmed"; the
+        # companion count is what tells them apart (metrics are scalar-typed).
+        "finding_confirmation_ratio": (
+            round(confirmed / adjudicated, 4) if adjudicated else 0.0
+        ),
     }
 
 
