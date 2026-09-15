@@ -14825,6 +14825,71 @@ def _append_projected_host_stage_tool_loop_turn(
     return (turn_event, progress_event) if progress_event is not None else (turn_event,)
 
 
+def _save_negative_experience_draft(
+    engagement_id: str,
+    *,
+    actor_id: str,
+    source_run_id: str,
+    runtime: Any,
+) -> dict[str, Any] | None:
+    """Persist a reviewable draft describing what was tried and what was missing.
+
+    Returns the summary dict when a draft was written, ``None`` when there was
+    nothing to learn from (which keeps the original deferral honest).
+    """
+
+    try:
+        from netsec_skill_service import SkillDistillationResult
+        from netsec_skill_service.models import NetSecSkill, SkillKind, SkillStatus
+
+        from .judgement_ledger import ledger_from_events
+        from .negative_experience import build_negative_experience_document
+    except Exception:  # noqa: BLE001 - learning must never break a dispatch
+        return None
+    store = getattr(runtime, "active_store", None)
+    draft_store = getattr(runtime, "active_skill_draft_store", None)
+    if store is None or draft_store is None:
+        return None
+    try:
+        events = store.list_events(engagement_id) or store.list_recent_events(engagement_id, limit=5000)
+    except Exception:  # noqa: BLE001
+        return None
+    ledger = ledger_from_events(
+        tuple(event.model_dump(mode="json") if hasattr(event, "model_dump") else dict(event) for event in events)
+    )
+    document = build_negative_experience_document(
+        engagement_id=engagement_id,
+        records=tuple(ledger.records.values()),
+    )
+    if document is None:
+        return None
+    skill = NetSecSkill(
+        name=f"negative-experience-{engagement_id[-8:]}",
+        kind=SkillKind.EXPERIENCE,
+        status=SkillStatus.DRAFT,
+        title=f"Negative experience: {document['claim_count']} attempt(s) without a verdict",
+        summary=(
+            f"本场 run 未产生确认结论：记录 {document['claim_count']} 条尝试过但未达标的路径与缺口。"
+            "这是负面经验，不能作为漏洞证据使用。"
+        ),
+        tags=("negative-experience", "reviewed-draft"),
+        source_run_id=source_run_id or None,
+        metadata={
+            "kind": document["kind"],
+            "missing_reasons": document["missing_reasons"],
+            "listed_claim_count": document["listed_claim_count"],
+            "created_by": actor_id,
+        },
+        body=document["body"],
+    )
+    try:
+        draft_store.save_draft(SkillDistillationResult(skill=skill, ready_for_review=True))
+    except Exception as exc:  # noqa: BLE001 - a failed write must be visible, not fatal
+        print(f"[distiller] negative-experience draft write failed: {type(exc).__name__}", flush=True)
+        return None
+    return document
+
+
 def _dispatch_skill_distiller_worker(
     engagement_id: str,
     task: AgentRuntimeTask,
@@ -14850,6 +14915,43 @@ def _dispatch_skill_distiller_worker(
         )
     evidence_refs = tuple(ref.evidence_id for ref in assessment.evidence_refs)
     if not evidence_refs:
+        # A run that confirmed nothing must still leave a learning artifact
+        # (review 06 §4.3).  The negative-experience draft says what was tried
+        # and what each attempt lacked; it is explicitly not proof.
+        negative = _save_negative_experience_draft(
+            engagement_id,
+            actor_id=request.actor_id,
+            source_run_id=str(task.host_run_id or task.task_id),
+            runtime=runtime,
+        )
+        if negative is not None:
+            return AgentRuntimeDispatchExecution(
+                status="completed",
+                summary=(
+                    f"Skill Distiller recorded {negative['claim_count']} negative-experience "
+                    "claim(s) as a reviewable draft (no confirmed evidence in this run)."
+                ),
+                next_action=(
+                    "Review the negative-experience draft on the Skills page; it documents what "
+                    "each attempt lacked and must not be used as proof."
+                ),
+                blockers=(),
+                context_fingerprint=context.context_fingerprint,
+                context_plan_summary=_runtime_task_context_plan_summary(context),
+                context_recommended_actions=context.context_plan.recommended_actions,
+                metrics={
+                    "web_assessment_available": True,
+                    "evidence_ref_count": 0,
+                    "negative_experience_claim_count": negative["claim_count"],
+                },
+                metadata={
+                    "failure_category": "",
+                    "negative_experience_draft": True,
+                    "missing_reasons": negative["missing_reasons"],
+                    "tool_names": ["skill_distiller"],
+                    "dedupe_key": f"{task.task_id}:skill_distiller_negative:{context.context_fingerprint}",
+                },
+            )
         return AgentRuntimeDispatchExecution(
             status="deferred",
             summary="Skill Distiller did not create a draft because no target-bound evidence refs are available.",
@@ -23286,9 +23388,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
-
-
 
 
 
