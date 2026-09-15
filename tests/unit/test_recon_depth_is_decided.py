@@ -98,3 +98,44 @@ def test_the_plan_named_channels_are_actionable() -> None:
     # A channel with no adapter is reported as a gap, not silently dropped.
     unknown = {row["channel"]: row["tool"] for row in rows if not row["tool"]}
     assert isinstance(unknown, dict)
+
+
+def test_the_ladder_skips_rungs_the_scope_shape_cannot_answer() -> None:
+    """O13: the rungs follow the lanes, not a fixed six-step line.
+
+    A single-URL engagement has a web lane only, so "who owns this target" is not
+    a question it can answer; walking that rung anyway made every scope traverse
+    the same six steps.  A rung that does not apply is closed with an explicit
+    reason (never walked silently), and a state with no derived plan is left
+    alone -- an empty lane set means "unknown", not "none required".
+    """
+
+    from netsec_control_plane.asm_depth import AsmDepthState, advance_asm_depth
+
+    url_only = AsmDepthState(
+        engagement_id="eng-url-only", intensity="direct", lanes_required=("web",)
+    )
+    state = url_only
+    for _ in range(6):
+        state = advance_asm_depth(state, lane_results={"web": {"assets": ["a1"]}})
+    record = state.gate("ownership_boundary")
+    assert record is not None, "a skipped rung must still leave a record"
+    assert record.status == "skipped"
+    assert record.reason_code == "lane_not_required"
+    assert "domain" in record.reason
+    assert state.node in {"exposure_modeling", "hypothesis_authoring"}, state.node
+
+    # With domain scope the rung applies again.
+    domain_scope = AsmDepthState(
+        engagement_id="eng-domain", intensity="standard", lanes_required=("domain", "web")
+    )
+    advanced = domain_scope
+    for _ in range(4):
+        advanced = advance_asm_depth(advanced, lane_results={"domain": {"assets": ["d1"]}})
+    assert advanced.node in {"ownership_boundary", "exposure_modeling", "hypothesis_authoring"}
+
+    # No derived plan: behaviour is unchanged (no silent skipping).
+    bare = AsmDepthState(engagement_id="eng-bare")
+    for _ in range(4):
+        bare = advance_asm_depth(bare)
+    assert bare.gate("ownership_boundary") is not None or bare.node == "ownership_boundary"

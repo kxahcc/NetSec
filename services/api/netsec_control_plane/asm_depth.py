@@ -1142,6 +1142,26 @@ def _next_node(current: str) -> str:
     return ASM_STAGE_NODES[index + 1]
 
 
+def _node_applies(node: str, lanes_required: set[str]) -> tuple[bool, str]:
+    """Whether a ladder rung is a question this scope can answer.
+
+    ``ownership_boundary`` asks who owns the target -- a domain/ASN/certificate
+    question, meaningless for a single URL or IP.  ``exposure_modeling`` asks
+    what is exposed -- it needs a web or service lane to have run.  Everything
+    else (and the final rung) always applies.
+    """
+
+    if node == "ownership_boundary":
+        if lanes_required & {"domain", "org_asn", "cloud_cdn"}:
+            return True, ""
+        return False, "ownership is a domain/ASN question and no such lane is required for this scope"
+    if node == "exposure_modeling":
+        if lanes_required & {"web", "service_port"}:
+            return True, ""
+        return False, "exposure modelling needs a web or service lane and neither is required here"
+    return True, ""
+
+
 def advance_asm_depth(
     state: AsmDepthState,
     *,
@@ -1211,7 +1231,34 @@ def advance_asm_depth(
             tagged.append(entry)
         updates["hypotheses"] = tuple(tagged)
 
+    # The ladder is a skeleton, and which rungs it actually walks follows the
+    # scope shape the plan derived (design review 03 §4.0/§4.5: the non-linearity
+    # lives in the lanes and the coverage queue, the ladder only keeps the
+    # skeleton).  A single-URL engagement has no domain or org lane, so an
+    # "ownership boundary" gate is not a step it can take -- walking it anyway
+    # made every shape traverse the same six rungs and record a meaningless skip.
+    # A rung that does not apply is closed with an explicit reason instead of
+    # being walked, so the "evidence or explicit skip" discipline still holds.
     next_node = _next_node(node)
+    lanes_required = {str(lane) for lane in (state.lanes_required or ())}
+    # Only a *derived* plan can say which rungs do not apply: an empty lane set
+    # means "the plan has not been computed for this state", not "no lane is
+    # required", and guessing there would silently drop gates.
+    while lanes_required and next_node and next_node not in {ASM_STAGE_NODES[-1], node}:
+        applicable, reason = _node_applies(next_node, lanes_required)
+        if applicable:
+            break
+        if next_node in ASM_DEPTH_GATES and state.gate(next_node) is None:
+            gates.append(
+                GateRecord(
+                    gate=next_node,
+                    status="skipped",
+                    reason=reason,
+                    reason_code="lane_not_required",
+                    detail={"lanes_required": sorted(lanes_required)},
+                )
+            )
+        next_node = _next_node(next_node)
     updates["node"] = next_node
     reached_last_node = node == ASM_STAGE_NODES[-1]
     gates_without_evidence = tuple(record.gate for record in gates if record.status != "evidence")
