@@ -210,7 +210,15 @@ def evidence_learned_rows(component: str = "", version: str = "") -> tuple[dict[
 
 def suggested_learning_summary(component: str = "", version: str = "") -> str:
     """Render separate model-visible sections for approved reusable learning."""
-    rows = evidence_learned_rows(component, version)
+    # Policy enforcement point (review 06 §4.5): only an approved entry of a
+    # provenance we control may guide *how* a test is performed.  Anything else
+    # is skipped and counted, so a mis-stored row cannot silently become
+    # methodology guidance inside the prompt.
+    from .intel_policy import can_be_methodology
+
+    candidate_rows = evidence_learned_rows(component, version)
+    rows = [row for row in candidate_rows if can_be_methodology(row)]
+    skipped = len(candidate_rows) - len(rows)
     pattern_lines: list[str] = []
     for r in rows[:8]:
         cwe = str(r.get("cwe") or "")
@@ -223,6 +231,11 @@ def suggested_learning_summary(component: str = "", version: str = "") -> str:
             f"{str(r.get('title') or '')[:80]}{detail}{evidence}"
         )
     sections: list[str] = []
+    if skipped:
+        sections.append(
+            f"（已跳过 {skipped} 条未批准/来源不可作方法学的学习条目：仅已批准且由本系统运行或操作者导入"
+            "的条目才能作为方法学指导。）"
+        )
     if pattern_lines:
         sections.append(
             "已批准证据模式（仅用于验证指导，不是 CVE，也不会由 cve_lookup 返回）：\n"
