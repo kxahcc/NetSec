@@ -382,7 +382,13 @@ def probe_dom_xss(
         cookie_jar_path,
     ]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        # A child that reads stdin would block forever on whatever pipe this
+        # process inherited (the same failure mode that made nuclei time out:
+        # measured, `nuclei -u ... ` hung with 0% CPU until stdin was closed).
+        # Every "run this and read its output" call site closes stdin explicitly.
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL
+        )
         out = proc.stdout.strip() or proc.stderr.strip()
         result: dict[str, Any] = {}
         try:

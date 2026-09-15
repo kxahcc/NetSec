@@ -393,6 +393,7 @@ def _systemd_user_status(unit_name: str) -> dict[str, Any]:
         capture_output=True,
         text=True,
         check=False,
+        stdin=subprocess.DEVNULL,
     )
     state = (probe.stdout or probe.stderr or "").strip() or f"exit-{probe.returncode}"
     return {

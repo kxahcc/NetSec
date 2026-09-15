@@ -282,7 +282,10 @@ def report_html_document(
 def _run(command: list[str], *, stdin: bytes | None = None) -> bytes:
     completed = subprocess.run(
         command,
-        input=stdin,
+        # ``input=None`` means "inherit our stdin", and a renderer invoked without
+        # a file argument reads stdin -- which hung the PDF export.  Pass an empty
+        # stream instead, so "no input" is stated rather than inherited.
+        input=stdin if stdin is not None else b"",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=PDF_RENDERER_TIMEOUT_SECONDS,

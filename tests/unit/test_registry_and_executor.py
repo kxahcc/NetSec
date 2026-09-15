@@ -2622,3 +2622,32 @@ def test_ffuf_and_nuclei_adapters_accept_headers_and_cookie() -> None:
     )
     assert "-H" in nuclei_cmd and "X-Test: 1" in nuclei_cmd
     assert "Cookie: session=abc" in nuclei_cmd
+
+
+def test_nuclei_always_gets_a_bounded_template_scope() -> None:
+    """No selector means the whole 13,619-template tree and a 90s+ timeout (T5).
+
+    Measured: the r11 acceptance run's three nuclei calls all timed out
+    (91s/102s/189s, rc=None) with `-no-stdin` already present, while the same
+    target with a bounded tag scope finished in ~19s and returned findings.
+    """
+
+    import sys
+    from pathlib import Path as P
+
+    sys.path.insert(0, str(P(__file__).resolve().parents[2] / "agent"))
+    from core.executor import _DEFAULT_NUCLEI_TEMPLATE_TAGS, _build_nuclei_safe_templates
+
+    tool = type("ToolSpec", (), {"id": "nuclei_fingerprint", "binary": "nuclei", "policy": {}})()
+
+    default_cmd = _build_nuclei_safe_templates(tool, {"target": "http://target"})
+    assert "-tags" in default_cmd
+    assert default_cmd[default_cmd.index("-tags") + 1] == ",".join(_DEFAULT_NUCLEI_TEMPLATE_TAGS)
+    # A tool that reads stdin would hang forever on an inherited pipe.
+    assert "-no-stdin" in default_cmd
+    assert "-duc" in default_cmd and "-ni" in default_cmd
+    assert "-retries" in default_cmd and default_cmd[default_cmd.index("-retries") + 1] == "0"
+
+    narrowed = _build_nuclei_safe_templates(tool, {"target": "http://target", "tags": ["cve"]})
+    assert narrowed[narrowed.index("-tags") + 1] == "cve"
+    assert default_cmd[default_cmd.index("-tags") + 1] not in narrowed

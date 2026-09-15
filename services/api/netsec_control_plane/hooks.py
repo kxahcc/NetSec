@@ -90,6 +90,9 @@ def dispatch_hooks(
                         text=True,
                         timeout=script_timeout_seconds,
                         shell=True,
+                        # Never let a hook inherit an open stdin: a hook that
+                        # reads it would hang the governance dispatch.
+                        stdin=subprocess.DEVNULL,
                     )
                     action_results["script"] = {
                         "returncode": completed.returncode,

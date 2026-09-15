@@ -2163,6 +2163,21 @@ def _build_nikto_web_scan(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
     return command
 
 
+#: Safe default template scope for nuclei.  Without a selector the engine loads
+#: and runs the *entire* template tree -- 13,619 templates in the deployed Kali
+#: image -- which took longer than any adapter timeout and returned nothing
+#: (measured on the r11 run: three nuclei calls timed out at 91s / 102s / 189s,
+#: all `rc=None`, all with `-no-stdin` already in the argv, so stdin was never
+#: the cause).  The same target with this scope finishes in ~19s and returns
+#: real findings (missing security headers, .gitignore/README disclosure,
+#: technology fingerprints, cookie flags).
+#:
+#: The model may *narrow* this with an explicit `tags` argument; widening past it
+#: is a policy decision, not a default, which is why the scope lives here and the
+#: severity allowlist still comes from the tool policy.
+_DEFAULT_NUCLEI_TEMPLATE_TAGS: tuple[str, ...] = ("tech", "exposure", "misconfig")
+
+
 def _build_nuclei_safe_templates(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
     command = [
         "nuclei",
@@ -2186,8 +2201,7 @@ def _build_nuclei_safe_templates(tool: ToolSpec, args: dict[str, Any]) -> list[s
     if severity:
         command.extend(["-severity", _csv(severity)])
     tags = args.get("tags")
-    if tags:
-        command.extend(["-tags", _csv(tags)])
+    command.extend(["-tags", _csv(tags) if tags else _csv(list(_DEFAULT_NUCLEI_TEMPLATE_TAGS))])
     headers = args.get("headers")
     if headers:
         if isinstance(headers, dict):

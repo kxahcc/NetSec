@@ -172,6 +172,9 @@ class ProxySessionStore:
         try:
             proc = subprocess.Popen(
                 command,
+                # A long-running listener must not inherit our stdin: whatever
+                # reads it would consume the control plane's input stream.
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
