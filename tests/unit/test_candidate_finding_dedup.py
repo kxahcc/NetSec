@@ -1,0 +1,139 @@
+"""Re-describing a candidate must enrich one claim, not add another (A5).
+
+The r11 acceptance run committed 61 candidate findings that were really 37
+claims: 13 identities appeared more than once and produced 24 extra rows (+39%),
+because the merge keyed on the ``finding_id`` the producer mints *per
+assessment*.  Every downstream count -- coverage, risk summary, report rows --
+inherited that inflation.
+
+The merge now keys on claim identity (target + input + class, the same tuple the
+judgement ledger keys on), keeps the already-committed row and its id, and folds
+the new row's evidence into it.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_control_plane.app_helpers import (  # noqa: E402
+    _candidate_claim_identity,
+    _merge_candidate_findings,
+)
+from netsec_v2_contracts import (  # noqa: E402
+    CandidateFinding,
+    EvidenceReference,
+    EvidenceStage,
+    EvidenceType,
+    TargetBinding,
+)
+
+
+def _evidence(evidence_id: str) -> EvidenceReference:
+    return EvidenceReference(
+        evidence_id=evidence_id,
+        stage=EvidenceStage.HOST_PENTEST,
+        target_binding=TargetBinding(url="http://target.test/module/?id=1"),
+        artifact_uri=f"artifacts/runs/{evidence_id}.txt",
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+
+
+def _finding(
+    finding_id: str,
+    *,
+    url: str = "http://target.test/module/?id=1",
+    param: str = "id",
+    category: str = "sqli",
+    evidence_refs: tuple[EvidenceReference, ...] = (),
+    title: str = "candidate",
+) -> CandidateFinding:
+    return CandidateFinding(
+        finding_id=finding_id,
+        title=title,
+        category=category,
+        channel_type="query_param",
+        url=url,
+        param=param,
+        method="GET",
+        evidence_refs=evidence_refs,
+    )
+
+
+def test_the_same_claim_restated_keeps_one_row_and_its_id() -> None:
+    merged = _merge_candidate_findings(
+        (_finding("candidate:asm-sqli-aaaa", evidence_refs=(_evidence("ev_1"),)),),
+        (
+            _finding("candidate:asm-sqli-bbbb", evidence_refs=(_evidence("ev_2"),)),
+            _finding("candidate:asm-sqli-cccc"),
+        ),
+    )
+    assert len(merged) == 1
+    assert merged[0].finding_id == "candidate:asm-sqli-aaaa"
+    assert {ref.evidence_id for ref in merged[0].evidence_refs} == {"ev_1", "ev_2"}
+
+
+def test_distinct_claims_are_not_collapsed() -> None:
+    merged = _merge_candidate_findings(
+        (_finding("candidate:1"),),
+        (
+            _finding("candidate:2", param="name"),
+            _finding("candidate:3", category="xss"),
+            _finding("candidate:4", url="http://target.test/other/?id=1"),
+        ),
+    )
+    assert len(merged) == 4
+
+
+def test_identity_ignores_the_generated_id_and_trailing_slash() -> None:
+    assert _candidate_claim_identity(_finding("candidate:one")) == _candidate_claim_identity(
+        _finding("candidate:two")
+    )
+    assert _candidate_claim_identity(
+        _finding("candidate:one", url="http://target.test/module/")
+    ) == _candidate_claim_identity(
+        _finding("candidate:two", url="http://target.test/module")
+    )
+
+
+def test_a_row_without_a_target_falls_back_to_its_own_id() -> None:
+    row = _finding("candidate:tech-1", url="", param="", category="technology")
+    assert _candidate_claim_identity(row) == "candidate:tech-1"
+    merged = _merge_candidate_findings((), (row, _finding("candidate:tech-2", url="", param="", category="technology")))
+    assert len(merged) == 2, "two id-less observations stay two rows"
+
+
+def test_a_worker_assessment_records_input_points() -> None:
+    """A6/A7 wiring: the production commit path must feed the coverage read model.
+
+    ``build_input_coverage`` / ``build_class_coverage`` / ``applicability`` all
+    read ``input_points`` from the ``web_surface.assessed`` payload, and only the
+    deterministic probe path wrote them -- so the worker path (the one every real
+    run takes) recorded none and coverage read 0.
+    """
+
+    from netsec_control_plane.app_helpers import (
+        _input_points_from_web_surface,
+        _serialized_input_points,
+    )
+    from netsec_v2_contracts import WebSurface
+
+    surface = WebSurface(
+        urls=("http://target.test/search?q=test&page=1",),
+        api_endpoints=("http://target.test/api/items?id=7",),
+        upload_endpoints=("http://target.test/upload",),
+    )
+
+    points = _input_points_from_web_surface(surface)
+    rows = _serialized_input_points(points)
+
+    assert rows, "a worker surface with parameters must yield input points"
+    names = {(row["endpoint"], row["location"], row["name"]) for row in rows}
+    assert any(name == "q" or name == "page" for _endpoint, _location, name in names)
+    assert all(row["endpoint"].startswith("http://target.test") for row in rows)
+    # Every row carries where it came from, so coverage stays auditable.
+    assert all(row["source_ref"] for row in rows)

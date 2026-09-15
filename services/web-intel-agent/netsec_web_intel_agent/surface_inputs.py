@@ -122,6 +122,11 @@ def inputs_from_url(url: str, *, source_ref: str = "") -> tuple[SurfaceInput, ..
     text = str(url or "").strip()
     if not text:
         return ()
+    # Every input point must name where it came from (review 03 §4.2).  When the
+    # caller does not name a source, the URL it was parsed out of *is* the
+    # source: an untraceable row is exactly what makes a coverage reading
+    # unauditable.
+    source_ref = str(source_ref or text)
     try:
         parsed = urlparse(text)
     except ValueError:
@@ -339,6 +344,9 @@ def inputs_from_path(url: str, *, source_ref: str = "") -> tuple[SurfaceInput, .
     parsed = urlparse(str(url or ""))
     if not parsed.scheme or not parsed.netloc:
         return ()
+    # Same rule as the query-parameter path: an unnamed source defaults to the
+    # observation this row was derived from.
+    source_ref = str(source_ref or url)
     endpoint = f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}"
     found: list[SurfaceInput] = []
     for segment in [part for part in parsed.path.split("/") if part]:

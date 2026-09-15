@@ -872,6 +872,70 @@ def _merge_contract_rows(existing: Iterable[Any], incoming: Iterable[Any], *, ke
             merged[row_key] = row
     return tuple(merged.values())
 
+
+def _candidate_claim_identity(row: Any) -> str:
+    """Identity of a *claim*, not of the row that happens to carry it.
+
+    ``finding_id`` is minted per assessment, so merging by it appends the same
+    real-world candidate every time the surface is re-assessed: measured on the
+    r11 acceptance run, 61 committed candidate findings were only **37 unique**
+    claims -- 13 identities were duplicated, contributing 24 extra rows (+39%)
+    that then inflated coverage, risk summaries and the report.
+
+    The claim identity is what the judgement ledger keys on -- target + input +
+    class -- so the same tuple is one claim no matter how many times it is
+    re-described.  Rows without a target fall back to their own id, which is the
+    only identity they have.
+    """
+
+    url = str(getattr(row, "url", "") or getattr(row, "endpoint", "") or "").strip().rstrip("/")
+    category = str(
+        getattr(row, "category", "") or getattr(row, "vulnerability_class", "") or ""
+    ).strip().casefold()
+    if not url:
+        return str(getattr(row, "finding_id", "") or "").strip().casefold()
+    param = str(getattr(row, "param", "") or "").strip().casefold()
+    method = str(getattr(row, "method", "") or "").strip().upper()
+    return f"{url.casefold()}|{method}|{param}|{category}"
+
+
+def _merge_candidate_findings(
+    existing: Iterable[Any],
+    incoming: Iterable[Any],
+) -> tuple[Any, ...]:
+    """Merge candidate findings by claim identity, keeping the existing row.
+
+    The row that is already committed keeps its ``finding_id`` (evidence that
+    cited the old id stays resolvable) and gains the new row's evidence refs and
+    any field it was missing.  A restatement therefore *enriches* one claim
+    instead of adding another.
+    """
+
+    merged: dict[str, Any] = {}
+    for row in (*tuple(existing), *tuple(incoming)):
+        identity = _candidate_claim_identity(row)
+        if not identity:
+            continue
+        current = merged.get(identity)
+        if current is None:
+            merged[identity] = row
+            continue
+        incoming_refs = tuple(getattr(row, "evidence_refs", ()) or ())
+        existing_refs = tuple(getattr(current, "evidence_refs", ()) or ())
+        updates: dict[str, Any] = {}
+        union_refs = tuple(dict.fromkeys((*existing_refs, *incoming_refs)))
+        if union_refs != existing_refs:
+            updates["evidence_refs"] = union_refs
+        for field in ("title", "validation_plan", "param", "method", "channel_type"):
+            if not getattr(current, field, "") and getattr(row, field, ""):
+                updates[field] = getattr(row, field)
+        if updates:
+            try:
+                merged[identity] = current.model_copy(update=updates)
+            except Exception:  # noqa: BLE001 - a merge must never drop the row
+                merged[identity] = current
+    return tuple(merged.values())
+
 def _merge_agent_web_surfaces(current: WebSurface, incoming: WebSurface) -> WebSurface:
     # Model-authored assessment rows spell the same component in several ways
     # ("Apache 2.4.25", "Apache/2.4.25 (Debian)").  Canonicalise before merging
@@ -1733,7 +1797,6 @@ def _derive_probe_input_points(probe_run: Any) -> tuple[Any, ...]:
     from netsec_web_intel_agent.surface_inputs import (
         SurfaceInput,
         build_input_inventory,
-        inputs_from_html,
         inputs_from_url,
     )
 
@@ -1786,6 +1849,71 @@ def _derive_probe_input_points(probe_run: Any) -> tuple[Any, ...]:
     return tuple(bounded)
 
 
+def _input_points_from_web_surface(surface: Any) -> tuple[Any, ...]:
+    """Input points a *worker* assessment implies (design review 03 §4.2).
+
+    The coverage read model (``reporting._recorded_input_points`` →
+    ``build_input_coverage`` / ``build_class_coverage`` / ``applicability``)
+    reads ``input_points`` from the ``web_surface.assessed`` payload, but only
+    the deterministic probe path ever wrote them.  An assessment committed from
+    a worker's structured output -- the path every production run takes --
+    recorded none, so input coverage would read 0 no matter how many forms,
+    parameters and upload controls the worker had actually seen.
+
+    Only what the surface itself reports is used: the URLs it observed and the
+    paths/endpoints it recorded.  Nothing is guessed from names, and there is no
+    HTML here (a worker report carries no raw documents); the probe path remains
+    the source for form/upload detail.
+    """
+
+    from netsec_web_intel_agent.surface_inputs import (  # noqa: PLC0415 - optional extra
+        build_input_inventory,
+        inputs_from_url,
+    )
+
+    candidate_urls: list[str] = []
+    for value in (
+        *tuple(getattr(surface, "urls", ()) or ()),
+        *tuple(getattr(surface, "api_endpoints", ()) or ()),
+        *tuple(getattr(surface, "upload_endpoints", ()) or ()),
+    ):
+        text = str(value or "").strip()
+        if text and text not in candidate_urls:
+            candidate_urls.append(text)
+    collected = list(build_input_inventory(urls=candidate_urls))
+    if not collected:
+        for url in candidate_urls:
+            collected.extend(inputs_from_url(url))
+    seen: set[tuple[str, str, str, str]] = set()
+    bounded: list[Any] = []
+    for item in collected:
+        if item.unit_key in seen:
+            continue
+        seen.add(item.unit_key)
+        bounded.append(item)
+        if len(bounded) >= MAX_RECORDED_INPUT_POINTS:
+            break
+    return tuple(bounded)
+
+
+def _serialized_input_points(items: Iterable[Any]) -> list[dict[str, Any]]:
+    """Payload form of an input-point inventory (one shape for every producer)."""
+
+    return [
+        {
+            "endpoint": item.endpoint,
+            "method": item.method,
+            "location": item.location,
+            "name": item.name,
+            "declared_type": item.declared_type,
+            "required": item.required,
+            "is_token": item.is_token,
+            "source_ref": item.source_ref,
+        }
+        for item in items
+    ]
+
+
 def _record_web_surface_probe_assessment(
     *,
     store: ControlPlaneStore,
@@ -1826,19 +1954,7 @@ def _record_web_surface_probe_assessment(
         # model used to describe only *where pages are*, never *where a value can
         # be supplied*, which is why hypotheses had to be guessed from field
         # mappings and path names (design review 03 §4.2, ledger A6).
-        "input_points": [
-            {
-                "endpoint": item.endpoint,
-                "method": item.method,
-                "location": item.location,
-                "name": item.name,
-                "declared_type": item.declared_type,
-                "required": item.required,
-                "is_token": item.is_token,
-                "source_ref": item.source_ref,
-            }
-            for item in _derive_probe_input_points(probe_run)
-        ],
+        "input_points": _serialized_input_points(_derive_probe_input_points(probe_run)),
         "agent_context_fingerprint": agent_context.context_fingerprint,
         "agent_context_role": agent_context.agent_role,
         "warnings": list(probe_run.warnings),
@@ -1925,12 +2041,10 @@ def _record_web_surface_probe_assessment(
     )
     model_findings = _with_validation_plans(probe_run.candidate_findings, surface=probe_run.web_surface)
     deterministic_findings = _derive_candidate_findings_from_web_surface(probe_run.web_surface)
-    merged_findings = tuple(
-        _merge_contract_rows(
-            existing.candidate_findings if existing else (),
-            _merge_contract_rows(model_findings, deterministic_findings, key="finding_id"),
-            key="finding_id",
-        )
+    # Merge by claim identity, not by the per-assessment ``finding_id``.
+    merged_findings = _merge_candidate_findings(
+        existing.candidate_findings if existing else (),
+        (*model_findings, *deterministic_findings),
     )
     merged_evidence_refs = tuple(
         _merge_contract_rows(

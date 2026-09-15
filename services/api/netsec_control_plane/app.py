@@ -474,6 +474,9 @@ from .app_helpers import (
     _load_report_language,
     _merge_agent_web_surfaces,
     _merge_contract_rows,
+    _merge_candidate_findings,
+    _input_points_from_web_surface,
+    _serialized_input_points,
     _mission_conversation_graph_run_id,
     _mission_conversation_id,
     _mission_knowledge_selection,
@@ -10678,8 +10681,10 @@ def _process_web_agent_report(
         relations=tuple(
             _dedupe_asset_relations((*(previous.relations if previous else ()), *incoming_relations))
         ),
-        candidate_findings=_merge_contract_rows(
-            previous.candidate_findings if previous else (), incoming_findings, key="finding_id"
+        # Claim identity, not the per-report ``finding_id``: re-describing the
+        # same candidate must enrich one claim instead of appending another.
+        candidate_findings=_merge_candidate_findings(
+            previous.candidate_findings if previous else (), incoming_findings
         ),
         evidence_refs=_merge_contract_rows(
             previous.evidence_refs if previous else (), incoming_evidence, key="evidence_id"
@@ -10692,6 +10697,17 @@ def _process_web_agent_report(
             "worker_kind": task.worker_kind,
             "target_binding_enforced": True,
             "coverage": list(raw_assessment.get("coverage") or ()),
+            # The coverage read model (input coverage → class coverage →
+            # applicability) reads this from the event, and this path is the one
+            # every production run takes: without it the readings were 0 however
+            # much surface the worker had reported (ledger A6/A7).
+            "input_points": _serialized_input_points(
+                _input_points_from_web_surface(
+                    _merge_agent_web_surfaces(
+                        previous.web_surface if previous else WebSurface(), incoming_surface
+                    )
+                )
+            ),
         },
     )
     assessed_event = active_store.list_events(engagement_id)[-1]
@@ -23417,4 +23433,3 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
