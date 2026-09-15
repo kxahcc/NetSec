@@ -40,6 +40,7 @@ from .workspace_state_engine import (
 )
 from .agent_actions import collect_agent_action_candidates
 from .endpoint_coverage import MAX_UNPROBED_LISTED, build_endpoint_coverage
+from .input_coverage import build_input_coverage
 from .judgement_ledger import (
     CLAIM_KIND_FINDING as LEDGER_KIND_FINDING,
     STATUS_ACCEPTED as LEDGER_STATUS_ACCEPTED,
@@ -530,6 +531,20 @@ def build_engagement_report(
     metrics["endpoint_discovered_count"] = endpoint_coverage["discovered_count"]
     metrics["endpoint_probed_count"] = endpoint_coverage["probed_count"]
     metrics["endpoint_unprobed_count"] = endpoint_coverage["unprobed_count"]
+    # Input-point coverage (design review 03 §4.3): "we requested the endpoint"
+    # is not "we supplied a value to every input point we found".
+    _input_coverage = build_input_coverage(
+        events,
+        extra_urls=(
+            tuple(assessment.web_surface.urls)
+            if assessment is not None
+            else ()
+        ),
+    )
+    metrics["input_discovered_count"] = _input_coverage["discovered_count"]
+    metrics["input_tested_count"] = _input_coverage["tested_count"]
+    metrics["input_untested_count"] = _input_coverage["untested_count"]
+    metrics["input_untested_reason"] = _input_coverage["untested_reason"]
     # One source of truth for "how many findings were confirmed".
     #
     # The summary section row is built from the *assessment* (`confirmed` /

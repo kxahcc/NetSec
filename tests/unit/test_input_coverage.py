@@ -1,0 +1,54 @@
+"""Input-point coverage read model (design review 03 §4.3)."""
+
+from __future__ import annotations
+
+from netsec_control_plane.input_coverage import build_input_coverage
+
+
+class _Event:
+    def __init__(self, event_type: str, payload: dict) -> None:
+        self.event_type = event_type
+        self.payload = payload
+
+
+def test_discovered_parameters_without_a_request_are_untested() -> None:
+    events = (
+        # A crawled URL is a discovery, not proof that a value was supplied.
+        _Event("agent_runtime.tool_loop_turn_recorded", {"observed_urls": ["http://h/item?id=1&name=x"]}),
+        _Event(
+            "agent_runtime.tool_call_completed",
+            {"arguments": {"url": "http://h/item?id=1"}},
+        ),
+    )
+    coverage = build_input_coverage(events)
+    assert coverage["discovered_count"] == 2
+    assert coverage["tested_count"] == 1
+    assert coverage["untested_count"] == 1
+    assert coverage["untested"][0]["param"] == "name"
+    assert coverage["untested_reason"] == "not_attempted"
+
+
+def test_probe_output_counts_as_a_request() -> None:
+    """The deterministic web-surface probe really issues its URLs, so its
+    assessment is request evidence -- the same convention ``endpoint_coverage``
+    already uses."""
+
+    coverage = build_input_coverage(
+        (_Event("web_surface.assessed", {"urls": ["http://h/item?id=1&name=x"]}),)
+    )
+    assert coverage["discovered_count"] == 2
+    assert coverage["tested_count"] == 2
+    assert coverage["untested_count"] == 0
+
+
+def test_endpoint_without_query_contributes_nothing() -> None:
+    events = (_Event("agent_runtime.tool_call_completed", {"arguments": {"url": "http://h/"}}),)
+    coverage = build_input_coverage(events)
+    assert coverage["discovered_count"] == 0
+    assert coverage["untested_count"] == 0
+
+
+def test_extra_urls_expand_the_inventory() -> None:
+    coverage = build_input_coverage((), extra_urls=["http://h/search?q=abc&lang=en"])
+    assert coverage["discovered_count"] == 2
+    assert {row["param"] for row in coverage["untested"]} == {"q", "lang"}
