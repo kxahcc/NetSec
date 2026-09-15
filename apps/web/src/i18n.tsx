@@ -5,6 +5,9 @@ import { GENERATED_EN, GENERATED_ZH } from "./locales/generated";
 import { RUNTIME_KNOWLEDGE_EN, RUNTIME_KNOWLEDGE_ZH } from "./locales/runtimeKnowledge";
 import { REVIEW_EN, REVIEW_ZH } from "./locales/reviewLabels";
 import { ASM_DEPTH_EN, ASM_DEPTH_ZH } from "./locales/asmDepth";
+// Stage prefixes are pipeline proper nouns: declared once, never localized
+// (see product/stage-labels.ts and scripts/check-stage-labels.mjs).
+import { STAGE_PREFIX } from "./product/stage-labels";
 
 export type Locale = "zh-CN" | "en-US";
 export type Localizer = (
@@ -204,9 +207,9 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     "generated.judgement": "判定",
     "generated.noJudgementFeedback": "暂无判定反馈",
     "generated.remediation": "修复建议",
-    "report.level.mission_asm": "Recon",
-    "report.level.mission_host": "Host",
-    "report.level.project": "Proj",
+    "report.level.mission_asm": STAGE_PREFIX.recon,
+    "report.level.mission_host": STAGE_PREFIX.host,
+    "report.level.project": STAGE_PREFIX.project,
     "generated.noProjectsYet": "暂无项目。可从目标与授权或 Agent 对话创建。",
     "generated.selectProjectToViewTasks": "请选择左侧项目查看其任务。",
     "generated.deleteMissionConfirm": "归档任务 {value1} 的会话？项目与审计历史会保留。",
@@ -1821,9 +1824,9 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     "generated.judgement": "Judgement",
     "generated.noJudgementFeedback": "No judgement feedback yet",
     "generated.remediation": "Remediation",
-    "report.level.mission_asm": "Recon",
-    "report.level.mission_host": "Host",
-    "report.level.project": "Proj",
+    "report.level.mission_asm": STAGE_PREFIX.recon,
+    "report.level.mission_host": STAGE_PREFIX.host,
+    "report.level.project": STAGE_PREFIX.project,
     "generated.noProjectsYet": "No projects yet. Create one from Targets & Authorization or an Agent conversation.",
     "generated.selectProjectToViewTasks": "Select a project on the left to view its tasks.",
     "generated.deleteMissionConfirm": "Archive the conversation of {value1}? The project and audit history are kept.",

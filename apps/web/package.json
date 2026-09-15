@@ -6,7 +6,8 @@
     "dev": "vite",
     "check:i18n": "node scripts/check-i18n.mjs",
     "check:conversation": "node scripts/check-conversation-copy.mjs",
-    "build": "npm run check:i18n && npm run check:conversation && vite build",
+    "check:stage-labels": "node scripts/check-stage-labels.mjs",
+    "build": "npm run check:i18n && npm run check:conversation && npm run check:stage-labels && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
