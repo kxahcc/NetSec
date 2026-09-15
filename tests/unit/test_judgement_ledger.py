@@ -618,6 +618,28 @@ def test_a_later_opening_cannot_walk_a_claim_back() -> None:
     assert record.status == STATUS_REFUTED
 
 
+def test_a_thinner_opening_cannot_erase_a_declared_class() -> None:
+    """Claims are opened by one event and described by another, in either order."""
+
+    described = _Event(
+        "agent_runtime.worker_reported",
+        {
+            "task_id": "task-1",
+            "metadata": {
+                "agent_work_orders": [
+                    {"id": "work_order:wo-1", "channel_type": "sql_injection"}
+                ]
+            },
+        },
+    )
+    ref_only = _registration_turn(refs={"work_order_refs": ["work_order:wo-1"]})
+
+    for events in ((described, ref_only), (ref_only, described)):
+        record = ledger_from_events(events).record_for_claim("work_order:wo-1")
+        assert record is not None
+        assert record.claim_class == "sql_injection"
+
+
 def test_channel_terminal_states_separates_openings_from_verdicts() -> None:
     from netsec_control_plane.workspace_state import (
         Channel,

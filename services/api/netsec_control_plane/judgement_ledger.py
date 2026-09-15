@@ -710,6 +710,21 @@ _DECLARED_STATUS_RANK: dict[str, int] = {
 }
 
 
+def _declares_more_facts(previous: JudgementRecord, registration: Mapping[str, Any]) -> bool:
+    """True when this opening knows something the recorded one did not.
+
+    Claims are opened in one event and described in another (the ref list and
+    the object that carries the class), and the two orders both occur, so a
+    second opening at the same status must not replace a declared class with
+    `unclassified` or drop a target.
+    """
+
+    category = str(registration.get("category") or "")
+    if previous.claim_class in {"", UNCLASSIFIED} and category not in {"", UNCLASSIFIED}:
+        return True
+    return not previous.target and bool(str(registration.get("target") or ""))
+
+
 def _ingest_channel_registrations(
     ledger: JudgementLedger,
     body: Mapping[str, Any],
@@ -748,8 +763,9 @@ def _ingest_channel_registrations(
                 previous.claim_class == str(registration.get("category") or "")
                 and previous.target == str(registration.get("target") or "")
             )
-            if new_rank == old_rank and same_facts:
-                continue
+            if new_rank == old_rank:
+                if same_facts or not _declares_more_facts(previous, registration):
+                    continue
         history = (
             (
                 {

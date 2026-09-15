@@ -30,7 +30,7 @@ from .workspace_state import (
     apply_channel_transition,
 )
 from .host_phase_policy import legal_phase_transitions_for
-from .claim_registry import is_registration_source
+from .claim_registry import declared_claim_facts, is_registration_source
 from .evidence_promotion import (
     judgements_to_workspace_effects,
     tool_envelope_to_evidence_fact,
@@ -600,6 +600,16 @@ def build_workspace_state_from_events(
     """
     state = WorkspaceState(engagement_id=engagement_id)
     registration_problems: list[str] = []
+    # One pass to collect every claim fact the run declared.  A channel is
+    # typically opened by one event (the ref) and described by another (the
+    # object that carries its class), so the map has to span the whole run
+    # before the fold starts -- otherwise the channel is seeded `unclassified`
+    # and the required validation depth is looked up for the wrong class.
+    declared_claims: dict[str, dict[str, str]] = {}
+    for event in events:
+        payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        for claim_id, facts in declared_claim_facts(payload).items():
+            declared_claims.setdefault(claim_id, {}).update(facts)
     for event in events:
         payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
         raw_channels = payload.get("attack_channels")
@@ -607,7 +617,7 @@ def build_workspace_state_from_events(
             for raw_channel in raw_channels:
                 if isinstance(raw_channel, Mapping):
                     registration_problems.extend(channel_registration_problems([raw_channel]))
-        state = apply_legacy_event_refs(state, event)
+        state = apply_legacy_event_refs(state, event, declared=declared_claims)
         state = apply_event(state, event)
 
         for envelope in _tool_envelope_mappings(event):

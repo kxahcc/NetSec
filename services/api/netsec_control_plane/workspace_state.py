@@ -341,12 +341,24 @@ def _refs(value: Any) -> tuple[str, ...]:
     return tuple(out)
 
 
-def apply_legacy_event_refs(state: WorkspaceState, event: Mapping[str, Any]) -> WorkspaceState:
+def apply_legacy_event_refs(
+    state: WorkspaceState,
+    event: Mapping[str, Any],
+    *,
+    declared: Mapping[str, Mapping[str, str]] | None = None,
+) -> WorkspaceState:
     """Project legacy graph state refs into the shared workspace view.
 
     This is intentionally read-only with respect to execution: it only seeds
     channels/hypotheses/evidence from existing graph refs. It never drives the
     legacy graph and never changes its authoritative state.
+
+    ``declared`` is the run-wide claim-fact map (``build_workspace_state_from_events``
+    builds it in one pass over the events).  A channel is usually *opened* in one
+    event and *declared* in another -- the tool-loop progress event carries the
+    refs while the worker report carries the work-order objects -- so a per-event
+    lookup alone would leave the channel `unclassified` and pick the wrong
+    required validation depth.
     """
     payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
     if not payload:
@@ -355,10 +367,12 @@ def apply_legacy_event_refs(state: WorkspaceState, event: Mapping[str, Any]) -> 
     # Categories and targets come from the objects the producer declared, never
     # from the id text (see ``claim_registry``): renaming a claim must not change
     # what it is, because the category picks the required validation depth.
-    declared = declared_claim_facts(payload)
+    facts: Mapping[str, Mapping[str, str]] = (
+        declared if declared is not None else declared_claim_facts(payload)
+    )
 
     def declared_category(claim_id: str) -> str:
-        return str((declared.get(claim_id) or {}).get("category") or UNCLASSIFIED)
+        return str((facts.get(claim_id) or {}).get("category") or UNCLASSIFIED)
 
     for item in payload.get("attack_channels") or ():
         if not isinstance(item, Mapping):
@@ -387,7 +401,7 @@ def apply_legacy_event_refs(state: WorkspaceState, event: Mapping[str, Any]) -> 
                 Channel(
                     channel_id=ref,
                     category=declared_category(ref),
-                    target=str((declared.get(ref) or {}).get("target") or ""),
+                    target=str((facts.get(ref) or {}).get("target") or ""),
                     status=CANDIDATE,
                     validation_depth=VALIDATION_NONE,
                     seed_source=key,
@@ -401,7 +415,7 @@ def apply_legacy_event_refs(state: WorkspaceState, event: Mapping[str, Any]) -> 
                 new_state.channels[ref] = Channel(
                     channel_id=ref,
                     category=declared_category(ref),
-                    target=str((declared.get(ref) or {}).get("target") or ""),
+                    target=str((facts.get(ref) or {}).get("target") or ""),
                     status=CANDIDATE,
                     validation_depth=VALIDATION_EVIDENCE_ONLY,
                     seed_source=key,
