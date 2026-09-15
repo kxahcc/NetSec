@@ -52,3 +52,26 @@ def test_extra_urls_expand_the_inventory() -> None:
     coverage = build_input_coverage((), extra_urls=["http://h/search?q=abc&lang=en"])
     assert coverage["discovered_count"] == 2
     assert {row["param"] for row in coverage["untested"]} == {"q", "lang"}
+
+
+def test_form_inputs_join_the_same_inventory() -> None:
+    """A form field derived by the surface model is part of the same count as a
+    query parameter (design review 03 §4.2/4.3)."""
+
+    coverage = build_input_coverage(
+        (_Event("agent_runtime.tool_call_completed", {"arguments": {"url": "http://h/search?q=1"}}),),
+        extra_inputs=[
+            {
+                "endpoint": "http://h/comment",
+                "method": "POST",
+                "location": "body_form",
+                "name": "body",
+                "source_ref": "ev_form",
+            }
+        ],
+    )
+    assert coverage["discovered_count"] == 2
+    assert coverage["tested_count"] == 1
+    untested = {row["param"]: row for row in coverage["untested"]}
+    assert untested["body"]["location"] == "body_form"
+    assert untested["body"]["method"] == "POST"

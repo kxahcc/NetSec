@@ -66,16 +66,22 @@ def build_input_coverage(
     events: Sequence[Any],
     *,
     extra_urls: Iterable[str] = (),
+    extra_inputs: Iterable[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """Input-point coverage from recorded requests.
 
     ``events`` may be event objects or stored event mappings; anything without a
     recognisable ``event_type``/``payload`` pair is ignored rather than guessed
     at.
+
+    ``extra_inputs`` accepts input points the surface model derived from
+    documents (``{"endpoint", "method", "location", "name"}``), so a form field
+    is part of the same inventory as a query parameter instead of living in a
+    parallel count.
     """
 
-    discovered: dict[tuple[str, str], str] = {}
-    tested: dict[tuple[str, str], str] = {}
+    discovered: dict[tuple[str, str, str, str], str] = {}
+    tested: dict[tuple[str, str, str, str], str] = {}
     for event in events:
         event_type = str(
             getattr(event, "event_type", None)
@@ -98,20 +104,52 @@ def build_input_coverage(
         }
         for url in _iter_urls(body):
             for endpoint, param in _pairs(url):
-                discovered.setdefault((endpoint, param), url)
+                key = (endpoint, "GET", "query", param)
+                discovered.setdefault(key, url)
                 if is_request:
-                    tested[(endpoint, param)] = url
+                    tested[key] = url
     for url in extra_urls:
         for endpoint, param in _pairs(str(url)):
-            discovered.setdefault((endpoint, param), str(url))
+            discovered.setdefault((endpoint, "GET", "query", param), str(url))
+    for item in extra_inputs:
+        endpoint = str(item.get("endpoint") or "")
+        name = str(item.get("name") or "")
+        if not endpoint or not name:
+            continue
+        key = (
+            endpoint,
+            str(item.get("method") or "GET").upper(),
+            str(item.get("location") or "query"),
+            name,
+        )
+        discovered.setdefault(key, str(item.get("source_ref") or ""))
+        if key in tested:
+            continue
+        # A form/JSON field is only "tested" when a recorded request actually
+        # carried it; presence of the field name alone is not a value.
+        for candidate, url in tuple(tested.items()):
+            if candidate[0] == endpoint and candidate[3] == name:
+                tested[key] = url
 
     untested = sorted(
-        (endpoint, param, discovered[(endpoint, param)])
-        for (endpoint, param) in discovered.keys() - tested.keys()
+        (
+            endpoint,
+            method,
+            location,
+            param,
+            discovered[(endpoint, method, location, param)],
+        )
+        for (endpoint, method, location, param) in discovered.keys() - tested.keys()
     )
     rows = [
-        {"endpoint": endpoint, "param": param, "observed_url": url}
-        for endpoint, param, url in untested[:MAX_LISTED]
+        {
+            "endpoint": endpoint,
+            "method": method,
+            "location": location,
+            "param": param,
+            "observed_url": url,
+        }
+        for endpoint, method, location, param, url in untested[:MAX_LISTED]
     ]
     return {
         "schema_version": INPUT_COVERAGE_SCHEMA_VERSION,
