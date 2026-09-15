@@ -605,6 +605,20 @@ def build_engagement_report(
     metrics["narrowed_with_reason_ratio"] = _applicability["narrowed_with_reason_ratio"]
     metrics["zero_model_units_run"] = _applicability["zero_model_units_run"]
     metrics["applicability_unreviewed_unit_count"] = _applicability["unreviewed_unit_count"]
+    # Skill contract (Wave 6): recommendations/rejections must be the model's,
+    # with a basis, and "no contract at all" is an alarm rather than a zero.
+    metrics["skill_contract_turn_count"] = _ledger_summary_for_coverage.get(
+        "skill_contract_turn_count", 0
+    )
+    metrics["recommended_with_basis_ratio"] = _ledger_summary_for_coverage.get(
+        "recommended_with_basis_ratio", 1.0
+    )
+    metrics["rejected_with_reason_ratio"] = _ledger_summary_for_coverage.get(
+        "rejected_with_reason_ratio", 1.0
+    )
+    metrics["zero_skill_contract_turns"] = _ledger_summary_for_coverage.get(
+        "zero_skill_contract_turns", True
+    )
     # One source of truth for "how many findings were confirmed".
     #
     # The summary section row is built from the *assessment* (`confirmed` /

@@ -2635,6 +2635,14 @@ def _initial_messages_parts(
                             "未判读样例："
                             + _json.dumps(unreviewed[:3], ensure_ascii=False)[:600]
                         )
+            # Skill contract (review 06 §4.1): the model states what it was
+            # required/recommended/loaded/rejected for this turn.  The platform
+            # deliberately does not pick skills on the model's behalf.
+            guidance_lines.append(
+                "技能契约：请在本轮结构化输出 metadata 里给出 skill_contract = "
+                "{required[], recommended[{skill, basis}], loaded[], rejected[{skill, reason}]}。"
+                "推荐必须写依据（引用的观察事实/证据），拒绝必须写理由；没有可推荐的技能就留空数组。"
+            )
             if guidance_lines:
                 dynamic_messages.append(
                     {

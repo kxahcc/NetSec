@@ -455,6 +455,7 @@ class JudgementRecord(BaseModel):
     #: judgement (review 03 §4.10).  One ledger, two record types.
     record_type: str = "judgement"
     applicability: dict[str, Any] | None = None
+    skill_contract: dict[str, Any] | None = None
     #: ``declared`` when the producer named the claim (channel/finding id);
     #: ``hashed`` when the id had to be derived from the claim text, which is
     #: the case that makes a re-worded claim a new record (self-audit A-1).
@@ -697,6 +698,22 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
         # model with its basis (review 03 §4.10).  They live in the same ledger
         # so "who decided this" has exactly one answer.
         metadata = body.get("metadata")
+        if isinstance(metadata, Mapping) and isinstance(metadata.get("skill_contract"), Mapping):
+            # Per-turn skill contract (review 06 §4.1): the model states what it
+            # was required, recommends (with basis), loads, and rejects (with
+            # reason).  Recorded in the same ledger so "who decided" has one
+            # answer and the readings can be derived from recorded facts.
+            contract_key = f"skill_contract:{task_id or 'task'}:{len(ledger.records)}"
+            ledger.records[contract_key] = JudgementRecord(
+                claim_id=contract_key,
+                record_type="skill_contract",
+                claim_kind=CLAIM_KIND_COVERAGE,
+                claim="skill contract for this turn",
+                status=STATUS_ACCEPTED,
+                decided_by=str(metadata["skill_contract"].get("decided_by") or "model"),
+                decided_at=decided_at,
+                skill_contract=dict(metadata["skill_contract"]),
+            )
         for raw in (metadata.get("applicability_records") if isinstance(metadata, Mapping) else ()) or ():
             if not isinstance(raw, Mapping):
                 continue
@@ -801,6 +818,21 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
     applicability_records = [
         record for record in ledger.records.values() if record.record_type == "applicability"
     ]
+    skill_contracts = [
+        record for record in ledger.records.values() if record.record_type == "skill_contract"
+    ]
+    recommended = [
+        item
+        for record in skill_contracts
+        for item in ((record.skill_contract or {}).get("recommended") or ())
+        if isinstance(item, Mapping)
+    ]
+    rejected = [
+        item
+        for record in skill_contracts
+        for item in ((record.skill_contract or {}).get("rejected") or ())
+        if isinstance(item, Mapping)
+    ]
     narrowed = [
         record for record in applicability_records if (record.applicability or {}).get("narrowed")
     ]
@@ -827,6 +859,28 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
         "schema_version": LEDGER_SCHEMA_VERSION,
         "claim_count": len(ledger.records),
         "applicability_record_count": len(applicability_records),
+        "skill_contract_turn_count": len(skill_contracts),
+        "recommended_skill_count": len(recommended),
+        "recommended_with_basis_ratio": (
+            round(
+                sum(1 for item in recommended if str(item.get("basis") or "").strip())
+                / len(recommended),
+                4,
+            )
+            if recommended
+            else 1.0
+        ),
+        "rejected_skill_count": len(rejected),
+        "rejected_with_reason_ratio": (
+            round(
+                sum(1 for item in rejected if str(item.get("reason") or "").strip())
+                / len(rejected),
+                4,
+            )
+            if rejected
+            else 1.0
+        ),
+        "zero_skill_contract_turns": not skill_contracts,
         "model_authored_unit_count": len(applicability_records),
         "narrowed_unit_count": len(narrowed),
         "narrowed_with_reason_ratio": (
