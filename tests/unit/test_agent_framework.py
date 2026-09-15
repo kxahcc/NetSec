@@ -3325,7 +3325,37 @@ def test_engagement_graph_does_not_rematerialize_stage1_tasks_when_context_refs_
         if event.event_type == "agent_runtime.task_created"
         and event.payload.get("source") == "agent_framework_service_handler"
     ]
-    assert {event.payload["task"]["task_id"] for event in final_tasks} == initial_ids
+    # The invariant is "no node re-materializes work it already created", not
+    # "the task set never changes": the first pass is capped at ``max_nodes=4``,
+    # so a later ``graph:run`` may legitimately reach a node the first pass never
+    # touched and materialize ITS work.  Measured on the runs that made this test
+    # look flaky: initial = {(web_surface_assessment, web_surface): 2},
+    # final = same two + {(stage1_summary, attack_correlator): 1} -- the same two
+    # web_surface ids in both passes, plus genuinely new work for a new node.
+    # What must never happen is a (node, worker_kind) that already materialized
+    # work materializing *more* of it.
+    def _by_node(events):
+        from collections import Counter as _Counter
+
+        return _Counter(
+            (
+                (event.payload["task"].get("metadata") or {}).get("graph_node_id"),
+                event.payload["task"].get("worker_kind"),
+            )
+            for event in events
+        )
+
+    initial_by_node = _by_node(initial_tasks)
+    final_by_node = _by_node(final_tasks)
+    grew = {
+        key: (count, final_by_node.get(key, 0))
+        for key, count in initial_by_node.items()
+        if final_by_node.get(key, 0) > count
+    }
+    assert not grew, f"a node re-materialized work it had already created: {grew}"
+    final_ids = [event.payload["task"]["task_id"] for event in final_tasks]
+    assert initial_ids <= set(final_ids), "an already-created task disappeared"
+    assert len(final_ids) == len(set(final_ids)), "the same task id was created twice"
 
 
 @pytest.mark.skip(reason="V2-D graph backend now records service_handler_executed for non-production handler modes")
