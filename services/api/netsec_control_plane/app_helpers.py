@@ -7787,16 +7787,16 @@ def _evidence_lifecycle_counts(
     # 19 accepted judgements, level missing on all of them, so the strict
     # level-bearing gate reported 0 and the whole evidence chain looked empty).
     # The level-bearing subset stays visible as its own figure.
+    accepted_statuses = {"accepted", "supported", "valid", "completed", "verified", "proven"}
     accepted_any = _dedupe_preserve_order(
         [
-            str(judgement.get("ref") or judgement.get("evidence_id") or judgement.get("finding_id") or "").strip()
+            ref
             for judgement in judgements
-            if str(judgement.get("information_source") or "").strip().lower() == "observation"
+            if _judgement_is_observation_evidence(judgement)
             and str(judgement.get("status") or judgement.get("decision") or "").strip().lower()
-            in {"accepted", "supported", "valid", "completed", "verified", "proven"}
-            and str(
-                judgement.get("ref") or judgement.get("evidence_id") or judgement.get("finding_id") or ""
-            ).strip()
+            in accepted_statuses
+            for ref in (_evidence_judgement_ref(judgement),)
+            if ref
         ]
     )
     return {
@@ -8864,6 +8864,37 @@ def _derive_host_l5_impact_refs(
             refs.append(ref or _stable_host_stage_ref("l5_impact", task, node_id, json.dumps(judgement, sort_keys=True)))
     return _dedupe_preserve_order(refs)
 
+_EVIDENCE_JUDGEMENT_REF_KEYS = ("ref", "evidence_id", "finding_id", "evidence_ref", "evidence_ref_id")
+
+
+def _evidence_judgement_ref(judgement: Mapping[str, Any]) -> str:
+    """The evidence reference a judgement cites, under any of its known keys.
+
+    Measured shapes in production: ``ref``, ``evidence_id``, ``finding_id`` and
+    (r11) ``evidence_ref``.  Reading only the first three silently dropped every
+    accepted Host judgement, which is why the evidence chain read as empty while
+    SQLi/cmdi/LFI/XSS proofs were being accepted.
+    """
+
+    for key in _EVIDENCE_JUDGEMENT_REF_KEYS:
+        value = str(judgement.get(key) or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _judgement_is_observation_evidence(judgement: Mapping[str, Any]) -> bool:
+    """True when a judgement adjudicates target-bound evidence.
+
+    ``information_source`` is optional in the model's contract: when it is absent
+    the judgement is about the observation stream (knowledge citations mark
+    themselves explicitly), so absence must not disqualify it.
+    """
+
+    source = str(judgement.get("information_source") or "").strip().lower()
+    return source in {"", "observation"}
+
+
 def _host_stage_accepted_evidence_judgement_refs(
     judgements: tuple[dict[str, Any], ...],
     levels: tuple[str, ...],
@@ -8874,9 +8905,13 @@ def _host_stage_accepted_evidence_judgement_refs(
     for judgement in judgements:
         level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
         status = str(judgement.get("status") or judgement.get("decision") or "").lower()
-        information_source = str(judgement.get("information_source") or "").lower()
-        ref = str(judgement.get("ref") or judgement.get("evidence_id") or judgement.get("finding_id") or "").strip()
-        if information_source == "observation" and level in level_set and status in accepted_statuses and ref:
+        ref = _evidence_judgement_ref(judgement)
+        if (
+            _judgement_is_observation_evidence(judgement)
+            and level in level_set
+            and status in accepted_statuses
+            and ref
+        ):
             refs.append(ref)
     return _dedupe_preserve_order(refs)
 

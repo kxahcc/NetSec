@@ -77,6 +77,45 @@ def test_evidence_lifecycle_counts_accepts_unlevelled_judgements() -> None:
     assert counts["accepted_leveled"] == 1
 
 
+def test_evidence_lifecycle_counts_accepts_the_production_judgement_shape() -> None:
+    """r11 shape: ``evidence_ref`` + ``level`` and **no** ``information_source``.
+
+    Reading only ref/evidence_id/finding_id, and requiring an explicit
+    ``information_source``, made the accepted-evidence metric read 0 while SQLi /
+    cmd-injection / LFI / XSS proofs were accepted.
+    """
+
+    events = (
+        SimpleNamespace(
+            payload={
+                "evidence_judgements": [
+                    {
+                        "level": "l3_candidate",
+                        "status": "accepted",
+                        "finding_id": "candidate:dvwa-sqli-id",
+                        "evidence_ref": "ev_tool_sqli",
+                    },
+                    {
+                        "level": "l3_candidate",
+                        "status": "accepted",
+                        "finding_id": "candidate:dvwa-cmdi-ip",
+                        "evidence_ref": "ev_tool_cmdi",
+                    },
+                    {
+                        "level": "l3_candidate",
+                        "status": "needs_evidence",
+                        "finding_id": "candidate:dvwa-x",
+                        "evidence_ref": "ev_tool_x",
+                    },
+                ]
+            },
+        ),
+    )
+    counts = _evidence_lifecycle_counts(events, ())
+    assert counts["accepted"] == 2
+    assert counts["accepted_leveled"] == 2
+
+
 class _Client:
     def __init__(self, *, autonomous: bool = True) -> None:
         self.posts: list[tuple[str, dict]] = []
