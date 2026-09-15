@@ -69,12 +69,28 @@ _CAPABILITY_USAGE_EVENT_KEYS = {
 
 
 def _capability_usage_summary(events: Sequence[AgentEvent]) -> dict[str, int]:
-    """Return capability-usage counters for the H capability audit gate."""
+    """Return capability-usage counters for the H capability audit gate.
+
+    ``resource_read`` and the skill tools are *tool calls*, not dedicated event
+    types: counting only the event names left ``resource_read_count`` and
+    ``skills_selected_count`` permanently 0 for a run that made 36 resource
+    reads and 9 skill calls (r11).  Both sources are counted now.
+    """
+
     counts = {key: 0 for key in _CAPABILITY_USAGE_EVENT_KEYS.values()}
     for event in events:
         metric = _CAPABILITY_USAGE_EVENT_KEYS.get(str(event.event_type or ""))
         if metric:
             counts[metric] += 1
+            continue
+        if str(event.event_type or "") != "agent_runtime.tool_call_completed":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        tool_id = str(payload.get("tool_id") or "").strip().lower()
+        if tool_id == "resource_read":
+            counts["resource_read_count"] += 1
+        elif tool_id in {"skill_load", "skill_chain"}:
+            counts["skills_selected_count"] += 1
     return counts
 
 
@@ -1153,6 +1169,41 @@ def _scope_note_for(report_level: str, response_language: ResponseLanguage) -> s
     )
 
 
+_BARE_SCANNER_LABEL_SUFFIXES = (" - detect", " - detection", " detection")
+_BARE_SCANNER_LABELS = frozenset(
+    {
+        "tech-detect",
+        "technology detection",
+        "waf detection",
+        "cdn detection",
+        "http missing security headers",
+        "missing security headers",
+        "fingerprinthub-web-fingerprints",
+        "exposed-config",
+        "known_cve",
+    }
+)
+
+
+def _is_bare_scanner_label(title: str) -> bool:
+    """True for scanner-template / template-id labels that assert nothing.
+
+    These rows carry no target and no parameter, so they are the tool's own
+    naming rather than an observation about the engagement's assets.  A label
+    that also reports a *negative* (``WAF detected: None``) is equally empty:
+    there is nothing an operator can act on.
+    """
+
+    text = str(title or "").strip().casefold()
+    if not text:
+        return True
+    if text in _BARE_SCANNER_LABELS:
+        return True
+    if re.search(r"\b(?:none|not detected|no waf|disabled)\b", text):
+        return True
+    return any(text.endswith(suffix) for suffix in _BARE_SCANNER_LABEL_SUFFIXES)
+
+
 def _attack_surface_observations_section(
     items: tuple[Mapping[str, Any], ...],
     *,
@@ -1169,21 +1220,39 @@ def _attack_surface_observations_section(
     """
 
     zh = response_language == "zh-CN"
-    rows = [
-        {
-            "observation": str(item.get("title") or ""),
-            "category": str(item.get("category_label") or item.get("category") or ""),
-            "target": str(item.get("target") or ""),
-            "parameter": str(item.get("param") or ""),
-            "verdict": "观察（无证据、未定级）" if zh else "observation (no evidence, no verdict)",
-            "next_step": (
-                "需要升级为发现时，用工具对端点取实证并写入证据引用"
-                if zh
-                else "to promote it, probe the endpoint with a tool and bind evidence"
-            ),
-        }
-        for item in items
-    ]
+    # A scanner-template label with no target and no parameter is not an
+    # observation of *this* target.  r11's report listed rows such as
+    # "WAF Detection", "Gitignore Config - Detect", "Wappalyzer Technology
+    # Detection" and "WAF detected: None" -- tool artifacts and negative
+    # results dressed up as findings.  Exact duplicates are merged too.
+    rows: list[dict[str, str]] = []
+    seen_observations: set[tuple[str, str, str]] = set()
+    for item in items:
+        title = str(item.get("title") or "").strip()
+        target = str(item.get("target") or "").strip()
+        param = str(item.get("param") or "").strip()
+        if not title:
+            continue
+        if not target and not param and _is_bare_scanner_label(title):
+            continue
+        key = (title.casefold(), target.casefold(), param.casefold())
+        if key in seen_observations:
+            continue
+        seen_observations.add(key)
+        rows.append(
+            {
+                "observation": title,
+                "category": str(item.get("category_label") or item.get("category") or ""),
+                "target": target,
+                "parameter": param,
+                "verdict": "观察（无证据、未定级）" if zh else "observation (no evidence, no verdict)",
+                "next_step": (
+                    "需要升级为发现时，用工具对端点取实证并写入证据引用"
+                    if zh
+                    else "to promote it, probe the endpoint with a tool and bind evidence"
+                ),
+            }
+        )
     return ReportSection(
         section_id="attack_surface_observations",
         title="攻击面观测" if zh else "Attack-surface observations",
@@ -1501,24 +1570,37 @@ def _summary_section(
     host_runs: tuple[Any, ...] = (),
 ) -> ReportSection:
     confirmed = len(host_validation_findings)
-    highest = "none"
+    # ``highest_risk_level`` is the risk of what was *confirmed*; the candidate
+    # set is published separately.  Mixing the two made the r11 narrative claim
+    # "confirmed highest risk = critical" while every confirmed row was
+    # high/medium/low -- the critical came from a scanner-template class in the
+    # candidate set, not from anything this run proved.
+    highest_candidate = "none"
     for finding in candidate_findings:
         level, _basis = _risk_level_for_finding(
             getattr(finding, "category", ""), getattr(finding, "severity_signal", "")
         )
-        if _risk_rank(level) > _risk_rank(highest):
-            highest = level
+        if _risk_rank(level) > _risk_rank(highest_candidate):
+            highest_candidate = level
+    highest_confirmed = "none"
     for item in host_validation_findings:
         status = str(item.get("status") or "").lower()
         refs = " ".join(str(ref) for ref in _strings_from_any(item.get("proof_refs")))
+        # A confirmed row carries its own measured band; that band is the
+        # answer.  The ref-based ceiling below is only the fallback for rows
+        # that arrived without one.
+        declared = str(item.get("risk_level") or "").strip().lower()
+        if declared and _risk_rank(declared) > _risk_rank(highest_confirmed):
+            highest_confirmed = declared
         # completed tool-loop rows carry the same evidential weight as
         # succeeded/confirmed; an L5 impact ref raises the ceiling to high.
         if status in {"completed", "succeeded", "confirmed", "ok"}:
             if "l5_impact" in refs:
-                if _risk_rank("high") > _risk_rank(highest):
-                    highest = "high"
-            elif _risk_rank("medium") > _risk_rank(highest):
-                highest = "medium"
+                if _risk_rank("high") > _risk_rank(highest_confirmed):
+                    highest_confirmed = "high"
+            elif _risk_rank("medium") > _risk_rank(highest_confirmed):
+                highest_confirmed = "medium"
+    highest = highest_confirmed if confirmed else "none"
     stages = {
         "stage1_asm_completed": bool(candidate_findings) or any(
             event.event_type == "web_surface.assessed" for event in events
@@ -1537,6 +1619,7 @@ def _summary_section(
                     "confirmed_finding_count": confirmed,
                     "candidate_finding_count": len(candidate_findings),
                     "highest_risk_level": highest,
+                    "highest_candidate_risk_level": highest_candidate,
                     **stages,
                 }
             ]

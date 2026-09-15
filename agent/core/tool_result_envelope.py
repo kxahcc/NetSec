@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from collections.abc import Sequence
 from typing import Any
 from urllib.parse import urlparse
 
@@ -394,6 +396,20 @@ def infer_target_binding(
             if key not in merged and item.get(key) not in (None, "", []):
                 merged[key] = item.get(key)
     url = _first_url(merged)
+    if not url:
+        # Shell/native tools (kali-bash, metasploit rpc, browser probes) name
+        # their target inside the command or the request arguments instead of a
+        # structured ``url``/``target`` key.  Without this fallback those
+        # envelopes produced no target binding, so the Tool Runtime minted no
+        # observation evidence for them and a real proof (e.g. a uid=33(www-data)
+        # command-injection readback) could never be bound to a finding.
+        url = _url_from_command_text(
+            list(output.command or ()) + list(observation.command or ()),
+            [
+                *_string_values(output.request_arguments),
+                *_string_values(observation.request_arguments),
+            ],
+        )
     host = _as_text(merged.get("host") or merged.get("target") or merged.get("rhost"))
     parsed_url = urlparse(url) if url else None
     hostname = parsed_url.hostname if parsed_url else ""
@@ -771,6 +787,52 @@ def _first_url(values: dict[str, Any]) -> str:
         value = _as_text(values.get(key))
         if value.startswith(("http://", "https://")):
             return value
+    return ""
+
+
+def _string_values(values: Any) -> list[str]:
+    """Flatten a request-argument mapping into its string values."""
+
+    if not isinstance(values, dict):
+        return []
+    out: list[str] = []
+    for value in values.values():
+        if isinstance(value, str):
+            out.append(value)
+        elif isinstance(value, (list, tuple)):
+            out.extend(str(item) for item in value)
+        elif isinstance(value, dict):
+            out.extend(_string_values(value))
+        elif value is not None:
+            out.append(str(value))
+    return out
+
+
+_URL_IN_TEXT = re.compile(r"https?://[^\s\"'<>|;]+")
+
+
+def _url_from_command_text(
+    command: Sequence[str] | list[str],
+    argument_values: list[str],
+) -> str:
+    """First absolute target URL named by a shell command / request arguments.
+
+    Tool adapters that shell out (kali-bash, metasploit rpc, browser probes) put
+    the target inside the command string; the structured ``url`` key stays
+    empty.  Ordering is command first, then request-argument values, so the URL
+    the operator literally asked the tool to touch wins.
+    """
+
+    seen: set[str] = set()
+    for text in list(command) + list(argument_values):
+        for match in _URL_IN_TEXT.finditer(str(text or "")):
+            candidate = match.group(0).rstrip(".,;:)]}")
+            if candidate in seen:
+                continue
+            seen.add(candidate)
+            parsed = urlparse(candidate)
+            if parsed.netloc and not parsed.netloc.startswith("$"):
+                return candidate
     return ""
 
 

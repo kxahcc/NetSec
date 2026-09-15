@@ -243,6 +243,7 @@ from .probe_specs import CLASS_PROBE_SPECS
 
 from .capability_probe_executor import (
     discover_class_urls,
+    discover_class_urls_for_origins,
     discover_cookie_jars,
     discover_credentials,
     discover_spec_urls,
@@ -6588,6 +6589,158 @@ def _unique_terms(*values: object) -> tuple[str, ...]:
         )
     )
 
+_MAX_PROBE_URLS_PER_CLASS = 6
+
+
+def _probe_verdict_for_outcome(outcome: str) -> str:
+    """Map a deterministic probe outcome onto a channel verdict.
+
+    ``confirmed`` closes a channel as validated, ``not_confirmed`` closes it as
+    refuted, everything else stays open (a skip is not a verdict).  This is what
+    lets the Host finalize gate see closed channels instead of 38 open ones.
+    """
+
+    value = str(outcome or "").strip().lower()
+    if value == "confirmed":
+        return "confirmed"
+    if value == "not_confirmed":
+        return "refuted"
+    return ""
+
+
+def _channel_url_path(value: str) -> str:
+    """Path-only form of a channel id/target for probe-to-channel matching.
+
+    Matching on the path (query dropped) keeps a probe on
+    ``/a/b/?id=1`` attached to the channel opened for ``/a/b/`` without naming
+    any module: the control plane must not carry framework aliases.
+    """
+
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    parsed = urlparse(text if "://" in text else f"http://placeholder{text if text.startswith('/') else '/' + text}")
+    path = parsed.path or ""
+    return path.rstrip("/").casefold() or "/"
+
+
+def _close_channel_from_probe(
+    *,
+    store: Any,
+    engagement_id: str,
+    host_run: Any,
+    probe_class: str,
+    url: str,
+    outcome: str,
+    reason: str,
+    evidence_ref: Any = None,
+) -> None:
+    """Give the channel a probe touched its terminal verdict.
+
+    The deterministic probe pass produced 31 outcomes in r11 (confirmed /
+    not_confirmed / skipped) but no consumer ever mapped them onto the channel
+    journal, so all 38 host channels stayed ``in_progress``/``unresolved`` and
+    the finalize gate saw 50 un-adjudicated channels.  Matching is by the run's
+    own channel identity (target URL first, then class keywords), never by a
+    target name.
+    """
+
+    verdict = _probe_verdict_for_outcome(outcome)
+    if not verdict:
+        return
+    journal = getattr(store, "channel_journal", None)
+    if journal is None:
+        try:
+            from .channel_journal import ChannelJournalStore  # noqa: PLC0415
+
+            journal = ChannelJournalStore("runtime/state/channel-journal.json")
+        except Exception:  # noqa: BLE001 - closure is best-effort
+            return
+    try:
+        entries = [
+            entry
+            for entry in journal.list(engagement_id)
+            if str(getattr(entry, "engagement_id", "")) == engagement_id
+        ]
+    except Exception:  # noqa: BLE001
+        return
+    target = str(url or "").strip().rstrip("/").casefold()
+    target_path = _channel_url_path(url)
+    matched = None
+    for entry in entries:
+        if str(getattr(entry, "verdict", "unresolved")) in {"confirmed", "refuted"}:
+            continue
+        entry_id = str(getattr(entry, "channel_id", "")).strip().rstrip("/").casefold()
+        entry_target = str(getattr(entry, "target", "")).strip().rstrip("/").casefold()
+        if target and target in {entry_id, entry_target}:
+            matched = entry
+            break
+        if target_path and target_path != "/" and target_path in {
+            _channel_url_path(entry_id),
+            _channel_url_path(entry_target),
+        }:
+            matched = entry
+            break
+    if matched is None:
+        return
+    try:
+        journal.set_verdict(
+            engagement_id,
+            str(getattr(matched, "channel_id")),
+            verdict=verdict,  # type: ignore[arg-type]
+            summary=f"capability probe {probe_class}: {outcome} ({reason or 'no reason'})",
+            evidence_ref_ids=(
+                (str(getattr(evidence_ref, "evidence_id")),) if evidence_ref is not None else ()
+            ),
+            next_action=(
+                "confirmed by the deterministic probe; bind it to a finding"
+                if verdict == "confirmed"
+                else "the deterministic probe refuted this channel"
+            ),
+        )
+    except Exception:  # noqa: BLE001 - a probe verdict must never break the pass
+        return
+
+
+def _observed_web_roots(events: Iterable[Any], origin: str) -> tuple[str, ...]:
+    """Path roots (``/vulnerabilities/`` style) this run actually observed.
+
+    Probe classes may only be aimed at roots the target demonstrably exposes;
+    everything else is a guess.  Roots are derived from the same event payloads
+    the rest of the Host stage reads, so they stay target-agnostic.
+    """
+
+    origin_norm = str(origin or "").strip().rstrip("/").casefold()
+    roots: list[str] = []
+    for event in events:
+        payload = getattr(event, "payload", None)
+        if not isinstance(payload, dict):
+            continue
+        blob = json.dumps(payload, ensure_ascii=False, default=str)
+        for match in re.finditer(r"""["'](/[A-Za-z0-9_.\-/]{0,80}/)["']""", blob):
+            path = match.group(1)
+            if path.count("/") != 2:
+                # Only first-level roots (``/vulnerabilities/``) are useful for
+                # class-path construction; deeper pages are already candidates.
+                continue
+            normalized = "/" + path.strip("/") + "/"
+            if normalized not in roots:
+                roots.append(normalized)
+        if origin_norm:
+            for match in re.finditer(r"https?://[^\s\x22\x27<>]+", blob):
+                url = match.group(0)
+                split = urlparse(url)
+                if f"{split.scheme}://{split.netloc}".casefold() != origin_norm:
+                    continue
+                parts = [part for part in split.path.split("/") if part]
+                if len(parts) != 1:
+                    continue
+                normalized = "/" + parts[0] + "/"
+                if normalized not in roots:
+                    roots.append(normalized)
+    return tuple(roots[:8])
+
+
 def _host_run_capability_probe_pass(
     *,
     store: ControlPlaneStore,
@@ -6698,7 +6851,7 @@ def _host_run_capability_probe_pass(
     # Deterministic fallback: discover candidate URLs straight from events so
     # system probes never depend on whether the run seeded a channel.
     for key in CLASS_PROBE_SPECS:
-        for url in discover_class_urls(events, key):
+        for url in discover_class_urls_for_origins(events, key, origins=(origin,)):
             candidates.setdefault(key, set()).add(url)
     for key, spec in specs.items():
         # Every data-declared executable mode gets URL discovery, not just the
@@ -6709,26 +6862,35 @@ def _host_run_capability_probe_pass(
             "http_sequence",
         }:
             continue
-        for url in discover_spec_urls(events, key, spec):
+        for url in discover_spec_urls(events, key, spec, origins=(origin,)):
             candidates.setdefault(key, set()).add(url)
     # Deterministic module-profile fallback: seed class URLs from the lab
     # module index profile so probes never depend on event phrasing or on the
     # run having seeded a channel.
+    # Module-path fallback, scoped to roots the target actually exposes.  The
+    # run used to probe a fixed trio of roots (``/vulnerabilities/``,
+    # ``/modules/``, ``/challenges/``) crossed with profile names, so r11 spent
+    # 31 probes on invented paths such as ``/challenges/dom-xss/`` and
+    # ``/modules/dom_xss/`` -- none of which the target has.  Observed roots
+    # come from the URLs/paths this run already saw; an unobserved root is a
+    # guess and is not worth a request.
+    observed_roots = _observed_web_roots(events, origin)
     profile = _load_module_index_profile(_host_lab_profile_ref(host_run))
-    for name, (_category, hint) in profile.items():
-        hint_text = str(hint or name).lower()
-        if "xss" in hint_text and ("dom" in hint_text or hint_text.endswith("d")):
-            key = "dom_xss"
-        elif "weak" in hint_text or "session" in hint_text:
-            key = "weak_session"
-        elif "setup" in hint_text or "install" in hint_text:
-            key = "setup_unauth"
-        else:
-            key = _proof_channel_module_key(hint_text)
-        if key not in specs:
-            continue
-        for root in ("/vulnerabilities/", "/modules/", "/challenges/"):
-            candidates.setdefault(key, set()).add(origin.rstrip("/") + root + name + "/")
+    if observed_roots:
+        for name, (_category, hint) in profile.items():
+            hint_text = str(hint or name).lower()
+            if "xss" in hint_text and ("dom" in hint_text or hint_text.endswith("d")):
+                key = "dom_xss"
+            elif "weak" in hint_text or "session" in hint_text:
+                key = "weak_session"
+            elif "setup" in hint_text or "install" in hint_text:
+                key = "setup_unauth"
+            else:
+                key = _proof_channel_module_key(hint_text)
+            if key not in specs:
+                continue
+            for root in observed_roots:
+                candidates.setdefault(key, set()).add(origin.rstrip("/") + root + name + "/")
     # Generic language-level fallback (no per-target aliases): session/captcha/
     # setup/install style tokens only. Exact paths come from observed index
     # hrefs and events, which are the first candidate source.
@@ -6741,10 +6903,23 @@ def _host_run_capability_probe_pass(
         "setup_unauth": ("setup", "install", "setup.php", "install.php"),
     }
     for key, suffixes in _GENERIC_CLASS_SUFFIXES.items():
-        for root in ("/vulnerabilities/", "/modules/", "/challenges/"):
+        for root in observed_roots:
             for suffix in suffixes:
                 tail = suffix if suffix.endswith(".php") else suffix + "/"
                 candidates.setdefault(key, set()).add(origin.rstrip("/") + root + tail)
+    # Bounded per class: an unbounded candidate set is what let one class spend
+    # a dozen requests on guesses. Observed URLs keep their place in front.
+    for key, urls in list(candidates.items()):
+        if len(urls) <= _MAX_PROBE_URLS_PER_CLASS:
+            continue
+        ordered = sorted(
+            urls,
+            key=lambda item: (
+                0 if any(hint in item.lower() for hint in (specs.get(key) or {}).get("url_hint", ())) else 1,
+                item,
+            ),
+        )
+        candidates[key] = set(ordered[:_MAX_PROBE_URLS_PER_CLASS])
     print(
         "[capability-probe] candidates="
         + json.dumps({k: sorted(v) for k, v in candidates.items()}, ensure_ascii=False),
@@ -6762,6 +6937,16 @@ def _host_run_capability_probe_pass(
     ) -> None:
         """Append one probe record so skips and failures stay auditable."""
 
+        _close_channel_from_probe(
+            store=store,
+            engagement_id=engagement_id,
+            host_run=host_run,
+            probe_class=key,
+            url=url,
+            outcome=status,
+            reason=reason,
+            evidence_ref=evidence_ref,
+        )
         payload: dict[str, Any] = {
             "schema_version": "netsec.agent_tool_loop_turn/1",
             "task_id": f"capability_probe.{host_run.run_id}",

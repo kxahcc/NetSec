@@ -15,16 +15,73 @@ def _evaluate_block() -> str:
 
 
 def _status_nodes(status: str) -> list[tuple[int, str]]:
-    block = _evaluate_block()
+    """Node ids that emit ``_host_stage_node_execution(status=...)``.
+
+    The mapping is derived from the AST instead of "nearest preceding
+    if-node_id" text matching: a node-guarded block without an emission (a
+    coverage sweep, a probe pass) used to hijack the attribution and fail the
+    invariant for an unrelated node.
+    """
+
+    import ast
+
+    tree = ast.parse(APP)
+    target: ast.FunctionDef | None = None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == "_evaluate_host_stage_node":
+            target = node
+            break
+    assert target is not None, "_evaluate_host_stage_node not found"
+
+    def _node_ids(test: ast.expr) -> tuple[str, ...]:
+        if isinstance(test, ast.Compare) and isinstance(test.left, ast.Name) and test.left.id == "node_id":
+            return tuple(
+                str(comp.value)
+                for comp in test.comparators
+                if isinstance(comp, ast.Constant) and isinstance(comp.value, str)
+            )
+        if (
+            isinstance(test, ast.Compare)
+            and isinstance(test.left, ast.Name)
+            and test.left.id == "node_id"
+            and any(isinstance(op, (ast.In, ast.Eq)) for op in test.ops)
+            and isinstance(test.comparators[0], (ast.Set, ast.Tuple, ast.List))
+        ):
+            return tuple(
+                str(elt.value)
+                for elt in test.comparators[0].elts
+                if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+            )
+        if isinstance(test, ast.BoolOp):
+            out: list[str] = []
+            for value in test.values:
+                out.extend(_node_ids(value))
+            return tuple(out)
+        return ()
+
+    def _emits(call: ast.Call) -> bool:
+        if not (isinstance(call.func, ast.Name) and call.func.id == "_host_stage_node_execution"):
+            return False
+        for keyword in call.keywords:
+            if keyword.arg == "status" and isinstance(keyword.value, ast.Constant):
+                return keyword.value.value == status
+        return False
+
     out: list[tuple[int, str]] = []
-    for match in re.finditer(rf'status="{status}"', block):
-        offset = match.start()
-        before = block[:offset]
-        node_match = None
-        for m in re.finditer(r'if node_id == "([^"]+)"', before):
-            node_match = m
-        node = node_match.group(1) if node_match else "?"
-        out.append((before.count("\n") + 1, node))
+
+    def _walk(body: list[ast.stmt], owner: str) -> None:
+        for stmt in body:
+            if isinstance(stmt, ast.If):
+                node_ids = _node_ids(stmt.test)
+                next_owner = node_ids[0] if node_ids else owner
+                _walk(stmt.body, next_owner)
+                _walk(stmt.orelse, owner)
+                continue
+            for child in ast.walk(stmt):
+                if isinstance(child, ast.Call) and _emits(child):
+                    out.append((getattr(child, "lineno", 0), owner))
+
+    _walk(target.body, "?")
     return out
 
 

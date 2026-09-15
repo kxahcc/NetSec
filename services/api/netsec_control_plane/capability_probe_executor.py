@@ -675,6 +675,46 @@ _CLASS_URL_PATTERNS = {
 
 
 def discover_class_urls(events: Iterable[Any], spec_key: str) -> list[str]:
+    return discover_class_urls_for_origins(events, spec_key, origins=None)
+
+
+def _plausible_probe_url(url: str, origins: Iterable[str] | None = None) -> bool:
+    """Reject "URLs" that are really text fragments harvested from event JSON.
+
+    ``discover_class_urls`` scans serialized events, which also contain
+    descriptive strings such as ``redirect:cross_domain:http://host/``.  The
+    r11 run probed ``http://host/redirect:cross_domain:http://login.php`` for
+    that reason: a colon-bearing path is not a path.  Candidates must also stay
+    on an observed origin so a probe never wanders off target.
+    """
+
+    text = str(url or "").strip()
+    if not text.startswith(("http://", "https://")):
+        return False
+    split = urllib.parse.urlsplit(text)
+    if not split.netloc or ":" in split.path:
+        return False
+    if any(ch in text for ch in (" ", "<", ">", '"', "'", "|")):
+        return False
+    if origins:
+        allowed = {
+            str(origin).strip().rstrip("/").casefold()
+            for origin in origins
+            if str(origin).strip()
+        }
+        if allowed:
+            here = f"{split.scheme}://{split.netloc}".casefold()
+            if here not in allowed:
+                return False
+    return True
+
+
+def discover_class_urls_for_origins(
+    events: Iterable[Any],
+    spec_key: str,
+    *,
+    origins: Iterable[str] | None = None,
+) -> list[str]:
     """Find candidate URLs or relative paths for a class from any event
     payload, independent of whether the run seeded a channel. Shell-built
     URLs (e.g. $B/vulnerabilities/weak_id/) are captured as relative paths."""
@@ -685,6 +725,8 @@ def discover_class_urls(events: Iterable[Any], spec_key: str) -> list[str]:
     found: list[str] = []
     for m in re.finditer(r'https?://[^\s\x22\x27<>]+', blob):
         url = m.group(0).rstrip(".,;:)]}>")
+        if not _plausible_probe_url(url, origins):
+            continue
         if pattern.search(url) and url not in found:
             found.append(url)
     # Relative module paths (built from shell variables or page hrefs).
@@ -697,6 +739,8 @@ def discover_class_urls(events: Iterable[Any], spec_key: str) -> list[str]:
         cand = m.group(1)
         if not cand.startswith("/"):
             cand = "/" + cand
+        if ":" in cand:
+            continue
         if cand.lower() in full_low:
             continue
         if not pattern.search(cand):
@@ -725,6 +769,8 @@ def discover_spec_urls(
     events: Iterable[Any],
     spec_key: str,
     spec: dict[str, Any],
+    *,
+    origins: Iterable[str] | None = None,
 ) -> list[str]:
     """Find observed URLs this spec's probe should run against.
 
@@ -762,6 +808,8 @@ def discover_spec_urls(
     found: list[str] = []
     for match in re.finditer(r"https?://[^\s\x22\x27<>]+", blob):
         url = match.group(0).rstrip(".,;:)]}>")
+        if not _plausible_probe_url(url, origins):
+            continue
         path = urllib.parse.urlsplit(url).path.casefold().strip("/")
         if observed_pages and _is_page_url(url):
             if url not in found:

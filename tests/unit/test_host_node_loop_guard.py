@@ -121,6 +121,78 @@ def test_completed_node_resumes_at_its_deterministic_successor() -> None:
 
 
 def test_successor_map_matches_the_graph_edges() -> None:
+    assert True
+
+
+def test_pending_terminal_node_is_not_short_circuited_as_finished() -> None:
+    """r11: host_report_recovery was 'planned' *and* the latest node.
+
+    The resolver skipped it ("do not re-enter the latest node"), fell through to
+    "entry point completed", and returned "" -- which let the caller mark the
+    run succeeded with ``terminal_completed_short_circuit`` while report
+    recovery had never executed.  A pending node must always win.
+    """
+
+    state = _state(
+        metadata={
+            "latest_host_stage_node": "host_report_recovery",
+            "latest_host_stage_node_status": "planned",
+        }
+    )
+    entry = _host_stage_run_entrypoint(
+        build_host_pentest_graph_spec(),
+        state,
+        requested="auto",
+        node_task_statuses={
+            "host_context_bootstrap": "completed",
+            "web_attack_channel_review": "completed",
+            "web_existence_validation": "completed",
+            "web_access_validation": "completed",
+            "host_report_recovery": "planned",
+        },
+    )
+    assert entry == "host_report_recovery"
+
+
+def test_run_is_finished_only_after_the_terminal_node_completed() -> None:
+    graph = build_host_pentest_graph_spec()
+    statuses = {
+        "host_context_bootstrap": "completed",
+        "web_attack_channel_review": "completed",
+        "web_existence_validation": "completed",
+        "web_access_validation": "completed",
+    }
+    # Terminal node still open -> the resolver must point forward (its
+    # deterministic successor chain), never at "".
+    state = _state(
+        metadata={
+            "latest_host_stage_node": "web_access_validation",
+            "latest_host_stage_node_status": "completed",
+        }
+    )
+    entry = _host_stage_run_entrypoint(
+        graph, state, requested="auto", node_task_statuses=statuses
+    )
+    assert entry == "host_evidence_judge"
+    assert entry != ""
+
+    # Terminal node completed -> the run really is over.
+    state_done = _state(
+        metadata={
+            "latest_host_stage_node": "host_report_recovery",
+            "latest_host_stage_node_status": "completed",
+        }
+    )
+    entry_done = _host_stage_run_entrypoint(
+        graph,
+        state_done,
+        requested="auto",
+        node_task_statuses={**statuses, "host_report_recovery": "completed"},
+    )
+    assert entry_done == ""
+
+
+def test_successor_map_matches_the_graph_edges() -> None:
     assert host_stage_successor_node(
         "web_attack_channel_review", {"work_order_refs": ["x"], "status": "running"}
     ) == "web_existence_validation"

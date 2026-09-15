@@ -524,6 +524,20 @@ def build_workspace_state_from_events(
             for effect in effects:
                 evidence_id = str(effect.get("entity_id") or "").strip()
                 if not evidence_id:
+                    # A judgement whose evidence id could not be resolved is
+                    # still a judgement that happened.  Dropping it here made
+                    # the projection report 0 judgements while the engagement
+                    # metrics counted 333 for the same run -- two numbers for
+                    # one fact.  Record it unbound so the gap is visible.
+                    state.journal.append(
+                        {
+                            "source": "evidence_judgement_projection",
+                            "evidence_id": "",
+                            "status": "unbound_evidence_ref",
+                            "validation_depth": effect.get("validation_depth") or VALIDATION_NONE,
+                            "reason": str(effect.get("reason") or "")[:400],
+                        }
+                    )
                     continue
                 fact = state.evidence.setdefault(evidence_id, {"evidence_id": evidence_id})
                 fact["judgement"] = {

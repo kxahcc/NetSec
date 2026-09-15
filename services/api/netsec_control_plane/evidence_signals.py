@@ -10,6 +10,7 @@ L4/L5 refs for evidence it already produced.
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any, Iterable
@@ -44,7 +45,6 @@ _BUILTIN_SIGNAL_PATTERNS: tuple[dict[str, Any], ...] = (
     {
         "signal": "sqli_blind",
         "patterns": (
-            re.compile(r"sqli_blind", re.I),
             re.compile(r"200 exists vs 404 missing", re.I),
             re.compile(r"boolean-based blind", re.I),
         ),
@@ -81,9 +81,6 @@ _BUILTIN_SIGNAL_PATTERNS: tuple[dict[str, Any], ...] = (
             re.compile(r"stored_payload_in_list\s*=\s*1", re.I),
             re.compile(r"xsss_stored_payload", re.I),
             re.compile(r"storedxss", re.I),
-            re.compile(r"stored payload", re.I),
-            re.compile(r"stored xss", re.I),
-            re.compile(r"guestbook", re.I),
         ),
         "url_hint": ("xss_s",),
         "category": "xss",
@@ -99,8 +96,7 @@ _BUILTIN_SIGNAL_PATTERNS: tuple[dict[str, Any], ...] = (
         "signal": "command_injection",
         "patterns": (
             re.compile(r"injection_canary_hits\s*=\s*1", re.I),
-            re.compile(r"canary", re.I),
-            re.compile(r"uid=\d+", re.I),
+            re.compile(r"uid=\d+\(", re.I),
         ),
         "url_hint": ("exec", "commandi"),
         "category": "command_injection",
@@ -165,7 +161,7 @@ _BUILTIN_SIGNAL_PATTERNS: tuple[dict[str, Any], ...] = (
         "patterns": (
             re.compile(r"csp_callback_hits\s*=\s*1", re.I),
             re.compile(r"callback_hits\s*=\s*1", re.I),
-            re.compile(r"jsonp", re.I),
+            re.compile(r"jsonp_callback\s*=", re.I),
         ),
         "url_hint": ("csp",),
         "category": "csp",
@@ -182,7 +178,6 @@ _BUILTIN_SIGNAL_PATTERNS: tuple[dict[str, Any], ...] = (
         "patterns": (
             re.compile(r"logged_in_cookie\s*=\s*1", re.I),
             re.compile(r"auth_index_marker\s*=\s*1", re.I),
-            re.compile(r"welcome to damn", re.I),
         ),
         "url_hint": ("login",),
         "category": "auth",
@@ -197,8 +192,8 @@ _BUILTIN_SIGNAL_PATTERNS: tuple[dict[str, Any], ...] = (
     {
         "signal": "config_backup",
         "patterns": (
-            re.compile(r"db_password", re.I),
-            re.compile(r"db_user", re.I),
+            re.compile(r"db_password\s*[=:]", re.I),
+            re.compile(r"db_user\s*[=:]", re.I),
         ),
         "url_hint": ("config",),
         "category": "info_disclosure",
@@ -228,8 +223,8 @@ _BUILTIN_SIGNAL_PATTERNS: tuple[dict[str, Any], ...] = (
     {
         "signal": "phpinfo",
         "patterns": (
-            re.compile(r"phpinfo", re.I),
-            re.compile(r"php version", re.I),
+            re.compile(r"phpinfo\(\)", re.I),
+            re.compile(r"php version\s*=>", re.I),
         ),
         "url_hint": ("phpinfo",),
         "category": "info_disclosure",
@@ -626,6 +621,276 @@ def _artifact_stdout(uri: str) -> str:
     return text
 
 
+# --------------------------------------------------------------------------
+# Evidence-quality gate.
+#
+# A confirmation is only worth publishing when the marker was produced by the
+# *response* of a request that actually carried a payload.  The r11 acceptance
+# run proved why: the blind-SQLi finding pointed at an Apache index page whose
+# file listing contains the folder name, and the command-injection finding
+# pointed at an index page listing a leftover ``canary.php`` upload -- while the
+# real proofs (sqlmap's ``boolean-based blind`` verdict, a ``uid=33(www-data)``
+# readback) sat in other envelopes that were never bound to the finding.  Both
+# are fixed here rather than per target:
+#   * matches are taken from response text only (never the request we sent),
+#   * index/listing pages may only confirm ``autoindex`` itself,
+#   * exploit classes need a payload-shaped request,
+#   * the *best* envelope wins instead of whichever envelope was seen first.
+# --------------------------------------------------------------------------
+
+_REQUEST_TEXT_KEYS = frozenset(
+    {
+        "command",
+        "argv",
+        "args",
+        "arguments",
+        "script",
+        "request_arguments",
+        "request",
+        "payload",
+        "params",
+        "parameters",
+        "session",
+        "last_command",
+        "headers",
+        "cookie",
+        "cookies",
+        "request_body",
+    }
+)
+
+_RESPONSE_TEXT_KEYS = (
+    "stdout",
+    "stderr",
+    "body",
+    "response",
+    "response_body",
+    "output",
+    "content",
+    "text",
+    "result",
+    "data",
+    "html",
+    "matched",
+)
+
+_LISTING_PAGE_MARKERS = (
+    "index of /",
+    "to parent directory",
+    "parent directory",
+    "directory listing for",
+)
+
+# Structural payload markers only: a shell command always contains quotes, so
+# bare punctuation is useless here. These describe *what was sent*, not a
+# target-specific module name.
+_EXPLOIT_PAYLOAD_MARKERS = (
+    "--data",
+    "--data-urlencode",
+    "--data-raw",
+    "--data-binary",
+    " -d ",
+    "%27",
+    "%22",
+    "%00",
+    "../",
+    "..%2f",
+    "/etc/",
+    "sleep(",
+    "benchmark(",
+    "waitfor delay",
+    "union select",
+    "union all select",
+    "or 1=1",
+    "1=1",
+    "<script",
+    "alert(",
+    "onerror",
+    "onload",
+    ";id",
+    "; id",
+    "|id",
+    "| id",
+    "&&id",
+    "&& id",
+    "whoami",
+    "cat /",
+    "sqlmap",
+)
+
+# Dedicated probers verify a claim with their own bounded logic; their
+# parameterised request counts as payload-bearing.
+_DEDICATED_PROBERS = frozenset(
+    {"sqlmap_safe_probe", "capability_probe", "nuclei_safe_templates", "browser_verify"}
+)
+
+# Classes whose confirmation must be backed by a payload-shaped request.
+# ``autoindex`` / ``phpinfo`` / ``setup_unauth`` / ``config_backup`` /
+# ``default_credentials`` / ``weak_session`` / ``javascript_src`` are evidence
+# classes: the observation *is* the response, so they are exempt.
+_PAYLOAD_REQUIRED_SIGNALS = frozenset(
+    {
+        "sqli",
+        "sqli_blind",
+        "xss_reflected",
+        "xss_stored",
+        "command_injection",
+        "lfi",
+        "csrf",
+        "file_upload",
+        "csp",
+        "captcha",
+        "brute",
+        "open_redirect",
+    }
+)
+
+
+def _json_response_text(value: Any) -> str:
+    """Response half of a JSON tool result (request fields are dropped)."""
+
+    parts: list[str] = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if str(key).strip().lower() in _REQUEST_TEXT_KEYS:
+                continue
+            if isinstance(item, (dict, list, tuple)):
+                parts.append(_json_response_text(item))
+            elif item not in (None, ""):
+                parts.append(str(item))
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            parts.append(_json_response_text(item))
+    elif value is not None:
+        parts.append(str(value))
+    return "\n".join(part for part in parts if part)
+
+
+def _blob_response_text(value: Any) -> str:
+    text = str(value or "")
+    stripped = text.strip()
+    if stripped.startswith("{"):
+        try:
+            parsed = json.loads(stripped)
+        except (TypeError, ValueError):
+            return text
+        if isinstance(parsed, dict):
+            return _json_response_text(parsed)
+    return text
+
+
+def _command_text(env: dict[str, Any]) -> str:
+    cmd = env.get("command")
+    if isinstance(cmd, (list, tuple)):
+        cmd = " ".join(str(item) for item in cmd)
+    return str(cmd or "").strip()
+
+
+def _request_text(env: dict[str, Any]) -> str:
+    """Everything the run *sent*: command line and request arguments."""
+
+    parts: list[str] = [_command_text(env)]
+    args = env.get("request_arguments")
+    if isinstance(args, dict):
+        parts.append(json.dumps(args, ensure_ascii=False, default=str))
+    elif args:
+        parts.append(str(args))
+    return "\n".join(part for part in parts if part)
+
+
+def _response_text(env: dict[str, Any]) -> str:
+    """Everything the target *returned*, request echo excluded."""
+
+    parts: list[str] = []
+    summary = env.get("summary")
+    if summary:
+        parts.append(_blob_response_text(summary))
+    for key in _RESPONSE_TEXT_KEYS:
+        value = env.get(key)
+        if value:
+            parts.append(_blob_response_text(value))
+    prefetched = str(env.get("_artifact_blob") or "")
+    if prefetched:
+        parts.append(prefetched)
+    return "\n".join(part for part in parts if part)
+
+
+def _is_listing_page(response_low: str) -> bool:
+    return any(marker in response_low for marker in _LISTING_PAGE_MARKERS)
+
+
+def _carries_payload(env: dict[str, Any], request_low: str) -> bool:
+    if any(marker in request_low for marker in _EXPLOIT_PAYLOAD_MARKERS):
+        return True
+    # A request that names a parameter *is* exercising that parameter (e.g.
+    # ``?ip=127.0.0.1`` on a command-injection channel whose response then shows
+    # ``uid=33(www-data)``).  The directory-listing false positives carried no
+    # parameter at all, so this keeps them out while letting a real probe in.
+    if re.search(r"[?&][\w.\-%\[\]]+=[^&\s\"'<>]+", request_low):
+        return True
+    tool_id = str(env.get("tool_id") or "").strip().lower()
+    if tool_id in _DEDICATED_PROBERS and re.search(
+        r"[?&][\w.\-\]%\[]+=[^&\s\"']+", request_low
+    ):
+        return True
+    return False
+
+
+def _envelope_target(env: dict[str, Any]) -> str:
+    binding = env.get("target_binding")
+    if isinstance(binding, dict):
+        for key in ("url", "matched_at"):
+            value = str(binding.get(key) or "").strip()
+            if value.startswith(("http://", "https://")):
+                return value
+    args = env.get("request_arguments")
+    if isinstance(args, dict):
+        for key in ("url", "target", "target_url"):
+            value = str(args.get(key) or "").strip()
+            if value.startswith(("http://", "https://")):
+                return value
+    urls = _http_urls(env)
+    return urls[0] if urls else ""
+
+
+def _poc_command(env: dict[str, Any], target: str) -> str:
+    command = _command_text(env)
+    if command:
+        return command
+    if not target:
+        return ""
+    args = env.get("request_arguments")
+    method = "GET"
+    if isinstance(args, dict):
+        method = str(args.get("method") or "GET").upper()
+    return f"curl -i -sS -L -X {method} {target}"
+
+
+def _envelope_quality(
+    spec: dict[str, Any],
+    env: dict[str, Any],
+    *,
+    payload_ok: bool,
+    listing_page: bool,
+) -> float:
+    score = 0.0
+    tool_id = str(env.get("tool_id") or "").strip().lower()
+    if payload_ok:
+        score += 3.0
+    if tool_id in _DEDICATED_PROBERS:
+        score += 3.0
+    elif tool_id in {"curl_http_probe", "httpx_probe", "sqlmap_safe_probe"}:
+        score += 0.5
+    if str(env.get("status") or "").strip().lower() not in {"success", "completed", "ok"}:
+        score -= 2.0
+    target = _envelope_target(env).lower()
+    if target and any(hint and hint in target for hint in spec["url_hint"]):
+        score += 1.5
+    if listing_page:
+        score -= 4.0
+    return score
+
+
 def collect_signal_findings(events: Iterable[Any]) -> tuple[dict[str, Any], ...]:
     """Return evidence-grounded confirmed findings from deterministic signals
     (raw probe patterns or the VERDICT:<CLASS>_CONFIRMED probe contract)."""
@@ -635,7 +900,15 @@ def collect_signal_findings(events: Iterable[Any]) -> tuple[dict[str, Any], ...]
     all_specs = (*_SIGNAL_PATTERNS, *_REGISTRY_SPECS, _JS_SOURCE_SPEC)
     specs_by_signal = {spec["signal"]: spec for spec in all_specs}
 
-    def _add_finding(spec: dict[str, Any], env: dict[str, Any], refs: list[str], cmd: str, summary: str, via: str) -> None:
+    def _add_finding(
+        spec: dict[str, Any],
+        env: dict[str, Any],
+        refs: list[str],
+        cmd: str,
+        summary: str,
+        via: str,
+        detail: str = "",
+    ) -> None:
         signal = spec["signal"]
         if signal in found:
             return
@@ -669,7 +942,9 @@ def collect_signal_findings(events: Iterable[Any]) -> tuple[dict[str, Any], ...]
             "remediation": spec["remediation"],
             "evidence_refs": refs[:8],
             "artifact_uris": [str(a) for a in (env.get("artifact_refs") or ())[:4]],
-            "evidence_notes": [f"{_ZH_NOTE} {_signal_label(signal)} ({via})"],
+            "evidence_notes": [
+                f"{_ZH_NOTE} {_signal_label(signal)} ({via}{': ' + detail if detail else ''})"
+            ],
             "evidence_targets": [target] if target else [],
             "evidence_methods": [spec["method"]],
             "verified": True,
@@ -677,41 +952,89 @@ def collect_signal_findings(events: Iterable[Any]) -> tuple[dict[str, Any], ...]
             "signal": signal,
         }
 
+    # signal -> (quality, envelope, via, refs, matched detail, command)
+    best: dict[str, tuple[float, dict[str, Any], str, list[str], str, str]] = {}
+
+    def _consider(
+        spec: dict[str, Any],
+        env: dict[str, Any],
+        refs: list[str],
+        via: str,
+        detail: str,
+        score: float,
+    ) -> None:
+        current = best.get(spec["signal"])
+        if current is not None and current[0] >= score:
+            return
+        best[spec["signal"]] = (score, env, via, refs, detail, _poc_command(env, _envelope_target(env)))
+
     for env in envelopes:
-        summary = str(env.get("summary") or "")
-        cmd = env.get("command")
-        if isinstance(cmd, list):
-            cmd = " ".join(str(x) for x in cmd)
-        cmd_text = str(cmd or "")
-        base_blob = (summary + "\n" + cmd_text).lower()
         refs = _evidence_ids(env)
         if not refs:
             continue
-        # Include bounded probe stdout artifacts so class-level signals found
-        # in the full tool output (not just the compact summary) are seen.
+        summary = str(env.get("summary") or "")
+        cmd_text = _command_text(env)
+        request_low = _request_text(env).lower()
+        # Bounded probe stdout artifacts carry the full tool output; the
+        # request+summary prefix only gates the (cheap) artifact file read.
+        gate_text = (summary + "\n" + request_low).lower()
         artifact_blob = ""
-        if any(hint in base_blob for hint in _MODULE_KEYWORD_HINTS):
-            artifact_parts = []
+        if any(hint in gate_text for hint in _MODULE_KEYWORD_HINTS):
+            artifact_parts: list[str] = []
             for artifact in (env.get("artifact_refs") or ())[:_ARTIFACT_MAX_FILES]:
                 if isinstance(artifact, dict) and artifact.get("artifact_uri"):
                     artifact_parts.append(_artifact_stdout(str(artifact["artifact_uri"])))
-            artifact_blob = "\n".join(artifact_parts).lower()
-        blob = base_blob + "\n" + artifact_blob
+            artifact_blob = "\n".join(artifact_parts)
+        scoped = dict(env)
+        scoped["_artifact_blob"] = artifact_blob
+        response = _response_text(scoped)
+        if not response.strip():
+            continue
+        response_low = response.lower()
+        listing_page = _is_listing_page(response_low)
+        payload_ok = _carries_payload(env, request_low)
         for spec in all_specs:
-            if spec["signal"] in found:
-                continue
             if not spec["patterns"]:
                 continue
-            if any(pattern.search(blob) for pattern in spec["patterns"]):
-                _add_finding(spec, env, refs, cmd, summary, "raw-signal")
-        blob_upper = (summary + "\n" + cmd_text + "\n" + artifact_blob).upper()
-        for marker, signal in _VERDICT_MARKERS.items():
-            if signal is None or signal in found:
+            matched = next(
+                (pattern.pattern for pattern in spec["patterns"] if pattern.search(response_low)),
+                "",
+            )
+            if not matched:
                 continue
-            if marker in blob_upper:
-                spec = specs_by_signal.get(signal)
-                if spec is not None:
-                    _add_finding(spec, env, refs, cmd, summary, "verdict-marker")
+            # An index/listing page proves a directory listing, nothing else.
+            if listing_page and spec["signal"] != "autoindex":
+                continue
+            if spec["signal"] in _PAYLOAD_REQUIRED_SIGNALS and not payload_ok:
+                continue
+            _consider(
+                spec,
+                env,
+                refs,
+                "raw-signal",
+                matched,
+                _envelope_quality(spec, env, payload_ok=payload_ok, listing_page=listing_page),
+            )
+        response_upper = response.upper()
+        for marker, signal in _VERDICT_MARKERS.items():
+            if signal is None or marker not in response_upper:
+                continue
+            spec = specs_by_signal.get(signal)
+            if spec is not None:
+                _consider(spec, env, refs, "verdict-marker", marker, 100.0)
+
+    for signal, (
+        _score,
+        env,
+        via,
+        refs,
+        detail,
+        command,
+    ) in sorted(best.items(), key=lambda item: (item[0])):
+        spec = specs_by_signal.get(signal)
+        if spec is None:
+            continue
+        _add_finding(spec, env, refs, command, str(env.get("summary") or ""), via, detail)
     return tuple(found.values())
 
 

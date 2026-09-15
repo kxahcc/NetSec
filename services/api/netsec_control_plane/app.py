@@ -1733,11 +1733,21 @@ def _report_narrative_facts(report: EngagementReportResponse) -> dict[str, Any]:
         candidate_count = int(row.get("candidate_finding_count") or 0)
         confirmed_count = int(row.get("confirmed_finding_count") or 0)
     top_findings: list[dict[str, Any]] = []
-    for section_id in ("web_findings", "host_validation"):
+    # The real section ids are ``vulnerability_findings`` (all report levels)
+    # and ``attack_surface_observations``.  This looked up ``web_findings`` and
+    # ``host_validation``, which never exist, so every model-written report was
+    # told "top_findings is empty" and produced a hollow narrative that could
+    # not even contradict a wrong risk claim.
+    for section_id in ("vulnerability_findings", "host_validation", "web_findings"):
         section = by_id.get(section_id)
         if section is None:
             continue
-        for item in section.items[:6]:
+        rows = [
+            item
+            for item in section.items
+            if isinstance(item, dict) and str(item.get("status") or "").lower() == "confirmed"
+        ] or [item for item in section.items if isinstance(item, dict)]
+        for item in rows[:6]:
             top_findings.append(
                 {
                     "title": str(
@@ -1747,8 +1757,12 @@ def _report_narrative_facts(report: EngagementReportResponse) -> dict[str, Any]:
                         or "unnamed finding"
                     )[:120],
                     "risk_level": str(item.get("risk_level") or item.get("status") or "info"),
+                    "target": str(item.get("target") or "")[:160],
+                    "status": str(item.get("status") or ""),
                 }
             )
+        if top_findings:
+            break
     return {
         "target_label": report.mission_id or report.engagement_id,
         "confirmed_count": confirmed_count,
@@ -3269,8 +3283,15 @@ def _host_stage_run_entrypoint(
     pending_nodes = [
         node_id for node_id, status in statuses.items() if status in pending_statuses and node_id in node_ids
     ]
+    # A *pending* node is work that still has to happen, even when it is also
+    # the latest node: the r11 short-circuit skipped host_report_recovery
+    # because it was both "planned" and the latest node, then fell through to
+    # "finished" and closed the run mid-flight.  Only a completed/cancelled
+    # node is re-entry-protected, never a planned/ready one.
+    latest_status_value = statuses.get(latest_node, latest_status)
+    latest_is_reentry_protected = latest_status_value in {"completed", "cancelled", "failed"}
     for node_id in sorted(pending_nodes, key=lambda item: (item == latest_node, item)):
-        if node_id != latest_node:
+        if node_id != latest_node or not latest_is_reentry_protected:
             return node_id
     if latest_node in node_ids and latest_status == "completed":
         successor = latest_node
@@ -3289,7 +3310,16 @@ def _host_stage_run_entrypoint(
         if candidate and candidate in node_ids and candidate not in completed_nodes and candidate != latest_node:
             return candidate
     if graph.entrypoint in completed_nodes:
-        return ""
+        # "Entry point completed" is not the same as "run finished": the
+        # terminal node has to have run for the run to be over.  When it has
+        # not, resume at the first unfinished terminal node so report recovery
+        # (and its channel-terminal-state gate) actually executes.
+        unfinished_terminals = sorted(
+            node_id for node_id in terminal_nodes if node_id not in completed_nodes
+        )
+        if not unfinished_terminals:
+            return ""
+        return unfinished_terminals[0]
     return graph.entrypoint
 
 
@@ -5737,6 +5767,14 @@ def _write_report_markdown(report: EngagementReportResponse, *, active_settings)
         (export_dir / f"{stem}.md").write_text(report.markdown or "", encoding="utf-8")
         (export_dir / f"{stem}-confirmed.csv").write_text(
             findings_csv(report, level="confirmed"),
+            encoding="utf-8",
+        )
+        # A report level with nothing confirmed (e.g. the Recon/ASM mission
+        # report) otherwise exports a header-only CSV, which reads like a broken
+        # download.  Always ship the full row set next to it, status included,
+        # so the file is meaningful at every level.
+        (export_dir / f"{stem}-all.csv").write_text(
+            findings_csv(report, level="all"),
             encoding="utf-8",
         )
     except Exception as exc:  # noqa: BLE001 - export is best-effort
@@ -17501,6 +17539,72 @@ def _run_host_stage_framework(
         },
     )
     if not entrypoint:
+        # No node to run.  That is only a *finished* run when the graph's
+        # terminal node really completed: r11 was declared "succeeded" here
+        # (metadata terminal_completed_short_circuit) while
+        # host_report_recovery had never executed and its worker was still
+        # running, so the run closed on a mid-flight snapshot.  Anything else
+        # keeps the run open and says why.
+        terminal_nodes = tuple(str(node) for node in (graph.terminal_nodes or ()))
+        completed_node_ids = {
+            str(task.node_id)
+            for task in materialization.state.node_tasks
+            if str(getattr(task, "status", "")) == "completed"
+        }
+        unfinished_terminals = [
+            node for node in terminal_nodes if node not in completed_node_ids
+        ]
+        if unfinished_terminals:
+            deferred_event = runtime.active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.host_stage_run_deferred",
+                actor=request.actor_id,
+                run_id=run_id,
+                mission_id=current_state.mission_id,
+                conversation_id=current_state.conversation_id,
+                graph_run_id=current_state.graph_run_id,
+                payload={
+                    "schema_version": "netsec.host_stage_run/1",
+                    "run_id": run_id,
+                    "status": "waiting_worker",
+                    "backend": "langgraph",
+                    "reason": request.reason,
+                    "message": "No graph entrypoint resolved while the terminal node is still unfinished.",
+                    "failure_category": "terminal_node_not_completed",
+                    "unfinished_terminal_nodes": unfinished_terminals,
+                    "completed_node_ids": sorted(completed_node_ids),
+                },
+            )
+            return HostStageRunResponse(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                backend="langgraph",
+                status="waiting_worker",
+                graph_thread_id=graph_thread_id_for(current_state.conversation_id),
+                materialization=materialization,
+                node_executions=(),
+                state=_build_host_stage_framework_state(
+                    engagement_id,
+                    run_id,
+                    active_model_config_store=runtime.active_model_config_store,
+                    active_store=runtime.active_store,
+                ),
+                snapshot=current_engagement_agent_runtime(
+                    engagement_id,
+                    active_model_config_store=runtime.active_model_config_store,
+                    active_store=runtime.active_store,
+                ),
+                events=(*pre_events, deferred_event),
+                metrics={
+                    "executed_node_count": 0,
+                    "materialized_task_count": len(materialization.state.node_tasks),
+                    "terminal_completed": False,
+                    "unfinished_terminal_node_count": len(unfinished_terminals),
+                },
+                notes=(
+                    "Host graph terminal node has not completed; the run stays open instead of reporting mid-flight.",
+                ),
+            )
         # Terminal node already completed and no successor remains: the
         # run is finished.  Do not compile/execute the graph again (that
         # would replay the terminal node and re-arm the run agent to it).
@@ -22922,10 +23026,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
-
-
-
 
 
 

@@ -21,7 +21,6 @@ specs:
     remediation: 改用参数化查询/预编译语句，严格校验输入，最小化数据库账号权限，部署 WAF 规则。
   sqli_blind:
     patterns:
-    - sqli_blind
     - 200 exists vs 404 missing
     - boolean-based blind
     url_hint:
@@ -54,9 +53,6 @@ specs:
     - stored_payload_in_list\s*=\s*1
     - xsss_stored_payload
     - storedxss
-    - stored payload
-    - stored xss
-    - guestbook
     url_hint:
     - xss_s
     category: xss
@@ -70,8 +66,7 @@ specs:
   command_injection:
     patterns:
     - injection_canary_hits\s*=\s*1
-    - canary
-    - uid=\d+
+    - uid=\d+\(
     url_hint:
     - exec
     - commandi
@@ -129,7 +124,7 @@ specs:
     patterns:
     - csp_callback_hits\s*=\s*1
     - callback_hits\s*=\s*1
-    - jsonp
+    - jsonp_callback\s*=
     url_hint:
     - csp
     category: csp
@@ -144,7 +139,6 @@ specs:
     patterns:
     - logged_in_cookie\s*=\s*1
     - auth_index_marker\s*=\s*1
-    - welcome to damn
     url_hint:
     - login
     category: auth
@@ -157,8 +151,8 @@ specs:
     remediation: 强制改密、启用 MFA、锁定策略与登录限速。
   config_backup:
     patterns:
-    - db_password
-    - db_user
+    - db_password\s*[=:]
+    - db_user\s*[=:]
     url_hint:
     - config
     category: info_disclosure
@@ -184,8 +178,8 @@ specs:
     remediation: 关闭目录索引，配置默认页面。
   phpinfo:
     patterns:
-    - phpinfo
-    - php version
+    - phpinfo\(\)
+    - php version\s*=>
     url_hint:
     - phpinfo
     category: info_disclosure
