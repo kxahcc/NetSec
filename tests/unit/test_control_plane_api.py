@@ -10609,7 +10609,10 @@ def test_control_plane_api_open_mode_select_gate_materializes_targets(tmp_path: 
     )
     assert committed.status_code == 200, committed.text
     if committed.json()["graph_execution"]["graph_run"]["backend"] != "langgraph":
-        return
+        # Explicit skip instead of a silent pass: this scenario can only be
+        # verified with the langgraph backend, and a bare `return` made the test
+        # look green while proving nothing (test-quality finding, 2026-09-15).
+        pytest.skip("langgraph backend unavailable; the select-gate scenario was not exercised")
 
     def release(kind: str) -> None:
         tasks = [
