@@ -3107,16 +3107,16 @@ def _envelope_attack_channels(envelope: dict[str, Any]) -> tuple[dict[str, Any],
         return ()
     return tuple(item for item in channels if isinstance(item, dict))
 def _proof_channel_module_key(value: str) -> str:
-    """Canonical module key used only to check proof-loop coverage (never to
-    declare findings). Distinguishes sibling classes -- a blind SQL injection
-    proof must not cover the error-based sibling, nor a reflected XSS proof the
-    stored one -- so one confirmation cannot close a family."""
-    from .hint_vocabulary import class_key_for_ref
+    """Identity key used only to match a channel against its own verdicts.
 
-    # One vocabulary, declared with its source in configs/hint-vocabulary.yaml;
-    # disabling it (NETSEC_HINT_VOCABULARY=0) degrades to "no grouping" without
-    # changing any coverage figure.
-    return class_key_for_ref(value)
+    This used to *infer a vulnerability class from the reference's wording*
+    ("sqli" + "blind" -> a blind-SQLi key) so one confirmation could not cover a
+    sibling.  That inference is gone: sibling distinctions now come from the
+    ``category`` the channel and the verdict actually carry (structural data),
+    and this helper only normalises identity (prefixes / hash suffixes).
+    """
+
+    return _proof_channel_normalized_token(value)
 
 
 def _proof_channel_normalized_token(value: str) -> str:
@@ -3210,24 +3210,29 @@ def _proof_node_coverage_problems(
         url = str(ch.get("url") or "").strip().lower()
         title = str(ch.get("title") or "").strip().lower()
         key = _proof_channel_module_key(fid or title or url)
-        if not key:
+        # The channel's own structured category is a legitimate class key: the
+        # sibling distinction comes from data, never from parsing the reference
+        # text (design review 09 / P1).
+        category = str(ch.get("category") or "").strip().lower()
+        keys = {item for item in (key, category) if item}
+        if not keys:
             continue
         norm = _proof_channel_normalized_token(fid)
         if norm and norm in refuted_keys:
             continue
-        if key in refuted_keys:
+        if keys & refuted_keys:
             continue
         if norm and norm in downgrade_blob:
-            if key in downgrade_ok:
+            if keys & downgrade_ok:
                 continue
             problems.append("exploit_channel_downgraded:" + (fid or title or key))
             continue
         if url and (url in downgrade_blob):
-            if key in downgrade_ok:
+            if keys & downgrade_ok:
                 continue
             problems.append("exploit_channel_downgraded:" + (fid or title or key))
             continue
-        if key in confirmed_keys:
+        if keys & confirmed_keys:
             continue
         problems.append(fid or title or url or key)
     return problems

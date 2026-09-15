@@ -33,20 +33,21 @@ def _env(summary, command, tool_id):
     }
 
 
-def test_weak_id_path_maps_to_weak_session_channel():
-    """A weak-identifier module classifies from generic vocabulary: the table must
-    recognise "<framework>/weak_id/" without naming that framework."""
+def test_path_words_no_longer_classify_a_channel():
+    """A path name never decides a class (review 09 P1/P4): the name-based table
+    was deleted after the P4 gate measured zero effect on coverage, so the
+    channel waits for the model/structural signal as `unclassified`."""
 
-    assert _observed_path_module("/vulnerabilities/weak_id/") == ("weak_session", "weak_session")
-    assert _observed_path_module("/vulnerabilities/weak_session_ids/") == (
-        "weak_session",
-        "weak_session",
-    )
+    assert _observed_path_module("/vulnerabilities/weak_id/") is None
+    assert _observed_path_module("/vulnerabilities/weak_session_ids/") is None
 
 
-def test_weak_id_module_keys_are_canonicalized():
-    assert _proof_channel_module_key("candidate:module-href-weak_id") == "weak_session"
-    assert _proof_channel_module_key("candidate:module-href-weak-id") == "weak_session"
+def test_channel_keys_are_identity_not_inferred_class():
+    """Keys now match a channel against its own verdicts by identity; the class
+    it carries comes from its structured `category`."""
+
+    assert _proof_channel_module_key("candidate:module-href-weak_id") == "module-href-weak_id"
+    assert _proof_channel_module_key("candidate:module-href-weak-id") == "module-href-weak-id"
 
 
 def test_probe_class_hints_render_from_channels():

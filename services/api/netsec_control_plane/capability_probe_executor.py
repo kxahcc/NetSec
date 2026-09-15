@@ -673,19 +673,59 @@ def discover_credentials(events: Iterable[Any]) -> list[tuple[str, str]]:
             if pair not in pairs:
                 pairs.append(pair)
     return pairs
-def _classification_tokens(spec_key: str) -> tuple[str, ...]:
-    """Tokens that decide whether an *already observed* URL belongs to a class.
+#: Structural candidate sources per built-in probe.  A probe runs against
+#: something the run *observed*, chosen by shape rather than by path name:
+#: session-issuing endpoints (a response set a cookie), ordinary observed pages
+#: (the setup check decides from the response's form fields), and pages whose
+#: fetched text contains a DOM sink pattern.
+_PROBE_CANDIDATE_SOURCE = {
+    "weak_session": "session_endpoints",
+    "setup_unauth": "observed_pages",
+    "dom_xss": "dom_sink_pages",
+}
+_DOM_SINK_MARKERS = ("location.hash", "location.search", "document.write", "innerhtml", "insertadjacenthtml", "eval(")
 
-    Classification only -- these never build a URL.  The vocabulary lives in
-    `configs/hint-vocabulary.yaml` (one table, source per entry) and can be
-    switched off entirely (``NETSEC_HINT_VOCABULARY=0``); with it off a target
-    simply yields no name-based candidate, which is the honest outcome instead of
-    probing a guessed path.
-    """
 
-    from .hint_vocabulary import probe_tokens
+def _structural_probe_candidates(
+    events: Iterable[Any],
+    spec_key: str,
+    *,
+    origins: Iterable[str] | None = None,
+) -> list[str]:
+    """Observed URLs a probe may run against, chosen by structure."""
 
-    return tuple(token.casefold() for token in probe_tokens(str(spec_key)))
+    source = _PROBE_CANDIDATE_SOURCE.get(str(spec_key))
+    if not source:
+        return []
+    blob = "\n".join(json.dumps(e, ensure_ascii=False, default=str) for e in events)
+    found: list[str] = []
+    if source == "session_endpoints":
+        # An endpoint that issued a cookie is a session endpoint; the cookie
+        # input points the surface model recorded are that fact, structurally.
+        for match in re.finditer(r'"endpoint"\s*:\s*"([^"]+)"[^{}]*?"location"\s*:\s*"cookie"', blob):
+            url = match.group(1)
+            if _plausible_probe_url(url, origins) and url not in found:
+                found.append(url)
+        for match in re.finditer(r'"url"\s*:\s*"(https?://[^"]+)"', blob):
+            url = match.group(1)
+            if "set-cookie" in blob.casefold() and _plausible_probe_url(url, origins) and url not in found:
+                found.append(url)
+        return found
+    if source == "dom_sink_pages":
+        lowered = blob.casefold()
+        if not any(marker in lowered for marker in _DOM_SINK_MARKERS):
+            return []
+        for match in re.finditer(r'https?://[^\s\x22\x27<>]+', blob):
+            url = match.group(0).rstrip(".,;:)]}>")
+            if _plausible_probe_url(url, origins) and _is_page_url(url) and url not in found:
+                found.append(url)
+        return found
+    # observed_pages: every page-like URL the run actually saw.
+    for match in re.finditer(r'https?://[^\s\x22\x27<>]+', blob):
+        url = match.group(0).rstrip(".,;:)]}>")
+        if _plausible_probe_url(url, origins) and _is_page_url(url) and url not in found:
+            found.append(url)
+    return found
 
 
 def discover_class_urls(events: Iterable[Any], spec_key: str) -> list[str]:
@@ -739,19 +779,7 @@ def discover_class_urls_for_origins(
     module paths from a fixed word list; both are gone.
     """
 
-    tokens = _classification_tokens(spec_key)
-    if not tokens:
-        return []
-    blob = "\n".join(json.dumps(e, ensure_ascii=False, default=str) for e in events)
-    found: list[str] = []
-    for m in re.finditer(r'https?://[^\s\x22\x27<>]+', blob):
-        url = m.group(0).rstrip(".,;:)]}>")
-        if not _plausible_probe_url(url, origins):
-            continue
-        lowered = url.casefold()
-        if any(token in lowered for token in tokens) and url not in found:
-            found.append(url)
-    return found
+    return _structural_probe_candidates(events, spec_key, origins=origins)
 
 
 _PAGE_SUFFIXES = (".php", ".html", ".htm", ".asp", ".aspx", ".jsp", ".jspx", ".do", ".action")

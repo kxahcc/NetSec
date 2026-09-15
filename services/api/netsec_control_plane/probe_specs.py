@@ -13,10 +13,10 @@ Everything else is the Agent's job (hypothesis -> tool -> evidence -> Evidence
 Judge).  There is deliberately no table of per-class response patterns here:
 such a table cannot generalise and it can confirm findings on its own.
 
-Classification tokens live in `configs/hint-vocabulary.yaml` (one table, with a
-declared source per entry) and are read through `hint_vocabulary.probe_tokens`:
-they decide whether an already-observed URL *might* belong to the class.  They
-never generate URLs and never decide a verdict (design review 09 §4.1).
+Candidates come from the run's own observations, chosen by **structure** (see
+``capability_probe_executor._structural_probe_candidates``): an endpoint that
+issued a cookie, an observed page, or a page whose fetched text contains a DOM
+sink pattern.  Path names decide nothing (design review 09 P1/P4).
 """
 from __future__ import annotations
 

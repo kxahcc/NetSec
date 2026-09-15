@@ -92,20 +92,24 @@ def test_a_target_with_its_own_layout_yields_candidates_without_a_lab_profile():
         for ch in channels
         if ch.get("source") == "module_index_href"
     }
-    assert href["candidate:module-href-sql-injection"]["category"] == "sqli"
-    assert href["candidate:module-href-path-traversal"]["category"] == "path_traversal"
-    # A name this vocabulary has never seen is still a candidate.
+    # Every child the index links is a candidate.  Its category is NOT inferred
+    # from the name (that layer was deleted: P4 measured zero effect and naming
+    # is not evidence), so all three are `unclassified` until the model or a
+    # structural signal says otherwise.
+    assert href["candidate:module-href-sql-injection"]["category"] == "unclassified"
+    assert href["candidate:module-href-path-traversal"]["category"] == "unclassified"
     assert href["candidate:module-href-checkout-reviews"]["category"] == "unclassified"
 
 
-def test_module_vocabulary_is_generic_not_framework_specific():
-    """The classification table is universal web vocabulary, so it classifies a
-    real target exactly as well as a lab framework."""
+def test_path_names_no_longer_classify_anything():
+    """The name-based classification layer is deleted (review 09 P1/P4): a path
+    word never decides a class, so every name maps to `unclassified` and the
+    decision waits for the model or a structural signal."""
 
-    assert _observed_path_module("/shop/sql-injection/") == ("sqli", "sqli")
-    assert _observed_path_module("/api/xss/") == ("xss", "xss")
-    assert _observed_path_module("/api/upload/") == ("file_upload", "upload")
-    assert _observed_path_module("/admin/remote-command/") == ("command_injection", "exec")
+    assert _observed_path_module("/shop/sql-injection/") is None
+    assert _observed_path_module("/api/xss/") is None
+    assert _observed_path_module("/api/upload/") is None
+    assert _observed_path_module("/admin/remote-command/") is None
     assert _observed_path_module("/totally-unknown-thing/") is None
 
 
@@ -145,7 +149,7 @@ def test_index_links_are_kept_even_when_the_vocabulary_does_not_know_them(
         for ch in channels
         if ch.get("source") == "module_index_href"
     }
-    assert href["candidate:module-href-sqli"]["category"] == "sqli"
+    assert href["candidate:module-href-sqli"]["category"] == "unclassified"
     assert href["candidate:module-href-totally-unknown-module"]["category"] == "unclassified"
 
 

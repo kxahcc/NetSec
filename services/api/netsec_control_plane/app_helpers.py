@@ -7475,9 +7475,11 @@ def _host_stage_attack_channels(
         if not low or low in seen_urls:
             continue
         module = _observed_path_module(low)
-        if not module:
-            continue
-        category, hint = module
+        # No name-based classification any more (P1/P4): an observed endpoint is
+        # still real attack surface, so it becomes a channel awaiting a verdict
+        # with an explicit `unclassified` category instead of a class inferred
+        # from its path words.
+        category, hint = module if module else ("unclassified", "observed")
         fid = f"candidate:observed-{hint}"
         if fid.lower() in seen_finding_ids:
             continue
@@ -7788,17 +7790,17 @@ def spawn_subagent_fanout(
 def _observed_path_module(low_path: str) -> tuple[str, str] | None:
     """Classify an observed path or module name into ``(category, module_hint)``.
 
-    The vocabulary lives in one data file (`configs/hint-vocabulary.yaml`) with a
-    declared source per entry, and is only a *hint* layer: callers that read the
-    target's own links fall back to an ``unclassified`` candidate rather than
-    dropping an unrecognised name, because an unknown name is a gap in the
-    vocabulary, not evidence that the path is uninteresting.  A class is never
-    confirmed from a name (review 03 §4.2).
+    **Deliberately returns ``None``.**  This used to map path words
+    ("sqli", "upload", "dom-xss", ...) onto classes; the P4 gate measured that
+    switching that table off changed *no* coverage figure (inputs, units, per
+    class results, derived channels, probe candidates), i.e. it only ever
+    labelled things -- and labelling from a name is exactly what the design
+    forbids (review 03 §4.2, review 09 P1/P4).  Callers already fall back to an
+    ``unclassified`` candidate, so behaviour is unchanged while the name-based
+    layer is gone.
     """
 
-    from .hint_vocabulary import path_hint
-
-    return path_hint(low_path)
+    return None
 
 
 def _l3_ref_to_attack_channel(ref_id: str, observed_paths: list[str]) -> dict[str, Any] | None:
