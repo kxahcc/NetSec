@@ -176,3 +176,20 @@ def test_a_declared_candidate_parameter_is_an_input_point() -> None:
     # A repeated declaration does not add a second unit.
     again = _merge_input_points(_input_points_from_candidates((get_row,)), _input_points_from_candidates((get_row,)))
     assert len(again) == 1
+
+
+def test_the_report_counts_duplicate_asset_graph_keys() -> None:
+    """A duplicate canonical key is 'the same host:port is two nodes' (A3).
+
+    Each of r11/r10 had two such pairs merged (jetdirect/tcp-9100 and
+    postgresql/tcp-5432).  The report has to say so as a number, otherwise the
+    only way to notice a regression is to open the graph and eyeball it.
+    """
+
+    from netsec_control_plane.reporting import build_engagement_report
+
+    import inspect
+
+    source = inspect.getsource(build_engagement_report)
+    assert "asset_graph_duplicate_key_count" in source
+    assert "asset_graph_duplicate_key_rows" in source

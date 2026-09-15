@@ -53,7 +53,6 @@ from .judgement_ledger import (
     engagement_id_from_events,
     is_vulnerability_class,
     ledger_for_events_cached,
-    ledger_from_events,
     summarize as summarize_judgement_ledger,
 )
 from .readiness import ReadinessResponse
@@ -565,6 +564,22 @@ def build_engagement_report(
     metrics["asset_graph_node_key_count"] = len(_asset_keys)
     metrics["asset_graph_nodes_without_canonical_key"] = sum(
         1 for key in _asset_keys if not key
+    )
+    # A duplicate key means "the same host:port is two nodes" -- the defect the
+    # identity work removed (each of r11/r10 merged two such pairs, e.g.
+    # ``jetdirect://h:9100`` vs ``tcp/9100://h:9100``).  Counted from the same
+    # keys the graph is built from, so a regression shows up as a number in the
+    # report instead of something a reader has to eyeball.  The deeper
+    # graph-level check stays in ``docs/v2/tools/asset_graph_probe.py``.
+    _key_counts: dict[str, int] = {}
+    for key in _asset_keys:
+        if key:
+            _key_counts[key] = _key_counts.get(key, 0) + 1
+    metrics["asset_graph_duplicate_key_count"] = sum(
+        1 for count in _key_counts.values() if count > 1
+    )
+    metrics["asset_graph_duplicate_key_rows"] = sum(
+        count - 1 for count in _key_counts.values() if count > 1
     )
     # Rows whose ledger record is an observation but which are anchored to a
     # class by the row itself.  Historical producers wrote the class on the row,
