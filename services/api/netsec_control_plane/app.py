@@ -42,6 +42,7 @@ from netsec_agent_framework import (
     AgentGraphSpec,
     HostPentestStageState,
     build_host_pentest_graph_spec,
+    host_stage_successor_node,
     build_host_node_execution_envelope,
     build_host_node_observation_feedback,
     build_runtime_task_execution_envelope,
@@ -3218,19 +3219,42 @@ def _host_stage_run_entrypoint(
     state: HostPentestStageState,
     *,
     requested: str,
+    node_task_statuses: Mapping[str, str] | None = None,
 ) -> str:
+    """Resolve the node a Host graph pass should start from.
+
+    The rule that matters in production: **a node that already completed in this
+    run is never re-entered**.  r11 looped for ~50 minutes because the projected
+    phase still named the last completed node (``web_attack_channel_review``), so
+    every ``graph:run`` replayed it, produced more work orders and never advanced
+    to the node that was actually pending.  Precedence is therefore:
+
+    1. an explicitly requested node;
+    2. a node whose last execution was non-terminal (waiting_worker/deferred/...);
+    3. a node whose durable runtime task is still pending (ready/running/...);
+    4. for a completed node, its deterministic successor (walking forward while
+       successors are already completed);
+    5. the recovery projection's pending phase, then the projected phase, as
+       long as neither is an already-completed node;
+    6. the graph entry point (only when it has not completed yet).
+    """
+
     node_ids = {node.node_id for node in graph.nodes}
     requested_node = (requested or "auto").strip()
     if requested_node and requested_node not in {"auto", "current"}:
         return requested_node if requested_node in node_ids else graph.entrypoint
+    statuses = {
+        str(key): str(value or "").strip().lower()
+        for key, value in dict(node_task_statuses or {}).items()
+        if str(key).strip()
+    }
+    pending_statuses = {"ready", "running", "leased", "claimed", "queued", "deferred", "waiting_user", "waiting_worker", "waiting_agent", "blocked"}
+    completed_nodes = {
+        node_id for node_id, status in statuses.items() if status == "completed"
+    }
     latest_node = str(state.metadata.get("latest_host_stage_node") or "").strip()
     latest_status = str(state.metadata.get("latest_host_stage_node_status") or "").strip()
     terminal_nodes = set(graph.terminal_nodes or ())
-    # 阶段 4 real-lab finding: after the run agent finished the terminal
-    # node (host_report_recovery), the framework state phase stays on that
-    # node, so every subsequent graph:run re-entered it, re-armed the run
-    # agent to the same node and replayed it forever (280 checkpoints).
-    # A completed terminal node means the run is done: no entry point.
     if latest_node in node_ids and latest_status == "completed" and latest_node in terminal_nodes:
         return ""
     if latest_node in node_ids and latest_status in {
@@ -3242,11 +3266,32 @@ def _host_stage_run_entrypoint(
         "running",
     }:
         return latest_node
-    if latest_node in node_ids and state.status in {"running", "repairing"}:
-        return latest_node
-    if state.phase in node_ids and state.phase != "host_evidence_judge":
-        return state.phase
+    pending_nodes = [
+        node_id for node_id, status in statuses.items() if status in pending_statuses and node_id in node_ids
+    ]
+    for node_id in sorted(pending_nodes, key=lambda item: (item == latest_node, item)):
+        if node_id != latest_node:
+            return node_id
+    if latest_node in node_ids and latest_status == "completed":
+        successor = latest_node
+        for _hop in range(8):
+            lg_state = host_stage_state_to_langgraph_state(state)
+            successor = host_stage_successor_node(successor, lg_state)
+            if not successor or successor not in node_ids:
+                break
+            if successor not in completed_nodes:
+                return successor
+        latest_node = latest_node
+    for candidate in (
+        str(state.metadata.get("recovery_latest_phase") or "").strip(),
+        str(state.phase or "").strip(),
+    ):
+        if candidate and candidate in node_ids and candidate not in completed_nodes and candidate != latest_node:
+            return candidate
+    if graph.entrypoint in completed_nodes:
+        return ""
     return graph.entrypoint
+
 
 def _existing_host_stage_runtime_tasks(
     snapshot: AgentRuntimeSnapshot,
@@ -14875,6 +14920,95 @@ _HOST_PROOF_NODES_WITH_GENERIC_REPAIR_BUDGET = frozenset({
 })
 
 
+# Runaway backstops for the nodes that re-entered without advancing on r11
+# (web review chain) and for the judge that routes repairs back into it.  The
+# budget is deliberately generous: the entry-point fix removes the root cause, so
+# this only has to stop a pathological run, never truncate a legitimate path
+# (r10 legitimately executed l4/l5 six times each, so those stay unbounded).
+_HOST_STAGE_NODE_VISIT_BUDGETS: dict[str, int] = {
+    "web_attack_channel_review": 6,
+    "web_existence_validation": 6,
+    "web_access_validation": 6,
+    "host_evidence_judge": 6,
+}
+
+# Nodes whose repetition is the product (they wait for an operator or a
+# checkpoint), so repetition must never be read as a loop.
+_HOST_STAGE_REPEATABLE_WAIT_NODES = frozenset(
+    {"host_high_risk_gate", "host_checkpoint_resume", "host_report_recovery"}
+)
+
+
+def _host_stage_node_visit_count(events: tuple[Any, ...], *, run_id: str, node_id: str) -> int:
+    """How many times this run has executed one Host node (any status)."""
+
+    return sum(
+        1
+        for event in events
+        if str(event.event_type or "")
+        in {"agent_runtime.host_stage_node_executed", "agent_framework.service_handler_executed"}
+        and isinstance(event.payload, dict)
+        and str(event.payload.get("node_id") or "") == node_id
+        and str(event.run_id or "") == run_id
+    )
+
+
+def _host_stage_node_output_signature(state: Any) -> tuple[int, ...]:
+    """Sizes of everything a Host node can add to the run state.
+
+    Used only to answer "did this pass produce anything new?", which is what
+    separates a slow-but-progressing proof loop from a re-entry loop.
+    """
+
+    def _size(name: str) -> int:
+        try:
+            return len(tuple(getattr(state, name, ()) or ()))
+        except TypeError:
+            return 0
+
+    return (
+        _size("work_order_refs"),
+        _size("web_existence_refs"),
+        _size("web_access_refs"),
+        _size("l3_candidate_refs"),
+        _size("command_primitive_refs"),
+        _size("l4_refs"),
+        _size("l5_refs"),
+        _size("evidence_refs"),
+        _size("hypotheses"),
+        _size("service_finding_refs"),
+        _size("attack_channels"),
+    )
+
+
+def _host_stage_node_last_output_signature(
+    events: tuple[Any, ...], *, run_id: str, node_id: str
+) -> tuple[int, ...] | None:
+    """The output signature recorded by this node's previous execution."""
+
+    latest: tuple[int, ...] | None = None
+    for event in events:
+        # Both event types describe one node execution: the service-handler
+        # variant is the fallback publisher, and a consumer that reads only the
+        # primary type silently loses those passes.
+        if str(event.event_type or "") not in {
+            "agent_runtime.host_stage_node_executed",
+            "agent_framework.service_handler_executed",
+        }:
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if str(payload.get("node_id") or "") != node_id or str(event.run_id or "") != run_id:
+            continue
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        raw = metadata.get("output_signature")
+        if isinstance(raw, (list, tuple)):
+            try:
+                latest = tuple(int(item) for item in raw)
+            except (TypeError, ValueError):
+                latest = None
+    return latest
+
+
 def _host_stage_node_repair_visits(
     engagement_id: str,
     run_id: str,
@@ -15117,6 +15251,74 @@ def _evaluate_host_stage_node(
             extra_events=(),
             active_store=runtime.active_store,
         )
+    visit_budget = _HOST_STAGE_NODE_VISIT_BUDGETS.get(node_id, 0)
+    node_visits = _host_stage_node_visit_count(node_events, run_id=run_id, node_id=node_id)
+    output_signature = _host_stage_node_output_signature(stage_state)
+    previous_output_signature = _host_stage_node_last_output_signature(
+        node_events, run_id=run_id, node_id=node_id
+    )
+    repeated_without_new_output = (
+        node_id not in _HOST_STAGE_REPEATABLE_WAIT_NODES
+        and node_visits >= 1
+        and previous_output_signature is not None
+        and previous_output_signature == output_signature
+    )
+    visit_budget_exceeded = (
+        node_id not in _HOST_STAGE_REPEATABLE_WAIT_NODES
+        and visit_budget > 0
+        and node_visits + 1 > visit_budget
+    )
+    if repeated_without_new_output or visit_budget_exceeded:
+        # A pass that adds nothing is a loop, not slow progress: close the node at
+        # the downgraded level with an explicit reason instead of paying for
+        # another model call that cannot change the outcome.
+        loop_guard = (
+            "node_reentered_without_new_output" if repeated_without_new_output else "node_visit_budget_exhausted"
+        )
+        judge_node = node_id == "host_evidence_judge"
+        return _host_stage_node_execution(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            node_id=node_id,
+            actor_id=actor_id,
+            status="completed",
+            summary=(
+                "Host Evidence Judge reached its visit budget; closing with unresolved channels recorded for the report."
+                if judge_node
+                else (
+                    f"Host {node_id} re-entered without new output; downgrading coverage to evidence-only."
+                    if repeated_without_new_output
+                    else f"Host {node_id} reached its visit budget ({visit_budget}); downgrading coverage to evidence-only."
+                )
+            ),
+            next_action=(
+                "Route to Host report/recovery and record unresolved coverage in the report."
+                if judge_node
+                else "Route to Host Evidence Judge and report at the downgraded evidence level."
+            ),
+            blockers=("repair_budget_exhausted",) if judge_node else ("coverage_downgraded",),
+            evidence_refs=stage_state.evidence_refs,
+            metrics={
+                **context_summary,
+                "node_visits": node_visits,
+                "node_visit_budget": visit_budget,
+                "loop_guard": loop_guard,
+                "coverage_downgraded": not judge_node,
+            },
+            metadata={
+                "failure_category": (
+                    "coverage_unresolved_after_repair_budget" if judge_node else "coverage_downgraded"
+                ),
+                "repair_actions": ["downgrade_proof_node_to_evidence_only"],
+                "output_signature": list(output_signature),
+                "node_visits": node_visits,
+                "node_visit_budget": visit_budget,
+                "loop_guard": loop_guard,
+                "unresolved_channels": list(stage_state.attack_channels[:20]),
+            },
+            extra_events=(),
+            active_store=runtime.active_store,
+        )
     if not (web_repair_budget_exceeded or generic_proof_repair_budget_exceeded or evidence_judge_repair_budget_exceeded) and _host_stage_node_waits_for_agent_worker(
         node_id=node_id,
         task=node_task,
@@ -15213,6 +15415,9 @@ def _evaluate_host_stage_node(
             )
         )
         metadata.setdefault("stale_or_superseded_refs", agent_execution_summary["context_refs"]["state_refs"].get("stale_or_superseded_tool_result_refs", []))
+        # Record what this pass produced so the next pass can tell progress from
+        # re-entry (see _host_stage_node_output_signature).
+        metadata.setdefault("output_signature", list(_host_stage_node_output_signature(stage_state)))
         feedback = build_host_node_observation_feedback(
             envelope=agent_execution_envelope,
             status=str(kwargs.get("status") or ""),
@@ -17263,7 +17468,17 @@ def _run_host_stage_framework(
     graph_state: dict[str, Any] = dict(host_stage_state_to_langgraph_state(current_state))
     app_config = getattr(runtime, "active_app_config", None)
     graph_state["model_routing_enabled"] = bool(getattr(getattr(app_config, "run", None), "model_routing", False))
-    entrypoint = _host_stage_run_entrypoint(graph, current_state, requested=request.start_node)
+    entrypoint = _host_stage_run_entrypoint(
+        graph,
+        current_state,
+        requested=request.start_node,
+        # Durable node-task statuses are the honest "where is this run now"
+        # signal; without them a projected phase can point back at a node that
+        # already completed (the r11 re-entry loop).
+        node_task_statuses={
+            str(task.node_id): str(task.status) for task in materialization.state.node_tasks
+        },
+    )
     if not entrypoint:
         # Terminal node already completed and no successor remains: the
         # run is finished.  Do not compile/execute the graph again (that

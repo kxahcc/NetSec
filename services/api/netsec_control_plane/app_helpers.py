@@ -11191,15 +11191,37 @@ _STATEFUL_EVENT_PREFIXES = (
     "agent_framework.graph_run",
 )
 
+_TOOL_CALL_EVENT_TYPES = frozenset(
+    {
+        "agent_runtime.tool_call_completed",
+        "agent_runtime.tool_call_failed",
+        "external_mcp.tool_call_completed",
+        "external_mcp.tool_call_failed",
+    }
+)
+
+
 def _stateful_event_signature(events: tuple[AgentEvent, ...] | list[AgentEvent]) -> str:
-    """Hash only state-changing events so model/tool churn does not bust caches."""
+    """Hash only state-changing events so model/tool churn does not bust caches.
+
+    Tool-call *events* are deliberately not part of the 80-entry stateful window
+    (they are the chattiest events in a run and would evict the scope/asset
+    changes the window exists for), but the tool-call **count** is published as a
+    metric and is enforced as a budget gate.  Freezing it at the first build made
+    ``flow-state`` report ``tool_call_count=0`` after hundreds of calls, so the
+    count joins the signature as its own term.
+    """
 
     parts: list[str] = []
+    tool_calls = 0
     for event in events:
         event_type = str(getattr(event, "event_type", "") or "")
         if event_type.startswith(_STATEFUL_EVENT_PREFIXES):
             parts.append(f"{getattr(event, 'event_id', '')}:{event_type}")
-    return hashlib.sha256("|".join(parts[-80:]).encode("utf-8")).hexdigest()[:24]
+        if event_type in _TOOL_CALL_EVENT_TYPES:
+            tool_calls += 1
+    payload = f"tools={tool_calls}|" + "|".join(parts[-80:])
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
 
 def _host_runs_signature(host_runs: tuple[Any, ...]) -> str:
     """Host run state must participate in projection cache invalidation.

@@ -290,23 +290,7 @@ def compile_host_pentest_langgraph(
         graph.add_node(node.node_id, handlers.get(node.node_id, _default_host_handler(node.node_id)))
     graph.set_entry_point(entrypoint or spec.entrypoint)
 
-    conditional_routes = {
-        "host_context_bootstrap": _route_after_bootstrap,
-        "web_attack_channel_review": _route_after_web_channel_review,
-        "web_existence_validation": _route_after_web_existence,
-        "web_access_validation": _route_after_web_access,
-        "l1_service_recheck": _route_after_l1,
-        "l2_hypothesis_generation": _route_after_l2,
-        "l3_safe_validation": _route_after_l3,
-        "poc_strategy_selection": _route_after_poc,
-        "host_high_risk_gate": _route_after_high_risk_gate,
-        "command_primitive_verification": _route_after_command_primitive,
-        "l4_control_validation": _route_after_l4,
-        "l5_impact_validation": _route_after_l5,
-        "host_evidence_judge": _route_after_host_evidence,
-        "host_repair_reflection": _route_after_repair_reflection,
-        "host_checkpoint_resume": _route_after_checkpoint_resume,
-    }
+    conditional_routes = _HOST_ROUTE_FUNCTIONS
 
     for edge in spec.edges:
         if edge.framework_target == "langgraph_edge":
@@ -1031,3 +1015,47 @@ def _route_after_checkpoint_resume(state: HostPentestLangGraphState) -> str:
     if resume_refs and not resume_prepared and not any("resume_unavailable" in item or "operator" in item for item in blockers):
         return "resume_prepared"
     return "resume_waiting_or_unavailable"
+
+
+_HOST_ROUTE_FUNCTIONS: dict[str, Any] = {
+    "host_context_bootstrap": _route_after_bootstrap,
+    "web_attack_channel_review": _route_after_web_channel_review,
+    "web_existence_validation": _route_after_web_existence,
+    "web_access_validation": _route_after_web_access,
+    "l1_service_recheck": _route_after_l1,
+    "l2_hypothesis_generation": _route_after_l2,
+    "l3_safe_validation": _route_after_l3,
+    "poc_strategy_selection": _route_after_poc,
+    "host_high_risk_gate": _route_after_high_risk_gate,
+    "command_primitive_verification": _route_after_command_primitive,
+    "l4_control_validation": _route_after_l4,
+    "l5_impact_validation": _route_after_l5,
+    "host_evidence_judge": _route_after_host_evidence,
+    "host_repair_reflection": _route_after_repair_reflection,
+    "host_checkpoint_resume": _route_after_checkpoint_resume,
+}
+
+
+def host_stage_successor_node(node_id: str, state: HostPentestLangGraphState) -> str:
+    """Deterministic successor of a completed Host node ("" when it waits or ends).
+
+    The graph is driven by conditional edges whose condition names are produced by
+    these route functions.  A caller that needs to *resume after* a node (rather
+    than re-enter it) can ask here instead of replaying the node or walking the
+    whole graph from its entry point.
+    """
+
+    route_fn = _HOST_ROUTE_FUNCTIONS.get(str(node_id or "").strip())
+    if route_fn is None:
+        return ""
+    condition = str(route_fn(state) or "").strip()
+    if not condition:
+        return ""
+    for edge in _host_edges():
+        if (
+            edge.source == node_id
+            and edge.framework_target == "langgraph_conditional_edge"
+            and edge.condition == condition
+        ):
+            return "" if edge.target == "END" else edge.target
+    return ""
