@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote
@@ -19,6 +20,49 @@ from .app_helpers import (
     _cve_candidates_from_mcp_payload,
     _post_json_urllib,
 )
+
+#: Upstream/transport failures inside the MCP server's own provider call.  The
+#: server answers with ``isError=true`` and a text like "Error: fetch failed"
+#: after ~11s (measured on the r10 acceptance run, twice, for the same tool).
+#: Retrying another keyword cannot help -- the provider is unreachable for all
+#: of them -- so the lookup stops and falls through to the local store instead
+#: of paying the timeout per keyword.  A live re-check of the same call returned
+#: 44 CVEs in 1.3s, which is what makes this classification (transient provider
+#: failure) rather than a connector defect.
+_MCP_TRANSPORT_FAILURE_MARKERS = (
+    "fetch failed",
+    "econnrefused",
+    "econnreset",
+    "etimedout",
+    "socket hang up",
+    "network error",
+    "getaddrinfo",
+    "temporarily unavailable",
+)
+
+
+def _mcp_payload_is_transport_failure(payload: dict[str, Any]) -> bool:
+    """True when the MCP server reported its *upstream* call as failed."""
+
+    candidate = payload.get("result") if isinstance(payload.get("result"), dict) else None
+    if candidate is None:
+        # The control-plane response carries the MCP envelope as a JSON string
+        # preview when the caller asked for a bounded response.
+        preview = payload.get("response_preview")
+        parsed: Any = None
+        if isinstance(preview, str) and preview.strip():
+            try:
+                parsed = json.loads(preview)
+            except (TypeError, ValueError):
+                parsed = None
+        candidate = parsed if isinstance(parsed, dict) else {}
+    texts = [
+        str(item.get("text") or "")
+        for item in (candidate.get("content") or ())
+        if isinstance(item, dict)
+    ]
+    blob = " ".join(texts).casefold()
+    return any(marker in blob for marker in _MCP_TRANSPORT_FAILURE_MARKERS)
 
 
 
@@ -91,6 +135,11 @@ def register_cve_intel_routes(
                     continue
                 if str(response.get("status") or "") != "called" or str(response.get("decision") or "") != "allow":
                     continue
+                if _mcp_payload_is_transport_failure(response):
+                    # The provider is unreachable for every keyword, so stop
+                    # instead of paying the same timeout again and fall through
+                    # to the local curated/learned table.
+                    break
                 candidates = _cve_candidates_from_mcp_payload(response)
                 if candidates:
                     return candidates

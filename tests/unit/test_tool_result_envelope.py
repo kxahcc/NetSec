@@ -70,3 +70,55 @@ def test_result_preview_redacts_secret_looking_keys() -> None:
 
     assert "sk-live-secret" not in envelope.result_preview
     assert "REDACTED" in envelope.result_preview or "[REDACTED]" in envelope.result_preview
+
+
+def test_a_shell_tool_binds_its_target_from_the_command_text() -> None:
+    """T4: a real readback must be bindable, or it can never become evidence.
+
+    Shell/native tools name their target inside the command, not in a structured
+    ``url``/``target`` key, so their envelopes used to carry no target binding
+    and the Tool Runtime minted no observation evidence for them -- a genuine
+    ``uid=33(www-data)`` readback could not be attached to any finding.
+    """
+
+    now = datetime.now(timezone.utc)
+    artifact = "artifacts/runs/aw-run-bind/kali-bash-stdout.txt"
+    output = ToolOutput(
+        tool_id="kali_bash_exec",
+        status="success",
+        returncode=0,
+        stdout="uid=33(www-data) gid=33(www-data) groups=33(www-data)\n",
+        stderr="",
+        command=(
+            "bash",
+            "-lc",
+            "curl -s 'http://target.test:8080/ping?host=127.0.0.1;id' -o -",
+        ),
+        request_arguments={"command": "curl -s 'http://target.test:8080/ping?host=127.0.0.1;id'"},
+        artifact_paths=(artifact,),
+        started_at=now,
+        ended_at=now,
+    )
+    observation = ToolObservation(
+        tool_id="kali_bash_exec",
+        status="success",
+        command=output.command,
+        returncode=0,
+        summary="command executed",
+        parsed_findings=(),
+        request_arguments=output.request_arguments,
+        artifact_paths=(artifact,),
+    )
+
+    envelope = build_tool_result_envelope(
+        output,
+        observation,
+        engagement_id="eng-bind",
+        run_id="run-bind",
+    )
+
+    assert envelope.target_binding is not None
+    assert envelope.target_binding.url.startswith("http://target.test:8080/")
+    assert envelope.target_binding.run_id == "run-bind"
+    # The readback is what makes it evidence; without a binding it would be dropped.
+    assert envelope.evidence_refs, "a bound command readback must mint observation evidence"
