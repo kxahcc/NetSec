@@ -179,12 +179,46 @@ CLASS_DEDUPE_FAMILIES: dict[str, frozenset[str]] = {
     "access_control": frozenset({"access_control", "setup", "setup_unauth", "security_misconfiguration"}),
 }
 
+#: CWE id -> class, so a claim that only declared a CWE still gets the class's
+#: severity baseline instead of falling back to "info".  Protocol vocabulary
+#: (the CWE list is public and target-independent), and only the well-known
+#: ones: a CWE the table does not know keeps the honest "unclassified" band.
+#: Measured need: the r11 ledger accepted two findings whose only class signal
+#: was ``cwe_284`` / ``cwe_548``, and both rows read as ``info``.
+CWE_CLASSES: dict[str, str] = {
+    "cwe_22": "path_traversal",
+    "cwe_77": "command_injection",
+    "cwe_78": "command_injection",
+    "cwe_79": "xss",
+    "cwe_89": "sqli",
+    "cwe_98": "path_traversal",
+    "cwe_200": "info_disclosure",
+    "cwe_284": "access_control",
+    "cwe_306": "access_control",
+    "cwe_352": "csrf",
+    "cwe_434": "file_upload",
+    "cwe_502": "deserialization",
+    "cwe_548": "info_disclosure",
+    "cwe_564": "sqli",
+    "cwe_601": "open_redirect",
+    "cwe_611": "xxe",
+    "cwe_693": "security_misconfiguration",
+    "cwe_798": "default_credentials",
+    "cwe_918": "ssrf",
+}
+
 
 def class_alias(value: Any) -> str:
-    """Canonical class for a spelling: ``rce`` -> ``command_injection``."""
+    """Canonical class for a spelling: ``rce``/``cwe_78`` -> ``command_injection``.
+
+    A CWE resolves to the class it describes, which is what gives a
+    CWE-declared claim its severity baseline.  It does not make the CWE a *class
+    name*: ``is_known_class`` stays false for it, so the report still labels the
+    row as unclassified rather than inventing a class called ``cwe_284``.
+    """
 
     key = normalize_class_token(value)
-    return CLASS_ALIASES.get(key, key)
+    return CLASS_ALIASES.get(key) or CWE_CLASSES.get(key) or key
 
 
 def class_family(value: Any) -> str:

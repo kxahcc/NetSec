@@ -239,3 +239,22 @@ def test_a_non_class_category_is_not_printed_as_a_class() -> None:
     assert _zh_category_label("cwe_284") == "未分类"
     assert _zh_category_label("sqli") == "SQL 注入"
     assert _zh_category_label("dom_xss") == "dom_xss", "a known class keeps its own spelling"
+
+
+def test_a_cwe_only_claim_still_uses_its_class_baseline() -> None:
+    """A CWE resolves to a class for severity, without becoming a class name."""
+
+    from netsec_control_plane.class_vocabulary import class_alias, is_known_class
+    from netsec_control_plane.reporting import _risk_level_for_finding
+
+    assert class_alias("cwe_78") == "command_injection"
+    assert class_alias("cwe_284") == "access_control"
+    assert is_known_class("cwe_284") is False, "a CWE is not one of our class names"
+    assert class_alias("cwe_9999") == "cwe_9999", "an unknown CWE keeps its own spelling"
+
+    # Command injection is high/critical by baseline, never "info".
+    level, basis = _risk_level_for_finding("cwe_78", "")
+    assert level != "info", (level, basis)
+    # An unknown CWE stays honest.
+    unknown_level, unknown_basis = _risk_level_for_finding("cwe_9999", "")
+    assert unknown_basis == "unclassified"
