@@ -451,6 +451,10 @@ class JudgementRecord(BaseModel):
 
     schema_version: str = LEDGER_SCHEMA_VERSION
     claim_id: str = Field(min_length=1)
+    #: ``judgement`` for a claim verdict, ``applicability`` for a unit's class
+    #: judgement (review 03 §4.10).  One ledger, two record types.
+    record_type: str = "judgement"
+    applicability: dict[str, Any] | None = None
     #: ``declared`` when the producer named the claim (channel/finding id);
     #: ``hashed`` when the id had to be derived from the claim text, which is
     #: the case that makes a re-worded claim a new record (self-audit A-1).
@@ -689,6 +693,34 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
                 for ref in record.evidence_refs:
                     ledger.status_by_evidence_ref[ref] = record.status
                     ledger.record_by_evidence_ref[ref] = claim_id
+        # Applicability records: which classes a unit can carry, judged by the
+        # model with its basis (review 03 §4.10).  They live in the same ledger
+        # so "who decided this" has exactly one answer.
+        metadata = body.get("metadata")
+        for raw in (metadata.get("applicability_records") if isinstance(metadata, Mapping) else ()) or ():
+            if not isinstance(raw, Mapping):
+                continue
+            endpoint = str(raw.get("endpoint") or "")
+            name = str(raw.get("name") or "")
+            if not endpoint or not name:
+                continue
+            unit_key = (
+                endpoint,
+                str(raw.get("method") or "GET").upper(),
+                str(raw.get("location") or "").strip().lower(),
+                name,
+            )
+            claim_key = "applicability:" + "|".join(unit_key)
+            ledger.records[claim_key] = JudgementRecord(
+                claim_id=claim_key,
+                record_type="applicability",
+                claim_kind=CLAIM_KIND_COVERAGE,
+                claim=f"applicability of {unit_key[0]} {unit_key[2]}:{unit_key[3]}",
+                status=STATUS_ACCEPTED,
+                decided_by=str(raw.get("decided_by") or "model"),
+                decided_at=decided_at,
+                applicability={**dict(raw), "unit_key": list(unit_key)},
+            )
     return ledger
 
 
@@ -766,6 +798,17 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
 
     counts = {status: 0 for status in TERMINAL_STATUSES}
     kind_counts = {kind: 0 for kind in CLAIM_KINDS}
+    applicability_records = [
+        record for record in ledger.records.values() if record.record_type == "applicability"
+    ]
+    narrowed = [
+        record for record in applicability_records if (record.applicability or {}).get("narrowed")
+    ]
+    narrowed_justified = [
+        record
+        for record in narrowed
+        if str((record.applicability or {}).get("reason") or "").strip()
+    ]
     accepted_by_class: dict[str, int] = {}
     claims_by_class: dict[str, int] = {}
     missing_counter: dict[str, int] = {}
@@ -783,6 +826,16 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
     return {
         "schema_version": LEDGER_SCHEMA_VERSION,
         "claim_count": len(ledger.records),
+        "applicability_record_count": len(applicability_records),
+        "model_authored_unit_count": len(applicability_records),
+        "narrowed_unit_count": len(narrowed),
+        "narrowed_with_reason_ratio": (
+            round(len(narrowed_justified) / len(narrowed), 4) if narrowed else 1.0
+        ),
+        # True when the run produced no applicability record at all: the caller
+        # combines this with its unit count to decide whether the model was in
+        # the loop (report/self-audit do exactly that).
+        "zero_model_units_run": not applicability_records,
         "skipped_entry_count": ledger.skipped_entry_count,
         "declared_claim_id_count": sum(
             1 for record in ledger.records.values() if record.claim_id_source == "declared"

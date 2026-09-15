@@ -232,6 +232,39 @@ def test_descriptive_entries_are_not_claims() -> None:
     assert summarize(ledger)["inconclusive_claim_count"] == 0
 
 
+def test_applicability_records_land_in_the_same_ledger() -> None:
+    """Review 03 §4.10: "who decided this unit can carry this class" has one
+    answer, and it is auditable."""
+
+    payload = {
+        "task_id": "task-1",
+        "metadata": {
+            "applicability_records": [
+                {
+                    "endpoint": "http://h/item",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "id",
+                    "classes": ["sqli"],
+                    "basis": ["ev_1"],
+                    "decided_by": "model",
+                }
+            ]
+        },
+        "evidence_judgements": [],
+    }
+    ledger = ledger_from_events((_Event("agent_runtime.tool_loop_turn_recorded", payload),))
+    summary = summarize(ledger)
+    assert summary["applicability_record_count"] == 1
+    assert summary["model_authored_unit_count"] == 1
+    assert summary["zero_model_units_run"] is False
+    record = next(
+        item for item in ledger.records.values() if item.record_type == "applicability"
+    )
+    assert record.decided_by == "model"
+    assert record.applicability["classes"] == ["sqli"]
+
+
 def test_report_rows_read_the_ledger_and_expose_legacy_rows() -> None:
     judged = _turn(
         evidence_ref="ev_judged",

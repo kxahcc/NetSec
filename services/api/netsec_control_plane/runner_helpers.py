@@ -2624,6 +2624,17 @@ def _initial_messages_parts(
                         "缺口样例（端点/位置/字段，供你构造探针）："
                         + _json.dumps(samples[:5], ensure_ascii=False)[:1200]
                     )
+                if coverage_gaps.get("unreviewed_unit_count"):
+                    guidance_lines.append(
+                        f"未判读单元：{coverage_gaps['unreviewed_unit_count']} 个输入单元还没有适用性判读。"
+                        + str(coverage_gaps.get("request") or "")
+                    )
+                    unreviewed = coverage_gaps.get("unreviewed_units") or []
+                    if unreviewed:
+                        guidance_lines.append(
+                            "未判读样例："
+                            + _json.dumps(unreviewed[:3], ensure_ascii=False)[:600]
+                        )
             if guidance_lines:
                 dynamic_messages.append(
                     {

@@ -44,6 +44,8 @@ from .class_coverage import build_class_coverage, merge_ledger_verdicts
 from .input_coverage import build_input_coverage
 from .skill_usage import build_skill_usage
 from .knowledge_usage import build_knowledge_usage
+from .applicability import build_applicability, summarize_applicability
+from .class_coverage import classes_for_input
 from .judgement_ledger import (
     CLAIM_KIND_FINDING as LEDGER_KIND_FINDING,
     STATUS_ACCEPTED as LEDGER_STATUS_ACCEPTED,
@@ -365,6 +367,24 @@ def build_engagement_report(
         _ledger_summary_for_coverage.get("accepted_claims_by_class"),
         _ledger_summary_for_coverage.get("claims_by_class"),
     )
+    # Applicability judging (review 03 §4.10): the model's own class judgements
+    # for these units, with the floor only as a safety net for units nobody
+    # reviewed.  The four readings below say whether the model is really in the
+    # loop rather than the table deciding everything.
+    _applicability_records = [
+        record.applicability
+        for record in ledger_for_events_cached(
+            engagement.engagement_id, events
+        ).records.values()
+        if record.record_type == "applicability" and record.applicability
+    ]
+    _applicability = summarize_applicability(
+        build_applicability(
+            units=_recorded_input_points(events),
+            floor_classes_for=classes_for_input,
+            model_records=_applicability_records,
+        )
+    )
     workspace_state = build_workspace_state_from_events(
         engagement.engagement_id,
         tuple(event.model_dump(mode="json") for event in events),
@@ -580,6 +600,11 @@ def build_engagement_report(
     metrics["knowledge_miss_count"] = _knowledge_usage["miss_count"]
     metrics["knowledge_usage_reason"] = _knowledge_usage["reason"]
     metrics["knowledge_miss_queries"] = ", ".join(_knowledge_usage["misses"][:5])
+    metrics["model_authored_unit_count"] = _applicability["model_authored_unit_count"]
+    metrics["model_authored_unit_ratio"] = _applicability["model_authored_unit_ratio"]
+    metrics["narrowed_with_reason_ratio"] = _applicability["narrowed_with_reason_ratio"]
+    metrics["zero_model_units_run"] = _applicability["zero_model_units_run"]
+    metrics["applicability_unreviewed_unit_count"] = _applicability["unreviewed_unit_count"]
     # One source of truth for "how many findings were confirmed".
     #
     # The summary section row is built from the *assessment* (`confirmed` /
