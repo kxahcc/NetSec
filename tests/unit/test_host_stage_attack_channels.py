@@ -164,6 +164,28 @@ def test_lab_profile_still_seeds_module_names_as_data():
     assert "candidate:module-index-sqli_blind" in seeded
 
 
+def test_without_a_profile_the_system_starts_empty_handed():
+    """G2: no ``lab_profile_ref`` means no module picture and no seeded names.
+
+    The profile is a per-engagement *optional* input (design L7): when an
+    engagement does not select one, the module-index lane must contribute
+    nothing -- otherwise the system would carry a target's module list by
+    default, which is the lab-shaped behaviour the de-lab effort removes.
+    """
+
+    channels = _channels(
+        _host_run(lab_profile_ref=""),
+        _store(("http://x/vulnerabilities/",)),
+    )
+    seeded = [ch for ch in channels if ch.get("source") == "module_index_enum"]
+    assert seeded == [], f"no profile must seed nothing, got {seeded}"
+
+    from netsec_control_plane.app_helpers import _load_module_index_profile
+
+    assert _load_module_index_profile("") == {}
+    assert _load_module_index_profile("   ") == {}
+
+
 def test_control_plane_source_has_no_framework_module_names():
     """Guard the D1 generalisation: lab-framework module names belong in
     per-project data (configs/lab-module-profiles.yaml), never in the code."""
