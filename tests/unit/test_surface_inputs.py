@@ -1,0 +1,79 @@
+"""Input-point extraction (design review 03 §4.2).
+
+Stage 1 must model *where a value can be supplied* from observed facts, so
+hypotheses stop being guessed from field mappings and path names.  These tests
+pin the three sources and the identity rule.
+"""
+
+from __future__ import annotations
+
+from netsec_web_intel_agent.surface_inputs import (
+    BODY_FORM,
+    QUERY,
+    UPLOAD,
+    build_input_inventory,
+    inputs_from_html,
+    inputs_from_url,
+)
+
+
+def test_query_parameters_become_input_points() -> None:
+    found = inputs_from_url("http://host.example/item?id=7&name=&flag=1", source_ref="ev1")
+    assert {(item.name, item.location, item.method) for item in found} == {
+        ("id", QUERY, "GET"),
+        ("name", QUERY, "GET"),
+        ("flag", QUERY, "GET"),
+    }
+    assert all(item.endpoint == "http://host.example/item" for item in found)
+    assert all(item.source_ref == "ev1" for item in found)
+
+
+def test_form_fields_method_action_and_upload() -> None:
+    html = """
+    <html><body>
+      <form action="/submit" method="post" enctype="multipart/form-data">
+        <input type="text" name="title" required>
+        <input type="hidden" name="csrf_token" value="abc">
+        <input type="file" name="attachment">
+        <input type="submit" name="commit" value="Save">
+      </form>
+    </body></html>
+    """
+    found = inputs_from_html(html, endpoint="http://host.example/form.php", source_ref="ev2")
+    by_name = {item.name: item for item in found}
+    assert by_name["title"].location == BODY_FORM
+    assert by_name["title"].method == "POST"
+    assert by_name["title"].required is True
+    assert by_name["title"].endpoint == "http://host.example/submit"
+    assert by_name["csrf_token"].is_token is True
+    assert by_name["attachment"].location == UPLOAD
+    assert by_name["commit"].declared_type == "submit"
+
+
+def test_form_without_action_targets_the_document() -> None:
+    found = inputs_from_html(
+        "<form method='post'><input name='q'></form>",
+        endpoint="http://host.example/search",
+    )
+    assert found[0].endpoint == "http://host.example/search"
+    assert found[0].method == "POST"
+
+
+def test_inventory_dedupes_by_unit_key() -> None:
+    inventory = build_input_inventory(
+        urls=["http://host.example/item?id=1"],
+        documents=[
+            (
+                "http://host.example/form",
+                "<form action='/item' method='get'><input name='id'></form>",
+            )
+        ],
+        source_ref="ev3",
+    )
+    keys = [item.unit_key for item in inventory]
+    assert len(keys) == len(set(keys)), "the same field must not be counted twice"
+    assert len(inventory) == 2
+
+
+def test_documents_without_forms_produce_nothing() -> None:
+    assert inputs_from_html("<html><body>static</body></html>", endpoint="http://h/") == ()
