@@ -2098,7 +2098,13 @@ def _finding_poc_from_host_validation(
         lines = [
             line.strip()
             for line in summary.splitlines()
-            if any(token in line for token in ("GET ", "POST ", "Host:", "Cookie:", "curl ", "sqlmap", "ffuf", "payload", "/vulnerabilities/", "url="))
+            # Structural markers only: an HTTP start line, a method + path, a
+            # header, a tool invocation or an explicit parameter assignment.
+            # A path *name* is not evidence that a line is a request/PoC.
+            if any(
+                token in line
+                for token in ("GET ", "POST ", "Host:", "Cookie:", "curl ", "sqlmap", "ffuf", "payload", "url=", "--data")
+            )
         ]
         if lines:
             return _compact_text(" | ".join(lines), 500)

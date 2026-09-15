@@ -4612,9 +4612,9 @@ def _host_stage_guidance(
             "缺少裁决的通道会让本节点被判定为未完成并重试。"
         )
         feedback_lines.append(
-            "逐模块验证配方（先专用工具，后手动请求对）："
-            "SQLi -> sqlmap_safe_probe，且模块页在认证墙后时必须携带已登录会话 Cookie "
-            "（PHPSESSID=...; security=low），否则 sqlmap 会把登录重定向误判为“参数不动态”；"
+            "按结构给出的验证配方（先专用工具，后手动请求对）："
+            "SQLi -> sqlmap_safe_probe；**当目标页在认证墙后时，必须携带本 run 已获取的会话 Cookie**"
+            "（从响应 Set-Cookie 读取，而不是假定某个 Cookie 名），否则 sqlmap 会把登录重定向误判为“参数不动态”；"
             "盲注同 sqlmap（带 Cookie）；反射/存储 XSS -> curl/browser 请求对（存储 XSS 提交后重新读取页面确认 payload 持久化）；"
             "CSRF -> 无 token 的状态变更请求是否生效（如改密成功）；LFI -> page 参数包含 /etc/passwd 并回读 root 行；"
             "文件上传 -> 上传 marker 文件后访问其路径确认可读；CAPTCHA -> 跳过验证码完成第二步；"
@@ -23408,7 +23408,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
 
 
 

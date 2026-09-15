@@ -677,9 +677,10 @@ def _node_output_contract_base() -> dict[str, Any]:
                 "channel: either escalate to the specialized tool, or record unresolved with the specific "
                 "reason."
             ),
-            "lab_target_coverage": (
-                "Lab/CTF-style targets often expose a module index (e.g. /vulnerabilities/ or /challenges/) "
-                "where each page isolates one vulnerability class. When such an index is observed, enumerate "
+            "indexed_surface_coverage": (
+                "Some targets expose a **directory index** whose child pages each host a different "
+                "function (the shape is a listing response with links to its children). When an index is "
+                "observed anywhere, enumerate "
                 "its entries with bounded content discovery and validate EVERY module with at least one "
                 "bounded request pair per class, then record a per-module verdict "
                 "(confirmed/refuted/unresolved) with evidence: SQL injection (id/order/search params), "

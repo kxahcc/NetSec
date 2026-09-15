@@ -14,7 +14,7 @@ from netsec_web_intel_agent import (  # noqa: E402
     merge_assets,
     normalize_asset_value,
 )
-from netsec_web_intel_agent.web_surface import _module_index_probe_urls  # noqa: E402
+from netsec_web_intel_agent.web_surface import looks_like_directory_index  # noqa: E402
 
 
 def test_normalize_domain_url_cidr_and_asn() -> None:
@@ -25,13 +25,33 @@ def test_normalize_domain_url_cidr_and_asn() -> None:
     assert normalize_asset_value(AssetType.ASN, "64512") == "AS64512"
 
 
-def test_module_index_probe_urls_are_bounded_and_generic() -> None:
-    assert _module_index_probe_urls("http://192.168.78.1:9100/login.php") == (
-        "http://192.168.78.1:9100/vulnerabilities/",
-        "http://192.168.78.1:9100/challenges/",
-        "http://192.168.78.1:9100/modules/",
+def test_directory_index_is_recognised_by_shape_not_by_path_name() -> None:
+    """Any target may serve a listing; a fixed list of index path names only
+    applies to the target that happens to use it (design review 09, action 1)."""
+
+    listing = (
+        "<html><head><title>Index of /somewhere</title></head><body>"
+        "<a href=\"alpha/\">alpha/</a><a href=\"beta/\">beta/</a></body></html>"
     )
-    assert _module_index_probe_urls("192.168.78.1") == ()
+    assert looks_like_directory_index(listing, request_path="/somewhere/") is True
+    # A normal content page with a deeper link is not a listing.
+    assert (
+        looks_like_directory_index(
+            "<html><body><a href='/deep/page'>deep</a></body></html>",
+            request_path="/somewhere/",
+        )
+        is False
+    )
+    assert looks_like_directory_index("", request_path="/") is False
+
+
+def test_removed_module_probe_helper_is_gone() -> None:
+    """The fixed-suffix prober must not come back: it probed paths it guessed."""
+
+    import netsec_web_intel_agent.web_surface as web_surface  # noqa: PLC0415
+
+    assert not hasattr(web_surface, "_module_index_probe_urls")
+    assert not hasattr(web_surface, "_MODULE_INDEX_SUFFIXES")
 
 
 def test_candidate_asset_from_discovery_is_stable_and_unapproved() -> None:

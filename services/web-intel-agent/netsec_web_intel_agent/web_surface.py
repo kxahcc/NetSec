@@ -1807,29 +1807,9 @@ def _commands_for_asset(
                 ),
                 evidence_hint=f"web-surface://{asset.asset_id}/httpx/{url}",
             )
-    if profile.include_httpx and _tool_enabled("httpx", selected):
-        for url in _module_index_probe_urls(target):
-            yield WebSurfaceProbeCommand(
-                tool_name="httpx",
-                asset_id=asset.asset_id,
-                argv=(
-                    "pd-httpx",
-                    "-u",
-                    url,
-                    "-json",
-                    "-silent",
-                    "-title",
-                    "-td=false",
-                    "-status-code",
-                    "-location",
-                    "-timeout",
-                    str(profile.httpx_timeout_seconds),
-                    "-retries",
-                    "0",
-                    *session_args,
-                ),
-                evidence_hint=f"web-surface://{asset.asset_id}/httpx/{url}",
-            )
+    # No fixed-path index probing: an index root is recognised from the response
+    # shape (`looks_like_directory_index`) wherever the crawl happens to reach
+    # it, so the same code works on a target whose modules live under any name.
     if profile.include_tlsx and host and _tool_enabled("tlsx", selected):
         yield WebSurfaceProbeCommand(
             tool_name="tlsx",
@@ -2049,24 +2029,48 @@ def _candidate_urls(target: str) -> tuple[str, ...]:
     return (f"https://{target}", f"http://{target}")
 
 
-_MODULE_INDEX_SUFFIXES = ("/vulnerabilities/", "/challenges/", "/modules/")
+# A target's "module index" is a *response shape*, not a path we can guess: a
+# directory listing that links to its children.  The classifier below reads that
+# shape out of whatever the crawl fetched.  There is deliberately no fixed list
+# of index path names here -- naming one would only work on the target that
+# happens to use it (design review 09, action 1).
+_INDEX_LINK_RE = re.compile(r"<a\s+[^>]*href=[\"']([^\"'>]+)[\"']", re.IGNORECASE)
+_INDEX_MARKERS = ("index of /", "<title>index of", "directory listing for")
 
 
-def _module_index_probe_urls(target: str) -> tuple[str, ...]:
-    """Return bounded, generic module-index probe URLs for a target origin.
+def looks_like_directory_index(body: str, *, request_path: str = "/") -> bool:
+    """True when a response is a browsable listing of its children.
 
-    Lab frameworks commonly expose a module index under one of a few generic
-    suffixes.  Probing these (rather than relying on a crawler or an LLM to
-    stumble on them) makes module seeding deterministic across labs.
+    Structural evidence only: a listing marker plus at least one child link that
+    is deeper than the requested path.
     """
-    if not _looks_like_url(target):
-        return ()
-    try:
-        parsed = urlsplit(target)
-    except ValueError:
-        return ()
-    origin = f"{parsed.scheme}://{parsed.netloc}"
-    return tuple(f"{origin}{suffix}" for suffix in _MODULE_INDEX_SUFFIXES)
+
+    text = str(body or "")
+    if not text:
+        return False
+    lowered = text.lower()
+    if not any(marker in lowered for marker in _INDEX_MARKERS):
+        return False
+    raw_base = str(request_path or "/")
+    if not raw_base.startswith("/"):
+        raw_base = "/" + raw_base
+    if not raw_base.endswith("/"):
+        raw_base += "/"
+    # Keep the trailing slash so a relative href resolves *inside* this path
+    # rather than replacing its last segment.
+    base_url = f"http://placeholder{raw_base}"
+    base_depth = len([part for part in raw_base.split("/") if part])
+    for href in _INDEX_LINK_RE.findall(text):
+        target = str(href).strip()
+        if target.startswith(("#", "?", "mailto:", "javascript:")):
+            continue
+        # Resolve relative links against the requested path: a listing links to
+        # its *children*, which are deeper than the path that was requested.
+        resolved_path = urlsplit(urljoin(base_url, target)).path
+        depth = len([part for part in resolved_path.split("/") if part])
+        if depth > base_depth:
+            return True
+    return False
 
 
 def _host_for_tools(target: str) -> str | None:
