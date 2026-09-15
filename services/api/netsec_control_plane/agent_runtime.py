@@ -1281,6 +1281,17 @@ def _task_has_pending_agent_messages(task: AgentRuntimeTask) -> bool:
     )
 
 
+def _is_derived_plan_projection(task: AgentRuntimeTask) -> bool:
+    """True only for supervisor-plan read models (``derived_projection``).
+
+    Host stage node rows are ``projection_only`` too, but they mirror a node the
+    LangGraph actually executed: their terminal status is real work, and the
+    closure lanes must be able to match against them.
+    """
+
+    return str(task.metadata.get("source") or "").strip().lower() == "derived_projection"
+
+
 def _task_is_projection_only(task: AgentRuntimeTask) -> bool:
     return (
         str(task.metadata.get("source") or "").strip().lower() == "derived_projection"
@@ -1350,7 +1361,12 @@ def _reconcile_projection_lanes(
     real_by_kind: dict[str, AgentRuntimeTask] = {}
     real_by_role: dict[str, AgentRuntimeTask] = {}
     for task in tasks:
-        if _task_is_projection_only(task):
+        # Only the supervisor *plan* read model is excluded here.  Host stage
+        # node rows are also flagged ``projection_only`` (they mirror LangGraph
+        # node executions), but they are real completed work -- excluding them
+        # made the Evidence Judge lane look unused on a run where
+        # ``host_evidence_judge`` had completed.
+        if _is_derived_plan_projection(task):
             continue
         if str(task.status or "") not in _TERMINAL_TASK_STATUSES:
             continue
@@ -1363,7 +1379,7 @@ def _reconcile_projection_lanes(
     reconciled: list[AgentRuntimeTask] = []
     for task in tasks:
         if (
-            not _task_is_projection_only(task)
+            not _is_derived_plan_projection(task)
             or str(task.status or "") not in _PENDING_TASK_STATUSES
             or (str(task.worker_kind or ""), str(task.agent_role or "")) not in _PROJECTION_SUPPORT_LANES
         ):

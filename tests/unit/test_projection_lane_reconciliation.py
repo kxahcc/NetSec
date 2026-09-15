@@ -27,12 +27,15 @@ def _task(
     worker_kind: str = "",
     agent_role: str = "",
     projection: bool = False,
+    source: str = "",
 ) -> AgentRuntimeTask:
-    metadata = (
-        {"source": "derived_projection", "execution_owner": "projection_only"}
-        if projection
-        else {}
-    )
+    metadata: dict[str, object] = {}
+    if projection:
+        metadata = {"source": "derived_projection", "execution_owner": "projection_only"}
+    elif source:
+        # Host stage node rows are ``projection_only`` while still mirroring a
+        # node the LangGraph executed: they must count as real work.
+        metadata = {"source": source, "execution_owner": "projection_only"}
     return AgentRuntimeTask(
         task_id=task_id,
         engagement_id="eng-1",
@@ -53,8 +56,15 @@ def test_projection_lane_mirrors_the_real_lane_that_ran() -> None:
         _task("task.evidence.judge.eng-1", status="ready", worker_kind="evidence_judge", agent_role="evidence_judge", projection=True),
         _task("operator.knowledge...", worker_kind="knowledge_retriever", agent_role="knowledge"),
         _task("operator.skills...", worker_kind="skill_loader"),
-        # The evidence judge lane runs as a Host stage node: same role, different kind.
-        _task("host_stage...host_evidence_judge", worker_kind="host_pentest", agent_role="evidence_judge"),
+        # The evidence judge lane runs as a Host stage node: same role, different
+        # kind, and the node row itself is ``projection_only`` (it mirrors a
+        # LangGraph execution) while still being real completed work.
+        _task(
+            "host_stage...host_evidence_judge",
+            worker_kind="host_pentest",
+            agent_role="evidence_judge",
+            source="host_stage_langgraph_materializer",
+        ),
         _task("task.web.safe_validation.eng-1", status="ready", worker_kind="safe_validation", agent_role="web_asset_intelligence", projection=True),
     )
 
