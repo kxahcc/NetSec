@@ -490,6 +490,26 @@ def build_engagement_report(
     metrics["legacy_depth_inference_count"] = sum(
         1 for row in host_validation_findings if not str(row.get("ledger_status") or "")
     )
+    # Asset identity read-out (design review 05): the same canonical-key
+    # function the graph uses, so "the same host:port is one node" is a number
+    # in the report instead of something a reader has to eyeball.
+    from .app_helpers import _canonical_graph_key
+
+    _asset_keys = [
+        str(_canonical_graph_key(asset.asset_type.value, asset.value) or "")
+        for asset in assets
+    ]
+    if assessment is not None:
+        from .app_helpers import _web_service_label
+
+        _asset_keys.extend(
+            str(_canonical_graph_key("web_service", _web_service_label(observation.model_dump(mode="json"))) or "")
+            for observation in assessment.web_surface.service_observations
+        )
+    metrics["asset_graph_node_key_count"] = len(_asset_keys)
+    metrics["asset_graph_nodes_without_canonical_key"] = sum(
+        1 for key in _asset_keys if not key
+    )
     # Rows whose ledger record is an observation but which are anchored to a
     # class by the row itself.  Historical producers wrote the class on the row,
     # not on the judgement; this counter must reach 0 once judgements carry

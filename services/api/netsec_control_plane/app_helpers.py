@@ -12236,11 +12236,24 @@ def _web_service_label(observation: dict[str, Any]) -> str:
     return f"{scheme}://{host}:{port}" if port else f"{scheme}://{host}"
 
 def _external_ref_node(node_id: str) -> AssetGraphNode:
+    """Node for an id that only appears in a relation.
+
+    It stays a distinct layer-C node, but still carries a canonical key when the
+    id happens to look like one, so the graph can be de-duplicated and counted
+    the same way as the assets and services above it (design review 05).
+    """
+
+    key = _canonical_graph_key("external_ref", str(node_id).split(":", 1)[-1])
     return AssetGraphNode(
         node_id=node_id,
         node_type="external_ref",
         label=node_id,
-        metadata={"inferred_from_relation": True},
+        metadata={
+            "inferred_from_relation": True,
+            "layer": "C",
+            "canonical_key": key,
+            "aliases": [node_id],
+        },
     )
 
 def _passive_discovery_relations_from_events(events: Iterable[AgentEvent]) -> tuple[AssetRelation, ...]:
