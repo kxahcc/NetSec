@@ -504,8 +504,11 @@ def test_signal_confirmed_findings_are_not_labelled_as_host_verified() -> None:
         },
         "zh-CN",
     )
-    assert signal_row["provenance"] == "signal_confirmed"
-    assert "信号自动确认" in signal_row["test_tool"]
+    # A readback row only reaches the confirmed projector when Evidence Judge
+    # accepted its evidence, and the label says exactly that (a readback is not
+    # an automatic verdict).
+    assert signal_row["provenance"] == "readback_evidence_accepted"
+    assert "证据判定接受" in signal_row["test_tool"]
     assert "Host 验证" not in signal_row["test_tool"]
 
     host_row = _host_finding_row(

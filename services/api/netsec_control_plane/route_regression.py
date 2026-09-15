@@ -1,7 +1,20 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
+
+# The regression manifest names concrete lab targets, so it is a validation
+# fixture rather than a product definition and lives under tests/fixtures.
+# Operators running their own lab point NETSEC_REGRESSION_SUITE at their file.
+DEFAULT_REGRESSION_SUITE = "tests/fixtures/regression-suite.yaml"
+
+
+def regression_suite_path() -> Path:
+    override = str(os.environ.get("NETSEC_REGRESSION_SUITE") or "").strip()
+    return Path(override) if override else Path.cwd() / DEFAULT_REGRESSION_SUITE
+
+
 from netsec_v2_contracts import (
     ContractViolation,
 )
@@ -24,12 +37,12 @@ def register_regression_routes(
 ) -> None:
     @app.get("/regression")
     def list_regression_cases() -> dict[str, Any]:
-        cases = load_regression_suite(Path.cwd() / "configs" / "regression-suite.yaml")
+        cases = load_regression_suite(regression_suite_path())
         return {"cases": [case.__dict__ for case in cases]}
     @app.post("/regression:run")
     def run_regression(request: dict[str, Any]) -> dict[str, Any]:
         _require_admin()
-        cases = load_regression_suite(Path.cwd() / "configs" / "regression-suite.yaml")
+        cases = load_regression_suite(regression_suite_path())
         case = next(
             (item for item in cases if item.case_id == str(request.get("case_id") or "")),
             None,

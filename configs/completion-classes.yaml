@@ -1,0 +1,518 @@
+# Single source of truth for "how class X is recognised".
+#
+# Before this file the same knowledge lived in four places -- a YAML table, a
+# code tuple that had to match it byte-for-byte, `probe_specs.CLASS_PROBE_SPECS`
+# and `capability_probe_executor._CLASS_URL_PATTERNS` plus the verdict-marker
+# dict -- so changing one and forgetting another produced "class never confirms"
+# or "class confirms wrongly".
+#
+# Consumers (all read this file, none keeps a private copy):
+#   * services/api/netsec_control_plane/completion_classes.py   (loader)
+#   * .../evidence_signals.py    -> `readback` patterns + `verdict_markers`
+#   * .../probe_specs.py         -> `probe_template` + execution mode
+#   * .../capability_probe_executor.py -> `url_patterns`
+#
+# Authority: a `readback` hit produces a **candidate with an evidence ref**.
+# It never produces a confirmed finding -- Evidence Judge / the Host proof
+# levels (L3/L4/L5) own confirmation.  `readback` therefore only lists
+# *self-proving execution readback*: bytes that can only exist because the
+# target executed or returned something it should not have.  Keyword-shaped
+# patterns ("canary", a folder name in an index page) are deliberately absent:
+# they were what turned an Apache directory listing into "confirmed SQLi".
+schema_version: netsec.completion_classes/1
+
+classes:
+  sqli:
+    category: sqli
+    cwe: CWE-89
+    risk_level: high
+    title: SQL 注入
+    impact: 参数可被注入并产生可区分响应（报错/布尔/联合查询），攻击者可读取或篡改数据库内容。
+    remediation: 使用参数化查询/预编译语句，严格校验输入，最小化数据库账号权限，部署 WAF 规则后复测。
+    param: id
+    method: GET
+    url_hint: [sqli]
+    payload_required: true
+    readback:
+      - 'boolean-based blind'
+      - 'error-based'
+      - 'union-based'
+      - 'back-end dbms'
+      - 'is vulnerable'
+      - 'Payload:\s*id='
+      - 'union[\s\S]{0,500}(?:first name|surname|username)[\s\S]{0,200}(?:password|passwd|\b[0-9a-f]{32}\b)'
+      - '(?:first name|surname|username|user name)[^\n]{0,60}:?[^\n]{0,120}[0-9a-f]{32}'
+    verdict_markers: [SQLI_CONFIRMED, SQLI_PRESENT, SQLI_ROW_READBACK_CONFIRMED]
+    probe_template: >-
+      对 SQL 注入类渠道：先确认认证态，再用 sqlmap（--batch --smart --level/--risk 由策略限定）或带引号/布尔/时间载荷的手工请求，
+      要求响应出现注入点判定（boolean-based blind / error-based / DBMS 名称）或行回读；命中输出 VERDICT:SQLI_CONFIRMED 并附命令，
+      否则 VERDICT:NOT_PRESENT 并附状态码与响应差异。
+
+  sqli_blind:
+    category: sqli
+    cwe: CWE-89
+    risk_level: high
+    title: SQL 注入（盲注）
+    impact: 布尔/时间差异可被用于逐位推断数据库内容。
+    remediation: 参数化查询，消除错误与耗时差异，部署 WAF 并做基线复测。
+    param: id
+    method: GET
+    url_hint: [sqli_blind]
+    payload_required: true
+    readback:
+      - 'boolean-based blind'
+      - '200 exists vs 404 missing'
+      - 'back-end dbms'
+    verdict_markers: [BLIND_SQLI_CONFIRMED]
+    probe_template: >-
+      对盲注类渠道：用同一参数发送真/假条件（如 1 AND 1=1 / 1 AND 1=2）与时间载荷，比较响应长度/状态/耗时差异并给出基线；
+      有稳定差异输出 VERDICT:BLIND_SQLI_CONFIRMED 并附载荷与两次响应摘要，否则 VERDICT:NOT_PRESENT。
+
+  xss_reflected:
+    category: xss
+    cwe: CWE-79
+    risk_level: medium
+    title: 反射型 XSS
+    impact: 用户输入未经编码反射到响应，可被用于窃取会话或钓鱼。
+    remediation: 按输出上下文编码，设置 CSP 与 HttpOnly Cookie。
+    param: name
+    method: GET
+    url_hint: [xss_r]
+    payload_required: true
+    readback:
+      - 'payload_reflected_unescaped\s*=\s*1'
+      - 'hello\s*<script'
+    verdict_markers: [REFLECTED_XSS_CONFIRMED, xssr_payload_reflected]
+    probe_template: >-
+      对反射型 XSS 类渠道：注入唯一标记载荷（含脚本/事件属性两种上下文），要求载荷**原样未编码**出现在响应正文；
+      命中输出 VERDICT:REFLECTED_XSS_CONFIRMED 并附命中片段，否则 VERDICT:NOT_PRESENT。
+
+  xss_stored:
+    category: xss
+    cwe: CWE-79
+    risk_level: medium
+    title: 存储型 XSS
+    impact: 载荷持久化并在页面回读渲染，影响所有访问者。
+    remediation: 输出编码 + 输入过滤，设置 CSP，审查富文本渲染。
+    param: mtxMessage
+    method: POST
+    url_hint: [xss_s]
+    payload_required: true
+    readback:
+      - 'stored_payload_in_list\s*=\s*1'
+    verdict_markers: [STORED_XSS_CONFIRMED, xsss_stored_payload, storedxss]
+    probe_template: >-
+      对存储型 XSS 类渠道：提交唯一载荷后用**独立 GET** 回读列表/详情页，要求载荷未编码出现在回读响应中；
+      命中输出 VERDICT:STORED_XSS_CONFIRMED 并附提交命令与回读片段，否则 VERDICT:NOT_PRESENT。
+
+  command_injection:
+    category: command_injection
+    cwe: CWE-78
+    risk_level: high
+    title: 命令注入
+    impact: 注入命令在服务器执行并回显（uid/canary），可导致完全控制。
+    remediation: 白名单校验输入、禁用危险函数、最小权限运行、WAF 拦截。
+    param: ip
+    method: POST
+    url_hint: [exec, commandi]
+    payload_required: true
+    readback:
+      - 'uid=\d+\([^)]*\)'
+      - 'gid=\d+\([^)]*\)'
+      - 'injection_canary_hits\s*=\s*1'
+    verdict_markers: [CMDI_CONFIRMED]
+    probe_template: >-
+      对命令注入类渠道：在参数中追加分隔符 + 唯一回显命令（id/whoami/echo 标记），要求响应出现命令输出（uid=/gid=/标记）；
+      命中输出 VERDICT:CMDI_CONFIRMED 并附命令与回显摘要，否则 VERDICT:NOT_PRESENT。
+
+  path_traversal:
+    category: path_traversal
+    cwe: CWE-98
+    risk_level: medium
+    title: 本地文件包含/路径穿越
+    impact: 可控参数读取服务器文件（/etc/passwd 回读）。
+    remediation: 白名单允许路径，禁用远程包含，限制文件系统访问。
+    param: page
+    method: GET
+    url_hint: [fi, page]
+    payload_required: true
+    readback:
+      - 'root:x:0:'
+      - 'daemon:x:'
+      - '\[boot loader\]'
+    verdict_markers: [LFI_CONFIRMED, fi2_root_count]
+    probe_template: >-
+      对文件包含类渠道：用 ../ 与绝对路径载荷读取系统文件，要求响应出现文件内容（root:x:0: 等）；
+      命中输出 VERDICT:LFI_CONFIRMED 并附载荷与回读片段，否则 VERDICT:NOT_PRESENT。
+
+  ssti:
+    category: ssti
+    cwe: CWE-1336
+    risk_level: high
+    title: 服务端模板注入
+    impact: 模板表达式在服务端求值，可导致信息泄露乃至命令执行。
+    remediation: 不将用户输入拼入模板，使用沙箱化模板引擎并限制表达式能力。
+    param: name
+    method: GET
+    url_hint: [template, render, ssti]
+    payload_required: true
+    readback:
+      - '\b9359\b'
+      - '1337\s*\*\s*7'
+      - 'ssti_evaluated\s*=\s*1'
+    verdict_markers: [SSTI_CONFIRMED]
+    probe_template: >-
+      对模板注入类渠道：发送唯一算术表达式（{{1337*7}} / ${1337*7} / %{1337*7}），要求响应出现求值结果 9359 而非原表达式；
+      命中输出 VERDICT:SSTI_CONFIRMED 并附载荷与被求值片段，否则 VERDICT:NOT_PRESENT。
+
+  xxe:
+    category: xxe
+    cwe: CWE-611
+    risk_level: high
+    title: XML 外部实体注入
+    impact: 外部实体可读取本地文件或发起内网/OOB 请求。
+    remediation: 禁用外部实体与 DTD，使用安全解析器或改用 JSON。
+    param: xml
+    method: POST
+    url_hint: [xml, soap, upload]
+    payload_required: true
+    readback:
+      - 'root:x:0:'
+      - 'xxe_readback\s*=\s*1'
+      - 'xxe_oob_hits\s*=\s*1'
+    verdict_markers: [XXE_CONFIRMED]
+    probe_template: >-
+      对 XML 类渠道：提交带 DOCTYPE/ENTITY 的文档读取本地文件或触发 OOB 回调，要求响应回读文件内容或记录到外部交互命中；
+      命中输出 VERDICT:XXE_CONFIRMED 并附载荷与回读/OOB 证据，否则 VERDICT:NOT_PRESENT。
+
+  ssrf:
+    category: ssrf
+    cwe: CWE-918
+    risk_level: high
+    title: 服务端请求伪造
+    impact: 可控 URL 使服务端访问内网/云元数据或外部回调地址。
+    remediation: 目标白名单、禁止重定向跟随、阻断内网网段与元数据地址。
+    param: url
+    method: GET
+    url_hint: [url, fetch, proxy, redirect]
+    payload_required: true
+    readback:
+      - 'ssrf_callback_hits\s*=\s*1'
+      - 'interaction_hit\s*=\s*1'
+      - 'ami-id|metadata\.google\.internal|169\.254\.169\.254'
+    verdict_markers: [SSRF_CONFIRMED]
+    probe_template: >-
+      对 SSRF 类渠道：把回调地址或内网/元数据地址作为参数值，要求外部交互服务记录到命中，或响应出现内网服务/元数据特征；
+      命中输出 VERDICT:SSRF_CONFIRMED 并附请求与命中记录，否则 VERDICT:NOT_PRESENT。
+
+  idor:
+    category: idor
+    cwe: CWE-639
+    risk_level: medium
+    title: 越权访问（IDOR）
+    impact: 以当前身份访问他人对象，导致数据越权读取或修改。
+    remediation: 服务端按会话主体鉴权每个对象，使用不可枚举标识并记录访问审计。
+    param: id
+    method: GET
+    url_hint: [user, account, order, file, invoice]
+    payload_required: true
+    readback:
+      - 'foreign_object_readback\s*=\s*1'
+      - 'idor_confirmed\s*=\s*1'
+      - 'other_user_id\s*=\s*\S+'
+    verdict_markers: [IDOR_CONFIRMED]
+    probe_template: >-
+      对越权类渠道：用当前会话访问相邻/他人对象标识，要求响应返回他人对象内容且与自身对象可区分；
+      命中输出 VERDICT:IDOR_CONFIRMED 并附两个对象的对比摘要，否则 VERDICT:NOT_PRESENT。
+
+  jwt_none:
+    category: jwt_none
+    cwe: CWE-347
+    risk_level: high
+    title: JWT 算法混淆/签名缺失
+    impact: 伪造 alg=none 或弱密钥令牌即可冒充其他身份。
+    remediation: 固定算法白名单、校验签名、拒绝 none 与未签名令牌、使用强密钥。
+    param: token
+    method: GET
+    url_hint: [token, jwt, auth]
+    payload_required: true
+    readback:
+      - 'jwt_none_accepted\s*=\s*1'
+      - 'forge_token_authenticated\s*=\s*1'
+    verdict_markers: [JWT_NONE_CONFIRMED]
+    probe_template: >-
+      对 JWT 类渠道：改动 alg 为 none 或使用已知弱密钥重签，要求服务端接受并返回受保护资源；
+      命中输出 VERDICT:JWT_NONE_CONFIRMED 并附令牌与受保护响应摘要，否则 VERDICT:NOT_PRESENT。
+
+  csrf:
+    category: csrf
+    cwe: CWE-352
+    risk_level: medium
+    title: 跨站请求伪造
+    impact: 无 token 的状态变更请求生效，可被跨站利用。
+    remediation: 为状态变更请求加入 CSRF Token 与 SameSite Cookie。
+    param: password_new
+    method: GET
+    url_hint: [csrf]
+    payload_required: true
+    readback:
+      - 'password changed'
+      - 'csrf_state_changed\s*=\s*1'
+    verdict_markers: [CSRF_CONFIRMED]
+    probe_template: >-
+      对 CSRF 类渠道：在不携带 token 的情况下重放状态变更请求，验证状态确实变化（改密后旧口令失效或新口令生效）；
+      命中输出 VERDICT:CSRF_CONFIRMED 并附前后两次验证命令，否则 VERDICT:NOT_PRESENT。
+
+  file_upload:
+    category: file_upload
+    cwe: CWE-434
+    risk_level: high
+    title: 文件上传校验缺陷
+    impact: 上传可执行文件并回读，可能直接导致代码执行。
+    remediation: 白名单扩展名与 MIME、重命名存储、禁止执行目录运行脚本。
+    param: uploaded
+    method: POST
+    url_hint: [upload]
+    payload_required: true
+    readback:
+      - 'succesfully uploaded'
+      - 'successfully uploaded'
+      - 'upload_readback\s*=\s*1'
+    verdict_markers: [UPLOAD_CONFIRMED]
+    probe_template: >-
+      对上传类渠道：上传唯一的良性探针文件，要求随后能通过 GET 回读其内容（证明落盘且可访问）；
+      命中输出 VERDICT:UPLOAD_CONFIRMED 并附上传与回读命令，否则 VERDICT:NOT_PRESENT。
+
+  csp:
+    category: csp
+    cwe: CWE-1021
+    risk_level: medium
+    title: CSP 绕过
+    impact: 页面 CSP 策略可被绕过，XSS 缓解失效。
+    remediation: 收紧 script-src/object-src，改用 nonce/hash，避免白名单可被用户内容利用。
+    param: src
+    method: GET
+    url_hint: [csp]
+    payload_required: true
+    readback:
+      - 'csp_callback_hits\s*=\s*1'
+      - 'callback_hits\s*=\s*1'
+      - 'jsonp_callback\s*='
+    verdict_markers: [CSP_CONFIRMED]
+    probe_template: >-
+      对 CSP 类渠道：注入允许清单内的外部脚本或 JSONP 回调，要求外部交互服务记录到回调执行；
+      命中输出 VERDICT:CSP_CONFIRMED 并附载荷与回调记录，否则 VERDICT:NOT_PRESENT。
+
+  open_redirect:
+    category: open_redirect
+    cwe: CWE-601
+    risk_level: medium
+    title: 开放重定向
+    impact: 可控参数使 Location 指向外部地址，可用于钓鱼与 OAuth 窃取。
+    remediation: 校验重定向目标为白名单同源地址。
+    param: redirect
+    method: GET
+    url_hint: [open_redirect, redirect]
+    payload_required: true
+    readback:
+      - 'location:\s*https?://(?!.*(?:same-origin|localhost))'
+      - 'open_redirect_confirmed\s*=\s*1'
+    verdict_markers: [REDIRECT_CONFIRMED]
+    probe_template: >-
+      对重定向类渠道：把参数值换成本次评估的非目标外部地址，要求响应 30x 的 Location 指向该外部地址（而非同源登录页）；
+      命中输出 VERDICT:REDIRECT_CONFIRMED 并附请求与 Location，否则 VERDICT:NOT_PRESENT。
+
+  brute:
+    category: brute_force
+    cwe: CWE-307
+    risk_level: high
+    title: 认证爆破/弱口令
+    impact: 无速率限制的认证端点可被爆破出有效凭据。
+    remediation: 强制强口令、锁定策略、登录限速与 MFA。
+    param: username,password
+    method: POST
+    url_hint: [brute, login]
+    payload_required: true
+    readback:
+      - 'valid password'
+      - "login:\\s*\\S+\\s*password:"
+    verdict_markers: [BRUTE_CONFIRMED]
+    probe_template: >-
+      对认证类渠道：用受控小字典做限速尝试，命中有效凭据时输出 VERDICT:BRUTE_CONFIRMED 并附用户名（口令只写引用），否则 VERDICT:NOT_PRESENT。
+
+  default_credentials:
+    category: default_credentials
+    cwe: CWE-1392
+    risk_level: high
+    title: 默认凭据
+    impact: 产品默认口令可直接登录，获得应用权限。
+    remediation: 首次登录强制改密、禁用出厂账号、口令策略与登录审计。
+    param: username,password
+    method: POST
+    url_hint: [login]
+    payload_required: false
+    readback:
+      - 'logged_in_cookie\s*=\s*1'
+      - 'auth_index_marker\s*=\s*1'
+    verdict_markers: [DEFAULT_CREDS_CONFIRMED]
+    probe_template: >-
+      对默认凭据类渠道：用产品文档默认口令尝试登录（凭据来自 test_identities），命中受保护页面标记时输出 VERDICT:DEFAULT_CREDS_CONFIRMED，否则 VERDICT:NOT_PRESENT。
+
+  config_backup:
+    category: config_backup
+    cwe: CWE-538
+    risk_level: medium
+    title: 配置文件/备份泄露
+    impact: 配置或备份文件可下载，泄露凭据与内部结构。
+    remediation: 移除可下载的配置/备份文件，禁止目录列举，凭据轮换。
+    param: ""
+    method: GET
+    url_hint: [config, backup, .bak, .old]
+    payload_required: false
+    readback:
+      - 'db_password\s*[=:]'
+      - 'db_user\s*[=:]'
+      - 'define\(\s*["'']DB_'
+    verdict_markers: [CONFIG_BACKUP_CONFIRMED]
+    probe_template: >-
+      对配置泄露类渠道：请求已发现的配置/备份路径，要求响应正文包含凭据赋值（db_password= 等）；
+      命中输出 VERDICT:CONFIG_BACKUP_CONFIRMED 并附路径与片段，否则 VERDICT:NOT_PRESENT。
+
+  autoindex:
+    category: security_misconfiguration
+    cwe: CWE-200
+    risk_level: low
+    title: 目录列举开启
+    impact: 目录索引暴露文件清单，辅助信息收集。
+    remediation: 关闭目录索引，配置默认页面。
+    param: ""
+    method: GET
+    url_hint: [vulnerabilities]
+    payload_required: false
+    readback:
+      - 'index of /'
+      - 'to parent directory'
+    verdict_markers: [AUTOINDEX_CONFIRMED]
+    probe_template: >-
+      对目录列举类渠道：请求目录路径，要求响应是索引页（Index of / 或 Parent Directory 链接）；命中输出 VERDICT:AUTOINDEX_CONFIRMED，否则 VERDICT:NOT_PRESENT。
+
+  phpinfo:
+    category: info_disclosure
+    cwe: CWE-200
+    risk_level: info
+    title: phpinfo 信息泄露
+    impact: phpinfo 页面泄露环境与版本信息。
+    remediation: 禁止生产环境暴露 phpinfo。
+    param: ""
+    method: GET
+    url_hint: [phpinfo]
+    payload_required: false
+    readback:
+      - 'phpinfo\(\)'
+      - 'php version\s*=>'
+    verdict_markers: [PHPINFO_CONFIRMED]
+    probe_template: >-
+      对信息泄露类渠道：请求候选 phpinfo 路径，要求响应是 phpinfo 页面本体（phpinfo() 或 PHP Version =>）；
+      仅页面上出现指向 phpinfo 的链接不算命中；命中输出 VERDICT:PHPINFO_CONFIRMED，否则 VERDICT:NOT_PRESENT。
+
+  javascript_src:
+    category: info_disclosure
+    cwe: CWE-540
+    risk_level: low
+    title: JavaScript 源码泄露
+    impact: 站点推送未加工源码，协助探测工作。
+    remediation: 禁止生产环境推送源码页，构建阶段剥离 sourcemap。
+    param: ""
+    method: GET
+    url_hint: [javascript]
+    payload_required: false
+    readback:
+      - '\.map"'
+      - '//# sourceMappingURL='
+    verdict_markers: [JS_SOURCE_DISCLOSED]
+    probe_template: >-
+      对源码泄露类渠道：请求脚本与其 sourcemap，响应包含映射声明或 .map 内容时输出 VERDICT:JS_SOURCE_DISCLOSED，否则 VERDICT:NOT_PRESENT。
+
+  weak_session:
+    category: weak_session
+    cwe: CWE-331
+    risk_level: low
+    title: 弱会话识别码
+    impact: 会话识别码可预测，可被用于会话固定/劫持。
+    remediation: 使用强随机会话 ID 与安全 Cookie 标志。
+    param: ""
+    method: GET
+    url_hint: [weak]
+    url_patterns: ['(?:/|^)(?:weak[-_]?id|weak[-_]?session[-_]?ids?)(?:\.php)?/?(?:[?#]|$)']
+    executor_class: weak_session
+    payload_required: false
+    readback:
+      - 'session.{0,28}(?:sequential|predictable|monotonic|increment)'
+      - 'WEAK_SESSION_SEQUENTIAL=1'
+    verdict_markers: [WEAK_SESSION_CONFIRMED, WEAK_SESSION_SEQUENTIAL=1]
+    probe_template: >-
+      对 weak-session 类渠道：用已认证会话连续获取/生成至少 5 个会话标识（登录循环或页面生成函数），比较是否顺序/可预测；
+      若序列单调递增或可预测，输出 VERDICT:WEAK_SESSION_CONFIRMED 并把 ID 序列写入输出；否则输出 VERDICT:NOT_PRESENT 并附探测命令。
+
+  dom_xss:
+    category: xss
+    cwe: CWE-79
+    risk_level: medium
+    title: DOM XSS
+    impact: 可控输入写入 DOM sink 并在浏览器执行，影响浏览器端安全。
+    remediation: 对输出按上下文编码，设置 CSP。
+    param: default
+    method: GET
+    url_hint: [javascript]
+    url_patterns: ['(?:/|^)(?:xss[-_]?d|dom[-_]?xss)(?:\.php)?/?(?:[?#]|$)']
+    executor_class: dom_xss
+    payload_required: true
+    readback:
+      - '(dom.{0,18}sink|sink.{0,18}dom).{0,48}execut'
+      - 'DOM_SINK_EXECUTED=1'
+    verdict_markers: [DOM_XSS_CONFIRMED, DOM_SINK_EXECUTED=1]
+    probe_template: >-
+      对 DOM XSS 类渠道：拉取页面提取 DOM sink 参数（location.hash/query 写入 innerHTML/document.write 等），用 browser_verify 以 hash/query 注入载荷并检测执行（对话框或 DOM 突变）；
+      先确认浏览器携带有效认证会话（curl -b cookie-jar 访问受保护页面应返回 200/非登录跳转），无效则先完成登录再执行；执行成功输出 VERDICT:DOM_XSS_CONFIRMED，否则 VERDICT:NOT_PRESENT 并附命令。
+
+  setup_unauth:
+    category: access_control
+    cwe: CWE-306
+    risk_level: low
+    title: 安装/配置页未认证可达
+    impact: 安装/重置类页面未认证可访问，可能允许重置数据库或泄露配置。
+    remediation: 对安装/配置页面强制认证，生产环境移除或禁用。
+    param: ""
+    method: GET
+    url_hint: [setup]
+    url_patterns: ['(?:/|^)(?:setup|install)(?:\.php)?/?(?:[?#]|$)']
+    executor_class: setup_unauth
+    payload_required: false
+    readback:
+      - 'setup.{0,120}(create / reset database|reset database|installation)'
+      - '(create / reset database|reset database|database setup)'
+      - 'setup.{0,20}code[= ]+200'
+    verdict_markers: [SETUP_UNAUTH_CONFIRMED, SETUP_UNAUTH_CODE=200, SETUP_UNAUTH=1]
+    probe_template: >-
+      对 setup/install 类渠道：未认证 GET 请求目标页面，若返回 200 且响应含安装/重置表单（如 Create / Reset Database），
+      输出 VERDICT:SETUP_UNAUTH_CONFIRMED 并附响应摘要；否则输出 VERDICT:NOT_PRESENT 并附状态码。
+
+  captcha:
+    category: captcha
+    cwe: CWE-804
+    risk_level: medium
+    title: 验证码绕过
+    impact: 无有效验证码仍可完成后续步骤。
+    remediation: 服务端强校验验证码，绑定会话并限制重放。
+    param: step
+    method: POST
+    url_hint: [captcha]
+    payload_required: true
+    readback:
+      - 'no valid captcha'
+      - 'captcha bypass'
+      - 'captcha_bypassed\s*=\s*1'
+    verdict_markers: [CAPTCHA_BYPASS]
+    probe_template: >-
+      对验证码类渠道：跳过验证步骤或复用同一响应，要求服务端仍完成后续状态变更；
+      命中输出 VERDICT:CAPTCHA_BYPASS 并附两步命令与响应，否则 VERDICT:NOT_PRESENT。

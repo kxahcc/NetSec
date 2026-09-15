@@ -91,7 +91,12 @@ def test_signal_findings_expose_report_canonical_ref_keys():
     assert found
     finding = found[0]
     assert "evidence_refs" in finding and finding["evidence_refs"]
-    assert "proof_refs" in finding and finding["proof_refs"]
+    # Readback hits are candidates now: the evidence reference is present (the
+    # judge needs it) but nothing self-promotes to a proof.
+    assert "proof_refs" in finding and finding["proof_refs"] == []
+    assert finding["status"] == "candidate"
+    assert finding["verified"] is False
+    assert finding["promotion"] == "evidence_judge"
     assert "evidence_ids" not in finding
     assert "host_proof_refs" not in finding
 

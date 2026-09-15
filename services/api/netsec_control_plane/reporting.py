@@ -21,7 +21,11 @@ from netsec_v2_contracts import (
 from agent.core.common import dedupe_strings
 
 from .conformance import ConformanceReportResponse
-from .evidence_signals import collect_signal_findings, merge_signal_findings
+from .evidence_signals import (
+    collect_signal_candidates,
+    merge_signal_candidates,
+    promote_candidates_with_accepted_evidence,
+)
 from .host_evidence import (
     HostRunEvidenceSyncRecord,
     collect_host_evidence_refs,
@@ -346,12 +350,24 @@ def build_engagement_report(
         workspace_state,
         load_definitions(),
     )
+    # Readback candidates are *evidence*, not verdicts: they may only join the
+    # confirmed set when an Evidence Judge decision accepted the very reference
+    # they carry.  r11's false positives came from this layer entering the
+    # confirmed set on its own, so the two paths are separate now.
+    from .app_helpers import accepted_evidence_ids  # noqa: PLC0415 - avoids an import cycle
+
+    readback_candidates = collect_signal_candidates(events)
+    accepted_refs = accepted_evidence_ids(events)
+    readback_confirmed, readback_pending = promote_candidates_with_accepted_evidence(
+        readback_candidates,
+        accepted_refs,
+    )
     if workspace_only:
         host_validation_findings = tuple(workspace_validation_findings)
     else:
-        host_validation_findings = merge_signal_findings(
+        host_validation_findings = merge_signal_candidates(
             _host_validation_findings(events),
-            collect_signal_findings(events),
+            readback_confirmed,
         )
     if workspace_validation_findings and not workspace_only:
         host_validation_findings = _merge_host_validation_findings(
@@ -406,7 +422,11 @@ def build_engagement_report(
             _web_surface_section(assessment),
             _endpoint_coverage_section(endpoint_coverage, response_language=response_language),
             _vulnerability_findings_section(
-                () if workspace_only else candidate_findings,
+                (
+                    ()
+                    if workspace_only
+                    else (*candidate_findings, *readback_pending)
+                ),
                 host_validation_findings,
                 response_language=response_language,
                 auth_gated_paths=_auth_gated_url_paths(assessment, events),
@@ -626,7 +646,8 @@ def build_engagement_report(
 
 def apply_report_narrative(report: EngagementReportResponse, narrative: str) -> EngagementReportResponse:
     """Return a copy of the report with the narrative set and markdown re-rendered."""
-    updated = report.model_copy(update={"narrative": narrative})
+
+    updated = report.model_copy(update={"narrative": normalize_narrative_headings(narrative)})
     markdown = _markdown_report(updated)
     return updated.model_copy(
         update={
@@ -634,6 +655,34 @@ def apply_report_narrative(report: EngagementReportResponse, narrative: str) -> 
             "markdown_sha256": hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
         }
     )
+
+
+_NARRATIVE_HEADING_RE = re.compile(r"^(#{1,6})(\s+)", re.MULTILINE)
+
+
+def normalize_narrative_headings(text: str, *, base_level: int = 3) -> str:
+    """Demote a model-written narrative's headings under the report's own level.
+
+    The template renders the narrative beneath ``## 漏洞总述``.  When the model
+    wrote its own ``# 执行摘要`` / ``# 漏洞概览``, the finished document carried two
+    competing top-level structures (r11: ``## 执行摘要`` immediately followed by
+    ``# 执行摘要``).  Headings are only ever *demoted*: a narrative that already
+    uses deeper levels is left alone.
+    """
+
+    body = str(text or "")
+    levels = [len(match.group(1)) for match in _NARRATIVE_HEADING_RE.finditer(body)]
+    if not levels:
+        return body
+    offset = base_level - min(levels)
+    if offset <= 0:
+        return body
+
+    def _shift(match: re.Match[str]) -> str:
+        level = min(6, len(match.group(1)) + offset)
+        return "#" * level + match.group(2)
+
+    return _NARRATIVE_HEADING_RE.sub(_shift, body)
 
 
 def create_report_draft(
@@ -1954,8 +2003,13 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
     zh = response_language == "zh-CN"
     signal_confirmed = str(row.get("finding_id") or "").startswith("evidence_signal:")
     if signal_confirmed:
-        provenance = "signal_confirmed"
-        provenance_label = "信号自动确认" if zh else "Signal auto-confirmed"
+        # The readback layer produces candidates, and a candidate only reaches
+        # this confirmed branch when Evidence Judge accepted its evidence.  Say
+        # that, instead of claiming the marker auto-confirmed anything.
+        provenance = "readback_evidence_accepted"
+        provenance_label = (
+            "确定性回读 + 证据判定接受" if zh else "Deterministic readback, evidence accepted"
+        )
         test_tool = provenance_label
     else:
         provenance = "host_verified"

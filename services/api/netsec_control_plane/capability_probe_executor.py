@@ -35,6 +35,7 @@ from .probe_spec_registry import (
     merged_probe_specs,
     probe_spec_execution_mode,
 )
+from .completion_classes import url_patterns as url_patterns_for_classes
 
 _UA = "Mozilla/5.0 (X11; Linux x86_64) NetSec-CapabilityProbe/1"
 
@@ -667,11 +668,9 @@ def discover_credentials(events: Iterable[Any]) -> list[tuple[str, str]]:
             if pair not in pairs:
                 pairs.append(pair)
     return pairs
-_CLASS_URL_PATTERNS = {
-    "weak_session": re.compile(r'(?:https?://[^\s\x22\x27<>]+)?(?:/|^)(?:weak[-_]?id|weak[-_]?session[-_]?ids?)(?:\.php)?/?(?:[?#]|$)', re.I),
-    "dom_xss": re.compile(r'(?:https?://[^\s\x22\x27<>]+)?(?:/|^)(?:xss[-_]?d|dom[-_]?xss)(?:\.php)?/?(?:[?#]|$)', re.I),
-    "setup_unauth": re.compile(r'(?:https?://[^\s\x22\x27<>]+)?(?:/|^)(?:setup|install)(?:\.php)?/?(?:[?#]|$)', re.I),
-}
+# URL shapes come from the shared class table (configs/completion-classes.yaml)
+# instead of a private copy that could drift from the probe/readback knowledge.
+_CLASS_URL_PATTERNS = url_patterns_for_classes()
 
 
 def discover_class_urls(events: Iterable[Any], spec_key: str) -> list[str]:

@@ -139,7 +139,7 @@ def test_g55_playbook_defaults_and_run_via_api(tmp_path) -> None:
 
 
 def test_g56_regression_suite_loads_and_summarizes() -> None:
-    cases = load_regression_suite(ROOT / "configs" / "regression-suite.yaml")
+    cases = load_regression_suite(ROOT / "tests" / "fixtures" / "regression-suite.yaml")
     assert any(case.case_id == "dvwa-sqli-login" for case in cases)
     events = (
         SimpleNamespace(event_type="regression.run_started", payload={"case_id": "dvwa-sqli-login"}),
@@ -340,7 +340,7 @@ def test_g55_playbook_runs_success_rate() -> None:
 
 
 def test_g56_regression_evaluation_passes_with_evidence_and_budget() -> None:
-    case = load_regression_suite(ROOT / "configs" / "regression-suite.yaml")[0]
+    case = load_regression_suite(ROOT / "tests" / "fixtures" / "regression-suite.yaml")[0]
     events = (
         SimpleNamespace(
             event_type="agent_runtime.tool_call_completed",

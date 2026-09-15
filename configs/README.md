@@ -6,13 +6,14 @@
 | --- | --- | --- |
 | `runtime.defaults.yaml` | Bootstrap defaults, runtime store locations, Agent budgets, risk defaults, Knowledge defaults, MCP policy, and integration defaults. | Read-only product default |
 | `tool-registry.yaml` | Reviewed native Tool Runtime manifest: tool IDs, input contracts, phases, risk metadata, parsers, retries, and local binary dependencies. | Read-only product manifest |
-| `lab-module-profiles.yaml` | Per-project lab module-index profile (module sub-paths + default credentials). NOT loaded by default; selected/uploaded per engagement at task creation (Strix-style optional instruction file). | Reviewed seed (operator selects/loads per project) |
+| `lab-module-profiles.yaml` | Per-project lab module-index profile (module sub-paths + default credentials). NOT loaded by default; selected/uploaded per engagement at task creation (Strix-style optional instruction file). This is the only file in `configs/` allowed to name a target shape; everything else must stay target-neutral. | Reviewed seed (operator selects/loads per project) |
+| `completion-classes.yaml` | The single source of truth for "how class X is recognised": catalog metadata, self-proving readback patterns, probe verdict markers, URL shapes and probe templates. Read by the completion layer, the probe registry and the capability-probe URL discovery, so those cannot drift apart. A readback hit yields a **candidate with an evidence reference** -- Evidence Judge owns confirmation. | Read-only product default |
 | `probe-specs.yaml` | Spec-driven deterministic capability probes (class / VERDICT markers / evidence standard). | Read-only product default |
 | `provider-probes.yaml` | Declared usability probes for credential services (endpoint + auth shape). A service with no declaration is reported as `unknown`, never green. | Read-only product default (operator override in `runtime/config/provider-probes.yaml`) |
 | `benchmark-profiles.yaml` | Optional submission hints for a declared proof channel (endpoint / method / where the answer goes / success criterion). Empty by default: the platform discovers the contract from the service itself, so no profile is required. | Reviewed seed (operator override in `runtime/config/benchmark-profiles.yaml`) |
 | `subagent-profiles.yaml` | Sub-agent role profiles (role, tools, input/output contracts, model hints). | Read-only product default |
 | `passive-commands.yaml` | Declarative allowlist for the deterministic passive-discovery bootstrap channel (subfinder/amass/dns_resolver command shapes, timeouts, fallback hints). | Read-only product default |
-| `regression-suite.yaml` | Real-lab regression manifest: expected finding categories, evidence standard, cost/time/token budgets per case (DVWA/WordPress/API). | Read-only product default |
+| ~~`regression-suite.yaml`~~ | Moved to `tests/fixtures/regression-suite.yaml`: the manifest names concrete lab targets, so it is a validation fixture rather than a product definition. Operators point `NETSEC_REGRESSION_SUITE` at their own manifest. | Validation fixture |
 | `playbooks.json` | Seed playbook library (parameterized step templates with tool ids, argument templates, evidence/gate flags) merged with operator playbooks in `runtime/state/playbooks.json`. | Read-only seed |
 | `payload-library.json` | Reviewed per-class payload baseline (SQLi/XSS/command injection/SSTI/traversal/XXE/SSRF/redirect/upload/IDOR/JWT); learned candidates are merged here on admin approval. | Reviewed baseline (admin approval writes back) |
 | `cve-curated.json` | Reviewed component→version→CVE baseline used by `cve_lookup`; learned external mappings are merged here on admin approval. | Reviewed baseline (admin approval writes back) |
@@ -21,7 +22,12 @@
 | `skill-family-rules.yaml` | Keyword→Skill family recommendation rules (data-driven, not code). | Read-only product default |
 | `stage-gates.yaml` | Stage quality gate requirements (evidence/coverage thresholds per stage). | Read-only product default |
 | `model-pricing.json` | Active LLM pricing catalog (current models only, Web picker source). Explicit prices in this file are authoritative; LiteLLM's bundled cost map (updated via `pip install -U litellm`, offline) only fills in models without an explicit price, and `runtime/config/model-pricing.json` deep-merges operator overrides on top. | Reviewed baseline (operator override in runtime) |
-| `replay/*.json` | Recorded LLM replay fixtures for demo/dry-run mode: `demo-full-flow.json` includes `stage1-flow.json` + `host-proof-loop.json`, each with per-worker/node recorded JSON responses. | Read-only test fixture |
+| ~~`replay/*.json`~~ | Moved to `tests/fixtures/replay/`: recorded LLM replay fixtures for demo/dry-run mode (`demo-full-flow.json` includes `stage1-flow.json` + `host-proof-loop.json`). They are test artifacts, not product configuration. | Validation fixture |
+
+Everything under `configs/` is target-neutral on purpose. A concrete lab or
+customer target belongs in `runtime/` (operator-managed), in
+`lab-module-profiles.yaml` (selected per engagement), or in a test fixture --
+never in a product definition file.
 
 Both documents are versioned contracts:
 

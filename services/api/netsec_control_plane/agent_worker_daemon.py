@@ -300,7 +300,9 @@ class AgentWorkerDaemonConfig:
     max_task_wall_clock_seconds: float = 1500.0
     auth_bearer_token: str | None = None
     runner_id: str = field(default_factory=lambda: f"embedded-agent-worker:{socket.gethostname()}")
-    recorded_llm_path: str = "configs/replay/demo-full-flow.json"
+    # Recorded-LLM fixtures are test/demo artifacts, not product configuration:
+    # they live under tests/fixtures so `configs/` stays target-neutral.
+    recorded_llm_path: str = "tests/fixtures/replay/demo-full-flow.json"
 
 
 class AgentWorkerDaemon:

@@ -7938,6 +7938,36 @@ def _host_stage_loaded_skill_names(
     return tuple(_dedupe_preserve_order(_skill_name_from_ref(name) for name in cleaned))
 
 
+def accepted_evidence_ids(events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
+    """Evidence references an Evidence Judge decision accepted.
+
+    This is the only promotion authority for readback candidates: a candidate
+    whose evidence reference appears here may become confirmed; nothing else
+    (no pattern table, no marker) can promote itself.
+    """
+
+    accepted_statuses = {"accepted", "supported", "valid", "completed", "verified", "proven"}
+    out: list[str] = []
+    for event in events:
+        payload = event.payload if isinstance(getattr(event, "payload", None), dict) else {}
+        for judgement in payload.get("evidence_judgements") or ():
+            if not isinstance(judgement, dict):
+                continue
+            status = str(judgement.get("status") or judgement.get("decision") or "").strip().lower()
+            if status not in accepted_statuses:
+                continue
+            ref = _evidence_judgement_ref(judgement)
+            if ref and ref not in out:
+                out.append(ref)
+        for ref in getattr(event, "evidence_refs", ()) or ():
+            level = str(getattr(ref, "evidence_level", "") or "").strip().lower()
+            if level in {"l3", "l4", "l5"}:
+                evidence_id = str(getattr(ref, "evidence_id", "") or "")
+                if evidence_id and evidence_id not in out:
+                    out.append(evidence_id)
+    return tuple(out)
+
+
 def _evidence_lifecycle_counts(
     events: tuple[AgentEvent, ...],
     evidence_refs: tuple[Any, ...],
@@ -8435,26 +8465,40 @@ def _derive_poc_and_deep_refs_from_signals(
     events: tuple[AgentEvent, ...],
     run_id: str,
 ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
-    """Derive poc_strategy_refs and L4/L5 refs from deterministic signals.
+    """Derive poc_strategy_refs and L4/L5 refs from self-proving readbacks.
 
     poc_strategy_selection requires poc_strategy_refs to advance to the
-    high-risk gate, and command_primitive/l4/l5 require command evidence to keep
-    the deeper proof loop open. collect_signal_findings deterministically
-    confirms sqli/xss/cmdi/etc from tool output, so every confirmed signal
-    implies a PoC strategy, and a command_injection/cmdi/rce signal also
-    supplies the command/L4/L5 proof refs. This keeps poc -> gate -> command ->
-    L4/L5 from collapsing to the evidence judge when the model does not emit the
-    structured fields.
+    high-risk gate, and command_primitive/l4/l5 need command evidence to keep the
+    deeper proof loop open.  Readback candidates supply that routing only when
+    they are *self-proving* (a command/output readback such as ``uid=`` or a
+    sqlmap verdict) and carry a target-bound evidence reference -- never merely
+    because a class name appeared in a response, which is how r11's index-page
+    "SQLi" would otherwise have bought L4/L5 depth.
     """
-    from .evidence_signals import collect_signal_findings
+    from .evidence_signals import collect_signal_candidates
 
     _command_signals = {"command_injection", "cmdi", "rce", "exec"}
     poc_refs: list[str] = []
     command_refs: list[str] = []
     l4_refs: list[str] = []
     l5_refs: list[str] = []
-    for finding in collect_signal_findings(events):
+    for finding in collect_signal_candidates(events):
         signal = str(finding.get("signal") or "")
+        readback = str(finding.get("readback") or "").lower()
+        # An explicit verdict marker is emitted by a probe that already verified
+        # the claim (the marker is the probe's own contract), so it counts as
+        # self-proving for *routing* even though confirmation still needs the
+        # evidence pipeline.
+        if str(finding.get("evidence_notes") or "").find("verdict-marker") >= 0:
+            self_proving_marker = True
+        else:
+            self_proving_marker = False
+        self_proving = any(
+            marker in readback
+            for marker in ("uid=", "gid=", "root:x:", "back-end dbms", "boolean-based blind", "payload:")
+        )
+        if not (self_proving or self_proving_marker) or not (finding.get("evidence_refs") or ()):
+            continue
         refs: list[str] = []
         for ref in (finding.get("proof_refs") or ()):
             refs.append(str(ref))
@@ -8464,9 +8508,9 @@ def _derive_poc_and_deep_refs_from_signals(
         if not refs:
             continue
         poc_refs.extend(refs)
-        # Every deterministically confirmed finding carries target-bound impact
-        # proof (readback/persistence/state change), so it seeds L5 impact refs
-        # even when the model does not emit the structured field.
+        # A self-proving readback carries target-bound impact evidence, so it
+        # seeds L5 impact refs even when the model does not emit the structured
+        # field.  The candidate itself stays a candidate; this only routes work.
         l5_refs.extend(refs)
         if signal in _command_signals:
             command_refs.extend(refs)
@@ -8483,23 +8527,21 @@ def _derive_signal_proof_refs(
     events: tuple[AgentEvent, ...],
     run_id: str,
 ) -> tuple[str, ...]:
-    """Derive validation proof refs from deterministic evidence signals.
+    """Derive validation routing refs from readback candidates.
 
-    collect_signal_findings deterministically confirms sqli/xss/cmdi/weak_session/
-    setup_unauth etc. from bounded tool output. These are proof the web-access
-    stage actually validated a channel, even when the host model does not emit
-    the structured web_access_refs/l3_candidate_refs field. Return both the
-    finding id and proof refs so the web validation node can route forward.
+    The web-access stage needs a forward route when the host model does not emit
+    its structured refs.  Readbacks give that route, and they keep their
+    candidate status: routing a node forward is not a verdict.
     """
-    from .evidence_signals import collect_signal_findings
+    from .evidence_signals import collect_signal_candidates
 
     refs: list[str] = []
-    for finding in collect_signal_findings(events):
-        for ref in (finding.get("proof_refs") or ()):
-            refs.append(str(ref))
+    for finding in collect_signal_candidates(events):
         fid = str(finding.get("finding_id") or "")
         if fid:
             refs.append(fid)
+        for ref in (finding.get("evidence_refs") or ())[:2]:
+            refs.append(str(ref))
     return _dedupe_preserve_order(refs)
 
 

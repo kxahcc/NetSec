@@ -4417,18 +4417,21 @@ def _host_stage_guidance(
             "文件上传 -> 上传 marker 文件后访问其路径确认可读；CAPTCHA -> 跳过验证码完成第二步；"
             "爆破 -> hydra 有界尝试；弱会话 -> 多次登录比较会话 ID 可预测性；开放重定向 -> 构造外部 URL 看 Location；"
             "CSP -> 页面允许注入外部 script/JSONP 回调（callback_hits）；DOM XSS -> location.hash 写入 DOM 后执行；"
-            "phpinfo/JS 源码 -> 认证后页面可达即记录。确定性确认信号一旦出现（canary 回显、"
-            "stored_payload_in_list=1、Password Changed、root:x: 读取、succesfully uploaded、"
-            "CSP_callback_hits=1、sqlmap 报告 injectable），必须声明 confirmed，不得跳过。"
+            "phpinfo/JS 源码 -> 认证后页面可达即记录；SSTI -> 发送 {{1337*7}} 等表达式看是否被求值为 9359；"
+            "XXE -> 带 DOCTYPE/ENTITY 的文档回读文件或触发 OOB；SSRF -> 参数指向回调/内网地址并确认回调命中；"
+            "IDOR -> 用当前会话访问相邻对象并对比响应；JWT -> 改 alg 为 none 后是否仍被接受。"
+            "自证式回读（uid=/gid=、root:x:、sqlmap 的 injectable 判定、Index of / 等）请写进工具输出并给出证据引用。"
         )
         feedback_lines.append(
             "**探测输出契约**：每完成一个模块/渠道的有界验证后，在工具输出（echo 或 summary）中输出统一判定标记，"
-            "例如 VERDICT:SQLI_CONFIRMED / SQLI_ROW_READBACK_CONFIRMED / BLIND_SQLI_CONFIRMED / REFLECTED_XSS_CONFIRMED / STORED_XSS_CONFIRMED / "
-            "CMDI_CONFIRMED / LFI_CONFIRMED / CSRF_CONFIRMED / UPLOAD_CONFIRMED / CSP_CONFIRMED / "
-            "DEFAULT_CREDS_CONFIRMED / CONFIG_BACKUP_CONFIRMED / AUTOINDEX_CONFIRMED / PHPINFO_CONFIRMED / "
-            "BRUTE_CONFIRMED / REDIRECT_CONFIRMED / CAPTCHA_BYPASS / WEAK_SESSION_CONFIRMED / DOM_XSS_CONFIRMED / "
-            "JS_SOURCE_DISCLOSED；明确不存在则输出 VERDICT:NOT_PRESENT 并附探测命令。"
-            "系统会按这些标记自动确认漏洞（绑定证据），无需你重复声明 L4/L5。"
+            "例如 VERDICT:SQLI_CONFIRMED / BLIND_SQLI_CONFIRMED / REFLECTED_XSS_CONFIRMED / STORED_XSS_CONFIRMED / "
+            "CMDI_CONFIRMED / LFI_CONFIRMED / CSRF_CONFIRMED / UPLOAD_CONFIRMED / CSP_CONFIRMED / DEFAULT_CREDS_CONFIRMED / "
+            "CONFIG_BACKUP_CONFIRMED / AUTOINDEX_CONFIRMED / PHPINFO_CONFIRMED / BRUTE_CONFIRMED / REDIRECT_CONFIRMED / "
+            "CAPTCHA_BYPASS / WEAK_SESSION_CONFIRMED / DOM_XSS_CONFIRMED / JS_SOURCE_DISCLOSED / SSTI_CONFIRMED / XXE_CONFIRMED / "
+            "SSRF_CONFIRMED / IDOR_CONFIRMED / JWT_NONE_CONFIRMED；明确不存在则输出 VERDICT:NOT_PRESENT 并附探测命令。"
+            "**这些标记只把命中登记为候选项 + 证据引用（系统不会据此直接判为已确认）**：要成为确认漏洞，"
+            "仍需证据判定接受该证据（Evidence Judge / L4 控制验证 / L5 影响验证）。所以请同时给出 channel_verdicts 与 evidence_refs，"
+            "不要只依赖标记；也不要因为看到标记就跳过 L4/L5。"
         )
         feedback_lines.append(
             "覆盖补充：对 DOM XSS 验证 location.hash 写入 DOM 后是否执行（browser_verify）；"
@@ -8144,7 +8147,14 @@ def _runtime_worker_pool_status(engagement_id: str, *, active_model_config_store
         for task in snapshot.tasks
         if task.status not in {"completed", "cancelled"} and not _task_is_projection_only(task)
     )
-    blocker_count = sum(len(task.blockers) for task in snapshot.tasks)
+    # Blockers belong to work that can still move: a blocker left on a
+    # completed/cancelled task is history, not something an operator can act on.
+    # r10 kept reporting blocker_count=2 from two finished tasks.
+    blocker_count = sum(
+        len(task.blockers)
+        for task in snapshot.tasks
+        if str(getattr(task, "status", "")) not in {"completed", "cancelled", "failed"}
+    )
     recovery_recommendations = _runtime_worker_pool_recovery_recommendations(
         snapshot=snapshot,
         stale_runner_count=stale_runner_count,
@@ -8177,11 +8187,28 @@ def _runtime_worker_pool_status(engagement_id: str, *, active_model_config_store
         latest_config_event=latest_config_event,
         latest_tick_event=latest_tick_event,
         latest_job=latest_job,
-        latest_decision=latest_job.decision if latest_job is not None else AgentRuntimeDispatchDecision(
-            severity="idle" if desired_state != "running" else "ok",
-            summary=f"Worker Pool desired_state={desired_state}; no dispatch job has completed yet.",
-            next_action=next_action,
-            stop_reason_hint="no_dispatch_job",
+        latest_decision=(
+            latest_job.decision
+            if latest_job is not None
+            else AgentRuntimeDispatchDecision(
+                severity="idle" if desired_state != "running" else "ok",
+                # Say what is actually true: a finished engagement with nothing
+                # open is not "a dispatch job that never ran".
+                summary=(
+                    f"Worker Pool disabled; no open tasks and no leases (run finished)."
+                    if desired_state == "disabled" and not open_tasks and not active_lease_count
+                    else (
+                        f"Worker Pool desired_state={desired_state}; "
+                        f"{len(open_tasks)} open task(s), no dispatch job recorded yet."
+                    )
+                ),
+                next_action=next_action,
+                stop_reason_hint=(
+                    "pool_disabled_no_open_tasks"
+                    if desired_state == "disabled" and not open_tasks
+                    else "no_dispatch_job"
+                ),
+            )
         ),
         active_lease_count=active_lease_count,
         expired_lease_count=expired_lease_count,
@@ -23065,9 +23092,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
-
-
 
 
 

@@ -20,6 +20,7 @@ from typing import Any, Iterable
 
 import yaml
 
+from .completion_classes import executable_classes
 from .probe_specs import CLASS_PROBE_SPECS
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -125,7 +126,11 @@ def probe_spec_execution_mode(
         # code path.
         if kind == "http_sequence":
             return "http_sequence"
-    if spec_key in CLASS_PROBE_SPECS:
+    # Only classes with a real executor implementation are executable: the
+    # shared class table carries every class (it is also the completion-layer
+    # and URL-shape source), so table membership alone no longer implies "the
+    # system can run this probe".
+    if spec_key in executable_classes():
         return "builtin_deterministic"
     return "guidance_only"
 
