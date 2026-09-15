@@ -3037,7 +3037,7 @@ def test_engagement_graph_production_handlers_materialize_web_runtime_tasks(monk
     if not detect_agent_framework_stack().ready:
         assert graph_run["status"] == "blocked"
         assert response.json()["event"]["event_type"] == "agent_framework.graph_run"
-        return
+        pytest.skip("LangGraph stack is required for the production-plan handler assertions")
     assert response.json()["event"]["event_type"] == "agent_framework.graph_run"
     handler_events = [event for event in events if event["event_type"] == "agent_framework.service_handler_executed"]
     task_events = [event for event in events if event["event_type"] == "agent_runtime.task_created"]
@@ -3148,7 +3148,7 @@ def test_stage1_graph_waits_for_each_worker_generation_before_user_handoff(monke
     )
     assert discovery.status_code == 200
     if not detect_agent_framework_stack().ready:
-        return
+        pytest.skip("LangGraph stack is required to inspect discovery task materialization")
     discovery_tasks = [
         event.payload["task"]
         for event in store.list_events(engagement.engagement_id)
@@ -3296,7 +3296,9 @@ def test_engagement_graph_does_not_rematerialize_stage1_tasks_when_context_refs_
     )
     assert first.status_code == 200
     if not detect_agent_framework_stack().ready:
-        return
+        # A silent return here let the test report "passed" without running its
+        # assertion at all -- the same fake-green pattern the guard suite flags.
+        pytest.skip("LangGraph stack is required to check Stage-1 re-materialization")
     initial_tasks = [
         event
         for event in store.list_events(engagement.engagement_id)
@@ -3429,7 +3431,7 @@ def test_engagement_graph_materializes_work_without_deterministic_post_dispatch(
     assert "post_graph_dispatch" not in payload
     if not detect_agent_framework_stack().ready:
         assert graph_run["status"] == "blocked"
-        return
+        pytest.skip("LangGraph stack is required for durable Host gate resume coverage")
 
     task_events = [event for event in events if event["event_type"] == "agent_runtime.task_created"]
     assert task_events
@@ -3517,7 +3519,7 @@ def test_engagement_graph_leaves_host_handoff_for_production_agent_worker() -> N
     assert "post_graph_dispatch" not in payload
     if not detect_agent_framework_stack().ready:
         assert graph_run["status"] == "blocked"
-        return
+        pytest.skip("LangGraph stack is required for the post-handoff runtime assertion")
 
     runtime = client.get("/engagements/eng-framework-post-handoff-1/agent-runtime").json()
     handoff_task_events = [
@@ -3892,7 +3894,7 @@ def test_host_stage_framework_run_releases_worker_node_without_projecting_placeh
             f"/engagements/eng-host-stage-run-1/host-runs/{run_id}/agent-framework/state"
         ).json()
         assert state["state"]["status"] == "waiting_user"
-        return
+        pytest.skip("LangGraph stack is required for the Host checkpoint-resume assertions")
 
     host_conversation = next(
         item
@@ -4588,7 +4590,7 @@ def test_host_l2_tool_loop_progress_binds_structured_hypotheses() -> None:
     assert progress_events[-1]["payload"]["work_order_refs"] == ["work_order:ssh-weak-config"]
 
     if not detect_agent_framework_stack().ready:
-        return
+        pytest.skip("LangGraph stack is required for the tool-call accounting assertion")
 
     event_count_before_graph = len(events)
     consumed = client.post(
@@ -5437,7 +5439,7 @@ def test_host_stage_checkpoint_resume_node_prepares_local_resume_when_approved(t
     payload = run.json()
     if not detect_agent_framework_stack().ready:
         assert payload["backend"] == "dependency_missing"
-        return
+        pytest.skip("LangGraph stack is required for Host checkpoint-resume node coverage")
     assert payload["node_executions"][0]["node_id"] == "host_checkpoint_resume"
     assert payload["node_executions"][0]["status"] == "completed"
     resumed = store.get_host_run(engagement_id, run_id)
@@ -8069,7 +8071,7 @@ def test_engagement_graph_production_handlers_hold_host_evidence_and_skill_tasks
     assert graph_run["dry_run"] is False
     if not detect_agent_framework_stack().ready:
         assert graph_run["status"] == "blocked"
-        return
+        pytest.skip("LangGraph stack is required to inspect graph task materialization")
     task_events = [
         event
         for event in events
