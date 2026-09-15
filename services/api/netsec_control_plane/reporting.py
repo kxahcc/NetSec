@@ -650,6 +650,20 @@ def build_engagement_report(
     metrics.update(
         _consistency
     )
+    # Export consistency (review 07 P6): the markdown/CSV/PDF paths must describe
+    # the same rows as the findings section; the readings below are the check.
+    try:
+        from types import SimpleNamespace
+
+        from .report_export import export_consistency as _export_consistency
+
+        _exports = _export_consistency(SimpleNamespace(sections=tuple(sections)))
+        metrics["export_consistent"] = bool(_exports["consistent"])
+        metrics["export_section_row_count"] = _exports["section_row_count"]
+        metrics["export_all_csv_row_count"] = _exports["all_csv_data_row_count"]
+        metrics["export_confirmed_csv_row_count"] = _exports["confirmed_csv_data_row_count"]
+    except Exception:  # noqa: BLE001 - a metrics readout must never break a report
+        pass
     # One source of truth for "how many findings were confirmed".
     #
     # The summary section row is built from the *assessment* (`confirmed` /
@@ -1541,12 +1555,17 @@ def _verification_consistency_section(
             f"确认行 {rows} 条，判定台账已接受发现 {ledger} 条——"
             + ("两者一致。" if consistent else f"**尚不一致**：未匹配行 {unmatched}，台账独有 {ledger_only}。")
             + " 观测（攻击面事实）不计入发现；只有台账接受的发现才算确认。"
+            + (" 本报告为**零发现报告**：请结合『覆盖缺口』章节看『测了什么、还缺什么』，不要理解为『没有风险』。"
+               if rows == 0 else "")
         )
         if zh
         else (
             f"{rows} confirmed row(s) vs {ledger} ledger-accepted finding(s) -- "
             + ("they agree." if consistent else f"**not yet equal**: unmatched rows {unmatched}, ledger-only {ledger_only}.")
             + " Observations (surface facts) never count as findings; only ledger-accepted findings do."
+            + (" This is a **zero-finding report**: read it together with the coverage-gap section"
+               " ('what was tested, what is still missing'), not as 'no risk'."
+               if rows == 0 else "")
         )
     )
     items: list[dict[str, Any]] = [

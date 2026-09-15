@@ -99,6 +99,39 @@ def findings_for_level(report: Any, level: FindingsLevel = "confirmed") -> tuple
     return tuple(row for row in rows if row_status(row) == level)
 
 
+def export_consistency(report: Any) -> dict[str, Any]:
+    """Do the four exports describe the same rows the report shows?
+
+    Review 07 (P6): markdown, the confirmed CSV, the full CSV and the PDF must
+    agree with the findings section.  They all read ``finding_rows``/``findings_for_level``
+    today, so this check is cheap -- and it is what makes a future divergence
+    (a second counting path) fail loudly instead of shipping two different
+    totals in two files.
+    """
+
+    rows = finding_rows(report)
+    confirmed = findings_for_level(report, "confirmed")
+
+    def _csv_data_rows(level: FindingsLevel) -> int:
+        text = findings_csv(report, level=level)
+        lines = [line for line in text.splitlines() if line.strip()]
+        return max(0, len(lines) - 1)  # the first line is the header
+
+    statuses = [row_status(row) for row in rows]
+    return {
+        "section_row_count": len(rows),
+        "confirmed_row_count": len(confirmed),
+        "all_csv_data_row_count": _csv_data_rows("all"),
+        "confirmed_csv_data_row_count": _csv_data_rows("confirmed"),
+        "observation_row_count": sum(1 for status in statuses if status == "observation"),
+        "unrated_row_count": sum(1 for status in statuses if status == "unrated"),
+        "consistent": (
+            _csv_data_rows("all") == len(rows)
+            and _csv_data_rows("confirmed") == len(confirmed)
+        ),
+    }
+
+
 def _text(value: Any, *, single_line: bool) -> str:
     if value is None:
         return ""
