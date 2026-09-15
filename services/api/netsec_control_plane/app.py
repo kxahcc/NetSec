@@ -13794,7 +13794,23 @@ def _materialize_asm_depth_runtime_task(
     shape = _asm_scope_shape(engagement, assets)
     # The plan's rationale is user-facing copy: keep the graph-run trigger (an
     # internal id) out of it and record that on the events instead.
-    plan: ReconPlan = build_recon_plan(shape, decided_by="floor")
+    # The depth the operator/model asked for comes from the recorded intake plan;
+    # the plan itself clamps it to the observable floor, so a request can raise
+    # depth but never lower it (design review 03 §4.6).  Until this was wired the
+    # only production call passed ``decided_by="floor"`` and the model's choice
+    # was dead code -- ``requested_intensity`` had no caller at all.
+    _intake_plan = _operator_intake_plan_from_event(_latest_operator_intake_event(events))
+    _requested_intensity = str(getattr(_intake_plan, "requested_intensity", "") or "")
+    plan: ReconPlan = build_recon_plan(
+        shape,
+        requested_intensity=_requested_intensity or None,
+        decided_by="model" if _requested_intensity else "floor",
+        rationale=(
+            f"intake requested intensity {_requested_intensity!r}; clamped to the observable floor"
+            if _requested_intensity
+            else ""
+        ),
+    )
     state, last_advance_index, _last_advance_event_id = _asm_depth_state_from_events(events)
     if state is None and authoritative is not None:
         # The first advance has no previous event: rebuild the initial machine

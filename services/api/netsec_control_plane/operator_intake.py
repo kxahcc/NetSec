@@ -59,6 +59,12 @@ class OperatorIntakeRequest(BaseModel):
     max_knowledge_hits: int = Field(default=6, ge=1, le=12)
     max_context_tokens: int | None = Field(default=None, ge=4096)
     deep_test_target_budget: int | None = Field(default=None, ge=0, le=100)
+    #: Recon depth the operator (or the intake model, from the goal) asks for:
+    #: ``direct`` | ``standard`` | ``deep``.  The recon plan clamps it to the
+    #: observable floor, so this is a request and never the effective value
+    #: (design review 03 §4.6).  Empty means "nobody said", which is not the same
+    #: as asking for the floor.
+    requested_intensity: str = Field(default="", max_length=20)
     auto_approve_candidates: bool | None = None
     objectives: str = Field(default="", max_length=4000)
     # Human-readable project name.  The Web composer does not collect one, so
@@ -208,6 +214,11 @@ class OperatorIntakePlan(BaseModel):
     next_actions: tuple[str, ...] = Field(default_factory=tuple)
     warnings: tuple[str, ...] = Field(default_factory=tuple)
     blockers: tuple[str, ...] = Field(default_factory=tuple)
+    #: Depth the operator/model asked for ("direct" | "standard" | "deep"), empty
+    #: when nobody said.  The recon plan clamps it to the observable floor, so
+    #: this is the *request*, never the effective value (design review 03 §4.6:
+    #: intake parses it, the plan clamps it, the plan records who decided).
+    requested_intensity: str = ""
 
 
 OperatorIntakeAmendmentKind = Literal[
@@ -393,7 +404,15 @@ def build_operator_intake_plan(
         next_actions=next_actions,
         warnings=tuple(_dedupe(warnings)),
         blockers=tuple(blockers),
+        requested_intensity=_normalized_requested_intensity(request.requested_intensity),
     )
+
+
+def _normalized_requested_intensity(value: str) -> str:
+    """The one vocabulary the recon plan understands; anything else is "unset"."""
+
+    normalized = str(value or "").strip().lower()
+    return normalized if normalized in {"direct", "standard", "deep"} else ""
 
 
 def _execution_steps_for_start_phase(
