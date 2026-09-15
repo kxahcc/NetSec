@@ -7,6 +7,7 @@ remaining differences are named instead of invisible.
 from __future__ import annotations
 
 from netsec_control_plane.reporting import report_ledger_consistency
+from netsec_control_plane.reporting import _verification_consistency_section
 
 
 def test_matching_row_and_claim_is_consistent() -> None:
@@ -37,3 +38,24 @@ def test_ledger_only_claims_are_named() -> None:
     assert metrics["report_ledger_consistent"] is False
     assert metrics["report_ledger_ledger_only_claim_count"] == 2
     assert metrics["report_ledger_ledger_only_claim_ids"] == "claim-a, claim-b"
+
+
+def test_consistency_section_states_the_difference() -> None:
+    """Review 07: the report itself must carry the consistency statement, in
+    both languages, and must not silently present one total."""
+
+    inconsistent = report_ledger_consistency(
+        confirmed_rows=[{"ledger_claim_id": "", "finding_id": "legacy"}],
+        accepted_finding_claim_ids={"claim-a"},
+    )
+    section = _verification_consistency_section(inconsistent, response_language="zh-CN")
+    assert section.section_id == "verification_consistency"
+    assert "尚不一致" in section.summary
+    assert "观测" in section.summary
+
+    consistent = report_ledger_consistency(
+        confirmed_rows=[{"ledger_claim_id": "claim-a"}],
+        accepted_finding_claim_ids={"claim-a"},
+    )
+    ok_section = _verification_consistency_section(consistent, response_language="en-US")
+    assert "they agree" in ok_section.summary

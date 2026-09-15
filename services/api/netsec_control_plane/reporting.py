@@ -428,6 +428,15 @@ def build_engagement_report(
         host_validation_findings,
         workspace_state,
     )
+    # Report/ledger consistency (ledger R10) is computed once, here, so the
+    # section and the metrics cannot disagree with each other.
+    _ledger_for_consistency = ledger_for_events_cached(engagement.engagement_id, events)
+    _consistency = report_ledger_consistency(
+        confirmed_rows=tuple(
+            row for row in host_validation_findings if _host_finding_verification(row)[0]
+        ),
+        accepted_finding_claim_ids=_ledger_for_consistency.accepted_finding_claim_ids(),
+    )
     stage_reports_section = (
         _stage_reports_section(child_mission_reports, response_language=response_language)
         if report_level == "project" and child_mission_reports
@@ -460,6 +469,7 @@ def build_engagement_report(
                 class_coverage=_class_coverage,
                 response_language=response_language,
             ),
+            _verification_consistency_section(_consistency, response_language=response_language),
             _vulnerability_findings_section(
                 () if workspace_only else candidate_findings,
                 host_validation_findings,
@@ -638,12 +648,7 @@ def build_engagement_report(
     # may be an observation the findings section correctly excludes -- so the
     # differences are *counted and named* instead of being invisible.
     metrics.update(
-        report_ledger_consistency(
-            confirmed_rows=tuple(
-                row for row in host_validation_findings if _host_finding_verification(row)[0]
-            ),
-            accepted_finding_claim_ids=_ledger.accepted_finding_claim_ids(),
-        )
+        _consistency
     )
     # One source of truth for "how many findings were confirmed".
     #
@@ -1511,6 +1516,60 @@ def _with_attack_surface_observations(
 
 #: How many per-class coverage rows the report lists before summarising.
 MAX_COVERAGE_CLASS_ROWS = 24
+
+
+def _verification_consistency_section(
+    consistency: Mapping[str, Any],
+    *,
+    response_language: ResponseLanguage = "en-US",
+) -> ReportSection:
+    """State, in the report, whether the confirmed rows and the ledger agree.
+
+    Review 07 (P1/P2) keeps findings, observations and their evidence apart; this
+    section is the place a reader can see that the two counting paths agree -- or
+    exactly how they disagree -- instead of having to trust a single total.
+    """
+
+    zh = response_language == "zh-CN"
+    rows = int(consistency.get("report_ledger_confirmed_row_count") or 0)
+    ledger = int(consistency.get("ledger_accepted_finding_claim_count") or 0)
+    unmatched = int(consistency.get("report_ledger_unmatched_row_count") or 0)
+    ledger_only = int(consistency.get("report_ledger_ledger_only_claim_count") or 0)
+    consistent = bool(consistency.get("report_ledger_consistent"))
+    summary = (
+        (
+            f"确认行 {rows} 条，判定台账已接受发现 {ledger} 条——"
+            + ("两者一致。" if consistent else f"**尚不一致**：未匹配行 {unmatched}，台账独有 {ledger_only}。")
+            + " 观测（攻击面事实）不计入发现；只有台账接受的发现才算确认。"
+        )
+        if zh
+        else (
+            f"{rows} confirmed row(s) vs {ledger} ledger-accepted finding(s) -- "
+            + ("they agree." if consistent else f"**not yet equal**: unmatched rows {unmatched}, ledger-only {ledger_only}.")
+            + " Observations (surface facts) never count as findings; only ledger-accepted findings do."
+        )
+    )
+    items: list[dict[str, Any]] = [
+        {
+            "metric": "report_ledger_consistent",
+            "value": consistent,
+            "detail": "" if consistent else (str(consistency.get("report_ledger_unmatched_claim_ids") or "")),
+        }
+    ]
+    if not consistent:
+        items.append(
+            {
+                "metric": "ledger_only_claim_ids",
+                "value": ledger_only,
+                "detail": str(consistency.get("report_ledger_ledger_only_claim_ids") or ""),
+            }
+        )
+    return ReportSection(
+        section_id="verification_consistency",
+        title="判定一致性" if zh else "Verification consistency",
+        summary=summary,
+        items=tuple(items),
+    )
 
 
 def _coverage_gap_section(
