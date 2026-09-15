@@ -210,6 +210,28 @@ def test_not_attempted_is_kept_separate() -> None:
     assert record.status == STATUS_NOT_ATTEMPTED
 
 
+def test_descriptive_entries_are_not_claims() -> None:
+    """An entry with no status is an observation, not an inconclusive claim."""
+
+    ledger = ledger_from_events(
+        (
+            _turn(
+                evidence_ref="ev_desc",
+                judgements=[
+                    {
+                        "ref": "ev_desc",
+                        "judgement": "root returned 302 Found with Server: Apache - liveness observation",
+                        "information_source": "observation",
+                    }
+                ],
+            ),
+        )
+    )
+    assert ledger.records == {}
+    assert ledger.skipped_entry_count == 1
+    assert summarize(ledger)["inconclusive_claim_count"] == 0
+
+
 def test_report_rows_read_the_ledger_and_expose_legacy_rows() -> None:
     judged = _turn(
         evidence_ref="ev_judged",

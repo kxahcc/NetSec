@@ -271,6 +271,28 @@ def claim_id_for(item: Mapping[str, Any], *, task_id: str = "") -> str:
     return f"claim_{digest}"
 
 
+def is_judgement(item: Mapping[str, Any]) -> bool:
+    """True only when the entry actually states a verdict or a gap.
+
+    Turn payloads also carry descriptive entries ("root 302 Found, Server
+    Apache/2.4.25 - liveness observation") that have no status at all.  Those
+    are observations, not claims: treating them as "tried and inconclusive"
+    would inflate the ledger and make the report header meaningless, so they
+    are counted separately as skipped entries instead.
+    """
+
+    for key in ("status", "decision", "judgement_status"):
+        if str(item.get(key) or "").strip():
+            return True
+    for key in ("missing", "counterexample", "reproducible_counterexample"):
+        value = item.get(key)
+        if isinstance(value, str) and value.strip():
+            return True
+        if isinstance(value, (list, tuple)) and any(str(entry).strip() for entry in value):
+            return True
+    return False
+
+
 class JudgementRecord(BaseModel):
     """One claim's terminal record (last write wins, history retained)."""
 
@@ -308,6 +330,7 @@ class JudgementLedger(BaseModel):
     records: dict[str, JudgementRecord] = Field(default_factory=dict)
     status_by_evidence_ref: dict[str, str] = Field(default_factory=dict)
     record_by_evidence_ref: dict[str, str] = Field(default_factory=dict)
+    skipped_entry_count: int = 0
 
     def accepted_claim_ids(self) -> frozenset[str]:
         return frozenset(
@@ -448,6 +471,9 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
             for raw in items:
                 if not isinstance(raw, Mapping):
                     continue
+                if not is_judgement(raw):
+                    ledger.skipped_entry_count += 1
+                    continue
                 claim_id = claim_id_for(raw, task_id=task_id)
                 previous = ledger.records.get(claim_id)
                 record = _record_from_item(
@@ -487,6 +513,7 @@ def summarize(ledger: JudgementLedger) -> dict[str, Any]:
     return {
         "schema_version": LEDGER_SCHEMA_VERSION,
         "claim_count": len(ledger.records),
+        "skipped_entry_count": ledger.skipped_entry_count,
         "accepted_claim_count": counts.get(STATUS_ACCEPTED, 0),
         "needs_evidence_claim_count": counts.get(STATUS_NEEDS_EVIDENCE, 0),
         "refuted_claim_count": counts.get(STATUS_REFUTED, 0),
