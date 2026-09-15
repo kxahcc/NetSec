@@ -43,6 +43,7 @@ from .endpoint_coverage import MAX_UNPROBED_LISTED, build_endpoint_coverage
 from .class_coverage import build_class_coverage, merge_ledger_verdicts
 from .input_coverage import build_input_coverage
 from .skill_usage import build_skill_usage
+from .knowledge_usage import build_knowledge_usage
 from .judgement_ledger import (
     CLAIM_KIND_FINDING as LEDGER_KIND_FINDING,
     STATUS_ACCEPTED as LEDGER_STATUS_ACCEPTED,
@@ -569,6 +570,16 @@ def build_engagement_report(
     metrics["skill_tool_call_count"] = _skill_usage["skill_tool_call_count"]
     metrics["skill_usage_reason"] = _skill_usage["reason"]
     metrics["skill_names_loaded"] = ", ".join(_skill_usage["loaded"][:10])
+    # Knowledge usage (Wave 6): which queries hit, which found nothing, and
+    # which had an unknown result shape.  "Retrieved 0" is no longer the only
+    # thing the report can say.
+    _knowledge_usage = build_knowledge_usage(events)
+    metrics["knowledge_tool_call_count"] = _knowledge_usage["knowledge_tool_call_count"]
+    metrics["knowledge_query_count"] = _knowledge_usage["query_count"]
+    metrics["knowledge_matched_count"] = _knowledge_usage["matched_count"]
+    metrics["knowledge_miss_count"] = _knowledge_usage["miss_count"]
+    metrics["knowledge_usage_reason"] = _knowledge_usage["reason"]
+    metrics["knowledge_miss_queries"] = ", ".join(_knowledge_usage["misses"][:5])
     # One source of truth for "how many findings were confirmed".
     #
     # The summary section row is built from the *assessment* (`confirmed` /
