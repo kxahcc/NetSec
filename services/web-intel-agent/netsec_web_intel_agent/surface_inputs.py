@@ -33,6 +33,12 @@ _TOKEN_NAME_HINTS = ("csrf", "xsrf", "token", "nonce", "authenticity", "_token",
 _UPLOAD_TYPES = {"file"}
 _SUBMIT_TYPES = {"submit", "button", "image", "reset"}
 
+#: A real target can serve a multi-megabyte page, and the crawler fetches many
+#: pages per asset.  Parsing an unbounded document would spend memory and time
+#: on markup that cannot contain more forms than this bound allows; the
+#: inventory is a surface map, not a full document archive.
+MAX_HTML_PARSE_CHARS = 1_500_000
+
 
 @dataclass(frozen=True)
 class SurfaceInput:
@@ -140,6 +146,10 @@ def inputs_from_html(
     """Form fields of one observed document, resolved against its endpoint."""
 
     text = str(html or "")
+    truncated = False
+    if len(text) > MAX_HTML_PARSE_CHARS:
+        text = text[:MAX_HTML_PARSE_CHARS]
+        truncated = True
     if "<form" not in text.lower():
         return ()
     parser = _FormParser()
@@ -194,6 +204,20 @@ def inputs_from_html(
                     source_ref=source_ref,
                 )
             )
+    if truncated:
+        # Say so instead of silently mapping a partial page: the caller can
+        # fetch the rest or record it as a missing input point.
+        found.append(
+            SurfaceInput(
+                endpoint=str(endpoint or ""),
+                method="GET",
+                location=BODY_FORM,
+                name="__truncated_document__",
+                declared_type="truncation_marker",
+                sample=str(MAX_HTML_PARSE_CHARS),
+                source_ref=source_ref,
+            )
+        )
     return tuple(found)
 
 

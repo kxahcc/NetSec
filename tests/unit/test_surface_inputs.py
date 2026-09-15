@@ -77,3 +77,16 @@ def test_inventory_dedupes_by_unit_key() -> None:
 
 def test_documents_without_forms_produce_nothing() -> None:
     assert inputs_from_html("<html><body>static</body></html>", endpoint="http://h/") == ()
+
+
+def test_oversized_document_is_truncated_and_says_so() -> None:
+    """A multi-megabyte page must not be parsed unbounded, and the inventory
+    must admit that it only saw part of it."""
+
+    from netsec_web_intel_agent.surface_inputs import MAX_HTML_PARSE_CHARS
+
+    html = "<form method='post'><input name='a'></form>" + ("x" * (MAX_HTML_PARSE_CHARS + 10))
+    found = inputs_from_html(html, endpoint="http://h/big")
+    names = {item.name for item in found}
+    assert "a" in names
+    assert "__truncated_document__" in names
