@@ -137,3 +137,42 @@ def test_a_worker_assessment_records_input_points() -> None:
     assert all(row["endpoint"].startswith("http://target.test") for row in rows)
     # Every row carries where it came from, so coverage stays auditable.
     assert all(row["source_ref"] for row in rows)
+
+
+def test_a_declared_candidate_parameter_is_an_input_point() -> None:
+    """The model naming ``url`` + ``param`` is a declaration, not a guess.
+
+    A worker report has no HTML, so query strings/object ids alone are usually
+    empty (measured: r11's recorded surface yields 0 input points).  The
+    candidate findings themselves say where a value can be supplied.
+    """
+
+    from netsec_control_plane.app_helpers import (
+        _input_points_from_candidates,
+        _merge_input_points,
+        _serialized_input_points,
+    )
+
+    get_row = _finding("candidate:sqli-1", param="id", category="sqli")
+    post_row = _finding(
+        "candidate:xss-1",
+        url="http://target.test/comment.php",
+        param="body",
+        category="xss",
+    )
+    post_row = post_row.model_copy(update={"method": "POST"})
+
+    rows = _serialized_input_points(
+        _merge_input_points(_input_points_from_candidates((get_row, post_row)))
+    )
+
+    by_name = {row["name"]: row for row in rows}
+    assert by_name["id"]["location"] == "query"
+    assert by_name["id"]["method"] == "GET"
+    assert by_name["body"]["location"] == "body"
+    assert by_name["body"]["method"] == "POST"
+    assert by_name["id"]["source_ref"] == "candidate:sqli-1"
+
+    # A repeated declaration does not add a second unit.
+    again = _merge_input_points(_input_points_from_candidates((get_row,)), _input_points_from_candidates((get_row,)))
+    assert len(again) == 1

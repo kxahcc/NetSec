@@ -476,6 +476,8 @@ from .app_helpers import (
     _merge_contract_rows,
     _merge_candidate_findings,
     _input_points_from_web_surface,
+    _input_points_from_candidates,
+    _merge_input_points,
     _serialized_input_points,
     _mission_conversation_graph_run_id,
     _mission_conversation_id,
@@ -10702,9 +10704,17 @@ def _process_web_agent_report(
             # every production run takes: without it the readings were 0 however
             # much surface the worker had reported (ledger A6/A7).
             "input_points": _serialized_input_points(
-                _input_points_from_web_surface(
-                    _merge_agent_web_surfaces(
-                        previous.web_surface if previous else WebSurface(), incoming_surface
+                _merge_input_points(
+                    _input_points_from_web_surface(
+                        _merge_agent_web_surfaces(
+                            previous.web_surface if previous else WebSurface(), incoming_surface
+                        )
+                    ),
+                    _input_points_from_candidates(
+                        (
+                            *(previous.candidate_findings if previous else ()),
+                            *incoming_findings,
+                        )
                     )
                 )
             ),

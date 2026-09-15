@@ -1914,6 +1914,61 @@ def _serialized_input_points(items: Iterable[Any]) -> list[dict[str, Any]]:
     ]
 
 
+def _input_points_from_candidates(findings: Iterable[Any]) -> tuple[Any, ...]:
+    """Input points a worker *declared* by naming a candidate's target and parameter.
+
+    A worker report carries no raw HTML, so ``_input_points_from_web_surface``
+    can only see query strings and object ids that happen to be in the URLs it
+    recorded.  The candidate findings themselves name the input they are about
+    (``url`` + ``method`` + ``param``), which is exactly the "where can a value
+    be supplied" fact the surface model lacked -- and it is a *declaration*, not
+    a guess from a name.
+
+    Location follows the transport the method implies: a parameter on a GET is a
+    query parameter, on a write method it travels in the body.  The source ref is
+    the finding that declared it, so the row stays auditable.
+    """
+
+    from netsec_web_intel_agent.surface_inputs import SurfaceInput  # noqa: PLC0415
+
+    rows: list[Any] = []
+    for finding in findings:
+        url = str(getattr(finding, "url", "") or "").strip()
+        param = str(getattr(finding, "param", "") or "").strip()
+        if not url or not param:
+            continue
+        method = str(getattr(finding, "method", "") or "GET").strip().upper()
+        endpoint = url.split("?", 1)[0].split("#", 1)[0]
+        rows.append(
+            SurfaceInput(
+                endpoint=endpoint,
+                method=method,
+                location="query" if method == "GET" else "body",
+                name=param,
+                declared_type=str(getattr(finding, "channel_type", "") or ""),
+                source_ref=str(getattr(finding, "finding_id", "") or url),
+            )
+        )
+    return tuple(rows)
+
+
+def _merge_input_points(*groups: Iterable[Any]) -> tuple[Any, ...]:
+    """De-duplicate input points by unit key, keeping the first declaration."""
+
+    seen: set[tuple[str, str, str, str]] = set()
+    merged: list[Any] = []
+    for group in groups:
+        for item in group:
+            key = item.unit_key
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(item)
+            if len(merged) >= MAX_RECORDED_INPUT_POINTS:
+                return tuple(merged)
+    return tuple(merged)
+
+
 def _record_web_surface_probe_assessment(
     *,
     store: ControlPlaneStore,
