@@ -2609,6 +2609,21 @@ def _initial_messages_parts(
                     "已知通道工作台（供你决策，不是强制清单）："
                     + _json.dumps(workbench.get("channels"), ensure_ascii=False)[:2500]
                 )
+            coverage_gaps = workbench.get("coverage_gaps") if isinstance(workbench, dict) else None
+            if isinstance(coverage_gaps, dict) and coverage_gaps.get("untried_classes"):
+                import json as _json
+
+                gaps = coverage_gaps.get("untried_classes")[:8]
+                guidance_lines.append(
+                    "覆盖缺口（有可承载的输入单元、但没有任何 claim 的类别；供你决定是否开工单）："
+                    + _json.dumps(gaps, ensure_ascii=False)[:1200]
+                )
+                samples = coverage_gaps.get("samples") or []
+                if samples:
+                    guidance_lines.append(
+                        "缺口样例（端点/位置/字段，供你构造探针）："
+                        + _json.dumps(samples[:5], ensure_ascii=False)[:1200]
+                    )
             if guidance_lines:
                 dynamic_messages.append(
                     {

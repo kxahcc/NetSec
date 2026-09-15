@@ -4332,6 +4332,67 @@ def _build_evidence_material_index(engagement_id: str, *, active_store) -> dict[
                     index[eid] = material
     return index
 
+def _coverage_gap_guidance(events: list[Any]) -> dict[str, Any]:
+    """Model-facing view of the coverage gaps (design review 03 §4.3).
+
+    Reads only recorded facts: the input points Stage 1 recorded and the
+    judgement ledger's per-class claims.  The output is *guidance*, not a work
+    order: the model decides whether a gap is worth a channel (and with which
+    class), but it can no longer be unaware that a whole class was never tried.
+    """
+
+    try:
+        from .class_coverage import build_class_coverage, merge_ledger_verdicts
+        from .judgement_ledger import ledger_from_events, summarize
+    except Exception:  # noqa: BLE001 - guidance must never block a node
+        return {}
+    input_points: list[dict[str, Any]] = []
+    for event in events:
+        if str(getattr(event, "event_type", "") or "") != "web_surface.assessed":
+            continue
+        payload = getattr(event, "payload", None)
+        if not isinstance(payload, dict):
+            continue
+        body = payload.get("payload") if isinstance(payload.get("payload"), dict) else payload
+        for item in body.get("input_points") or ():
+            if isinstance(item, dict) and str(item.get("endpoint") or ""):
+                input_points.append(dict(item))
+    if not input_points:
+        return {}
+    summary = summarize(ledger_from_events(tuple(events)))
+    coverage = merge_ledger_verdicts(
+        build_class_coverage(inputs=input_points),
+        summary.get("accepted_claims_by_class"),
+        summary.get("claims_by_class"),
+    )
+    untried = [
+        {"class": name, "units": int(row.get("units") or 0)}
+        for name, row in (coverage.get("classes") or {}).items()
+        if not int(row.get("claims") or 0) and int(row.get("units") or 0) > 0
+    ]
+    untried.sort(key=lambda row: (-row["units"], row["class"]))
+    samples: list[dict[str, Any]] = []
+    for class_name in [row["class"] for row in untried[:5]]:
+        for item in input_points:
+            if item.get("location") in {"query", "body_form", "body_json", "upload", "cookie", "path"}:
+                samples.append(
+                    {
+                        "class": class_name,
+                        "endpoint": str(item.get("endpoint") or "")[:200],
+                        "location": str(item.get("location") or ""),
+                        "name": str(item.get("name") or "")[:80],
+                    }
+                )
+                break
+    return {
+        "untried_classes": untried[:12],
+        "untried_class_count": len(untried),
+        "samples": samples[:5],
+        "input_point_count": len(input_points),
+        "note": "这些类别有可承载的输入单元，但没有任何 claim；仅供参考，是否开工单由你决定",
+    }
+
+
 def _host_stage_guidance(
     engagement_id: str,
     run_id: str,
@@ -4412,8 +4473,9 @@ def _host_stage_guidance(
             repair_actions = [
                 str(item) for item in (_strings_from_any(metadata.get("repair_actions")) or ())
             ] or repair_actions
+    coverage_gaps = _coverage_gap_guidance(events)
     if not recent_tools and not channels:
-        return {"feedback": "", "workbench": {}}
+        return {"feedback": "", "workbench": {"coverage_gaps": coverage_gaps} if coverage_gaps else {}}
     # Detect endpoints the model probed but never registered as channels.
     # Without registration the probed surface never reaches L4/L5 or the
     # report (observed: real modules were tested with tools, but only
@@ -4529,7 +4591,11 @@ def _host_stage_guidance(
         pass
     return {
         "feedback": "\n".join(feedback_lines),
-        "workbench": {"channels": channels[:20], "recent_tool_calls": recent_tools},
+        "workbench": {
+            "channels": channels[:20],
+            "recent_tool_calls": recent_tools,
+            "coverage_gaps": coverage_gaps,
+        },
     }
 
 def _validate_worker_report_lease(
@@ -23147,9 +23213,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
-
-
 
 
 
