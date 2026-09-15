@@ -182,3 +182,58 @@ def test_finished_engagement_keeps_leased_work_alive() -> None:
         client, engagement_id="eng-12", tasks=tasks
     ) == 0
     assert client.posts == []
+
+
+class _HygieneClient:
+    """Just enough of the HTTP client for the finished-pool hygiene path."""
+
+    def __init__(self, *, policy: dict[str, object], tasks: tuple[dict[str, object], ...]) -> None:
+        self.policy = policy
+        self.tasks = tasks
+        self.posts: list[tuple[str, dict[str, object]]] = []
+        self.gets: list[str] = []
+
+    def get_json(self, path: str) -> dict[str, object]:
+        self.gets.append(path)
+        if path.endswith("/worker-pool"):
+            return {"policy": self.policy}
+        if "lightweight=1" in path:
+            return {"tasks": list(self.tasks)}
+        return {}
+
+    def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+        self.posts.append((path, payload))
+        return {}
+
+
+def test_a_stopped_pool_still_closes_leftovers_on_a_finished_engagement() -> None:
+    """The auto-stop disables the pool at the terminal state, so hygiene must
+    not sit behind the pool-policy gate (r10 kept 1 open task + 2 blockers)."""
+
+    daemon = _daemon()
+    client = _HygieneClient(
+        policy={"enabled": False, "paused": False},
+        tasks=(
+            {
+                "task_id": "operator.web_asset_intelligence.safe_validation.xss-validator.9",
+                "status": "blocked",
+                "worker_kind": "safe_validation",
+                "blockers": ["needs_browser"],
+                "metadata": {"source": "agent_spawn"},
+            },
+        ),
+    )
+    summaries, tasks = daemon._run_engagement_workers(
+        client,
+        engagement_id="eng-13",
+        structurally_finished=True,
+    )
+    assert summaries == []
+    assert tasks and tasks[0]["status"] == "blocked"
+    assert [payload["status"] for _path, payload in client.posts] == ["cancelled"]
+
+    # The snapshot is throttled: the next poll of the same engagement does not
+    # pay for it again inside the recheck interval.
+    client.posts.clear()
+    daemon._run_engagement_workers(client, engagement_id="eng-13", structurally_finished=True)
+    assert client.posts == []

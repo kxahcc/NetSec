@@ -362,6 +362,9 @@ class AgentWorkerDaemon:
         # reached a clean terminal state.  r8 and r9 both finished with the pool
         # still at desired_state=running and needed a manual operator stop.
         self._completed_pool_settled: set[str] = set()
+        # Finished engagements whose leftover closed-task sweep already ran, so
+        # the extra snapshot it needs is paid at most once per recheck interval.
+        self._finished_leftover_swept: dict[str, float] = {}
         # Ready work with no claimant: first time this exact ready set was seen
         # (monotonic seconds, sorted task ids) and the signature already warned
         # about, so a real stall is reported once instead of every poll.
@@ -715,6 +718,25 @@ class AgentWorkerDaemon:
                 "tool-call budget exhausted",
             )
             return [], ()
+        # Hygiene that does not consume work must run *before* the pool policy
+        # gate.  The completion sweep used to sit behind it, so the one state it
+        # exists for -- a finished engagement whose pool was already stopped
+        # (the auto-stop, or an operator) -- was the state it never ran in: r10
+        # sat with an open `blocked` subagent task and 2 blockers for hours,
+        # which also kept `_runtime_tasks_cleanly_terminal` false forever so the
+        # project never latched clean.
+        if structurally_finished and (
+            not bool(policy.get("enabled", True)) or bool(policy.get("paused", False))
+        ):
+            leftover_tasks = self._finished_engagement_leftover_tasks(
+                client, engagement_id=engagement_id
+            )
+            if leftover_tasks:
+                self._supersede_finished_engagement_lane_tasks(
+                    client, engagement_id=engagement_id, tasks=leftover_tasks
+                )
+            if not bool(policy.get("enabled", True)):
+                return [], leftover_tasks
         if not bool(policy.get("enabled", True)) or bool(policy.get("paused", False)):
             if (
                 structurally_finished
@@ -944,6 +966,36 @@ class AgentWorkerDaemon:
         # caller can reuse them for idle graph advance without a second HTTP
         # round-trip (and without cross-poll stale-cache bugs).
         return completed, tasks
+
+    def _finished_engagement_leftover_tasks(
+        self,
+        client: UrlLibJsonHttpClient,
+        *,
+        engagement_id: str,
+    ) -> tuple[Any, ...]:
+        """Tasks of a finished engagement, fetched at most once per recheck.
+
+        A stopped pool returns before the normal snapshot path, so closing
+        leftovers needs its own snapshot.  The latch bounds the cost: one
+        lightweight snapshot per finished engagement per recheck interval, and
+        none at all once the engagement is latched clean by the caller.
+        """
+
+        now = time.monotonic()
+        last = self._finished_leftover_swept.get(engagement_id, 0.0)
+        if last and now - last < self._FINISHED_ENGAGEMENT_RECHECK_INTERVAL:
+            return ()
+        self._finished_leftover_swept[engagement_id] = now
+        try:
+            snapshot = client.get_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime?lightweight=1"
+            )
+        except Exception:  # noqa: BLE001 - hygiene is best-effort per poll.
+            return ()
+        tasks = snapshot.get("tasks") if isinstance(snapshot, dict) else ()
+        if not isinstance(tasks, list):
+            return ()
+        return tuple(item for item in tasks if isinstance(item, dict))
 
     def _in_flight_worker_count(self) -> int:
         """Number of worker futures currently in flight across engagements."""
