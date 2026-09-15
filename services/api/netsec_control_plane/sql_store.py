@@ -315,6 +315,12 @@ class SqlControlPlaneStore:
         with self.engine.begin() as conn:
             if self._engagement_exists(conn, request.engagement_id):
                 raise ContractViolation(f"engagement {request.engagement_id} already exists")
+            # A re-created engagement id must start with a fresh ledger: the
+            # durable usage ledger intentionally survives deletes (so aggregate
+            # cost/cache history stays truthful), but inheriting a deleted run's
+            # tokens made a brand-new run begin at 12 calls / ~30k uncached
+            # tokens (r10, created after an aborted probe with the same id).
+            conn.execute(delete(model_usage).where(model_usage.c.engagement_id == request.engagement_id))
             conn.execute(
                 engagements.insert().values(
                     engagement_id=record.engagement_id,

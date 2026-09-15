@@ -77,10 +77,15 @@ def test_lifecycle_counts_separate_the_stages() -> None:
         ),
     )
 
+    # ``accepted`` counts every accepted reference; ``accepted_leveled`` is the
+    # strict subset that also carried a Host proof level.  Both are published so
+    # a run whose judge omits levels cannot look like an empty evidence chain
+    # (r10: 19 accepted judgements, 0 level-bearing).
     assert _evidence_lifecycle_counts(events, refs) == {
         "observed": 2,
         "judged": 2,
         "accepted": 1,
+        "accepted_leveled": 1,
     }
 
 
@@ -91,4 +96,5 @@ def test_without_judgements_nothing_is_accepted() -> None:
         "observed": 1,
         "judged": 0,
         "accepted": 0,
+        "accepted_leveled": 0,
     }

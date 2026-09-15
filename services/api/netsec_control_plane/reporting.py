@@ -1856,7 +1856,13 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
         "l4_control": "L4 控制验证",
         "l5_impact": "L5 影响验证",
     }
-    cvss_score, cvss_vector = _cvss_reference_for_category(category, str(row.get("risk_level") or "info"))
+    row_risk_level, row_risk_basis = _risk_level_for_finding(category, row.get("risk_level"))
+    if row_risk_basis == "severity_signal" and not str(row.get("risk_level") or "").strip():
+        # A host row without any risk field is not a measured "info": fall back to
+        # the class baseline the way candidate rows do, so a validated
+        # command-injection / SQLi channel does not read as informational.
+        row_risk_level, row_risk_basis = _risk_level_for_finding(category, "")
+    cvss_score, cvss_vector = _cvss_reference_for_category(category, row_risk_level)
     # Provenance must be explicit.  A finding produced by the deterministic
     # signal layer has no Host validation channel, so the old default labelled it
     # "Host 验证" -- the report then claimed Host verification for something the
@@ -1886,8 +1892,9 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
         "category": category,
         "category_label": _zh_category_label(category),
         "cwe": str(row.get("cwe") or _cwe_for_category(category)),
-        "risk_level": str(row.get("risk_level") or "info"),
-        "risk_label": _zh_risk_label(str(row.get("risk_level") or "info")),
+        "risk_level": row_risk_level,
+        "risk_label": _zh_risk_label(row_risk_level),
+        "risk_basis": row_risk_basis,
         "cvss_reference_score": cvss_score,
         "cvss_reference_vector": cvss_vector,
         "target": str(row.get("target") or ""),
@@ -2265,25 +2272,44 @@ def _vulnerability_findings_section(
             continue
         rows[existing] = _merge_finding_instance_rows(rows[existing], row)
     rows.sort(key=lambda item: -_risk_rank(str(item.get("risk_level") or "info")))
-    confirmed = sum(1 for item in rows if item.get("verified"))
-    downgraded = [item for item in rows if str(item.get("downgrade_reason") or "")]
+    # The section summary must describe the rows this section lists.  Observation
+    # rows are moved into the attack-surface module, so counting them here made the
+    # header read "36 finding(s)" next to a 14-row list (r10).
+    observation_rows = [item for item in rows if _is_surface_observation(item)]
+    finding_rows = [item for item in rows if not _is_surface_observation(item)]
+    confirmed = sum(1 for item in finding_rows if item.get("verified"))
+    downgraded = [item for item in finding_rows if str(item.get("downgrade_reason") or "")]
     categories = sorted(
         {
             _finding_category_family(str(item.get("category") or ""))
-            for item in rows
+            for item in finding_rows
             if str(item.get("category") or "").strip()
         }
     )
+    finding_count = len(finding_rows)
+    observation_count = len(observation_rows)
+    observation_note_zh = (
+        f"\u53e6\u6709 {observation_count} \u6761\u6d4b\u7ed8\u89c2\u6d4b\u8bb0\u5f55\u5728\u653b\u51fb\u9762\u89c2\u6d4b\u6a21\u5757\u3002"
+        if observation_count
+        else ""
+    )
+    observation_note_en = (
+        f" {observation_count} mapping observation(s) are listed in the attack-surface module."
+        if observation_count
+        else ""
+    )
     return ReportSection(
         section_id="vulnerability_findings",
-        title=("漏洞发现" if zh else "Vulnerability findings"),
+        title=("\u6f0f\u6d1e\u53d1\u73b0" if zh else "Vulnerability findings"),
         summary=(
-            f"共 {len(rows)} 项发现（去重后 {len(categories)} 类），其中 {confirmed} 项已验证"
-            + (f"，{len(downgraded)} 项因证据不足降级为候选。" if downgraded else "。")
+            f"\u5171 {finding_count} \u6761\u53d1\u73b0\uff08\u53bb\u91cd\u540e {len(categories)} \u7c7b\uff09\uff0c\u5176\u4e2d {confirmed} \u6761\u5df2\u9a8c\u8bc1"
+            + (f"\uff0c{len(downgraded)} \u6761\u56e0\u8bc1\u636e\u4e0d\u8db3\u964d\u7ea7\u4e3a\u5019\u9009\u9879" if downgraded else "\u3002")
+            + observation_note_zh
             if zh
-            else f"{len(rows)} finding(s) across {len(categories)} distinct categories; "
+            else f"{finding_count} finding(s) across {len(categories)} distinct categories; "
             f"{confirmed} verified by evidence"
             + (f", {len(downgraded)} downgraded to candidate for insufficient evidence." if downgraded else ".")
+            + observation_note_en
         ),
         items=_bounded_items(tuple(rows)),
     )

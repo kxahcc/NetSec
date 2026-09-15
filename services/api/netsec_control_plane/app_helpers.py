@@ -7779,13 +7779,31 @@ def _evidence_lifecycle_counts(
             }
         )
     )
-    accepted = (
+    accepted_leveled = (
         _host_stage_accepted_evidence_judgement_refs(tuple(judgements), levels) if levels else ()
+    )
+    # An Evidence Judge decision that accepts a real reference *is* an accepted
+    # piece of evidence even when the model omitted the Host proof level (r10:
+    # 19 accepted judgements, level missing on all of them, so the strict
+    # level-bearing gate reported 0 and the whole evidence chain looked empty).
+    # The level-bearing subset stays visible as its own figure.
+    accepted_any = _dedupe_preserve_order(
+        [
+            str(judgement.get("ref") or judgement.get("evidence_id") or judgement.get("finding_id") or "").strip()
+            for judgement in judgements
+            if str(judgement.get("information_source") or "").strip().lower() == "observation"
+            and str(judgement.get("status") or judgement.get("decision") or "").strip().lower()
+            in {"accepted", "supported", "valid", "completed", "verified", "proven"}
+            and str(
+                judgement.get("ref") or judgement.get("evidence_id") or judgement.get("finding_id") or ""
+            ).strip()
+        ]
     )
     return {
         "observed": len(tuple(evidence_refs)),
         "judged": len(judgements),
-        "accepted": len(accepted),
+        "accepted": len(accepted_any),
+        "accepted_leveled": len(accepted_leveled),
     }
 
 
@@ -11374,6 +11392,10 @@ def _build_flow_state(
             "evidence_observed_count": _evidence_lifecycle["observed"],
             "evidence_judged_count": _evidence_lifecycle["judged"],
             "evidence_accepted_count": _evidence_lifecycle["accepted"],
+            # Strict subset: accepted references that also carried a Host proof
+            # level (l3/l4/l5/command).  Kept separate so neither number can be
+            # mistaken for the other.
+            "evidence_accepted_leveled_count": _evidence_lifecycle.get("accepted_leveled", 0),
             "host_run_count": len(host_runs),
             "prepared_host_run_count": len(prepared_runs),
             "running_host_run_count": len(running_runs),

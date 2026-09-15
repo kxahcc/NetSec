@@ -4351,7 +4351,15 @@ def _load_task_execution_envelope(
     gated_tools = tool_catalog.get("gated_tools") if isinstance(tool_catalog.get("gated_tools"), list) else []
     tool_intent_candidates = [*callable_tools, *gated_tools]
     risk_mode = _risk_mode_from_context(context)
-    if str(task.get("worker_kind") or "") in _STAGE1_OBSERVATION_WORKERS:
+    _spawn_reason = str((task.get("metadata") or {}).get("spawn_reason") or "").strip().lower()
+    if (
+        str(task.get("worker_kind") or "") in _STAGE1_OBSERVATION_WORKERS
+        # A coverage-fanout validator is dispatched *by* a Host run to validate a
+        # handed-over channel: it exists to execute the channel's probe.  Applying
+        # the Stage-1 observation-only downgrade to it made both r10 validators
+        # block on "requires: tool_execution_enabled" instead of validating.
+        and _spawn_reason != "coverage_fanout"
+    ):
         # Stage 1 is observation-only.  Gated tools (content discovery,
         # scanners, validators) stay visible but become blocked-with-reason
         # instead of pausing the whole task on a human gate; their needs are

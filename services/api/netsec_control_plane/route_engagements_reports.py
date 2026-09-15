@@ -308,6 +308,12 @@ def register_engagement_report_routes(
             host_runs=active_store.list_host_runs(engagement_id),
             model_provider=model_provider,
             events=active_store.list_events(engagement_id),
+            # Usage must come from the durable ledger, not from the event window:
+            # otherwise this endpoint reports fewer model calls / tokens than the
+            # engagement list and the budget gate, which is exactly the "two
+            # numbers for one fact" failure the operator flagged (r8: 30 events
+            # vs 42 ledger rows for the same run).
+            usage_ledger=active_store.list_model_usage(engagement_id),
         )
     @app.get("/engagements/{engagement_id}/readiness", response_model=ReadinessResponse)
     def get_engagement_readiness(engagement_id: str) -> ReadinessResponse:

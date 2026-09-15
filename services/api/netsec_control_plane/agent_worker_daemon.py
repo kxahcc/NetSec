@@ -1275,10 +1275,25 @@ class AgentWorkerDaemon:
             "deferred",
             "failed",
         )
+        # A ``blocked`` task is retried only in autonomous modes: nobody is
+        # watching, so a blocker that is neither an operator gate nor a budget
+        # stop is by definition a system-repairable gap.  Leaving it parked is
+        # what produced an operator-facing repair card on the r10 acceptance run
+        # for a subagent lane whose only real problem was a missing tool gate.
+        autonomous_mode: list[bool | None] = [None]
+
+        def _autonomous() -> bool:
+            if autonomous_mode[0] is None:
+                autonomous_mode[0] = self._engagement_is_autonomous_mode(client, engagement_id)
+            return bool(autonomous_mode[0])
+
         finalized_roots: set[str] = set()
         for task in rows:
             status = str(task.get("status") or "").strip().lower()
-            if status not in retry_eligible:
+            if status == "blocked":
+                if not _autonomous():
+                    continue
+            elif status not in retry_eligible:
                 continue
             task_id = str(task.get("task_id") or "").strip()
             if not task_id:

@@ -6358,6 +6358,14 @@ def _create_persisted_report_draft(
                 superseded_by=next_report_id,
             )
             _append_report_lifecycle_event(superseded, actor_id=actor_id, active_store=active_store)
+    if in_place and supersedes_report_id == "":
+        # An in-place refresh that reproduces the same document (same revision,
+        # same markdown hash) is not a lifecycle change: emitting another
+        # ``report.draft_created`` event only inflated the event stream (r10: 11
+        # draft events for 4 documents, 6 of them for one document).
+        prior_snapshot = _report_snapshot_by_id(next_report_id, active_store=active_store)
+        if str(getattr(prior_snapshot, "markdown_sha256", "") or "") == draft.markdown_sha256:
+            return prior_snapshot
     _append_report_lifecycle_event(draft, actor_id=actor_id, note=note, active_store=active_store)
     _write_report_markdown(draft, active_settings=active_settings)
     return draft
