@@ -20,8 +20,17 @@ from typing import Any, Iterable
 
 import yaml
 
-from .completion_classes import executable_classes
 from .probe_specs import CLASS_PROBE_SPECS
+
+# The only classes the control plane executes itself are the ones with a real
+# bounded executor (they decide their verdict from protocol behaviour).  A class
+# that is merely described in a spec is guidance for the Agent, not an
+# executable probe.
+EXECUTABLE_CLASSES = frozenset(CLASS_PROBE_SPECS)
+
+
+def executable_classes() -> frozenset[str]:
+    return EXECUTABLE_CLASSES
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
 PROBE_SPECS_PATH = _PROJECT_ROOT / "configs" / "probe-specs.yaml"

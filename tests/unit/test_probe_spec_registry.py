@@ -57,27 +57,21 @@ def test_process_persists_and_dedupes_candidates(tmp_registry):
     assert added2 == 0
 
 
-def test_approved_spec_becomes_confirmable_by_completion_layer(tmp_registry, monkeypatch):
-    from netsec_control_plane import evidence_signals
+def test_approved_spec_reaches_the_probe_registry(tmp_registry, monkeypatch):
+    """An approved spec is available to the probe registry.
+
+    It used to be fed into a pattern table that could confirm findings on its
+    own; that table is gone, so the contract is now: approval makes the spec
+    visible (guidance / executor), and any verdict still comes from evidence.
+    """
+
+    from netsec_control_plane import probe_spec_registry as registry
 
     ev = _FakeEvent({"proposed_probe_specs": [_valid_spec()]})
     reg.process_proposed_specs([ev])
     cid = reg.list_candidates()[0]["candidate_id"]
     reg.approve_candidate(cid)
-    # The completion layer extends its verdict registry from the approved YAML.
-    evidence_signals._extend_registry_from_approved_specs()
-    envelope = {
-        "tool_id": "kali_bash_exec",
-        "command": "curl http://x/graphql",
-        "summary": "GRAPHQL_INTROSPECTION_CONFIRMED schema fields returned",
-        "request_arguments": {"url": "http://x/graphql"},
-        "evidence_refs": [{"evidence_id": "ev_custom_1"}],
-        "artifact_refs": [],
-    }
-    class _Ev:
-        payload = {"tool_result_envelopes": [envelope]}
-    found = evidence_signals.collect_signal_findings((_Ev(),))
-    assert any(f["signal"] == "graphql_introspection" for f in found)
+    assert "graphql_introspection" in registry.merged_probe_specs()
 
 
 def test_approve_writes_yaml_and_reject_removes(tmp_registry):

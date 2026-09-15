@@ -237,7 +237,7 @@ from .operator_intake import (
 
 from .recovery import HostRunRecoveryResponse
 
-from .evidence_signals import artifact_stdout
+from .artifact_reader import artifact_stdout
 
 from .probe_specs import CLASS_PROBE_SPECS
 
@@ -506,9 +506,7 @@ __all__ = [
     '_derive_web_existence_refs_from_tool_evidence',
     '_derive_web_access_refs_from_tool_evidence',
     '_derive_candidate_findings_from_web_surface',
-    '_derive_signal_proof_refs',
     '_derive_command_refs_from_signals',
-    '_derive_poc_and_deep_refs_from_signals',
     '_sync_host_runs_with_pool_state',
     '_host_stage_repair_actions',
     '_host_stage_requires_explicit_runtime_start',
@@ -6768,8 +6766,6 @@ def _host_run_capability_probe_pass(
     found nothing" in the recorded run.
     """
     from .agent_worker_runner import _proof_channel_module_key
-    from .evidence_signals import collect_signal_findings
-
     if host_run is None:
         return [], []
     base_url = str(getattr(getattr(host_run, "handoff", None), "target", None) and getattr(host_run.handoff.target, "url", "") or "")
@@ -6778,7 +6774,6 @@ def _host_run_capability_probe_pass(
     parsed_base = urlparse(base_url)
     origin = f"{parsed_base.scheme}://{parsed_base.netloc}" if parsed_base.netloc else base_url
     channels = _host_stage_attack_channels(host_run, events, store=store)
-    already = {str(f.get("signal") or "") for f in collect_signal_findings(events)}
     # Idempotence: this pass is invoked from several places (host node
     # execution, the report writer, the deterministic completion layer), and a
     # class that already reached a terminal outcome for THIS run must not be
@@ -6896,22 +6891,10 @@ def _host_run_capability_probe_pass(
                 continue
             for root in observed_roots:
                 candidates.setdefault(key, set()).add(origin.rstrip("/") + root + name + "/")
-    # Generic language-level fallback (no per-target aliases): session/captcha/
-    # setup/install style tokens only. Exact paths come from observed index
-    # hrefs and events, which are the first candidate source.
-    _GENERIC_CLASS_SUFFIXES = {
-        # Common language-level module names (not per-target profile aliases):
-        # observed index hrefs are the first source; these only backfill
-        # well-known generic naming conventions.
-        "weak_session": ("weak", "weak_session", "session", "sessions"),
-        "dom_xss": ("dom", "dom_xss", "dom-xss"),
-        "setup_unauth": ("setup", "install", "setup.php", "install.php"),
-    }
-    for key, suffixes in _GENERIC_CLASS_SUFFIXES.items():
-        for root in observed_roots:
-            for suffix in suffixes:
-                tail = suffix if suffix.endswith(".php") else suffix + "/"
-                candidates.setdefault(key, set()).add(origin.rstrip("/") + root + tail)
+    # No naming convention is invented here.  Beyond the URLs the run observed
+    # (classified by generic vocabulary in ``discover_class_urls_for_origins``)
+    # and an operator-selected lab profile, the system has no basis to guess a
+    # path -- and guessing is what made 31 probes land on 404s in r11.
     # Bounded per class: an unbounded candidate set is what let one class spend
     # a dozen requests on guesses. Observed URLs keep their place in front.
     for key, urls in list(candidates.items()):
@@ -6992,15 +6975,6 @@ def _host_run_capability_probe_pass(
                 "",
                 status="skipped",
                 reason="guidance_only_spec_requires_model_or_operator",
-            )
-            continue
-        if key in already and not force:
-            print(f"[capability-probe] skip {key}: already confirmed", flush=True)
-            _record_probe_outcome(
-                key,
-                "",
-                status="skipped",
-                reason="already_confirmed_by_signal",
             )
             continue
         for url in sorted(urls):
@@ -7181,7 +7155,6 @@ def _distill_evidence_learned_pass(
 ) -> tuple[int, AgentEvent | None]:
     """Distill confirmed findings into learned CVE/pattern and payload
     candidates (evidence -> review -> learned -> reuse). Idempotent per run."""
-    from .evidence_signals import collect_signal_findings, merge_signal_findings
     from .reporting import _host_validation_findings
 
     if not force and any(
@@ -7189,7 +7162,10 @@ def _distill_evidence_learned_pass(
         for ev in events
     ):
         return 0, None
-    findings = merge_signal_findings(_host_validation_findings(events), collect_signal_findings(events))
+    # Distillation reads what the evidence pipeline actually confirmed (host
+    # validation rows).  It used to also read a pattern table's rows, which let
+    # unproven readbacks seed "learned" payload/CVE candidates.
+    findings = _host_validation_findings(events)
     technologies: list[str] = []
     try:
         for svc in (getattr(getattr(host_run, "handoff", None), "service_findings", None) or ()):
@@ -8462,117 +8438,6 @@ def _derive_web_access_refs_from_tool_evidence(
         for raw in metadata.get("tool_result_envelopes") or ():
             if isinstance(raw, dict):
                 _append_web_access_refs_from_tool_record(raw, event.event_id, refs)
-    return _dedupe_preserve_order(refs)
-
-
-def _derive_command_refs_from_signals(
-    events: tuple[AgentEvent, ...],
-    run_id: str,
-) -> tuple[str, ...]:
-    """Derive command_primitive_refs from deterministic command-injection signals.
-
-    The command_primitive_verification node routes to L4 only when it has
-    command_primitive_refs; otherwise it falls back to the evidence judge and
-    skips L4/L5. collect_signal_findings deterministically confirms
-    command_injection/cmdi/rce from tool output, so feed those signal proof refs
-    into the command refs even when the model does not emit the structured field.
-    """
-    from .evidence_signals import collect_signal_findings
-
-    refs: list[str] = []
-    for finding in collect_signal_findings(events):
-        signal = str(finding.get("signal") or "")
-        if signal not in {"command_injection", "cmdi", "rce", "exec"}:
-            continue
-        for ref in (finding.get("proof_refs") or ()):
-            refs.append(str(ref))
-        fid = str(finding.get("finding_id") or "")
-        if fid:
-            refs.append(fid)
-    return _dedupe_preserve_order(refs)
-
-
-def _derive_poc_and_deep_refs_from_signals(
-    events: tuple[AgentEvent, ...],
-    run_id: str,
-) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
-    """Derive poc_strategy_refs and L4/L5 refs from self-proving readbacks.
-
-    poc_strategy_selection requires poc_strategy_refs to advance to the
-    high-risk gate, and command_primitive/l4/l5 need command evidence to keep the
-    deeper proof loop open.  Readback candidates supply that routing only when
-    they are *self-proving* (a command/output readback such as ``uid=`` or a
-    sqlmap verdict) and carry a target-bound evidence reference -- never merely
-    because a class name appeared in a response, which is how r11's index-page
-    "SQLi" would otherwise have bought L4/L5 depth.
-    """
-    from .evidence_signals import collect_signal_candidates
-
-    _command_signals = {"command_injection", "cmdi", "rce", "exec"}
-    poc_refs: list[str] = []
-    command_refs: list[str] = []
-    l4_refs: list[str] = []
-    l5_refs: list[str] = []
-    for finding in collect_signal_candidates(events):
-        signal = str(finding.get("signal") or "")
-        readback = str(finding.get("readback") or "").lower()
-        # An explicit verdict marker is emitted by a probe that already verified
-        # the claim (the marker is the probe's own contract), so it counts as
-        # self-proving for *routing* even though confirmation still needs the
-        # evidence pipeline.
-        if str(finding.get("evidence_notes") or "").find("verdict-marker") >= 0:
-            self_proving_marker = True
-        else:
-            self_proving_marker = False
-        self_proving = any(
-            marker in readback
-            for marker in ("uid=", "gid=", "root:x:", "back-end dbms", "boolean-based blind", "payload:")
-        )
-        if not (self_proving or self_proving_marker) or not (finding.get("evidence_refs") or ()):
-            continue
-        refs: list[str] = []
-        for ref in (finding.get("proof_refs") or ()):
-            refs.append(str(ref))
-        fid = str(finding.get("finding_id") or "")
-        if fid:
-            refs.append(fid)
-        if not refs:
-            continue
-        poc_refs.extend(refs)
-        # A self-proving readback carries target-bound impact evidence, so it
-        # seeds L5 impact refs even when the model does not emit the structured
-        # field.  The candidate itself stays a candidate; this only routes work.
-        l5_refs.extend(refs)
-        if signal in _command_signals:
-            command_refs.extend(refs)
-            l4_refs.extend(refs)
-    return (
-        _dedupe_preserve_order(poc_refs),
-        _dedupe_preserve_order(command_refs),
-        _dedupe_preserve_order(l4_refs),
-        _dedupe_preserve_order(l5_refs),
-    )
-
-
-def _derive_signal_proof_refs(
-    events: tuple[AgentEvent, ...],
-    run_id: str,
-) -> tuple[str, ...]:
-    """Derive validation routing refs from readback candidates.
-
-    The web-access stage needs a forward route when the host model does not emit
-    its structured refs.  Readbacks give that route, and they keep their
-    candidate status: routing a node forward is not a verdict.
-    """
-    from .evidence_signals import collect_signal_candidates
-
-    refs: list[str] = []
-    for finding in collect_signal_candidates(events):
-        fid = str(finding.get("finding_id") or "")
-        if fid:
-            refs.append(fid)
-        for ref in (finding.get("evidence_refs") or ())[:2]:
-            refs.append(str(ref))
     return _dedupe_preserve_order(refs)
 
 

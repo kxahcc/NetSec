@@ -2,10 +2,11 @@
 """Deterministic system-side class probes (Phase R capability adapter).
 
 The host model discovers channels and may or may not produce proof-quality
-probe output. For capability classes whose confirmation must not depend on
-model probe quality (weak_session / dom_xss / setup_unauth), the control plane
-can run a bounded, spec-driven probe itself and emit the same VERDICT markers
-the deterministic completion layer confirms from tool envelopes.
+probe output. For a small set of classes whose verdict follows from *protocol
+behaviour* rather than from a target's wording (weak_session / dom_xss /
+setup_unauth), the control plane runs a bounded probe itself.  The probe's
+outcome lands in the channel journal as a verdict and in the evidence stream as
+a target-bound reference -- a verdict is never derived from a response pattern.
 
 Design rules:
 - built-in probes and approved bounded HTTP adapters are data-driven;
@@ -35,7 +36,6 @@ from .probe_spec_registry import (
     merged_probe_specs,
     probe_spec_execution_mode,
 )
-from .completion_classes import url_patterns as url_patterns_for_classes
 
 _UA = "Mozilla/5.0 (X11; Linux x86_64) NetSec-CapabilityProbe/1"
 
@@ -286,17 +286,22 @@ def _numeric_monotonic(values: list[str]) -> bool:
 
 def probe_setup_unauth(channel_url: str) -> ProbeOutcome:
     status, _headers, body = _http_open(channel_url, timeout=15)
-    spec = CLASS_PROBE_SPECS["setup_unauth"]
     markers: list[str] = []
     summary = f"GET {channel_url} -> HTTP {status}"
     if status == 200:
-        low = body.lower()
-        matched = [p.pattern for p in spec["raw_patterns"] if p.search(low)]
-        if matched:
+        # Structural test, not a wording test: an installer / reset page is a
+        # form reachable without a session that is *not* a login form.  Matching
+        # one product's phrasing ("Create / Reset Database") only ever worked on
+        # that product, which is why it was removed.
+        low = body.casefold()
+        has_form = "<form" in low
+        has_submit = ("type=\"submit\"" in low) or ("type='submit'" in low) or ("<button" in low)
+        is_login_form = 'type="password"' in low or "type='password'" in low
+        if has_form and has_submit and not is_login_form:
             markers = ["SETUP_UNAUTH_CONFIRMED", "SETUP_UNAUTH_CODE=200"]
-            summary += " | body contains setup/installation markers"
+            summary += " | 200 with a non-login form reachable without a session"
         else:
-            summary += " | 200 but no setup/installation markers in body"
+            summary += " | 200 but no non-login form (or it is a login form)"
     else:
         summary += " | not 200"
     return ProbeOutcome(
@@ -668,9 +673,22 @@ def discover_credentials(events: Iterable[Any]) -> list[tuple[str, str]]:
             if pair not in pairs:
                 pairs.append(pair)
     return pairs
-# URL shapes come from the shared class table (configs/completion-classes.yaml)
-# instead of a private copy that could drift from the probe/readback knowledge.
-_CLASS_URL_PATTERNS = url_patterns_for_classes()
+def _classification_tokens(spec_key: str) -> tuple[str, ...]:
+    """Tokens that decide whether an *already observed* URL belongs to a class.
+
+    Classification only -- these never build a URL.  The table is the generic
+    web-vulnerability vocabulary (``weak``, ``session``, ``dom``, ``setup``),
+    so it works the same on a lab framework and on a product that names its
+    endpoints differently; a target with no such path simply yields no
+    candidate, which is the honest outcome instead of probing a guessed path.
+    """
+
+    spec = CLASS_PROBE_SPECS.get(str(spec_key)) or {}
+    return tuple(
+        str(item).strip().casefold()
+        for item in (spec.get("url_classify") or ())
+        if str(item).strip()
+    )
 
 
 def discover_class_urls(events: Iterable[Any], spec_key: str) -> list[str]:
@@ -714,11 +732,18 @@ def discover_class_urls_for_origins(
     *,
     origins: Iterable[str] | None = None,
 ) -> list[str]:
-    """Find candidate URLs or relative paths for a class from any event
-    payload, independent of whether the run seeded a channel. Shell-built
-    URLs (e.g. $B/vulnerabilities/weak_id/) are captured as relative paths."""
-    pattern = _CLASS_URL_PATTERNS.get(spec_key)
-    if pattern is None:
+    """Candidate URLs for a class among the URLs this run actually observed.
+
+    A probe may only run against something the run has already seen: a crawled
+    link, a content-discovery hit, a passively discovered host, or a channel's
+    own target.  The previous implementation also *harvested* text fragments
+    from event JSON (which produced the nonsense
+    ``http://host/redirect:cross_domain:http://login.php``) and *invented*
+    module paths from a fixed word list; both are gone.
+    """
+
+    tokens = _classification_tokens(spec_key)
+    if not tokens:
         return []
     blob = "\n".join(json.dumps(e, ensure_ascii=False, default=str) for e in events)
     found: list[str] = []
@@ -726,26 +751,9 @@ def discover_class_urls_for_origins(
         url = m.group(0).rstrip(".,;:)]}>")
         if not _plausible_probe_url(url, origins):
             continue
-        if pattern.search(url) and url not in found:
+        lowered = url.casefold()
+        if any(token in lowered for token in tokens) and url not in found:
             found.append(url)
-    # Relative module paths (built from shell variables or page hrefs).
-    rel_pattern = re.compile(
-        r"((?:/[\w.-]+)*/(?:weak[-_]?id|weak[-_]?session[-_]?ids?|xss[-_]?d|dom[-_]?xss|setup|install)(?:\.php)?/?)",
-        re.I,
-    )
-    full_low = "\n".join(found).lower()
-    for m in rel_pattern.finditer(blob):
-        cand = m.group(1)
-        if not cand.startswith("/"):
-            cand = "/" + cand
-        if ":" in cand:
-            continue
-        if cand.lower() in full_low:
-            continue
-        if not pattern.search(cand):
-            continue
-        if cand not in found:
-            found.append(cand)
     return found
 
 

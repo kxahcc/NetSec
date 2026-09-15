@@ -21,11 +21,6 @@ from netsec_v2_contracts import (
 from agent.core.common import dedupe_strings
 
 from .conformance import ConformanceReportResponse
-from .evidence_signals import (
-    collect_signal_candidates,
-    merge_signal_candidates,
-    promote_candidates_with_accepted_evidence,
-)
 from .host_evidence import (
     HostRunEvidenceSyncRecord,
     collect_host_evidence_refs,
@@ -350,25 +345,14 @@ def build_engagement_report(
         workspace_state,
         load_definitions(),
     )
-    # Readback candidates are *evidence*, not verdicts: they may only join the
-    # confirmed set when an Evidence Judge decision accepted the very reference
-    # they carry.  r11's false positives came from this layer entering the
-    # confirmed set on its own, so the two paths are separate now.
-    from .app_helpers import accepted_evidence_ids  # noqa: PLC0415 - avoids an import cycle
-
-    readback_candidates = collect_signal_candidates(events)
-    accepted_refs = accepted_evidence_ids(events)
-    readback_confirmed, readback_pending = promote_candidates_with_accepted_evidence(
-        readback_candidates,
-        accepted_refs,
-    )
+    # Findings come from the work the run actually did: the model's candidate
+    # rows and the Host validation rows the evidence pipeline accepted.  There
+    # is deliberately no pattern-table path here -- a table that can confirm on
+    # its own is how an index page became "confirmed blind SQL injection" in r11.
     if workspace_only:
         host_validation_findings = tuple(workspace_validation_findings)
     else:
-        host_validation_findings = merge_signal_candidates(
-            _host_validation_findings(events),
-            readback_confirmed,
-        )
+        host_validation_findings = _host_validation_findings(events)
     if workspace_validation_findings and not workspace_only:
         host_validation_findings = _merge_host_validation_findings(
             host_validation_findings,
@@ -422,11 +406,7 @@ def build_engagement_report(
             _web_surface_section(assessment),
             _endpoint_coverage_section(endpoint_coverage, response_language=response_language),
             _vulnerability_findings_section(
-                (
-                    ()
-                    if workspace_only
-                    else (*candidate_findings, *readback_pending)
-                ),
+                () if workspace_only else candidate_findings,
                 host_validation_findings,
                 response_language=response_language,
                 auth_gated_paths=_auth_gated_url_paths(assessment, events),

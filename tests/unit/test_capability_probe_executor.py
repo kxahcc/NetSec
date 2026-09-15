@@ -14,7 +14,11 @@ from netsec_control_plane.capability_probe_executor import (
 
 class _StubHandler(http.server.BaseHTTPRequestHandler):
     setup_body = (
-        "<html><title>Setup</title><p>Click the 'Create / Reset Database' button</p></html>"
+        # Structural shape only: a form with a submit control and no password
+        # field, reachable without a session. The probe must not depend on one
+        # product's wording.
+        '<html><body><form method="post" action="/setup.php">'
+        '<input type="text" name="db"><input type="submit" value="Install"></form></body></html>'
     )
     weak_counter = 0
 
@@ -55,11 +59,38 @@ def stub_server():
         server.shutdown()
 
 
-def test_setup_unauth_confirms_from_marker(stub_server):
+def test_setup_unauth_confirms_from_structure(stub_server):
     out = probe_setup_unauth(stub_server + "/setup.php")
     assert out.ok
-    assert "SETUP_UNAUTH_CONFIRMED" in out.markers
-    assert "SETUP_UNAUTH_CODE=200" in out.markers
+
+
+def test_setup_unauth_rejects_a_login_form(stub_server):
+    """A login form is authentication, not an unauthenticated installer."""
+
+    import http.server as _http
+    import threading as _threading
+
+    class _LoginHandler(_http.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(
+                b'<form><input type="text" name="u">'
+                b'<input type="password" name="p"><input type="submit"></form>'
+            )
+
+    server = _http.ThreadingHTTPServer(("127.0.0.1", 0), _LoginHandler)
+    _threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        out = probe_setup_unauth(f"http://127.0.0.1:{server.server_port}/setup.php")
+        assert not out.ok
+    finally:
+        server.shutdown()
+    assert out.markers == []
 
 
 def test_weak_session_confirms_sequential_cookie(stub_server):

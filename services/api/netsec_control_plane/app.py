@@ -411,8 +411,6 @@ from .app_helpers import (
     _derive_host_poc_strategy_refs,
     _derive_host_work_order_refs,
     _derive_l3_candidate_refs,
-    _derive_poc_and_deep_refs_from_signals,
-    _derive_signal_proof_refs,
     _derive_web_access_refs_from_tool_evidence,
     _derive_web_existence_refs_from_tool_evidence,
     _dicts_from_any,
@@ -4423,15 +4421,12 @@ def _host_stage_guidance(
             "自证式回读（uid=/gid=、root:x:、sqlmap 的 injectable 判定、Index of / 等）请写进工具输出并给出证据引用。"
         )
         feedback_lines.append(
-            "**探测输出契约**：每完成一个模块/渠道的有界验证后，在工具输出（echo 或 summary）中输出统一判定标记，"
-            "例如 VERDICT:SQLI_CONFIRMED / BLIND_SQLI_CONFIRMED / REFLECTED_XSS_CONFIRMED / STORED_XSS_CONFIRMED / "
-            "CMDI_CONFIRMED / LFI_CONFIRMED / CSRF_CONFIRMED / UPLOAD_CONFIRMED / CSP_CONFIRMED / DEFAULT_CREDS_CONFIRMED / "
-            "CONFIG_BACKUP_CONFIRMED / AUTOINDEX_CONFIRMED / PHPINFO_CONFIRMED / BRUTE_CONFIRMED / REDIRECT_CONFIRMED / "
-            "CAPTCHA_BYPASS / WEAK_SESSION_CONFIRMED / DOM_XSS_CONFIRMED / JS_SOURCE_DISCLOSED / SSTI_CONFIRMED / XXE_CONFIRMED / "
-            "SSRF_CONFIRMED / IDOR_CONFIRMED / JWT_NONE_CONFIRMED；明确不存在则输出 VERDICT:NOT_PRESENT 并附探测命令。"
-            "**这些标记只把命中登记为候选项 + 证据引用（系统不会据此直接判为已确认）**：要成为确认漏洞，"
-            "仍需证据判定接受该证据（Evidence Judge / L4 控制验证 / L5 影响验证）。所以请同时给出 channel_verdicts 与 evidence_refs，"
-            "不要只依赖标记；也不要因为看到标记就跳过 L4/L5。"
+            "**判定由证据决定，不由任何标记决定**：系统里不存在「看到某个字符串就算确认」的路径。"
+            "每验证一个渠道，请给出：① channel_verdicts（该渠道的 confirmed/refuted/unresolved + 理由），"
+            "② evidence_refs（指向你这次验证产生的、绑定目标的原始输出），"
+            "③ 证明它所需的请求与响应（载荷、状态码、差异）。"
+            "证据判定（Evidence Judge）会接受或拒绝这些证据；接受才成为确认漏洞，拒绝会给出具体原因，"
+            "未决的渠道必须写明「还缺什么」。不要用描述性的标记代替证据。"
         )
         feedback_lines.append(
             "覆盖补充：对 DOM XSS 验证 location.hash 写入 DOM 后是否执行（browser_verify）；"
@@ -4443,7 +4438,8 @@ def _host_stage_guidance(
     class_hints = _probe_class_hints(channels)
     if class_hints:
         feedback_lines.append(
-            "**以下类别的探测模板，请按模板执行有界验证，并在工具输出中携带 VERDICT 判定标记**：" + class_hints
+            "**以下类别的验证模板供参考（它们描述「怎么验证」，不产生判定权）**：按模板执行有界验证后，"
+            "把结论写进 channel_verdicts 并绑定 evidence_refs；判定由证据裁判做。" + class_hints
         )
     # Approved learning visible to the model: distilled evidence patterns
     # for the target component/version become reusable hints (probes stay
@@ -8356,18 +8352,17 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
     )
     tool_result_envelope_refs = tuple(envelope.envelope_id for envelope in tool_result_envelopes)
     tool_result_resource_refs = _host_stage_tool_result_resource_refs(tool_result_envelopes)
-    poc_signal_refs, command_signal_refs, l4_signal_refs, l5_signal_refs = _derive_poc_and_deep_refs_from_signals(events, run_id)
-    command_refs = _dedupe_preserve_order((
-        *_host_stage_command_primitive_refs(evidence_refs, events, host_run.run_id),
-        *command_signal_refs,
-    ))
+    # Routing refs come from the model's structured output and from real
+    # evidence (callback/readback), never from a pattern table: a table that can
+    # invent refs is how r11 bought L4/L5 depth for something nobody proved.
+    command_refs = _dedupe_preserve_order(
+        _host_stage_command_primitive_refs(evidence_refs, events, host_run.run_id)
+    )
     l4_refs = _dedupe_preserve_order((
         *_host_stage_refs_from_events(events, run_id, ("l4_control_refs", "l4_refs")),
-        *l4_signal_refs,
     ))
     l5_refs = _dedupe_preserve_order((
         *_host_stage_refs_from_events(events, run_id, ("l5_impact_refs", "l5_refs")),
-        *l5_signal_refs,
     ))
     checkpoint_refs = _host_stage_checkpoint_refs(recovery, events, run_id)
     resume_plan_refs = _host_stage_resume_plan_refs(recovery, events, run_id)
@@ -8414,7 +8409,6 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
     service_finding_refs = _host_stage_service_refs(host_run, events)
     hypothesis_refs = _host_stage_hypothesis_refs(host_run, events)
     work_order_refs = _host_stage_refs_from_events(events, run_id, ("work_order_refs", "attack_work_order_refs"))
-    signal_proof_refs = _derive_signal_proof_refs(events, run_id)
     web_existence_refs = _dedupe_preserve_order((
         *_host_stage_refs_from_events(events, run_id, ("web_existence_refs",)),
         *_derive_web_existence_refs_from_tool_evidence(events, run_id),
@@ -8422,15 +8416,12 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
     web_access_refs = _dedupe_preserve_order((
         *_host_stage_refs_from_events(events, run_id, ("web_access_refs",)),
         *_derive_web_access_refs_from_tool_evidence(events, run_id),
-        *signal_proof_refs,
     ))
     l3_candidate_refs = _dedupe_preserve_order((
         *_host_stage_l3_candidate_refs(events, run_id),
-        *signal_proof_refs,
     ))
     poc_strategy_refs = _dedupe_preserve_order((
         *_host_stage_refs_from_events(events, run_id, ("poc_strategy_refs", "poc_refs")),
-        *poc_signal_refs,
     ))
     tool_manifest_hashes = tuple(
         item
@@ -23104,12 +23095,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
-
-
-
-
-
 
 
 
