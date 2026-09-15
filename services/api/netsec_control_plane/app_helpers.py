@@ -281,6 +281,7 @@ from .store import (
     ControlPlaneStore,
     EngagementRecord,
     ModelUsageRecord,
+    TargetSelectionResult,
     WebAssessmentRecord,
     _model_usage_from_payload,
 )
@@ -12350,6 +12351,67 @@ def _attack_chain_assignments(
             }
     return assignments
 
+def _latest_durable_target_selection(
+    store: ControlPlaneStore,
+    engagement_id: str,
+) -> tuple[str, ...]:
+    """Asset ids of the newest recorded ``targets.selected`` decision."""
+
+    for event in reversed(tuple(store.list_events(engagement_id))):
+        if str(getattr(event, "event_type", "")) != "targets.selected":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        return tuple(str(item) for item in (payload.get("asset_ids") or ()) if str(item).strip())
+    return ()
+
+
+def _reused_target_selection(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    selected_assets: tuple[Asset, ...],
+) -> TargetSelectionResult:
+    """Describe an existing target selection without writing a new decision.
+
+    Used by the stage-2 hand-off builder so that a run which has already decided
+    its targets (open-mode autonomous gate or operator approval) does not record
+    a second decision for the same assets (ledger O14).
+    """
+
+    event = next(
+        (
+            item
+            for item in reversed(tuple(store.list_events(engagement_id)))
+            if str(getattr(item, "event_type", "")) == "targets.selected"
+        ),
+        None,
+    )
+    payload = getattr(event, "payload", {}) if event is not None else {}
+    decision_id = str(payload.get("decision_id") or "") if isinstance(payload, dict) else ""
+    decision = next(
+        (
+            item
+            for item in reversed(tuple(store.list_approvals(engagement_id)))
+            if str(getattr(item, "decision_id", "")) == decision_id
+        ),
+        None,
+    )
+    if decision is None:
+        # No decision object to reuse: fall back to recording one, which keeps
+        # the response shape valid for callers.
+        return store.select_targets(
+            engagement_id,
+            tuple(asset.asset_id for asset in selected_assets),
+            actor_id="runtime_dispatcher",
+            reason="stage-2 hand-off reuses the recorded target selection",
+        )
+    return TargetSelectionResult(
+        engagement_id=engagement_id,
+        decision=decision,
+        selected_assets=selected_assets,
+        event=event,
+    )
+
+
 def _build_stage2_handoffs(
     store: ControlPlaneStore,
     engagement_id: str,
@@ -12387,21 +12449,36 @@ def _build_stage2_handoffs(
                 + ", ".join(sorted(missing)[:8])
             )
 
-    selection = store.select_targets(
-        engagement_id,
-        request.asset_ids,
-        actor_id=request.actor_id,
-        quotas=active_quotas,
-        reason=request.reason,
-    )
-    assessment = _assessment_for_stage2_handoff(store, engagement_id, selection.selected_assets)
+    # One run decides the target selection once (ledger O14).  The node that
+    # prepares the hand-off used to call ``select_targets`` unconditionally, so
+    # a run where the selection had just been made (open-mode autonomous gate or
+    # an operator approval) recorded a *second* decision for the same assets.
+    # Reuse the durable decision when it already covers these assets.
+    existing_selection = _latest_durable_target_selection(store, engagement_id)
+    if existing_selection and set(existing_selection) == set(request.asset_ids):
+        selected_assets = tuple(
+            store.get_asset(engagement_id, asset_id) for asset_id in existing_selection
+        )
+        selection = _reused_target_selection(store, engagement_id, selected_assets)
+        decision_id = selection.decision.decision_id
+    else:
+        selection = store.select_targets(
+            engagement_id,
+            request.asset_ids,
+            actor_id=request.actor_id,
+            quotas=active_quotas,
+            reason=request.reason,
+        )
+        selected_assets = selection.selected_assets
+        decision_id = selection.decision.decision_id
+    assessment = _assessment_for_stage2_handoff(store, engagement_id, selected_assets)
     record = store.get_engagement(engagement_id)
     enriched_findings = _with_validation_plans(
         assessment.candidate_findings if assessment else (),
         surface=assessment.web_surface if assessment else None,
     )
     package = build_asset_assessment_package(
-        package_id=f"pkg_{selection.decision.decision_id}",
+        package_id=f"pkg_{decision_id}",
         engagement_id=engagement_id,
         scope_snapshot=record.scope_snapshot,
         approved_assets=selection.selected_assets,

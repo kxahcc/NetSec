@@ -612,11 +612,10 @@ def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -
         "assets.approved",
         "targets.selected",
         "web_surface.assessed",
-        "targets.selected",
         "handoffs.previewed",
     ]
     assert events.json()["engagement_id"] == "eng-1"
-    assert events.json()["event_count"] == 8
+    assert events.json()["event_count"] == 7
     assert events.json()["next_cursor"] == events.json()["events"][-1]["event_id"]
 
     first_page = client.get("/engagements/eng-1/events?limit=2").json()
@@ -632,12 +631,14 @@ def test_control_plane_api_runs_engagement_asset_approval_and_selection_flow() -
         "assets.approved",
         "targets.selected",
         "web_surface.assessed",
-        "targets.selected",
         "handoffs.previewed",
     ]
     assert recovered_tail["cursor_found"] is False
     assert recovered_tail["truncated"] is True
-    assert [event["event_type"] for event in recovered_tail["events"]] == ["targets.selected", "handoffs.previewed"]
+    assert [event["event_type"] for event in recovered_tail["events"]] == [
+        "web_surface.assessed",
+        "handoffs.previewed",
+    ]
     assert streamed.status_code == 200
     assert streamed.headers["content-type"].startswith("text/event-stream")
     assert "event: agent_event" in streamed.text
@@ -10684,12 +10685,11 @@ def test_control_plane_api_open_mode_select_gate_materializes_targets(tmp_path: 
         if event.event_type in {"agent_framework.gate_auto_approved", "targets.selected"}
     ]
     assert selected
-    if len(selected) != 1:
-        pytest.xfail(
-            "select gate re-enters: "
-            f"{len(selected)} targets.selected events in one run "
-            "(ledger O14 -- the decision must be made once per run)"
-        )
+    # One run decides the target selection once (ledger O14): the hand-off build
+    # reuses the recorded decision instead of writing a second one.
+    assert len(selected) == 1, (
+        f"target selection must be decided once per run ({len(selected)} targets.selected events)"
+    )
     selected_ids = set(selected[-1].payload.get("asset_ids") or [])
     assert selected_ids == {asset.asset_id for asset in approved}
 
