@@ -4314,26 +4314,16 @@ def _build_evidence_material_index(engagement_id: str, *, active_store) -> dict[
                 return best_key
 
             def _command_context(raw_command: str) -> str:
-                high_priority = (
-                    "/vulnerabilities/exec", "/vulnerabilities/sqli_blind",
-                    "/vulnerabilities/sqli", "/vulnerabilities/xss_r",
-                    "/vulnerabilities/xss_s", "/vulnerabilities/upload",
-                    "/vulnerabilities/fi", "/setup.php", "/config/",
-                    "/security.php", "/phpinfo.php",
-                )
-                low_priority = ("/login.php", "/vulnerabilities/")
-                best = None
-                for markers in (high_priority, low_priority):
-                    for marker in markers:
-                        idx = raw_command.find(marker)
-                        if idx != -1 and (best is None or idx < best[0]):
-                            best = (idx, marker)
-                    if best:
-                        break
-                if best:
-                    idx = best[0]
-                    return raw_command[max(0, idx - 160):idx + 360]
-                return raw_command[:260]
+                # Context comes from the request the command itself carries: the
+                # URL it asks for.  A fixed list of interesting paths can only
+                # recognise the target it was written for (design review 09,
+                # action 1), so the window is centred on the first URL/path in
+                # the command instead of on a guessed name.
+                match = re.search(r"https?://[^\s\"'<>]+|(?:^|\s)/(?:[\w.\-]+/)*[\w.\-]*", raw_command)
+                if not match:
+                    return raw_command[:260]
+                idx = match.start()
+                return raw_command[max(0, idx - 160):idx + 360]
 
             material = {
                 "tool_id": tool_id,
@@ -23408,7 +23398,6 @@ def create_app(
 # select the same task from the same snapshot.  A per-engagement process lock
 # makes claim-next and scheduler-tick atomic for the single-node control plane
 # (multi-node coordination is tracked as G54).
-
 
 
 
