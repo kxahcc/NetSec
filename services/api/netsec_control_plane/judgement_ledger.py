@@ -673,6 +673,75 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
 def summarize(ledger: JudgementLedger) -> dict[str, Any]:
     """Counts used by the report header and the console."""
 
+    return _summarize_impl(ledger)
+
+
+#: Per-engagement ledger cache.  The ledger is a pure function of the event
+#: stream, but the report, the channel projection and the high-risk gate all
+#: build it in the same turn -- re-walking thousands of events three times is
+#: wasted work on long runs.  The cache key includes the last event id so a new
+#: event always invalidates it (a stale verdict would be far worse than the cost).
+_LEDGER_CACHE: dict[str, tuple[str, "JudgementLedger"]] = {}
+_LEDGER_CACHE_MAX_ENTRIES = 32
+
+
+def _last_event_marker(events: Sequence[Any]) -> str:
+    for event in reversed(tuple(events)):
+        marker = (
+            getattr(event, "event_id", None)
+            if not isinstance(event, Mapping)
+            else event.get("event_id")
+        )
+        if marker:
+            return str(marker)
+    return f"count:{len(events)}"
+
+
+def engagement_id_from_events(events: Sequence[Any]) -> str:
+    """First non-empty engagement id in the stream ('' when there is none)."""
+
+    for event in events:
+        value = (
+            getattr(event, "engagement_id", None)
+            if not isinstance(event, Mapping)
+            else event.get("engagement_id")
+        )
+        if value:
+            return str(value)
+    return ""
+
+
+def ledger_for_events_cached(
+    engagement_id: str,
+    events: Sequence[Any],
+) -> JudgementLedger:
+    """Build (or reuse) the ledger for one engagement.
+
+    Callers that already hold the event stream should use this instead of
+    :func:`ledger_from_events`; the result is identical, only the repeated walk
+    is avoided.
+    """
+
+    key = str(engagement_id or "")
+    marker = _last_event_marker(events)
+    # Only cache a stream we can identify: a missing engagement id or a stream
+    # without event ids cannot be told apart from another one, and a wrong
+    # verdict is far worse than the extra walk.
+    if not key or marker.startswith("count:"):
+        return ledger_from_events(tuple(events))
+    cached = _LEDGER_CACHE.get(key)
+    if cached is not None and cached[0] == marker:
+        return cached[1]
+    ledger = ledger_from_events(tuple(events))
+    if len(_LEDGER_CACHE) >= _LEDGER_CACHE_MAX_ENTRIES:
+        _LEDGER_CACHE.pop(next(iter(_LEDGER_CACHE)), None)
+    _LEDGER_CACHE[key] = (marker, ledger)
+    return ledger
+
+
+def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
+    """Counts used by the report header and the console."""
+
     counts = {status: 0 for status in TERMINAL_STATUSES}
     kind_counts = {kind: 0 for kind in CLAIM_KINDS}
     missing_counter: dict[str, int] = {}

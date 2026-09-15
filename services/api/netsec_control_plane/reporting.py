@@ -43,7 +43,9 @@ from .endpoint_coverage import MAX_UNPROBED_LISTED, build_endpoint_coverage
 from .judgement_ledger import (
     CLAIM_KIND_FINDING as LEDGER_KIND_FINDING,
     STATUS_ACCEPTED as LEDGER_STATUS_ACCEPTED,
+    engagement_id_from_events,
     is_vulnerability_class,
+    ledger_for_events_cached,
     ledger_from_events,
     summarize as summarize_judgement_ledger,
 )
@@ -236,7 +238,7 @@ def build_report_writer_workspace_context(
     completion_advisory = workspace_completion_advisory_from_state(
         state,
         load_definitions(),
-        ledger=ledger_from_events(tuple(event_dicts)),
+        ledger=ledger_for_events_cached(engagement_id, tuple(event_dicts)),
     )
 
     terminal_statuses = {CONFIRMED, REFUTED, DEGRADED}
@@ -352,7 +354,7 @@ def build_engagement_report(
     workspace_completion = workspace_completion_advisory_from_state(
         workspace_state,
         load_definitions(),
-        ledger=ledger_from_events(tuple(events)),
+        ledger=ledger_for_events_cached(engagement.engagement_id, tuple(events)),
     )
     # Findings come from the work the run actually did: the model's candidate
     # rows and the Host validation rows the evidence pipeline accepted.  There
@@ -479,7 +481,7 @@ def build_engagement_report(
     # ledger's own counts, and the number of Host rows that still fell back to
     # proof-reference naming.  The fallback is a migration counter: it must read
     # 0 on a real run before the name-based path can be deleted.
-    _ledger = ledger_from_events(events)
+    _ledger = ledger_for_events_cached(engagement.engagement_id, events)
     _ledger_summary = summarize_judgement_ledger(_ledger)
     metrics["judgement_ledger_claim_count"] = _ledger_summary["claim_count"]
     metrics["judgement_ledger_accepted_claim_count"] = _ledger_summary["accepted_claim_count"]
@@ -2980,7 +2982,10 @@ def _attach_ledger_records(
     fallback is visible and can be driven to zero as producers are migrated.
     """
 
-    ledger = ledger_from_events(tuple(events or ()))
+    ledger = ledger_for_events_cached(
+        engagement_id_from_events(tuple(events or ())),
+        tuple(events or ()),
+    )
     attached: list[dict[str, Any]] = []
     for row in rows:
         record = None
