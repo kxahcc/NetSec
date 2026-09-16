@@ -4695,9 +4695,9 @@ def _host_stage_guidance(
     if probed_urls:
         feedback_lines.append(
             "你最近探测了以下尚未登记为通道的端点：" + "、".join(probed_urls[:5])
-            + "。请为每个新端点登记 work_order/channel（例如 SQLi 通道用 sqlmap_safe_probe 或请求对验证、"
-            "命令注入用 canary 对比、文件上传用可访问 marker 证明），并在结构化输出中绑定 target-bound 证据；"
-            "只有登记后的通道才能进入 L4/L5 与最终报告。"
+            + "。请为每个新端点登记 work_order/channel，并在结构化输出中绑定 target-bound 证据；"
+            "**该用哪一类、哪种验证方法：按这个端点实际承载的结构自行判断**"
+            "（方法按需检索技能库与知识库，不要套用固定清单）；只有登记后的通道才能进入 L4/L5 与最终报告。"
         )
     if recent_tools:
         feedback_lines.append(
@@ -4721,18 +4721,19 @@ def _host_stage_guidance(
             "缺少裁决的通道会让本节点被判定为未完成并重试。"
         )
         feedback_lines.append(
-            "按结构给出的验证配方（先专用工具，后手动请求对）："
-            "SQLi -> sqlmap_safe_probe；**当目标页在认证墙后时，必须携带本 run 已获取的会话 Cookie**"
-            "（从响应 Set-Cookie 读取，而不是假定某个 Cookie 名），否则 sqlmap 会把登录重定向误判为“参数不动态”；"
-            "盲注同 sqlmap（带 Cookie）；反射/存储 XSS -> curl/browser 请求对（存储 XSS 提交后重新读取页面确认 payload 持久化）；"
-            "CSRF -> 无 token 的状态变更请求是否生效（如改密成功）；LFI -> page 参数包含 /etc/passwd 并回读 root 行；"
-            "文件上传 -> 上传 marker 文件后访问其路径确认可读；CAPTCHA -> 跳过验证码完成第二步；"
-            "爆破 -> hydra 有界尝试；弱会话 -> 多次登录比较会话 ID 可预测性；开放重定向 -> 构造外部 URL 看 Location；"
-            "CSP -> 页面允许注入外部 script/JSONP 回调（callback_hits）；DOM XSS -> location.hash 写入 DOM 后执行；"
-            "phpinfo/JS 源码 -> 认证后页面可达即记录；SSTI -> 发送 {{1337*7}} 等表达式看是否被求值为 9359；"
-            "XXE -> 带 DOCTYPE/ENTITY 的文档回读文件或触发 OOB；SSRF -> 参数指向回调/内网地址并确认回调命中；"
-            "IDOR -> 用当前会话访问相邻对象并对比响应；JWT -> 改 alg 为 none 后是否仍被接受。"
-            "自证式回读（uid=/gid=、root:x:、sqlmap 的 injectable 判定、Index of / 等）请写进工具输出并给出证据引用。"
+            # F33: this was a seventeen-class recipe table ("SQLi -> sqlmap_safe_probe",
+            # "SSTI -> {{1337*7}}", "LFI -> /etc/passwd", ...).  It is platform
+            # knowledge with exactly the wrong shape: a fixed list that helps the
+            # classes somebody wrote down and says nothing about every other class.
+            # The methodology lives in the skill plane (OWASP WSTG 4.2, one skill per
+            # test) and is retrieved on demand; what stays here is what is true for
+            # every class on every target.
+            "**验证方法按需检索，不在提示里硬编码**：该类怎么验、要什么证据形状，去技能库/知识库检索，"
+            "结合本 run 已记录的输入点自行构造。平台只规定四件事：载荷进入这次请求、效果与这次请求绑定、"
+            "效果可归因（回读/差异/回调/身份对照/浏览器执行/时间差）、绑定授权范围内的目标。"
+            "与类别无关的一条通用约束：**目标页在认证墙后时必须携带本 run 已获取的会话**"
+            "（从 Set-Cookie 读，不要假定 Cookie 名），否则登录重定向会被误判成「参数不动态」。"
+            "自证式回读（命令输出、文件内容、注入点判定、目录列举等）写进工具输出并给出证据引用。"
         )
         feedback_lines.append(
             "**判定由证据决定，不由任何标记决定**：系统里不存在「看到某个字符串就算确认」的路径。"
@@ -4742,18 +4743,21 @@ def _host_stage_guidance(
             "证据判定（Evidence Judge）会接受或拒绝这些证据；接受才成为确认漏洞，拒绝会给出具体原因，"
             "未决的渠道必须写明「还缺什么」。不要用描述性的标记代替证据。"
         )
+        # F33: the second half of the same recipe table (class -> how to verify it).
+        # Removed with the table above: the method is retrieved per class, and what
+        # stays is the shape every proof has to have.
         feedback_lines.append(
-            "覆盖补充：对 DOM XSS 验证 location.hash 写入 DOM 后是否执行（browser_verify）；"
-            "对开放重定向验证可控参数是否导致 Location 指向外部 URL；对弱会话验证多次登录的会话 ID 是否可预测/顺序；"
-            "对 JS 源码泄露验证源码页面是否可达；对存储 XSS 提交载荷后重新读取页面确认持久化；"
-            "对爆破用 hydra 有界尝试；对验证码绕过跳过验证码完成后续步骤。"
+            "覆盖补充：取**结构性差异**作证据（同一输入两种取值下的可区分结果、提交后重读到的持久痕迹、"
+            "可控参数把流程导向外部目标、多次会话之间的可预测性）；结论写进 channel_verdicts 并绑定 "
+            "evidence_refs；具体方法按需检索技能库/知识库，不套固定清单。判定由证据裁判做。"
         )
 
     class_hints = _probe_class_hints(channels)
     if class_hints:
+        # The hints are per-channel *structural* prompts (what the channel needs to
+        # answer), never a class->method table; F33 removed the table above.
         feedback_lines.append(
-            "**以下类别的验证模板供参考（它们描述「怎么验证」，不产生判定权）**：按模板执行有界验证后，"
-            "把结论写进 channel_verdicts 并绑定 evidence_refs；判定由证据裁判做。" + class_hints
+            "**本 run 已登记通道的结构性提示（说明「要回答什么」，不定方法、不产生判定权）**：" + class_hints
         )
     feedback_lines.extend(judge_lines)
     # Approved learning visible to the model: distilled evidence patterns
