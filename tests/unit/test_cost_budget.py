@@ -44,6 +44,37 @@ def test_daemon_config_has_budget_defaults() -> None:
     assert cfg.max_cost_per_engagement_usd == 0.0
 
 
+def test_a_budget_pause_never_enables_a_disabled_pool() -> None:
+    """r7/r12s (2026-09-16): the budget pause wrote ``enabled=True``, so lowering
+    the global gate to $0.05 "paused" every engagement whose historical spend
+    exceeded it -- and switched the pools of long-finished runs back on, undoing
+    the operator's stop.  A pause adds the pause; it never flips `enabled`.
+    """
+
+    class _Client:
+        def __init__(self) -> None:
+            self.puts: list[tuple[str, dict]] = []
+
+        def get_json(self, path: str) -> dict:
+            return {"policy": {"enabled": False, "paused": False}}
+
+        def put_json(self, path: str, payload: dict) -> dict:
+            self.puts.append((path, payload))
+            return {"policy": payload}
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test"))
+    client = _Client()
+
+    daemon._pause_engagement_on_budget_exhaustion(
+        client, "eng-disabled", "engagement cost budget exhausted"
+    )
+
+    assert len(client.puts) == 1
+    _, payload = client.puts[0]
+    assert payload["enabled"] is False, "a disabled pool must stay disabled"
+    assert payload["paused"] is True
+
+
 def test_uncached_token_gate_stops_without_submitting() -> None:
     daemon = AgentWorkerDaemon(
         AgentWorkerDaemonConfig(

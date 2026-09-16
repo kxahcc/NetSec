@@ -686,7 +686,15 @@ class AgentWorkerDaemon:
         # again instead of being silently swallowed by the previous latch.
         if not bool(policy.get("paused", False)):
             self._budget_paused_engagements.discard(engagement_id)
-        if self.config.max_uncached_tokens_per_engagement > 0 and uncached_llm_tokens >= self.config.max_uncached_tokens_per_engagement:
+        # The budget gate only applies to a *running* pool: a disabled pool has
+        # no workers to pause, and pausing one is how r7/r12s -- long-finished
+        # runs the operator had disabled -- came back with ``enabled=True``
+        # (2026-09-16 09:07:49, actor ``embedded_agent_worker``, right after the
+        # global gate was lowered to $0.05).  Everything after this block (the
+        # leftover sweep for a finished project) must still run for a stopped
+        # pool, so this is a condition on the gate, not an early return.
+        pool_enabled = bool(policy.get("enabled", True))
+        if pool_enabled and self.config.max_uncached_tokens_per_engagement > 0 and uncached_llm_tokens >= self.config.max_uncached_tokens_per_engagement:
             self._set_state(
                 last_error=f"{engagement_id}: uncached token budget exhausted ({uncached_llm_tokens} >= {self.config.max_uncached_tokens_per_engagement})",
                 last_error_at=utc_now_iso(),
@@ -697,7 +705,7 @@ class AgentWorkerDaemon:
                 "uncached token budget exhausted",
             )
             return [], ()
-        if self.config.max_cost_per_engagement_usd > 0 and estimated_cost_usd >= self.config.max_cost_per_engagement_usd:
+        if pool_enabled and self.config.max_cost_per_engagement_usd > 0 and estimated_cost_usd >= self.config.max_cost_per_engagement_usd:
             self._set_state(
                 last_error=f"{engagement_id}: engagement cost budget exhausted (${estimated_cost_usd:.6f} >= ${self.config.max_cost_per_engagement_usd:.6f})",
                 last_error_at=utc_now_iso(),
@@ -708,7 +716,7 @@ class AgentWorkerDaemon:
                 "engagement cost budget exhausted",
             )
             return [], ()
-        if self.config.max_tool_calls_per_engagement > 0 and tool_call_count >= self.config.max_tool_calls_per_engagement:
+        if pool_enabled and self.config.max_tool_calls_per_engagement > 0 and tool_call_count >= self.config.max_tool_calls_per_engagement:
             # Secondary net for a pathological tool loop.  Counted per
             # engagement: Stage 1's tools are called by derived worker tasks, so
             # a per-run-agent counter never sees them (recorded: a run issued 595
@@ -2516,12 +2524,28 @@ class AgentWorkerDaemon:
         if engagement_id in self._budget_paused_engagements:
             return
         self._budget_paused_engagements.add(engagement_id)
+        # Preserve the pool's enabled state: this call only adds a pause.  The
+        # first version wrote ``enabled=True`` unconditionally, which turned an
+        # operator's disabled finished run back on (r7/r12s, 2026-09-16).
+        enabled = True
+        try:
+            current = client.get_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/worker-pool"
+            )
+            policy = current.get("policy") if isinstance(current, dict) else {}
+            if isinstance(policy, dict):
+                enabled = bool(policy.get("enabled", True))
+        except Exception:  # noqa: BLE001 - read-back is best effort.
+            enabled = True
         try:
             client.put_json(
                 f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/worker-pool",
                 {
                     "actor_id": "embedded_agent_worker",
-                    "enabled": True,
+                    # Never flip a pool's enabled state: the pause only adds the
+                    # pause.  Writing ``enabled=True`` here turned an operator's
+                    # disabled finished run back on (r7/r12s, 2026-09-16).
+                    "enabled": bool(enabled),
                     "paused": True,
                     "reason": reason,
                     "notes": (
