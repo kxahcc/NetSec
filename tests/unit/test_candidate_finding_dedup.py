@@ -241,7 +241,11 @@ def test_a_non_class_category_is_not_printed_as_a_class() -> None:
     assert _zh_category_label("readme-md") == "未分类"
     assert _zh_category_label("cwe_284") == "未分类"
     assert _zh_category_label("sqli") == "SQL 注入"
-    assert _zh_category_label("dom_xss") == "dom_xss", "a known class keeps its own spelling"
+    # A known class is *labelled*, not echoed as a token: r21's report printed
+    # "类别/CWE: upload" / "dom_xss" and the user could not tell what they meant.
+    # (CWE ids stay 未分类 above: they give a risk baseline, not a class name.)
+    assert _zh_category_label("dom_xss") == "跨站脚本"
+    assert _zh_category_label("upload") == "文件上传"
 
 
 def test_a_cwe_only_claim_still_uses_its_class_baseline() -> None:

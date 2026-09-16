@@ -58,6 +58,7 @@ from .judgement_ledger import (
 #: All class knowledge (vocabulary, aliases, de-duplication families) comes from
 #: one module; the report must not keep its own copy of any of it.
 from .class_vocabulary import (
+    CLASS_ALIASES,
     class_alias,
     class_family,
     dedupe_family,
@@ -2247,13 +2248,16 @@ def _zh_category_label(category: str) -> str:
     normalized = key.lower().replace("-", "_").replace(" ", "_")
     if normalized in _ZH_CATEGORY_LABELS:
         return _ZH_CATEGORY_LABELS[normalized]
-    canonical = class_alias(normalized)
-    if canonical in _ZH_CATEGORY_LABELS:
-        # ``upload`` -> ``file_upload`` -> 文件上传: an alias must not reach the
-        # report as a raw token (r21 printed "类别/CWE：upload").
-        return _ZH_CATEGORY_LABELS[canonical]
+    # Only a *spelling variant of a class name* is translated here
+    # (``upload`` -> ``file_upload`` -> 文件上传).  A CWE id is deliberately not:
+    # it gives the row a risk baseline (``class_alias`` does that elsewhere) but
+    # the label stays honest about the fact that no class name was declared
+    # (``cwe_284`` -> 未分类), which is what the r11 live report required.
+    spelling = CLASS_ALIASES.get(normalized, "")
+    if spelling in _ZH_CATEGORY_LABELS:
+        return _ZH_CATEGORY_LABELS[spelling]
     if is_known_class(normalized):
-        return canonical.replace("_", " ") or "其他"
+        return class_alias(normalized).replace("_", " ") or "其他"
     # Not a class at all: a tool/template id ("readme-md"), a CWE number
     # ("cwe_284") or free text.  Printing it as the category label made the
     # report look like it carried classes the platform does not know; the raw
