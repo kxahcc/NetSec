@@ -141,6 +141,16 @@ _CATEGORY_KEYS: tuple[str, ...] = (
     "vulnerability_class",
     "class",
     "cwe",
+    # Class-naming fields by construction: a producer that writes
+    # ``type``/``candidate_type``/``vulnerability_type`` is naming the class, not
+    # the surface.  Keeping them out of this list (or behind the vocabulary
+    # guard) is what made r15's ``information_disclosure`` candidates register as
+    # ``unclassified`` -- i.e. a real finding that can never be confirmed because
+    # *my* word list did not contain the word.  The vocabulary is a floor for
+    # surface-kind fields, never a gate on a declared class.
+    "type",
+    "candidate_type",
+    "vulnerability_type",
 )
 #: ``channel_type``/``family`` are usually *surface* kinds ("query_param",
 #: "form", "upload", "login-interface / auth"), so they only count as a class
@@ -150,6 +160,9 @@ _CATEGORY_KEYS: tuple[str, ...] = (
 #: is included because producers that skip ``category`` tend to carry the class
 #: there -- the ``is_vulnerability_class`` guard keeps a surface description from
 #: ever being promoted into a class.
+#: ``channel_type``/``family`` are *surface* descriptors ("query_param", "form",
+#: "login-interface / auth"), so they only count when the token really names a
+#: class.  That guard belongs here, not on the class-naming fields above.
 _CATEGORY_FALLBACK_KEYS: tuple[str, ...] = ("channel_type", "family")
 _TARGET_KEYS: tuple[str, ...] = (
     "url",

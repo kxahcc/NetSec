@@ -743,3 +743,48 @@ def test_a_work_order_id_merges_into_the_finding_it_references() -> None:
     rows = channel_registrations(body)
     assert [row["claim_id"] for row in rows] == ["finding_httpx_login-interface_70fc"]
     assert rows[0]["category"] == "login_interface", "the class travels with the channel"
+
+
+def test_a_declared_class_is_never_gated_by_our_word_list() -> None:
+    """r15 (2026-09-16): six L3 candidates carried ``type: security_misconfiguration``
+    / ``candidate_type: information_disclosure`` **and** a real evidence_ref, yet
+    registered as ``unclassified`` -- because the class-naming fields were only
+    read behind a vocabulary guard, so a real finding whose word our list did not
+    contain could never be classified (and therefore never confirmed).
+
+    The guard belongs on *surface* descriptors (``channel_type``/``family``), not
+    on fields that name a class by construction.  Nothing here may depend on the
+    word list containing the word.
+    """
+
+    from netsec_control_plane.claim_registry import declared_claim_facts
+
+    facts = declared_claim_facts(
+        {
+            "l3_candidates": [
+                {
+                    "candidate_id": "l3c_a",
+                    "type": "security_misconfiguration",
+                    "url": "http://h/",
+                    "evidence_ref": "ev_1",
+                },
+                {
+                    "candidate_id": "l3c_b",
+                    "candidate_type": "information_disclosure",
+                    "url": "http://h/setup.php",
+                    "evidence_ref": "ev_2",
+                },
+                {
+                    "candidate_id": "l3c_c",
+                    "vulnerability_type": "business_logic_flaw",
+                    "url": "http://h/order",
+                },
+            ]
+        }
+    )
+
+    assert facts["l3c_a"]["category"] == "security_misconfiguration"
+    assert facts["l3c_b"]["category"] == "information_disclosure"
+    assert facts["l3c_c"]["category"] == "business_logic_flaw", (
+        "a declared class outside our vocabulary must still be recorded as declared"
+    )
