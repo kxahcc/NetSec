@@ -15529,6 +15529,34 @@ def _host_stage_node_waiting_pass_count(
 ) -> int:
     """Consecutive re-arm passes for one node (diagnostics, never a budget)."""
 
+    return _count_host_stage_waiting_passes(events, run_id=run_id, node_id=node_id)
+
+
+def _host_stage_pending_worker_nodes(node_tasks: Any) -> tuple[str, ...]:
+    """Nodes whose worker is still live, so the run is not finished yet.
+
+    ``planned`` is deliberately not here: every unexecuted node projection sits
+    at ``planned``, and treating that as "pending" would make a run unable to
+    finish.  ``completed``/``cancelled``/``failed``/``blocked`` are terminal.
+    What counts is live work: ready, running, leased, claimed, queued or
+    waiting for the worker.
+    """
+
+    live = {"ready", "running", "leased", "claimed", "queued", "waiting_worker", "waiting_agent"}
+    pending: list[str] = []
+    for task in node_tasks or ():
+        node_id = str(getattr(task, "node_id", "") or "").strip()
+        status = str(getattr(task, "status", "") or "").strip().lower()
+        if node_id and status in live and node_id not in pending:
+            pending.append(node_id)
+    return tuple(pending)
+
+
+def _count_host_stage_waiting_passes(
+    events: tuple[Any, ...], *, run_id: str, node_id: str
+) -> int:
+    """Consecutive re-arm passes for one node (diagnostics, never a budget)."""
+
     waiting = 0
     for event in events:
         if str(event.event_type or "") not in {
@@ -18477,6 +18505,9 @@ def _run_host_stage_framework(
             )
         executed_count = 0
         run_status: Literal["completed", "interrupted", "waiting_worker", "blocked", "failed"] = "completed"
+        #: Nodes whose worker was still live when the pass reached the terminal
+        #: node: the run stays open and the summary says why (r20).
+        terminal_pending_nodes: tuple[str, ...] = ()
         for event in compiled_graph.stream(graph_input, config=stream_config, stream_mode="updates"):
             if not isinstance(event, dict) or not event:
                 continue
@@ -18655,6 +18686,19 @@ def _run_host_stage_framework(
                 run_status = "interrupted" if execution.status in {"waiting_user", "deferred"} else execution.status  # type: ignore[assignment]
                 break
             if node_id in graph.terminal_nodes:
+                # Reaching the terminal node is not the same as "the run is
+                # over": r20 (2026-09-16) reported host_run.completed at 13:40:40
+                # while l5_impact_validation was still `waiting_worker` (l4 had
+                # completed at 13:40:33), so the run summary was taken from a
+                # mid-flight snapshot.  Live worker work keeps the run open; the
+                # next pass picks the pending node up through the entrypoint.
+                pending_worker_nodes = _host_stage_pending_worker_nodes(
+                    materialization.state.node_tasks
+                )
+                if pending_worker_nodes:
+                    run_status = "waiting_worker"
+                    terminal_pending_nodes = pending_worker_nodes
+                    break
                 run_status = "completed"
                 break
             if executed_count >= request.max_nodes:
@@ -18759,6 +18803,9 @@ def _run_host_stage_framework(
             "reason": request.reason,
             "entrypoint": entrypoint,
             "approved_gate_ids": list(request.approved_gate_ids),
+            # Why a pass that reached the terminal node did *not* close the run:
+            # r20 reported host_run.completed while l5 was still waiting_worker.
+            "terminal_reached_with_pending_nodes": list(terminal_pending_nodes),
             "executed_node_ids": list(
                 _host_run_executed_node_ids(
                     engagement_id,

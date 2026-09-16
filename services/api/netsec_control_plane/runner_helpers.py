@@ -1066,6 +1066,52 @@ def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str,
 
 
 def _node_output_contract_node_variant(base: dict[str, Any], node_id: str, envelope: dict[str, Any]) -> dict[str, Any] | None:
+    if node_id == "host_evidence_judge":
+        # The Host judge runs on the persistent Run Agent (worker_kind
+        # ``host_pentest``), so the ``evidence_judge`` worker variant never
+        # applied to it: the node had **no output contract at all**.  Measured
+        # r20 (2026-09-16): the judge reported "reviewed 13 Host proof ref(s)"
+        # with a payload carrying neither ``evidence_judgements`` nor
+        # ``channel_verdicts``, the turn still counted as completed, and the run
+        # closed with ``judged=0/35`` and ``accepted=0`` -- the acceptance
+        # authority acting without ever stating a verdict.
+        #
+        # Missing judgements are now an incomplete contract (the existing
+        # bounded contract retry owns the corrective turn), and the accepted
+        # shapes name exactly the fields the ledger reads, so the model's
+        # natural vocabulary *is* the contract instead of a second dialect.
+        return {
+            **base,
+            "node_required_refs": ("evidence_judgements",),
+            "accepted_shapes": {
+                "evidence_judgements": [
+                    {
+                        "channel_id": "the channel judged (exact id from attack_channels / work orders)",
+                        "claim_id": "alias for channel_id",
+                        "class": "the vulnerability class judged (category / vulnerability_class also accepted)",
+                        "status": "accepted|needs_evidence|refuted|inconclusive",
+                        "evidence": "target-bound evidence ids that decide it (list, or one comma-separated string)",
+                        "evidence_ref": "alias for evidence",
+                        "missing": "what would make it acceptable when the answer is needs_evidence",
+                        "reason": "one sentence grounded in the evidence, not in the channel name",
+                    }
+                ],
+                "channel_verdicts": [
+                    {
+                        "channel": "same channel id ('<id>|<class>' is accepted; the first segment is the id)",
+                        "verdict": "confirmed|refuted|unresolved",
+                        "class": "the class judged",
+                        "evidence": "target-bound evidence ids",
+                        "note": "why",
+                    }
+                ],
+            },
+            "judgement_boundary": (
+                "A judgement is the deliverable: one row per channel you were asked to judge.  A confirmed "
+                "verdict without target-bound evidence is not acceptance; it is needs_evidence.  Never restate "
+                "an observation as a finding."
+            ),
+        }
     if node_id == "l2_hypothesis_generation":
         channels = tuple(
             ((envelope.get("context_refs") or {}).get("attack_channels") or ())
@@ -4541,6 +4587,46 @@ def _normalize_node_contract(
                     _dedupe_strings((*state.repair_actions, "emit_one_work_order_per_handed_off_channel"))
                 )
                 state.blocker = state.blocker or "host_l2_channels_uncovered"
+
+    if node_id == "host_evidence_judge" and state.status == "completed":
+        # The acceptance authority has to *state* something.  r20: a judge turn
+        # that reported "reviewed 13 Host proof ref(s)" carried neither
+        # ``evidence_judgements`` nor ``channel_verdicts`` and was accepted as a
+        # completed turn, so the run closed with judged=0/35 and accepted=0.
+        # A missing judgement is an incomplete contract and goes through the
+        # existing bounded contract retry, exactly like a missing L3 evidence id.
+        judge_rows = _dict_tuple(
+            parsed.get("evidence_judgements") or parsed.get("judgements")
+        ) + _dict_tuple(parsed.get("channel_verdicts"))
+        if not judge_rows:
+            state.status = "deferred"
+            state.summary = _localized(
+                envelope,
+                "Host Evidence Judge 最终响应没有给出任何判定（evidence_judgements / channel_verdicts）。",
+                "Host Evidence Judge returned no judgement at all (evidence_judgements / channel_verdicts).",
+            )
+            state.next_action = _localized(
+                envelope,
+                "请对每个待判通道输出一条判定：channel_id（或 channel）、class、status（accepted/needs_evidence/refuted/inconclusive）、"
+                "evidence（绑定目标的证据 id），以及一句理由。证据不足就写 needs_evidence 并说明缺什么。",
+                "Emit one judgement per pending channel: channel_id (or channel), class, status "
+                "(accepted/needs_evidence/refuted/inconclusive), evidence (target-bound ids), and one reason. "
+                "When the evidence is thin, say needs_evidence and name what is missing.",
+            )
+            state.failure_attribution = {
+                **state.failure_attribution,
+                "category": "structured_output_invalid",
+                "blockers": _dedupe_strings(
+                    (
+                        *_strings(state.failure_attribution.get("blockers")),
+                        "host_judge_emitted_no_judgement",
+                    )
+                ),
+            }
+            state.repair_actions = list(
+                _dedupe_strings((*state.repair_actions, "emit_judgement_per_channel"))
+            )
+            state.blocker = state.blocker or "host_judge_emitted_no_judgement"
 
     if node_id == "l3_safe_validation" and state.status == "completed" and structured_refs.get("l3_candidate_refs") and not evidence_ref_ids:
         state.status = "deferred"
