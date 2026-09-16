@@ -17,11 +17,16 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane.evidence_replay import (  # noqa: E402
+    ARTIFACT_NOT_READ,
     RECORD_HASH_MISSING,
     RECORD_INTEGRITY_FAILED,
     RECORD_MISSING,
     RECORD_OK,
     artifact_index_from_envelopes,
+    artifact_index_from_records,
+    evidence_ids_read,
+    evidence_records_from_envelope,
+    read_uris_from_tool_records,
     verify_judgements,
 )
 
@@ -44,6 +49,15 @@ def _accepted(evidence_id: str) -> dict:
         "evidence_id": evidence_id,
         "status": "accepted",
         "reason": "read back from the parameter",
+    }
+
+
+def _envelope_named(envelope_id: str, evidence_id: str, uri: str, digest: str) -> dict:
+    return {
+        "envelope_id": envelope_id,
+        "evidence_refs": [
+            {"evidence_id": evidence_id, "artifact_uri": uri, "artifact_hash": digest}
+        ],
     }
 
 
@@ -95,3 +109,166 @@ def test_non_accepted_rows_are_left_alone() -> None:
     )
     assert rows[0]["status"] == "inconclusive"
     assert report["checked"] == 0
+
+
+# --- F10: the judge must have opened what it cites -------------------------
+
+
+def test_a_cited_evidence_that_was_never_read_is_downgraded() -> None:
+    index = artifact_index_from_envelopes([_envelope("ev_tool_1", "a.txt", DIGEST)])
+    rows, report = verify_judgements(
+        [_accepted("ev_tool_1")],
+        index,
+        read_bytes=lambda _u: BODY,
+        read_evidence_ids=set(),
+    )
+    assert rows[0]["status"] == "needs_evidence"
+    assert ARTIFACT_NOT_READ in rows[0]["missing"]
+    assert "artifact_not_read" in rows[0]["reason"]
+    assert report[ARTIFACT_NOT_READ] == 1 and report[RECORD_OK] == 0
+
+
+def test_a_cited_evidence_that_was_read_keeps_its_verdict() -> None:
+    index = artifact_index_from_envelopes([_envelope("ev_tool_1", "a.txt", DIGEST)])
+    rows, report = verify_judgements(
+        [_accepted("ev_tool_1")],
+        index,
+        read_bytes=lambda _u: BODY,
+        read_evidence_ids={"ev_tool_1"},
+    )
+    assert rows[0]["status"] == "accepted"
+    assert report[RECORD_OK] == 1 and report[ARTIFACT_NOT_READ] == 0
+
+
+def test_without_read_tracking_the_verdict_is_unchanged() -> None:
+    """Callers that do not track reads (older paths) must not lose judgements."""
+
+    index = artifact_index_from_envelopes([_envelope("ev_tool_1", "a.txt", DIGEST)])
+    rows, _report = verify_judgements([_accepted("ev_tool_1")], index, read_bytes=lambda _u: BODY)
+    assert rows[0]["status"] == "accepted"
+
+
+def test_an_unread_record_that_is_also_missing_stays_a_record_failure() -> None:
+    """Record integrity is judged first: an unread cite of a missing record keeps
+    the stronger reason (our record is gone), it does not become 'not read'."""
+
+    rows, report = verify_judgements(
+        [_accepted("ev_tool_zzz")],
+        {},
+        read_bytes=lambda _u: BODY,
+        read_evidence_ids=set(),
+    )
+    assert RECORD_MISSING in rows[0]["missing"]
+    assert ARTIFACT_NOT_READ not in rows[0]["missing"]
+    assert report[ARTIFACT_NOT_READ] == 0
+
+
+def test_reads_are_mapped_from_uris_back_to_evidence_ids() -> None:
+    envelopes = [_envelope_named("env-9", "ev_tool_9", "artifacts/body-9.txt", DIGEST)]
+    index = artifact_index_from_envelopes(envelopes)
+
+    by_envelope = evidence_ids_read(
+        read_uris=("netsec://tool-result-envelope/env-9",),
+        index=index,
+        envelopes=envelopes,
+    )
+    by_bare_envelope = evidence_ids_read(read_uris=("env-9",), index=index, envelopes=envelopes)
+    by_artifact = evidence_ids_read(
+        read_uris=("artifacts/body-9.txt",), index=index, envelopes=envelopes
+    )
+    by_evidence = evidence_ids_read(read_uris=("ev_tool_9",), index=index, envelopes=envelopes)
+    assert by_envelope == by_bare_envelope == by_artifact == by_evidence == {"ev_tool_9"}
+
+
+def test_only_successful_reads_count() -> None:
+    # A repeat-limited or budget-limited read surfaces as a *failed* call record
+    # (the runtime never showed the model any bytes), so it must not count.
+    records = [
+        {
+            "tool_id": "resource_read",
+            "status": "failed",
+            "command": ("tool-runtime", "resource_read", "artifacts/a.txt"),
+        },
+        {
+            "tool_id": "resource_read",
+            "status": "failed",
+            "request_arguments": {"uri": "netsec://tool-result-envelope/env-9"},
+        },
+        {
+            "tool_id": "resource_read",
+            "status": "success",
+            "command": ("tool-runtime", "resource_read", "artifacts/a.txt"),
+        },
+        {"tool_id": "curl_http_probe", "status": "success", "command": ("curl_http_probe", "-sS")},
+    ]
+    assert read_uris_from_tool_records(records) == ("artifacts/a.txt",)
+
+
+def test_a_read_uri_repeated_in_one_task_is_only_counted_once() -> None:
+    records = [
+        {"tool_id": "resource_read", "status": "success", "command": ("tool-runtime", "resource_read", "a.txt")},
+        {"tool_id": "resource_read", "status": "success", "command": ("tool-runtime", "resource_read", "a.txt")},
+    ]
+    assert read_uris_from_tool_records(records) == ("a.txt",)
+
+
+# --- the judge task never ran the probe: the platform's records seed the index --
+
+
+def test_platform_evidence_records_seed_the_index() -> None:
+    """F2/F3 coupling: the control plane hands the judge ``input_evidence_records``.
+
+    The judge task did not run the probes itself, so without seeding those records
+    the replay would call every citation "record_missing" and re-create the
+    0-confirmation stall it was written to prevent.
+    """
+
+    index = artifact_index_from_records(
+        [{"evidence_id": "ev_tool_1", "artifact_uri": "a.txt", "content_hash": DIGEST}]
+    )
+    rows, report = verify_judgements(
+        [_accepted("ev_tool_1")],
+        index,
+        read_bytes=lambda _u: BODY,
+        read_evidence_ids={"ev_tool_1"},
+    )
+    assert rows[0]["status"] == "accepted"
+    assert report[RECORD_OK] == 1
+
+
+def test_records_without_an_artifact_stay_unresolved() -> None:
+    index = artifact_index_from_records([{"evidence_id": "ev_tool_9", "status": "unresolved"}])
+    assert index["ev_tool_9"]["artifact_uri"] == ""
+    rows, report = verify_judgements(
+        [_accepted("ev_tool_9")], index, read_bytes=lambda _u: BODY, read_evidence_ids={"ev_tool_9"}
+    )
+    assert RECORD_MISSING in rows[0]["missing"] and report[RECORD_OK] == 0
+
+
+def test_evidence_records_are_read_from_the_execution_envelope() -> None:
+    envelope = {
+        "context_refs": {
+            "extra_context": {
+                "input_evidence_records": [
+                    {"evidence_id": "ev_tool_1", "artifact_uri": "a.txt", "content_hash": DIGEST}
+                ]
+            }
+        }
+    }
+    index = artifact_index_from_records(evidence_records_from_envelope(envelope))
+    assert index["ev_tool_1"] == {"artifact_uri": "a.txt", "artifact_hash": DIGEST}
+
+
+def test_evidence_records_also_come_from_task_metadata() -> None:
+    envelope = {"context_refs": {"extra_context": {}}}
+    index = artifact_index_from_records(
+        evidence_records_from_envelope(
+            envelope,
+            task_metadata={
+                "input_evidence_records": [
+                    {"evidence_id": "ev_tool_2", "artifact_uri": "b.txt", "artifact_hash": DIGEST}
+                ]
+            },
+        )
+    )
+    assert index["ev_tool_2"] == {"artifact_uri": "b.txt", "artifact_hash": DIGEST}

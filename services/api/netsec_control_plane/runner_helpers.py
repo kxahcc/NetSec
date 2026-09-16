@@ -827,14 +827,21 @@ def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str,
                         "level": "observation|l3_candidate|command_primitive|l4_control|l5_impact",
                         "status": "accepted|rejected|needs_evidence|downgraded",
                         "information_source": "observation",
-                        "reason": "short conclusion grounded in the returned resource excerpt",
+                        "reason": "short conclusion grounded in the resource you opened in this task",
                     }
                 ]
             },
-            "cardinality": "Return exactly one compact judgement for every input_evidence_ref.",
+            "cardinality": (
+                "Return exactly one compact judgement for every input_evidence_ref, and cite "
+                "only evidence you opened in this task."
+            ),
             "final_response_boundary": (
                 "Do not repeat resource_read calls, tool_calls, artifact contents or analysis. "
-                "After the reads complete, emit only the required JSON object."
+                "After the reads complete, emit only the required JSON object. "
+                "Open every evidence you intend to accept with resource_read(netsec://tool-result-envelope/"
+                "<id>) or its artifact URI first: a judgement citing evidence this task never opened is "
+                "downgraded to needs_evidence and re-asked, because a verdict about unread bytes is not "
+                "a verdict."
             ),
         }
     if worker_kind == "passive_recon":
@@ -1093,7 +1100,7 @@ def _node_output_contract_node_variant(base: dict[str, Any], node_id: str, envel
                         "evidence": "target-bound evidence ids that decide it (list, or one comma-separated string)",
                         "evidence_ref": "alias for evidence",
                         "missing": "what would make it acceptable when the answer is needs_evidence",
-                        "reason": "one sentence grounded in the evidence, not in the channel name",
+                        "reason": "one sentence grounded in the resource you opened in this task, not in the channel name",
                     }
                 ],
                 "channel_verdicts": [
@@ -1109,7 +1116,10 @@ def _node_output_contract_node_variant(base: dict[str, Any], node_id: str, envel
             "judgement_boundary": (
                 "A judgement is the deliverable: one row per channel you were asked to judge.  A confirmed "
                 "verdict without target-bound evidence is not acceptance; it is needs_evidence.  Never restate "
-                "an observation as a finding."
+                "an observation as a finding.  Open every evidence you intend to accept with "
+                "resource_read(netsec://tool-result-envelope/<id>) or its artifact URI first: a judgement "
+                "citing evidence this task never opened is downgraded to needs_evidence and re-asked, "
+                "because a verdict about unread bytes is not a verdict."
             ),
         }
     if node_id == "l2_hypothesis_generation":

@@ -14,6 +14,12 @@ there") is a separate probe; when it does not reproduce, the honest state is
 ``inconclusive`` (target changed), never ``refuted`` -- a target moving on is not
 a false positive.
 
+The same module carries the *read* gate (F10): a judgement may only cite evidence
+the judge actually opened in this task.  Citing something never opened is not a
+statement about the finding either -- it becomes ``needs_evidence`` with
+``artifact_not_read`` so the node can be re-asked to read first.  Callers that do
+not track reads pass ``read_evidence_ids=None`` and keep the old behaviour.
+
 The reader is injectable so the rule is testable without touching the disk.
 """
 
@@ -32,6 +38,127 @@ RECORD_HASH_MISSING = "record_hash_missing"
 RECORD_INTEGRITY_FAILED = "record_integrity_failed"
 #: Only these three downgrade the judgement.
 _UNTRUSTED = (RECORD_MISSING, RECORD_HASH_MISSING, RECORD_INTEGRITY_FAILED)
+#: Outcome of the F10 read gate.  Kept apart from the record outcomes so a report
+#: can say "our record is gone" and "you never looked" as two different facts.
+ARTIFACT_NOT_READ = "artifact_not_read"
+#: The one tool that opens a stored artifact, including nested ``tool_call`` wrappers.
+READ_TOOL_ID = "resource_read"
+#: ``call_record["status"]`` values that mean the read really happened.
+_READ_COMPLETED_STATUSES = frozenset({"completed", "success", "ok"})
+
+
+def _read_uri_from_record(record: Mapping[str, Any]) -> str:
+    """The artifact URI a ``resource_read`` call record opened (direct or nested)."""
+
+    tool_id = str(record.get("tool_id") or "").strip()
+    command = record.get("command")
+    if (
+        tool_id == READ_TOOL_ID
+        and isinstance(command, (list, tuple))
+        and len(command) >= 3
+        and str(command[0]) == "tool-runtime"
+        and str(command[1]) == READ_TOOL_ID
+    ):
+        uri = str(command[2] or "").strip()
+        if uri:
+            return uri
+    for key in ("request_arguments", "arguments"):
+        arguments = record.get(key)
+        if not isinstance(arguments, Mapping):
+            continue
+        if tool_id == READ_TOOL_ID:
+            uri = str(arguments.get("uri") or arguments.get("artifact_uri") or "").strip()
+            if uri:
+                return uri
+        nested = str(
+            arguments.get("tool_id") or arguments.get("tool") or arguments.get("name") or ""
+        ).strip()
+        nested_arguments = arguments.get("arguments")
+        if nested == READ_TOOL_ID and isinstance(nested_arguments, Mapping):
+            uri = str(
+                nested_arguments.get("uri") or nested_arguments.get("artifact_uri") or ""
+            ).strip()
+            if uri:
+                return uri
+    return ""
+
+
+def read_uris_from_tool_records(
+    tool_records: Iterable[Mapping[str, Any]],
+) -> tuple[str, ...]:
+    """URIs a model *did* open, in order, deduplicated.
+
+    Suppressed reads do not count: a call the runtime refused (repeat limit or
+    read budget) never showed the model any bytes.
+    """
+
+    uris: list[str] = []
+    seen: set[str] = set()
+    for record in tool_records or ():
+        if not isinstance(record, Mapping):
+            continue
+        if str(record.get("status") or "").strip().lower() not in _READ_COMPLETED_STATUSES:
+            continue
+        uri = _read_uri_from_record(record)
+        if uri and uri not in seen:
+            seen.add(uri)
+            uris.append(uri)
+    return tuple(uris)
+
+
+def _uri_to_evidence_ids(
+    index: Mapping[str, Mapping[str, str]],
+    envelopes: Iterable[Mapping[str, Any]],
+) -> dict[str, set[str]]:
+    """Every way one evidence record can be named, so a read can be matched to it."""
+
+    mapping: dict[str, set[str]] = {}
+
+    def _link(uri: str, evidence_id: str) -> None:
+        key = str(uri or "").strip()
+        if not key or not evidence_id:
+            return
+        mapping.setdefault(key, set()).add(evidence_id)
+        # The wrapper the platform hands the model is
+        # ``netsec://tool-result-envelope/<id>``; accept the bare envelope id too
+        # because the prompt shows both shapes.
+        if key.startswith("netsec://tool-result-envelope/"):
+            mapping.setdefault(key.rsplit("/", 1)[-1], set()).add(evidence_id)
+
+    for evidence_id, located in (index or {}).items():
+        _link(str(located.get("artifact_uri") or ""), str(evidence_id))
+        _link(str(evidence_id), str(evidence_id))
+    for envelope in envelopes or ():
+        if not isinstance(envelope, Mapping):
+            continue
+        envelope_id = str(envelope.get("envelope_id") or "").strip()
+        for ref in envelope.get("evidence_refs") or ():
+            if not isinstance(ref, Mapping):
+                continue
+            evidence_id = str(ref.get("evidence_id") or "").strip()
+            if not evidence_id:
+                continue
+            if envelope_id:
+                _link(f"netsec://tool-result-envelope/{envelope_id}", evidence_id)
+            _link(str(ref.get("artifact_uri") or ""), evidence_id)
+    return mapping
+
+
+def evidence_ids_read(
+    *,
+    read_uris: Iterable[str],
+    index: Mapping[str, Mapping[str, str]],
+    envelopes: Iterable[Mapping[str, Any]] = (),
+) -> set[str]:
+    """Map the URIs a model opened back to the evidence ids they expose."""
+
+    mapping = _uri_to_evidence_ids(index, envelopes)
+    read: set[str] = set()
+    for uri in read_uris or ():
+        for candidate in (str(uri or "").strip(), platform_ref_evidence_id(str(uri))):
+            if candidate:
+                read.update(mapping.get(candidate, ()))
+    return read
 
 
 def artifact_index_from_envelopes(envelopes: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, str]]:
@@ -53,6 +180,63 @@ def artifact_index_from_envelopes(envelopes: Iterable[Mapping[str, Any]]) -> dic
     return index
 
 
+def artifact_index_from_records(
+    records: Iterable[Mapping[str, Any]],
+) -> dict[str, dict[str, str]]:
+    """evidence_id -> {artifact_uri, artifact_hash} from platform evidence records.
+
+    The control plane hands a judging task ``input_evidence_records`` (evidence id
+    plus ``artifact_uri`` / ``content_hash``).  That task never ran the probe
+    itself, so without seeding these the replay would call every citation
+    ``record_missing`` -- turning a missing index into a fake "untrusted record".
+    """
+
+    index: dict[str, dict[str, str]] = {}
+    for record in records or ():
+        if not isinstance(record, Mapping):
+            continue
+        evidence_id = str(record.get("evidence_id") or "").strip()
+        if not evidence_id:
+            continue
+        index.setdefault(
+            evidence_id,
+            {
+                "artifact_uri": str(
+                    record.get("artifact_uri") or record.get("artifact_path") or ""
+                ).strip(),
+                "artifact_hash": str(
+                    record.get("artifact_hash") or record.get("content_hash") or ""
+                ).strip(),
+            },
+        )
+    return index
+
+
+def evidence_records_from_envelope(
+    envelope: Mapping[str, Any] | None,
+    *,
+    task_metadata: Mapping[str, Any] | None = None,
+) -> tuple[Mapping[str, Any], ...]:
+    """Every evidence record the platform attached to this task's envelope."""
+
+    records: list[Mapping[str, Any]] = []
+    if isinstance(envelope, Mapping):
+        context_refs = envelope.get("context_refs")
+        extra = context_refs.get("extra_context") if isinstance(context_refs, Mapping) else None
+        if isinstance(extra, Mapping):
+            records.extend(
+                item for item in (extra.get("input_evidence_records") or ()) if isinstance(item, Mapping)
+            )
+        records.extend(
+            item for item in (envelope.get("input_evidence_records") or ()) if isinstance(item, Mapping)
+        )
+    if isinstance(task_metadata, Mapping):
+        records.extend(
+            item for item in (task_metadata.get("input_evidence_records") or ()) if isinstance(item, Mapping)
+        )
+    return tuple(records)
+
+
 def _judgement_evidence_id(row: Mapping[str, Any]) -> str:
     for key in ("evidence_id", "evidence_ref", "ref", "evidence"):
         value = str(row.get(key) or "").strip()
@@ -72,14 +256,20 @@ def verify_judgements(
     index: Mapping[str, Mapping[str, str]],
     *,
     read_bytes: Callable[[str], bytes | None] | None = None,
+    read_evidence_ids: Iterable[str] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Verify every *accepted* judgement against its recorded artifact.
 
     Returns the (possibly downgraded) judgements and a report a caller can log:
     counts per outcome plus the affected evidence ids.
+
+    ``read_evidence_ids`` turns on the F10 read gate.  Pass the evidence ids the
+    judge actually opened in this task; a citation outside that set is downgraded
+    with ``artifact_not_read``.  ``None`` disables the gate (older callers).
     """
 
     reader = read_bytes or (lambda _uri: None)
+    read_ids = None if read_evidence_ids is None else {str(item) for item in read_evidence_ids}
     verified: list[dict[str, Any]] = []
     report: dict[str, Any] = {
         "checked": 0,
@@ -87,7 +277,9 @@ def verify_judgements(
         RECORD_MISSING: 0,
         RECORD_HASH_MISSING: 0,
         RECORD_INTEGRITY_FAILED: 0,
+        ARTIFACT_NOT_READ: 0,
         "downgraded": [],
+        "unread": [],
     }
     for row in judgements or ():
         item = dict(row) if isinstance(row, Mapping) else {}
@@ -111,8 +303,12 @@ def verify_judgements(
                 outcome = RECORD_MISSING
             elif _sha256_bytes(payload) != str(located["artifact_hash"]):
                 outcome = RECORD_INTEGRITY_FAILED
+        # F10: record integrity is judged first, so "our record is gone" keeps its
+        # stronger reason; only an intact record can fail the read gate.
+        if outcome == RECORD_OK and read_ids is not None and evidence_id not in read_ids:
+            outcome = ARTIFACT_NOT_READ
         report[outcome] += 1
-        if outcome in _UNTRUSTED:
+        if outcome in _UNTRUSTED or outcome == ARTIFACT_NOT_READ:
             item["status"] = "needs_evidence"
             missing = [str(entry) for entry in (item.get("missing") or []) if str(entry).strip()]
             if outcome not in missing:
@@ -123,5 +319,7 @@ def verify_judgements(
                 + f"[evidence replay: {outcome} for {evidence_id or '<no id>'}]"
             )[:800]
             report["downgraded"].append(evidence_id or "<no id>")
+            if outcome == ARTIFACT_NOT_READ:
+                report["unread"].append(evidence_id or "<no id>")
         verified.append(item)
     return verified, report

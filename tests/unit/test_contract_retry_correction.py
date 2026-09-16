@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _contract_previous_response_excerpt,
     _contract_retry_plan,
+    _note_unread_citations,
 )
 
 
@@ -78,3 +79,42 @@ def test_the_next_prompt_renders_the_correction() -> None:
     assert block["instruction"] == "emit one judgement per channel"
     # No correction recorded -> no block (the prompt stays unchanged).
     assert _contract_correction_block({"metadata": {}}) is None
+
+
+# --- F10: an unread citation is re-asked with an actionable instruction -------
+
+
+def test_an_unread_citation_becomes_an_actionable_retry() -> None:
+    normalized = _note_unread_citations({"status": "completed", "summary": "judged"}, ("ev_tool_1",))
+    plan = _contract_retry_plan(
+        normalized,
+        {},
+        envelope={"response_language": "en-US"},
+        turn_index=1,
+        config=_Config(),
+    )
+    assert plan is not None
+    assert "ev_tool_1" in plan["correction"]
+    assert "resource_read" in plan["correction"]
+    # Opening evidence needs a tool call, so the retry must not be repair-only.
+    assert plan["repair_only"] is False
+
+
+def test_unread_notes_do_not_overwrite_a_specific_failure() -> None:
+    normalized = {
+        "status": "failed",
+        "failure_attribution": {"category": "artifact_write_failed", "blockers": ["disk_full"]},
+    }
+    assert _note_unread_citations(normalized, ("ev_tool_1",))["failure_attribution"] == {
+        "category": "artifact_write_failed",
+        "blockers": ["disk_full"],
+    }
+
+
+def test_unread_notes_are_kept_apart_from_shape_blockers() -> None:
+    normalized = {
+        "status": "completed",
+        "failure_attribution": {"category": "structured_output_invalid", "blockers": ["no judgements"]},
+    }
+    attribution = _note_unread_citations(normalized, ("ev_tool_1",))["failure_attribution"]
+    assert attribution["blockers"] == ["no judgements", "evidence_not_read:ev_tool_1"]

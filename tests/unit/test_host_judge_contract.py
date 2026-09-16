@@ -47,6 +47,33 @@ def test_other_host_nodes_do_not_gain_the_judge_requirement() -> None:
         assert "evidence_judgements" not in tuple(contract.get("node_required_refs") or ())
 
 
+def test_the_judge_is_told_to_open_what_it_cites() -> None:
+    """F10: the read gate must be visible before the judge writes a verdict.
+
+    The platform downgrades a judgement that cites evidence the task never opened,
+    so the contract has to say so -- otherwise the rule is a trap rather than a
+    requirement.
+    """
+
+    def _flatten(value: object) -> str:
+        if isinstance(value, dict):
+            return " ".join(_flatten(item) for item in value.values())
+        if isinstance(value, (list, tuple)):
+            return " ".join(_flatten(item) for item in value)
+        return str(value)
+
+    text = _flatten(_contract("host_evidence_judge"))
+    assert "resource_read" in text
+    assert "never opened" in text and "needs_evidence" in text
+    assert "opened in this task" in text
+
+
+def test_the_read_rule_is_not_shown_to_nodes_that_do_not_judge() -> None:
+    import json
+
+    assert "never opened" not in json.dumps(_contract("web_existence_validation"), default=str)
+
+
 def test_applicability_is_asked_of_the_category_deciders_only() -> None:
     """r20: the ask hit every host node and failed 60 contract retries without producing a record.
 

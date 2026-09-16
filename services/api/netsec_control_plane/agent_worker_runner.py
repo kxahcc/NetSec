@@ -45,7 +45,14 @@ from agent.storage.evidence import EvidenceStore
 from agent.storage.session import SessionStore
 
 from .agent_interrupts import agent_task_interrupt_requested, clear_agent_task_interrupt
-from .evidence_replay import artifact_index_from_envelopes, verify_judgements
+from .evidence_replay import (
+    artifact_index_from_envelopes,
+    artifact_index_from_records,
+    evidence_ids_read,
+    evidence_records_from_envelope,
+    read_uris_from_tool_records,
+    verify_judgements,
+)
 from .degradation import degradation_strategy_for
 from .provider_capabilities import probe_provider_capabilities
 from .tool_capabilities import build_agent_tool_catalog, stable_tool_catalog_enabled
@@ -1514,7 +1521,18 @@ def _run_claimed_task_impl(
     turns_since_progress = 0
     # F3: evidence id -> recorded artifact, accumulated as tool batches run, so
     # the final judgement can be replayed against the artifact it cites.
-    evidence_artifacts: dict[str, dict[str, str]] = {}
+    # A judging task never ran the probe itself, so the platform's
+    # ``input_evidence_records`` seed the index first: an empty index is not the
+    # same fact as a missing record.
+    evidence_artifacts: dict[str, dict[str, str]] = artifact_index_from_records(
+        evidence_records_from_envelope(
+            envelope,
+            task_metadata=task.get("metadata") if isinstance(task.get("metadata"), dict) else None,
+        )
+    )
+    # F10: evidence ids this task actually opened with resource_read, so a
+    # judgement can only cite what the judge looked at.
+    evidence_reads: set[str] = set()
     last_stall_nudge_turn = 0
     consecutive_failed_turns = 0
     last_replan_turn = 0
@@ -2570,11 +2588,21 @@ def _run_claimed_task_impl(
             # A record that is missing, hashless or changed downgrades the
             # judgement to needs_evidence (our record is untrusted); the finding
             # itself is never declared false here.
+            # F10: the same pass applies the read gate -- citing evidence this
+            # task never opened is needs_evidence too, so the node can be asked
+            # to read first instead of accepting a verdict about unread bytes.
             normalized["evidence_judgements"], evidence_replay_report = verify_judgements(
                 normalized.get("evidence_judgements") or (),
                 evidence_artifacts,
                 read_bytes=_read_recorded_artifact_bytes,
+                read_evidence_ids=evidence_reads,
             )
+            unread_citations = tuple(evidence_replay_report.get("unread") or ())
+            if unread_citations:
+                # Feed the unread citations back through the existing bounded
+                # contract-retry lane: the correction tells the model to open the
+                # evidence and re-issue the judgement.
+                normalized = _note_unread_citations(normalized, unread_citations)
             task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
             # Strix/LangGraph 对齐：模型不允许以 deferred 收尾。需要人工 →
             # blocked（interrupt 语义）；否则给结论推进（completed unresolved）
@@ -2963,6 +2991,14 @@ def _run_claimed_task_impl(
                 envelopes.append(envelope_payload)
                 for evidence_id, located in artifact_index_from_envelopes([envelope_payload]).items():
                     evidence_artifacts.setdefault(evidence_id, located)
+            # F10: remember what this task actually opened (a read is only a read
+            # if the runtime returned bytes -- suppressed repeats never did).
+            for read_uri in read_uris_from_tool_records((call_record,)):
+                evidence_reads |= evidence_ids_read(
+                    read_uris=(read_uri,),
+                    index=evidence_artifacts,
+                    envelopes=envelopes,
+                )
             tool_messages.append(tool_message)
         if first_failure is not None:
             item, exc = first_failure
@@ -5443,6 +5479,33 @@ def _contract_previous_response_excerpt(normalized: dict[str, Any]) -> str:
     return " | ".join(pieces)[:_CONTRACT_PREVIOUS_EXCERPT_CHARS]
 
 
+def _note_unread_citations(
+    normalized: dict[str, Any],
+    unread: tuple[str, ...],
+) -> dict[str, Any]:
+    """Route "cited evidence that was never opened" through the contract retry (F10).
+
+    The judgements are already downgraded to ``needs_evidence`` at this point;
+    this only makes the *next* attempt actionable -- open the evidence, then judge.
+    It never touches a verdict, and it refuses to overwrite a failure category that
+    is already specific (a missing artifact is not a formatting problem).
+    """
+
+    existing = normalized.get("failure_attribution")
+    attribution = dict(existing) if isinstance(existing, dict) else {}
+    if str(attribution.get("category") or "").strip() not in {"", "structured_output_invalid"}:
+        return normalized
+    blockers = [str(item) for item in (attribution.get("blockers") or ()) if str(item).strip()]
+    for evidence_id in unread:
+        marker = f"evidence_not_read:{evidence_id}"
+        if marker not in blockers:
+            blockers.append(marker)
+    attribution["category"] = "structured_output_invalid"
+    attribution["blockers"] = blockers
+    normalized["failure_attribution"] = attribution
+    return normalized
+
+
 def _contract_retry_plan(
     normalized: dict[str, Any],
     task_metadata: dict[str, Any],
@@ -5484,6 +5547,14 @@ def _contract_retry_plan(
     missing_hint = ", ".join(blockers) if blockers else str(
         failure_attribution.get("category") or "the required output contract"
     )
+    # F10: an unread citation is not a shape problem -- the model must open the
+    # evidence before it can honestly judge it, so the correction says so.
+    unread_ids = [
+        blocker.split("evidence_not_read:", 1)[1]
+        for blocker in blockers
+        if blocker.startswith("evidence_not_read:")
+    ]
+    unread_list = ", ".join(unread_ids)
     previous_excerpt = _contract_previous_response_excerpt(normalized)
     # A retry that needs NEW target-facing observations (missing channel
     # verdicts, evidence refs, coverage) must allow tool calls: repair-only
@@ -5510,9 +5581,19 @@ def _contract_retry_plan(
         "missing_contract_hint": missing_hint,
         "previous_response_excerpt": previous_excerpt,
         "correction": (
-            f"Your previous response was rejected: {missing_hint}. Re-read "
-            "node_output_contract.accepted_shapes in this prompt and emit exactly those keys; "
-            "do not restate the summary instead of the contract."
+            (
+                "Your previous judgement cited evidence you never opened in this task: "
+                f"{unread_list}. Call resource_read on each of those evidence ids "
+                "(or on the tool-result-envelope / artifact URI that carries them) first, then "
+                "re-issue the judgement. Cite only evidence you actually opened; a claim about "
+                "unread bytes is downgraded to needs_evidence."
+            )
+            if unread_ids
+            else (
+                f"Your previous response was rejected: {missing_hint}. Re-read "
+                "node_output_contract.accepted_shapes in this prompt and emit exactly those keys; "
+                "do not restate the summary instead of the contract."
+            )
         ),
         "refresh_context": attempt >= 2,
         "repair_only": not needs_evidence,
@@ -5738,15 +5819,6 @@ def _poll_operator_steering_messages(
 
 # Trailing assistant/tool messages kept whole while compacting; older turns
 # collapse into one bounded summary message (G2/G20).
-
-
-
-
-
-
-
-
-
 
 
 
