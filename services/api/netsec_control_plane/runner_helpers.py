@@ -4753,6 +4753,59 @@ def _normalize_node_contract(
                 }
                 state.blocker = state.blocker or judge_feedback["blockers"][0]
 
+_APPLICABILITY_RECORD_KEYS = (
+    "endpoint",
+    "method",
+    "location",
+    "name",
+    "classes",
+    "basis",
+    "narrowed",
+    "reason",
+    "decided_by",
+)
+
+
+def _normalized_applicability_records(parsed: dict[str, Any]) -> list[dict[str, Any]]:
+    """Bounded, key-filtered applicability judgements emitted by the model.
+
+    The reading ``model_authored_unit_ratio`` is derived from what the ledger
+    reads back out of the recorded turn, so a judgement the model emits but the
+    runtime drops leaves the run reporting "nobody judged any unit" forever.
+    Measured on the 2026-09-16 r12s controlled run: 46 units, 0 model-authored,
+    because no copy path existed even though the node guidance asked for them.
+    """
+
+    raw = parsed.get("applicability_records")
+    if raw is None:
+        raw = parsed.get("applicability")
+    if not isinstance(raw, list):
+        return []
+    records: list[dict[str, Any]] = []
+    for item in raw[:200]:
+        if not isinstance(item, dict):
+            continue
+        endpoint = str(item.get("endpoint") or "").strip()
+        name = str(item.get("name") or "").strip()
+        if not endpoint or not name:
+            # The unit key is (endpoint, method, location, name); a record
+            # without endpoint+name cannot be matched to a unit.
+            continue
+        record: dict[str, Any] = {}
+        for key in _APPLICABILITY_RECORD_KEYS:
+            if key not in item:
+                continue
+            value = item.get(key)
+            if key in {"classes", "basis", "narrowed"}:
+                record[key] = [str(entry)[:200] for entry in _strings(value)][:40]
+            else:
+                record[key] = str(value or "")[:400]
+        record["endpoint"] = endpoint[:400]
+        record["name"] = name[:200]
+        records.append(record)
+    return records
+
+
 def _normalize_final_agent_response(
     parsed: dict[str, Any],
     *,
@@ -4844,6 +4897,13 @@ def _normalize_final_agent_response(
     # refuted channels terminal instead of misreading them as CANDIDATE.
     if isinstance(parsed.get("channel_verdicts"), list):
         metadata["channel_verdicts"] = redact_secrets(parsed["channel_verdicts"])
+    # Applicability judgements (review 03 §4.10): the model states which classes
+    # an input unit can actually carry (and why it narrowed one).  The ledger
+    # reads them back from ``metadata.applicability_records``, so without this
+    # copy the reading is structurally stuck at "no unit was ever judged".
+    applicability_records = _normalized_applicability_records(parsed)
+    if applicability_records:
+        metadata["applicability_records"] = redact_secrets(applicability_records)
     refuted_refs = _strings(parsed.get("refuted_refs"))
     if refuted_refs:
         metadata["refuted_refs"] = list(refuted_refs)

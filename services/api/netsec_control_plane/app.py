@@ -19898,6 +19898,20 @@ def create_app(
         _effective_uncached_budget = active_settings.agent_worker_max_uncached_tokens_per_engagement
         _effective_cost_budget = active_settings.agent_worker_max_cost_per_engagement_usd
         _effective_tool_budget = 0
+    # Say the effective engagement budgets out loud.  The model-config document
+    # is authoritative over the CLI/env defaults, so an operator who started the
+    # process with --agent-worker-max-cost-usd (or the matching env var) and saw
+    # no message could believe a cap was armed when the document overrode it.
+    # Measured live on 2026-09-16: started with $0.05, ran to $0.071 because the
+    # document's $1.5 was the real gate and nothing said so.
+    print(
+        "[budget] effective engagement caps "
+        f"uncached_tokens={_effective_uncached_budget} "
+        f"cost_usd={_effective_cost_budget} "
+        f"tool_calls={_effective_tool_budget} "
+        "(model-config document is authoritative over CLI/env defaults)",
+        flush=True,
+    )
     agent_worker_daemon = (
         AgentWorkerDaemon(
             AgentWorkerDaemonConfig(

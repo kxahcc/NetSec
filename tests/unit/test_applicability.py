@@ -16,6 +16,8 @@ from netsec_control_plane.applicability import (
     record_from_item,
     summarize_applicability,
 )
+from netsec_control_plane.judgement_ledger import ledger_from_events, summarize
+from netsec_control_plane.runner_helpers import _normalized_applicability_records
 
 UNITS = [
     {"endpoint": "http://h/item", "method": "GET", "location": "query", "name": "id"},
@@ -125,3 +127,59 @@ def test_narrowed_with_reason_ratio_is_reported() -> None:
     summary = summarize_applicability(records)
     assert summary["narrowed_unit_count"] == 2
     assert summary["narrowed_with_reason_ratio"] == 0.5
+
+
+class _TurnEvent:
+    """Minimal stand-in for the recorded turn event the ledger reads."""
+
+    def __init__(self, payload: dict) -> None:
+        self.event_type = "agent_runtime.tool_loop_turn_recorded"
+        self.payload = payload
+        self.created_at = "2026-09-16T00:00:00Z"
+
+
+def test_model_applicability_records_survive_the_write_path() -> None:
+    """Regression (r12s, 2026-09-16): the ask existed, the write path did not.
+
+    The controlled run reported ``model-authored units=0/46`` with 46 unreviewed
+    units: the node guidance asked for applicability judgements, but nothing
+    copied the model's ``applicability_records`` into the recorded turn
+    metadata, so the ledger could never see them.  Writing them down is what
+    makes "the model judged this" a recorded fact instead of an intention.
+    """
+
+    records = _normalized_applicability_records(
+        {
+            "applicability_records": [
+                {
+                    "endpoint": "http://h/item",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "id",
+                    "classes": ["sqli"],
+                    "basis": ["error diff on id=1'"],
+                    "decided_by": "model",
+                    "unexpected_key": "dropped",
+                },
+                {"endpoint": "", "name": "id"},
+            ]
+        }
+    )
+    assert len(records) == 1, "a record without endpoint+name cannot match a unit"
+    assert records[0]["classes"] == ["sqli"]
+    assert "unexpected_key" not in records[0]
+
+    ledger = ledger_from_events(
+        (
+            _TurnEvent(
+                {
+                    "task_id": "task.web.surface.eng-x",
+                    "metadata": {"applicability_records": records},
+                }
+            ),
+        )
+    )
+    summary = summarize(ledger)
+    assert summary["applicability_record_count"] == 1
+    assert summary["model_authored_unit_count"] == 1
+    assert summary["zero_model_units_run"] is False
