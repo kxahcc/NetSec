@@ -53,6 +53,7 @@ from .evidence_replay import (
     read_uris_from_tool_records,
     verify_judgements,
 )
+from .judgement_self_review import apply_self_review_gate
 from .degradation import degradation_strategy_for
 from .provider_capabilities import probe_provider_capabilities
 from .tool_capabilities import build_agent_tool_catalog, stable_tool_catalog_enabled
@@ -2603,6 +2604,16 @@ def _run_claimed_task_impl(
                 # contract-retry lane: the correction tells the model to open the
                 # evidence and re-issue the judgement.
                 normalized = _note_unread_citations(normalized, unread_citations)
+            # F12: acceptance-side self-review.  A row the model accepted must
+            # carry a counter-hypothesis it ruled out; a missing review is
+            # recoverable (one bounded re-ask) and an unexcluded alternative is not
+            # an acceptance at all.  This gate can only downgrade.
+            normalized["evidence_judgements"], self_review_report = apply_self_review_gate(
+                normalized.get("evidence_judgements") or ()
+            )
+            unreviewed_rows = tuple(self_review_report.get("rows_without_review") or ())
+            if unreviewed_rows:
+                normalized = _note_rows_without_self_review(normalized, unreviewed_rows)
             task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
             # Strix/LangGraph 对齐：模型不允许以 deferred 收尾。需要人工 →
             # blocked（interrupt 语义）；否则给结论推进（completed unresolved）
@@ -2665,6 +2676,7 @@ def _run_claimed_task_impl(
                             "previous_response_excerpt"
                         ],
                         "evidence_replay": evidence_replay_report,
+                        "judgement_self_review": self_review_report,
                         "total_turns_consumed": contract_retry["total_turns_consumed"],
                         "contract_context_refresh_requested": bool(contract_retry.get("refresh_context")),
                         "contract_repair_only": bool(contract_retry.get("repair_only", True)),
@@ -2704,6 +2716,9 @@ def _run_claimed_task_impl(
                     "runner_id": runner_id,
                     "final_content_json": bool(parsed.get("_parsed_json")),
                     "evidence_replay": evidence_replay_report,
+                    # F12: how many acceptances carried a ruled-out
+                    # counter-hypothesis, and which rows were re-asked for one.
+                    "judgement_self_review": self_review_report,
                     "contract_retries_exhausted": safe_int(
                         task_metadata.get("contract_failure_count"), default=0
                     )
@@ -5479,6 +5494,32 @@ def _contract_previous_response_excerpt(normalized: dict[str, Any]) -> str:
     return " | ".join(pieces)[:_CONTRACT_PREVIOUS_EXCERPT_CHARS]
 
 
+def _note_rows_without_self_review(
+    normalized: dict[str, Any],
+    rows: tuple[str, ...],
+) -> dict[str, Any]:
+    """Route accepted rows with no counter-hypothesis through the retry lane (F12).
+
+    The row is already downgraded by the gate; this only makes the next attempt
+    actionable.  As with the unread-citation note, it never overwrites a failure
+    category that is already specific.
+    """
+
+    existing = normalized.get("failure_attribution")
+    attribution = dict(existing) if isinstance(existing, dict) else {}
+    if str(attribution.get("category") or "").strip() not in {"", "structured_output_invalid"}:
+        return normalized
+    blockers = [str(item) for item in (attribution.get("blockers") or ()) if str(item).strip()]
+    for row in rows:
+        marker = f"judge_row_without_self_review:{row}"
+        if marker not in blockers:
+            blockers.append(marker)
+    attribution["category"] = "structured_output_invalid"
+    attribution["blockers"] = blockers
+    normalized["failure_attribution"] = attribution
+    return normalized
+
+
 def _note_unread_citations(
     normalized: dict[str, Any],
     unread: tuple[str, ...],
@@ -5563,6 +5604,15 @@ def _contract_retry_plan(
         if blocker.startswith("judge_row_without_class:")
     ]
     classless_list = ", ".join(classless_rows)
+    # F12: an acceptance that arrived without its counter-hypothesis is re-asked by
+    # name -- the model gets its own verdict back (previous_response_excerpt) and
+    # one chance to answer the question.
+    unreviewed_rows = [
+        blocker.split("judge_row_without_self_review:", 1)[1]
+        for blocker in blockers
+        if blocker.startswith("judge_row_without_self_review:")
+    ]
+    unreviewed_list = ", ".join(unreviewed_rows)
     previous_excerpt = _contract_previous_response_excerpt(normalized)
     # A retry that needs NEW target-facing observations (missing channel
     # verdicts, evidence refs, coverage) must allow tool calls: repair-only
@@ -5574,6 +5624,9 @@ def _contract_retry_plan(
         for marker in (
             "verdicts",
             "evidence",
+            # F12: answering "what else explains these bytes" may need another
+            # look at the artifact, so the retry must not run repair-only.
+            "self_review",
             "coverage",
             "candidate_without",
             "refs_missing",
@@ -5597,6 +5650,14 @@ def _contract_retry_plan(
                 "unread bytes is downgraded to needs_evidence."
             )
             if unread_ids
+            else (
+                "Your previous verdict accepted these rows without answering the counter-hypothesis "
+                f"question: {unreviewed_list}. For each one, name what else could explain exactly the same "
+                "evidence and say whether you ruled it out (self_review.ruled_out). If you cannot rule the "
+                "alternative out, say so and give the observation that would settle it -- that row becomes "
+                "needs_evidence instead of an acceptance."
+            )
+            if unreviewed_rows
             else (
                 "Your previous judgement rows named these channels without a class: "
                 f"{classless_list}. Add the vulnerability class you judged to each row "
@@ -5835,12 +5896,5 @@ def _poll_operator_steering_messages(
 
 # Trailing assistant/tool messages kept whole while compacting; older turns
 # collapse into one bounded summary message (G2/G20).
-
-
-
-
-
-
-
 
 

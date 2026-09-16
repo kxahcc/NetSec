@@ -920,6 +920,11 @@ def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str,
                         "status": "accepted|rejected|needs_evidence|downgraded",
                         "information_source": "observation",
                         "reason": "short conclusion grounded in the resource you opened in this task",
+                        # F12: an acceptance carries its own counter-hypothesis.
+                        "self_review": {
+                            "counter_hypothesis": "what else could explain the same bytes?",
+                            "ruled_out": True,
+                        },
                     }
                 ]
             },
@@ -933,7 +938,8 @@ def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str,
                 "Open every evidence you intend to accept with resource_read(netsec://tool-result-envelope/"
                 "<id>) or its artifact URI first: a judgement citing evidence this task never opened is "
                 "downgraded to needs_evidence and re-asked, because a verdict about unread bytes is not "
-                "a verdict."
+                "a verdict.  Every row you accept must also carry self_review with a counter-hypothesis you "
+                "ruled out; an acceptance without one is downgraded and re-asked."
             ),
         }
     if worker_kind == "passive_recon":
@@ -1200,6 +1206,12 @@ def _node_output_contract_node_variant(
                         "evidence_ref": "alias for evidence",
                         "missing": "what would make it acceptable when the answer is needs_evidence",
                         "reason": "one sentence grounded in the resource you opened in this task, not in the channel name",
+                        # F12: an acceptance carries its own counter-hypothesis.
+                        "self_review": {
+                            "counter_hypothesis": "what else could explain exactly these bytes?",
+                            "ruled_out": True,
+                            "missing": ["what would rule it out, when it is not ruled out"],
+                        },
                     }
                 ],
                 "channel_verdicts": [
@@ -1219,6 +1231,10 @@ def _node_output_contract_node_variant(
                 "resource_read(netsec://tool-result-envelope/<id>) or its artifact URI first: a judgement "
                 "citing evidence this task never opened is downgraded to needs_evidence and re-asked, "
                 "because a verdict about unread bytes is not a verdict."
+                "  Every row you accept must also carry self_review: name the counter-hypothesis that would "
+                "explain the same bytes another way and say whether you ruled it out.  An acceptance without "
+                "a ruled-out counter-hypothesis is downgraded to needs_evidence -- the platform asks again "
+                "rather than accepting it."
             ),
         }
     if node_id == "l2_hypothesis_generation":
