@@ -6958,20 +6958,36 @@ def _declare_probe_outcome_on_channel(
     target = str(url or "").strip().rstrip("/").casefold()
     target_path = _channel_url_path(url)
     matched = None
+    # Prefer the *registered* channel over one that merely uses the probe URL as
+    # its id.  Both can sit in the journal for the same target, and picking the
+    # URL-keyed one wrote the probe's judgement under an id no registered channel
+    # has -- a third identity space that could never bind (r15, 2026-09-16: 12
+    # channels registered, 0 judged, 139 hashed claims, and the probe's own
+    # records carried ``channel_id: "http://…"``).
+    candidates: list[Any] = []
     for entry in entries:
         if str(getattr(entry, "verdict", "unresolved")) in {"confirmed", "refuted"}:
             continue
         entry_id = str(getattr(entry, "channel_id", "")).strip().rstrip("/").casefold()
         entry_target = str(getattr(entry, "target", "")).strip().rstrip("/").casefold()
         if target and target in {entry_id, entry_target}:
-            matched = entry
-            break
+            candidates.append(entry)
+            continue
         if target_path and target_path != "/" and target_path in {
             _channel_url_path(entry_id),
             _channel_url_path(entry_target),
         }:
-            matched = entry
-            break
+            candidates.append(entry)
+    matched = next(
+        (
+            entry
+            for entry in candidates
+            if not _looks_like_url_channel_id(getattr(entry, "channel_id", ""))
+        ),
+        None,
+    )
+    if matched is None and candidates:
+        matched = candidates[0]
     if matched is None:
         return
     try:
@@ -7038,6 +7054,18 @@ def _declare_probe_outcome_on_channel(
 
 def _probe_attempt_digest(url: str) -> str:
     return hashlib.sha256(str(url or "").encode("utf-8", errors="replace")).hexdigest()[:12]
+
+
+def _looks_like_url_channel_id(channel_id: Any) -> bool:
+    """True when the value is a URL used *as* an id, not a channel identity.
+
+    Registered channels carry ids (``wo-auth-login-01``); a URL-as-id is a
+    second space for the same target, and writing a verdict under it guarantees
+    the verdict never reaches the channel the report reads.
+    """
+
+    text = str(channel_id or "").strip().lower()
+    return text.startswith("http://") or text.startswith("https://")
 
 
 def _observed_web_roots(events: Iterable[Any], origin: str) -> tuple[str, ...]:
