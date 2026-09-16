@@ -758,6 +758,89 @@ def _node_output_contract_base() -> dict[str, Any]:
         },
     }
 
+#: The judge is asked about at most this many evidence ids (see
+#: ``input_evidence_refs`` below); its metadata rows are capped the same way so
+#: every id it must judge has a row, instead of the first eight only.
+JUDGE_INPUT_RECORD_LIMIT = 12
+#: Fields worth showing the judge.  Everything else stays in the store: the
+#: prompt is a cache prefix and every extra byte is a cache miss.
+_JUDGE_RECORD_KEYS: tuple[str, ...] = (
+    "evidence_id",
+    "evidence_type",
+    "stage",
+    "status",
+    "artifact_uri",
+    "observed_at",
+)
+
+
+def _judge_input_records(
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+    *,
+    limit: int = JUDGE_INPUT_RECORD_LIMIT,
+) -> list[dict[str, Any]]:
+    """Metadata rows for the evidence a judge is asked to judge (F2).
+
+    The judge was handed twelve bare strings and a contract saying "one exact id
+    from input_evidence_refs".  Everything the platform already knew about those
+    records -- type, target binding, artifact, hash, observation time -- stayed
+    behind in ``input_evidence_records``, so the model could not tell a readable
+    HTTP body from an unresolved id, and had to guess what the id meant.
+
+    The rows are *references*, never verdicts: they carry no class and no
+    status of their own beyond the platform's own resolution state.
+    """
+
+    context_refs = envelope.get("context_refs")
+    extra = context_refs.get("extra_context") if isinstance(context_refs, Mapping) else None
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), Mapping) else {}
+    sources: list[Any] = []
+    if isinstance(extra, Mapping):
+        sources.append(extra.get("input_evidence_records"))
+    sources.append(envelope.get("input_evidence_records"))
+    sources.append(metadata.get("input_evidence_records"))
+
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for source in sources:
+        for item in source or ():
+            if not isinstance(item, Mapping):
+                continue
+            evidence_id = str(item.get("evidence_id") or "").strip()
+            if not evidence_id or evidence_id in seen:
+                continue
+            seen.add(evidence_id)
+            row: dict[str, Any] = {}
+            for key in _JUDGE_RECORD_KEYS:
+                value = item.get(key)
+                if isinstance(value, str) and value.strip():
+                    row[key] = _bounded_text(value, 200)
+            binding = item.get("target_binding")
+            if isinstance(binding, Mapping):
+                compact = {
+                    str(key): _bounded_text(str(value), 120)
+                    for key, value in binding.items()
+                    if isinstance(value, (str, int, float)) and str(value).strip()
+                }
+                if compact:
+                    row["target_binding"] = compact
+            row.setdefault("evidence_id", evidence_id)
+            rows.append(row)
+            if len(rows) >= max(1, limit):
+                return rows
+    return rows
+
+
+#: Shown next to the judge's accepted shapes: an id that was not copied verbatim
+#: cannot resolve back to the record we stored (F1/F3 depend on it).
+JUDGE_ECHO_RULE = (
+    "Copy evidence_id verbatim from input_evidence_records / input_evidence_refs: no renaming, "
+    "prefixing, wrapping or inventing ids. An id that does not resolve to a record we stored "
+    "cannot be accepted."
+)
+
+
 def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str, task: dict[str, Any], envelope: dict[str, Any]) -> dict[str, Any] | None:
     if worker_kind == "skill_distiller":
         return {
@@ -820,6 +903,8 @@ def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str,
             **base,
             "node_required_refs": ("evidence_judgements",),
             "input_evidence_refs": input_evidence_refs,
+            "input_evidence_records": _judge_input_records(envelope, task),
+            "evidence_echo_rule": JUDGE_ECHO_RULE,
             "accepted_shapes": {
                 "evidence_judgements": [
                     {
@@ -1072,7 +1157,12 @@ def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str,
     return None
 
 
-def _node_output_contract_node_variant(base: dict[str, Any], node_id: str, envelope: dict[str, Any]) -> dict[str, Any] | None:
+def _node_output_contract_node_variant(
+    base: dict[str, Any],
+    node_id: str,
+    envelope: dict[str, Any],
+    task: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
     if node_id == "host_evidence_judge":
         # The Host judge runs on the persistent Run Agent (worker_kind
         # ``host_pentest``), so the ``evidence_judge`` worker variant never
@@ -1090,6 +1180,8 @@ def _node_output_contract_node_variant(base: dict[str, Any], node_id: str, envel
         return {
             **base,
             "node_required_refs": ("evidence_judgements",),
+            "input_evidence_records": _judge_input_records(envelope, task or {}),
+            "evidence_echo_rule": JUDGE_ECHO_RULE,
             "accepted_shapes": {
                 "evidence_judgements": [
                     {
@@ -1581,7 +1673,7 @@ def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> 
     worker_contract = _node_output_contract_worker_variant(base, worker_kind, task, envelope)
     if worker_contract is not None:
         return worker_contract
-    node_contract = _node_output_contract_node_variant(base, node_id, envelope)
+    node_contract = _node_output_contract_node_variant(base, node_id, envelope, task)
     if node_contract is not None:
         return node_contract
     return base
@@ -2467,6 +2559,16 @@ _OVERSIZED_DYNAMIC_BLOCK_CHARS = 20_000
 _CONTRACT_CRITICAL_DYNAMIC_KEYS = frozenset(
     {
         "node",
+        # The key the assembler actually emits (see ``_initial_messages_user_payload``).
+        # It was missing here while two names nothing emits (``node_contract`` /
+        # ``output_contract``) were listed, so every node whose contract exceeded
+        # the 4k per-key cap had it replaced by the shape-preserving stub: the model
+        # received ``{"_truncated_mapping": true, "keys": [...]}`` -- the *names* of
+        # the contract keys and none of the shapes.  Measured 2026-09-17 on the Host
+        # judge (contract 10,883 chars, trimmer logged ``node_output_contract=-10530``),
+        # which is also why the contract-retry correction could point the model at
+        # ``node_output_contract.accepted_shapes`` in a prompt that did not contain it.
+        "node_output_contract",
         "node_contract",
         "output_contract",
         "expected_outputs",

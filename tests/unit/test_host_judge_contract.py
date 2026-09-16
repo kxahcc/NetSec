@@ -74,6 +74,139 @@ def test_the_read_rule_is_not_shown_to_nodes_that_do_not_judge() -> None:
     assert "never opened" not in json.dumps(_contract("web_existence_validation"), default=str)
 
 
+# --- F2: the judge is handed metadata, not twelve bare strings ----------------
+
+
+def _judge_contract_with_records(node_id: str = "host_evidence_judge") -> dict:
+    envelope = {
+        "agent_role": "host_pentest",
+        "node_id": node_id,
+        "context_refs": {
+            "extra_context": {
+                "input_evidence_records": [
+                    {
+                        "evidence_id": "ev_tool_1",
+                        "evidence_type": "http_response",
+                        "artifact_uri": "artifacts/ev_tool_1.txt",
+                        "content_hash": "sha256:aaa",
+                        "target_binding": {"url": "http://h/a?id=1", "method": "GET"},
+                        "observed_at": "2026-09-17T02:00:00Z",
+                    },
+                    {"evidence_id": "ev_tool_1", "evidence_type": "duplicate-row"},
+                    {"evidence_id": "ev_tool_2", "status": "unresolved"},
+                ]
+            }
+        },
+    }
+    return _node_output_contract(
+        envelope=envelope,
+        task={
+            "task_id": "t1",
+            "worker_kind": "host_pentest",
+            "metadata": {"host_stage_node": node_id, "input_evidence_refs": ["ev_tool_1", "ev_tool_2"]},
+        },
+    )
+
+
+def test_the_judge_sees_the_evidence_metadata_not_just_ids() -> None:
+    contract = _judge_contract_with_records()
+    records = contract.get("input_evidence_records")
+    assert isinstance(records, list) and len(records) == 2
+    first = records[0]
+    assert first["evidence_id"] == "ev_tool_1"
+    assert first["artifact_uri"] == "artifacts/ev_tool_1.txt"
+    assert first["target_binding"] == {"url": "http://h/a?id=1", "method": "GET"}
+    assert first["evidence_type"] == "http_response"
+    assert first["observed_at"] == "2026-09-17T02:00:00Z"
+    # The recorded hash is the platform's business (F3 replays it); showing it to
+    # the judge only invites the model to echo a value it cannot check.
+    assert "content_hash" not in first
+    # A record the platform could not resolve stays visible as unresolved.
+    assert records[1]["evidence_id"] == "ev_tool_2"
+    assert records[1]["status"] == "unresolved"
+
+
+def test_the_judge_is_told_to_echo_ids_verbatim() -> None:
+    contract = _judge_contract_with_records()
+    rule = str(contract.get("evidence_echo_rule") or "")
+    assert "verbatim" in rule
+    assert "evidence_id" in rule
+
+
+def test_the_stage1_judge_variant_gets_the_same_inputs() -> None:
+    envelope = {
+        "agent_role": "evidence_judge",
+        "node_id": "evidence_judge",
+        "context_refs": {
+            "extra_context": {
+                "input_evidence_records": [{"evidence_id": "ev_tool_9", "artifact_uri": "a.txt"}]
+            }
+        },
+    }
+    contract = _node_output_contract(
+        envelope=envelope,
+        task={
+            "task_id": "t2",
+            "worker_kind": "evidence_judge",
+            "metadata": {"input_evidence_refs": ["ev_tool_9"]},
+        },
+    )
+    assert [row["evidence_id"] for row in contract["input_evidence_records"]] == ["ev_tool_9"]
+
+
+def test_a_judge_without_records_still_gets_a_usable_contract() -> None:
+    contract = _contract("host_evidence_judge")
+    assert contract.get("input_evidence_records") == []
+    assert "verbatim" in str(contract.get("evidence_echo_rule") or "")
+
+
+def test_non_judge_nodes_do_not_carry_the_judge_inputs() -> None:
+    contract = _contract("web_existence_validation")
+    assert "input_evidence_records" not in contract
+    assert "evidence_echo_rule" not in contract
+
+
+def test_the_judge_inputs_reach_the_prompt_the_model_sees() -> None:
+    """Wiring is not delivery: the contract has to land in the assembled prompt."""
+
+    import json
+
+    from netsec_control_plane.runner_helpers import _initial_messages_parts
+
+    envelope = {
+        "schema_version": "netsec.agent_node_execution_envelope/1",
+        "objective": "Judge the handed-off channels.",
+        "system_prompt": "You are the host pentest worker.",
+        "risk_mode": "manual_review",
+        "response_language": "en-US",
+        "target": {"value": "http://192.168.78.1:9100/login.php"},
+        "task_prompt": "host evidence judge task prompt",
+        "node_id": "host_evidence_judge",
+        "context_refs": {
+            "extra_context": {
+                "input_evidence_records": [
+                    {
+                        "evidence_id": "ev_tool_1",
+                        "artifact_uri": "artifacts/ev_tool_1.txt",
+                        "target_binding": {"url": "http://h/a?id=1"},
+                    }
+                ]
+            }
+        },
+    }
+    task = {
+        "task_id": "task-judge",
+        "agent_role": "host_pentest",
+        "worker_kind": "host_pentest",
+        "phase": "host_evidence_judge",
+        "metadata": {"host_stage_node": "host_evidence_judge", "input_evidence_refs": ["ev_tool_1"]},
+    }
+    messages, dynamic = _initial_messages_parts(envelope=envelope, task=task)
+    rendered = json.dumps([*messages, *dynamic], ensure_ascii=False)
+    assert "artifacts/ev_tool_1.txt" in rendered
+    assert "verbatim" in rendered
+
+
 def test_applicability_is_asked_of_the_category_deciders_only() -> None:
     """r20: the ask hit every host node and failed 60 contract retries without producing a record.
 

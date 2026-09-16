@@ -115,10 +115,62 @@ def test_contract_keys_are_never_trimmed() -> None:
         "node": "n" * 20_000,
         "expected_outputs": ["x" * 20_000],
         "task_prompt": "t" * 20_000,
+        # The name the assembler really emits (see the drift guard below).
+        "node_output_contract": {"accepted_shapes": {"a": ["x" * 20_000]}},
     }
     trimmed, omitted = trim_oversized_dynamic_block(dynamic)
     assert trimmed == dynamic
     assert omitted == {}
+
+
+def test_the_assembled_node_contract_is_never_stubbed() -> None:
+    """2026-09-17: the protection list held two names nothing emits
+    (``node_contract`` / ``output_contract``) while the emitted key
+    (``node_output_contract``) was trimmable.  The Host judge contract is 10,883
+    chars, so the model received ``{"_truncated_mapping": true, "keys": [...]}``
+    -- the names of the contract keys and none of the shapes -- and the retry
+    instruction pointed at ``accepted_shapes`` in a prompt that did not contain it.
+    """
+
+    import json
+
+    from netsec_control_plane.runner_helpers import (
+        _CONTRACT_CRITICAL_DYNAMIC_KEYS,
+        _initial_messages_parts,
+    )
+
+    envelope = {
+        "objective": "Judge the handed-off channels.",
+        "system_prompt": "You are the host pentest worker.",
+        "node_id": "host_evidence_judge",
+        "target": {"value": "http://h/a"},
+        "task_prompt": "judge task prompt",
+    }
+    task = {
+        "task_id": "task-judge",
+        "agent_role": "host_pentest",
+        "worker_kind": "host_pentest",
+        "phase": "host_evidence_judge",
+        "metadata": {"host_stage_node": "host_evidence_judge", "input_evidence_refs": ["ev_tool_1"]},
+    }
+    _messages, dynamic = _initial_messages_parts(envelope=envelope, task=task)
+    payloads = [json.loads(message["content"]) for message in dynamic]
+    contract_keys = [
+        key
+        for payload in payloads
+        for key, value in payload.items()
+        if isinstance(value, dict) and "accepted_shapes" in value
+    ]
+    assert contract_keys, "the node contract must be in the prompt"
+    for key in contract_keys:
+        # Whatever the assembler names it, it must be immune to the trimmer.
+        assert key in _CONTRACT_CRITICAL_DYNAMIC_KEYS, (
+            f"{key} carries the node contract but is not protected from the volatile trim"
+        )
+    for payload in payloads:
+        for key in contract_keys:
+            assert "_truncated_mapping" not in payload[key]
+            assert isinstance(payload[key]["accepted_shapes"], dict)
 
 
 def test_oversized_list_is_summarised_with_a_marker() -> None:
