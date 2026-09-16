@@ -18,6 +18,8 @@ from typing import Any
 
 from .claim_sources import SOURCE_KINDS as _CLAIM_SOURCE_KINDS
 from .claim_sources import source_kinds_used_by_tools
+from .evidence_standard import EVIDENCE_SHAPE_QUESTIONS as _SHAPE_QUESTIONS
+from .evidence_standard import EVIDENCE_SHAPE_VOCABULARY as _SHAPE_VOCABULARY
 
 
 def claim_source_kinds() -> tuple[str, ...]:
@@ -26,28 +28,11 @@ def claim_source_kinds() -> tuple[str, ...]:
     return _CLAIM_SOURCE_KINDS
 
 
-#: The protocol vocabulary a proof can be *stated* in.  This is not per-class
-#: knowledge: every finding on every target has to answer the same questions, and
-#: the model picks (and states) the shape it will produce.  A class table would be
-#: exactly the kind of narrow, target-shaped rule the design keeps out.
-EVIDENCE_SHAPE_VOCABULARY: tuple[str, ...] = (
-    "readback",
-    "differential",
-    "callback",
-    "cross_identity",
-    "browser_execution",
-    "timing",
-    "impact_readback",
-    "other:<name it>",
-)
-#: Asked of every gap, in order.  Answers are what the Evidence Judge will look
-#: for, whatever the class is called.
-EVIDENCE_SHAPE_QUESTIONS: tuple[str, ...] = (
-    "载荷是否真的进入了这次请求",
-    "观察到的效果是否与这次请求绑定",
-    "效果能否归因（回读/差异/回调/身份对照/浏览器执行/时间差）",
-    "是否绑定到授权范围内的目标",
-)
+#: F23: the shape vocabulary and the four questions have **one** home
+#: (``evidence_standard``) -- re-exported here so existing readers keep working
+#: without keeping a second copy that can drift.
+EVIDENCE_SHAPE_VOCABULARY: tuple[str, ...] = _SHAPE_VOCABULARY
+EVIDENCE_SHAPE_QUESTIONS: tuple[str, ...] = _SHAPE_QUESTIONS
 #: Where a proof may come from -- the canonical list lives in ``claim_sources``
 #: (F6), so the guidance, the ledger and the report cannot drift apart.
 SOURCE_KINDS: tuple[str, ...] = claim_source_kinds()

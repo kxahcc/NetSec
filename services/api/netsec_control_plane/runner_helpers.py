@@ -43,6 +43,7 @@ from .claim_registry import (
     ref_token,
 )
 from .external_policy import load_tool_policy
+from .evidence_standard import render_evidence_skeleton
 from .context_planner import _required_tool_ids
 from .probe_spec_registry import normalize_probe_spec_lists, probe_spec_execution_mode
 from .route_health import RouteHealthRegistry
@@ -620,6 +621,10 @@ def _node_output_contract_base() -> dict[str, Any]:
             "or copies of prior tool calls. Observations, hypotheses, candidates, verified evidence and repair actions "
             "must remain separate so the platform can route state without treating attempted actions as success."
         ),
+        # F23: the generic evidence skeleton goes to every node -- a worker that
+        # cannot tell a proof from a claim produces claims.  The *threshold* table
+        # (class -> required depth) stays on the judging side on purpose.
+        "evidence_skeleton": render_evidence_skeleton(),
         "tool_selection_hints": {
             "batch_independent_probes": (
                 "Execute independent probes in the SAME tool batch (3-8 calls per model turn): all curl "
