@@ -37,6 +37,9 @@ from .claim_registry import (
     declared_verdicts,
     is_registration_source,
     registration_source,
+    split_channel_label,
+    verdict_category,
+    verdict_evidence_refs,
 )
 #: The class vocabulary lives in ``class_vocabulary`` -- one table, one place
 #: (review 02 §1.1).  ``is_vulnerability_class`` is re-exported because the
@@ -205,7 +208,16 @@ _ACCEPTED_ALIASES = frozenset(
 )
 
 #: Evidence-reference fields a judgement may use.
-_REF_KEYS = ("evidence_id", "evidence_ref_id", "evidence_ref", "ref")
+#: ``evidence`` is the model's spelling; ``evidence_ref*`` ours.  A judgement a
+#: producer wrote with the model's vocabulary must resolve to the same refs
+#: (r19: 88 verdict rows cited ``evidence`` and the ledger saw none of them).
+_REF_KEYS = (
+    "evidence_id",
+    "evidence_ref_id",
+    "evidence_ref",
+    "ref",
+    "evidence",
+)
 
 #: Keys that carry an explicit evidence shape when a producer supplies one.
 _SHAPE_KEYS = ("evidence_shape", "evidence_kind", "shape")
@@ -230,12 +242,9 @@ def _coerce_status(raw: Any) -> str:
 
 def _refs_of(item: Mapping[str, Any]) -> tuple[str, ...]:
     refs: list[str] = []
-    for key in _REF_KEYS:
-        value = item.get(key)
-        if isinstance(value, str) and value.strip():
-            refs.append(value.strip())
-        elif isinstance(value, (list, tuple)):
-            refs.extend(str(entry).strip() for entry in value if str(entry).strip())
+    # ``evidence`` may be a comma/space separated string, so it goes through the
+    # shared splitter rather than the "one scalar = one ref" path.
+    refs.extend(verdict_evidence_refs(item))
     for key in ("evidence_refs", "evidence_ids", "artifact_refs"):
         value = item.get(key)
         if isinstance(value, (list, tuple)):
@@ -592,6 +601,75 @@ def _iter_judgement_lists(payload: Mapping[str, Any]) -> Iterable[tuple[str, lis
             yield ("metadata", nested)
 
 
+def judge_node_judgements(body: Mapping[str, Any]) -> tuple[dict[str, Any], ...]:
+    """A Judge-node turn's verdicts, expressed as judgements.
+
+    Review 01/02 make the Evidence Judge the only acceptance authority, and the
+    judge node is where the model is asked to judge.  Measured r19 (2026-09-16):
+    the model wrote ``channel_verdicts`` (106 rows, with ``channel``/``class``/
+    ``evidence``) and **never** ``evidence_judgements``, so the ledger recorded
+    zero judgements, ``judged`` stayed 0 and nothing could ever be accepted --
+    a perfect worker output that the platform simply did not read.
+
+    The mapping is deliberately conservative: a ``confirmed`` verdict becomes
+    ``accepted`` only when it cites evidence (otherwise ``needs_evidence``), and
+    ``refuted`` only with a reproducible counterexample (otherwise
+    ``inconclusive``) -- exactly the rules ``_record_from_item`` then enforces.
+    Verdicts written by any *other* node stay declarations: only the judge may
+    accept.
+    """
+
+    metadata = body.get("metadata") if isinstance(body.get("metadata"), Mapping) else {}
+    node = str(metadata.get("host_stage_node") or body.get("host_stage_node") or "").strip().lower()
+    if node != "host_evidence_judge":
+        return ()
+    rows: list[dict[str, Any]] = []
+    for source in (body.get("channel_verdicts"), metadata.get("channel_verdicts")):
+        for item in source or ():
+            if not isinstance(item, Mapping):
+                continue
+            raw_label = str(
+                item.get("channel")
+                or item.get("channel_id")
+                or item.get("channel_finding_id")
+                or item.get("finding_id")
+                or ""
+            ).strip()
+            claim_id, label_category = split_channel_label(raw_label)
+            if not claim_id:
+                continue
+            verdict = str(item.get("verdict") or item.get("status") or "").strip().lower()
+            refs = verdict_evidence_refs(item)
+            category = verdict_category(item) or label_category
+            if verdict in {"confirmed", "accepted", "validated"} and refs:
+                status = STATUS_ACCEPTED
+                missing: tuple[str, ...] = ()
+            elif verdict in {"confirmed", "accepted", "validated"}:
+                status = STATUS_NEEDS_EVIDENCE
+                missing = (MISSING_TARGET_BOUND_REF,)
+            elif verdict in {"refuted", "rejected", "false_positive"}:
+                status = STATUS_REFUTED if _has_counterexample(item) else STATUS_INCONCLUSIVE
+                missing = () if status == STATUS_REFUTED else (MISSING_COUNTEREXAMPLE,)
+            else:
+                status = STATUS_INCONCLUSIVE
+                missing = (MISSING_COUNTEREXAMPLE,)
+            rows.append(
+                {
+                    "claim_id": claim_id,
+                    "channel_id": claim_id,
+                    "status": status,
+                    "category": category,
+                    "evidence_refs": list(refs),
+                    "evidence_shape": str(item.get("evidence_shape") or ""),
+                    "missing": list(missing),
+                    "reason": str(item.get("note") or item.get("detail") or item.get("reason") or "")[:600],
+                    "decided_by": "host_evidence_judge",
+                    "information_source": "",
+                }
+            )
+    return tuple(rows)
+
+
 def _registration_record(
     registration: Mapping[str, Any],
     *,
@@ -828,7 +906,13 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
             task_id=task_id,
             decided_at=decided_at,
         )
-        for source, items in _iter_judgement_lists(body):
+        # Judge-node verdicts ride in the same list: they are this run's
+        # judgements (see ``judge_node_judgements``), so they get the same
+        # acceptance rules and the same ledger record as any other judgement.
+        judgement_lists = list(_iter_judgement_lists(body))
+        if _judge_turn_items := judge_node_judgements(body):
+            judgement_lists.append(("judge_node_verdicts", list(_judge_turn_items)))
+        for source, items in judgement_lists:
             for raw in items:
                 if not isinstance(raw, Mapping):
                     continue

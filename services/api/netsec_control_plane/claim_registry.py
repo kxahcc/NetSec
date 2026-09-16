@@ -152,6 +152,78 @@ _CATEGORY_KEYS: tuple[str, ...] = (
     "candidate_type",
     "vulnerability_type",
 )
+
+#: Field names a *verdict* uses for the evidence it cites.  The first four are
+#: the platform's own spelling; ``evidence`` is what the model actually writes
+#: (measured r19 2026-09-16: 88 of 106 verdict rows carried ``evidence`` and the
+#: platform read none of them, so every channel stayed ``needs_evidence`` with an
+#: empty ref list and nothing could ever be accepted).  A value may be a list or
+#: a comma/semicolon/whitespace separated string -- the model does both.
+VERDICT_EVIDENCE_KEYS: tuple[str, ...] = (
+    "evidence_ref",
+    "evidence_refs",
+    "evidence_ref_ids",
+    "before_after_evidence_ref",
+    "evidence",
+)
+
+#: Field names a *verdict* uses for the class it judged.  ``class``/``family``
+#: are the model's spelling; ``family`` is only taken when it really names a
+#: class (the same guard the registration path uses).
+VERDICT_CLASS_KEYS: tuple[str, ...] = ("category", "vulnerability_class", "class")
+VERDICT_SURFACE_KEYS: tuple[str, ...] = ("family", "channel_type")
+
+
+def _split_ref_tokens(value: Any) -> tuple[str, ...]:
+    """Evidence ids out of one field, however the producer packed them.
+
+    r19 wrote ``"toolenv_a, toolenv_b"`` in one row and ``["toolenv_a", ...]`` in
+    the next.  Both are the same fact; only one spelling was readable.
+    """
+
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return tuple(
+            str(entry).strip() for entry in value if str(entry or "").strip()
+        )
+    text = str(value or "").strip()
+    if not text:
+        return ()
+    for separator in (";", ",", "\n", " ", "\t"):
+        text = text.replace(separator, "\n")
+    return tuple(token.strip() for token in text.split("\n") if token.strip())
+
+
+def verdict_evidence_refs(item: Mapping[str, Any]) -> list[str]:
+    """The evidence ids a verdict cites, in any of the spellings producers use."""
+
+    refs: list[str] = []
+    for key in VERDICT_EVIDENCE_KEYS:
+        refs.extend(_split_ref_tokens(item.get(key)))
+    return list(dict.fromkeys(refs))
+
+
+def verdict_category(item: Mapping[str, Any]) -> str:
+    """The class a verdict judged, from its own fields only.
+
+    A verdict's own class wins over anything derived from its label, but a
+    *surface* descriptor (``technology``, ``login_interface``) is not a class:
+    the vocabulary is a floor for those, never a gate on a class-naming field
+    (review 02 §1.1 / the r15 lesson).
+    """
+
+    for key in VERDICT_CLASS_KEYS:
+        token = normalize_category(_first_text(item, (key,)))
+        # ``"auth/login_form"`` names the class in its first segment (the rest is
+        # the model's detail), the same rule ``split_channel_label`` applies to a
+        # label: identity first, detail after.
+        if "/" in token:
+            token = token.split("/", 1)[0].strip()
+        if token and token != UNCLASSIFIED:
+            return token
+    fallback = normalize_category(_first_text(item, VERDICT_SURFACE_KEYS))
+    if is_vulnerability_class(fallback):
+        return fallback
+    return ""
 #: ``channel_type``/``family`` are usually *surface* kinds ("query_param",
 #: "form", "upload", "login-interface / auth"), so they only count as a class
 #: when they actually name one.  Treating them blindly as the class put surface
@@ -439,10 +511,9 @@ def declared_verdicts(body: Mapping[str, Any]) -> tuple[dict[str, Any], ...]:
         )
 
     def evidence(item: Mapping[str, Any]) -> list[str]:
-        refs: list[str] = []
-        for key in ("evidence_ref", "evidence_refs", "before_after_evidence_ref", "evidence_ref_ids"):
-            refs.extend(_text_list(item.get(key)))
-        return list(dict.fromkeys(refs))
+        # One reader for every producer spelling (r19: the model's ``evidence``
+        # rows were invisible here, so 106 verdicts became 0 usable refs).
+        return verdict_evidence_refs(item)
 
     for source in (body.get("channel_verdicts"), metadata.get("channel_verdicts")):
         for item in source or ():
@@ -456,7 +527,13 @@ def declared_verdicts(body: Mapping[str, Any]) -> tuple[dict[str, Any], ...]:
             entry = row(claim_ref)
             if entry is None:
                 continue
-            if label_category and entry["category"] == UNCLASSIFIED:
+            own_category = verdict_category(item)
+            if own_category:
+                # The verdict judged *this* class ("class": "auth/login_form",
+                # "family": "xss"): that is a declared class, not a guess from a
+                # name, so it outranks the registration's ``unclassified``.
+                entry["category"] = own_category
+            elif label_category and entry["category"] == UNCLASSIFIED:
                 # The label carried a class the facts did not ("<id>|login-interface").
                 entry["category"] = label_category
             if raw_label and raw_label != claim_ref:

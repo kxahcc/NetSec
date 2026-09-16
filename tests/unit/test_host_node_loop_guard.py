@@ -25,6 +25,7 @@ from netsec_control_plane.app import (  # noqa: E402
     _host_stage_node_last_output_signature,
     _host_stage_node_output_signature,
     _host_stage_node_visit_count,
+    _host_stage_node_waiting_pass_count,
     _host_stage_run_entrypoint,
 )
 
@@ -227,9 +228,15 @@ def test_visit_and_output_signature_helpers() -> None:
             payload={"node_id": "web_attack_channel_review", "status": "completed"},
         ),
     )
+    # A ``waiting_worker`` pass is a re-arm, not an attempt: r19 burned the
+    # Evidence Judge's whole budget on six of them while its worker was busy, so
+    # the node closed unjudged.  Only real outcomes count as attempts.
     assert _host_stage_node_visit_count(
         events, run_id="host-loop", node_id="web_attack_channel_review"
-    ) == 2
+    ) == 1
+    assert _host_stage_node_waiting_pass_count(
+        events, run_id="host-loop", node_id="web_attack_channel_review"
+    ) == 1
     assert _host_stage_node_last_output_signature(
         events, run_id="host-loop", node_id="web_attack_channel_review"
     ) == (1, 2, 0, 0, 0, 0, 0, 3, 0, 0, 4)

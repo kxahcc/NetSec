@@ -15499,7 +15499,18 @@ _HOST_STAGE_REPEATABLE_WAIT_NODES = frozenset(
 
 
 def _host_stage_node_visit_count(events: tuple[Any, ...], *, run_id: str, node_id: str) -> int:
-    """How many times this run has executed one Host node (any status)."""
+    """How many times this run has actually *attempted* one Host node.
+
+    A ``waiting_worker`` pass is a re-arm, not an attempt: the graph handed the
+    node to the worker and is waiting for it.  Counting those burned the whole
+    budget of a node whose worker was busy elsewhere -- measured r19
+    (2026-09-16), the Evidence Judge was armed six times inside one minute
+    (``waiting_worker`` x6) while the single run agent was still finishing
+    earlier turns, so the node closed itself with "reached its visit budget,
+    unresolved channels recorded" **without ever being judged**: 0 judgements,
+    0 accepted.  Attempts that produced a real outcome (completed / deferred /
+    blocked / failed) still count, so a genuine re-entry loop is still bounded.
+    """
 
     return sum(
         1
@@ -15509,7 +15520,33 @@ def _host_stage_node_visit_count(events: tuple[Any, ...], *, run_id: str, node_i
         and isinstance(event.payload, dict)
         and str(event.payload.get("node_id") or "") == node_id
         and str(event.run_id or "") == run_id
+        and str(event.payload.get("status") or "").strip().lower() != "waiting_worker"
     )
+
+
+def _host_stage_node_waiting_pass_count(
+    events: tuple[Any, ...], *, run_id: str, node_id: str
+) -> int:
+    """Consecutive re-arm passes for one node (diagnostics, never a budget)."""
+
+    waiting = 0
+    for event in events:
+        if str(event.event_type or "") not in {
+            "agent_runtime.host_stage_node_executed",
+            "agent_framework.service_handler_executed",
+        }:
+            continue
+        if not isinstance(event.payload, dict):
+            continue
+        if str(event.payload.get("node_id") or "") != node_id:
+            continue
+        if str(event.run_id or "") != run_id:
+            continue
+        if str(event.payload.get("status") or "").strip().lower() == "waiting_worker":
+            waiting += 1
+        else:
+            waiting = 0
+    return waiting
 
 
 def _host_stage_node_output_signature(state: Any) -> tuple[int, ...]:
@@ -15833,18 +15870,30 @@ def _evaluate_host_stage_node(
         )
     visit_budget = _HOST_STAGE_NODE_VISIT_BUDGETS.get(node_id, 0)
     node_visits = _host_stage_node_visit_count(node_events, run_id=run_id, node_id=node_id)
+    waiting_passes = _host_stage_node_waiting_pass_count(
+        node_events, run_id=run_id, node_id=node_id
+    )
+    # A node whose worker has not reported yet is *waiting*, and a waiting pass
+    # must never be mistaken for progress or for a loop: the graph re-arms the
+    # node every pass while the single run agent is still busy elsewhere (r19
+    # burned the judge's whole budget on six such passes and closed it unjudged).
+    # The wait is bounded by the run's own budgets and by the "no driver"
+    # watchdog; the counter is reported so a stall is still visible.
+    worker_has_not_reported = node_visits == 0 and waiting_passes > 0
     output_signature = _host_stage_node_output_signature(stage_state)
     previous_output_signature = _host_stage_node_last_output_signature(
         node_events, run_id=run_id, node_id=node_id
     )
     repeated_without_new_output = (
         node_id not in _HOST_STAGE_REPEATABLE_WAIT_NODES
+        and not worker_has_not_reported
         and node_visits >= 1
         and previous_output_signature is not None
         and previous_output_signature == output_signature
     )
     visit_budget_exceeded = (
         node_id not in _HOST_STAGE_REPEATABLE_WAIT_NODES
+        and not worker_has_not_reported
         and visit_budget > 0
         and node_visits + 1 > visit_budget
     )
