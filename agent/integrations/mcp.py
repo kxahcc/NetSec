@@ -120,17 +120,18 @@ def mcp_bootstrap_tools() -> list[dict[str, Any]]:
             # netsec://evidence, netsec://artifacts/) because the description only
             # said "netsec:// URI".  A tool that hides its own address space costs
             # turns; name the routes here the same way the reader resolves them.
+            # Short by contract (prompt economy): the supported set is one
+            # tool_detail call away, and a wrong URI returns the list in its
+            # error.  Listing all twelve here pushed this over the <120 char
+            # invariant the orchestrator test pins.
             "description": (
-                "Read a Tool Runtime resource via a plain path or netsec:// URI. "
-                "Supported netsec:// resources: current-context, current-session, tool-inventory, "
-                "tool-registration-templates, skills, knowledge, run-index, event/<id>, evidence/<id>, "
-                "tool-result-envelope/<id>, assets, artifacts/<relative-path>. "
-                "Anything else is not a resource: use tool_search/tool_detail for tool schemas."
+                "Read a runtime resource by netsec:// URI or path. "
+                "Call tool_detail('resource_read') for the supported set."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "uri": {"type": "string", "description": "Resource URI: one of the supported netsec:// resources listed in the tool description, or a plain relative path such as artifacts/runs/<run_id>/evidence/<file>."},
+                    "uri": {"type": "string", "description": "netsec:// resource or a relative path such as artifacts/runs/<run_id>/evidence/<file>."},
                     "mode": {
                         "type": "string",
                         "enum": ["head", "tail", "range", "grep", "jsonpath", "full"],
@@ -154,14 +155,13 @@ def mcp_bootstrap_tools() -> list[dict[str, Any]]:
             # that does not exist ("netsec-node-output-contract").  The registry
             # holds exactly these names.
             "description": (
-                "Load one NetSec Tool Runtime prompt. Available names: netsec-tool-service-brief, "
-                "netsec-evidence-judge-brief, netsec-run-brief, netsec-skill-brief, "
-                "netsec-knowledge-brief, netsec-metasploit-brief, netsec-trace-brief."
+                "Load a Tool Runtime prompt by name. "
+                "Call tool_detail('prompt_get') for the available names."
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "One of the available prompt names listed in the tool description."},
+                    "name": {"type": "string", "description": "Prompt name, e.g. netsec-tool-service-brief."},
                     "reason": {"type": "string", "description": "Why this prompt is needed now."},
                 },
                 "required": ["name", "reason"],

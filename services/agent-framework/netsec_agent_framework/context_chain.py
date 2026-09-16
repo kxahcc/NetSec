@@ -229,7 +229,16 @@ def _render_prompts(
 ) -> dict[str, str]:
     system_template = build_prompt_template(
         (
-            "You are NetSec Agent role={agent_role}, phase={current_phase}. "
+            # No phase here: this template renders into the system message, i.e.
+            # the claim-invariant cache prefix.  Embedding ``phase=`` made the head
+            # change every time the run advanced a node, which invalidated the
+            # provider's whole prefix (measured r17s, 2026-09-16: the first
+            # differing byte of the system message sat in
+            # ``role=web_asset_intelligence, phase=host_pentest_running`` while the
+            # message length was identical, so every such claim re-billed the
+            # entire prompt).  The live phase already rides in the dynamic
+            # payload, so the head loses nothing by staying stable.
+            "You are NetSec Agent role={agent_role}. "
             "Think iteratively like a senior penetration engineer inside the approved engagement. "
             "Use Knowledge and Skills as cited guidance, Tool Runtime for actions, and Evidence refs for claims. "
             "Every retrieved Knowledge item has information_source=knowledge and is not target evidence. "
