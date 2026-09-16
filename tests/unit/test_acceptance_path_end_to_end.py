@@ -195,3 +195,58 @@ def test_a_composite_ref_string_keeps_its_id_clean_and_its_inline_evidence() -> 
     claim_id = "l3c_sensitive_data_exposure:http://h/config/config.inc.php.bak"
     assert claim_id in facts, facts
     assert facts[claim_id]["evidence_refs"] == "ev_tool_1,ev_tool_2"
+
+
+def test_a_platform_ref_citation_resolves_to_the_evidence_it_wraps() -> None:
+    """r21's judge cited ``web_access:<evidence_id>:<tool>:<code>`` and nothing could resolve it.
+
+    The platform derived its own refs from the *event id* while the real evidence
+    ids live in the envelope (``ev_tool_*``, with artifact + hash + target).  The
+    citation is now resolved to the id it wraps, so the ledger can reach the
+    artifact; the raw string stays for auditability.
+    """
+
+    from netsec_control_plane.claim_registry import (
+        platform_ref_evidence_id,
+        verdict_evidence_refs,
+    )
+    from netsec_control_plane.judgement_ledger import ledger_from_events, summarize
+
+    assert (
+        platform_ref_evidence_id("web_access:ev_tool_22caa5af0e41c326776d9fa3:curl_http_probe:200")
+        == "ev_tool_22caa5af0e41c326776d9fa3"
+    )
+    assert platform_ref_evidence_id("web_access:chan-1") == ""
+    assert platform_ref_evidence_id("ev_tool_plain") == ""
+
+    refs = verdict_evidence_refs(
+        {"evidence": "web_access:ev_tool_abc:curl_http_probe:200"}
+    )
+    assert "ev_tool_abc" in refs, refs
+
+    # A verdict written this way still becomes an accepted finding once the class
+    # is declared (the ref is resolvable, so acceptance can cite an artifact).
+    ledger = ledger_from_events(
+        (
+            _channel_opened(with_class=True),
+            _Event(
+                "agent_runtime.tool_loop_turn_recorded",
+                {
+                    "task_id": "task-judge",
+                    "status": "completed",
+                    "metadata": {"host_stage_node": "host_evidence_judge"},
+                    "channel_verdicts": [
+                        {
+                            "channel": CHANNEL,
+                            "verdict": "confirmed",
+                            "class": CLASS,
+                            "evidence_ref": "web_access:ev_tool_abc:curl_http_probe:200",
+                        }
+                    ],
+                },
+            ),
+        )
+    )
+    record = ledger.record_for_claim(CHANNEL)
+    assert record is not None and "ev_tool_abc" in record.evidence_refs
+    assert summarize(ledger)["accepted_finding_claim_count"] == 1

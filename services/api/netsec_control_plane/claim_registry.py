@@ -205,8 +205,46 @@ def verdict_evidence_refs(item: Mapping[str, Any]) -> list[str]:
 
     refs: list[str] = []
     for key in VERDICT_EVIDENCE_KEYS:
-        refs.extend(_split_ref_tokens(item.get(key)))
+        for token in _split_ref_tokens(item.get(key)):
+            # A citation may be a platform ref that *wraps* the evidence id
+            # ("web_access:<evidence_id>:<code>").  Resolving it to the id it
+            # wraps is what lets the ledger/judge reach the artifact; the raw
+            # token is kept after it so the citation stays auditable.
+            wrapped = platform_ref_evidence_id(token)
+            refs.append(wrapped or token)
+            if wrapped and wrapped != token:
+                refs.append(token)
     return list(dict.fromkeys(refs))
+
+
+#: Platform-derived refs look like ``<scheme>:<evidence_id>:<detail...>``.  The
+#: scheme is protocol vocabulary (existence / access), and only the middle token
+#: is an evidence id.
+_PLATFORM_REF_SCHEMES = ("web_access", "web_existence", "web_access_ref", "web_existence_ref")
+
+
+def platform_ref_evidence_id(value: Any) -> str:
+    """The evidence id a platform ref wraps, or ``""`` when it wraps none.
+
+    r21 (2026-09-16): the judge cited ``web_access:ev_tool_…:curl_http_probe:200
+    http://…`` -- a *derived* ref whose evidence id was the only part the ledger
+    could resolve, while the platform's own derivation invented
+    ``web_access:{event_id}:{tool}:{code}`` instead.  Resolving the wrapped id is
+    structure only: it never reads a class or a target out of the name.
+    """
+
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    for scheme in _PLATFORM_REF_SCHEMES:
+        prefix = scheme + ":"
+        if not text.startswith(prefix):
+            continue
+        remainder = text[len(prefix):]
+        token = remainder.split(":", 1)[0].split()[0].strip()
+        if token.startswith(("ev_", "ev_tool_", "toolenv_", "evidence_")):
+            return token
+    return ""
 
 
 def verdict_category(item: Mapping[str, Any]) -> str:
