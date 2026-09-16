@@ -404,3 +404,78 @@ def test_an_ambiguous_abbreviation_is_not_guessed() -> None:
     ]
     signature = run_signature(events)
     assert signature["findings_without_target"] == 1
+
+
+def test_a_binding_inside_the_tool_result_envelope_is_read() -> None:
+    """F38: the reference lives in ``tool_result_envelopes``, not at the top level.
+
+    Measured 2026-09-17: r17s's last target-less finding cited a full evidence id
+    whose binding was recorded -- inside the turn's ``tool_result_envelopes``.  The
+    index only looked at the top-level keys, so the binding was there and unused.
+    """
+
+    events = [
+        _created(["http://h"]),
+        _Event(
+            "agent_runtime.tool_loop_turn_recorded",
+            {
+                "tool_result_envelopes": [
+                    {
+                        "evidence_refs": [
+                            {
+                                "evidence_id": "ev_tool_630893e35f74bd42fca464e4",
+                                "target_binding": {"url": "http://h/", "ip": "10.0.0.1"},
+                            }
+                        ]
+                    }
+                ]
+            },
+        ),
+        _Event(
+            "agent_runtime.tool_loop_turn_recorded",
+            {
+                "metadata": {
+                    "evidence_judgements": [
+                        {
+                            "channel_id": "ch-1",
+                            "class": "security_misconfiguration",
+                            "status": "needs_evidence",
+                            "evidence": ["ev_tool_630893e35f74bd42fca464e4"],
+                        }
+                    ]
+                }
+            },
+        ),
+    ]
+    signature = run_signature(events)
+    assert set(signature["verdicts"]) == {"security_misconfiguration @ http://h/"}
+    assert signature["findings_without_target"] == 0
+
+
+def test_ids_quoted_inside_free_text_are_not_evidence() -> None:
+    """The containers are listed explicitly; a deep walk would invent references."""
+
+    events = [
+        _created(["http://h"]),
+        _Event(
+            "agent_runtime.tool_loop_turn_recorded",
+            {"note": "earlier we used ev_tool_630893e35f74bd42fca464e4 on http://h/"},
+        ),
+        _Event(
+            "agent_runtime.tool_loop_turn_recorded",
+            {
+                "metadata": {
+                    "evidence_judgements": [
+                        {
+                            "channel_id": "ch-1",
+                            "class": "auth",
+                            "status": "needs_evidence",
+                            "evidence": ["ev_tool_630893e35f74bd42fca464e4"],
+                        }
+                    ]
+                }
+            },
+        ),
+    ]
+    signature = run_signature(events)
+    assert signature["findings_without_target"] == 1

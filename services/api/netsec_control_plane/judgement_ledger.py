@@ -528,8 +528,12 @@ def _binding_text(binding: Any) -> str:
 def _evidence_target_index(events: Iterable[Any]) -> dict[str, str]:
     """evidence_id -> the target its recorder bound it to (F36②).
 
-    Read from whatever the event stream records: tool-loop turns and evidence-sync
-    records both carry ``evidence_refs`` with a ``target_binding``.
+    Read from wherever the event stream records it.  A turn carries its evidence in
+    three places and all three matter: the folded ``observation_evidence_refs``, the
+    top-level ``evidence_refs`` (older writers), and -- the one that was missed and
+    left r17s's finding target-less -- ``tool_result_envelopes[*].evidence_refs``,
+    which is where ``build_tool_result_envelope`` actually puts the reference with
+    its ``target_binding``.
     """
 
     index: dict[str, str] = {}
@@ -542,17 +546,40 @@ def _evidence_target_index(events: Iterable[Any]) -> dict[str, str]:
         if isinstance(inner, Mapping):
             bodies.append(inner)
         for body in bodies:
-            for key in ("evidence_refs", "evidence_references"):
-                for ref in body.get(key) or ():
-                    if not isinstance(ref, Mapping):
-                        continue
-                    evidence_id = str(ref.get("evidence_id") or "").strip()
-                    if not evidence_id or evidence_id in index:
-                        continue
-                    text = _binding_text(ref.get("target_binding"))
-                    if text:
-                        index[evidence_id] = text
+            for ref in _iter_evidence_refs(body):
+                evidence_id = str(ref.get("evidence_id") or "").strip()
+                if not evidence_id or evidence_id in index:
+                    continue
+                text = _binding_text(ref.get("target_binding"))
+                if text:
+                    index[evidence_id] = text
     return index
+
+
+#: Containers a recorded turn keeps evidence references in.  Listed explicitly
+#: rather than searched blindly: a deep walk would also pick up ids quoted inside
+#: free text, which is the kind of "found it somewhere" this codebase avoids.
+_EVIDENCE_REF_CONTAINERS: tuple[str, ...] = (
+    "evidence_refs",
+    "evidence_references",
+    "observation_evidence_refs",
+)
+
+
+def _iter_evidence_refs(body: Mapping[str, Any]) -> Iterable[Mapping[str, Any]]:
+    """Every evidence reference one recorded body carries (F38)."""
+
+    for key in _EVIDENCE_REF_CONTAINERS:
+        for ref in body.get(key) or ():
+            if isinstance(ref, Mapping):
+                yield ref
+    for envelope in body.get("tool_result_envelopes") or ():
+        if not isinstance(envelope, Mapping):
+            continue
+        for key in _EVIDENCE_REF_CONTAINERS:
+            for ref in envelope.get(key) or ():
+                if isinstance(ref, Mapping):
+                    yield ref
 
 
 def _target_from_evidence_refs(refs: Sequence[str], targets: Mapping[str, str] | None) -> str:
