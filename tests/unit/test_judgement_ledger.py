@@ -702,3 +702,44 @@ def test_a_family_only_counts_as_a_class_when_it_names_one() -> None:
 
     assert facts["wo_class"]["category"] == "sqli"
     assert "category" not in facts["wo_surface"], "a surface description is not a class"
+
+
+def test_a_work_order_id_merges_into_the_finding_it_references() -> None:
+    """r14 (2026-09-16): the model invented ``wo-auth-login-interface`` as its
+    work-order id while the channel facts lived under ``finding_…``.  The two id
+    spaces never met, so the channel lost its category (11/11 unclassified) and
+    no judge verdict could ever bind (11 registered, 0 judged).  Merging the
+    invented id into the referenced one is what makes the facts and the verdicts
+    land on the same claim.
+    """
+
+    from netsec_control_plane.claim_registry import (
+        channel_registrations,
+        declared_claim_facts,
+    )
+
+    body = {
+        "attack_channels": [
+            {
+                "finding_id": "finding_httpx_login-interface_70fc",
+                "category": "login-interface",
+                "url": "http://192.168.78.1:9100/login.php",
+            }
+        ],
+        "work_orders": [
+            {
+                "work_order_id": "wo-auth-login-interface",
+                "channel": "auth-login-interface",
+                "finding_id": "finding_httpx_login-interface_70fc",
+                "target": "http://192.168.78.1:9100/login.php",
+            }
+        ],
+    }
+
+    facts = declared_claim_facts(body)
+    assert set(facts) == {"finding_httpx_login-interface_70fc"}, "one identity per channel"
+    assert facts["finding_httpx_login-interface_70fc"]["category"] == "login_interface"
+
+    rows = channel_registrations(body)
+    assert [row["claim_id"] for row in rows] == ["finding_httpx_login-interface_70fc"]
+    assert rows[0]["category"] == "login_interface", "the class travels with the channel"

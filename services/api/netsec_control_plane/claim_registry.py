@@ -194,6 +194,50 @@ def _declared_objects(body: Mapping[str, Any]) -> Iterable[Mapping[str, Any]]:
                 yield item
 
 
+#: Keys that point at the channel (Stage 1 finding / candidate) a declared
+#: object belongs to.  A producer that invents its own work-order id still names
+#: the channel it works on; merging the two under the channel's id is what lets
+#: the facts (category, target) and the judge's verdict reach the registered
+#: channel.  Measured r14 (2026-09-16): 11 channels registered, 0 judged,
+#: every one ``unclassified``, because ``work_order_id`` and ``finding_id``
+#: never met.
+_CHANNEL_REF_KEYS: tuple[str, ...] = (
+    "channel_ref",
+    "channel_finding_id",
+    "finding_ref",
+    "finding_id",
+    "candidate_id",
+)
+
+
+def _id_aliases(objects: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    """Map an invented id onto the id it references, when that id is known here.
+
+    Only a reference that *matches an id present in this payload* counts, so a
+    free-form ``channel: "auth-login-interface"`` label can never be promoted
+    into an identity.
+    """
+
+    rows = [item for item in objects if isinstance(item, Mapping)]
+    known = {_first_text(item, _ID_KEYS) for item in rows}
+    known.discard("")
+    aliases: dict[str, str] = {}
+    for item in rows:
+        own = _first_text(item, _ID_KEYS)
+        if not own:
+            continue
+        for key in _CHANNEL_REF_KEYS:
+            raw = item.get(key)
+            for token in _text_list(raw) or _first_text(item, (key,)).replace(",", " ").split():
+                token = token.strip()
+                if token and token in known and token != own:
+                    aliases[own] = token
+                    break
+            if own in aliases:
+                break
+    return aliases
+
+
 def declared_claim_facts(body: Mapping[str, Any]) -> dict[str, dict[str, str]]:
     """Claim id -> the facts the producer declared about it.
 
@@ -226,6 +270,17 @@ def declared_claim_facts(body: Mapping[str, Any]) -> dict[str, dict[str, str]]:
         ).strip()
         if objective:
             row["claim"] = objective
+    # One identity per channel: a work order that names the finding it works on
+    # is merged under that finding's id, so the category the finding carried and
+    # the verdict the judge later writes land on the same claim.
+    aliases = _id_aliases(_declared_objects(body))
+    for alias, canonical in aliases.items():
+        if alias not in facts:
+            continue
+        merged = facts.setdefault(canonical, {})
+        for key, value in facts[alias].items():
+            merged.setdefault(key, value)
+        del facts[alias]
     return facts
 
 
@@ -239,10 +294,16 @@ def registered_claim_ids(body: Mapping[str, Any]) -> dict[str, str]:
     """
 
     declared = declared_claim_facts(body)
+    # A reference written under an invented id resolves to the canonical claim,
+    # so one channel cannot appear twice under two id spaces.
+    aliases = _id_aliases(_declared_objects(body))
     out: dict[str, str] = {}
     for key in REGISTERED_REF_KEYS:
         for ref in _text_list(body.get(key)):
-            out.setdefault(ref, "declared_object" if ref in declared else "ref")
+            canonical = aliases.get(ref, ref)
+            out.setdefault(
+                canonical, "declared_object" if canonical in declared else "ref"
+            )
     for claim_id in declared:
         out.setdefault(claim_id, "declared_object")
     return out
