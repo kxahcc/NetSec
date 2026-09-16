@@ -122,7 +122,9 @@ def load_app_config(path: str | Path) -> AppConfig:
             require_human_gate_for=tuple(str(v) for v in _tuple(run_raw.get("require_human_gate_for"))),
             subagent_fanout_min_channels=int(run_raw.get("subagent_fanout_min_channels", 2)),
             subagent_fanout_max_groups=int(run_raw.get("subagent_fanout_max_groups", 4)),
-            model_routing=bool(run_raw.get("model_routing", False)),
+            # F20: same default as the shipped runtime defaults and the dataclass --
+            # a config that omits the key must not silently turn the model off.
+            model_routing=bool(run_raw.get("model_routing", True)),
             max_llm_turns=int(run_raw.get("max_llm_turns", 16)),
             context_token_budget=int(run_raw.get("context_token_budget", 131072)),
             transcript_compaction_message_threshold=int(run_raw.get("transcript_compaction_message_threshold", 48)),

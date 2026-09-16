@@ -28,7 +28,12 @@ class RunConfig:
     require_human_gate_for: tuple[str, ...] = ()
     subagent_fanout_min_channels: int = 2
     subagent_fanout_max_groups: int = 4
-    model_routing: bool = False
+    # F20: the model proposes the next step at the declared branch points and the
+    # platform validates it against the legal set (with the deterministic route as
+    # the fallback).  The shipped defaults already said ``true``; this dataclass
+    # defaulted to ``false``, so a config that did not mention the key turned the
+    # model off -- the exact "node routing default-off" the item names.
+    model_routing: bool = True
     max_llm_turns: int = 16
     context_token_budget: int = 131072
     transcript_compaction_message_threshold: int = 48
