@@ -3006,6 +3006,31 @@ def _initial_messages_parts(
                     "覆盖缺口（有可承载的输入单元、但没有任何 claim 的类别；供你决定是否开工单）："
                     + _json.dumps(gaps, ensure_ascii=False)[:1200]
                 )
+                # F4: a class count is not actionable; a unit x class row with the
+                # shape of proof that would settle it, the sources it may come from
+                # and the reason it is still open, is.  Deliberately no path, no
+                # payload: those are the target's own facts and the model's job.
+                orders = coverage_gaps.get("work_orders") or []
+                if orders:
+                    guidance_lines.append(
+                        "覆盖作业单（单元 × 类 → 需要什么形状的证据 → 可用来源 → 为什么还没测；"
+                        "**只列要证明什么，不指定路径与载荷**）："
+                        + _json.dumps(orders[:5], ensure_ascii=False)[:2200]
+                    )
+                    shape = coverage_gaps.get("evidence_shape") or {}
+                    if shape.get("vocabulary"):
+                        guidance_lines.append(
+                            "证据形状（结论里要写明你产出的是哪一种）："
+                            + "、".join(str(item) for item in (shape.get("vocabulary") or [])[:10])[:400]
+                            + "；判定按这四问查："
+                            + " / ".join(str(item) for item in (shape.get("questions") or [])[:4])[:500]
+                        )
+                    used = [str(item) for item in (coverage_gaps.get("sources_used_in_this_run") or [])]
+                    guidance_lines.append(
+                        "可用来源："
+                        + "、".join(str(item) for item in (coverage_gaps.get("sources_available") or [])[:6])[:200]
+                        + (f"（本 run 已用过：{'、'.join(used)}）" if used else "（本 run 还一个都没用过）")
+                    )
                 samples = coverage_gaps.get("samples") or []
                 if samples:
                     guidance_lines.append(

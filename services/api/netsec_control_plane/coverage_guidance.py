@@ -17,9 +17,62 @@ from __future__ import annotations
 from typing import Any
 
 
+#: The protocol vocabulary a proof can be *stated* in.  This is not per-class
+#: knowledge: every finding on every target has to answer the same questions, and
+#: the model picks (and states) the shape it will produce.  A class table would be
+#: exactly the kind of narrow, target-shaped rule the design keeps out.
+EVIDENCE_SHAPE_VOCABULARY: tuple[str, ...] = (
+    "readback",
+    "differential",
+    "callback",
+    "cross_identity",
+    "browser_execution",
+    "timing",
+    "impact_readback",
+    "other:<name it>",
+)
+#: Asked of every gap, in order.  Answers are what the Evidence Judge will look
+#: for, whatever the class is called.
+EVIDENCE_SHAPE_QUESTIONS: tuple[str, ...] = (
+    "载荷是否真的进入了这次请求",
+    "观察到的效果是否与这次请求绑定",
+    "效果能否归因（回读/差异/回调/身份对照/浏览器执行/时间差）",
+    "是否绑定到授权范围内的目标",
+)
+#: Where a proof may come from.  The first three are first-party tools; external
+#: MCP tools are reachable through tool_search when the engagement has them.
+SOURCE_KINDS: tuple[str, ...] = ("skill", "knowledge", "online_search", "external_mcp")
+#: Bytes' worth of work orders: enough to act on, small enough to stay cacheable.
+MAX_WORK_ORDERS = 8
+
+_SOURCE_TOOL_PREFIXES: tuple[tuple[str, str], ...] = (
+    ("skill", "skill_"),
+    ("knowledge", "knowledge_"),
+    ("online_search", "online_search"),
+    ("external_mcp", "external_mcp:"),
+)
+
+
+def _source_kinds_used(events: list[Any] | tuple[Any, ...]) -> list[str]:
+    """Which of the four source kinds this run has actually reached for."""
+
+    used: list[str] = []
+    for event in events or ():
+        payload = getattr(event, "payload", None)
+        if not isinstance(payload, dict):
+            continue
+        tool_id = str(payload.get("tool_id") or "")
+        if not tool_id:
+            continue
+        for kind, prefix in _SOURCE_TOOL_PREFIXES:
+            if tool_id.startswith(prefix) and kind not in used:
+                used.append(kind)
+    return used
+
+
 def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]:
     try:
-        from .class_coverage import build_class_coverage, merge_ledger_verdicts
+        from .class_coverage import build_class_coverage, class_unit_map, merge_ledger_verdicts
         from .judgement_ledger import ledger_from_events, summarize
     except Exception:  # noqa: BLE001 - guidance must never block a node
         return {}
@@ -83,10 +136,85 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
                     }
                 )
                 break
+
+    # F4: a coverage reading is only actionable once it names a unit, says what
+    # shape of proof would settle it, where that proof may come from, and why it is
+    # still open.  The classes come from the model's own applicability records when
+    # it made any (A8), and from the floor otherwise -- and that difference is
+    # stated per row rather than flattened.
+    model_classes: dict[tuple[str, str, str, str], list[str]] = {}
+    narrowed: dict[tuple[str, str, str, str], list[str]] = {}
+    for record in ledger.records.values():
+        if record.record_type != "applicability":
+            continue
+        applicability = record.applicability or {}
+        key = (
+            str(applicability.get("endpoint") or ""),
+            str(applicability.get("method") or "GET").upper(),
+            str(applicability.get("location") or "").lower(),
+            str(applicability.get("name") or ""),
+        )
+        classes = [str(item) for item in (applicability.get("classes") or []) if str(item).strip()]
+        if classes:
+            model_classes[key] = classes
+        excluded = [str(item) for item in (applicability.get("narrowed") or []) if str(item).strip()]
+        if excluded:
+            narrowed[key] = excluded
+    units_by_class = class_unit_map(inputs=input_points)
+    source_kinds = _source_kinds_used(events)
+    shape_block = {
+        "vocabulary": list(EVIDENCE_SHAPE_VOCABULARY),
+        "questions": list(EVIDENCE_SHAPE_QUESTIONS),
+    }
+    work_orders: list[dict[str, Any]] = []
+    claimed_classes = {
+        str(name)
+        for name, row in (coverage.get("classes") or {}).items()
+        if int(row.get("claims") or 0)
+    }
+    for row in untried:
+        class_name = str(row["class"])
+        for unit in units_by_class.get(class_name, [])[:3]:
+            key = (
+                unit["endpoint"],
+                unit["method"],
+                unit["location"],
+                unit["name"],
+            )
+            declared = model_classes.get(key)
+            if declared and class_name not in declared:
+                # The model narrowed this unit away from the floor's suggestion:
+                # respect it, and say so (the narrowing is what A8 asked for).
+                continue
+            reasons = ["该类有可承载的输入单元但没有任何 claim（未测）"]
+            if key not in model_classes:
+                reasons.append("该单元还没有适用性判读（地板建议）")
+            if class_name in (narrowed.get(key) or ()):
+                reasons.append("模型曾收窄该单元，模型可自行改判")
+            work_orders.append(
+                {
+                    "unit": dict(unit),
+                    "class": class_name,
+                    "class_basis": "model" if declared else "floor",
+                    "evidence_shape": "unspecified（由你给出并写明）",
+                    "sources": list(source_kinds) or ["skill", "knowledge", "online_search"],
+                    "why_untested": "；".join(reasons),
+                }
+            )
+            if len(work_orders) >= MAX_WORK_ORDERS:
+                break
+        if len(work_orders) >= MAX_WORK_ORDERS:
+            break
     return {
         "untried_classes": untried[:12],
         "untried_class_count": len(untried),
         "samples": samples[:5],
+        "work_orders": work_orders,
+        "work_order_count": len(work_orders),
+        "evidence_shape": shape_block,
+        "sources_available": list(SOURCE_KINDS),
+        "sources_used_in_this_run": source_kinds,
+        "claimed_class_count": len(claimed_classes),
         # Units nobody has judged: the floor says a class applies, but no model
         # applicability record exists, so the honest state is "unreviewed" (not
         # "no class applies").  Asking for the records is what keeps the table
@@ -111,5 +239,9 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
             "收窄必须写出观察事实（如无回显/无 sink/认证态一致），否则视为未判读。"
         ),
         "input_point_count": len(input_points),
-        "note": "这些类别有可承载的输入单元，但没有任何 claim；仅供参考，是否开工单由你决定",
+        "note": (
+            "work_orders 只列「要证明什么 + 可用来源」：单元来自本 run 已记录的输入点，"
+            "形状由你给出（证据形状词汇在 evidence_shape 里）；平台不指定路径/载荷。"
+            "这些是作业单素材，是否开工单仍由你决定"
+        ),
     }

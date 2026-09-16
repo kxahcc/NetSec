@@ -101,6 +101,58 @@ def build_class_coverage(
     }
 
 
+def class_unit_map(
+    *,
+    inputs: Iterable[Mapping[str, Any]] = (),
+    operations: Iterable[Mapping[str, Any]] = (),
+    per_class_limit: int = 3,
+) -> dict[str, list[dict[str, str]]]:
+    """class -> the input units that could carry it, bounded and structural.
+
+    ``build_class_coverage`` reports *how many* units a class has; a work order
+    needs to name at least one of them, otherwise "sqli has 13 units" is not
+    something an agent can act on.  The pairing comes from the same floor table
+    (one source), so this cannot drift from the counts the coverage readings use.
+    """
+
+    rows: dict[str, list[dict[str, str]]] = {}
+    seen: dict[str, set[tuple[str, str, str, str]]] = {}
+    for row in inputs:
+        location = str(row.get("location") or "").strip().lower()
+        endpoint = str(row.get("endpoint") or "").strip()
+        name = str(row.get("name") or "").strip()
+        if not endpoint or not name:
+            continue
+        unit = (endpoint, str(row.get("method") or "GET").upper(), location, name)
+        for class_name in classes_for_input(location):
+            members = seen.setdefault(class_name, set())
+            if unit in members or len(rows.get(class_name, ())) >= max(1, per_class_limit):
+                continue
+            members.add(unit)
+            rows.setdefault(class_name, []).append(
+                {"endpoint": unit[0][:200], "method": unit[1], "location": unit[2], "name": unit[3][:80]}
+            )
+    for row in operations:
+        endpoint = str(row.get("endpoint") or "").strip()
+        if not endpoint:
+            continue
+        unit = (
+            endpoint,
+            str(row.get("method") or "POST").upper(),
+            "operation",
+            str(row.get("effect") or "state_change"),
+        )
+        for class_name in OPERATION_CLASS_FLOOR:
+            members = seen.setdefault(class_name, set())
+            if unit in members or len(rows.get(class_name, ())) >= max(1, per_class_limit):
+                continue
+            members.add(unit)
+            rows.setdefault(class_name, []).append(
+                {"endpoint": unit[0][:200], "method": unit[1], "location": unit[2], "name": unit[3][:80]}
+            )
+    return rows
+
+
 def merge_ledger_verdicts(
     coverage: dict[str, Any],
     accepted_by_class: Mapping[str, Any] | None,

@@ -84,6 +84,23 @@ def test_stage1_stage_guidance_reaches_the_prompt() -> None:
         "unreviewed_unit_count": 3,
         "unreviewed_units": [{"endpoint": "http://h/item", "location": "query", "name": "id"}],
         "request": "请为每个输入单元给出 applicability_records。",
+        # F4: the work order that turns the count into something actionable.
+        "work_orders": [
+            {
+                "unit": {"endpoint": "http://h/item", "method": "GET", "location": "query", "name": "id"},
+                "class": "sqli",
+                "class_basis": "floor",
+                "evidence_shape": "unspecified（由你给出并写明）",
+                "sources": ["skill", "knowledge"],
+                "why_untested": "该类有可承载的输入单元但没有任何 claim（未测）",
+            }
+        ],
+        "evidence_shape": {
+            "vocabulary": ["readback", "differential"],
+            "questions": ["载荷是否真的进入了这次请求", "是否绑定到授权范围内的目标"],
+        },
+        "sources_available": ["skill", "knowledge", "online_search", "external_mcp"],
+        "sources_used_in_this_run": ["knowledge"],
     }
     messages = _initial_messages(
         envelope={"system_prompt": "You are a worker.", "task_prompt": "", "response_contract": {}},
@@ -97,6 +114,10 @@ def test_stage1_stage_guidance_reaches_the_prompt() -> None:
     text = _guidance_text(messages)
     assert "applicability_records" in text
     assert "覆盖缺口" in text
+    # ...and the reading reaches the model as a work order, not as a class count.
+    assert "覆盖作业单" in text
+    assert "http://h/item" in text and "why_untested" in text
+    assert "readback" in text and "可用来源" in text
 
     # The Host-stage key keeps working: same reader, same rendering.
     host_messages = _initial_messages(
