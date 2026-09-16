@@ -317,11 +317,23 @@ def test_an_undrivable_closure_task_is_named_instead_of_left_pending() -> None:
     assert path.endswith("host_report_recovery:update")
     assert "Awaiting a driver" in payload["next_action"]
 
-    # Said once per pending set, not every poll.
+    # Second observation: one bounded automatic attempt, not a silent wait.
     daemon._watch_undrivable_closure_tasks(client, engagement_id="eng-14", tasks=tasks)
-    assert len(client.posts) == 1
+    assert len(client.posts) == 2
+    assert client.posts[1][0].endswith("host_report_recovery:retry")
+
+    # Third: still undrivable, so it becomes an explicit blocker instead of a
+    # state that keeps reading as "in progress".
+    daemon._watch_undrivable_closure_tasks(client, engagement_id="eng-14", tasks=tasks)
+    assert len(client.posts) == 3
+    assert client.posts[2][1]["status"] == "blocked"
+    assert client.posts[2][1]["blockers"] == ["awaiting_driver_after_retry"]
+
+    # Then it stays put: no per-poll churn.
+    daemon._watch_undrivable_closure_tasks(client, engagement_id="eng-14", tasks=tasks)
+    assert len(client.posts) == 3
 
     # An enabled, unpaused pool is itself the driver: nothing to report.
     daemon._last_pool_policy["eng-14"] = (True, False, 0.0)
     daemon._watch_undrivable_closure_tasks(client, engagement_id="eng-14", tasks=tasks)
-    assert len(client.posts) == 1
+    assert len(client.posts) == 3

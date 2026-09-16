@@ -375,6 +375,9 @@ class AgentWorkerDaemon:
         # them the daemon says so instead of leaving "deferred" to read as
         # "in progress".
         self._undrivable_closure_warned: dict[str, tuple[str, ...]] = {}
+        # Per closure task: "" -> annotated -> retried -> blocked.  Keeps the
+        # bounded response to "no driver" idempotent across polls.
+        self._closure_driver_stage: dict[str, dict[str, str]] = {}
         self._UNCLAIMED_READY_WATCHDOG_SECONDS = 180.0
         # Deterministic per-channel subagent fan-out throttle.  The plan itself
         # is idempotent (dispatched categories are read back from the events),
@@ -2270,15 +2273,67 @@ class AgentWorkerDaemon:
         if not pending_ids:
             self._undrivable_closure_warned.pop(engagement_id, None)
             return
-        if self._undrivable_closure_warned.get(engagement_id) == pending_ids:
+        # Staged, bounded response: name it once, then drive it once, then record
+        # it as a blocker.  "未决不得静默" does not mean "silently retry forever":
+        # the retry is one bounded attempt (the completion chain writes the
+        # report, so leaving it pending is worse), and a task that is still
+        # undrivable afterwards becomes an explicit blocker rather than a state
+        # that reads as "in progress".
+        stages = self._closure_driver_stage.setdefault(engagement_id, {})
+        if self._undrivable_closure_warned.get(engagement_id) != pending_ids:
+            self._undrivable_closure_warned[engagement_id] = pending_ids
+            print(
+                f"[daemon] {len(pending_ids)} closure task(s) have no driver in "
+                f"{engagement_id} (pool disabled/paused): {', '.join(pending_ids[:3])}",
+                flush=True,
+            )
+            for task_id in pending_ids[:5]:
+                try:
+                    client.post_json(
+                        (
+                            f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/"
+                            f"tasks/{quote(task_id, safe='')}:update"
+                        ),
+                        {
+                            "actor_id": "embedded_agent_worker",
+                            "status": None,
+                            "next_action": (
+                                "Awaiting a driver: the completion chain runs inside the worker "
+                                "loop, so resume the worker pool (or run this closure node "
+                                "explicitly) to finish it."
+                            ),
+                        },
+                    )
+                    stages[task_id] = "annotated"
+                except Exception:  # noqa: BLE001 - diagnosis must not break the poll.
+                    continue
             return
-        self._undrivable_closure_warned[engagement_id] = pending_ids
-        print(
-            f"[daemon] {len(pending_ids)} closure task(s) have no driver in "
-            f"{engagement_id} (pool disabled/paused): {', '.join(pending_ids[:3])}",
-            flush=True,
-        )
         for task_id in pending_ids[:5]:
+            stage = stages.get(task_id, "")
+            if stage == "blocked":
+                continue
+            if stage == "annotated":
+                # One bounded automatic attempt: the closure chain is what writes
+                # the report, so an undriven one is worth one retry.
+                try:
+                    client.post_json(
+                        (
+                            f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/"
+                            f"tasks/{quote(task_id, safe='')}:retry"
+                        ),
+                        {
+                            "actor_id": "embedded_agent_worker",
+                            "branch_mode": "retry",
+                            "status": "ready",
+                            "reason": "closure task had no driver; one automatic attempt",
+                            "metadata": {"automatic_retry": True, "closure_chain": True},
+                        },
+                    )
+                except Exception:  # noqa: BLE001
+                    continue
+                stages[task_id] = "retried"
+                continue
+            # Already retried and still undrivable: stop pretending it is running.
             try:
                 client.post_json(
                     (
@@ -2287,16 +2342,18 @@ class AgentWorkerDaemon:
                     ),
                     {
                         "actor_id": "embedded_agent_worker",
-                        "status": None,
+                        "status": "blocked",
+                        "blockers": ["awaiting_driver_after_retry"],
                         "next_action": (
-                            "Awaiting a driver: the completion chain runs inside the worker "
-                            "loop, so resume the worker pool (or run this closure node "
-                            "explicitly) to finish it."
+                            "Blocked: the closure chain has no driver (worker pool is "
+                            "disabled/paused) and one automatic retry did not unblock it. "
+                            "Resume the pool or run this closure node explicitly."
                         ),
                     },
                 )
-            except Exception:  # noqa: BLE001 - diagnosis must not break the poll.
+            except Exception:  # noqa: BLE001
                 continue
+            stages[task_id] = "blocked"
 
     def _settle_completed_engagement_pool(
         self,
