@@ -282,10 +282,11 @@ from .report_lifecycle import (
 from .evidence_learning import (
     suggested_learning_summary,
 )
-from .report_self_check import revise_narrative
+from .report_self_check import revise_report
 from .reporting import (
     EngagementReportResponse,
     apply_report_narrative,
+    apply_report_finding_texts,
     build_deterministic_narrative,
     build_engagement_report,
     build_report_writer_workspace_context,
@@ -1727,6 +1728,72 @@ def _report_result_signature(report: EngagementReportResponse) -> str:
             parts.append(section.model_dump_json())
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
 
+
+#: How many finding rows the report writer is asked to describe (F5).
+REPORT_WRITER_FINDING_LIMIT = 8
+#: Fact-bundle keys that exist for the *writer model* only.  The deterministic
+#: fallback takes the narrative facts; handing it the model-only bundle would make
+#: the fallback path fail exactly when it is needed most.
+_WRITER_ONLY_FACT_KEYS = frozenset({"findings"})
+
+
+def _deterministic_report_narrative(
+    report: EngagementReportResponse, facts: dict[str, Any]
+) -> str:
+    """The narrative used when the writer model is unavailable or disabled."""
+
+    return build_deterministic_narrative(
+        response_language=report.response_language,
+        **{key: value for key, value in facts.items() if key not in _WRITER_ONLY_FACT_KEYS},
+    )
+
+
+def _report_writer_findings(by_id: dict[str, Any]) -> list[dict[str, Any]]:
+    """The finding rows the writer must describe, with the platform's baseline.
+
+    Confirmed rows first, then candidates: the writer owns the prose of every row
+    the report publishes, and the baseline fields travel with it so a disagreement
+    (class / CWE / severity) can be put back to the model instead of being decided
+    silently by a table.
+    """
+
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for section_id in ("vulnerability_findings", "host_validation", "web_findings"):
+        section = by_id.get(section_id)
+        if section is None:
+            continue
+        ordered = [
+            item for item in section.items if str(item.get("status") or "").lower() == "confirmed"
+        ] + [item for item in section.items if str(item.get("status") or "").lower() != "confirmed"]
+        for item in ordered:
+            if not isinstance(item, dict):
+                continue
+            finding_id = str(item.get("finding_id") or "").strip()
+            if not finding_id or finding_id in seen:
+                continue
+            seen.add(finding_id)
+            rows.append(
+                {
+                    "finding_id": finding_id,
+                    "target": str(item.get("target") or "")[:200],
+                    "method": str(item.get("method") or "")[:16],
+                    "class_declared": str(item.get("category") or "")[:60],
+                    "cwe_declared": str(item.get("cwe") or "")[:32],
+                    "severity_declared": str(item.get("risk_level") or "")[:16],
+                    "evidence_ids": [
+                        str(entry) for entry in (item.get("evidence_ids") or [])[:3]
+                    ],
+                    "status": str(item.get("status") or ""),
+                }
+            )
+            if len(rows) >= REPORT_WRITER_FINDING_LIMIT:
+                return rows
+        if rows:
+            break
+    return rows
+
+
 def _report_narrative_facts(report: EngagementReportResponse) -> dict[str, Any]:
     """Build the fact bundle for the report narrative from the live report only."""
     by_id = {section.section_id: section for section in report.sections}
@@ -1779,6 +1846,11 @@ def _report_narrative_facts(report: EngagementReportResponse) -> dict[str, Any]:
         "host_run_count": int(report.metrics.get("host_run_count") or 0),
         "completed_host_run_count": int(report.metrics.get("completed_host_run_count") or 0),
         "top_findings": tuple(top_findings),
+        # F5: the writer describes each finding *row* in its own words.  It needs
+        # a stable key to join on and the platform's own baseline for that row, so
+        # a disagreement can be put back to the model instead of being decided by
+        # whichever table happened to be consulted first.
+        "findings": tuple(_report_writer_findings(by_id)),
         # Report/ledger consistency (ledger R10): the narrative must be able to
         # say "these two counts disagree and here is why" instead of presenting a
         # confirmed total that the ledger cannot back.
@@ -5926,10 +5998,7 @@ def _with_report_narrative(live_report: EngagementReportResponse, *, active_mode
     if os.environ.get("NETSEC_REPORT_NARRATIVE") == "0":
         return apply_report_narrative(
             live_report,
-            build_deterministic_narrative(
-                response_language=live_report.response_language,
-                **facts,
-            ),
+            _deterministic_report_narrative(live_report, facts),
         )
     try:
         status = active_model_config_store.get_role_status("host_pentest")
@@ -5983,27 +6052,34 @@ def _with_report_narrative(live_report: EngagementReportResponse, *, active_mode
             )
             return str((result.message or {}).get("content") or "")
 
-        text, narrative_trace = revise_narrative(
+        draft = revise_report(
             facts=facts,
             call_model=_call_model,
             response_language=live_report.response_language,
             report_kind=live_report.report_kind,
         )
+        text, narrative_trace = draft.narrative, draft.trace
         print(
             f"[report-narrative] self-check: {json.dumps(narrative_trace, ensure_ascii=False)}",
             flush=True,
         )
         if not text.strip():
             raise RuntimeError("empty narrative from LLM")
-        return apply_report_narrative(live_report, text)
+        # F5: the model wrote the rows as well; merge them before the narrative so
+        # the markdown render sees one consistent report.
+        report_with_text, finding_report = apply_report_finding_texts(
+            live_report, draft.finding_texts
+        )
+        print(
+            f"[report-narrative] finding texts: {json.dumps(finding_report, ensure_ascii=False)}",
+            flush=True,
+        )
+        return apply_report_narrative(report_with_text, text)
     except Exception as exc:  # noqa: BLE001 - narrative must never break report creation
         print(f"[report-narrative] fallback: {type(exc).__name__}: {exc}", flush=True)
         return apply_report_narrative(
             live_report,
-            build_deterministic_narrative(
-                response_language=live_report.response_language,
-                **facts,
-            ),
+            _deterministic_report_narrative(live_report, facts),
         )
 
 def _write_report_markdown(report: EngagementReportResponse, *, active_settings) -> None:

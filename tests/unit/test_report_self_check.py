@@ -125,11 +125,11 @@ def test_a_good_draft_passes_without_a_revision() -> None:
         facts=FACTS, call_model=fake, response_language="zh-CN", report_kind="results"
     )
     assert narrative == "ok"
-    assert trace == {
-        "facts": trace["facts"],
-        "revisions": 0,
-        "violations": [],
-        "dropped_paragraphs": 0,
-        "paragraphs": 1,
-    }
+    # The narrative half of the trace is exactly this; the trace also carries the
+    # row half (F5: finding_texts / dropped_finding_texts / conflicts_accepted),
+    # which is asserted in tests/unit/test_report_finding_texts.py.
+    assert {
+        key: trace[key]
+        for key in ("revisions", "violations", "dropped_paragraphs", "paragraphs")
+    } == {"revisions": 0, "violations": [], "dropped_paragraphs": 0, "paragraphs": 1}
     assert len(calls) == 1

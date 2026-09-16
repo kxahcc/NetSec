@@ -880,6 +880,81 @@ def apply_report_narrative(report: EngagementReportResponse, narrative: str) -> 
     )
 
 
+#: Row fields the writer model owns (F5).  Everything else on the row -- the
+#: finding id, status, evidence ids, artifact uris, provenance -- is what the
+#: platform proved, and stays exactly as it was.
+_MODEL_ROW_FIELDS: tuple[tuple[str, str], ...] = (
+    ("title", "title"),
+    ("class", "category_label"),
+    ("cwe", "cwe"),
+    ("description", "description"),
+    ("reproduction", "repro"),
+)
+
+
+def apply_report_finding_texts(
+    report: EngagementReportResponse,
+    finding_texts: Mapping[str, Mapping[str, str]] | None,
+) -> tuple[EngagementReportResponse, dict[str, int]]:
+    """Merge model-written finding text into the rendered rows (F5).
+
+    The model owns the prose: title, displayed class, CWE, severity, description
+    and reproduction come from it.  The platform keeps the fallback for anything
+    the model did not write, and keeps every machine-owned field untouched, so a
+    model sentence can never change what the row *is* (its id, status, evidence).
+    """
+
+    texts = {str(key): dict(value) for key, value in (finding_texts or {}).items() if value}
+    applied = {"applied": 0, "unknown": 0, "conflicts": 0}
+    if not texts:
+        return report, applied
+    sections: list[Any] = []
+    for section in report.sections:
+        if section.section_id != "vulnerability_findings":
+            sections.append(section)
+            continue
+        rows: list[Any] = []
+        for item in section.items:
+            row = dict(item) if isinstance(item, Mapping) else item
+            finding_id = str(row.get("finding_id") or "") if isinstance(row, dict) else ""
+            entry = texts.get(finding_id)
+            if not entry or not isinstance(row, dict):
+                rows.append(row)
+                continue
+            for source_key, row_key in _MODEL_ROW_FIELDS:
+                value = str(entry.get(source_key) or "").strip()
+                if value:
+                    row[row_key] = value
+            severity = str(entry.get("severity") or "").strip().lower()
+            if severity in {"critical", "high", "medium", "low", "info"}:
+                if severity != str(row.get("risk_level") or "").strip().lower():
+                    applied["conflicts"] += 1
+                row["risk_level"] = severity
+                row["risk_label"] = _zh_risk_label(severity) if row.get("risk_label") else severity
+                row["risk_basis"] = "model"
+            row["text_source"] = "model"
+            rows.append(row)
+            applied["applied"] += 1
+        sections.append(section.model_copy(update={"items": rows}))
+    updated = report.model_copy(update={"sections": sections})
+    if not applied["applied"]:
+        return report, applied
+    if not str(getattr(report, "markdown", "") or "").strip():
+        # Nothing to keep in sync (a caller that has not rendered yet); the row
+        # fields are still merged.
+        return updated, applied
+    markdown = _markdown_report(updated)
+    return (
+        updated.model_copy(
+            update={
+                "markdown": markdown,
+                "markdown_sha256": hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
+            }
+        ),
+        applied,
+    )
+
+
 _NARRATIVE_HEADING_RE = re.compile(r"^(#{1,6})(\s+)", re.MULTILINE)
 
 
@@ -4766,6 +4841,11 @@ def _markdown_findings_blocks(
                 lines.append(f"- 参数：{item.get('param')}")
             if item.get("impact"):
                 lines.append(f"- 影响：{item.get('impact')}")
+            # F5: the writer model's description is the row's prose; publishing it
+            # is the point of the change (it was stored but never rendered).
+            description = str(item.get("description") or "").strip()
+            if description and description != str(item.get("impact") or "").strip():
+                lines.append(f"- 说明：{description}")
             if item.get("repro"):
                 lines.append(f"- 复现步骤：`{item.get('repro')}`")
             if item.get("poc"):
@@ -4789,6 +4869,9 @@ def _markdown_findings_blocks(
                 lines.append(f"- Parameter: {item.get('param')}")
             if item.get("impact"):
                 lines.append(f"- Impact: {item.get('impact')}")
+            description = str(item.get("description") or "").strip()
+            if description and description != str(item.get("impact") or "").strip():
+                lines.append(f"- Details: {description}")
             if item.get("repro"):
                 lines.append(f"- Reproduction: `{item.get('repro')}`")
             if item.get("poc"):
