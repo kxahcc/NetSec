@@ -4865,6 +4865,54 @@ def _normalized_applicability_records(parsed: dict[str, Any]) -> list[dict[str, 
     return records
 
 
+#: Model-facing output field -> the metadata key the platform lands it under.
+#:
+#: The names differ all over the worker contract (``work_orders`` ->
+#: ``agent_work_orders``, ``hypotheses`` -> ``agent_hypotheses``,
+#: ``skill_draft`` -> ``skill_draft_candidate``, ``services`` ->
+#: ``service_observations``, ``evidence_refs`` -> ``evidence_ref_ids``).  The
+#: loader accepts both names, so nothing breaks visibly -- but anything that
+#: validates or reads the fact by its *asked* name silently sees nothing, which
+#: is how an audit (mine, 2026-09-16) can report "not landed" for a fact that
+#: landed fine under another name.  One table, asserted by a guard, so a future
+#: rename has one place to update and cannot drift unnoticed.
+LANDED_METADATA_KEYS: dict[str, str] = {
+    "work_orders": "agent_work_orders",
+    "attack_work_orders": "agent_work_orders",
+    "hypotheses": "agent_hypotheses",
+    "asset_discoveries": "asset_discoveries_candidate",
+    "discoveries": "asset_discoveries_candidate",
+    "attack_paths": "attack_paths_candidate",
+    "ownership_conclusions": "ownership_conclusions_candidate",
+    "validation_results": "validation_results_candidate",
+    "web_assessment": "web_assessment_candidate",
+    "services": "service_observations",
+    "skill_draft": "skill_draft_candidate",
+    "distillation_basis": "skill_distillation_basis",
+    "evidence_refs": "evidence_ref_ids",
+    "applicability_records": "applicability_records",
+    "skill_contract": "skill_contract",
+    "subagent_usage": "subagent_usage",
+    "channel_verdicts": "channel_verdicts",
+    "candidate_findings": "candidate_findings",
+    "eval_report": "eval_report",
+    "oracle_contracts": "oracle_contracts",
+    "proposed_probe_specs": "proposed_probe_specs",
+    "repair_actions": "repair_actions",
+}
+
+
+def landed_metadata_key(asked: str) -> str:
+    """The metadata key a model-facing field is landed under.
+
+    Read it instead of hand-writing the pair: the two names differ across the
+    contract, and a hand-written pair in a validator is exactly how "the platform
+    asked for X" and "the platform checks X" drifted apart.
+    """
+
+    return LANDED_METADATA_KEYS.get(asked, asked)
+
+
 def _coverage_gaps_from_task(task: dict[str, Any]) -> dict[str, Any]:
     """The coverage-gap guidance this turn was actually given, if any.
 
@@ -4987,7 +5035,7 @@ def _normalize_final_agent_response(
     if isinstance(parsed.get("services"), list):
         metadata["service_observations"] = redact_secrets(parsed["services"])
     if isinstance(parsed.get("work_orders"), list) or isinstance(parsed.get("attack_work_orders"), list):
-        metadata["agent_work_orders"] = redact_secrets(
+        metadata[landed_metadata_key("work_orders")] = redact_secrets(
             parsed.get("work_orders") or parsed.get("attack_work_orders")
         )
     if isinstance(parsed.get("hypotheses"), list):
