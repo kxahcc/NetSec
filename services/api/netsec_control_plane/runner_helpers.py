@@ -786,6 +786,52 @@ _JUDGE_RECORD_KEYS: tuple[str, ...] = (
 )
 
 
+#: Keys a closing self-assessment may use (the contract offers the first spelling;
+#: the rest are the dialects models actually write).
+_SELF_ASSESSMENT_KEYS: tuple[str, ...] = (
+    "node_self_assessment",
+    "self_assessment",
+    "closing_assessment",
+)
+
+
+def _node_self_assessment(parsed: Mapping[str, Any]) -> dict[str, Any]:
+    """The node's own closing assessment (F18/F25), normalised and bounded.
+
+    ``completed`` / ``not_completed`` / ``next_step_suggestion`` / ``confidence``.
+    It is *advisory* -- the evidence rules still decide -- but it is what a repair
+    route should read, because the model knows which of its own sub-goals are
+    unfinished and what it would do next.
+    """
+
+    raw: Any = None
+    for key in _SELF_ASSESSMENT_KEYS:
+        value = parsed.get(key)
+        if isinstance(value, Mapping):
+            raw = value
+            break
+    if raw is None:
+        return {}
+    completed = [str(item)[:200] for item in (raw.get("completed") or ()) if str(item).strip()][:8]
+    not_completed = [str(item)[:200] for item in (raw.get("not_completed") or ()) if str(item).strip()][:8]
+    suggestion = str(raw.get("next_step_suggestion") or raw.get("suggestion") or "").strip()[:400]
+    confidence: float | None = None
+    try:
+        candidate = float(raw.get("confidence"))
+    except (TypeError, ValueError):
+        candidate = None
+    if candidate is not None and 0.0 <= candidate <= 1.0:
+        confidence = round(candidate, 3)
+    if not (completed or not_completed or suggestion or confidence is not None):
+        return {}
+    return {
+        "completed": completed,
+        "not_completed": not_completed,
+        "next_step_suggestion": suggestion,
+        "confidence": confidence,
+    }
+
+
 def _judge_input_records(
     envelope: dict[str, Any],
     task: dict[str, Any],
@@ -856,6 +902,22 @@ JUDGE_ECHO_RULE = (
 #: Nodes that produce or adjudicate claims, so the source behind each claim is
 #: theirs to declare (F6).  Not every node: a node that only observes has nothing
 #: to attribute, and every extra contract line is volatile prompt.
+#: Nodes that can finish work and therefore owe a closing self-assessment (F18/F25).
+#: The proof lanes and the two adjudicating lanes: a node that only observes has no
+#: sub-goals to report.
+SELF_ASSESSMENT_NODES = frozenset(
+    {
+        "web_attack_channel_review",
+        "l2_hypothesis_generation",
+        "l3_safe_validation",
+        "command_primitive_verification",
+        "l4_control_validation",
+        "l5_impact_validation",
+        "host_evidence_judge",
+        "host_repair_reflection",
+    }
+)
+
 SOURCE_USAGE_NODES = frozenset(
     {
         "web_attack_channel_review",
@@ -1221,6 +1283,24 @@ def _node_output_contract_node_variant(
     envelope: dict[str, Any],
     task: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
+    if node_id in SELF_ASSESSMENT_NODES:
+        # F18/F25: a node that can finish (or fail to finish) work states its own
+        # closing assessment.  Advisory by construction -- the evidence rules still
+        # decide -- but it is the honest input for a repair route.
+        base = {
+            **base,
+            "node_self_assessment": {
+                "completed": ["sub-goals this node actually finished"],
+                "not_completed": ["sub-goals it did not finish (this is what a repair route reads)"],
+                "next_step_suggestion": "what you would do next, in one line",
+                "confidence": 0.0,
+            },
+            "node_self_assessment_boundary": (
+                "State your own closing assessment. It is not a verdict: an accepted/degraded "
+                "claim still needs the evidence rules. Do not pad `completed` -- name what the "
+                "recorded evidence supports, and put the rest in `not_completed`."
+            ),
+        }
     if node_id in SOURCE_USAGE_NODES:
         # F6/F13: the claim-producing and claim-adjudicating nodes say which source
         # each claim leaned on, and are told to look things up on demand.  This is
@@ -5437,6 +5517,19 @@ def _normalize_final_agent_response(
     model_next_proposal = str(parsed.get("model_next_proposal") or parsed.get("next_phase_hint") or "").strip()
     if model_next_proposal:
         metadata["model_next_proposal"] = model_next_proposal
+    # F18/F25: the node's own closing assessment.  It is *advisory* -- the evidence
+    # rules still decide -- but it is what a repair route should read, instead of
+    # only a blocker token: the model knows which of its own sub-goals are unfinished
+    # and what it would do next.
+    self_assessment = _node_self_assessment(parsed)
+    if self_assessment:
+        metadata["node_self_assessment"] = self_assessment
+        unfinished = [str(item) for item in self_assessment.get("not_completed") or ()]
+        if unfinished:
+            # The repair reason now cites the model's own statement, so a route that
+            # exists because the node did not finish can be traced to it.
+            metadata["repair_reason"] = f"self_assessment:{unfinished[0]}"[:300]
+            metadata["repair_suggestion"] = str(self_assessment.get("next_step_suggestion") or "")[:300]
     # V2-D B1/B5: persist channel verdicts (evidence-bound refutations) and
     # bare refuted_refs so the finalize-gate WorkspaceState projection can mark
     # refuted channels terminal instead of misreading them as CANDIDATE.
