@@ -52,47 +52,6 @@ def _ledger_files(repo_root: Path) -> list[Path]:
     return sorted((repo_root / "docs" / "v2").glob("台账*.md"))
 
 
-def legacy_receipt_gaps(repo_root: Path) -> list[str]:
-    """Rows in the pre-rule sections whose evidence cell carries no receipt.
-
-    Returned rather than asserted: the migration of the older sections is a
-    separate, per-row judgement (each row needs *its* receipt -- a commit, a test
-    or a reading -- and inventing one would defeat the point).  The test suite
-    prints this list every run so the debt cannot quietly disappear.
-    """
-
-    gaps: list[str] = []
-    for path in _ledger_files(repo_root):
-        lines = path.read_text(encoding="utf-8").splitlines()
-        appendix_start = next(
-            (index for index, line in enumerate(lines) if line.startswith("## 附录")),
-            len(lines),
-        )
-        for number, line in enumerate(lines[:appendix_start], start=1):
-            if not line.startswith("|"):
-                continue
-            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-            if len(cells) < 3:
-                continue
-            status = next((item for item in cells if item.startswith(_STATUSES)), "")
-            if not status:
-                continue
-            status_index = cells.index(status)
-            evidence = cells[status_index + 1] if status_index + 1 < len(cells) else ""
-            if status.startswith("✅") and not (
-                _RECEIPT.search(evidence) or _COMMIT.search(" | ".join(cells))
-            ):
-                gaps.append(f"{path.name}:{number} {cells[0]}: ✅ no receipt in evidence cell")
-            # The verification may be named in the next-step cell ("r12 判据：…").
-            if status.startswith("🟡") and not _VERIFICATION_HINT.search(
-                f"{evidence} {cells[-1]}"
-            ):
-                gaps.append(
-                    f"{path.name}:{number} {cells[0]}: 🟡 evidence cell names no verification"
-                )
-    return gaps
-
-
 def scan(repo_root: Path) -> tuple[bool, list[str]]:
     """Return (applicable, violations)."""
 
@@ -107,14 +66,7 @@ def scan(repo_root: Path) -> tuple[bool, list[str]]:
         # than in the evidence cell; they are migrated separately and their
         # count is reported here so the debt stays visible instead of being
         # silently excused.
-        appendix_start = next(
-            (index for index, line in enumerate(lines) if line.startswith("## 附录")),
-            0,
-        )
         for number, line in enumerate(lines, start=1):
-            legacy = number - 1 < appendix_start
-            if legacy:
-                continue
             if not line.startswith("|"):
                 continue
             cells = [cell.strip() for cell in line.strip().strip("|").split("|")]

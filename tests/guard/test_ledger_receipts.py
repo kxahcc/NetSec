@@ -12,7 +12,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ledger_receipts import scan  # noqa: E402 - sibling module, not a package
-from ledger_receipts import legacy_receipt_gaps  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -23,26 +22,6 @@ def test_every_ledger_status_claim_carries_its_receipt() -> None:
         return  # the ledger is a local document; nothing to check here.
     assert violations == [], "status claims without receipts:\n" + "\n".join(violations)
 
-
-def test_legacy_sections_keep_their_receipt_debt_visible() -> None:
-    """The pre-rule sections are printed every run, not silently excused.
-
-    Asserting zero here would be a lie until the migration is done; hiding the
-    list would be the "make the guard pass" move this project keeps paying for.
-    """
-
-    gaps = legacy_receipt_gaps(REPO_ROOT)
-    if gaps:
-        # Write bytes: a Chinese row rendered to a non-UTF-8 console raises
-        # UnicodeEncodeError and would fail this test for the wrong reason
-        # (measured on a GBK console with -s).
-        import sys as _sys
-
-        out = _sys.stdout.buffer
-        out.write(f"\n[ledger] {len(gaps)} legacy row(s) still need a receipt:\n".encode("utf-8"))
-        for row in gaps[:40]:
-            out.write(f"[ledger]   {row}\n".encode("utf-8"))
-        out.flush()
 
 
 def test_the_guard_flags_a_claim_without_a_receipt(tmp_path: Path) -> None:
