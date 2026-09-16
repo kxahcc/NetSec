@@ -262,3 +262,93 @@ def test_the_ledger_counts_only_finding_claims_per_class() -> None:
     summary = summarize(ledger_from_events(events))
     assert summary["claims_by_class"] == {"sqli": 1}, "only the finding claim counts"
     assert summary["observation_claims_with_class_count"] == {"technology": 1}
+
+
+# --- F36②: a missing target is derived from the cited evidence ---------------
+
+
+def _evidence_ref(evidence_id: str, url: str) -> _Event:
+    return _Event(
+        "agent_runtime.tool_loop_turn_recorded",
+        {"evidence_refs": [{"evidence_id": evidence_id, "target_binding": {"url": url}}]},
+    )
+
+
+def test_a_finding_without_a_declared_target_takes_it_from_its_evidence() -> None:
+    events = [
+        _created(["http://h"]),
+        _evidence_ref("ev_tool_1", "http://h/a?id=1"),
+        _Event(
+            "agent_runtime.tool_loop_turn_recorded",
+            {
+                "metadata": {
+                    "evidence_judgements": [
+                        {
+                            "channel_id": "ch-1",
+                            "class": "sqli",
+                            "status": "needs_evidence",
+                            "evidence": ["ev_tool_1"],
+                        }
+                    ]
+                }
+            },
+        ),
+    ]
+    signature = run_signature(events)
+    assert set(signature["verdicts"]) == {"sqli @ http://h/a?id=1"}
+    assert signature["findings_without_target"] == 0
+    assert signature["unit_identity_complete"] is True
+
+
+def test_evidence_without_a_binding_leaves_the_gap_visible() -> None:
+    events = [
+        _created(["http://h"]),
+        _Event(
+            "agent_runtime.tool_loop_turn_recorded",
+            {"evidence_refs": [{"evidence_id": "ev_tool_1"}]},
+        ),
+        _Event(
+            "agent_runtime.tool_loop_turn_recorded",
+            {
+                "metadata": {
+                    "evidence_judgements": [
+                        {
+                            "channel_id": "ch-1",
+                            "class": "sqli",
+                            "status": "needs_evidence",
+                            "evidence": ["ev_tool_1"],
+                        }
+                    ]
+                }
+            },
+        ),
+    ]
+    signature = run_signature(events)
+    assert signature["findings_without_target"] == 1
+    assert signature["unit_identity_complete"] is False
+
+
+def test_the_target_is_never_read_off_a_name() -> None:
+    """Structure only: a telling channel id must not become the target."""
+
+    events = [
+        _created(["http://h"]),
+        _Event(
+            "agent_runtime.tool_loop_turn_recorded",
+            {
+                "metadata": {
+                    "evidence_judgements": [
+                        {
+                            "channel_id": "http://h/a?id=1-sqli",
+                            "class": "sqli",
+                            "status": "needs_evidence",
+                            "evidence": ["ev_tool_missing"],
+                        }
+                    ]
+                }
+            },
+        ),
+    ]
+    signature = run_signature(events)
+    assert list(signature["verdicts"]) == ["sqli"], "the id is an id, not a target"
+    assert signature["findings_without_target"] == 1

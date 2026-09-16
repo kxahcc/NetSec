@@ -501,6 +501,72 @@ class JudgementLedger(BaseModel):
         return self.records.get(str(claim_id or "").strip())
 
 
+def _binding_text(binding: Any) -> str:
+    """One canonical string for a recorded target binding, or ""."""
+
+    if isinstance(binding, str):
+        return binding.strip()
+    if not isinstance(binding, Mapping):
+        return ""
+    url = str(binding.get("url") or "").strip()
+    if url:
+        return url
+    domain = str(binding.get("domain") or "").strip()
+    if domain:
+        return domain
+    ip = str(binding.get("ip") or "").strip()
+    service = str(binding.get("service") or "").strip()
+    port = binding.get("port")
+    if ip and port:
+        return f"{service + '://' if service else ''}{ip}:{port}"
+    if ip:
+        return ip
+    asset_id = str(binding.get("asset_id") or "").strip()
+    return asset_id
+
+
+def _evidence_target_index(events: Iterable[Any]) -> dict[str, str]:
+    """evidence_id -> the target its recorder bound it to (F36②).
+
+    Read from whatever the event stream records: tool-loop turns and evidence-sync
+    records both carry ``evidence_refs`` with a ``target_binding``.
+    """
+
+    index: dict[str, str] = {}
+    for event in events or ():
+        payload = getattr(event, "payload", None)
+        if not isinstance(payload, Mapping):
+            continue
+        bodies = [payload]
+        inner = payload.get("payload")
+        if isinstance(inner, Mapping):
+            bodies.append(inner)
+        for body in bodies:
+            for key in ("evidence_refs", "evidence_references"):
+                for ref in body.get(key) or ():
+                    if not isinstance(ref, Mapping):
+                        continue
+                    evidence_id = str(ref.get("evidence_id") or "").strip()
+                    if not evidence_id or evidence_id in index:
+                        continue
+                    text = _binding_text(ref.get("target_binding"))
+                    if text:
+                        index[evidence_id] = text
+    return index
+
+
+def _target_from_evidence_refs(refs: Sequence[str], targets: Mapping[str, str] | None) -> str:
+    """The first cited evidence whose recorder bound it to a target."""
+
+    if not targets:
+        return ""
+    for ref in refs or ():
+        text = targets.get(str(ref).strip())
+        if text:
+            return text
+    return ""
+
+
 def _record_from_item(
     item: Mapping[str, Any],
     *,
@@ -510,6 +576,7 @@ def _record_from_item(
     revision: int = 1,
     history: Sequence[Mapping[str, Any]] = (),
     declared_class: str = "",
+    evidence_targets: Mapping[str, str] | None = None,
 ) -> JudgementRecord:
     refs = _refs_of(item)
     shape = infer_evidence_shape(item)
@@ -577,6 +644,12 @@ def _record_from_item(
             or item.get("target_binding")
             or item.get("url")
             or item.get("endpoint")
+            # F36②: the row often names no target.  The evidence it cites was
+            # recorded with a target binding, so the identity is *derived from a
+            # recorded fact*, never guessed from a name: without this the same
+            # target's findings cannot be matched across runs (measured 2026-09-17:
+            # r7 5/5 findings had a target, r21 0/3).
+            or _target_from_evidence_refs(refs, evidence_targets)
             or ""
         )[:400],
         evidence_refs=refs,
@@ -882,6 +955,9 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
     # class only from the turn that happened to write the verdict is how an
     # accepted finding could be filed as an observation.
     declared_classes = _declared_classes_across_events(events)
+    # F36②: the target each evidence record was bound to.  Read once, over the whole
+    # stream, so a verdict written before its evidence sync still gets the binding.
+    evidence_targets = _evidence_target_index(events)
     for event in events:
         event_type = str(
             getattr(event, "event_type", None)
@@ -943,6 +1019,7 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
                     decided_at=decided_at,
                     source=f"{event_type}:{source}",
                     revision=(previous.revision + 1) if previous is not None else 1,
+                    evidence_targets=evidence_targets,
                     history=(
                         (
                             {
