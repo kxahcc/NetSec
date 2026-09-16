@@ -1231,9 +1231,17 @@ class AgentWorkerDaemon:
                 if clean:
                     self._finished_engagements[engagement_id] = time.monotonic()
                     self._idle_streak[engagement_id] = 0
-                    self._settle_completed_engagement_pool(
-                        client, engagement_id=engagement_id, tasks=poll_tasks
-                    )
+                # The settle carries its own guards (no real ready task, no
+                # pending report writer); gating it on `clean` as well meant a
+                # finished run whose only leftovers were closure tasks never
+                # retired its pool -- r15 (2026-09-16) ended with enabled=True and
+                # needed a manual stop, exactly the r8/r9 complaint this exists
+                # for.  Leaving it inside `if clean` also made the "the pool
+                # disables itself once the run reaches a terminal state" message
+                # the pool prints untrue for that shape.
+                self._settle_completed_engagement_pool(
+                    client, engagement_id=engagement_id, tasks=poll_tasks
+                )
                 self._engagement_poll_interval[engagement_id] = (
                     self._FINISHED_ENGAGEMENT_RECHECK_INTERVAL
                     if clean

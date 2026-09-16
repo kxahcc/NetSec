@@ -2801,6 +2801,8 @@ def _initial_messages_parts(
                 if coverage_gaps.get("unreviewed_unit_count"):
                     guidance_lines.append(
                         f"未判读单元：{coverage_gaps['unreviewed_unit_count']} 个输入单元还没有适用性判读。"
+                        "**请对上面列出的每一个单元逐条给出 applicability_records（同一 endpoint/method/location/name 逐字回显），"
+                        "给出多少条就要覆盖多少单元；只判读一部分会被判为契约未完成并重试。**"
                         + str(coverage_gaps.get("request") or "")
                     )
                     unreviewed = coverage_gaps.get("unreviewed_units") or []

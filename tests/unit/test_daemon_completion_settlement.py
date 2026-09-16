@@ -113,6 +113,54 @@ def test_a_running_task_without_a_live_lease_is_closed_on_a_finished_project() -
     assert payload["status"] == "cancelled"
 
 
+def test_a_deferred_closure_task_does_not_keep_the_pool_alive() -> None:
+    """r15 (2026-09-16): a finished run whose only leftovers were closure tasks
+    (evidence judge planned / report recovery deferred) kept ``enabled=True`` and
+    needed a manual stop.  Nothing claimable was left, so the pool must retire
+    itself -- the guards that matter (no real ready task, no pending report
+    writer) are inside the settle, and the extra `clean` gate only ever delayed
+    it.
+    """
+
+    daemon = _daemon()
+    client = _RecordingClient()
+    tasks = (
+        {
+            "task_id": "host_stage.run.eng-15.host_evidence_judge",
+            "status": "planned",
+            "worker_kind": "host_pentest",
+            "metadata": {"source": "host_stage_langgraph_materializer", "execution_owner": "projection_only"},
+        },
+        {
+            "task_id": "host_stage.run.eng-15.host_report_recovery",
+            "status": "deferred",
+            "worker_kind": "host_pentest",
+            "metadata": {"source": "host_stage_langgraph_materializer", "execution_owner": "projection_only"},
+        },
+    )
+
+    daemon._settle_completed_engagement_pool(client, engagement_id="eng-15", tasks=tasks)
+
+    assert len(client.puts) == 1
+    assert client.puts[0][1]["enabled"] is False
+
+    # A pending report writer still postpones it (the fallback runs in the loop).
+    client.puts.clear()
+    daemon._settle_completed_engagement_pool(
+        client,
+        engagement_id="eng-16",
+        tasks=(
+            {
+                "task_id": "task.report.writer.eng-16",
+                "status": "ready",
+                "worker_kind": "report_writer",
+                "metadata": {"report_writer": True},
+            },
+        ),
+    )
+    assert client.puts == []
+
+
 def test_unclaimed_ready_watchdog_reports_once_per_ready_set() -> None:
     daemon = _daemon()
     client = _RecordingClient()

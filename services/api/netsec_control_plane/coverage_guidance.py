@@ -91,13 +91,18 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
         # applicability record exists, so the honest state is "unreviewed" (not
         # "no class applies").  Asking for the records is what keeps the table
         # from being the only decision-maker (review 03 §4.10).
+        # List every unreviewed unit (bounded), not five samples: the ask is
+        # "one record per unit", and r15 showed the model judging 3 of 46 when it
+        # was shown a sample -- it answers the question it can see.  The keys are
+        # what the record must echo, so the model needs all of them, not a taste.
         "unreviewed_units": [
             {
                 "endpoint": str(item.get("endpoint") or "")[:200],
                 "location": str(item.get("location") or ""),
                 "name": str(item.get("name") or "")[:80],
+                "method": str(item.get("method") or "GET").upper(),
             }
-            for item in unreviewed[:5]
+            for item in unreviewed[:40]
         ],
         "unreviewed_unit_count": len(unreviewed),
         "request": (
