@@ -3258,6 +3258,8 @@ def _host_stage_run_entrypoint(
     *,
     requested: str,
     node_task_statuses: Mapping[str, str] | None = None,
+    executed_nodes: Iterable[str] | None = None,
+    decision: dict[str, Any] | None = None,
 ) -> str:
     """Resolve the node a Host graph pass should start from.
 
@@ -3272,15 +3274,46 @@ def _host_stage_run_entrypoint(
     3. a node whose durable runtime task is still pending (ready/running/...);
     4. for a completed node, its deterministic successor (walking forward while
        successors are already completed);
-    5. the recovery projection's pending phase, then the projected phase, as
+    5. **a non-terminal node this run has never executed at all** -- the safety
+       net that stops the terminal fallback from standing in for work nobody has
+       done (r18: a stray phase name as the "latest node" made the resolver jump
+       from channel review to report recovery, skipping existence/access/judge);
+    6. the recovery projection's pending phase, then the projected phase, as
        long as neither is an already-completed node;
-    6. the graph entry point (only when it has not completed yet).
+    7. an unfinished terminal node, but only once nothing else is outstanding;
+    8. the graph entry point (only when it has not completed yet).
+
+    ``decision`` (an optional dict) receives why the node was chosen, so a run's
+    events can answer "who decided to run this" instead of requiring a replay.
     """
 
     node_ids = {node.node_id for node in graph.nodes}
+    graph_order = [node.node_id for node in graph.nodes]
+    # Bound before ``note`` can be called: the requested-node rule returns
+    # before the projection is read, and a closure over an unbound local would
+    # raise instead of recording the decision.
+    latest_node = ""
+    latest_status = ""
+
+    def note(rule: str, node_id: str, **extra: Any) -> str:
+        if decision is not None:
+            decision.clear()
+            decision.update(
+                {
+                    "rule": rule,
+                    "node_id": node_id,
+                    "latest_node": latest_node,
+                    "latest_status": latest_status,
+                    "requested": requested,
+                    **extra,
+                }
+            )
+        return node_id
+
     requested_node = (requested or "auto").strip()
     if requested_node and requested_node not in {"auto", "current"}:
-        return requested_node if requested_node in node_ids else graph.entrypoint
+        chosen = requested_node if requested_node in node_ids else graph.entrypoint
+        return note("requested" if chosen == requested_node else "requested_unknown_fallback", chosen)
     statuses = {
         str(key): str(value or "").strip().lower()
         for key, value in dict(node_task_statuses or {}).items()
@@ -3293,8 +3326,21 @@ def _host_stage_run_entrypoint(
     latest_node = str(state.metadata.get("latest_host_stage_node") or "").strip()
     latest_status = str(state.metadata.get("latest_host_stage_node_status") or "").strip()
     terminal_nodes = set(graph.terminal_nodes or ())
+    executed_order = [
+        str(item).strip() for item in (executed_nodes or ()) if str(item).strip()
+    ]
+    adopted_from_history = False
+    if latest_node not in node_ids and executed_order:
+        # The projection's "latest node" is missing or unusable (r18: a phase
+        # name).  The execution *history* still knows which node ran last, and
+        # its successor is the honest next step -- better than any guess from
+        # the task board, whose planned rows are never updated for nodes the
+        # persistent run agent owns.
+        latest_node = executed_order[-1]
+        latest_status = ""
+        adopted_from_history = True
     if latest_node in node_ids and latest_status == "completed" and latest_node in terminal_nodes:
-        return ""
+        return note("terminal_completed", "")
     if latest_node in node_ids and latest_status in {
         "waiting_user",
         "waiting_worker",
@@ -3303,7 +3349,7 @@ def _host_stage_run_entrypoint(
         "failed",
         "running",
     }:
-        return latest_node
+        return note("resume_latest_non_terminal", latest_node)
     pending_nodes = [
         node_id for node_id, status in statuses.items() if status in pending_statuses and node_id in node_ids
     ]
@@ -3312,12 +3358,20 @@ def _host_stage_run_entrypoint(
     # because it was both "planned" and the latest node, then fell through to
     # "finished" and closed the run mid-flight.  Only a completed/cancelled
     # node is re-entry-protected, never a planned/ready one.
+    #
+    # Pending work is read in *graph order*, not alphabetically: the board is a
+    # set, but the graph is a sequence, and picking the alphabetically first
+    # pending node (`command_primitive_verification` before
+    # `web_existence_validation`) would run the proof loop out of order.
     latest_status_value = statuses.get(latest_node, latest_status)
     latest_is_reentry_protected = latest_status_value in {"completed", "cancelled", "failed"}
-    for node_id in sorted(pending_nodes, key=lambda item: (item == latest_node, item)):
+    pending_nodes.sort(key=lambda item: (item == latest_node, graph_order.index(item) if item in graph_order else len(graph_order)))
+    for node_id in pending_nodes:
         if node_id != latest_node or not latest_is_reentry_protected:
-            return node_id
-    if latest_node in node_ids and latest_status == "completed":
+            return note("pending_task", node_id, pending_nodes=list(pending_nodes))
+    if latest_node in node_ids and latest_status in {"completed", ""} and (
+        latest_status == "completed" or adopted_from_history
+    ):
         successor = latest_node
         for _hop in range(8):
             lg_state = host_stage_state_to_langgraph_state(state)
@@ -3325,26 +3379,51 @@ def _host_stage_run_entrypoint(
             if not successor or successor not in node_ids:
                 break
             if successor not in completed_nodes:
-                return successor
+                return note(
+                    "successor_from_history" if adopted_from_history else "successor",
+                    successor,
+                    from_node=latest_node,
+                )
         latest_node = latest_node
+    # Last-resort safety net (r18): a node this run has never executed is
+    # outstanding work, and jumping past it to the terminal node is how a run
+    # reports "done" without ever validating anything.  Only reached when the
+    # deterministic successor chain could not name a node, and an already
+    # executed node is never re-entered here (that was the r11 loop).
+    if executed_order:
+        executed = set(executed_order)
+        unvisited = [
+            node_id
+            for node_id in graph_order
+            if node_id not in executed
+            and node_id not in completed_nodes
+            and statuses.get(node_id, "") != "cancelled"
+        ]
+        if unvisited:
+            return note("unvisited_node", unvisited[0], unvisited=unvisited[:8])
     for candidate in (
         str(state.metadata.get("recovery_latest_phase") or "").strip(),
         str(state.phase or "").strip(),
     ):
         if candidate and candidate in node_ids and candidate not in completed_nodes and candidate != latest_node:
-            return candidate
+            return note("projected_phase", candidate)
     if graph.entrypoint in completed_nodes:
         # "Entry point completed" is not the same as "run finished": the
         # terminal node has to have run for the run to be over.  When it has
         # not, resume at the first unfinished terminal node so report recovery
         # (and its channel-terminal-state gate) actually executes.
+        #
+        # Before r18 this fallback was reachable while non-terminal nodes had
+        # never run at all; the `unvisited` rule above now owns that case, so
+        # this branch only fires when the run really has nothing left but the
+        # terminal node.
         unfinished_terminals = sorted(
             node_id for node_id in terminal_nodes if node_id not in completed_nodes
         )
         if not unfinished_terminals:
-            return ""
-        return unfinished_terminals[0]
-    return graph.entrypoint
+            return note("finished", "")
+        return note("terminal_fallback", unfinished_terminals[0])
+    return note("entrypoint", graph.entrypoint)
 
 
 def _existing_host_stage_runtime_tasks(
@@ -9825,10 +9904,20 @@ def _sync_host_stage_run_agent_after_graph(
     # Use the node the graph actually executed last (a consumed gate's
     # successor), not the in-request framework phase, which can lag while
     # the ActionRequest completion event is appended after the resume.
+    # ``state.phase`` is a *phase* ("host_pentest"), not a node id, so it is only
+    # a last resort and only when it really names a graph node -- r18 showed the
+    # run agent carrying a phase name as its node, which is the same confusion
+    # that made the entrypoint resolver jump to the terminal node.
+    from .app_helpers import _host_stage_graph_node_ids
+
+    known_nodes = _host_stage_graph_node_ids()
+    phase_fallback = str(state.phase or "").strip()
+    if known_nodes and phase_fallback not in known_nodes:
+        phase_fallback = ""
     current_node = (
         last_executed_node
         or str(state.metadata.get("latest_host_stage_node") or "").strip()
-        or state.phase
+        or phase_fallback
         or "host_context_bootstrap"
     )
     target_blockers: list[str] = []
@@ -17991,6 +18080,7 @@ def _run_host_stage_framework(
     graph_state: dict[str, Any] = dict(host_stage_state_to_langgraph_state(current_state))
     app_config = getattr(runtime, "active_app_config", None)
     graph_state["model_routing_enabled"] = bool(getattr(getattr(app_config, "run", None), "model_routing", False))
+    entrypoint_decision: dict[str, Any] = {}
     entrypoint = _host_stage_run_entrypoint(
         graph,
         current_state,
@@ -18001,6 +18091,37 @@ def _run_host_stage_framework(
         node_task_statuses={
             str(task.node_id): str(task.status) for task in materialization.state.node_tasks
         },
+        # Which nodes have actually executed (cumulative).  A node this run has
+        # never executed is outstanding work; without this the resolver could
+        # only see the *latest* execution and fell back to the terminal node
+        # (r18: channel review -> report recovery, skipping validation).
+        executed_nodes=_host_run_executed_node_ids(
+            engagement_id,
+            run_id,
+            execution_records=[],
+            active_store=runtime.active_store,
+        ),
+        decision=entrypoint_decision,
+    )
+    # Record *why* this pass starts where it does.  r18's run jumped from channel
+    # review to report recovery and nothing in the event stream said who chose
+    # that; a decision without a reason is a defect whether or not it is wrong.
+    pre_events.append(
+        runtime.active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.host_stage_entrypoint_resolved",
+            actor=request.actor_id,
+            run_id=run_id,
+            mission_id=current_state.mission_id,
+            conversation_id=current_state.conversation_id,
+            graph_run_id=current_state.graph_run_id,
+            payload={
+                "schema_version": "netsec.host_stage_entrypoint/1",
+                "run_id": run_id,
+                "reason": request.reason,
+                **entrypoint_decision,
+            },
+        )
     )
     if not entrypoint:
         # No node to run.  That is only a *finished* run when the graph's
@@ -18674,6 +18795,7 @@ def _run_host_stage_framework(
             "blocked_node_count": sum(1 for record in execution_records if record.status == "blocked"),
             "deferred_node_count": sum(1 for record in execution_records if record.status == "deferred"),
             "entrypoint": entrypoint,
+            "entrypoint_rule": str(entrypoint_decision.get("rule") or ""),
         },
         notes=("Host stage graph ran with production service handlers; target-facing Host runtime start remains explicit.",),
     )

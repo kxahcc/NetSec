@@ -29,6 +29,8 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 
 from datetime import datetime, timezone
 
+from functools import lru_cache
+
 from pathlib import Path
 
 from typing import Any, Literal, Sequence
@@ -8893,9 +8895,31 @@ def _sync_host_runs_with_pool_state(
             )
 
 
+@lru_cache(maxsize=1)
+def _host_stage_graph_node_ids() -> frozenset[str]:
+    """The Host subgraph's real node ids (computed once).
+
+    Used to tell "a node ran" from "some task mentioned a name": r18 (2026-09-16)
+    measured a worker report whose ``metadata.host_stage_node`` was
+    ``host_pentest`` -- a *phase*, not a node -- which overwrote
+    ``latest_host_stage_node`` for the rest of the run.  The entrypoint resolver
+    then had no usable latest node and fell through to its terminal-node
+    fallback, so the run jumped from channel review straight to report recovery
+    and never executed existence/access/judge.
+    """
+
+    try:
+        from netsec_agent_framework.host_stage_graph import build_host_pentest_graph_spec
+
+        return frozenset(node.node_id for node in build_host_pentest_graph_spec().nodes)
+    except Exception:  # noqa: BLE001 - a missing framework must not change behaviour
+        return frozenset()
+
+
 def _host_stage_latest_node_execution(events: tuple[AgentEvent, ...]) -> tuple[str, str]:
     latest_node_id = ""
     latest_status = ""
+    known_nodes = _host_stage_graph_node_ids()
     for event in events:
         payload = event.payload if isinstance(event.payload, dict) else {}
         if event.event_type in {"agent_runtime.host_stage_node_executed", "agent_framework.service_handler_executed"}:
@@ -8905,6 +8929,10 @@ def _host_stage_latest_node_execution(events: tuple[AgentEvent, ...]) -> tuple[s
             metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
             node_id = str(metadata.get("host_stage_node") or "").strip()
             status = str(payload.get("status") or "").strip()
+            # A phase name ("host_pentest") is not a node: accepting it made the
+            # projection lose the last real node (r18).
+            if node_id and known_nodes and node_id not in known_nodes:
+                continue
         else:
             continue
         if node_id:

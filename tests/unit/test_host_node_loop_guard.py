@@ -120,10 +120,6 @@ def test_completed_node_resumes_at_its_deterministic_successor() -> None:
     assert entry == "web_existence_validation"
 
 
-def test_successor_map_matches_the_graph_edges() -> None:
-    assert True
-
-
 def test_pending_terminal_node_is_not_short_circuited_as_finished() -> None:
     """r11: host_report_recovery was 'planned' *and* the latest node.
 
@@ -240,3 +236,100 @@ def test_visit_and_output_signature_helpers() -> None:
     assert _host_stage_node_output_signature(
         _state(work_order_refs=("a",), evidence_refs=("e",))
     )[:2] == (1, 0)
+
+
+def test_a_phase_name_is_not_a_node_execution() -> None:
+    """r18 (2026-09-16): the proof-loop worker reported ``host_stage_node: host_pentest``.
+
+    ``host_pentest`` is a *phase*.  Accepting it overwrote
+    ``latest_host_stage_node`` for the rest of the run, so the entrypoint
+    resolver lost the last real node and fell through to its terminal-node
+    fallback -- the run jumped from channel review to report recovery and never
+    executed existence/access/judge (``judged=0``, ``accepted=0``).
+    """
+
+    from types import SimpleNamespace
+
+    from netsec_control_plane.app_helpers import _host_stage_latest_node_execution
+
+    events = (
+        SimpleNamespace(
+            event_type="agent_runtime.worker_reported",
+            payload={
+                "status": "completed",
+                "metadata": {"host_stage_node": "web_attack_channel_review"},
+            },
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.worker_reported",
+            payload={
+                "status": "completed",
+                "metadata": {"host_stage_node": "host_pentest"},
+            },
+        ),
+    )
+    assert _host_stage_latest_node_execution(events) == (
+        "web_attack_channel_review",
+        "completed",
+    )
+
+
+def test_an_unvisited_node_is_never_replaced_by_the_terminal_fallback() -> None:
+    """The safety net for a host run whose "latest node" is unusable.
+
+    With no usable latest node, the entrypoint must still point at the first
+    node the run has never executed -- anything else means the run reports
+    finished without validating.
+    """
+
+    state = _state(work_order_refs=("wo-1",), metadata={})
+    entry = _host_stage_run_entrypoint(
+        build_host_pentest_graph_spec(),
+        state,
+        requested="auto",
+        node_task_statuses={"host_context_bootstrap": "completed"},
+        executed_nodes=("host_context_bootstrap", "web_attack_channel_review"),
+    )
+    assert entry == "web_existence_validation"
+    assert entry != "host_report_recovery"
+
+    # ...and with a usable latest node the deterministic successor still wins.
+    state_with_latest = _state(
+        work_order_refs=("wo-1",),
+        metadata={
+            "latest_host_stage_node": "web_attack_channel_review",
+            "latest_host_stage_node_status": "completed",
+        },
+    )
+    entry = _host_stage_run_entrypoint(
+        build_host_pentest_graph_spec(),
+        state_with_latest,
+        requested="auto",
+        node_task_statuses={"host_context_bootstrap": "completed"},
+        executed_nodes=("host_context_bootstrap", "web_attack_channel_review"),
+    )
+    assert entry == "web_existence_validation"
+
+
+def test_the_entrypoint_records_why_it_chose_a_node() -> None:
+    """A decision without a reason is a defect whether or not it is wrong (r18)."""
+
+    decision: dict = {}
+    state = _state(
+        work_order_refs=("wo-1",),
+        metadata={
+            "latest_host_stage_node": "web_attack_channel_review",
+            "latest_host_stage_node_status": "completed",
+        },
+    )
+    entry = _host_stage_run_entrypoint(
+        build_host_pentest_graph_spec(),
+        state,
+        requested="auto",
+        node_task_statuses={"host_context_bootstrap": "completed"},
+        executed_nodes=("host_context_bootstrap", "web_attack_channel_review"),
+        decision=decision,
+    )
+    assert decision["rule"] == "successor"
+    assert decision["node_id"] == entry == "web_existence_validation"
+    assert decision["from_node"] == "web_attack_channel_review"
