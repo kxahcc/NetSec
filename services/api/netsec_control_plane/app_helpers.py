@@ -8731,6 +8731,13 @@ def _append_web_existence_refs_from_tool_record(
     event_id: str,
     refs: list[str],
 ) -> None:
+    # Anchor the derived ref on the *evidence id* the envelope minted, not on
+    # the event id: the evidence id is what carries artifact_uri + sha256 +
+    # target_binding, so a later citation (judge/report) can resolve it back to
+    # the raw output.  r21 showed the cost of the old anchor: the judge cited
+    # ``web_access:<evidence_id>:…`` while the platform's own derivation emitted
+    # ``web_access:<event_id>:…`` and nothing could be resolved.
+    anchor = _record_evidence_anchor(record) or event_id
     tool_id = str(record.get("tool_id") or "")
     if tool_id not in {"curl_http_probe", "httpx", "httpx_probe", "ffuf_content_discovery"}:
         return
@@ -8742,13 +8749,33 @@ def _append_web_existence_refs_from_tool_record(
         # module a distinct ref so dedupe does not collapse them.
         for name, code in re.findall(r"([A-Za-z0-9_./-]+)\s*\[Status:\s*(\d{3})", summary):
             if code not in {"404", "410"}:
-                refs.append(f"web_existence:{event_id}:{tool_id}:{name}:{code}")
+                refs.append(f"web_existence:{anchor}:{tool_id}:{name}:{code}")
     else:
         # curl/httpx: "HTTP/1.1 302 Found" (or "HTTP/2 200").
         statuses = re.findall(r"HTTP/\d(?:\.\d)?\s+(\d{3})", summary)
         for code in statuses:
             if code not in {"404", "410"}:
-                refs.append(f"web_existence:{event_id}:{tool_id}:{code}")
+                refs.append(f"web_existence:{anchor}:{tool_id}:{code}")
+
+
+def _record_evidence_anchor(record: dict[str, Any]) -> str:
+    """The evidence id a tool record already carries ("" when it carries none).
+
+    Envelopes put it in ``evidence_refs[].evidence_id``; compact records may use
+    ``evidence_ref_ids``.  Only a real evidence id is accepted, so a ref can
+    always be resolved back to an artifact.
+    """
+
+    for ref in record.get("evidence_refs") or ():
+        if isinstance(ref, dict):
+            token = str(ref.get("evidence_id") or "").strip()
+            if token.startswith(("ev_", "ev_tool_", "toolenv_", "evidence_")):
+                return token
+    for raw in record.get("evidence_ref_ids") or ():
+        token = str(raw or "").strip()
+        if token.startswith(("ev_", "ev_tool_", "toolenv_", "evidence_")):
+            return token
+    return ""
 
 
 def _derive_web_existence_refs_from_tool_evidence(
@@ -8801,6 +8828,9 @@ def _append_web_access_refs_from_tool_record(
     decision) and 5xx is an indeterminate server state, so neither becomes an
     access ref. This keeps the derivation protocol-level and target-agnostic.
     """
+    # Same anchor rule as existence: prefer the evidence id the envelope minted
+    # (it carries artifact + hash + target binding) over the event id.
+    anchor = _record_evidence_anchor(record) or event_id
     tool_id = str(record.get("tool_id") or "")
     if tool_id not in {"curl_http_probe", "httpx", "httpx_probe", "ffuf_content_discovery"}:
         return
@@ -8810,12 +8840,12 @@ def _append_web_access_refs_from_tool_record(
     if tool_id == "ffuf_content_discovery":
         for name, code in re.findall(r"([A-Za-z0-9_./-]+)\s*\[Status:\s*(\d{3})", summary):
             if code not in {"404", "410"} and not code.startswith("5"):
-                refs.append(f"web_access:{event_id}:{tool_id}:{name}:{code}")
+                refs.append(f"web_access:{anchor}:{tool_id}:{name}:{code}")
     else:
         statuses = re.findall(r"HTTP/\d(?:\.\d)?\s+(\d{3})", summary)
         for code in statuses:
             if code not in {"404", "410"} and not code.startswith("5"):
-                refs.append(f"web_access:{event_id}:{tool_id}:{code}")
+                refs.append(f"web_access:{anchor}:{tool_id}:{code}")
 
 
 def _derive_web_access_refs_from_tool_evidence(

@@ -9,6 +9,8 @@ for sub in ("packages/contracts", "services/agent-framework", "services/web-inte
     sys.path.insert(0, str(ROOT / sub))
 
 from netsec_control_plane.app_helpers import (  # noqa: E402
+    _append_web_access_refs_from_tool_record,
+    _append_web_existence_refs_from_tool_record,
     _host_stage_command_primitive_refs,
     _derive_web_access_refs_from_tool_evidence,
     _derive_web_existence_refs_from_tool_evidence,
@@ -63,6 +65,37 @@ def test_ffuf_modules_produce_distinct_existence_refs():
     assert len(refs) >= 2
     assert any(":brute:200" in r for r in refs)
     assert any(":captcha:200" in r for r in refs)
+
+def test_derived_refs_anchor_on_the_evidence_id_not_the_event_id() -> None:
+    """r21: the platform derived ``web_access:<event_id>:…`` while the judge cited
+    ``web_access:<evidence_id>:…`` -- two id spaces, so no citation resolved to an
+    artifact.  The evidence id is what carries artifact + hash + target binding.
+    """
+
+    from netsec_control_plane.claim_registry import platform_ref_evidence_id
+
+    envelope = {
+        "tool_id": "curl_http_probe",
+        "summary": "HTTP/1.1 200 OK",
+        "evidence_refs": [{"evidence_id": "ev_tool_abc123"}],
+    }
+    refs: list[str] = []
+    _append_web_access_refs_from_tool_record(envelope, "evt_999", refs)
+    assert refs == ["web_access:ev_tool_abc123:curl_http_probe:200"], refs
+    assert platform_ref_evidence_id(refs[0]) == "ev_tool_abc123"
+
+    existence: list[str] = []
+    _append_web_existence_refs_from_tool_record(envelope, "evt_999", existence)
+    assert existence == ["web_existence:ev_tool_abc123:curl_http_probe:200"], existence
+
+    # A compact record without an evidence id keeps the old anchor, so nothing
+    # regresses for producers that do not carry one.
+    compact: list[str] = []
+    _append_web_access_refs_from_tool_record(
+        {"tool_id": "httpx", "summary": "HTTP/2 200"}, "evt_999", compact
+    )
+    assert compact == ["web_access:evt_999:httpx:200"], compact
+
 
 def test_web_access_refs_derive_generically_from_http_statuses():
     events = (
