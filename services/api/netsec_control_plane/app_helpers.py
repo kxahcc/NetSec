@@ -7610,6 +7610,24 @@ def _host_stage_work_orders_from_events(events: tuple[AgentEvent, ...]) -> tuple
             orders.append(order)
     return tuple(orders)
 
+def _canonical_channel_id_from_order(order: Mapping[str, Any]) -> str:
+    """The identity a work order's channel will be registered under.
+
+    Mirrors the registry's alias rule: a work order that names the finding it
+    works on *is* that finding's channel.  r14 (2026-09-16) failed exactly here
+    -- the model invented ``wo-auth-login-interface`` while the facts (category,
+    target) lived under ``finding_…``, so nothing could bind and no channel was
+    ever judged.  Exposing the same id the registry uses is what makes "echo the
+    id" possible for the model at all.
+    """
+
+    for key in ("finding_id", "channel_finding_id", "channel_ref", "candidate_id"):
+        value = str(order.get(key) or "").strip()
+        if value:
+            return value
+    return str(order.get("id") or order.get("work_order_id") or "").strip()
+
+
 def _host_stage_attack_channels(
     host_run: HostRunRecord,
     events: tuple[AgentEvent, ...],
@@ -7627,6 +7645,7 @@ def _host_stage_attack_channels(
     channels: list[dict[str, Any]] = [
         {
             "finding_id": finding.finding_id,
+            "channel_id": finding.finding_id,
             "title": finding.title,
             "category": finding.category,
             "severity_signal": finding.severity_signal,
@@ -7668,6 +7687,10 @@ def _host_stage_attack_channels(
         channels.append(
             {
                 "finding_id": str(order.get("id") or order.get("work_order_id") or f"work_order:{len(channels)}"),
+                # The id the registry will use, so the model can echo it back
+                # instead of inventing one that can never bind.
+                "channel_id": _canonical_channel_id_from_order(order)
+                or f"work_order:{len(channels)}",
                 "title": str(order.get("objective") or order.get("id") or "L2 attack work order"),
                 "category": category,
                 "severity_signal": "unknown",

@@ -1132,6 +1132,13 @@ def _node_output_contract_node_variant(base: dict[str, Any], node_id: str, envel
                         # registered channel stayed ``unclassified`` and the
                         # depth table fell through to its strictest default.
                         "category": "<vulnerability class: the same vocabulary the ledger uses, e.g. sqli / xss / command_injection / path_traversal / file_upload / open_redirect / idor / ssrf / xxe / jwt>",
+                        # Copy these two verbatim from the attack_channels list:
+                        # `channel_id` is the identity the registry binds the
+                        # verdict to and `category` is the class the depth table
+                        # is keyed by.  Inventing either makes the channel
+                        # unclosable (r14: 11 channels, 0 judged, 0 confirmed).
+                        "channel_id": "<copy `channel_id` verbatim from attack_channels>",
+                        "category": "<copy `category` verbatim from attack_channels>",
                         "channel_finding_id": "candidate:<id> from attack_channels",
                         "channel_url": "exact URL from attack_channels",
                         "channel_type": "surface kind that carries it, e.g. query_param|form|upload|header|cookie|path",
