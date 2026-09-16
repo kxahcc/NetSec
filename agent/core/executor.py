@@ -1506,7 +1506,15 @@ def _tool_exec_failure_feedback(
             "timeout, or listener setup and retry in the same focus/proof loop when appropriate; do not count this "
             "as target attack-path exhaustion by itself."
         ),
-        "repair_guidance": _failure_repair_guidance(failure_class, tool.id, arguments),
+        "repair_guidance": _failure_repair_guidance(
+            failure_class,
+            tool.id,
+            arguments,
+            # F30: a timeout advice that does not know the budget it exceeded is
+            # just "try harder"; carry the numbers the harness itself imposed.
+            effective_timeout=_effective_tool_timeout(tool, arguments),
+            timeout_cap=_tool_max_timeout(tool),
+        ),
     }
     return payload
 
@@ -1546,7 +1554,14 @@ def _tool_failure_class(tool_id: str, status: str, stdout: str, stderr: str) -> 
     return status or "tool_failure"
 
 
-def _failure_repair_guidance(failure_class: str, tool_id: str, arguments: dict[str, Any]) -> list[str]:
+def _failure_repair_guidance(
+    failure_class: str,
+    tool_id: str,
+    arguments: dict[str, Any],
+    *,
+    effective_timeout: int | None = None,
+    timeout_cap: int | None = None,
+) -> list[str]:
     base = [
         "Inspect the stdout/stderr previews and artifact_paths before switching attack surfaces.",
     ]
@@ -1569,10 +1584,36 @@ def _failure_repair_guidance(failure_class: str, tool_id: str, arguments: dict[s
             "If a shell command contains nested double quotes, JSON-escape them or move the logic into a script file.",
         ]
     if failure_class == "timeout_interactive":
-        return base + [
+        # F30: the tool-level numbers first, then the generic options.  A timeout
+        # is a statement about the *budget*, so the budget has to be in the text.
+        numbers = (
+            [
+                f"{tool_id} ran past the {effective_timeout}s budget this call was given "
+                f"(this tool's cap is {timeout_cap}s)."
+            ]
+            if effective_timeout
+            else []
+        )
+        return base + numbers + [
+            "Raise timeout_seconds (up to the cap) only if the stream shows progress; otherwise narrow the invocation "
+            "so the same question fits the budget.",
             "Assume the command may be waiting for input or a foreground server; rerun with background=true, timeout_seconds, stdin, or noninteractive env.",
             "For long listeners, use kali_bash_exec background jobs and inspect them with kali_bash_status.",
             "Set GIT_TERMINAL_PROMPT=0, PIP_NO_INPUT=1, and other noninteractive flags when installing or cloning.",
+        ]
+    if failure_class == "timeout":
+        numbers = (
+            [
+                f"{tool_id} ran past the {effective_timeout}s budget this call was given "
+                f"(this tool's cap is {timeout_cap}s)."
+            ]
+            if effective_timeout
+            else []
+        )
+        return base + numbers + [
+            "If the stream shows progress, raise timeout_seconds within the cap or run the scan as a background job "
+            "and poll it; if it shows no progress, treat this as \"this tool cannot answer inside the budget\" and "
+            "use another capability for the same question.",
         ]
     return base + [
         f"Repair or replace the {tool_id} invocation with materially changed arguments if retrying.",

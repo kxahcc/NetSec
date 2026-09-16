@@ -227,6 +227,27 @@ def test_project_report_stage_rollup_and_narrative_fallback(monkeypatch) -> None
     sections = {section["section_id"]: section for section in payload["sections"]}
     assert "stage_reports" in sections, list(sections)
     assert sections["stage_reports"]["items"], "project report should roll up stage reports"
+    # F19: the "why did this run look like this" readings have to reach the report
+    # too, not only the side tools -- a reading nobody publishes is a reading the
+    # operator cannot use, and a *missing* zero is not the same as a measured zero.
+    metrics = payload["metrics"]
+    for key in (
+        "model_route_decision_count",
+        "model_proposal_recovered_count",
+        "platform_limitation_total",
+        "platform_limitation_counts",
+        "tool_failure_count",
+        "tool_failure_repaired_count",
+        "tool_failure_repeated_count",
+        "tool_failure_no_retry_count",
+        "tool_failure_repaired_ratio",
+        "tool_failure_by_class",
+        "tool_failure_class_mismatch_count",
+        "dialect_rows_seen",
+        "dialect_rows_illegal",
+        "dialect_normalization_rate",
+    ):
+        assert key in metrics, key
 
     draft = client.post(
         f"/engagements/{eng_id}/reports:draft",

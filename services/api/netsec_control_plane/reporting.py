@@ -47,6 +47,10 @@ from .knowledge_usage import build_knowledge_usage
 from .applicability import build_applicability, summarize_applicability
 from .class_coverage import classes_for_input
 from .subagent_lifecycle import collect_subagents, summarize_subagents
+from .dialect_reading import summarize_dialect
+from .model_participation import summarize_model_participation
+from .platform_limitations import summarize_platform_limitations
+from .tool_failure_repair import summarize_tool_failures
 from .judgement_ledger import (
     CLAIM_KIND_FINDING as LEDGER_KIND_FINDING,
     STATUS_ACCEPTED as LEDGER_STATUS_ACCEPTED,
@@ -713,6 +717,44 @@ def build_engagement_report(
     metrics["subagent_never_executed_count"] = _subagents["subagent_never_executed_count"]
     metrics["subagent_results_reported_count"] = _subagents["subagent_results_reported_count"]
     metrics["unconsumed_subagent_result_count"] = _subagents["unconsumed_subagent_result_count"]
+    # F19: the readings that say *why* a run looked the way it did -- was the model
+    # asked where it could be asked, was it held back and for what reason, did its
+    # tool failures get repaired, and did the contract speak the model's language?
+    # Each one is a fact with its reason attached; none of them is a gate.
+    _participation = summarize_model_participation(events)
+    metrics["model_route_decision_count"] = _participation["model_route_decision_count"]
+    # The report metrics are scalars by contract; the per-node breakdown travels
+    # as JSON so nothing is lost and the field stays a string.
+    metrics["model_route_decision_points"] = json.dumps(
+        _participation["model_route_decision_points"], ensure_ascii=False, sort_keys=True
+    )
+    metrics["model_proposal_present_count"] = _participation["model_proposal_present_count"]
+    metrics["model_proposal_absent_count"] = _participation["model_proposal_absent_count"]
+    metrics["model_proposal_illegal_count"] = _participation["model_proposal_illegal_count"]
+    metrics["model_proposal_recovered_count"] = _participation["model_proposal_recovered_count"]
+    _limitations = summarize_platform_limitations(events)
+    metrics["platform_limitation_total"] = _limitations["platform_limitation_total"]
+    metrics["platform_limitation_counts"] = json.dumps(
+        _limitations["platform_limitation_counts"], ensure_ascii=False, sort_keys=True
+    )
+    _tool_failures = summarize_tool_failures(events)
+    metrics["tool_failure_count"] = _tool_failures["tool_failure_count"]
+    metrics["tool_failure_repaired_count"] = _tool_failures["tool_failure_repaired_count"]
+    metrics["tool_failure_repeated_count"] = _tool_failures["tool_failure_repeated_count"]
+    metrics["tool_failure_no_retry_count"] = _tool_failures["tool_failure_no_retry_count"]
+    metrics["tool_failure_repaired_ratio"] = _tool_failures["tool_failure_repaired_ratio"]
+    metrics["tool_failure_by_class"] = json.dumps(
+        _tool_failures["tool_failure_by_class"], ensure_ascii=False, sort_keys=True
+    )
+    metrics["tool_failure_class_mismatch_count"] = _tool_failures[
+        "tool_failure_class_mismatch_count"
+    ]
+    _dialect = summarize_dialect(events)
+    metrics["dialect_rows_seen"] = _dialect["dialect_rows_seen"]
+    metrics["dialect_rows_illegal"] = _dialect["dialect_rows_illegal"]
+    metrics["dialect_normalization_rate"] = json.dumps(
+        _dialect["dialect_normalization_rate"], ensure_ascii=False, sort_keys=True
+    )
     # Report vs ledger consistency (review 01 §5.1 / ledger R10).  The two sets
     # are not forced equal yet -- a row may predate the ledger and a ledger claim
     # may be an observation the findings section correctly excludes -- so the

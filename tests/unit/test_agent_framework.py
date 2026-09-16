@@ -1748,6 +1748,30 @@ def test_worker_runner_classifies_missing_required_argument_as_tool_misuse() -> 
     assert _failure_category_for_output(output) == "tool_misuse"
 
 
+def test_worker_runner_trusts_a_timeout_status_over_the_output_text() -> None:
+    """F41: r11's three nuclei timeouts were filed as ``dependency_missing``.
+
+    The output mentioned "not found", and the text rules scanned that before they
+    scanned "timeout" -- so the model was told to install a dependency instead of
+    being told the call ran past its budget.  The status is a fact; the text is a
+    guess.
+    """
+
+    output = ToolOutput(
+        tool_id="nuclei_fingerprint",
+        command=("nuclei",),
+        status="timeout",
+        returncode=None,
+        stdout="[INF] templates not found at /root/nuclei-templates",
+        stderr="context deadline exceeded",
+        started_at="2026-09-15T02:40:00Z",
+        ended_at="2026-09-15T02:41:31Z",
+        summary="Timed out after 91s",
+    )
+
+    assert _failure_category_for_output(output) == "timeout"
+
+
 def test_worker_steering_poll_detects_session_pause_across_conversations() -> None:
     from netsec_control_plane.agent_worker_runner import _poll_operator_steering_messages
 

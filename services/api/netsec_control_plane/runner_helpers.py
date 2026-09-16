@@ -6514,18 +6514,27 @@ def _failure_category_for_output(output: ToolOutput) -> str | None:
     }
     if status in status_categories:
         return status_categories[status]
+    # The executor's status is a *fact about the call*; scanning the output text is
+    # a guess about it.  Facts win (F41): r11's three nuclei timeouts were filed as
+    # ``dependency_missing`` because "not found" was scanned before "timeout", and
+    # the model was then told to install a dependency instead of being told the
+    # call ran past its budget.
+    if status in {"timeout", "timed_out"}:
+        return "timeout"
+    if status == "missing_binary":
+        return "dependency_missing"
+    if status == "invalid_arguments":
+        return "tool_misuse"
     text = f"{output.stderr}\n{output.stdout}\n{output.summary}".lower()
     rules = (
         (("external_mcp_server_offline",), "external_mcp_server_offline"),
         (("missing required argument", "invalid tool arguments"), "tool_misuse"),
+        (("timeout",), "timeout"),
         (("missing", "not found"), "dependency_missing"),
         (("scope", "policy", "blocked"), "policy_blocked"),
         (("sudo: a terminal is required", "a password is required", "sudo: a password is required"), "sudo_password_required"),
-        (("timeout",), "timeout"),
         (("argument", "schema"), "tool_misuse"),
     )
-    if status == "invalid_arguments":
-        return "tool_misuse"
     for tokens, category in rules:
         if any(token in text for token in tokens):
             return category

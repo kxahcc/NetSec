@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from agent.core.executor import ToolExecutor
+from agent.core.executor import _failure_repair_guidance
 from agent.core.models import Decision, PolicyDecision, Scope, ToolCall
 from agent.core.parsers import parse_tool_output
 from agent.core.policy import PolicyEngine
@@ -2678,3 +2679,32 @@ def test_passive_enumeration_refuses_an_ip_literal() -> None:
             _build_subfinder_passive(tool, {"domain": bad})
         with pytest.raises(ToolExecutionError, match="needs a domain name"):
             _build_amass_passive(tool, {"domain": bad})
+
+
+def test_a_timeout_repair_says_which_budget_it_exceeded() -> None:
+    """F30: "retry differently" is useless advice without the numbers."""
+
+    guidance = _failure_repair_guidance(
+        "timeout",
+        "nuclei_fingerprint",
+        {},
+        effective_timeout=180,
+        timeout_cap=900,
+    )
+    assert any("nuclei_fingerprint" in item and "180s" in item for item in guidance)
+
+    # An interactive-tool timeout gets the same numbers plus the stdin/background
+    # options, because that is the other way that budget gets spent.
+    interactive = _failure_repair_guidance(
+        "timeout_interactive",
+        "kali_bash_exec",
+        {},
+        effective_timeout=120,
+        timeout_cap=360,
+    )
+    assert any("120s" in item for item in interactive)
+    assert any("background" in item for item in interactive)
+
+    # Without budget numbers the advice must not pretend to know them.
+    bare = _failure_repair_guidance("timeout", "nuclei_fingerprint", {})
+    assert not any("ran past" in item for item in bare)
