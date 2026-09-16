@@ -183,3 +183,49 @@ def test_model_applicability_records_survive_the_write_path() -> None:
     assert summary["applicability_record_count"] == 1
     assert summary["model_authored_unit_count"] == 1
     assert summary["zero_model_units_run"] is False
+
+
+def test_the_platform_records_what_it_loaded_even_without_a_model_contract() -> None:
+    """r13/r14 (2026-09-16): ``skill_contract 0 turn(s)`` while skills *were*
+    loaded, because the ledger only ever saw the model's own contract.  The
+    platform now states what it made available/loaded and marks the model's part
+    explicitly absent, so the reading is honest instead of silently zero, and
+    "no model participation" stays visible through ``decided_by``.
+    """
+
+    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+
+    out = _normalize_final_agent_response(
+        {"status": "completed", "summary": "did the work"},
+        message={"role": "assistant", "content": ""},
+        envelope={
+            "response_language": "en-US",
+            "context_refs": {"skill_refs": ["wstg-info-01"]},
+        },
+        task={"worker_kind": "web_surface", "metadata": {}},
+    )
+
+    contract = out["metadata"]["skill_contract"]
+    assert contract["decided_by"] == "platform"
+    assert contract["loaded"] == ["wstg-info-01"]
+    assert contract["recommended"] == []
+    assert "did not emit" in contract["note"]
+
+    # A model-authored contract is never overwritten by the platform's.
+    model_out = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "did the work",
+            "skill_contract": {
+                "required": ["web"],
+                "recommended": [{"skill": "wstg-info-01", "basis": "fingerprint"}],
+                "loaded": ["wstg-info-01"],
+                "rejected": [],
+                "decided_by": "model",
+            },
+        },
+        message={"role": "assistant", "content": ""},
+        envelope={"response_language": "en-US"},
+        task={"worker_kind": "web_surface", "metadata": {}},
+    )
+    assert model_out["metadata"]["skill_contract"]["decided_by"] == "model"

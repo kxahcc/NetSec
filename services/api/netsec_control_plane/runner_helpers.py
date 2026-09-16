@@ -1131,14 +1131,13 @@ def _node_output_contract_node_variant(base: dict[str, Any], node_id: str, envel
                         # work orders with ``family`` but no class, so every
                         # registered channel stayed ``unclassified`` and the
                         # depth table fell through to its strictest default.
-                        "category": "<vulnerability class: the same vocabulary the ledger uses, e.g. sqli / xss / command_injection / path_traversal / file_upload / open_redirect / idor / ssrf / xxe / jwt>",
                         # Copy these two verbatim from the attack_channels list:
                         # `channel_id` is the identity the registry binds the
                         # verdict to and `category` is the class the depth table
                         # is keyed by.  Inventing either makes the channel
                         # unclosable (r14: 11 channels, 0 judged, 0 confirmed).
                         "channel_id": "<copy `channel_id` verbatim from attack_channels>",
-                        "category": "<copy `category` verbatim from attack_channels>",
+                        "category": "<copy `category` verbatim from attack_channels; the vulnerability class the depth table is keyed by>",
                         "channel_finding_id": "candidate:<id> from attack_channels",
                         "channel_url": "exact URL from attack_channels",
                         "channel_type": "surface kind that carries it, e.g. query_param|form|upload|header|cookie|path",
@@ -4964,6 +4963,30 @@ def _normalize_final_agent_response(
     applicability_records = _normalized_applicability_records(parsed)
     if applicability_records:
         metadata["applicability_records"] = redact_secrets(applicability_records)
+    # Skill contract: the ledger reads ``metadata.skill_contract``, and only the
+    # model ever wrote it -- so a turn where the model stayed quiet produced no
+    # record at all and the reading was a silent zero (r13/r14: "0 turn(s)
+    # carried a skill_contract" while skills were actually loaded).  The platform
+    # states what it made available and loaded; the model's recommendation and
+    # rejection stay explicitly absent instead of being implied.  `decided_by`
+    # keeps the two apart so "no model participation" is still visible.
+    model_contract = parsed.get("skill_contract")
+    if not isinstance(model_contract, dict) and isinstance(parsed.get("metadata"), dict):
+        nested = parsed["metadata"].get("skill_contract")
+        model_contract = nested if isinstance(nested, dict) else None
+    if isinstance(model_contract, dict):
+        metadata["skill_contract"] = redact_secrets(model_contract)
+    else:
+        context_refs = envelope.get("context_refs") if isinstance(envelope.get("context_refs"), dict) else {}
+        loaded = list(_strings(context_refs.get("skill_refs")))
+        metadata["skill_contract"] = {
+            "required": [],
+            "recommended": [],
+            "loaded": loaded,
+            "rejected": [],
+            "decided_by": "platform",
+            "note": "the model did not emit a skill contract this turn",
+        }
     refuted_refs = _strings(parsed.get("refuted_refs"))
     if refuted_refs:
         metadata["refuted_refs"] = list(refuted_refs)
