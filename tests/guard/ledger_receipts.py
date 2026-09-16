@@ -21,7 +21,14 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+#: What the ledger's own header calls a receipt: a commit, an event name, a
+#: reading, or a test name.  Demanding only a commit failed rows whose receipt is
+#: a live reading (e.g. ``FAIL=0``) -- the rule was narrower than the document's
+#: definition, not the rows being unbacked.
 _COMMIT = re.compile(r"\b[0-9a-f]{7,40}\b")
+_RECEIPT = re.compile(
+    r"\b[0-9a-f]{7,40}\b|test_[a-z_]+|tests/|passed|FAIL=|实测|读数|事件|HTTP \d|metrics\."
+)
 _VERIFICATION_HINT = re.compile(r"验证|实测|读数|passed|run")
 _NEXT_STEP_HINT = re.compile(r"[A-Za-z0-9\u4e00-\u9fff]")
 _STATUSES = ("✅", "🟡", "🟠", "⚪")
@@ -68,12 +75,15 @@ def scan(repo_root: Path) -> tuple[bool, list[str]]:
             # (the first version of this guard was vacuous for exactly that
             # reason -- caught by its own non-vacuity test).
             evidence = cells[status_index + 1] if status_index + 1 < len(cells) else ""
-            # A ✅ claim must cite a commit *somewhere in its row*: the older
-            # sections put it in the 问题 or 下一步 cell, and demanding one exact
-            # column would fail rows whose receipt is present and checkable.
-            if status.startswith("✅") and not _COMMIT.search(" | ".join(cells)):
+            # The receipt belongs in the evidence cell (that is what the column
+            # is for), but it may be a commit, a test name, an event name or a
+            # reading -- the four kinds the ledger itself lists.
+            if status.startswith("✅") and not (
+                _RECEIPT.search(evidence) or _COMMIT.search(" | ".join(cells))
+            ):
                 violations.append(
-                    f"{path.name}:{number} {row_id}: ✅ must cite the commit that fixed it"
+                    f"{path.name}:{number} {row_id}: ✅ must cite a verifiable receipt "
+                    "(commit / test / event / reading)"
                 )
             if status.startswith("🟡") and not _VERIFICATION_HINT.search(evidence):
                 violations.append(

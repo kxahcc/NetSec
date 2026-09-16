@@ -8309,7 +8309,17 @@ def _runtime_worker_pool_status(engagement_id: str, *, active_model_config_store
         next_action = "Enable the worker pool after confirming scope, quotas and safe worker policy."
     elif policy.paused:
         desired_state = "paused"
-        next_action = "Resume the worker pool or run a forced manual tick after reviewing pending blockers."
+        # Name the pending work: "paused" with tasks queued is a different
+        # operator situation from "paused and empty", and the old sentence made
+        # both read the same.  Measured r13 (2026-09-16): a paused pool holding a
+        # deferred closure task looked like an idle project.
+        waiting_tasks = len(open_tasks) if open_tasks else 0
+        next_action = (
+            f"Paused: {waiting_tasks} task(s) are waiting for a driver. Resume the worker "
+            "pool (or run a forced manual tick) to continue them."
+            if waiting_tasks
+            else "Resume the worker pool or run a forced manual tick after reviewing pending blockers."
+        )
     elif expired_lease_count:
         desired_state = "running"
         next_action = "Run a worker-pool tick to auto-reap expired leases, then retry/resume affected tasks from the Session Cockpit."
