@@ -780,6 +780,7 @@ def _registration_record(
     decided_at: str,
     revision: int,
     history: Sequence[Mapping[str, Any]] = (),
+    evidence_targets: Mapping[str, str] | None = None,
 ) -> JudgementRecord:
     """The record an *opening* writes: not a verdict, an obligation.
 
@@ -812,7 +813,17 @@ def _registration_record(
         claim_kind=claim_kind,
         claim_class=category,
         claim=str(registration.get("claim") or ""),
-        target=str(registration.get("target") or ""),
+        # F36②: an opening carries the same identity obligation as a verdict.  The
+        # declaration's own target/url/endpoint comes first, then the target the
+        # cited evidence was recorded with -- r21's channel_registration row cited
+        # evidence that carried a full binding while the record named no target.
+        target=str(
+            registration.get("target")
+            or registration.get("url")
+            or registration.get("endpoint")
+            or _target_from_evidence_refs(evidence_refs, evidence_targets)
+            or ""
+        )[:400],
         evidence_refs=evidence_refs,
         status=status,
         depth=DEPTH_EVIDENCE_ONLY,
@@ -866,6 +877,7 @@ def _ingest_channel_registrations(
     event_type: str,
     task_id: str,
     decided_at: str,
+    evidence_targets: Mapping[str, str] | None = None,
 ) -> None:
     """Record every claim this payload opened or declared, short of a verdict.
 
@@ -917,6 +929,7 @@ def _ingest_channel_registrations(
             task_id=task_id,
             decided_at=decided_at,
             revision=(previous.revision + 1) if previous is not None else 1,
+            evidence_targets=evidence_targets,
             history=history,
         )
 
@@ -1010,6 +1023,7 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
             event_type=event_type,
             task_id=task_id,
             decided_at=decided_at,
+            evidence_targets=evidence_targets,
         )
         # Judge-node verdicts ride in the same list: they are this run's
         # judgements (see ``judge_node_judgements``), so they get the same
