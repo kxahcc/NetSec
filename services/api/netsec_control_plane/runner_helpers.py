@@ -5354,6 +5354,11 @@ def _structured_refs_from_response(
         "checkpoint_refs": [],
         "resume_plan_refs": [],
         "failure_attribution_refs": [],
+        #: The declaring part of every ref object the model wrote (id + class +
+        #: target + evidence).  Kept so the id is not the only thing that
+        #: survives: without it a ref-only declaration leaves the channel
+        #: unclassified (r19: 25 of 32 channels).
+        "declared_claim_objects": [],
     }
     for key in ("hypothesis_refs", "candidate_finding_refs", "l2_refs"):
         refs["hypothesis_refs"].extend(_ref_strings(parsed.get(key)))
@@ -5476,9 +5481,24 @@ def _structured_refs_from_response(
             refs[ref_key].extend(nested)
     for key in ("poc_strategy_refs", "poc_refs", "strategy_refs"):
         refs["poc_strategy_refs"].extend(_ref_strings(parsed.get(key)))
+        refs["declared_claim_objects"].extend(_ref_object_facts(parsed.get(key)))
     refs["command_primitive_refs"].extend(_ref_strings(parsed.get("command_primitive_refs")))
     refs["l4_control_refs"].extend(_ref_strings(parsed.get("l4_control_refs")))
     refs["l5_impact_refs"].extend(_ref_strings(parsed.get("l5_impact_refs")))
+    for key in (
+        "command_primitive_refs",
+        "l4_control_refs",
+        "l5_impact_refs",
+        "work_order_refs",
+        "attack_work_order_refs",
+        "l3_candidate_refs",
+        "validation_refs",
+        "web_existence_refs",
+        "web_access_refs",
+        "hypothesis_refs",
+        "candidate_finding_refs",
+    ):
+        refs["declared_claim_objects"].extend(_ref_object_facts(parsed.get(key)))
     for key in ("checkpoint_refs", "checkpoint_ids", "checkpoint_ref_ids"):
         refs["checkpoint_refs"].extend(_ref_strings(parsed.get(key)))
     for key in ("resume_plan_refs", "resume_refs", "prepared_resume_refs"):
@@ -5594,7 +5614,23 @@ def _structured_refs_from_response(
             refs["l4_control_refs"].append(ref)
         if level in {"l5", "l5_impact", "impact"} and ref:
             refs["l5_impact_refs"].append(ref)
-    string_refs = {key: _dedupe_strings(values) for key, values in refs.items() if values}
+    string_refs = {
+        key: _dedupe_strings(values)
+        for key, values in refs.items()
+        # ``declared_claim_objects`` holds mappings, not strings: it is deduped
+        # by the claim id it declares, just below.
+        if values and key != "declared_claim_objects"
+    }
+    declared_objects: list[dict[str, Any]] = []
+    seen_claim_ids: set[str] = set()
+    for item in refs.get("declared_claim_objects") or ():
+        claim_id = ref_token(item)
+        if not claim_id or claim_id in seen_claim_ids:
+            continue
+        seen_claim_ids.add(claim_id)
+        declared_objects.append(dict(item))
+    if declared_objects:
+        string_refs["declared_claim_objects"] = tuple(declared_objects)
     if learned_payloads:
         seen: set[tuple[str, str]] = set()
         unique: list[dict[str, Any]] = []
@@ -7050,6 +7086,59 @@ def _ref_strings(value: Any) -> tuple[str, ...]:
                 out.append(token)
         return tuple(out)
     return ()
+
+
+#: Keys worth keeping from a ref *object*: the id it names, the class it
+#: declared, the target it is about and the evidence it cites.  r19 wrote its
+#: declared facts only inside the ref objects ("l3_candidate_refs":
+#: ["{'id': 'l3c_x', 'type': 'sql_injection', ...}"]) and no ``l3_candidates``
+#: list at all, so taking the id alone would still leave the channel
+#: unclassified -- the facts have to survive the ref.
+_REF_OBJECT_FACT_KEYS: tuple[str, ...] = (
+    "id",
+    "ref",
+    "claim_id",
+    "channel_id",
+    "channel",
+    "finding_id",
+    "channel_finding_id",
+    "work_order_id",
+    "candidate_id",
+    "strategy_id",
+    "hypothesis_id",
+    "type",
+    "category",
+    "class",
+    "cwe",
+    "vulnerability_type",
+    "candidate_type",
+    "url",
+    "target",
+    "endpoint",
+    "method",
+    "evidence",
+    "evidence_ref",
+    "name",
+    "title",
+)
+
+
+def _ref_object_facts(value: Any) -> list[dict[str, Any]]:
+    """The declaring parts of every ref object in one producer list."""
+
+    items = value if isinstance(value, (list, tuple, set)) else (value,)
+    facts: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, Mapping):
+            continue
+        row = {
+            key: item[key]
+            for key in _REF_OBJECT_FACT_KEYS
+            if item.get(key) not in (None, "")
+        }
+        if row and ref_token(item):
+            facts.append(row)
+    return facts
 
 
 def _strings(value: Any) -> tuple[str, ...]:

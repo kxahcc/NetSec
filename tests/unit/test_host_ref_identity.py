@@ -58,3 +58,38 @@ def test_structured_refs_never_contain_a_dict_repr() -> None:
     assert tuple(refs["checkpoint_refs"]) == ("ckpt_1",)
     flat = [item for values in refs.values() if isinstance(values, list) for item in values]
     assert all("{" not in str(item) and ":" not in str(item)[:1] for item in flat), flat
+
+
+def test_the_declared_facts_inside_a_ref_object_survive() -> None:
+    """The id is not the only thing a ref object carries.
+
+    r19 wrote its declared classes *only* inside the refs (no ``l3_candidates``
+    list at all), so taking the id and dropping the rest would still leave the
+    channel unclassified.  The producer keeps the declaring keys, and the claim
+    registry reads them as declared facts.
+    """
+
+    from netsec_control_plane.claim_registry import declared_claim_facts
+
+    parsed = {
+        "status": "completed",
+        "l3_candidate_refs": [
+            {
+                "id": "l3c_sqli",
+                "type": "sql_injection",
+                "url": "http://h/a?id=1",
+                "evidence": "toolenv_1",
+            }
+        ],
+    }
+    refs = _structured_refs_from_response(
+        parsed,
+        envelope={"agent_role": "host_pentest", "node_id": "l3_safe_validation"},
+        task={"task_id": "t1", "worker_kind": "host_pentest"},
+    )
+    declared = refs["declared_claim_objects"]
+    assert len(declared) == 1 and declared[0]["id"] == "l3c_sqli"
+
+    facts = declared_claim_facts({"declared_claim_objects": declared})
+    assert facts["l3c_sqli"]["category"] == "sql_injection"
+    assert facts["l3c_sqli"]["target"] == "http://h/a?id=1"

@@ -117,9 +117,14 @@ _DECLARED_OBJECT_SOURCES: tuple[tuple[str, str], ...] = (
     ("body", "work_orders"),
     ("body", "attack_work_orders"),
     ("body", "hypotheses"),
+    # The declaring part of a ref *object* the producer kept (runner_helpers
+    # ._structured_refs_from_response).  r19 declared its classes only inside ref
+    # objects, so without this the id survives the ref and the class does not.
+    ("body", "declared_claim_objects"),
     ("metadata", "agent_work_orders"),
     ("metadata", "agent_hypotheses"),
     ("metadata", "candidate_findings"),
+    ("metadata", "declared_claim_objects"),
 )
 
 #: Id resolution mirrors ``runner_helpers._refs_from_object_list`` so an object
