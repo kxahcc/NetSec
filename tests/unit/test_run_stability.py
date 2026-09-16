@@ -227,6 +227,60 @@ def test_a_finding_without_a_target_is_counted_as_an_identity_gap() -> None:
     assert report["findings_without_target_a"] == 1
 
 
+# --- F26: a substitution is an explicit state, not a blank -------------------
+
+
+def test_a_row_without_a_class_says_class_unstated() -> None:
+    """The platform files the row anyway; the blank used to be the only trace."""
+
+    from netsec_control_plane.judgement_ledger import ledger_from_events
+
+    events = (
+        _Event(
+            "agent_runtime.tool_loop_turn_recorded",
+            {
+                "metadata": {
+                    "evidence_judgements": [
+                        {
+                            "channel_id": "ch-1",
+                            "status": "needs_evidence",
+                            "evidence": ["ev_tool_1"],
+                            "reason": "cannot tell what this is yet",
+                        }
+                    ]
+                }
+            },
+        ),
+    )
+    record = next(iter(ledger_from_events(events).records.values()))
+    assert record.claim_class == ""
+    assert "class_unstated" in record.missing, record.missing
+
+
+def test_a_row_with_a_class_does_not_gain_the_marker() -> None:
+    from netsec_control_plane.judgement_ledger import ledger_from_events
+
+    events = (
+        _Event(
+            "agent_runtime.tool_loop_turn_recorded",
+            {
+                "metadata": {
+                    "evidence_judgements": [
+                        {
+                            "channel_id": "ch-1",
+                            "class": "sqli",
+                            "status": "needs_evidence",
+                            "evidence": ["ev_tool_1"],
+                        }
+                    ]
+                }
+            },
+        ),
+    )
+    record = next(iter(ledger_from_events(events).records.values()))
+    assert "class_unstated" not in record.missing
+
+
 # --- F40 (AS-11): the layer that spoke ---------------------------------------
 
 

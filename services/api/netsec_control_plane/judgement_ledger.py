@@ -99,6 +99,9 @@ MISSING_INPUT_POINT = "input_point"
 MISSING_STATE_CHANGE_READBACK = "state_change_readback"
 MISSING_SENSITIVITY_RATIONALE = "sensitivity_rationale"
 MISSING_IDENTITY_PAIR = "identity_pair"
+#: F26: the platform filed this row without a class.  Written into ``missing`` so
+#: the substitution is an explicit state instead of an empty field nobody can count.
+MISSING_CLASS_UNSTATED = "class_unstated"
 MISSING_WRITE_FORBIDDEN = "write_forbidden"
 MISSING_AUTHORIZATION = "authorization"
 MISSING_BUDGET = "budget"
@@ -645,6 +648,12 @@ def _record_from_item(
         for entry in (item.get("missing") or ())
         if str(entry).strip()
     )
+    if not claim_class and MISSING_CLASS_UNSTATED not in missing:
+        # F26: "no class" used to be a blank field -- the platform had substituted
+        # its own default (unclassified) and nothing said so.  The gap is now an
+        # explicit, countable state (it does not change any verdict: an unclassified
+        # row already falls back to the generic evidence-only floor).
+        missing.append(MISSING_CLASS_UNSTATED)
     reason = str(item.get("reason") or item.get("summary") or item.get("judgement") or "").strip()
 
     if status == STATUS_ACCEPTED:
