@@ -355,6 +355,31 @@ def declared_claim_facts(body: Mapping[str, Any]) -> dict[str, dict[str, str]]:
         ).strip()
         if objective:
             row["claim"] = objective
+    # A *verdict* declares facts too: it names the channel and the class it
+    # judged.  Without this the projection never learned a class the model only
+    # ever stated in ``channel_verdicts`` (r19: 32 channels, 27 without a class,
+    # while the verdicts carried ``class: "auth/login_form"`` / ``"technology"``).
+    # Declared objects still win -- they are the registration's own words.
+    metadata = body.get("metadata") if isinstance(body.get("metadata"), Mapping) else {}
+    for container in (body, metadata):
+        for item in container.get("channel_verdicts") or ():
+            if not isinstance(item, Mapping):
+                continue
+            claim_id, label_category = split_channel_label(
+                _first_text(
+                    item,
+                    ("channel", "channel_id", "channel_finding_id", "finding_id"),
+                )
+            )
+            if not claim_id:
+                continue
+            row = facts.setdefault(claim_id, {})
+            category = verdict_category(item) or label_category
+            if category and category != UNCLASSIFIED:
+                row.setdefault("category", category)
+            target = _first_text(item, ("url", "target"))
+            if target:
+                row.setdefault("target", target)
     # One identity per channel: a work order that names the finding it works on
     # is merged under that finding's id, so the category the finding carried and
     # the verdict the judge later writes land on the same claim.
