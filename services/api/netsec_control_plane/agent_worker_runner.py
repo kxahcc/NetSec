@@ -45,6 +45,7 @@ from agent.storage.evidence import EvidenceStore
 from agent.storage.session import SessionStore
 
 from .agent_interrupts import agent_task_interrupt_requested, clear_agent_task_interrupt
+from .evidence_replay import artifact_index_from_envelopes, verify_judgements
 from .degradation import degradation_strategy_for
 from .provider_capabilities import probe_provider_capabilities
 from .tool_capabilities import build_agent_tool_catalog, stable_tool_catalog_enabled
@@ -1511,6 +1512,9 @@ def _run_claimed_task_impl(
     total_envelopes = 0
     total_llm_tokens = 0
     turns_since_progress = 0
+    # F3: evidence id -> recorded artifact, accumulated as tool batches run, so
+    # the final judgement can be replayed against the artifact it cites.
+    evidence_artifacts: dict[str, dict[str, str]] = {}
     last_stall_nudge_turn = 0
     consecutive_failed_turns = 0
     last_replan_turn = 0
@@ -2562,6 +2566,15 @@ def _run_claimed_task_impl(
                 worker_kind=str(task.get("worker_kind") or ""),
                 envelope=envelope,
             )
+            # F3: replay every accepted judgement against the artifact it cites.
+            # A record that is missing, hashless or changed downgrades the
+            # judgement to needs_evidence (our record is untrusted); the finding
+            # itself is never declared false here.
+            normalized["evidence_judgements"], evidence_replay_report = verify_judgements(
+                normalized.get("evidence_judgements") or (),
+                evidence_artifacts,
+                read_bytes=_read_recorded_artifact_bytes,
+            )
             task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
             # Strix/LangGraph 对齐：模型不允许以 deferred 收尾。需要人工 →
             # blocked（interrupt 语义）；否则给结论推进（completed unresolved）
@@ -2623,6 +2636,7 @@ def _run_claimed_task_impl(
                         "contract_retry_previous_response": contract_retry[
                             "previous_response_excerpt"
                         ],
+                        "evidence_replay": evidence_replay_report,
                         "total_turns_consumed": contract_retry["total_turns_consumed"],
                         "contract_context_refresh_requested": bool(contract_retry.get("refresh_context")),
                         "contract_repair_only": bool(contract_retry.get("repair_only", True)),
@@ -2661,6 +2675,7 @@ def _run_claimed_task_impl(
                     "usage": usage,
                     "runner_id": runner_id,
                     "final_content_json": bool(parsed.get("_parsed_json")),
+                    "evidence_replay": evidence_replay_report,
                     "contract_retries_exhausted": safe_int(
                         task_metadata.get("contract_failure_count"), default=0
                     )
@@ -2946,6 +2961,8 @@ def _run_claimed_task_impl(
             tool_records.append(call_record)
             if envelope_payload:
                 envelopes.append(envelope_payload)
+                for evidence_id, located in artifact_index_from_envelopes([envelope_payload]).items():
+                    evidence_artifacts.setdefault(evidence_id, located)
             tool_messages.append(tool_message)
         if first_failure is not None:
             item, exc = first_failure
@@ -5388,6 +5405,25 @@ def _post_runner_heartbeat(
 #: cache-friendly.
 _CONTRACT_PREVIOUS_EXCERPT_CHARS = 600
 
+#: Refuse to hash an artifact larger than this when replaying evidence: the
+#: recorded outputs are tool stdout/stderr (Kali sample: max 338 KB), so a
+#: gigabyte file here means the path is not what we stored.
+_REPLAY_ARTIFACT_MAX_BYTES = 8 * 1024 * 1024
+
+
+def _read_recorded_artifact_bytes(uri: str) -> bytes | None:
+    """Bytes of a recorded artifact, or None when it cannot be read."""
+
+    try:
+        path = Path(str(uri))
+        if not path.is_file():
+            return None
+        if path.stat().st_size > _REPLAY_ARTIFACT_MAX_BYTES:
+            return None
+        return path.read_bytes()
+    except OSError:
+        return None
+
 
 def _contract_previous_response_excerpt(normalized: dict[str, Any]) -> str:
     """A compact echo of the rejected response: keys first, then short values.
@@ -5702,13 +5738,6 @@ def _poll_operator_steering_messages(
 
 # Trailing assistant/tool messages kept whole while compacting; older turns
 # collapse into one bounded summary message (G2/G20).
-
-
-
-
-
-
-
 
 
 
