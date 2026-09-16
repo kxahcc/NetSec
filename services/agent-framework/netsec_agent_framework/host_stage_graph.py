@@ -266,6 +266,23 @@ def build_host_pentest_graph_spec() -> AgentGraphSpec:
             "host_runtime_boundary": "V2 shared LangGraph Agent Worker, Tool Runtime, Evidence Judge and checkpoint store",
             "legacy_boundary": "none",
             "state_schema": "netsec.host_pentest_stage_state/1",
+            # AS-11: the names this subgraph's nodes read but no node writes, with
+            # the layer each one arrives from.  The host subgraph starts from the
+            # Stage-1 handoff and from the control plane's own records; declaring that
+            # is what lets the state contract be checked instead of assumed.
+            "external_state_inputs": {
+                "handoff_id": "handoff",
+                "target_asset_id": "handoff",
+                "host_run_id": "runtime",
+                "risk_mode": "runtime",
+                "attack_channels": "handoff",
+                # The handoff binds the selected Skills and the knowledge refs the
+                # Host lanes build on; no host node *produces* them.
+                "skill_refs": "handoff",
+                "knowledge_refs": "handoff",
+                "checkpoint_refs": "runtime",
+                "tool_manifest_hashes": "runtime",
+            },
         },
     ))
 

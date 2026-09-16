@@ -227,6 +227,59 @@ def test_a_finding_without_a_target_is_counted_as_an_identity_gap() -> None:
     assert report["findings_without_target_a"] == 1
 
 
+# --- F40 (AS-11): the layer that spoke ---------------------------------------
+
+
+def test_a_judgement_record_carries_the_host_node_that_produced_it() -> None:
+    """The node id was in the turn metadata and was dropped by the ledger.
+
+    Without it, "which Host node decided this" is unanswerable from the ledger --
+    the layer boundary lost the identity of the layer that spoke.
+    """
+
+    from netsec_control_plane.judgement_ledger import ledger_from_events, summarize
+
+    host_turn = _Event(
+        "agent_runtime.tool_loop_turn_recorded",
+        {
+            "metadata": {
+                "host_stage_node": "l4_control_validation",
+                "evidence_judgements": [
+                    {
+                        "channel_id": "ch-1",
+                        "class": "sqli",
+                        "status": "needs_evidence",
+                        "evidence": ["ev_tool_1"],
+                    }
+                ],
+            }
+        },
+    )
+    stage1_turn = _Event(
+        "agent_runtime.tool_loop_turn_recorded",
+        {
+            "metadata": {
+                "evidence_judgements": [
+                    {
+                        "channel_id": "ch-2",
+                        "class": "xss",
+                        "status": "needs_evidence",
+                        "evidence": ["ev_tool_2"],
+                    }
+                ]
+            }
+        },
+    )
+    ledger = ledger_from_events((host_turn, stage1_turn))
+    by_class = {record.claim_class: record for record in ledger.records.values()}
+    assert by_class["sqli"].node_id == "l4_control_validation"
+    # A Stage-1 turn legitimately has no Host node; it is counted, not invented.
+    assert by_class["xss"].node_id == ""
+    summary = summarize(ledger)
+    assert summary["claims_by_node"] == {"l4_control_validation": 1}
+    assert summary["judgement_claims_without_node_count"] == 1
+
+
 def test_the_ledger_counts_only_finding_claims_per_class() -> None:
     """F35: an observation must not mark a class as claimed (coverage would lie)."""
 

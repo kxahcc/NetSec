@@ -7,6 +7,7 @@ backend/route definitions drift apart.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from .models import AgentGraphSpec
@@ -109,4 +110,66 @@ def validate_graph_spec(spec: AgentGraphSpec) -> tuple[str, ...]:
                 for edge in spec.edges
             ):
                 issues.append(f"node {node_id!r} is unreachable")
+    return tuple(issues)
+
+
+#: Where a state name may come from, when no node in this graph writes it.
+#: Declared rather than guessed: ``runtime`` is the control plane (records, stores,
+#: configuration), ``operator`` is a human decision, ``handoff`` is the previous
+#: stage's record, ``stage1`` is the Stage-1 lane.
+EXTERNAL_STATE_SOURCE_KINDS: tuple[str, ...] = (
+    "runtime",
+    "operator",
+    "handoff",
+    "stage1",
+)
+
+
+def validate_state_contract(spec: AgentGraphSpec) -> tuple[str, ...]:
+    """Check the cross-layer state contract (AS-11).
+
+    A node declaring ``state_reads=("handoff_id",)`` is stating "I need this fact to
+    arrive from somewhere".  Nothing checked that it *does* arrive: measured
+    2026-09-17, nine names were read by nodes and written by no node in either the
+    global or the host spec.  Some of them are perfectly legitimate inputs from
+    outside the node graph (the handoff record, the mission's risk mode, the
+    operator's target selection), but the spec could not tell those apart from a
+    node waiting for a fact nobody produces -- which is the "parked with no driver"
+    failure in its most basic form.
+
+    ``spec.metadata["external_state_inputs"]`` declares the legitimate ones
+    (``{name: source_kind}``).  This function reports:
+
+    * a read that no node writes and no external input declares;
+    * a declaration nobody reads (a dead contract entry);
+    * a declaration with an unknown source kind.
+    """
+
+    written = {
+        str(name)
+        for node in spec.nodes
+        for name in (node.state_writes or ())
+    }
+    declared = spec.metadata.get("external_state_inputs") if isinstance(spec.metadata, Mapping) else None
+    external: dict[str, str] = dict(declared) if isinstance(declared, Mapping) else {}
+    read_by: dict[str, list[str]] = {}
+    for node in spec.nodes:
+        for name in node.state_reads or ():
+            read_by.setdefault(str(name), []).append(str(node.node_id))
+    issues: list[str] = []
+    for name, readers in sorted(read_by.items()):
+        if name in written or name in external:
+            continue
+        issues.append(
+            f"state {name!r} is read by {', '.join(readers[:3])} but written by no node "
+            "and declared by no external input"
+        )
+    for name, kind in sorted(external.items()):
+        if str(kind) not in EXTERNAL_STATE_SOURCE_KINDS:
+            issues.append(
+                f"external input {name!r} declares unknown source kind {kind!r} "
+                f"(allowed: {', '.join(EXTERNAL_STATE_SOURCE_KINDS)})"
+            )
+        if name not in read_by:
+            issues.append(f"external input {name!r} is declared but no node reads it")
     return tuple(issues)

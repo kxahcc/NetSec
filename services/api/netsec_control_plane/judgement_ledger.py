@@ -448,6 +448,11 @@ class JudgementRecord(BaseModel):
     reason: str = ""
     source: str = ""
     task_id: str = ""
+    #: F40 (AS-11): the Host subgraph node that produced this record.  The node id
+    #: was already in the turn metadata and was dropped here, so "which node
+    #: decided this" could not be answered from the ledger -- the layer boundary
+    #: lost the identity of the layer that spoke.
+    node_id: str = ""
     decided_by: str = "platform"
     decided_at: str = ""
     revision: int = 1
@@ -617,6 +622,7 @@ def _record_from_item(
     history: Sequence[Mapping[str, Any]] = (),
     declared_class: str = "",
     evidence_targets: Mapping[str, str] | None = None,
+    node_id: str = "",
 ) -> JudgementRecord:
     refs = _refs_of(item)
     shape = infer_evidence_shape(item)
@@ -701,6 +707,7 @@ def _record_from_item(
         reason=reason[:1200],
         source=source,
         task_id=task_id,
+        node_id=str(node_id or "")[:120],
         decided_by="platform" if status == STATUS_ACCEPTED else "platform+model",
         decided_at=decided_at,
         revision=revision,
@@ -808,6 +815,7 @@ def _registration_record(
     revision: int,
     history: Sequence[Mapping[str, Any]] = (),
     evidence_targets: Mapping[str, str] | None = None,
+    node_id: str = "",
 ) -> JudgementRecord:
     """The record an *opening* writes: not a verdict, an obligation.
 
@@ -855,6 +863,7 @@ def _registration_record(
         status=status,
         depth=DEPTH_EVIDENCE_ONLY,
         missing=missing,
+        node_id=str(node_id or "")[:120],
         reason=str(registration.get("reason") or "")
         or (
             "the orchestrator opened this channel; no evidence verdict has been "
@@ -905,6 +914,7 @@ def _ingest_channel_registrations(
     task_id: str,
     decided_at: str,
     evidence_targets: Mapping[str, str] | None = None,
+    node_id: str = "",
 ) -> None:
     """Record every claim this payload opened or declared, short of a verdict.
 
@@ -957,6 +967,7 @@ def _ingest_channel_registrations(
             decided_at=decided_at,
             revision=(previous.revision + 1) if previous is not None else 1,
             evidence_targets=evidence_targets,
+            node_id=node_id,
             history=history,
         )
 
@@ -1036,6 +1047,15 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
         }:
             continue
         task_id = str(body.get("task_id") or payload.get("task_id") or "")
+        # F40 (AS-11): the node identity crosses the layer boundary with the turn.
+        # It was already in the metadata; the ledger simply did not carry it.
+        metadata = body.get("metadata") if isinstance(body.get("metadata"), Mapping) else {}
+        node_id = str(
+            metadata.get("host_stage_node")
+            or body.get("host_stage_node")
+            or payload.get("host_stage_node")
+            or ""
+        ).strip().lower()
         decided_at = str(
             getattr(event, "created_at", "")
             or (event.get("created_at") if isinstance(event, Mapping) else "")
@@ -1051,6 +1071,7 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
             task_id=task_id,
             decided_at=decided_at,
             evidence_targets=evidence_targets,
+            node_id=node_id,
         )
         # Judge-node verdicts ride in the same list: they are this run's
         # judgements (see ``judge_node_judgements``), so they get the same
@@ -1074,6 +1095,7 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
                     source=f"{event_type}:{source}",
                     revision=(previous.revision + 1) if previous is not None else 1,
                     evidence_targets=evidence_targets,
+                    node_id=node_id,
                     history=(
                         (
                             {
@@ -1286,6 +1308,8 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
     accepted_by_class: dict[str, int] = {}
     claims_by_class: dict[str, int] = {}
     observation_claims_with_class: dict[str, int] = {}
+    claims_by_node: dict[str, int] = {}
+    claims_without_node = 0
     missing_counter: dict[str, int] = {}
     registration_records = [
         record for record in ledger.records.values() if is_registration_source(record.source)
@@ -1310,6 +1334,13 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
                 observation_claims_with_class[record.claim_class] = (
                     observation_claims_with_class.get(record.claim_class, 0) + 1
                 )
+        # F40 (AS-11): which layer spoke.  A count, not a gate: Stage-1 records have
+        # no Host node, and the reading is here so a Host verdict that lost its node
+        # is visible instead of invisible.
+        if record.node_id:
+            claims_by_node[record.node_id] = claims_by_node.get(record.node_id, 0) + 1
+        elif record.record_type == "judgement":
+            claims_without_node += 1
         for item in record.missing:
             missing_counter[item] = missing_counter.get(item, 0) + 1
     try:
@@ -1393,6 +1424,10 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
         # F35: observation rows that carry a class-ish string, kept visible rather
         # than counted as coverage.
         "observation_claims_with_class_count": dict(sorted(observation_claims_with_class.items())),
+        # F40 (AS-11): the Host node each judgement came from, plus how many came
+        # from none at all (Stage-1 turns legitimately have no Host node).
+        "claims_by_node": dict(sorted(claims_by_node.items())),
+        "judgement_claims_without_node_count": claims_without_node,
         "accepted_claim_count": counts.get(STATUS_ACCEPTED, 0),
         "needs_evidence_claim_count": counts.get(STATUS_NEEDS_EVIDENCE, 0),
         "refuted_claim_count": counts.get(STATUS_REFUTED, 0),

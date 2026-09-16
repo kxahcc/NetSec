@@ -69,6 +69,15 @@ def build_netsec_v2_graph_spec() -> AgentGraphSpec:
             "tool_prompt_retrieval_framework": "LangChain",
             "stage_boundary": "unified_v2",
             "global_state_schema": "netsec.agent_global_state/1",
+            # AS-11: the names this graph's nodes read but no node writes, with the
+            # layer they actually arrive from.  Declared so the cross-layer contract
+            # is checkable (graph_consistency.validate_state_contract): a read that is
+            # neither written nor declared is a node waiting for a fact nobody
+            # produces, which is how a run parks with no driver.
+            "external_state_inputs": {
+                "operator_intent": "operator",
+                "candidate_asset_ids": "runtime",
+            },
         },
     ))
 

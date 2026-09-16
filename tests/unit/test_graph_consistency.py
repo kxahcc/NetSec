@@ -3,7 +3,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "agent-framework"))
 
-from netsec_agent_framework.graph_consistency import validate_graph_spec
+from netsec_agent_framework.graph_consistency import (
+    validate_graph_spec,
+    validate_state_contract,
+)
 from netsec_agent_framework.graph_spec import build_netsec_v2_graph_spec
 from netsec_agent_framework.host_stage_graph import build_host_pentest_graph_spec
 
@@ -16,6 +19,50 @@ def test_global_graph_spec_is_internally_coherent():
 def test_host_graph_spec_is_internally_coherent():
     spec = build_host_pentest_graph_spec()
     assert validate_graph_spec(spec) == ()
+
+
+# --- AS-11: the cross-layer state contract -----------------------------------
+
+
+def test_both_graphs_declare_every_state_they_read_but_do_not_write():
+    """Measured 2026-09-17: eleven names were read by nodes and written by nobody.
+
+    They are legitimate inputs from outside the node graph (the handoff record, the
+    mission's risk mode, the operator's selection, the tool manifest), but the spec
+    could not tell them apart from a node waiting for a fact nobody produces.
+    Declaring the source closes that hole; this test keeps it closed.
+    """
+
+    for spec in (build_netsec_v2_graph_spec(), build_host_pentest_graph_spec()):
+        assert validate_state_contract(spec) == (), spec.graph_id
+
+
+def test_an_undeclared_read_is_reported():
+    """Non-vacuity: the check has to fail on a node that waits for nothing."""
+
+    spec = build_host_pentest_graph_spec()
+    node = spec.nodes[0]
+    broken = spec.model_copy(
+        update={
+            "nodes": (
+                node.model_copy(update={"state_reads": (*node.state_reads, "a_fact_nobody_sends")}),
+                *spec.nodes[1:],
+            )
+        }
+    )
+    issues = validate_state_contract(broken)
+    assert any("a_fact_nobody_sends" in issue for issue in issues), issues
+
+
+def test_a_dead_declaration_and_an_unknown_source_kind_are_reported():
+    spec = build_host_pentest_graph_spec()
+    external = dict(spec.metadata["external_state_inputs"])
+    external["never_read_by_anyone"] = "runtime"
+    external["handoff_id"] = "telepathy"
+    broken = spec.model_copy(update={"metadata": {**spec.metadata, "external_state_inputs": external}})
+    issues = validate_state_contract(broken)
+    assert any("never_read_by_anyone" in issue for issue in issues), issues
+    assert any("telepathy" in issue for issue in issues), issues
 
 def test_global_spec_matches_compiled_graph():
     from netsec_agent_framework.graph_consistency import compare_spec_to_compiled
