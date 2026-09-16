@@ -13,6 +13,9 @@ from netsec_agent_framework.host_stage_graph import (  # noqa: E402
     compile_host_pentest_langgraph,
     host_stage_state_to_langgraph_state,
 )
+from netsec_agent_framework.host_stage_graph import (  # noqa: E402
+    _route_after_host_evidence,
+)
 
 
 def _state() -> HostPentestStageState:
@@ -125,3 +128,28 @@ def test_host_stage_golden_path_reaches_report() -> None:
     assert "host_context_bootstrap" in visited
     assert "web_attack_channel_review" in visited
     assert "host_report_recovery" in visited
+
+
+def test_judge_owes_an_unvalidated_channel_before_report_recovery() -> None:
+    lg = host_stage_state_to_langgraph_state(_state())
+    lg["status"] = "running"
+    # A handed-off channel with no existence proof is owed work: routing this
+    # straight to report/recovery is how the r12 acceptance run reported
+    # "succeeded" with seven channels no validation node had ever touched.
+    assert not lg.get("web_existence_refs")
+    assert _route_after_host_evidence(lg) == "repair_web_existence"
+
+    lg["web_existence_refs"] = ["existence-1"]
+    assert _route_after_host_evidence(lg) == "repair_web_access"
+
+    # Once both proofs exist the judge is back to its normal decision, and a run
+    # with no handed-off channels is unaffected by the owed-work ladder.
+    lg["web_access_refs"] = ["access-1"]
+    assert _route_after_host_evidence(lg) == "evidence_accepted_or_blocked"
+    no_channels = {**lg, "attack_channels": (), "work_order_refs": ()}
+    assert _route_after_host_evidence(no_channels) == "evidence_accepted_or_blocked"
+
+    # The platform's bounded repair budget still wins: a stage that cannot be
+    # made to produce anything terminates with a recorded reason, not a loop.
+    budget = {**lg, "attack_channels": _state().attack_channels, "web_existence_refs": (), "blockers": ("repair_budget_exhausted",)}
+    assert _route_after_host_evidence(budget) == "evidence_accepted_or_blocked"

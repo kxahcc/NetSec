@@ -4078,6 +4078,37 @@ class _FinalResponseState:
     evidence_judgements: tuple[dict[str, Any], ...]
 
 
+_DISTILLED_SKILL_NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
+_DISTILLED_SKILL_NAME_MAX = 96
+
+
+def _normalized_distilled_skill_name(skill_draft: dict[str, Any]) -> tuple[str, bool]:
+    """Return a compliant ``distilled-`` skill name for a model proposal.
+
+    The convention exists so a distilled Skill is self-describing; it is not a
+    content judgement.  When the model proposes a readable name (or no name at
+    all) the platform derives a stable, lowercase one from it instead of
+    discarding the distillation.  Stability matters: the same draft must map to
+    the same name on a retry, so the fallback is a digest of the draft content,
+    never a random id.
+    """
+
+    raw = str(skill_draft.get("name") or "").strip()
+    candidate = re.sub(r"[^a-z0-9._-]+", "-", raw.lower()).strip("-._")
+    if candidate and not candidate.startswith("distilled"):
+        candidate = f"distilled-{candidate}"
+    candidate = candidate.strip("-._")
+    if not candidate or candidate.rstrip("-._") in {"distilled", "distilled-"}:
+        seed = json.dumps(redact_secrets(skill_draft), ensure_ascii=False, sort_keys=True, default=str)
+        digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:12]
+        stem = re.sub(r"[^a-z0-9._-]+", "-", str(skill_draft.get("title") or "").lower()).strip("-._")
+        candidate = f"distilled-{stem}-{digest}" if stem else f"distilled-{digest}"
+    candidate = candidate[:_DISTILLED_SKILL_NAME_MAX].strip("-._")
+    if not _DISTILLED_SKILL_NAME.fullmatch(candidate):
+        return "", False
+    return candidate, candidate != raw
+
+
 def _normalize_worker_kind_contract(
     state: _FinalResponseState,
     *,
@@ -4092,13 +4123,19 @@ def _normalize_worker_kind_contract(
         distillation_basis = parsed.get("distillation_basis") if isinstance(parsed.get("distillation_basis"), dict) else {}
         invalid_name = False
         if skill_draft:
-            draft_name = str(skill_draft.get("name") or "").strip()
-            # G32: distilled skills must carry a stable lowercase
-            # ``distilled-`` prefixed name so source/kind is self-describing.
-            valid_name = draft_name.startswith("distilled-") and bool(
-                re.fullmatch(r"[a-z0-9][a-z0-9._-]*", draft_name)
-            )
-            if not valid_name:
+            # G32: distilled skills carry a stable lowercase ``distilled-``
+            # prefixed name so source/kind is self-describing.  The prefix is a
+            # platform naming convention, not something to reject a distillation
+            # over: the platform normalises the model's proposal.  Measured on
+            # the 2026-09-16 r12 acceptance run, the distiller's only execution
+            # was thrown away for a naming mismatch, so experience distillation
+            # stayed at zero for a reason that had nothing to do with the lesson.
+            draft_name, renamed = _normalized_distilled_skill_name(skill_draft)
+            if draft_name:
+                if renamed:
+                    skill_draft = {**skill_draft, "name": draft_name}
+                    state.metadata["skill_draft_name_normalized"] = True
+            else:
                 invalid_name = True
                 skill_draft = None
         if skill_draft:

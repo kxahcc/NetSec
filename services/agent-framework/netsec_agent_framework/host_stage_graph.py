@@ -870,6 +870,31 @@ def _first_repair_route(values: tuple[str, ...], *, checkpoint_destination: str,
     return fallback
 
 
+def _owed_proof_route(state: HostPentestLangGraphState) -> str:
+    """The repair destination for the first proof stage this run still owes.
+
+    The web-led lane has a fixed order: channel review -> existence validation
+    -> access validation -> L3.  A handed-off channel whose existence proof was
+    never produced has *not* been adjudicated, so the judge owes that stage and
+    must route back to the node that produces it.  This is the fact that an
+    empty blocker list cannot express on its own.
+
+    Only stages whose inputs already exist are owed, so a run with no handed-off
+    channels is unaffected, and the platform's bounded repair budget
+    (``repair_budget_exhausted``) still wins when the stage cannot be made to
+    produce anything -- a run that genuinely cannot validate downgrades with a
+    recorded reason instead of looping.
+    """
+
+    if not (state.get("attack_channels") or state.get("work_order_refs")):
+        return ""
+    if not state.get("web_existence_refs"):
+        return "repair_web_existence"
+    if not state.get("web_access_refs"):
+        return "repair_web_access"
+    return ""
+
+
 _EVIDENCE_LEGAL_NEXT = (
     "evidence_accepted_or_blocked",
     "checkpoint_resume_required",
@@ -890,6 +915,22 @@ def _route_after_host_evidence(state: HostPentestLangGraphState) -> str:
     terminal_markers = tuple(str(item) for item in state.get("terminal_markers") or [])
     if terminal_markers:
         return "evidence_accepted_or_blocked"
+    # A judge pass may only accept a *finished* proof chain.  Measured on the
+    # 2026-09-16 r12 acceptance run: `web_existence_validation` completed while
+    # owing six repair actions and producing no existence refs, the judge saw an
+    # empty blocker list, and the graph walked straight to
+    # `host_report_recovery` -- the run then reported "succeeded" with seven
+    # handed-off channels that no validation node had ever touched.  "No
+    # blockers recorded" is not the same fact as "no work is outstanding": the
+    # missing refs of a handed-off channel are owed work, and the judge is the
+    # node that has to send it back before report/recovery may be entered.
+    owed_route = _owed_proof_route(state)
+    if owed_route and not any(
+        token in blocker
+        for blocker in blockers
+        for token in ("repair_budget_exhausted", "coverage_unresolved_after_repair_budget")
+    ):
+        return owed_route
     if not blockers:
         deterministic = "evidence_accepted_or_blocked"
     else:

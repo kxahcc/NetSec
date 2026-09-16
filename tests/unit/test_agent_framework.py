@@ -2194,6 +2194,60 @@ def test_agent_worker_platform_fallbacks_follow_execution_envelope_language() ->
     assert "重试" in normalized["next_action"]
 
 
+def test_a_readable_skill_draft_name_is_normalized_not_discarded() -> None:
+    """r12 (2026-09-16): the distiller's only execution was thrown away for a
+    naming mismatch, so experience distillation stayed at zero for a reason that
+    had nothing to do with the lesson being distilled.  The ``distilled-``
+    prefix is a platform convention: normalise it, do not reject the draft.
+    """
+
+    normalized = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "distilled a lesson",
+            "skill_draft": {
+                "name": "Web Login Wall Bypass",
+                "title": "Login wall bypass",
+                "body": "Observed: the login form accepts the seeded account and the session cookie unlocks further pages.",
+            },
+            "distillation_basis": {"evidence_refs": ["ev_1"]},
+        },
+        message={"role": "assistant", "content": ""},
+        envelope={"response_language": "en-US", "node_id": "skill_distiller"},
+        task={"worker_kind": "skill_distiller", "metadata": {}},
+    )
+
+    assert normalized["status"] == "completed"
+    assert normalized["metadata"]["skill_draft_name_normalized"] is True
+    assert (
+        normalized["metadata"]["skill_draft_candidate"]["name"]
+        == "distilled-web-login-wall-bypass"
+    )
+
+    # A draft with no usable name is still kept: the fallback is derived from the
+    # draft content, so the same draft maps to the same name on a retry.
+    nameless = {
+        "status": "completed",
+        "summary": "distilled a lesson",
+        "skill_draft": {"title": "", "body": "Observed: a bounded lesson with no name."},
+        "distillation_basis": {"evidence_refs": ["ev_1"]},
+    }
+    first = _normalize_final_agent_response(
+        nameless,
+        message={"role": "assistant", "content": ""},
+        envelope={"response_language": "en-US", "node_id": "skill_distiller"},
+        task={"worker_kind": "skill_distiller", "metadata": {}},
+    )["metadata"]["skill_draft_candidate"]["name"]
+    second = _normalize_final_agent_response(
+        nameless,
+        message={"role": "assistant", "content": ""},
+        envelope={"response_language": "en-US", "node_id": "skill_distiller"},
+        task={"worker_kind": "skill_distiller", "metadata": {}},
+    )["metadata"]["skill_draft_candidate"]["name"]
+    assert first == second
+    assert first.startswith("distilled-")
+
+
 def test_evidence_judge_requires_one_structured_judgement_per_input_ref() -> None:
     normalized = _normalize_final_agent_response(
         {
