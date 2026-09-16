@@ -788,3 +788,51 @@ def test_a_declared_class_is_never_gated_by_our_word_list() -> None:
     assert facts["l3c_c"]["category"] == "business_logic_flaw", (
         "a declared class outside our vocabulary must still be recorded as declared"
     )
+
+
+def test_a_pipe_joined_channel_label_still_binds_to_the_channel() -> None:
+    """r17s (2026-09-16): the model wrote ``channel_verdicts`` as
+    ``"<id>|<category>|<type>|GET /path"``.  The reader took the whole label as
+    the claim id, so none of the 34 verdicts matched a registered channel and
+    ``judged`` stayed 0 -- while one of them was a ``confirmed`` verdict carrying
+    a real evidence_ref.  The identity is the first segment; the rest are facts.
+    """
+
+    from netsec_control_plane.claim_registry import declared_verdicts, split_channel_label
+
+    assert split_channel_label("finding_x|login-interface|login_form") == (
+        "finding_x",
+        "login_interface",
+    )
+    assert split_channel_label("wo_plain") == ("wo_plain", "")
+
+    rows = declared_verdicts(
+        {
+            "attack_channels": [
+                {
+                    "finding_id": "finding_x",
+                    "category": "login-interface",
+                    "url": "http://h/login.php",
+                }
+            ],
+            "channel_verdicts": [
+                {
+                    "channel": "finding_x|login-interface|login_form",
+                    "verdict": "confirmed",
+                    "evidence_ref": "ev_tool_1c49a3",
+                }
+            ],
+        }
+    )
+
+    assert len(rows) == 1, "the label must not create a second claim id"
+    verdict = rows[0]
+    assert verdict["claim_id"] == "finding_x", "the verdict binds to the channel"
+    assert verdict["category"] == "login_interface"
+    assert verdict["target"] == "http://h/login.php"
+    assert verdict["evidence_refs"] == ["ev_tool_1c49a3"]
+    assert verdict["status"] == "needs_evidence", (
+        "'confirmed' from the model is an input; the platform judgement is what accepts it"
+    )
+    assert "platform_judgement" in verdict["missing"]
+    assert verdict["label"].startswith("finding_x|"), "the raw label stays auditable"

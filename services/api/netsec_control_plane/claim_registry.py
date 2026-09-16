@@ -373,6 +373,31 @@ def _downgrade_actions(body: Mapping[str, Any]) -> Iterable[Mapping[str, Any]]:
         yield {"claim_id": claim_id, "verdict": "downgraded", "reason": reason}
 
 
+#: Verdict producers often write the channel as a pipe-joined label
+#: ("<id>|<category>|<type>|GET /path") instead of a bare id.  r17s
+#: (2026-09-16): 34 verdicts carried that shape, **none** matched a registered
+#: channel, so ``judged`` stayed 0 while the model had in fact confirmed a
+#: channel with a real evidence_ref.  The identity is the first segment; the rest
+#: are facts about it.
+_CHANNEL_LABEL_SEPARATOR = "|"
+
+
+def split_channel_label(value: Any) -> tuple[str, str]:
+    """``"<id>|<category>|…"`` -> ``(id, declared_category)``.
+
+    A bare id is returned unchanged so the same reader works for producers that
+    write one.
+    """
+
+    text = str(value or "").strip()
+    if _CHANNEL_LABEL_SEPARATOR not in text:
+        return text, ""
+    parts = [part.strip() for part in text.split(_CHANNEL_LABEL_SEPARATOR)]
+    claim_id = parts[0] if parts else ""
+    category = normalize_category(parts[1]) if len(parts) > 1 else ""
+    return claim_id, category
+
+
 def declared_verdicts(body: Mapping[str, Any]) -> tuple[dict[str, Any], ...]:
     """Claims whose state this payload already declares, short of acceptance.
 
@@ -424,9 +449,18 @@ def declared_verdicts(body: Mapping[str, Any]) -> tuple[dict[str, Any], ...]:
             if not isinstance(item, Mapping):
                 continue
             verdict = str(item.get("verdict") or item.get("status") or "").strip().lower()
-            entry = row(_first_text(item, ("channel_finding_id", "channel_id", "channel", "finding_id")))
+            raw_label = _first_text(
+                item, ("channel_finding_id", "channel_id", "channel", "finding_id")
+            )
+            claim_ref, label_category = split_channel_label(raw_label)
+            entry = row(claim_ref)
             if entry is None:
                 continue
+            if label_category and entry["category"] == UNCLASSIFIED:
+                # The label carried a class the facts did not ("<id>|login-interface").
+                entry["category"] = label_category
+            if raw_label and raw_label != claim_ref:
+                entry["label"] = raw_label[:200]
             refs = evidence(item)
             entry["evidence_refs"] = list(dict.fromkeys([*entry["evidence_refs"], *refs]))
             entry["reason"] = str(item.get("reason") or entry["reason"])
