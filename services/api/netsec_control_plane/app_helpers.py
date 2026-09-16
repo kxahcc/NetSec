@@ -11746,7 +11746,17 @@ def _build_flow_state(
     failed_runs = tuple(run for run in host_runs if run.status.value == "failed")
     cancelled_runs = tuple(run for run in host_runs if run.status.value == "cancelled")
     candidate_findings = assessment.candidate_findings if assessment else ()
-    evidence_refs = assessment.evidence_refs if assessment else ()
+    # Stage 1 and Stage 2 evidence are separate measurements, but they are both
+    # *this engagement's* evidence and both have to be counted here.  Taking only
+    # ``assessment.evidence_refs`` made ``evidence_host_pentest_count`` and the
+    # judged/accepted lifecycle structurally blind to every Host reference:
+    # measured on the 2026-09-16 r12 run, the host run had synced 14
+    # ``stage=host_pentest`` references (and judged 40) while this projection
+    # reported ``evidence_host_pentest_count=0`` and ``evidence_accepted_count=0``.
+    evidence_refs = collect_evidence_refs(
+        assessment_refs=assessment.evidence_refs if assessment else (),
+        host_events=events,
+    )
     model_configured = bool(model_provider.configured) if model_provider else False
 
     blockers: list[str] = []

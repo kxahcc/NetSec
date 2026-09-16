@@ -17,13 +17,27 @@ including ``unconsumed_subagent_result_count``, which is the number that turns
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence
 
 SUBAGENT_LIFECYCLE_SCHEMA_VERSION = "netsec.subagent_lifecycle/1"
 
 _TERMINAL_OK = {"completed", "succeeded"}
 _TERMINAL_DEAD = {"cancelled", "failed", "superseded", "expired"}
+
+#: A task that exists only as a read-model is not a sub-agent.  The runtime
+#: materialiser creates one projection task per Host stage node with a parent
+#: task, so counting "has a parent" alone reported 17 spawned sub-agents on the
+#: 2026-09-16 r12 run, none of which were ever leased (they are deliberately
+#: never claimable) -- a false "produced but never executed" alarm that hid the
+#: real question of whether any sub-agent was spawned at all.
+_PROJECTION_METADATA_SOURCES = frozenset({"derived_projection", "host_stage_langgraph_materializer"})
+
+
+def _is_projection_task(metadata: Mapping[str, Any]) -> bool:
+    if str(metadata.get("execution_owner") or "").strip().lower() == "projection_only":
+        return True
+    return str(metadata.get("source") or "").strip().lower() in _PROJECTION_METADATA_SOURCES
 
 
 @dataclass
@@ -82,6 +96,8 @@ def collect_subagents(events: Sequence[Any]) -> dict[str, SubagentTask]:
             if not task_id or not parent:
                 continue  # root tasks are not sub-agents
             metadata = task.get("metadata") if isinstance(task.get("metadata"), Mapping) else {}
+            if _is_projection_task(metadata):
+                continue  # a read-model with a parent is still not a sub-agent
             tasks[task_id] = SubagentTask(
                 task_id=task_id,
                 parent_task_id=parent,

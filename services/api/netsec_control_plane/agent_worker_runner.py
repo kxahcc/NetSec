@@ -716,6 +716,7 @@ _PERSISTED_SENT_PROMPT_CHARS_KEY = "persisted_tool_loop_sent_prompt_chars"
 # equal length (114,281), different sha, prefix and tool payload identical, so
 # the substitution is inside the durable transcript region.
 _PERSISTED_SENT_MESSAGE_SHAS_KEY = "persisted_tool_loop_sent_message_shas"
+_PERSISTED_SENT_MESSAGE_HEADS_KEY = "persisted_tool_loop_sent_message_heads"
 # The node-scoped tool catalogue pinned on the first claim of a task.  The
 # provider serialises tools before messages, so a per-node tool payload makes
 # every node transition a full prefix-cache miss (see the tools build below).
@@ -979,6 +980,13 @@ def _persist_run_agent_transcript(
                         ).hexdigest()[:12]
                         for message in messages
                     ],
+                    # The per-message sha says *that* a claim-invariant message
+                    # changed; it cannot say *what* changed.  Keep a short head of
+                    # the first few messages so the next claim can name the
+                    # substitution instead of only reporting a hash mismatch.
+                    _PERSISTED_SENT_MESSAGE_HEADS_KEY: [
+                        str(message.get("content") or "")[:120] for message in messages[:4]
+                    ],
                 },
             },
         )
@@ -1099,6 +1107,30 @@ def _assemble_claimed_task_messages_and_tools(
                 f"not the prompt the provider cached",
                 flush=True,
             )
+            # Name the substitution, not just the hash: the recorded head of the
+            # first differing message is what tells the operator which
+            # "claim-invariant" value actually varies per claim.
+            recorded_heads = (task.get("metadata") or {}).get(_PERSISTED_SENT_MESSAGE_HEADS_KEY)
+            if isinstance(recorded_heads, (list, tuple)):
+                diff_index = None
+                if isinstance(recorded_chain, (list, tuple)):
+                    limit = min(len(recorded_chain), len(rebuilt_chain))
+                    diff_index = next(
+                        (i for i in range(limit) if recorded_chain[i] != rebuilt_chain[i]),
+                        limit if len(recorded_chain) != len(rebuilt_chain) else None,
+                    )
+                if diff_index is not None and diff_index < len(recorded_heads):
+                    following = [*claim_prefix_messages, *persisted_turns]
+                    rebuilt_head = (
+                        str(following[diff_index].get("content") or "")[:120]
+                        if diff_index < len(following)
+                        else ""
+                    )
+                    print(
+                        f"[runner]   index={diff_index} sent_head={recorded_heads[diff_index]!r} "
+                        f"rebuilt_head={rebuilt_head!r}",
+                        flush=True,
+                    )
     messages.extend(_claim_tail_messages(task, dynamic_messages))
     assembly = {
         # Index where this claim's own volatile block starts; persistence must
@@ -5582,9 +5614,6 @@ def _poll_operator_steering_messages(
 
 # Trailing assistant/tool messages kept whole while compacting; older turns
 # collapse into one bounded summary message (G2/G20).
-
-
-
 
 
 

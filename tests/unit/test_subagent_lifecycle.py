@@ -40,6 +40,48 @@ def test_never_executed_subagents_are_counted() -> None:
     assert summary["subagent_executed_count"] == 0
 
 
+def test_projection_tasks_with_a_parent_are_not_subagents() -> None:
+    """r12 (2026-09-16): the Host stage materialises one projection task per node
+    with the run agent as parent.  Counting "has a parent" reported 17 spawned
+    sub-agents that were never leased -- they are deliberately never claimable --
+    which is a false "produced but never executed" alarm that hides whether any
+    real sub-agent was spawned at all.
+    """
+
+    events = [
+        _Event(
+            "agent_runtime.task_created",
+            {
+                "task": {
+                    "task_id": "host_stage.run.eng-1.l3_safe_validation",
+                    "parent_task_id": "host_stage.run.eng-1.run_agent",
+                    "worker_kind": "host_pentest",
+                    "metadata": {
+                        "source": "host_stage_langgraph_materializer",
+                        "execution_owner": "projection_only",
+                    },
+                }
+            },
+        ),
+        _Event(
+            "agent_runtime.task_created",
+            {
+                "task": {
+                    "task_id": "task.web.safe_validation.eng-1",
+                    "parent_task_id": "derived.supervisor.root.eng-1",
+                    "worker_kind": "safe_validation",
+                    "metadata": {"source": "derived_projection", "execution_owner": "projection_only"},
+                }
+            },
+        ),
+        _created("child-real", "root"),
+    ]
+
+    summary = summarize_subagents(collect_subagents(events))
+    assert summary["subagent_spawned_count"] == 1, "only the real child is a sub-agent"
+    assert summary["subagent_never_executed_count"] == 0
+
+
 def test_results_without_a_parent_decision_are_flagged() -> None:
     events = [
         _created("child-1", "root"),

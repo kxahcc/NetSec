@@ -2747,7 +2747,10 @@ def _initial_messages_parts(
                 ),
             }
         )
-    host_stage_guidance = task_metadata.get("host_stage_guidance")
+    # Stage 1 attaches the same payload as ``stage_guidance``; the Host run agent
+    # receives it as ``host_stage_guidance``.  One reader, so the guidance is
+    # rendered once no matter which stage asked for it.
+    host_stage_guidance = task_metadata.get("stage_guidance") or task_metadata.get("host_stage_guidance")
     if isinstance(host_stage_guidance, dict):
         feedback = str(host_stage_guidance.get("feedback") or "").strip()
         workbench = host_stage_guidance.get("workbench")

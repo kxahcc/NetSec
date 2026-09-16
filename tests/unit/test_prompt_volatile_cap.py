@@ -10,8 +10,51 @@ from netsec_control_plane.runner_helpers import (
     _DYNAMIC_KEY_MAX_CHARS,
     _VOLATILE_NON_CONTRACT_BUDGET_CHARS,
     _dynamic_block_size,
+    _initial_messages,
     trim_oversized_dynamic_block,
 )
+
+
+def _guidance_text(messages: list[dict[str, object]]) -> str:
+    return "\n".join(str(message.get("content") or "") for message in messages)
+
+
+def test_stage1_stage_guidance_reaches_the_prompt() -> None:
+    """r12s (2026-09-16): applicability judging was only ever asked in the Host
+    stage, so a Stage-1 run reported "nobody judged any unit" (0/46) forever.
+    Stage 1 now carries the same guidance as ``stage_guidance``; the reader must
+    render it, otherwise the ask exists but the model never sees it.
+    """
+
+    gaps = {
+        "untried_classes": [{"class": "sqli", "units": 3}],
+        "unreviewed_unit_count": 3,
+        "unreviewed_units": [{"endpoint": "http://h/item", "location": "query", "name": "id"}],
+        "request": "请为每个输入单元给出 applicability_records。",
+    }
+    messages = _initial_messages(
+        envelope={"system_prompt": "You are a worker.", "task_prompt": "", "response_contract": {}},
+        task={
+            "worker_kind": "web_surface",
+            "task_id": "task.web.surface.eng-x",
+            "metadata": {"stage_guidance": {"feedback": "", "workbench": {"coverage_gaps": gaps}}},
+        },
+    )
+
+    text = _guidance_text(messages)
+    assert "applicability_records" in text
+    assert "覆盖缺口" in text
+
+    # The Host-stage key keeps working: same reader, same rendering.
+    host_messages = _initial_messages(
+        envelope={"system_prompt": "You are a worker.", "task_prompt": "", "response_contract": {}},
+        task={
+            "worker_kind": "host_pentest",
+            "task_id": "host_stage.run.run_agent",
+            "metadata": {"host_stage_guidance": {"feedback": "", "workbench": {"coverage_gaps": gaps}}},
+        },
+    )
+    assert "applicability_records" in _guidance_text(host_messages)
 
 
 def test_contract_keys_are_never_trimmed() -> None:

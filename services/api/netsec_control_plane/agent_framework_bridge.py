@@ -49,6 +49,7 @@ from netsec_web_intel_agent.domains import is_subdomain, registrable_domain
 
 
 from .conversation_memory import ConversationMemoryQuery, build_conversation_memory_snapshot
+from .coverage_guidance import coverage_gap_guidance
 from .host_evidence import collect_evidence_refs
 from .mission_identity import (
     graph_run_id_for,
@@ -64,6 +65,13 @@ from .agent_runtime import (
 )
 from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
 from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
+
+#: Worker kinds that decide *which class applies to which input unit*.  They get
+#: the coverage-gap guidance on their task metadata so the applicability
+#: judgement is asked for where the decision is actually taken (review 03
+#: §4.10).  The Host run agent receives the same guidance through its own
+#: host-stage guidance block.
+_COVERAGE_DECIDING_WORKER_KINDS = frozenset({"web_surface", "safe_validation", "attack_correlator"})
 
 
 # G64: node-level model hints so planning/judging use the strong route and
@@ -1968,7 +1976,8 @@ def _ensure_graph_runtime_task_locked(
     reason: str,
 ) -> tuple[AgentRuntimeTask, AgentEvent | None, bool]:
     dedupe_key = _graph_runtime_task_dedupe_key(call, global_state, spec)
-    existing = _existing_graph_runtime_task(store.list_events(engagement_id), dedupe_key)
+    events = store.list_events(engagement_id)
+    existing = _existing_graph_runtime_task(events, dedupe_key)
     if existing is not None:
         return existing, None, False
     metadata = {
@@ -1985,6 +1994,16 @@ def _ensure_graph_runtime_task_locked(
         "operator_intent_hash": hashlib.sha256(global_state.operator_intent.encode("utf-8")).hexdigest(),
         "reason": reason,
     }
+    if str(spec.worker_kind or "") in _COVERAGE_DECIDING_WORKER_KINDS:
+        # Stage 1 owns the input units (its probes record them) and is where
+        # "this input can carry this class" is decided.  Without the ask, the
+        # model is never told that whole classes still have no claim, so
+        # applicability judging only ever happened in the Host stage -- and a
+        # Stage-1-only run reported "nobody judged any unit" forever
+        # (2026-09-16 r12s: model-authored units=0/46, unreviewed=46).
+        gaps = coverage_gap_guidance(events)
+        if gaps:
+            metadata["stage_guidance"] = {"feedback": "", "workbench": {"coverage_gaps": gaps}}
     task = task_from_create_request(
         engagement_id=engagement_id,
         current_phase=global_state.current_phase or call.node_id,

@@ -413,3 +413,36 @@ def test_completion_advisory_carries_terminal_states() -> None:
     assert terminal["unresolved"] == 2
     assert terminal["missing_terminal_state_count"] == 0
     assert {row["channel_id"] for row in terminal["channels"]} == {"sqli", "rce"}
+
+
+def test_recorded_channel_rows_keep_the_class() -> None:
+    """r12 (2026-09-16): the recorded event dropped the channel class, so audit,
+    report and console all saw ``channel_without_class 7/7`` and repair routing
+    had nothing to route on.  The projection knew the class all along.
+    """
+
+    from netsec_control_plane.app import _recorded_channel_terminal_rows
+
+    terminal = {
+        "channels": [
+            {
+                "channel_id": "WO-01-login-interface",
+                "category": "login_interface",
+                "target": "http://h/login.php",
+                "terminal_state": "unresolved",
+                "terminal_reason": "registered_unjudged: platform_judgement",
+                "validation_depth": "none",
+                "required_depth": "l3",
+                "ledger_status": "not_attempted",
+                "ledger_record_missing": False,
+                "evidence_ref": "",
+                "unexpected_key": "dropped",
+            }
+        ]
+    }
+
+    rows = _recorded_channel_terminal_rows(terminal)
+    assert len(rows) == 1
+    assert rows[0]["category"] == "login_interface"
+    assert rows[0]["required_depth"] == "l3"
+    assert "unexpected_key" not in rows[0]

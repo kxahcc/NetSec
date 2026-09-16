@@ -116,11 +116,21 @@ def mcp_bootstrap_tools() -> list[dict[str, Any]]:
         {
             "name": "resource_read",
             "title": "Read Tool Runtime Resource",
-            "description": "Read a Tool Runtime resource (inventory, context, session, skills, or artifact file) via a plain path or netsec:// URI.",
+            # The model used to guess URIs that do not exist (netsec://context,
+            # netsec://evidence, netsec://artifacts/) because the description only
+            # said "netsec:// URI".  A tool that hides its own address space costs
+            # turns; name the routes here the same way the reader resolves them.
+            "description": (
+                "Read a Tool Runtime resource via a plain path or netsec:// URI. "
+                "Supported netsec:// resources: current-context, current-session, tool-inventory, "
+                "tool-registration-templates, skills, knowledge, run-index, event/<id>, evidence/<id>, "
+                "tool-result-envelope/<id>, assets, artifacts/<relative-path>. "
+                "Anything else is not a resource: use tool_search/tool_detail for tool schemas."
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "uri": {"type": "string", "description": "Resource URI: netsec://tool-inventory, artifacts/runs/<run_id>/evidence/<file>, or netsec://artifacts/<relative-path>."},
+                    "uri": {"type": "string", "description": "Resource URI: one of the supported netsec:// resources listed in the tool description, or a plain relative path such as artifacts/runs/<run_id>/evidence/<file>."},
                     "mode": {
                         "type": "string",
                         "enum": ["head", "tail", "range", "grep", "jsonpath", "full"],
@@ -140,11 +150,18 @@ def mcp_bootstrap_tools() -> list[dict[str, Any]]:
         {
             "name": "prompt_get",
             "title": "Load Tool Runtime Prompt",
-            "description": "Load a NetSec Tool Runtime prompt such as tool, run, trace, or skill brief.",
+            # Same reason as resource_read: the model asked for a prompt name
+            # that does not exist ("netsec-node-output-contract").  The registry
+            # holds exactly these names.
+            "description": (
+                "Load one NetSec Tool Runtime prompt. Available names: netsec-tool-service-brief, "
+                "netsec-evidence-judge-brief, netsec-run-brief, netsec-skill-brief, "
+                "netsec-knowledge-brief, netsec-metasploit-brief, netsec-trace-brief."
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "Prompt name, for example netsec-tool-service-brief."},
+                    "name": {"type": "string", "description": "One of the available prompt names listed in the tool description."},
                     "reason": {"type": "string", "description": "Why this prompt is needed now."},
                 },
                 "required": ["name", "reason"],

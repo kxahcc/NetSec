@@ -197,6 +197,7 @@ from .attack_chains import (
     materialize_attack_chains,
     orchestrate_attack_chains,
 )
+from .coverage_guidance import coverage_gap_guidance
 from .conversation_memory import (
     ConversationMemoryQuery,
     ConversationMemorySnapshot,
@@ -4350,102 +4351,43 @@ def _build_evidence_material_index(engagement_id: str, *, active_store) -> dict[
 def _coverage_gap_guidance(events: list[Any]) -> dict[str, Any]:
     """Model-facing view of the coverage gaps (design review 03 §4.3).
 
-    Reads only recorded facts: the input points Stage 1 recorded and the
-    judgement ledger's per-class claims.  The output is *guidance*, not a work
-    order: the model decides whether a gap is worth a channel (and with which
-    class), but it can no longer be unaware that a whole class was never tried.
+    Delegates to the one shared builder shared with Stage 1 -- both stages need
+    "which classes still have no claim, which units nobody judged", and two
+    descriptions of that would drift apart.
     """
 
-    try:
-        from .class_coverage import build_class_coverage, merge_ledger_verdicts
-        from .judgement_ledger import ledger_from_events, summarize
-    except Exception:  # noqa: BLE001 - guidance must never block a node
-        return {}
-    input_points: list[dict[str, Any]] = []
-    for event in events:
-        if str(getattr(event, "event_type", "") or "") != "web_surface.assessed":
+    return coverage_gap_guidance(events)
+
+
+def _recorded_channel_terminal_rows(terminal_states: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Rows for the ``channel_terminal_states_recorded`` event, class included.
+
+    The projection already knows each channel's class; the event used to drop it
+    and keep only id/state/reason/evidence, so every downstream reader -- audit,
+    report, console -- saw channels with no declared class (r12, 2026-09-16:
+    ``channel_without_class 7/7``) and repair routing had nothing to route on.
+    """
+
+    rows = terminal_states.get("channels") if isinstance(terminal_states, Mapping) else None
+    recorded: list[dict[str, Any]] = []
+    for row in list(rows or ())[:20]:
+        if not isinstance(row, Mapping):
             continue
-        payload = getattr(event, "payload", None)
-        if not isinstance(payload, dict):
-            continue
-        body = payload.get("payload") if isinstance(payload.get("payload"), dict) else payload
-        for item in body.get("input_points") or ():
-            if isinstance(item, dict) and str(item.get("endpoint") or ""):
-                input_points.append(dict(item))
-    if not input_points:
-        return {}
-    ledger = ledger_from_events(tuple(events))
-    summary = summarize(ledger)
-    coverage = merge_ledger_verdicts(
-        build_class_coverage(inputs=input_points),
-        summary.get("accepted_claims_by_class"),
-        summary.get("claims_by_class"),
-    )
-    untried = [
-        {"class": name, "units": int(row.get("units") or 0)}
-        for name, row in (coverage.get("classes") or {}).items()
-        if not int(row.get("claims") or 0) and int(row.get("units") or 0) > 0
-    ]
-    untried.sort(key=lambda row: (-row["units"], row["class"]))
-    reviewed_keys = {
-        (
-            str((record.applicability or {}).get("endpoint") or ""),
-            str((record.applicability or {}).get("method") or "GET").upper(),
-            str((record.applicability or {}).get("location") or "").lower(),
-            str((record.applicability or {}).get("name") or ""),
-        )
-        for record in ledger.records.values()
-        if record.record_type == "applicability"
-    }
-    unreviewed = [
-        item
-        for item in input_points
-        if (
-            str(item.get("endpoint") or ""),
-            str(item.get("method") or "GET").upper(),
-            str(item.get("location") or "").lower(),
-            str(item.get("name") or ""),
-        )
-        not in reviewed_keys
-    ]
-    samples: list[dict[str, Any]] = []
-    for class_name in [row["class"] for row in untried[:5]]:
-        for item in input_points:
-            if item.get("location") in {"query", "body_form", "body_json", "upload", "cookie", "path"}:
-                samples.append(
-                    {
-                        "class": class_name,
-                        "endpoint": str(item.get("endpoint") or "")[:200],
-                        "location": str(item.get("location") or ""),
-                        "name": str(item.get("name") or "")[:80],
-                    }
-                )
-                break
-    return {
-        "untried_classes": untried[:12],
-        "untried_class_count": len(untried),
-        "samples": samples[:5],
-        # Units nobody has judged: the floor says a class applies, but no model
-        # applicability record exists, so the honest state is "unreviewed" (not
-        # "no class applies").  Asking for the records is what keeps the table
-        # from being the only decision-maker (review 03 §4.10).
-        "unreviewed_units": [
+        recorded.append(
             {
-                "endpoint": str(item.get("endpoint") or "")[:200],
-                "location": str(item.get("location") or ""),
-                "name": str(item.get("name") or "")[:80],
+                "channel_id": str(row.get("channel_id") or ""),
+                "category": str(row.get("category") or ""),
+                "target": str(row.get("target") or "")[:300],
+                "terminal_state": str(row.get("terminal_state") or ""),
+                "terminal_reason": str(row.get("terminal_reason") or "")[:200],
+                "validation_depth": str(row.get("validation_depth") or ""),
+                "required_depth": str(row.get("required_depth") or ""),
+                "ledger_status": str(row.get("ledger_status") or ""),
+                "ledger_record_missing": bool(row.get("ledger_record_missing")),
+                "evidence_ref": str(row.get("evidence_ref") or ""),
             }
-            for item in unreviewed[:5]
-        ],
-        "unreviewed_unit_count": len(unreviewed),
-        "request": (
-            "请为每个输入单元给出 applicability_records（字段：endpoint/method/location/name、"
-            "classes、basis（引用的观察事实或证据 ref）、narrowed（如需收窄）、reason）。"
-            "收窄必须写出观察事实（如无回显/无 sink/认证态一致），否则视为未判读。"
-        ),
-        "input_point_count": len(input_points),
-        "note": "这些类别有可承载的输入单元，但没有任何 claim；仅供参考，是否开工单由你决定",
-    }
+        )
+    return recorded
 
 
 def _knowledge_evidence_guidance(events: list[Any]) -> dict[str, Any]:
@@ -15312,15 +15254,7 @@ def _host_report_recovery_completion_gate(
                         terminal_states.get("missing_terminal_state_count") or 0
                     ),
                     "coverage_depth": str(terminal_states.get("coverage_depth") or ""),
-                    "channels": [
-                        {
-                            "channel_id": str(row.get("channel_id") or ""),
-                            "terminal_state": str(row.get("terminal_state") or ""),
-                            "terminal_reason": str(row.get("terminal_reason") or "")[:200],
-                            "evidence_ref": str(row.get("evidence_ref") or ""),
-                        }
-                        for row in list(terminal_states.get("channels") or ())[:20]
-                    ],
+                    "channels": _recorded_channel_terminal_rows(terminal_states),
                 },
             )
         except Exception:  # noqa: BLE001 - the audit record must not block the gate.
