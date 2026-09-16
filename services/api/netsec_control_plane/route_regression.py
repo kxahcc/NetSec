@@ -4,6 +4,16 @@ import os
 from pathlib import Path
 from typing import Any
 
+from netsec_v2_contracts import (
+    ContractViolation,
+)
+
+from .regression_suite import (
+    evaluate_regression_case,
+    load_regression_suite,
+    summarize_regression_runs,
+)
+
 # The regression manifest names concrete lab targets, so it is a validation
 # fixture rather than a product definition and lives under tests/fixtures.
 # Operators running their own lab point NETSEC_REGRESSION_SUITE at their file.
@@ -14,15 +24,6 @@ def regression_suite_path() -> Path:
     override = str(os.environ.get("NETSEC_REGRESSION_SUITE") or "").strip()
     return Path(override) if override else Path.cwd() / DEFAULT_REGRESSION_SUITE
 
-
-from netsec_v2_contracts import (
-    ContractViolation,
-)
-from .regression_suite import (
-    evaluate_regression_case,
-    load_regression_suite,
-    summarize_regression_runs,
-)
 # NOTE: no names from the wildcard imports are used by this module.
 
 

@@ -32,6 +32,11 @@ markers = [
 # distribution dependencies yet). This is structural debt tracked in
 # PhaseR-详细设计.md 1A-4/1A-7 and is resolved when packaging is normalized.
 "services/api/netsec_control_plane/app.py" = ["E402", "F405"]
+# app_helpers.py carries the same intentional sys.path bootstrap as app.py
+# (it imports the local knowledge-service / agent-framework packages by module
+# name).  Without this exemption the file's lint output is 31 E402 lines of
+# bootstrap noise and a real finding could hide in it.
+"services/api/netsec_control_plane/app_helpers.py" = ["E402"]
 "services/api/netsec_control_plane/route_*.py" = ["F405"]
 "services/api/netsec_control_plane/agent_worker_runner.py" = ["F405"]
 "services/api/netsec_control_plane/runner_tool_mixins.py" = ["F405"]

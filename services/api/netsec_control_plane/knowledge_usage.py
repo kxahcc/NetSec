@@ -15,7 +15,7 @@ Pure function over recorded events.
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 KNOWLEDGE_USAGE_SCHEMA_VERSION = "netsec.knowledge_usage/1"
 

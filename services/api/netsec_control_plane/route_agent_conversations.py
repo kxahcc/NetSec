@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import time
 
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from fastapi import Query, Request
 from .agent_conversations import (

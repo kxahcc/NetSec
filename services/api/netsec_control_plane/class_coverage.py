@@ -18,7 +18,7 @@ of that class counts.  Anything else stays untried, with its reason.
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Mapping
 
 CLASS_COVERAGE_SCHEMA_VERSION = "netsec.class_coverage/1"
 

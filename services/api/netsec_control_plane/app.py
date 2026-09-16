@@ -434,6 +434,8 @@ from .app_helpers import (
     _host_stage_command_primitive_refs,
     _host_stage_context_payload,
     _host_stage_evidence_judge_feedback,
+    _host_stage_latest_evidence_judge_feedback,
+    _judge_feedback_guidance_lines,
     _host_stage_evidence_refs,
     _host_stage_failure_attribution_refs,
     _host_stage_finding_token,
@@ -4586,13 +4588,23 @@ def _host_stage_guidance(
             ] or repair_actions
     coverage_gaps = _coverage_gap_guidance(events)
     knowledge_evidence = _knowledge_evidence_guidance(events)
+    # F31: the judge's refusals, bound to the channel they are about, for the nodes
+    # that declare ``evidence_judge_feedback`` as a reasoning pattern.  Computed
+    # before the "nothing happened yet" early return on purpose: a repair turn can
+    # legitimately start with no recent tools and still needs to know what was
+    # refused last time, and why.
+    judge_lines = _judge_feedback_guidance_lines(
+        node_id,
+        _host_stage_latest_evidence_judge_feedback(events, run_id),
+        channels,
+    )
     if not recent_tools and not channels:
         workbench: dict[str, Any] = {}
         if coverage_gaps:
             workbench["coverage_gaps"] = coverage_gaps
         if knowledge_evidence:
             workbench["knowledge_evidence"] = knowledge_evidence
-        return {"feedback": "", "workbench": workbench}
+        return {"feedback": "\n".join(judge_lines), "workbench": workbench}
     # Detect endpoints the model probed but never registered as channels.
     # Without registration the probed surface never reaches L4/L5 or the
     # report (observed: real modules were tested with tools, but only
@@ -4671,6 +4683,7 @@ def _host_stage_guidance(
             "**以下类别的验证模板供参考（它们描述「怎么验证」，不产生判定权）**：按模板执行有界验证后，"
             "把结论写进 channel_verdicts 并绑定 evidence_refs；判定由证据裁判做。" + class_hints
         )
+    feedback_lines.extend(judge_lines)
     # Approved learning visible to the model: distilled evidence patterns
     # for the target component/version become reusable hints (probes stay
     # model-decided; this only informs the workbench).

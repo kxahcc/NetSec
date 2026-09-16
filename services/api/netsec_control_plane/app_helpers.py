@@ -244,7 +244,6 @@ from .artifact_reader import artifact_stdout
 from .probe_specs import CLASS_PROBE_SPECS
 
 from .capability_probe_executor import (
-    discover_class_urls,
     discover_class_urls_for_origins,
     discover_cookie_jars,
     discover_credentials,
@@ -269,7 +268,12 @@ from .channel_journal import (
     ChannelJournalStore,
 )
 from .class_vocabulary import is_vulnerability_class, normalize_class_token
-from .claim_registry import UNCLASSIFIED
+from .claim_registry import (
+    UNCLASSIFIED,
+    judge_decision_channel_id,
+    judge_decision_class,
+    judge_decision_missing,
+)
 
 from .zap_bridge import (
     zap_scan_id,
@@ -511,7 +515,6 @@ __all__ = [
     '_derive_web_existence_refs_from_tool_evidence',
     '_derive_web_access_refs_from_tool_evidence',
     '_derive_candidate_findings_from_web_surface',
-    '_derive_command_refs_from_signals',
     '_sync_host_runs_with_pool_state',
     '_host_stage_repair_actions',
     '_host_stage_requires_explicit_runtime_start',
@@ -9759,6 +9762,121 @@ def _dedupe_host_stage_evidence_judgements(judgements: Iterable[dict[str, Any]])
         result.append(dict(judgement))
     return tuple(result)
 
+
+#: Nodes that declare ``evidence_judge_feedback`` as a reasoning pattern
+#: (``agent_execution.py`` node table).  Only they are told about refusals: the
+#: other nodes have nothing to repair, and every extra line is volatile prompt.
+JUDGE_FEEDBACK_GUIDANCE_NODES = frozenset(
+    {"command_primitive_verification", "l4_control_validation", "l5_impact_validation"}
+)
+#: At most this many refused channels are spelled out (the rest stay in the ledger).
+JUDGE_FEEDBACK_GUIDANCE_LIMIT = 5
+#: Statuses that mean "the judge refused this channel" rather than "it accepted it".
+_JUDGE_REFUSED_STATUSES = frozenset(
+    {
+        "needs_evidence",
+        "insufficient",
+        "missing_evidence",
+        "candidate_only",
+        "downgraded",
+        "downgrade",
+        "demoted",
+        "rejected",
+        "invalid",
+        "unbound",
+        "stale",
+        "superseded",
+    }
+)
+
+
+def _host_stage_latest_evidence_judge_feedback(events: Any, run_id: str = "") -> dict[str, Any]:
+    """The most recent judge feedback recorded for this run (F31).
+
+    The feedback was written into the judge turn's payload and read by nobody.
+    Reading the *latest* one keeps the block small and matches "what happened last
+    time you tried"; older refusals are still in the ledger for the report.
+    """
+
+    for event in reversed(list(events or ())):
+        payload = getattr(event, "payload", None)
+        if not isinstance(payload, dict):
+            continue
+        event_run = str(getattr(event, "run_id", "") or payload.get("run_id") or "")
+        if run_id and event_run and event_run != run_id:
+            continue
+        holders = [payload]
+        metadata = payload.get("metadata")
+        if isinstance(metadata, dict):
+            holders.append(metadata)
+        for holder in holders:
+            feedback = holder.get("evidence_judge_feedback")
+            if isinstance(feedback, dict) and (feedback.get("decisions") or feedback.get("blockers")):
+                return feedback
+    return {}
+
+
+def _judge_feedback_guidance_lines(
+    node_id: str,
+    feedback: Mapping[str, Any],
+    channels: Sequence[Mapping[str, Any]],
+) -> list[str]:
+    """Render refused channels as repair context for the nodes that must repair.
+
+    Bound to the channel: the model is told *which* channel was refused, under
+    *which* class, with the judge's own ``missing`` and ``reason``.  It is context,
+    never a new gate -- the judge still decides whether the repair is enough.
+    """
+
+    if str(node_id or "") not in JUDGE_FEEDBACK_GUIDANCE_NODES or not feedback:
+        return []
+    workbench_ids = {
+        str(channel.get("finding_id") or channel.get("channel_id") or channel.get("id") or "").strip()
+        for channel in channels or ()
+    }
+    workbench_ids.discard("")
+    rows: list[str] = []
+    seen: set[tuple[str, str]] = set()
+    for decision in feedback.get("decisions") or ():
+        if not isinstance(decision, Mapping):
+            continue
+        status = str(decision.get("status") or "").strip().lower()
+        if status not in _JUDGE_REFUSED_STATUSES:
+            continue
+        channel_id = str(decision.get("channel_id") or "").strip()
+        if not channel_id:
+            channel_id = str(decision.get("ref") or "").strip()
+        key = (channel_id, status)
+        if key in seen:
+            continue
+        seen.add(key)
+        # Prefer the refusals that belong to the channels on this node's workbench;
+        # unrelated ones are bounded noise rather than repair input.
+        if workbench_ids and channel_id and channel_id not in workbench_ids:
+            continue
+        klass = str(decision.get("class") or "").strip()
+        level = str(decision.get("level") or "").strip()
+        missing = str(decision.get("missing") or "").strip()
+        reason = str(decision.get("reason") or "").strip()
+        parts = [f"- {channel_id or '<unnamed channel>'}"]
+        if klass:
+            parts.append(f"[{klass}]")
+        parts.append(f"{status}")
+        if level:
+            parts.append(f"（{level}）")
+        detail = "；".join(item for item in (f"缺 {missing}" if missing else "", f"理由 {reason}"[:200]) if item)
+        if detail:
+            parts.append("：" + detail)
+        rows.append("".join(parts))
+        if len(rows) >= JUDGE_FEEDBACK_GUIDANCE_LIMIT:
+            break
+    if not rows:
+        return []
+    return [
+        "上一轮判定（按通道；这是驳回原因与缺口，供你决定怎么补证，不是新的硬门）：",
+        *rows,
+    ]
+
 def _host_stage_evidence_judge_feedback(judgements: tuple[dict[str, Any], ...]) -> dict[str, Any]:
     blockers: list[str] = []
     repair_actions: list[str] = []
@@ -9780,6 +9898,12 @@ def _host_stage_evidence_judge_feedback(judgements: tuple[dict[str, Any], ...]) 
             "ref": ref,
             "reason": reason[:500],
             "information_source": information_source or "unknown",
+            # F31: a refusal has to say *which* channel it is about and *what* was
+            # missing.  Level-keyed blockers stay as they are -- the router reads
+            # them -- but a level alone is not something an agent can act on.
+            "channel_id": judge_decision_channel_id(judgement),
+            "class": judge_decision_class(judgement),
+            "missing": judge_decision_missing(judgement),
         })
         if status in {"accepted", "supported", "valid", "completed", "verified", "proven"}:
             continue

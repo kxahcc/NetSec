@@ -313,6 +313,49 @@ def _text_list(value: Any) -> tuple[str, ...]:
     return ()
 
 
+#: Fields a judgement row may use to name the channel/claim it is about.  These
+#: are the producer's own names (the judge contract offers ``channel_id`` and
+#: ``channel`` as an alias), so binding a refusal to a channel is structure, not a
+#: guess.  ``level`` is deliberately absent: a level says *how deep* a claim was
+#: judged, never *which* claim it was.
+_JUDGE_CHANNEL_KEYS: tuple[str, ...] = (
+    "channel_id",
+    "claim_id",
+    "channel",
+    "channel_ref",
+    "work_order_id",
+    "finding_id",
+)
+#: ...and the fields that name the class, mirroring the judge contract.
+_JUDGE_CLASS_KEYS: tuple[str, ...] = ("class", "category", "vulnerability_class", "vulnerability_type")
+
+
+def judge_decision_channel_id(row: Mapping[str, Any]) -> str:
+    """The channel a judgement row is about ("" when it names none)."""
+
+    return _first_text(row, _JUDGE_CHANNEL_KEYS)
+
+
+def judge_decision_class(row: Mapping[str, Any]) -> str:
+    """The class a judgement row declared ("" when it declared none)."""
+
+    return _first_text(row, _JUDGE_CLASS_KEYS)
+
+
+def judge_decision_missing(row: Mapping[str, Any]) -> str:
+    """What the judge said would make the answer acceptable, as one line."""
+
+    for key in ("missing", "missing_evidence", "what_is_missing", "gaps"):
+        value = row.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()[:400]
+        if isinstance(value, (list, tuple, set, frozenset)):
+            parts = [str(entry).strip() for entry in value if str(entry).strip()]
+            if parts:
+                return "; ".join(parts)[:400]
+    return ""
+
+
 def ref_token(value: Any) -> str:
     """The id a ref entry names (an inline-evidence suffix is not part of it).
 

@@ -34,7 +34,14 @@ from agent.integrations.mcp import (
     mcp_tools_to_deepseek_tools,
 )
 from netsec_v2_contracts import ToolResourceReadResponse
-from .claim_registry import PROOF_CHANNEL_BINDING_KEYS, PROOF_OBJECT_KEYS, ref_token
+from .claim_registry import (
+    PROOF_CHANNEL_BINDING_KEYS,
+    PROOF_OBJECT_KEYS,
+    judge_decision_channel_id,
+    judge_decision_class,
+    judge_decision_missing,
+    ref_token,
+)
 from .external_policy import load_tool_policy
 from .context_planner import _required_tool_ids
 from .probe_spec_registry import normalize_probe_spec_lists, probe_spec_execution_mode
@@ -5945,6 +5952,11 @@ def _evidence_judge_feedback(judgements: tuple[dict[str, Any], ...]) -> dict[str
                 "ref": ref,
                 "reason": reason[:500],
                 "information_source": information_source or "unknown",
+                # F31: bind the refusal to the channel it is about, with the piece
+                # the judge said was missing.  The level stays for the router.
+                "channel_id": judge_decision_channel_id(judgement),
+                "class": judge_decision_class(judgement),
+                "missing": judge_decision_missing(judgement),
             }
         )
         if status in {"accepted", "supported", "valid", "completed", "verified", "proven"}:
