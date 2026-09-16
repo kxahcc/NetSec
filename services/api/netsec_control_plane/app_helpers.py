@@ -7367,11 +7367,75 @@ def _host_run_capability_probe_pass(
                 continue
             print(f"[capability-probe] {key} {url} ok={outcome.ok} markers={outcome.markers}", flush=True)
             if not outcome.ok:
+                # A negative outcome is evidence too.  Without a target-bound ref
+                # the channel can neither be refuted with a counterexample nor
+                # audited -- r15 (2026-09-16) left every probe record with an
+                # empty evidence_ref, so nothing could ever close, while the
+                # ledger kept asking for a counterexample that was never stored.
+                stamp = int(time.time() * 1000)
+                negative_uri = (
+                    f"artifacts/runs/{run_dir}/evidence/capability_{key}_{stamp}_negative.txt"
+                )
+                negative_artifact = Path.cwd() / negative_uri
+                negative_artifact.parent.mkdir(parents=True, exist_ok=True)
+                negative_text = outcome.artifact_text or outcome.summary
+                negative_artifact.write_text(negative_text, encoding="utf-8")
+                negative_parsed = urlparse(url)
+                negative_ref = EvidenceReference(
+                    evidence_id=f"ev_cap_{key}_{stamp}_negative",
+                    stage=EvidenceStage.HOST_PENTEST,
+                    target_binding=TargetBinding(
+                        asset_id=(
+                            getattr(getattr(host_run, "handoff", None), "target", None)
+                            and host_run.handoff.target.asset_id
+                            or None
+                        ),
+                        ip=str(
+                            getattr(getattr(host_run, "handoff", None), "target", None)
+                            and host_run.handoff.target.host
+                            or negative_parsed.hostname
+                            or ""
+                        ),
+                        url=url,
+                        port=(
+                            getattr(getattr(host_run, "handoff", None), "target", None)
+                            and host_run.handoff.target.port
+                            or negative_parsed.port
+                            or (443 if negative_parsed.scheme == "https" else 80)
+                        ),
+                        run_id=host_run.run_id,
+                    ),
+                    artifact_uri=negative_uri,
+                    artifact_hash="sha256:"
+                    + hashlib.sha256(negative_text.encode("utf-8")).hexdigest(),
+                    evidence_type=EvidenceType.RAW_OUTPUT,
+                    observed_at=datetime.now(timezone.utc),
+                )
+                store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.capability_probe_executed",
+                    actor=actor_id,
+                    run_id=host_run.run_id,
+                    mission_id=host_run.mission_id,
+                    conversation_id=host_run.conversation_id,
+                    graph_run_id=host_run.graph_run_id,
+                    evidence_refs=(negative_ref,),
+                    payload={
+                        "schema_version": "netsec.agent_tool_loop_turn/1",
+                        "task_id": f"capability_probe.{host_run.run_id}",
+                        "host_run_id": host_run.run_id,
+                        "probe_class": key,
+                        "probe_url": url,
+                        "outcome": "not_confirmed",
+                        "reason": "markers_absent_or_status_mismatch",
+                    },
+                )
                 _record_probe_outcome(
                     key,
                     url,
                     status="not_confirmed",
                     reason="markers_absent_or_status_mismatch",
+                    evidence_ref=negative_ref,
                 )
                 continue
             stamp = int(time.time() * 1000)
