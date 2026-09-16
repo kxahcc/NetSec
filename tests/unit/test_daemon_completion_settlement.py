@@ -281,3 +281,47 @@ def test_a_stopped_pool_still_closes_leftovers_on_a_finished_engagement() -> Non
     client.posts.clear()
     daemon._run_engagement_workers(client, engagement_id="eng-13", structurally_finished=True)
     assert client.posts == []
+
+
+def test_an_undrivable_closure_task_is_named_instead_of_left_pending() -> None:
+    """r13 (2026-09-16): ``host_report_recovery`` sat ``deferred`` on a finished
+    project with the pool paused.  Closure tasks are exempt from the sweep so
+    they can still run, but with no driver the state must say so rather than
+    read as "in progress".
+    """
+
+    daemon = _daemon()
+    client = _RecordingClient()
+    tasks = (
+        {
+            "task_id": "host_stage.run.eng-14.host_report_recovery",
+            "status": "deferred",
+            "worker_kind": "host_pentest",
+            "metadata": {"source": "host_stage_langgraph_materializer"},
+            "lease": {"status": "released"},
+        },
+        # A live closure task is never annotated.
+        {
+            "task_id": "host_stage.run.eng-14.host_evidence_judge",
+            "status": "ready",
+            "worker_kind": "host_pentest",
+            "metadata": {"source": "host_stage_langgraph_materializer"},
+            "lease": {"status": "active"},
+        },
+    )
+    daemon._last_pool_policy["eng-14"] = (False, True, 0.0)
+
+    daemon._watch_undrivable_closure_tasks(client, engagement_id="eng-14", tasks=tasks)
+    assert len(client.posts) == 1
+    path, payload = client.posts[0]
+    assert path.endswith("host_report_recovery:update")
+    assert "Awaiting a driver" in payload["next_action"]
+
+    # Said once per pending set, not every poll.
+    daemon._watch_undrivable_closure_tasks(client, engagement_id="eng-14", tasks=tasks)
+    assert len(client.posts) == 1
+
+    # An enabled, unpaused pool is itself the driver: nothing to report.
+    daemon._last_pool_policy["eng-14"] = (True, False, 0.0)
+    daemon._watch_undrivable_closure_tasks(client, engagement_id="eng-14", tasks=tasks)
+    assert len(client.posts) == 1

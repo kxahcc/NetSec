@@ -17835,6 +17835,45 @@ def _dispatch_single_runtime_task(
     )
 
 
+def _host_run_executed_node_ids(
+    engagement_id: str,
+    run_id: str,
+    *,
+    execution_records: list[Any],
+    active_store: Any,
+) -> tuple[str, ...]:
+    """Every node this Host run has executed, cumulated across graph passes.
+
+    ``executed_node_ids`` used to be *this pass's* list, so a run that walked
+    bootstrap -> channel review -> existence -> access -> report recovery
+    reported exactly one node ("host_report_recovery") in ``host_run.completed``
+    -- measured r13, 2026-09-16.  A history that understates the work is how
+    "the Host stage never ran" became a believable reading of a run that had
+    already probed the target.
+    """
+
+    seen: list[str] = []
+    try:
+        events = active_store.list_events(engagement_id)
+    except Exception:  # noqa: BLE001 - the summary must never block the run.
+        events = ()
+    for event in events:
+        if str(getattr(event, "event_type", "") or "") != "agent_runtime.host_stage_run_completed":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if str(payload.get("run_id") or "") != run_id:
+            continue
+        for node in payload.get("executed_node_ids") or ():
+            name = str(node or "")
+            if name and name not in seen:
+                seen.append(name)
+    for record in execution_records:
+        name = str(getattr(record, "node_id", "") or "")
+        if name and name not in seen:
+            seen.append(name)
+    return tuple(seen)
+
+
 def _run_host_stage_framework(
     *,
     engagement_id: str,
@@ -18532,7 +18571,14 @@ def _run_host_stage_framework(
             "reason": request.reason,
             "entrypoint": entrypoint,
             "approved_gate_ids": list(request.approved_gate_ids),
-            "executed_node_ids": [record.node_id for record in execution_records],
+            "executed_node_ids": list(
+                _host_run_executed_node_ids(
+                    engagement_id,
+                    run_id,
+                    execution_records=execution_records,
+                    active_store=runtime.active_store,
+                )
+            ),
             "node_statuses": {record.node_id: record.status for record in execution_records},
             "agent_execution_envelope_ids": [
                 record.agent_execution_envelope_id for record in execution_records if record.agent_execution_envelope_id
@@ -18556,7 +18602,14 @@ def _run_host_stage_framework(
             metadata={
                 "checkpoint_id": checkpoint_id,
                 "terminal_node": execution_records[-1].node_id if execution_records else entrypoint,
-                "executed_node_ids": [record.node_id for record in execution_records],
+                "executed_node_ids": list(
+                    _host_run_executed_node_ids(
+                        engagement_id,
+                        run_id,
+                        execution_records=execution_records,
+                        active_store=runtime.active_store,
+                    )
+                ),
             },
         )
     final_state = _build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)

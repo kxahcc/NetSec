@@ -37,3 +37,43 @@ def test_run_agent_stays_ready_when_global_state_completed_but_node_pending() ->
 def test_run_agent_completes_only_after_node_completed() -> None:
     state = _state(status="completed", latest_node_status="completed")
     assert _host_stage_run_agent_task_status(state) == "completed"
+
+
+def test_executed_node_ids_accumulate_across_graph_passes() -> None:
+    """r13 (2026-09-16): ``host_run.completed`` reported exactly one node
+    ("host_report_recovery") for a run that had walked five, because the field
+    was this pass's list.  The run's history must not understate the work.
+    """
+
+    from netsec_control_plane.app import _host_run_executed_node_ids
+
+    class _Event:
+        def __init__(self, payload: dict) -> None:
+            self.event_type = "agent_runtime.host_stage_run_completed"
+            self.payload = payload
+
+    class _Record:
+        def __init__(self, node_id: str) -> None:
+            self.node_id = node_id
+
+    class _Store:
+        def list_events(self, engagement_id: str) -> tuple[_Event, ...]:
+            return (
+                _Event({"run_id": "run-1", "executed_node_ids": ["host_context_bootstrap", "web_existence_validation"]}),
+                _Event({"run_id": "run-other", "executed_node_ids": ["l5_impact_validation"]}),
+            )
+
+    nodes = _host_run_executed_node_ids(
+        "eng-1",
+        "run-1",
+        execution_records=[_Record("web_access_validation"), _Record("host_report_recovery")],
+        active_store=_Store(),
+    )
+
+    assert nodes == (
+        "host_context_bootstrap",
+        "web_existence_validation",
+        "web_access_validation",
+        "host_report_recovery",
+    )
+    assert "l5_impact_validation" not in nodes, "another run's nodes are not this run's history"

@@ -370,6 +370,11 @@ class AgentWorkerDaemon:
         # about, so a real stall is reported once instead of every poll.
         self._unclaimed_ready_since: dict[str, tuple[float, tuple[str, ...]]] = {}
         self._unclaimed_ready_warned: dict[str, tuple[str, ...]] = {}
+        # Closure tasks (evidence judge / report recovery) exempt from the
+        # finished-project sweep so they can still run; when nothing can drive
+        # them the daemon says so instead of leaving "deferred" to read as
+        # "in progress".
+        self._undrivable_closure_warned: dict[str, tuple[str, ...]] = {}
         self._UNCLAIMED_READY_WATCHDOG_SECONDS = 180.0
         # Deterministic per-channel subagent fan-out throttle.  The plan itself
         # is idempotent (dispatched categories are read back from the events),
@@ -1204,6 +1209,9 @@ class AgentWorkerDaemon:
                 self._last_worker_completion_at[engagement_id] = time.monotonic()
             self._release_progress_stalled_tasks(client, engagement_id=engagement_id)
             self._watch_unclaimed_ready_tasks(
+                client, engagement_id=engagement_id, tasks=poll_tasks
+            )
+            self._watch_undrivable_closure_tasks(
                 client, engagement_id=engagement_id, tasks=poll_tasks
             )
             self._dispatch_subagent_fanout(
@@ -2216,6 +2224,79 @@ class AgentWorkerDaemon:
                 f"[daemon] coverage fan-out dispatched {spawned} validator(s) for {engagement_id}",
                 flush=True,
             )
+
+    def _watch_undrivable_closure_tasks(
+        self,
+        client: Any,
+        *,
+        engagement_id: str,
+        tasks: Any,
+    ) -> None:
+        """Say out loud when a completion-chain task has no driver.
+
+        A closure task (evidence judge / report recovery) is deliberately exempt
+        from the finished-project sweep so it can still run.  On a finished
+        project whose pool is disabled or paused, nothing drives it, and a
+        ``deferred`` task then reads as "in progress" forever -- measured r13
+        (2026-09-16): ``host_report_recovery`` sat deferred with the reason
+        "Automatic repair retry for a repairable runtime task" while no poll
+        could ever pick it up.  The daemon already re-claims every poll, so the
+        actionable value is the diagnosis: name the task and what would resume
+        it, instead of leaving an unexplained pending state on the board.
+        """
+
+        policy = self._last_pool_policy.get(engagement_id)
+        if policy is None or (policy[0] and not policy[1]):
+            # An enabled, unpaused pool is itself the driver.
+            return
+        pending: list[str] = []
+        for row in _rows_of(tasks):
+            if not isinstance(row, dict) or not _is_closure_task(row):
+                continue
+            if str(row.get("status") or "").strip().lower() not in {
+                "deferred",
+                "ready",
+                "planned",
+                "blocked",
+            }:
+                continue
+            lease = row.get("lease") if isinstance(row.get("lease"), dict) else {}
+            if str(lease.get("status") or "") == "active":
+                continue
+            task_id = str(row.get("task_id") or "")
+            if task_id:
+                pending.append(task_id)
+        pending_ids = tuple(sorted(pending))
+        if not pending_ids:
+            self._undrivable_closure_warned.pop(engagement_id, None)
+            return
+        if self._undrivable_closure_warned.get(engagement_id) == pending_ids:
+            return
+        self._undrivable_closure_warned[engagement_id] = pending_ids
+        print(
+            f"[daemon] {len(pending_ids)} closure task(s) have no driver in "
+            f"{engagement_id} (pool disabled/paused): {', '.join(pending_ids[:3])}",
+            flush=True,
+        )
+        for task_id in pending_ids[:5]:
+            try:
+                client.post_json(
+                    (
+                        f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/"
+                        f"tasks/{quote(task_id, safe='')}:update"
+                    ),
+                    {
+                        "actor_id": "embedded_agent_worker",
+                        "status": None,
+                        "next_action": (
+                            "Awaiting a driver: the completion chain runs inside the worker "
+                            "loop, so resume the worker pool (or run this closure node "
+                            "explicitly) to finish it."
+                        ),
+                    },
+                )
+            except Exception:  # noqa: BLE001 - diagnosis must not break the poll.
+                continue
 
     def _settle_completed_engagement_pool(
         self,
