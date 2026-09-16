@@ -310,3 +310,88 @@ def test_a_judge_turn_without_any_judgement_is_deferred() -> None:
     assert "host_judge_emitted_no_judgement" not in (
         (normalized.get("failure_attribution") or {}).get("blockers") or []
     )
+
+
+def test_a_judgement_row_without_a_class_is_re_asked_once() -> None:
+    """F2: a row that names its evidence but not its class is recoverable.
+
+    r21's judge accepted channels while leaving the class empty, and the row was
+    only *not promoted* -- silently.  The class is a required field of the shape,
+    so the honest handling is one bounded re-ask (the existing contract-retry
+    lane) that names the offending rows, while the status stays ``completed``:
+    a deferred judge node is what leaves a run parked with nobody driving it.
+    """
+
+    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+
+    envelope = {
+        "agent_role": "host_pentest",
+        "node_id": "host_evidence_judge",
+        "node_phase": "host_evidence_judge",
+        "response_language": "en-US",
+        "system_prompt": "worker",
+        "context_refs": {},
+    }
+    task = {
+        "task_id": "t-judge",
+        "worker_kind": "host_pentest",
+        "metadata": {"host_stage_node": "host_evidence_judge", "input_evidence_refs": ["ev_1"]},
+    }
+    parsed = {
+        "status": "completed",
+        "summary": "judged",
+        "next_action": "continue",
+        "evidence_judgements": [
+            {"channel_id": "c-1", "status": "accepted", "evidence": ["ev_1"], "reason": "read back"}
+        ],
+    }
+    normalized = _normalize_final_agent_response(
+        parsed,
+        message={"role": "assistant", "content": "judged"},
+        envelope=envelope,
+        task=task,
+    )
+    blockers = (normalized.get("failure_attribution") or {}).get("blockers") or []
+    assert "judge_row_without_class:c-1" in blockers, blockers
+    assert (normalized.get("failure_attribution") or {}).get("category") == "structured_output_invalid"
+    assert normalized["status"] == "completed", "a recoverable shape gap must not park the node"
+
+    # A row that does declare its class is left alone.
+    parsed["evidence_judgements"][0]["class"] = "sqli"
+    clean = _normalize_final_agent_response(
+        parsed,
+        message={"role": "assistant", "content": "judged"},
+        envelope=envelope,
+        task=task,
+    )
+    assert not any(
+        str(item).startswith("judge_row_without_class:")
+        for item in ((clean.get("failure_attribution") or {}).get("blockers") or [])
+    )
+
+
+def test_the_class_gap_retry_names_the_rows() -> None:
+    from netsec_control_plane.agent_worker_runner import _contract_retry_plan
+
+    class _Config:
+        max_total_turns_per_task = 48
+
+    normalized = {
+        "status": "completed",
+        "summary": "judged",
+        "failure_attribution": {
+            "category": "structured_output_invalid",
+            "blockers": ["judge_row_without_class:c-1"],
+        },
+    }
+    plan = _contract_retry_plan(
+        normalized,
+        {},
+        envelope={"response_language": "en-US"},
+        turn_index=1,
+        config=_Config(),
+    )
+    assert plan is not None
+    assert "c-1" in plan["correction"]
+    assert "without a class" in plan["correction"]
+    assert "vulnerability_class" in plan["correction"]

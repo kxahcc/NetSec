@@ -4770,6 +4770,39 @@ def _normalize_node_contract(
                 _dedupe_strings((*state.repair_actions, "emit_judgement_per_channel"))
             )
             state.blocker = state.blocker or "host_judge_emitted_no_judgement"
+        else:
+            # F2: a row that names its channel/evidence but leaves the class empty is
+            # a *recoverable* contract gap.  r21's judge wrote accepted rows with no
+            # class and the only consequence was that the row was not promoted --
+            # silently, with nothing asked of the model.  The class is a required
+            # field of the shape, so the honest handling is one bounded re-ask that
+            # names the offending rows.  Status stays ``completed`` on purpose: a
+            # deferred judge node is what leaves a run parked with nobody to drive
+            # it, and the retry lane is driven by the failure category, not by the
+            # status.
+            classless_rows = tuple(
+                _judgement_row_label(row, index=index)
+                for index, row in enumerate(judge_rows)
+                if not _judgement_row_class(row)
+            )
+            if classless_rows:
+                state.failure_attribution = {
+                    **state.failure_attribution,
+                    "category": (
+                        "structured_output_invalid"
+                        if not str(state.failure_attribution.get("category") or "").strip()
+                        else str(state.failure_attribution.get("category") or "")
+                    ),
+                    "blockers": _dedupe_strings(
+                        (
+                            *_strings(state.failure_attribution.get("blockers")),
+                            *(f"judge_row_without_class:{label}" for label in classless_rows[:6]),
+                        )
+                    ),
+                }
+                state.repair_actions = list(
+                    _dedupe_strings((*state.repair_actions, "name_the_class_of_every_judged_row"))
+                )
 
     if node_id == "l3_safe_validation" and state.status == "completed" and structured_refs.get("l3_candidate_refs") and not evidence_ref_ids:
         state.status = "deferred"
@@ -7301,6 +7334,43 @@ def _dict_tuple(value: Any) -> tuple[dict[str, Any], ...]:
     if isinstance(value, (list, tuple)):
         return tuple(dict(item) for item in value if isinstance(item, dict))
     return ()
+
+
+#: The fields a judgement row may use to name the class it judged.  ``channel_type``
+#: is deliberately absent: it names the *surface*, not the class (C1's lesson).
+_JUDGEMENT_CLASS_KEYS: tuple[str, ...] = ("class", "category", "vulnerability_class")
+#: ...and the fields that name the row, for a correction the model can act on.
+_JUDGEMENT_LABEL_KEYS: tuple[str, ...] = (
+    "channel_id",
+    "channel",
+    "claim_id",
+    "work_order_id",
+    "finding_id",
+    "evidence_id",
+    "evidence_ref",
+    "evidence",
+)
+
+
+def _judgement_row_class(row: Mapping[str, Any]) -> str:
+    for key in _JUDGEMENT_CLASS_KEYS:
+        value = str(row.get(key) or "").strip()
+        if value and value.lower() not in {"unclassified", "unknown", "n/a"}:
+            return value
+    return ""
+
+
+def _judgement_row_label(row: Mapping[str, Any], *, index: int = 0) -> str:
+    for key in _JUDGEMENT_LABEL_KEYS:
+        value = row.get(key)
+        if isinstance(value, (list, tuple)):
+            value = value[0] if value else ""
+        text = str(value or "").strip()
+        if text:
+            return text
+    return f"row {index + 1}"
+
+
 def _ref_strings(value: Any) -> tuple[str, ...]:
     """Ref ids from a producer list, resolving an object to the id it names.
 

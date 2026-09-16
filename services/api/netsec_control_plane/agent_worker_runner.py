@@ -5555,6 +5555,14 @@ def _contract_retry_plan(
         if blocker.startswith("evidence_not_read:")
     ]
     unread_list = ", ".join(unread_ids)
+    # F2: the class is a required field of a judgement row, so a row that omits it
+    # is re-asked with the offending rows named instead of being silently un-promoted.
+    classless_rows = [
+        blocker.split("judge_row_without_class:", 1)[1]
+        for blocker in blockers
+        if blocker.startswith("judge_row_without_class:")
+    ]
+    classless_list = ", ".join(classless_rows)
     previous_excerpt = _contract_previous_response_excerpt(normalized)
     # A retry that needs NEW target-facing observations (missing channel
     # verdicts, evidence refs, coverage) must allow tool calls: repair-only
@@ -5589,6 +5597,14 @@ def _contract_retry_plan(
                 "unread bytes is downgraded to needs_evidence."
             )
             if unread_ids
+            else (
+                "Your previous judgement rows named these channels without a class: "
+                f"{classless_list}. Add the vulnerability class you judged to each row "
+                "(the contract accepts class / category / vulnerability_class) and re-issue the "
+                "judgement; a row whose class is missing cannot become a finding. Do not re-judge "
+                "rows that are already complete."
+            )
+            if classless_rows
             else (
                 f"Your previous response was rejected: {missing_hint}. Re-read "
                 "node_output_contract.accepted_shapes in this prompt and emit exactly those keys; "
@@ -5819,7 +5835,6 @@ def _poll_operator_steering_messages(
 
 # Trailing assistant/tool messages kept whole while compacting; older turns
 # collapse into one bounded summary message (G2/G20).
-
 
 
 
