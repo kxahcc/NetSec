@@ -5333,7 +5333,19 @@ def _normalize_final_agent_response(
     # re-queue with a corrective instruction) instead of inventing a second path.
     coverage = _coverage_gaps_from_task(task)
     unreviewed_units = coverage.get("unreviewed_units") if isinstance(coverage, dict) else None
+    # Applicability is the *category decider's* deliverable (review 03 §4.10):
+    # the turn that decides which classes a unit can carry.  Asking every host
+    # node for the records made the same gap fail 60 contract retries in r20 and
+    # still produced nothing, because the proof-loop turns are not where classes
+    # are decided.  Non-owner turns keep the guidance (it is useful context) but
+    # are not deferred for it; the unreviewed count stays the honest reading.
+    applicability_owner = (
+        str(task.get("worker_kind") or "") in {"web_surface", "safe_validation", "attack_correlator"}
+        or node_id in {"web_attack_channel_review", "asm_depth_assessment", "web_surface_assessment"}
+    )
     if (
+        applicability_owner
+        and
         coverage.get("request")
         and isinstance(unreviewed_units, list)
         and unreviewed_units

@@ -47,6 +47,60 @@ def test_other_host_nodes_do_not_gain_the_judge_requirement() -> None:
         assert "evidence_judgements" not in tuple(contract.get("node_required_refs") or ())
 
 
+def test_applicability_is_asked_of_the_category_deciders_only() -> None:
+    """r20: the ask hit every host node and failed 60 contract retries without producing a record.
+
+    Applicability is the category decider's deliverable; a proof-loop turn that
+    is asked for the same records cannot answer them, so it just defers until
+    the retry budget is gone.  The enforcement now fires for the deciders
+    (Stage-1 web_surface / safe_validation / attack_correlator, and the host's
+    web_attack_channel_review), while every other turn keeps the guidance as
+    context and is not deferred for it.
+    """
+
+    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+
+    guidance = {
+        "request": "judge every unit",
+        "unreviewed_units": [{"endpoint": "http://h/a", "method": "GET", "location": "query", "name": "id"}],
+    }
+
+    def _run(worker_kind: str, node_id: str) -> dict:
+        envelope = {
+            "agent_role": worker_kind,
+            "node_id": node_id,
+            "response_language": "en-US",
+            "system_prompt": "worker",
+            "context_refs": {},
+        }
+        task = {
+            "task_id": "t-app",
+            "worker_kind": worker_kind,
+            "metadata": {"stage_guidance": {"workbench": {"coverage_gaps": guidance}}},
+        }
+        return _normalize_final_agent_response(
+            {
+                "status": "completed",
+                "summary": "no applicability records this turn",
+                "next_action": "continue",
+            },
+            message={"role": "assistant", "content": "done"},
+            envelope=envelope,
+            task=task,
+        )
+
+    decider = _run("web_surface", "web_surface_assessment")
+    blockers = (decider.get("failure_attribution") or {}).get("blockers") or []
+    assert decider["status"] == "deferred" and "applicability_records_missing" in blockers
+
+    proof_loop = _run("host_pentest", "l4_control_validation")
+    blockers = (proof_loop.get("failure_attribution") or {}).get("blockers") or []
+    assert "applicability_records_missing" not in blockers
+    # It still defers for its *own* contract (the L4 proof refs it owes), which
+    # is the point: the applicability ask must not be what blocks it.
+    assert "l4_control_refs_missing" in blockers
+
+
 def test_a_judge_turn_without_any_judgement_is_deferred() -> None:
     """r20's judge turn completed with no verdict at all -- that is a contract failure."""
 
