@@ -496,7 +496,6 @@ from .app_helpers import (
     _passive_discovery_relations_from_events,
     _post_json_urllib,
     _passive_discovery_graph_continue_last,
-    _probe_class_hints,
     _process_proposed_probe_spec_pass,
     _projected_runtime_explicit_tasks,
     _readiness_cache_lock,
@@ -4752,13 +4751,13 @@ def _host_stage_guidance(
             "evidence_refs；具体方法按需检索技能库/知识库，不套固定清单。判定由证据裁判做。"
         )
 
-    class_hints = _probe_class_hints(channels)
-    if class_hints:
-        # The hints are per-channel *structural* prompts (what the channel needs to
-        # answer), never a class->method table; F33 removed the table above.
-        feedback_lines.append(
-            "**本 run 已登记通道的结构性提示（说明「要回答什么」，不定方法、不产生判定权）**：" + class_hints
-        )
+    # F37: the per-class hint block is gone with the recipe table.  It rendered a
+    # class->method template that the *platform* wrote, and it selected the template
+    # by keyword-matching the channel text ("weak"/"session", "dom"/"javascript",
+    # "setup"/"install") -- name-based inference, which is the one thing this
+    # codebase keeps removing.  Methods are retrieved per class (skill/knowledge
+    # plane); a channel's declared kind still drives what the *probes* run, because
+    # that is the executor's own structured input, not prompt text.
     feedback_lines.extend(judge_lines)
     # Approved learning visible to the model: distilled evidence patterns
     # for the target component/version become reusable hints (probes stay

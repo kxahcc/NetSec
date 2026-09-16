@@ -586,7 +586,6 @@ __all__ = [
     '_payload_str',
     '_persist_network_context_results',
     '_post_json_urllib',
-    '_probe_class_hints',
     '_process_proposed_probe_spec_pass',
     '_project_web_traffic_channel_attempt',
     '_projected_runtime_explicit_tasks',
@@ -10921,32 +10920,6 @@ def _observed_index_roots(events: Iterable[Any]) -> list[str]:
                 seen.add(candidate)
                 roots.append(candidate)
     return roots
-
-def _probe_class_hints(channels: Iterable[Any]) -> str:
-    """Render class probe templates (from the declarative registry) for the
-    vulnerability classes present in the workbench. Data-driven: adding a new
-    capability means adding one spec entry, not guidance text."""
-    keys: set[str] = set()
-    for ch in channels if isinstance(channels, (list, tuple)) else ():
-        if not isinstance(ch, dict):
-            continue
-        blob = " ".join(
-            str(ch.get(key) or "")
-            for key in ("title", "url", "finding_id", "category", "channel_type")
-        ).lower()
-        if any(token in blob for token in ("weak", "session")):
-            keys.add("weak_session")
-        if any(token in blob for token in ("dom", "javascript")):
-            keys.add("dom_xss")
-        if any(token in blob for token in ("setup", "install")):
-            keys.add("setup_unauth")
-    parts = []
-    specs = merged_probe_specs()
-    for key in sorted(keys):
-        spec = specs.get(key)
-        if spec and spec.get("probe_template"):
-            parts.append(f"[{key}] {spec['probe_template']}")
-    return " ".join(parts)
 
 def _host_stage_finding_token(value: str) -> str:
     """Normalize a finding id (candidate:<target>-sqli-1c2cbb02 -> <target>-sqli)."""
