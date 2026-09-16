@@ -62,6 +62,39 @@ def test_tool_suppressions_are_counted() -> None:
     }
 
 
+def test_a_suppression_written_as_metadata_is_counted() -> None:
+    """The shape a live run actually writes (F42).
+
+    The control plane names the event after the lifecycle status, so a refused
+    call arrives as ``tool_call_completed``; the executor's own status travels in
+    ``metadata.executor_status``.  Reading only ``status`` made this row a
+    reading that could never fire on a real run.
+    """
+
+    events = [
+        _Event(
+            "agent_runtime.tool_call_completed",
+            {
+                "status": "completed",
+                "metadata": {"executor_status": "repeated_failure_suppressed"},
+            },
+        ),
+        _Event(
+            "agent_runtime.tool_call_completed",
+            {"status": "completed", "metadata": {"repeat_failure_suppressed": True}},
+        ),
+        _Event(
+            "agent_runtime.tool_call_completed",
+            {"status": "completed", "metadata": {"executor_status": "success"}},
+        ),
+    ]
+    summary = summarize_platform_limitations(events)
+    assert summary["platform_limitation_counts"]["tool_suppressed"] == 2
+    assert set(summary["platform_limitation_reasons"]["tool_suppressed"]) == {
+        "repeated_failure_suppressed"
+    }
+
+
 def test_judgement_downgrades_from_every_gate_are_counted() -> None:
     summary = summarize_platform_limitations(
         [

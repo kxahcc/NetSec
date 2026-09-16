@@ -34,6 +34,13 @@ LIMITATION_KINDS: tuple[str, ...] = (
     "pause",
 )
 
+#: Statuses the executor uses when it refuses to run a call (repeat limit, read
+#: limit, read budget).  They are written to ``metadata.executor_status`` because
+#: the event's own ``status`` is the lifecycle state.
+SUPPRESSED_TOOL_STATUSES: frozenset[str] = frozenset(
+    {"repeated_failure_suppressed", "repeated_read_suppressed", "read_budget_suppressed"}
+)
+
 
 def _body(event: Any) -> Mapping[str, Any]:
     payload = getattr(event, "payload", None)
@@ -69,9 +76,17 @@ def summarize_platform_limitations(events: Iterable[Any]) -> dict[str, Any]:
         # 1. contract retries (F14's lane)
         if metadata.get("contract_retry_correction") or int(metadata.get("contract_failure_count") or 0) > 0:
             _note("contract_retry", str(metadata.get("contract_missing") or "shape rejected"))
-        # 2. tool suppressions
+        # 2. tool suppressions.  The producer names the *event* after the lifecycle
+        # status and maps a refusal onto "completed", so the executor's own status
+        # is what has to be read here -- reading ``status`` alone made this row
+        # unable to fire on a real run (F42).
         tool_status = str(body.get("status") or "")
-        if tool_status in {"repeated_failure_suppressed", "read_budget_suppressed"}:
+        executor_status = str(metadata.get("executor_status") or "")
+        if executor_status in SUPPRESSED_TOOL_STATUSES:
+            _note("tool_suppressed", executor_status)
+        elif metadata.get("repeat_failure_suppressed") is True:
+            _note("tool_suppressed", "repeated_failure_suppressed")
+        elif tool_status in SUPPRESSED_TOOL_STATUSES:
             _note("tool_suppressed", tool_status)
         elif tool_status == "rejected" and str(body.get("error_message") or "").startswith(
             ("resource read budget", "artifact read limit")

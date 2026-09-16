@@ -21,8 +21,10 @@ class _Event:
 
 
 def _call(tool_id: str, status: str, *, failure_class: str = "", category: str = "") -> _Event:
+    # The control plane names the event after the status, so a failure arrives as
+    # ``tool_call_failed`` and not as ``tool_call_completed`` with a status field.
     return _Event(
-        "agent_runtime.tool_call_completed",
+        f"agent_runtime.tool_call_{status}",
         {
             "tool_id": tool_id,
             "status": status,
@@ -92,6 +94,35 @@ def test_a_refused_retry_is_blocked_rather_than_unanswered() -> None:
     assert summary["tool_failure_suppressed_count"] == 1
     # A refused call is not itself a failure.
     assert summary["tool_failure_count"] == 1
+
+
+def test_a_refusal_written_as_metadata_is_still_a_refusal() -> None:
+    """The producer maps a refusal onto ``completed`` and names the state in metadata.
+
+    Reading only the event status made a suppressed retry look like a *successful*
+    one -- i.e. a repair that never happened (F42).
+    """
+
+    suppressed = _Event(
+        "agent_runtime.tool_call_completed",
+        {
+            "tool_id": "resource_read",
+            "status": "completed",
+            "metadata": {
+                "executor_status": "repeated_read_suppressed",
+                "repeat_failure_suppressed": True,
+            },
+        },
+    )
+    summary = summarize_tool_failures(
+        [
+            _call("resource_read", "failed", failure_class="tool_misuse"),
+            suppressed,
+        ]
+    )
+    assert summary["tool_failure_repaired_count"] == 0
+    assert summary["tool_failure_blocked_count"] == 1
+    assert summary["tool_failure_suppressed_count"] == 1
 
 
 def test_the_class_comes_from_the_producer_and_a_disagreement_is_reported() -> None:

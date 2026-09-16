@@ -2980,6 +2980,12 @@ def _run_claimed_task_impl(
                     ],
                     "failure_category": envelope_payload.get("failure_category") or "",
                     "repeat_failure_suppressed": suppress_repeated_failure,
+                    # The event *name* carries the lifecycle status (that is what
+                    # readers key on), so the executor's own status -- including the
+                    # suppressed states, which were being mapped onto "completed" and
+                    # therefore read as zero by the limitation readings (F42) --
+                    # travels here instead of being lost.
+                    "executor_status": tool_status,
                     # Knowledge-lane usage travels with the completed call so the
                     # control plane can journal agent_runtime.knowledge_retrieved
                     # where the retrieval actually happened (see
@@ -5896,5 +5902,4 @@ def _poll_operator_steering_messages(
 
 # Trailing assistant/tool messages kept whole while compacting; older turns
 # collapse into one bounded summary message (G2/G20).
-
 

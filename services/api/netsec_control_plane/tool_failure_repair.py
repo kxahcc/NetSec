@@ -9,6 +9,11 @@ a whole run looks exactly like one that was fixed.
 The reading pairs a failure with the **next executed call of the same tool** in
 the same engagement:
 
+The events are named after their status (``agent_runtime.tool_call_failed``), so
+the prefix carries the state and the payload carries the detail -- reading only
+``tool_call_completed`` reported "no failures" on a run that had nine of them
+(r21, caught by the first real-run check of this module).
+
 * ``repaired``  -- the next call completed (the guidance landed, or the tool just
   needed a second try);
 * ``repeated``  -- the next call failed again ("the same class keeps failing" is
@@ -44,6 +49,12 @@ FAILED_STATUSES = frozenset({"failed", "error", "timeout"})
 #: ``failure_category`` values that carry no information (they are the producer's
 #: own "we could not tell" fills, not a class).
 _EMPTY_CATEGORIES = frozenset({"", "unknown", "execution_error", "none"})
+#: The event type carries the status (``tool_call_completed`` / ``tool_call_failed``),
+#: because the endpoint builds it as ``f"agent_runtime.tool_call_{status}"``.  Only
+#: ``started`` is a non-terminal row: pairing against it would call a tool that is
+#: still running "a repair".
+_EVENT_PREFIX = "agent_runtime.tool_call_"
+_NON_TERMINAL_STATUSES = frozenset({"started", "running", ""})
 
 
 def _body(event: Any) -> Mapping[str, Any]:
@@ -76,11 +87,23 @@ def summarize_tool_failures(events: Iterable[Any]) -> dict[str, Any]:
     rows: list[tuple[str, str, str, str, bool]] = []
     suppressed = 0
     for event in events or ():
-        if str(getattr(event, "event_type", "") or "") != "agent_runtime.tool_call_completed":
+        event_type = str(getattr(event, "event_type", "") or "")
+        if not event_type.startswith(_EVENT_PREFIX):
             continue
         body = _body(event)
-        status = _status(event)
-        is_suppressed = status in SUPPRESSED_STATUSES
+        metadata = body.get("metadata") if isinstance(body.get("metadata"), Mapping) else {}
+        # The payload status is authoritative; the event-type suffix is the
+        # producer's own copy of it, used only if a payload is missing the field.
+        status = _status(event) or event_type[len(_EVENT_PREFIX) :].strip().lower()
+        if status in _NON_TERMINAL_STATUSES:
+            continue
+        # A refusal is written as ``metadata.executor_status`` (the event name is
+        # the lifecycle state), so both places have to be read (F42).
+        is_suppressed = (
+            status in SUPPRESSED_STATUSES
+            or str(metadata.get("executor_status") or "").strip() in SUPPRESSED_STATUSES
+            or metadata.get("repeat_failure_suppressed") is True
+        )
         if is_suppressed:
             suppressed += 1
         failure_class, envelope_category = _class_of(body)
