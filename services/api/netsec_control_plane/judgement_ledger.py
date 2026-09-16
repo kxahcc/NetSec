@@ -373,7 +373,12 @@ def _has_counterexample(item: Mapping[str, Any]) -> bool:
 def claim_id_for(item: Mapping[str, Any], *, task_id: str = "") -> str:
     """Stable claim identity, independent of any target-specific naming."""
 
-    for key in ("claim_id", "channel_id", "finding_id", "hypothesis_id"):
+    # ``channel`` is the alias the judge contract itself offers for
+    # ``channel_id``, so it has to be part of identity too: without it a row that
+    # used the alias fell through to the text hash below, and two different
+    # channels with no claim text collapsed into one record (measured 2026-09-17 on
+    # rows shaped like r21's ``{"channel": "technology-disclosure", ...}``).
+    for key in ("claim_id", "channel_id", "channel", "work_order_id", "finding_id", "hypothesis_id"):
         value = str(item.get(key) or "").strip()
         if value:
             return value
@@ -1149,6 +1154,7 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
     ]
     accepted_by_class: dict[str, int] = {}
     claims_by_class: dict[str, int] = {}
+    observation_claims_with_class: dict[str, int] = {}
     missing_counter: dict[str, int] = {}
     registration_records = [
         record for record in ledger.records.values() if is_registration_source(record.source)
@@ -1157,10 +1163,21 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
         counts[record.status] = counts.get(record.status, 0) + 1
         kind_counts[record.claim_kind] = kind_counts.get(record.claim_kind, 0) + 1
         if record.claim_class:
-            claims_by_class[record.claim_class] = claims_by_class.get(record.claim_class, 0) + 1
-            if record.accepted_finding:
-                accepted_by_class[record.claim_class] = (
-                    accepted_by_class.get(record.claim_class, 0) + 1
+            # F35: only a *finding* claim counts as "this class has been claimed".
+            # An observation that happens to carry a class-ish string (r21 recorded
+            # "technology" and "skill_selection" on observation rows) used to mark
+            # that class as tried, which is how a coverage reading can quietly say
+            # "covered" about something nobody tried.  Observations keep their own
+            # count so nothing is hidden.
+            if record.claim_kind == CLAIM_KIND_FINDING:
+                claims_by_class[record.claim_class] = claims_by_class.get(record.claim_class, 0) + 1
+                if record.accepted_finding:
+                    accepted_by_class[record.claim_class] = (
+                        accepted_by_class.get(record.claim_class, 0) + 1
+                    )
+            elif record.claim_kind == CLAIM_KIND_OBSERVATION:
+                observation_claims_with_class[record.claim_class] = (
+                    observation_claims_with_class.get(record.claim_class, 0) + 1
                 )
         for item in record.missing:
             missing_counter[item] = missing_counter.get(item, 0) + 1
@@ -1242,6 +1259,9 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
         ),
         "claims_by_class": dict(sorted(claims_by_class.items())),
         "accepted_claims_by_class": dict(sorted(accepted_by_class.items())),
+        # F35: observation rows that carry a class-ish string, kept visible rather
+        # than counted as coverage.
+        "observation_claims_with_class_count": dict(sorted(observation_claims_with_class.items())),
         "accepted_claim_count": counts.get(STATUS_ACCEPTED, 0),
         "needs_evidence_claim_count": counts.get(STATUS_NEEDS_EVIDENCE, 0),
         "refuted_claim_count": counts.get(STATUS_REFUTED, 0),

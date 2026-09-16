@@ -1,0 +1,264 @@
+"""F7: two runs of the same target must be comparable, and the difference named.
+
+The reading exists to answer one question the platform could not answer before:
+if I run the same target twice, do I get the same findings?  A comparison that
+happily compares two different targets would answer it with noise, so the scope
+check is the first thing these tests pin.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_control_plane.run_stability import (  # noqa: E402
+    compare_runs,
+    run_signature,
+)
+
+
+class _Event:
+    def __init__(self, event_type: str, payload: dict) -> None:
+        self.event_type = event_type
+        self.payload = payload
+
+
+def _created(roots: list[str], *, budget: dict | None = None) -> _Event:
+    payload: dict = {"scope_snapshot": {"allowed_roots": roots}}
+    if budget:
+        payload["budget"] = budget
+    return _Event("engagement.created", payload)
+
+
+def _judgement(claim: str, klass: str, target: str, status: str, missing: list[str] | None = None) -> _Event:
+    return _Event(
+        "agent_runtime.tool_loop_turn_recorded",
+        {
+            "metadata": {
+                "evidence_judgements": [
+                    {
+                        "channel_id": claim,
+                        "class": klass,
+                        "status": status,
+                        "evidence": [f"ev_{claim}"],
+                        "target": target,
+                        "missing": missing or [],
+                    }
+                ]
+            }
+        },
+    )
+
+
+def test_a_run_signature_maps_unit_times_class_to_its_verdict() -> None:
+    events = [
+        _created(["http://h"]),
+        _judgement("ch-1", "sqli", "http://h/a?id=1", "accepted"),
+        _judgement("ch-2", "xss", "http://h/b", "needs_evidence", ["no reflection"]),
+    ]
+    signature = run_signature(events)
+    assert signature["scope_roots"] == ["http://h"]
+    assert set(signature["verdicts"]) == {"sqli @ http://h/a?id=1", "xss @ http://h/b"}
+    assert signature["accepted_classes"] == ["sqli"]
+    assert signature["accepted_total"] == 1
+
+
+def test_two_runs_of_one_target_are_compared_and_identical_ones_are_stable() -> None:
+    a = [
+        _created(["http://h"]),
+        _judgement("ch-1", "sqli", "http://h/a?id=1", "accepted"),
+        _judgement("ch-2", "xss", "http://h/b", "needs_evidence", ["no reflection"]),
+    ]
+    b = [
+        _created(["http://h"]),
+        _judgement("ch-1", "sqli", "http://h/a?id=1", "accepted"),
+        _judgement("ch-2", "xss", "http://h/b", "needs_evidence", ["no reflection"]),
+    ]
+    report = compare_runs(a, b)
+    assert report["comparable"] is True
+    assert report["stable_unit_count"] == 2
+    assert report["changed_verdicts"] == []
+    assert report["accepted_classes_shared"] == ["sqli"]
+    assert report["accepted_total_a"] == report["accepted_total_b"] == 1
+
+
+def test_a_changed_verdict_is_named_with_both_sides() -> None:
+    a = [
+        _created(["http://h"]),
+        _judgement("ch-1", "sqli", "http://h/a?id=1", "accepted"),
+    ]
+    b = [
+        _created(["http://h"]),
+        _judgement("ch-1", "sqli", "http://h/a?id=1", "needs_evidence", ["readback missing"]),
+    ]
+    report = compare_runs(a, b)
+    assert report["stable_unit_count"] == 0
+    assert report["changed_verdicts"] == [
+        {
+            "unit": "sqli @ http://h/a?id=1",
+            "a": {"status": "accepted", "missing": []},
+            "b": {"status": "needs_evidence", "missing": ["readback missing"]},
+        }
+    ]
+
+
+def test_the_same_verdict_with_a_different_reason_is_not_stable() -> None:
+    """'needs_evidence' twice is not the same fact when the gap differs."""
+
+    a = [
+        _created(["http://h"]),
+        _judgement("ch-1", "xss", "http://h/b", "needs_evidence", ["no reflection"]),
+    ]
+    b = [
+        _created(["http://h"]),
+        _judgement("ch-1", "xss", "http://h/b", "needs_evidence", ["no browser check"]),
+    ]
+    report = compare_runs(a, b)
+    assert report["stable_unit_count"] == 0
+    assert report["changed_verdicts"][0]["a"]["missing"] == ["no reflection"]
+
+
+def test_two_different_targets_are_refused_instead_of_compared() -> None:
+    a = [_created(["http://h"]), _judgement("ch-1", "sqli", "http://h/a", "accepted")]
+    b = [_created(["http://other"]), _judgement("ch-1", "sqli", "http://other/a", "needs_evidence")]
+    report = compare_runs(a, b)
+    assert report["comparable"] is False
+    assert any("scope roots" in reason for reason in report["not_comparable_reasons"])
+
+
+def test_a_run_without_recorded_scope_is_not_compared() -> None:
+    a = [_judgement("ch-1", "sqli", "http://h/a", "accepted")]
+    b = [_created(["http://h"]), _judgement("ch-1", "sqli", "http://h/a", "accepted")]
+    report = compare_runs(a, b)
+    assert report["comparable"] is False
+    assert any("no scope roots" in reason for reason in report["not_comparable_reasons"])
+
+
+def test_a_budget_difference_is_reported_as_attribution_material() -> None:
+    a = [_created(["http://h"], budget={"uncached_tokens": 1_000_000}), _judgement("ch-1", "sqli", "http://h/a", "accepted")]
+    b = [_created(["http://h"], budget={"uncached_tokens": 50_000}), _judgement("ch-1", "sqli", "http://h/a", "needs_evidence")]
+    report = compare_runs(a, b)
+    assert report["comparable"] is True
+    assert report["budget_differs"] is True
+    assert report["budget_b"] == {"uncached_tokens": 50_000}
+
+
+def test_units_only_one_run_has_are_listed_not_silently_dropped() -> None:
+    a = [_created(["http://h"]), _judgement("ch-1", "sqli", "http://h/a", "accepted")]
+    b = [
+        _created(["http://h"]),
+        _judgement("ch-1", "sqli", "http://h/a", "accepted"),
+        _judgement("ch-9", "ssrf", "http://h/c", "accepted"),
+    ]
+    report = compare_runs(a, b)
+    assert report["only_in_b"] == ["ssrf @ http://h/c"]
+    assert report["accepted_classes_only_in_b"] == ["ssrf"]
+
+
+# --- F35/F36: the identity the comparison rests on --------------------------
+
+
+def _observation(claim: str, klass: str, *, channel: str = "") -> _Event:
+    return _Event(
+        "agent_runtime.tool_loop_turn_recorded",
+        {
+            "metadata": {
+                "evidence_judgements": [
+                    {
+                        "evidence_id": claim,
+                        # Without a channel/finding id two observations collapse
+                        # into one record (the claim id falls back to a hash of the
+                        # claim text); r21's rows named one ("technology-disclosure").
+                        **({"channel": channel} if channel else {}),
+                        "class": klass,
+                        "status": "accepted",
+                        "information_source": "observation",
+                        # r21's rows said so explicitly ("technology-disclosure",
+                        # "skill-catalog"), and the classifier honours the declared
+                        # kind before it looks at the class string.
+                        "claim_kind": "observation",
+                    }
+                ]
+            }
+        },
+    )
+
+
+def test_non_finding_claims_are_excluded_and_counted() -> None:
+    """r21 recorded "technology" / "skill_selection" on observation rows."""
+
+    events = [
+        _created(["http://h"]),
+        _observation("ev-1", "technology", channel="technology-disclosure"),
+        _observation("ev-2", "skill_selection", channel="skill-catalog"),
+        _judgement("ch-1", "sqli", "http://h/a", "accepted"),
+    ]
+    signature = run_signature(events)
+    assert set(signature["verdicts"]) == {"sqli @ http://h/a"}
+    assert signature["excluded_non_finding_claims"] == {"observation": 2}
+    assert signature["accepted_classes"] == ["sqli"]
+
+
+def test_a_finding_without_a_target_is_counted_as_an_identity_gap() -> None:
+    """r7 recorded 5/5 finding targets, r21 0/3 -- the comparison needs the number."""
+
+    events = [
+        _created(["http://h"]),
+        _Event(
+            "agent_runtime.tool_loop_turn_recorded",
+            {
+                "metadata": {
+                    "evidence_judgements": [
+                        {"channel_id": "ch-1", "class": "auth", "status": "needs_evidence", "evidence": ["ev_1"]}
+                    ]
+                }
+            },
+        ),
+    ]
+    signature = run_signature(events)
+    assert signature["findings_without_target"] == 1
+    assert signature["unit_identity_complete"] is False
+    report = compare_runs(events, events)
+    assert report["unit_identity_complete"] is False
+    assert report["findings_without_target_a"] == 1
+
+
+def test_the_ledger_counts_only_finding_claims_per_class() -> None:
+    """F35: an observation must not mark a class as claimed (coverage would lie)."""
+
+    from netsec_control_plane.judgement_ledger import ledger_from_events, summarize
+
+    events = (
+        _Event(
+            "agent_runtime.tool_loop_turn_recorded",
+            {
+                "metadata": {
+                    "evidence_judgements": [
+                        # A surface token in the class field: classified as an
+                        # observation (r21 recorded "technology" / "skill_selection"
+                        # exactly like this).
+                        {
+                            "evidence_id": "ev-1",
+                            "class": "technology",
+                            "status": "accepted",
+                            "claim_kind": "observation",
+                        },
+                        {
+                            "channel_id": "ch-1",
+                            "class": "sqli",
+                            "status": "needs_evidence",
+                            "evidence": ["ev_2"],
+                            "information_source": "observation",
+                        },
+                    ]
+                }
+            },
+        ),
+    )
+    summary = summarize(ledger_from_events(events))
+    assert summary["claims_by_class"] == {"sqli": 1}, "only the finding claim counts"
+    assert summary["observation_claims_with_class_count"] == {"technology": 1}
