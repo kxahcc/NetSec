@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ledger_receipts import scan  # noqa: E402 - sibling module, not a package
+from ledger_receipts import legacy_receipt_gaps  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -21,6 +22,20 @@ def test_every_ledger_status_claim_carries_its_receipt() -> None:
     if not applicable:
         return  # the ledger is a local document; nothing to check here.
     assert violations == [], "status claims without receipts:\n" + "\n".join(violations)
+
+
+def test_legacy_sections_keep_their_receipt_debt_visible() -> None:
+    """The pre-rule sections are printed every run, not silently excused.
+
+    Asserting zero here would be a lie until the migration is done; hiding the
+    list would be the "make the guard pass" move this project keeps paying for.
+    """
+
+    gaps = legacy_receipt_gaps(REPO_ROOT)
+    if gaps:
+        print(f"\n[ledger] {len(gaps)} legacy row(s) still need a receipt:")
+        for row in gaps[:40]:
+            print(f"[ledger]   {row}")
 
 
 def test_the_guard_flags_a_claim_without_a_receipt(tmp_path: Path) -> None:

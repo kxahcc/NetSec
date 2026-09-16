@@ -27,15 +27,61 @@ from pathlib import Path
 #: definition, not the rows being unbacked.
 _COMMIT = re.compile(r"\b[0-9a-f]{7,40}\b")
 _RECEIPT = re.compile(
-    r"\b[0-9a-f]{7,40}\b|test_[a-z_]+|tests/|passed|FAIL=|实测|读数|事件|HTTP \d|metrics\."
+    # commit | test | event | reading (the four kinds the ledger header lists).
+    # A reading is what the rows actually cite most: a run id + timestamp or a
+    # count from a named run (``r11 02:48:03``, ``r10/r11 31 次``, ``FAIL=0``).
+    r"\b[0-9a-f]{7,40}\b|test_[a-z_]+|tests/|passed|FAIL=|实测|复核|读数|事件|HTTP \d"
+    r"|metrics\.|\br\d+\b|\d 次|\d次"
 )
-_VERIFICATION_HINT = re.compile(r"验证|实测|读数|passed|run")
+_VERIFICATION_HINT = re.compile(
+    # 🟡 means "the code is in, a real run has not confirmed it": the evidence
+    # cell has to say which reading will, or which test currently pins it.
+    r"验证|实测|读数|passed|run|待|test_[a-z_]+|测试|\bgate\b|闸"
+)
 _NEXT_STEP_HINT = re.compile(r"[A-Za-z0-9\u4e00-\u9fff]")
 _STATUSES = ("✅", "🟡", "🟠", "⚪")
 
 
 def _ledger_files(repo_root: Path) -> list[Path]:
     return sorted((repo_root / "docs" / "v2").glob("台账*.md"))
+
+
+def legacy_receipt_gaps(repo_root: Path) -> list[str]:
+    """Rows in the pre-rule sections whose evidence cell carries no receipt.
+
+    Returned rather than asserted: the migration of the older sections is a
+    separate, per-row judgement (each row needs *its* receipt -- a commit, a test
+    or a reading -- and inventing one would defeat the point).  The test suite
+    prints this list every run so the debt cannot quietly disappear.
+    """
+
+    gaps: list[str] = []
+    for path in _ledger_files(repo_root):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        appendix_start = next(
+            (index for index, line in enumerate(lines) if line.startswith("## 附录")),
+            len(lines),
+        )
+        for number, line in enumerate(lines[:appendix_start], start=1):
+            if not line.startswith("|"):
+                continue
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if len(cells) < 3:
+                continue
+            status = next((item for item in cells if item.startswith(_STATUSES)), "")
+            if not status:
+                continue
+            status_index = cells.index(status)
+            evidence = cells[status_index + 1] if status_index + 1 < len(cells) else ""
+            if status.startswith("✅") and not (
+                _RECEIPT.search(evidence) or _COMMIT.search(" | ".join(cells))
+            ):
+                gaps.append(f"{path.name}:{number} {cells[0]}: ✅ no receipt in evidence cell")
+            if status.startswith("🟡") and not _VERIFICATION_HINT.search(evidence):
+                gaps.append(
+                    f"{path.name}:{number} {cells[0]}: 🟡 evidence cell names no verification"
+                )
+    return gaps
 
 
 def scan(repo_root: Path) -> tuple[bool, list[str]]:
