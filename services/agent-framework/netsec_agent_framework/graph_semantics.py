@@ -6,6 +6,23 @@ from .models import AgentGraphNode, AgentGraphSpec
 from .state import AgentFrameworkHumanInterrupt, NetSecAgentGlobalState, default_human_interrupts
 
 
+#: The only global nodes where the model is asked to choose the next step.  One
+#: list, shared by the wiring that asks the model and the reading that counts what
+#: happened (F15): two copies of this set is how "the model was wired to a node
+#: nobody asks" stayed invisible.
+MODEL_ROUTABLE_NODES: frozenset[str] = frozenset({"scope_confirmation", "evidence_judge"})
+
+#: Every outcome a decision point can produce, with the reading name it maps to.
+MODEL_ROUTE_OUTCOMES: tuple[str, ...] = (
+    "present",           # a legal proposal was applied
+    "absent",            # the model was asked and proposed nothing
+    "illegal",           # the model proposed something outside the legal set
+    "error",             # asking the model raised
+    "routing_disabled",  # the feature is off, so nobody was asked
+    "not_a_decision_point",  # this node is not one of the declared branch points
+)
+
+
 def legal_next_node_ids(spec: AgentGraphSpec, node_id: str) -> tuple[str, ...]:
     """Legal successor node ids for a top-level node (V2-D A3).
 
