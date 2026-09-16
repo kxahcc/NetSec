@@ -2617,6 +2617,12 @@ def _run_claimed_task_impl(
                         "auto_continue_count": contract_retry["attempt"],
                         "contract_failure_count": contract_retry["attempt"],
                         "contract_retry_summary": contract_retry["missing_contract_hint"],
+                        # F14: the next claim's prompt renders these, so the
+                        # correction is in-context instead of blind.
+                        "contract_retry_correction": contract_retry["correction"],
+                        "contract_retry_previous_response": contract_retry[
+                            "previous_response_excerpt"
+                        ],
                         "total_turns_consumed": contract_retry["total_turns_consumed"],
                         "contract_context_refresh_requested": bool(contract_retry.get("refresh_context")),
                         "contract_repair_only": bool(contract_retry.get("repair_only", True)),
@@ -5377,6 +5383,30 @@ def _post_runner_heartbeat(
 
 
 
+#: How much of the rejected response is echoed back into the retry prompt.
+#: Long enough to recognise the shape the model produced, short enough to stay
+#: cache-friendly.
+_CONTRACT_PREVIOUS_EXCERPT_CHARS = 600
+
+
+def _contract_previous_response_excerpt(normalized: dict[str, Any]) -> str:
+    """A compact echo of the rejected response: keys first, then short values.
+
+    F14 (2026-09-17): the corrective retry used to re-claim the task with only
+    "missing <field>" in *task metadata*, which never reached the next prompt, so
+    the model re-emitted the same wrong shape (r19/r21).  Showing it its own last
+    response is what turns a blind retry into an in-context correction.
+    """
+
+    keys = [str(key) for key in normalized.keys() if str(key)][:20]
+    pieces: list[str] = [f"keys={keys}"]
+    for key in ("status", "summary", "next_action", "blocker"):
+        value = str(normalized.get(key) or "").strip()
+        if value:
+            pieces.append(f"{key}={value[:160]}")
+    return " | ".join(pieces)[:_CONTRACT_PREVIOUS_EXCERPT_CHARS]
+
+
 def _contract_retry_plan(
     normalized: dict[str, Any],
     task_metadata: dict[str, Any],
@@ -5418,6 +5448,7 @@ def _contract_retry_plan(
     missing_hint = ", ".join(blockers) if blockers else str(
         failure_attribution.get("category") or "the required output contract"
     )
+    previous_excerpt = _contract_previous_response_excerpt(normalized)
     # A retry that needs NEW target-facing observations (missing channel
     # verdicts, evidence refs, coverage) must allow tool calls: repair-only
     # mode disables tools, so the model can never produce the missing proof
@@ -5441,6 +5472,12 @@ def _contract_retry_plan(
         "attempt": attempt,
         "total_turns_consumed": total_turns_consumed,
         "missing_contract_hint": missing_hint,
+        "previous_response_excerpt": previous_excerpt,
+        "correction": (
+            f"Your previous response was rejected: {missing_hint}. Re-read "
+            "node_output_contract.accepted_shapes in this prompt and emit exactly those keys; "
+            "do not restate the summary instead of the contract."
+        ),
         "refresh_context": attempt >= 2,
         "repair_only": not needs_evidence,
         "summary": _localized(
@@ -5665,9 +5702,6 @@ def _poll_operator_steering_messages(
 
 # Trailing assistant/tool messages kept whole while compacting; older turns
 # collapse into one bounded summary message (G2/G20).
-
-
-
 
 
 

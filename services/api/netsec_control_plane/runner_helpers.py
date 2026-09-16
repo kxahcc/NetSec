@@ -1987,6 +1987,34 @@ def _compact_memory_rows(rows: Any, *, limit: int) -> list[dict[str, str]]:
     return compacted
 
 
+def _contract_correction_block(task: dict[str, Any]) -> dict[str, Any] | None:
+    """The previous contract rejection, rendered for the *next* prompt (F14).
+
+    r19/r21: the retry recorded "missing X" in task metadata and the next claim
+    never saw it, so the model re-emitted the same wrong shape until the retry
+    budget ran out.  A correction the model cannot read is not a correction.
+    """
+
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    missing = str(metadata.get("contract_missing") or "").strip()
+    correction = str(metadata.get("contract_retry_correction") or "").strip()
+    previous = str(metadata.get("contract_retry_previous_response") or "").strip()
+    if not (missing or correction or previous):
+        return None
+    attempt = 0
+    try:
+        attempt = int(metadata.get("contract_failure_count") or 0)
+    except (TypeError, ValueError):
+        attempt = 0
+    return {
+        "attempt": attempt,
+        "missing": [token for token in re.split(r"[,\s]+", missing) if token][:8],
+        "previous_response_excerpt": previous[:400],
+        "instruction": correction[:600]
+        or "Emit exactly the keys named in node_output_contract.accepted_shapes.",
+    }
+
+
 def _initial_messages_user_payload(
     envelope: dict[str, Any],
     task: dict[str, Any],
@@ -2025,6 +2053,9 @@ def _initial_messages_user_payload(
         "failure_categories": envelope.get("failure_categories"),
         "tool_loop_policy": envelope.get("tool_loop_policy"),
         "node_output_contract": _node_output_contract(envelope=envelope, task=task),
+        # F14: an in-context contract correction when the previous claim was
+        # rejected for a missing/incorrect shape ("" when there was none).
+        "contract_correction": _contract_correction_block(task),
         "eval_report_contract": (
             {
                 "verdict": "accepted|needs_evidence|rejected|unproven",
