@@ -422,6 +422,8 @@ class JudgementRecord(BaseModel):
     applicability: dict[str, Any] | None = None
     skill_contract: dict[str, Any] | None = None
     subagent_usage: dict[str, Any] | None = None
+    #: F6: the sources each claim of one turn leaned on (model-declared).
+    source_usage: tuple[dict[str, Any], ...] = ()
     #: ``declared`` when the producer named the claim (channel/finding id);
     #: ``hashed`` when the id had to be derived from the claim text, which is
     #: the case that makes a re-worded claim a new record (self-audit A-1).
@@ -1016,6 +1018,29 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
                 decided_at=decided_at,
                 applicability={**dict(raw), "unit_key": list(unit_key)},
             )
+        if isinstance(metadata, Mapping) and metadata.get("source_usage"):
+            # F6: which claim leaned on which source.  The model declares it (it is
+            # the only party that knows), the ledger records it, and the readings
+            # below are derived from what was recorded -- never from a guess about
+            # which lookup "probably" belonged to which claim.
+            try:
+                from .claim_sources import normalize_source_usage
+
+                usage_rows, _unknown = normalize_source_usage(metadata.get("source_usage"))
+            except Exception:  # noqa: BLE001 - attribution must never break the ledger
+                usage_rows = []
+            if usage_rows:
+                usage_key = f"source_usage:{task_id or 'task'}:{len(ledger.records)}"
+                ledger.records[usage_key] = JudgementRecord(
+                    claim_id=usage_key,
+                    record_type="claim_source",
+                    claim_kind=CLAIM_KIND_COVERAGE,
+                    claim="which source each claim of this turn leaned on",
+                    status=STATUS_ACCEPTED,
+                    decided_by="model",
+                    decided_at=decided_at,
+                    source_usage=tuple(usage_rows),
+                )
     return ledger
 
 
@@ -1099,6 +1124,9 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
     skill_contracts = [
         record for record in ledger.records.values() if record.record_type == "skill_contract"
     ]
+    source_usage_records = [
+        record for record in ledger.records.values() if record.record_type == "claim_source"
+    ]
     recommended = [
         item
         for record in skill_contracts
@@ -1136,9 +1164,25 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
                 )
         for item in record.missing:
             missing_counter[item] = missing_counter.get(item, 0) + 1
+    try:
+        from .claim_sources import summarize_source_usage
+
+        source_readings = summarize_source_usage(
+            row
+            for record in source_usage_records
+            for row in (record.source_usage or ())
+            if isinstance(row, Mapping)
+        )
+    except Exception:  # noqa: BLE001 - a reading must never break the summary
+        source_readings = {}
     return {
         "schema_version": LEDGER_SCHEMA_VERSION,
         "claim_count": len(ledger.records),
+        # F6: per-claim source attribution.  ``claims_without_source_reason`` is
+        # the one that must go to zero: a claim that used no source is fine, an
+        # unexplained one is not.
+        "claim_source_record_count": len(source_usage_records),
+        **source_readings,
         # Openings (review 01 decision 5): every channel the orchestrator opens
         # gets a record at birth, so "how many channels were never adjudicated"
         # is a ledger count instead of a missing row in another projection.

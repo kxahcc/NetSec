@@ -681,6 +681,25 @@ def build_engagement_report(
     metrics["zero_skill_contract_turns"] = _ledger_summary_for_coverage.get(
         "zero_skill_contract_turns", True
     )
+    # F6: which claim leaned on which source, and whether the ones that used none
+    # said why.  These are readings, not gates: a claim needs no source, but an
+    # unexplained one is what the report has to be able to show.
+    metrics["claim_source_entry_count"] = _ledger_summary_for_coverage.get(
+        "claim_source_entry_count", 0
+    )
+    metrics["claims_with_source_count"] = _ledger_summary_for_coverage.get(
+        "claims_with_source_count", 0
+    )
+    metrics["claims_without_source_reason"] = _ledger_summary_for_coverage.get(
+        "claims_without_source_reason", 0
+    )
+    # The report metrics are scalars by contract; the per-kind counts travel as a
+    # JSON string so nothing is lost and the field stays a string.
+    metrics["source_kind_counts"] = json.dumps(
+        _ledger_summary_for_coverage.get("source_kind_counts", {}),
+        ensure_ascii=False,
+        sort_keys=True,
+    )
     # Sub-agent lifecycle (Wave 6 §4.4): creating a sub-agent is not the same as
     # executing it, and executing it is not the same as using its result.
     _subagent_decisions = [

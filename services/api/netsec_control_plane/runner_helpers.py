@@ -848,6 +848,44 @@ JUDGE_ECHO_RULE = (
 )
 
 
+#: Nodes that produce or adjudicate claims, so the source behind each claim is
+#: theirs to declare (F6).  Not every node: a node that only observes has nothing
+#: to attribute, and every extra contract line is volatile prompt.
+SOURCE_USAGE_NODES = frozenset(
+    {
+        "web_attack_channel_review",
+        "l2_hypothesis_generation",
+        "l3_safe_validation",
+        "command_primitive_verification",
+        "l4_control_validation",
+        "l5_impact_validation",
+        "host_evidence_judge",
+    }
+)
+#: The shape the source attribution takes: one row per claim of the turn, with
+#: the lookup that informed it and what that lookup said.  A claim that used no
+#: source says why -- that is the difference between "no lookup was needed" and
+#: "nobody looked".
+SOURCE_USAGE_SHAPE: list[dict[str, Any]] = [
+    {
+        "claim_id": "the channel / finding / unit this row is about",
+        "class": "the class that claim is about (when it has one)",
+        "sources": ["skill|knowledge|online_search|external_mcp"],
+        "query": "what you looked up",
+        "outcome": "one line: what the source told you, and how it changed the claim",
+        "no_source_reason": "fill this when sources is empty instead of leaving the row blank",
+    }
+]
+SOURCE_USAGE_BOUNDARY = (
+    "Declare the source behind each claim of this turn in source_usage.  No source is "
+    "required -- an internal reflection, a direct observation or a mechanical derivation "
+    "needs none -- but a claim with no source must say why (no_source_reason), and a source "
+    "you name must be one you actually consulted.  Read these on demand: search the skill "
+    "library, the knowledge base, the live web or the configured MCP tools when a claim "
+    "turns on something you are unsure of, and record what came back."
+)
+
+
 def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str, task: dict[str, Any], envelope: dict[str, Any]) -> dict[str, Any] | None:
     if worker_kind == "skill_distiller":
         return {
@@ -909,6 +947,8 @@ def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str,
         return {
             **base,
             "node_required_refs": ("evidence_judgements",),
+            "source_usage": [dict(row) for row in SOURCE_USAGE_SHAPE],
+            "source_usage_boundary": SOURCE_USAGE_BOUNDARY,
             "input_evidence_refs": input_evidence_refs,
             "input_evidence_records": _judge_input_records(envelope, task),
             "evidence_echo_rule": JUDGE_ECHO_RULE,
@@ -1176,6 +1216,16 @@ def _node_output_contract_node_variant(
     envelope: dict[str, Any],
     task: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
+    if node_id in SOURCE_USAGE_NODES:
+        # F6/F13: the claim-producing and claim-adjudicating nodes say which source
+        # each claim leaned on, and are told to look things up on demand.  This is
+        # context plus a recording shape -- never a gate: a claim with no source is
+        # legitimate, an unexplained one is the reading.
+        base = {
+            **base,
+            "source_usage": [dict(row) for row in SOURCE_USAGE_SHAPE],
+            "source_usage_boundary": SOURCE_USAGE_BOUNDARY,
+        }
     if node_id == "host_evidence_judge":
         # The Host judge runs on the persistent Run Agent (worker_kind
         # ``host_pentest``), so the ``evidence_judge`` worker variant never
@@ -3030,6 +3080,11 @@ def _initial_messages_parts(
                         "可用来源："
                         + "、".join(str(item) for item in (coverage_gaps.get("sources_available") or [])[:6])[:200]
                         + (f"（本 run 已用过：{'、'.join(used)}）" if used else "（本 run 还一个都没用过）")
+                    )
+                    guidance_lines.append(
+                        "**做每一条作业单时：先按需检索**（skill 库 / 知识库 / 联网检索 / 已配置的 MCP 工具），"
+                        "再用检索到的东西决定怎么证明；把「这条 claim 用了哪个来源、它告诉了你什么」写进 "
+                        "`source_usage`（没用来源就写 `no_source_reason`）。来源不是必须的，**说不清才是问题**。"
                     )
                 samples = coverage_gaps.get("samples") or []
                 if samples:

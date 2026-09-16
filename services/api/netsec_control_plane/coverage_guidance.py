@@ -16,6 +16,15 @@ from __future__ import annotations
 
 from typing import Any
 
+from .claim_sources import SOURCE_KINDS as _CLAIM_SOURCE_KINDS
+from .claim_sources import source_kinds_used_by_tools
+
+
+def claim_source_kinds() -> tuple[str, ...]:
+    """The canonical source kinds (F6); kept behind a call so imports stay plain."""
+
+    return _CLAIM_SOURCE_KINDS
+
 
 #: The protocol vocabulary a proof can be *stated* in.  This is not per-class
 #: knowledge: every finding on every target has to answer the same questions, and
@@ -39,35 +48,21 @@ EVIDENCE_SHAPE_QUESTIONS: tuple[str, ...] = (
     "效果能否归因（回读/差异/回调/身份对照/浏览器执行/时间差）",
     "是否绑定到授权范围内的目标",
 )
-#: Where a proof may come from.  The first three are first-party tools; external
-#: MCP tools are reachable through tool_search when the engagement has them.
-SOURCE_KINDS: tuple[str, ...] = ("skill", "knowledge", "online_search", "external_mcp")
+#: Where a proof may come from -- the canonical list lives in ``claim_sources``
+#: (F6), so the guidance, the ledger and the report cannot drift apart.
+SOURCE_KINDS: tuple[str, ...] = claim_source_kinds()
 #: Bytes' worth of work orders: enough to act on, small enough to stay cacheable.
 MAX_WORK_ORDERS = 8
-
-_SOURCE_TOOL_PREFIXES: tuple[tuple[str, str], ...] = (
-    ("skill", "skill_"),
-    ("knowledge", "knowledge_"),
-    ("online_search", "online_search"),
-    ("external_mcp", "external_mcp:"),
-)
-
 
 def _source_kinds_used(events: list[Any] | tuple[Any, ...]) -> list[str]:
     """Which of the four source kinds this run has actually reached for."""
 
-    used: list[str] = []
-    for event in events or ():
-        payload = getattr(event, "payload", None)
-        if not isinstance(payload, dict):
-            continue
-        tool_id = str(payload.get("tool_id") or "")
-        if not tool_id:
-            continue
-        for kind, prefix in _SOURCE_TOOL_PREFIXES:
-            if tool_id.startswith(prefix) and kind not in used:
-                used.append(kind)
-    return used
+    tool_ids = [
+        str(getattr(event, "payload", {}).get("tool_id") or "")
+        for event in events or ()
+        if isinstance(getattr(event, "payload", None), dict)
+    ]
+    return source_kinds_used_by_tools(tool_ids)
 
 
 def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]:
