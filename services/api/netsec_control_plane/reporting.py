@@ -51,6 +51,7 @@ from .dialect_reading import summarize_dialect
 from .model_participation import summarize_model_participation
 from .platform_limitations import summarize_platform_limitations
 from .tool_failure_repair import summarize_tool_failures
+from .artifact_reads import summarize_artifact_reads
 from .judgement_ledger import (
     CLAIM_KIND_FINDING as LEDGER_KIND_FINDING,
     STATUS_ACCEPTED as LEDGER_STATUS_ACCEPTED,
@@ -749,6 +750,20 @@ def build_engagement_report(
     metrics["tool_failure_class_mismatch_count"] = _tool_failures[
         "tool_failure_class_mismatch_count"
     ]
+    # F28: whether the model's resource reads actually resolved, and in which uri
+    # form -- "the reads all worked" and "the reads all missed" were the same
+    # number before this row existed.
+    _reads = summarize_artifact_reads(events)
+    metrics["artifact_read_count"] = _reads["artifact_read_count"]
+    metrics["artifact_read_resolved_count"] = _reads["artifact_read_resolved_count"]
+    metrics["artifact_read_unresolved_count"] = _reads["artifact_read_unresolved_count"]
+    metrics["artifact_read_resolvable_ratio"] = _reads["artifact_read_resolvable_ratio"]
+    metrics["artifact_read_by_form"] = json.dumps(
+        _reads["artifact_read_by_form"], ensure_ascii=False, sort_keys=True
+    )
+    metrics["artifact_read_failure_reasons"] = json.dumps(
+        _reads["artifact_read_failure_reasons"], ensure_ascii=False, sort_keys=True
+    )
     _dialect = summarize_dialect(events)
     metrics["dialect_rows_seen"] = _dialect["dialect_rows_seen"]
     metrics["dialect_rows_illegal"] = _dialect["dialect_rows_illegal"]

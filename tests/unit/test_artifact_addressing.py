@@ -1,0 +1,146 @@
+"""F28: one address space, stated once, and the reader handles every route in it."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_v2_contracts import (  # noqa: E402
+    LOADER_RESOURCE_ROUTES,
+    READER_RESOURCE_ROUTES,
+    ToolResourceReadMode,
+    ToolResourceReadRequest,
+    classify_resource_uri,
+    resource_uri_documentation,
+    supported_uri_hint,
+)
+from netsec_control_plane.resource_reader import (  # noqa: E402
+    ResourceReferenceIndex,
+    _read_virtual_resource,
+)
+
+
+class _NullStore:
+    """Just enough store for the routes that build a payload from state."""
+
+    def get_engagement(self, engagement_id: str) -> object:
+        return type("Engagement", (), {"scope_snapshot": {}})()
+
+    def list_assets(self, engagement_id: str) -> tuple:
+        return ()
+
+    def get_web_assessment(self, engagement_id: str) -> None:
+        return None
+
+    def list_host_runs(self, engagement_id: str) -> tuple:
+        return ()
+
+
+def _request(uri: str) -> ToolResourceReadRequest:
+    return ToolResourceReadRequest(
+        actor_id="tester", uri=uri, mode=ToolResourceReadMode.HEAD, reason="test"
+    )
+
+
+def _read(uri: str, *, loader=None):
+    return _read_virtual_resource(
+        _request(uri),
+        ResourceReferenceIndex(),
+        store=_NullStore(),
+        engagement_id="eng-test",
+        events=(),
+        virtual_resource_loader=loader,
+    )
+
+
+#: Routes that address one object, so the reader needs an id/path after the route.
+_ROUTES_NEEDING_A_PATH = frozenset(
+    {
+        "tool-result-envelope",
+        "tool-result-envelopes",
+        "event",
+        "events",
+        "evidence",
+        "evidence-ref",
+        "assets",
+        "asset",
+        "context",
+        "artifacts",
+        "artifact",
+    }
+)
+
+
+def _uri_for(name: str) -> str:
+    return f"netsec://{name}" + ("/object-1" if name in _ROUTES_NEEDING_A_PATH else "")
+
+
+def test_every_advertised_reader_route_is_actually_handled() -> None:
+    for name, _description in READER_RESOURCE_ROUTES:
+        response = _read(_uri_for(name))
+        if name in {"artifacts", "artifact"}:
+            # Handled by the local artifact lane, not the virtual dispatch.
+            assert response is None, name
+            continue
+        assert response is not None, name
+        assert response.status != "unsupported", (name, response.status, response.warnings)
+
+
+def test_every_advertised_catalog_route_reaches_the_loader() -> None:
+    for name, _description in LOADER_RESOURCE_ROUTES:
+        response = _read(f"netsec://{name}", loader=lambda uri: {"uri": uri, "ok": True})
+        assert response is not None, name
+        assert response.status != "unsupported", (name, response.status, response.warnings)
+
+
+def test_an_unknown_route_answers_with_the_address_space() -> None:
+    """The tool description promises this; before F28 the answer was a dead end."""
+
+    response = _read("netsec://context-does-not-exist")
+    assert response is not None
+    assert response.status == "unsupported"
+    warnings = " ".join(response.warnings)
+    assert "supported netsec:// routes" in warnings
+    # Every advertised route is named, so the next attempt can be right.
+    for name, _description in (*READER_RESOURCE_ROUTES, *LOADER_RESOURCE_ROUTES):
+        assert f"netsec://{name}" in warnings, name
+
+
+def test_the_schema_description_names_all_three_uri_forms() -> None:
+    description = resource_uri_documentation()
+    assert "netsec://<route>" in description
+    for form, _why in (("artifacts/runs/<run_id>/...", "relative"), ("file:/absolute/path", "file")):
+        assert form in description, form
+    # Canonical routes only: aliases stay in the hint, not in the one-liner.
+    assert "agent-context" not in description
+    assert "current-context" in description
+    assert "tool-inventory" in description
+
+
+def test_uri_forms_are_classified_apart() -> None:
+    assert classify_resource_uri("") == "empty"
+    assert classify_resource_uri("netsec://current-context") == "netsec-route"
+    assert classify_resource_uri("netsec://artifacts/runs/r1/artifacts/x.txt") == "netsec-artifact"
+    # A plausible route that never existed is its own bucket -- that is the
+    # difference between "the file moved" and "the model is guessing routes".
+    # ``context`` is a real route that addresses one task, so a bare
+    # ``netsec://context`` is the *route* form with nothing to read -- the
+    # distinction the reading needs is "route exists" vs "route was invented".
+    assert classify_resource_uri("netsec://context") == "netsec-route"
+    assert classify_resource_uri("netsec://context-does-not-exist") == "netsec-unknown-route"
+    assert classify_resource_uri("file:/tmp/x.txt") == "file"
+    assert classify_resource_uri("artifacts/runs/r1/artifacts/x.txt") == "relative-path"
+    assert classify_resource_uri("/tmp/x.txt") == "absolute-path"
+    assert classify_resource_uri("https://example.test/x") == "unknown-scheme"
+
+
+def test_the_bootstrap_schema_and_the_reader_share_one_documentation() -> None:
+    from agent.integrations.mcp import resource_read_descriptor
+
+    descriptor = resource_read_descriptor()
+    assert descriptor["inputSchema"]["properties"]["uri"]["description"] == resource_uri_documentation()
+    assert len(supported_uri_hint()) >= len(READER_RESOURCE_ROUTES) + len(LOADER_RESOURCE_ROUTES) + 1

@@ -28,6 +28,7 @@ from agent.storage.session import SessionStore
 from agent.core.skills import load_skill_memory
 from agent.core.knowledge import knowledge_registry_for_roots, search_knowledge
 from netsec_knowledge_service import KnowledgeOnlineSearchGateway, KnowledgeOnlineSearchRequest
+from netsec_v2_contracts import resource_uri_documentation, supported_uri_hint
 
 
 MCP_PROTOCOL_VERSION = "2025-06-18"
@@ -77,6 +78,51 @@ def registry_to_mcp_tools(
     return tools
 
 
+def resource_read_descriptor() -> dict[str, Any]:
+    """The ``resource_read`` bootstrap descriptor (schema included).
+
+    Separate from the catalog so the *address space* it advertises can be pinned
+    against the listener that has to serve it (F28), instead of being asserted by
+    reading the descriptor out of a rendered tool list.
+    """
+
+    return {
+        "name": "resource_read",
+        "title": "Read Tool Runtime Resource",
+        # The model used to guess URIs that do not exist (netsec://context,
+        # netsec://evidence, netsec://artifacts/) because the description only
+        # said "netsec:// URI".  A tool that hides its own address space costs
+        # turns; the supported routes now come from the contract module, the
+        # schema names the three forms, and a wrong URI answers with the list.
+        # The prose stays short by contract (the orchestrator pins <120 chars for
+        # the bootstrap descriptions); the address space lives in the schema's
+        # ``uri`` property, one ``tool_detail`` call away.
+        "description": (
+            "Read a runtime resource by netsec:// URI or path. "
+            "Call tool_detail('resource_read') for the supported set."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "uri": {"type": "string", "description": resource_uri_documentation()},
+                "mode": {
+                    "type": "string",
+                    "enum": ["head", "tail", "range", "grep", "jsonpath", "full"],
+                    "description": "Focused read mode. Use grep/jsonpath/range instead of full for large artifacts.",
+                },
+                "query": {"type": "string", "description": "Grep substring/regex:... or simple JSON path such as $.result.stdout."},
+                "start_line": {"type": "integer", "description": "1-based start line for range mode."},
+                "line_count": {"type": "integer", "description": "Maximum lines for head/tail/range mode."},
+                "max_chars": {"type": "integer", "description": "Maximum returned characters."},
+                "reason": {"type": "string", "description": "Why this resource is needed now."},
+            },
+            "required": ["uri", "reason"],
+            "additionalProperties": True,
+        },
+        "annotations": _bootstrap_annotations("resource_read"),
+    }
+
+
 def mcp_bootstrap_tools() -> list[dict[str, Any]]:
     return [
         {
@@ -113,41 +159,7 @@ def mcp_bootstrap_tools() -> list[dict[str, Any]]:
             },
             "annotations": _bootstrap_annotations("tool_detail"),
         },
-        {
-            "name": "resource_read",
-            "title": "Read Tool Runtime Resource",
-            # The model used to guess URIs that do not exist (netsec://context,
-            # netsec://evidence, netsec://artifacts/) because the description only
-            # said "netsec:// URI".  A tool that hides its own address space costs
-            # turns; name the routes here the same way the reader resolves them.
-            # Short by contract (prompt economy): the supported set is one
-            # tool_detail call away, and a wrong URI returns the list in its
-            # error.  Listing all twelve here pushed this over the <120 char
-            # invariant the orchestrator test pins.
-            "description": (
-                "Read a runtime resource by netsec:// URI or path. "
-                "Call tool_detail('resource_read') for the supported set."
-            ),
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "uri": {"type": "string", "description": "netsec:// resource or a relative path such as artifacts/runs/<run_id>/evidence/<file>."},
-                    "mode": {
-                        "type": "string",
-                        "enum": ["head", "tail", "range", "grep", "jsonpath", "full"],
-                        "description": "Focused read mode. Use grep/jsonpath/range instead of full for large artifacts.",
-                    },
-                    "query": {"type": "string", "description": "Grep substring/regex:... or simple JSON path such as $.result.stdout."},
-                    "start_line": {"type": "integer", "description": "1-based start line for range mode."},
-                    "line_count": {"type": "integer", "description": "Maximum lines for head/tail/range mode."},
-                    "max_chars": {"type": "integer", "description": "Maximum returned characters."},
-                    "reason": {"type": "string", "description": "Why this resource is needed now."},
-                },
-                "required": ["uri", "reason"],
-                "additionalProperties": True,
-            },
-            "annotations": _bootstrap_annotations("resource_read"),
-        },
+        resource_read_descriptor(),
         {
             "name": "prompt_get",
             "title": "Load Tool Runtime Prompt",
@@ -672,7 +684,14 @@ def call_bootstrap_tool(
                 max_chars=_bounded_int(arguments.get("max_chars"), default=8000, minimum=1, maximum=200000),
             )
             if content is None:
-                raise ValueError(f"Unknown resource uri: {uri}")
+                # F28: an unknown URI answers with the address space instead of a
+                # dead end (the tool description promises that).
+                raise ValueError(
+                    "Unknown resource uri: "
+                    + uri
+                    + "\n"
+                    + "\n".join(supported_uri_hint())
+                )
             payload = {"type": "resource_read_result", "resource": content}
         elif tool_id == "prompt_get":
             name = str(arguments.get("name") or "")

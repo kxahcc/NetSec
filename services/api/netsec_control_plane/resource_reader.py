@@ -23,6 +23,7 @@ from netsec_v2_contracts import (
     ToolResourceReadRequest,
     ToolResourceReadResponse,
     ToolResultEnvelope,
+    supported_uri_hint,
 )
 
 from .store import ControlPlaneStore
@@ -528,7 +529,10 @@ def _read_virtual_resource(
         uri=request.uri,
         mode=request.mode,
         status="unsupported",
-        warnings=(f"unsupported netsec resource uri: {request.uri}",),
+        # F28: a wrong URI has to teach the address space.  Guessing cost turns
+        # (r11/r21 asked for netsec://context, netsec://evidence, netsec://artifacts/
+        # with no path) and the old answer was only "unsupported".
+        warnings=(f"unsupported netsec resource uri: {request.uri}", *supported_uri_hint()),
     )
 
 

@@ -68,6 +68,15 @@ from .models import (
     risk_mode_value,
 )
 from .endpoints import canonical_endpoint, endpoint_origin
+from .resources import (
+    LOADER_RESOURCE_ROUTES,
+    PATH_URI_FORMS,
+    READER_RESOURCE_ROUTES,
+    RESOURCE_ROUTE_NAMES,
+    classify_resource_uri,
+    resource_uri_documentation,
+    supported_uri_hint,
+)
 from .validation import (
     ContractViolation,
     require_asset_approved,
@@ -149,6 +158,13 @@ __all__ = [
     "contract_model_map",
     "canonical_endpoint",
     "endpoint_origin",
+    "LOADER_RESOURCE_ROUTES",
+    "PATH_URI_FORMS",
+    "READER_RESOURCE_ROUTES",
+    "RESOURCE_ROUTE_NAMES",
+    "classify_resource_uri",
+    "resource_uri_documentation",
+    "supported_uri_hint",
     "require_asset_approved",
     "require_handoff_target_approved",
     "require_quota_available",
