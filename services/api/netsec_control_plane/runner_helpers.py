@@ -1125,14 +1125,27 @@ def _node_output_contract_node_variant(base: dict[str, Any], node_id: str, envel
                 "work_orders": [
                     {
                         "id": "work_order:<id>",
+                        # The class is what the registration, the required
+                        # depth and the per-class coverage reading are all keyed
+                        # by.  Measured on r12/r13 (2026-09-16): the model wrote
+                        # work orders with ``family`` but no class, so every
+                        # registered channel stayed ``unclassified`` and the
+                        # depth table fell through to its strictest default.
+                        "category": "<vulnerability class: the same vocabulary the ledger uses, e.g. sqli / xss / command_injection / path_traversal / file_upload / open_redirect / idor / ssrf / xxe / jwt>",
                         "channel_finding_id": "candidate:<id> from attack_channels",
                         "channel_url": "exact URL from attack_channels",
-                        "channel_type": "sqli|xss|idor|auth|known_cve|content_discovery|file_upload|other",
+                        "channel_type": "surface kind that carries it, e.g. query_param|form|upload|header|cookie|path",
                         "validation_strategy": "tool/mode + exact request shape",
                         "evidence_standard": "what proves or refutes this channel",
                     }
                 ],
             },
+            "work_order_category_requirement": (
+                "Every work order MUST declare `category` as a vulnerability class (the ledger vocabulary). "
+                "`channel_type` is the surface kind, never the class. If you cannot name the class from the "
+                "observed surface, emit `category: \"unclassified\"` and say what evidence would decide it — "
+                "an undeclared class makes the channel unclosable and is a contract failure."
+            ),
             "channel_work_order_requirement": (
                 "Every attack_channel must have a work_order. This node binds work orders only; it does not execute "
                 "target-facing probes. A channel without a matching work order is a contract failure and the node "

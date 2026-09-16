@@ -30,7 +30,7 @@ from .workspace_state import (
     apply_channel_transition,
 )
 from .host_phase_policy import legal_phase_transitions_for
-from .claim_registry import declared_claim_facts, is_registration_source
+from .claim_registry import UNCLASSIFIED, declared_claim_facts, is_registration_source
 from .evidence_promotion import (
     judgements_to_workspace_effects,
     tool_envelope_to_evidence_fact,
@@ -159,6 +159,18 @@ def required_depth_for(
     return str(profile.get(category) or profile.get("default") or VALIDATION_NONE)
 
 
+def class_is_known(category: Any) -> bool:
+    """True when the channel actually declared a vulnerability class.
+
+    "Nobody declared a class" is a classification gap, not a statement about how
+    deeply it must be validated.  The completion gate and the terminal-state
+    reading both have to read it the same way.
+    """
+
+    text = str(category or "").strip()
+    return bool(text) and text.lower() != UNCLASSIFIED
+
+
 def _channel_ready(channel: Channel, required_depth: str) -> bool:
     # Refuted/degraded are terminal only when they are evidence-backed; otherwise
     # an unverified negative can be used to close coverage without probing.
@@ -204,6 +216,21 @@ def check_completion(
     for channel in state.channels.values():
         record = _ledger_record_for_channel(ledger, channel)
         if record is not None and record.accepted_finding:
+            continue
+        if not class_is_known(channel.category):
+            # The completion gate and the terminal-state reading have to agree on
+            # a channel nobody classified.  Without this the gate could accept a
+            # run the report still calls unresolved -- the "two criteria for one
+            # fact" defect this engine exists to avoid.
+            blockers.append(
+                {
+                    "channel_id": channel.channel_id,
+                    "status": channel.status,
+                    "validation_depth": channel.validation_depth,
+                    "required_depth": "",
+                    "reason": "class_unknown",
+                }
+            )
             continue
         required = required_depth_for(definitions, coverage_depth, channel.category)
         if not _channel_ready(channel, required):
@@ -264,11 +291,27 @@ def channel_terminal_states(
             if channel.required_depth and channel.required_depth != VALIDATION_NONE
             else required_depth_for(definitions, coverage_depth, channel.category)
         )
+        # A channel whose class nobody declared is a *classification* gap, not a
+        # demand for a control pair.  Publishing the profile default here made
+        # "class unknown" the strictest requirement there is (r12/r13: every
+        # registered channel required l4_control while no web-led lane can ever
+        # produce a control pair, so nothing could close).  The class-unknown
+        # case is therefore held at no class-specific depth, and the confirmed
+        # branch below refuses to confirm it at all -- a lower floor must never
+        # manufacture a verdict.
+        class_known = class_is_known(channel.category)
+        if not class_known:
+            required = ""
         evidence_refs = [str(ref) for ref in (channel.evidence_refs or []) if str(ref).strip()]
         reason = ""
         terminal = UNRESOLVED_TERMINAL
         if channel.status == CONFIRMED:
-            if not evidence_refs:
+            if not class_known:
+                reason = (
+                    "class_unknown: the channel never declared its vulnerability class, "
+                    "so no class-specific evidence standard can be applied"
+                )
+            elif not evidence_refs:
                 reason = "confirmed_without_evidence_ref"
             elif _validation_depth_rank(channel.validation_depth) < _validation_depth_rank(required):
                 reason = (

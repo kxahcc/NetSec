@@ -446,3 +446,56 @@ def test_recorded_channel_rows_keep_the_class() -> None:
     assert rows[0]["category"] == "login_interface"
     assert rows[0]["required_depth"] == "l3"
     assert "unexpected_key" not in rows[0]
+
+
+def test_an_unclassified_channel_is_not_held_to_a_class_specific_depth() -> None:
+    """r12/r13 (2026-09-16): every registered channel was ``unclassified`` and
+    inherited the profile default (``l4_control``) -- a demand no web-led lane
+    can satisfy, so no channel could ever close.  The class gap is a
+    *classification* gap: it must not become the strictest requirement, and it
+    must not become a confirmation either.
+    """
+
+    state = WorkspaceState(
+        engagement_id="eng_1",
+        phase="validation",
+        coverage_depth="standard",
+        channels={"wo_unknown": Channel(channel_id="wo_unknown", category="unclassified")},
+    )
+
+    terminal = channel_terminal_states(state, DEFS)["channels"][0]
+    assert terminal["required_depth"] == "", "no class-specific demand can be justified"
+    assert terminal["terminal_state"] == "unresolved"
+
+    # The completion gate has to say the same thing, otherwise it accepts a run
+    # the report still calls unresolved.
+    ready, blockers = check_completion(state, DEFS)
+    assert ready is False
+    assert [row["reason"] for row in blockers] == ["class_unknown"]
+
+    channel = state.channels["wo_unknown"]
+    channel.status = CONFIRMED
+    channel.evidence_refs = ("ev_1",)
+    terminal = channel_terminal_states(state, DEFS)["channels"][0]
+    assert terminal["terminal_state"] == "unresolved"
+    assert terminal["terminal_reason"].startswith("class_unknown")
+
+
+def test_the_shipped_depth_table_does_not_escalate_an_unknown_class() -> None:
+    """The shipped config is what production reads (r12/r13: ``standard.default``
+    applied to ``unclassified`` and demanded ``l4_control``, a depth no web-led
+    lane can produce).  Known classes keep their designed depths.
+    """
+
+    from pathlib import Path
+
+    from netsec_control_plane.workspace_state_engine import load_definitions
+
+    definitions = load_definitions(
+        Path(__file__).resolve().parents[2] / "configs" / "host-state-machine.yaml"
+    )
+    for profile in ("quick", "standard", "full"):
+        assert required_depth_for(definitions, profile, "unclassified") == "evidence_only"
+    assert required_depth_for(definitions, "standard", "command_injection") == "l5_impact"
+    assert required_depth_for(definitions, "standard", "upload") == "l5_impact"
+    assert required_depth_for(definitions, "standard", "sqli") == "l4_control"

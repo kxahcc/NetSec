@@ -675,3 +675,30 @@ def test_channel_terminal_states_separates_openings_from_verdicts() -> None:
     assert view["channels_without_ledger_record"] == 0
     assert view["channels_registered_unjudged"] == 1
     assert view["ledger_judged_channel_count"] == 0
+
+
+def test_a_family_only_counts_as_a_class_when_it_names_one() -> None:
+    """r12/r13 (2026-09-16): work orders carried ``family`` ("login-interface /
+    auth") and no ``category``, so every registered channel stayed
+    ``unclassified`` and inherited the strictest required depth.  A surface
+    description must still not become a class; a real class word must not be
+    lost just because it arrived under another key.
+    """
+
+    from netsec_control_plane.claim_registry import declared_claim_facts
+
+    facts = declared_claim_facts(
+        {
+            "work_orders": [
+                {"work_order_id": "wo_class", "family": "sqli", "target": "http://h/item?id=1"},
+                {
+                    "work_order_id": "wo_surface",
+                    "family": "login-interface / auth",
+                    "target": "http://h/login.php",
+                },
+            ]
+        }
+    )
+
+    assert facts["wo_class"]["category"] == "sqli"
+    assert "category" not in facts["wo_surface"], "a surface description is not a class"

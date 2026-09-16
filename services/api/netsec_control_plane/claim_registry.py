@@ -142,11 +142,15 @@ _CATEGORY_KEYS: tuple[str, ...] = (
     "class",
     "cwe",
 )
-#: ``channel_type`` is usually a *surface* kind ("query_param", "form",
-#: "upload"), so it only counts as a class when it actually names one.  Treating
-#: it blindly as the class put surface words into ``claims_by_class`` and made
-#: the probe pass aim at the wrong class.
-_CATEGORY_FALLBACK_KEYS: tuple[str, ...] = ("channel_type",)
+#: ``channel_type``/``family`` are usually *surface* kinds ("query_param",
+#: "form", "upload", "login-interface / auth"), so they only count as a class
+#: when they actually name one.  Treating them blindly as the class put surface
+#: words into ``claims_by_class`` and made the probe pass aim at the wrong class;
+#: ignoring them entirely left channels closable-never (r12/r13).  ``family``
+#: is included because producers that skip ``category`` tend to carry the class
+#: there -- the ``is_vulnerability_class`` guard keeps a surface description from
+#: ever being promoted into a class.
+_CATEGORY_FALLBACK_KEYS: tuple[str, ...] = ("channel_type", "family")
 _TARGET_KEYS: tuple[str, ...] = (
     "url",
     "target",

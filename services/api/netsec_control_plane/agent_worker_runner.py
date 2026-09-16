@@ -717,6 +717,21 @@ _PERSISTED_SENT_PROMPT_CHARS_KEY = "persisted_tool_loop_sent_prompt_chars"
 # the substitution is inside the durable transcript region.
 _PERSISTED_SENT_MESSAGE_SHAS_KEY = "persisted_tool_loop_sent_message_shas"
 _PERSISTED_SENT_MESSAGE_HEADS_KEY = "persisted_tool_loop_sent_message_heads"
+#: Chunk shas of the system message.  The per-message sha only says "this
+#: claim-invariant message changed"; the heads only cover the first 120 chars
+#: (measured r13: both heads were byte-identical while the message differed).
+#: Chunk shas plus the rebuilt chunk text locate the substitution in one run.
+_PERSISTED_SENT_SYSTEM_CHUNK_SHAS_KEY = "persisted_tool_loop_sent_system_chunk_shas"
+_SYSTEM_PROMPT_CHUNK_COUNT = 24
+
+
+def _system_prompt_chunk_shas(content: str) -> list[str]:
+    text = str(content or "")
+    size = max(1, (len(text) + _SYSTEM_PROMPT_CHUNK_COUNT - 1) // _SYSTEM_PROMPT_CHUNK_COUNT)
+    chunks = [text[index : index + size] for index in range(0, len(text), size)]
+    return [
+        hashlib.sha256(chunk.encode("utf-8")).hexdigest()[:12] for chunk in chunks
+    ]
 # The node-scoped tool catalogue pinned on the first claim of a task.  The
 # provider serialises tools before messages, so a per-node tool payload makes
 # every node transition a full prefix-cache miss (see the tools build below).
@@ -987,6 +1002,11 @@ def _persist_run_agent_transcript(
                     _PERSISTED_SENT_MESSAGE_HEADS_KEY: [
                         str(message.get("content") or "")[:120] for message in messages[:4]
                     ],
+                    _PERSISTED_SENT_SYSTEM_CHUNK_SHAS_KEY: (
+                        _system_prompt_chunk_shas(str(messages[0].get("content") or ""))
+                        if messages
+                        else []
+                    ),
                 },
             },
         )
@@ -1131,6 +1151,37 @@ def _assemble_claimed_task_messages_and_tools(
                         f"rebuilt_head={rebuilt_head!r}",
                         flush=True,
                     )
+                if diff_index == 0:
+                    # Same heads, different bytes: walk the chunk shas to the
+                    # first chunk that changed and print *that* text, so the
+                    # finding names the substitution instead of a hash.
+                    recorded_chunks = (task.get("metadata") or {}).get(
+                        _PERSISTED_SENT_SYSTEM_CHUNK_SHAS_KEY
+                    )
+                    rebuilt_content = str(following[0].get("content") or "") if following else ""
+                    rebuilt_chunks = _system_prompt_chunk_shas(rebuilt_content)
+                    if isinstance(recorded_chunks, (list, tuple)):
+                        limit = min(len(recorded_chunks), len(rebuilt_chunks))
+                        chunk_index = next(
+                            (
+                                i
+                                for i in range(limit)
+                                if recorded_chunks[i] != rebuilt_chunks[i]
+                            ),
+                            limit if len(recorded_chunks) != len(rebuilt_chunks) else None,
+                        )
+                    else:
+                        chunk_index = None
+                    if chunk_index is not None:
+                        size = max(1, (len(rebuilt_content) + _SYSTEM_PROMPT_CHUNK_COUNT - 1) // _SYSTEM_PROMPT_CHUNK_COUNT)
+                        start = chunk_index * size
+                        print(
+                            f"[runner]   system_chunk={chunk_index}/"
+                            f"{max(len(rebuilt_chunks), len(recorded_chunks or ()))} "
+                            f"offset~{start} rebuilt_text="
+                            f"{rebuilt_content[start : start + 240]!r}",
+                            flush=True,
+                        )
     messages.extend(_claim_tail_messages(task, dynamic_messages))
     assembly = {
         # Index where this claim's own volatile block starts; persistence must
@@ -5614,9 +5665,6 @@ def _poll_operator_steering_messages(
 
 # Trailing assistant/tool messages kept whole while compacting; older turns
 # collapse into one bounded summary message (G2/G20).
-
-
-
 
 
 

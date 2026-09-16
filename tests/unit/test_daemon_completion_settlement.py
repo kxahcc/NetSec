@@ -69,6 +69,50 @@ def test_pool_is_not_settled_while_real_work_or_a_report_is_pending() -> None:
     assert client.puts == []
 
 
+def test_a_running_task_without_a_live_lease_is_closed_on_a_finished_project() -> None:
+    """r13 (2026-09-16): the attack_correlator task stayed ``running`` after its
+    worker released the lease and never reported a verdict, so a structurally
+    finished project kept an "in flight" task forever.  A *live* worker must
+    still be protected.
+    """
+
+    daemon = _daemon()
+    client = _RecordingClient()
+    tasks = (
+        {
+            "task_id": "operator.attack_correlator.eng-1",
+            "status": "running",
+            "worker_kind": "attack_correlator",
+            "metadata": {"source": "agent_framework_service_handler"},
+            "lease": {"status": "released", "lease_id": "lease-1"},
+        },
+        {
+            "task_id": "operator.web_surface.eng-1",
+            "status": "running",
+            "worker_kind": "web_surface",
+            "metadata": {"source": "agent_framework_service_handler"},
+            "lease": {"status": "active", "lease_id": "lease-2"},
+        },
+        # No lease information at all is not evidence of a dead worker.
+        {
+            "task_id": "operator.web_surface.eng-2",
+            "status": "running",
+            "worker_kind": "web_surface",
+            "metadata": {"source": "agent_framework_service_handler"},
+        },
+    )
+
+    cancelled = daemon._supersede_finished_engagement_lane_tasks(
+        client, engagement_id="eng-1", tasks=tasks
+    )
+
+    assert cancelled == 1, "only the lease-less running task is superseded"
+    assert len(client.posts) == 1
+    path, payload = client.posts[0]
+    assert path.endswith("attack_correlator.eng-1:update")
+    assert payload["status"] == "cancelled"
+
+
 def test_unclaimed_ready_watchdog_reports_once_per_ready_set() -> None:
     daemon = _daemon()
     client = _RecordingClient()

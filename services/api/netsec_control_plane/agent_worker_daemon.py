@@ -1054,12 +1054,21 @@ class AgentWorkerDaemon:
                 break
             if not isinstance(task, dict):
                 continue
-            if str(task.get("status") or "") not in abandonable:
-                continue
+            status = str(task.get("status") or "")
+            lease = task.get("lease") if isinstance(task.get("lease"), dict) else {}
+            lease_status = str(lease.get("status") or "")
+            if status not in abandonable:
+                # ``running`` normally means "a worker owns this"; the exception
+                # is a lease that was explicitly released or expired while the
+                # task never reached a verdict -- the worker is gone, so on a
+                # finished project nothing will ever move it.  Measured r13
+                # (2026-09-16): the attack_correlator task sat ``running`` with a
+                # released lease after the run was structurally finished.
+                if not (status == "running" and lease_status in {"released", "expired"}):
+                    continue
             if _is_closure_task(task):
                 continue
-            lease = task.get("lease") if isinstance(task.get("lease"), dict) else {}
-            if str(lease.get("status") or "") == "active":
+            if lease_status == "active":
                 continue
             task_id = str(task.get("task_id") or "")
             if not task_id:
