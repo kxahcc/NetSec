@@ -19,6 +19,59 @@ def _guidance_text(messages: list[dict[str, object]]) -> str:
     return "\n".join(str(message.get("content") or "") for message in messages)
 
 
+def test_the_cache_prefix_is_byte_invariant_across_nodes_and_guidance() -> None:
+    """The prefix (system + stable policy + scope) must not change when the run
+    advances a node or the guidance changes.
+
+    r17s named the failure that made every downstream cache reading look "almost
+    there": the system message differed only in ``phase=host_pentest_running``
+    while its length stayed identical, so the provider re-billed the whole prompt
+    on each node advance.  One leaking field is enough -- this test compares the
+    bytes instead of trusting a list of "supposedly stable" keys, so the next
+    leaking field fails here rather than in a run's cache reading.
+    """
+
+    def parts(node: str, phase: str, guidance: dict | None, extra: dict | None = None):
+        envelope = {
+            "system_prompt": "You are NetSec Agent role=web_asset_intelligence.",
+            "task_prompt": "",
+            "response_contract": {},
+            "node_id": node,
+            "node_phase": phase,
+            "objective": "assess the approved target",
+            "context_refs": {"skill_refs": ["wstg-info-01"], **(extra or {})},
+        }
+        task = {
+            "worker_kind": "web_surface",
+            "task_id": "task.web.surface.eng-invariance",
+            "agent_role": "web_asset_intelligence",
+            "metadata": {"host_stage_guidance": guidance} if guidance else {},
+        }
+        return _initial_messages(envelope=envelope, task=task)
+
+    first = parts("web_existence_validation", "web_surface_assessment", None)
+    second = parts(
+        "l3_safe_validation",
+        "host_pentest_running",
+        {"feedback": "different guidance text", "workbench": {"channels": [{"channel_id": "wo-x"}]}},
+        # The per-claim inputs most likely to leak into a "stable" segment.
+        {
+            "tool_intents": [{"tool_id": "curl_http_probe", "reason": "probe"}],
+            "resource_read_plan": [{"uri": "netsec://current-context", "mode": "head"}],
+            "channel_journal": [{"channel_id": "wo-x", "attempts": [{"status": "completed"}]}],
+            "evidence_refs": ["ev_1"],
+            "test_identities": [{"label": "admin"}],
+        },
+    )
+
+    assert len(first) >= 3 and len(second) >= 3
+    for index in range(3):
+        assert first[index] == second[index], (
+            f"prefix message {index} changed between nodes: "
+            f"{str(first[index])[:200]} != {str(second[index])[:200]}"
+        )
+
+
 def test_stage1_stage_guidance_reaches_the_prompt() -> None:
     """r12s (2026-09-16): applicability judging was only ever asked in the Host
     stage, so a Stage-1 run reported "nobody judged any unit" (0/46) forever.
