@@ -26,6 +26,8 @@ this module inspects a name, and an id with no declared facts stays
 
 from __future__ import annotations
 
+import re
+
 from typing import Any, Iterable, Mapping
 
 from .class_vocabulary import is_vulnerability_class, normalize_class_token
@@ -274,26 +276,48 @@ def _text_list(value: Any) -> tuple[str, ...]:
 
 
 def ref_token(value: Any) -> str:
-    """The id a ref entry names, whether the producer wrote a string or an object.
+    """The id a ref entry names (an inline-evidence suffix is not part of it).
 
-    Producers write ref lists both ways, and they always did: ``l3_candidate_refs``
-    may be ``["l3c_x"]`` or ``[{"id": "l3c_x", "type": "sql_injection"}]``.  The
-    readers used ``str(entry)``, so the object form became a *channel id that is
-    a Python dict repr* -- measured r19 (2026-09-16): 25 of 32 registered
-    channels were ids like ``"{'id': 'l3c_sqli_id', 'type': ...}"``, which
-    nothing could ever match to a declared class, which is why the run reported
-    ``channel_without_class 27/32``, ``hash_claim_id hashed=98`` and nine
-    report rows resolved by proof-ref naming.  One resolver, both readers.
+    See :func:`split_ref_inline_evidence`.
+    """
+
+    token, _evidence = split_ref_inline_evidence(value)
+    return token
+
+
+#: A ref string may carry the evidence it rests on inline: ``id [ev_1, ev_2]``.
+#: Splitting that out is *structure*, never name-guessing: the class still has to
+#: be declared in ``class``/``category`` (design L17), and nothing here looks at
+#: a ``kind:class:target`` segment.
+_INLINE_EVIDENCE_RE = re.compile(r"\s*\[([^\]]*)\]\s*$")
+
+
+def split_ref_inline_evidence(value: Any) -> tuple[str, tuple[str, ...]]:
+    """``"l3c_x:http://h/a [ev_1, ev_2]"`` -> ``("l3c_x:http://h/a", ("ev_1", "ev_2"))``.
+
+    r21 (2026-09-16) packed id, class and evidence into one ref string.  The id
+    must not swallow the trailing evidence list: that inflated
+    ``hash_claim_id`` to 103 hashed ids *and* hid real evidence from the ledger.
     """
 
     if isinstance(value, Mapping):
-        for key in _ID_KEYS:
-            token = str(value.get(key) or "").strip()
-            if token:
-                return token
-        return ""
+        return _ref_token_from_mapping(value), ()
     text = str(value or "").strip()
-    return "" if text.lower() in {"", "none"} else text
+    if not text or text.lower() == "none":
+        return "", ()
+    match = _INLINE_EVIDENCE_RE.search(text)
+    if not match:
+        return text, ()
+    evidence = tuple(token for token in _split_ref_tokens(match.group(1)) if token)
+    return text[: match.start()].strip(), evidence
+
+
+def _ref_token_from_mapping(value: Mapping[str, Any]) -> str:
+    for key in _ID_KEYS:
+        token = str(value.get(key) or "").strip()
+        if token:
+            return token
+    return ""
 
 
 def _declared_objects(body: Mapping[str, Any]) -> Iterable[Mapping[str, Any]]:
@@ -406,6 +430,33 @@ def declared_claim_facts(body: Mapping[str, Any]) -> dict[str, dict[str, str]]:
             target = _first_text(item, ("url", "target"))
             if target:
                 row.setdefault("target", target)
+    # A ref *string* may carry its evidence inline ("id:target [ev_1, ev_2]").
+    # Keep those ids as declared evidence for that claim so the bracket suffix is
+    # not thrown away with the id (r21: the whole string was the channel id).
+    for key in (
+        *CHANNEL_REF_KEYS,
+        "l3_candidate_refs",
+        "candidate_finding_refs",
+        "poc_strategy_refs",
+        "command_primitive_refs",
+        "l4_control_refs",
+        "l5_impact_refs",
+    ):
+        for entry in body.get(key) or ():
+            if isinstance(entry, Mapping):
+                continue
+            claim_id, inline_evidence = split_ref_inline_evidence(entry)
+            if not claim_id or not inline_evidence:
+                continue
+            row = facts.setdefault(claim_id, {})
+            existing = [
+                token
+                for token in str(row.get("evidence_refs") or "").split(",")
+                if token
+            ]
+            row["evidence_refs"] = ",".join(
+                dict.fromkeys([*existing, *inline_evidence])
+            )
     # One identity per channel: a work order that names the finding it works on
     # is merged under that finding's id, so the category the finding carried and
     # the verdict the judge later writes land on the same claim.

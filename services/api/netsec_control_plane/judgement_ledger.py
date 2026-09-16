@@ -642,8 +642,17 @@ def judge_node_judgements(body: Mapping[str, Any]) -> tuple[dict[str, Any], ...]
             refs = verdict_evidence_refs(item)
             category = verdict_category(item) or label_category
             if verdict in {"confirmed", "accepted", "validated"} and refs:
-                status = STATUS_ACCEPTED
-                missing: tuple[str, ...] = ()
+                if not category:
+                    # A confirmation whose class nobody stated cannot be a
+                    # *finding*: r21 accepted such a channel and the ledger had
+                    # to record it as an observation, so the run had accepted
+                    # claims and zero confirmed findings.  Keep the verdict, name
+                    # the gap, and let the judge's contract retry supply it.
+                    status = STATUS_NEEDS_EVIDENCE
+                    missing = ("class",)
+                else:
+                    status = STATUS_ACCEPTED
+                    missing = ()
             elif verdict in {"confirmed", "accepted", "validated"}:
                 status = STATUS_NEEDS_EVIDENCE
                 missing = (MISSING_TARGET_BOUND_REF,)
