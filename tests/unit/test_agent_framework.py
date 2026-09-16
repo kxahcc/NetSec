@@ -3320,7 +3320,21 @@ def test_stage1_graph_waits_for_each_worker_generation_before_user_handoff(monke
     assert target_requests[0]["resume_payload"]["eligible_asset_ids"] == [asset_id]
 
 
-def test_engagement_graph_does_not_rematerialize_stage1_tasks_when_context_refs_grow() -> None:
+def test_engagement_graph_does_not_rematerialize_stage1_tasks_when_context_refs_grow(
+    monkeypatch,
+) -> None:
+    # F8: this test walks the graph far enough to reach the report node, whose
+    # writer prefers an LLM narrative and only then falls back -- so the test made a
+    # real network call, waited for its timeout and, with a reachable provider,
+    # would have produced different text.  Turn the narrative off (a supported
+    # switch) and put a tripwire on the provider factory: any model call from this
+    # test now fails loudly instead of quietly depending on the network.
+    monkeypatch.setenv("NETSEC_REPORT_NARRATIVE", "0")
+
+    def _forbid_provider(*_args, **_kwargs):
+        raise AssertionError("this test must not call a model provider (F8)")
+
+    monkeypatch.setattr("netsec_control_plane.app.build_provider", _forbid_provider)
     store = InMemoryControlPlaneStore()
     client = TestClient(
         create_app(

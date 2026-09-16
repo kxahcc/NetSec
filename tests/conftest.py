@@ -118,6 +118,41 @@ def pytest_sessionfinish() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _suite_does_not_use_a_model_provider(request, monkeypatch) -> None:
+    """F8: no test reaches a model provider unless it says so.
+
+    Measured 2026-09-17: five tests walked far enough to reach the report writer,
+    which tries the LLM narrative first and only then falls back -- so they made a
+    real outbound call, waited for its timeout, and would have behaved differently
+    with a reachable provider.  A suite whose result depends on the network is not
+    a suite.
+
+    The narrative switch goes off (a supported product switch, see
+    ``_with_report_narrative``) and the provider factories become tripwires.  A
+    test that genuinely wants a provider either patches its own fake (that patch
+    runs after this fixture and wins) or marks itself ``allow_model_provider``.
+    """
+
+    if "allow_model_provider" in request.keywords:
+        return
+    monkeypatch.setenv("NETSEC_REPORT_NARRATIVE", "0")
+
+    def _forbid_provider(*_args, **_kwargs):
+        raise AssertionError(
+            "the test suite must not call a model provider (F8); patch a fake "
+            "provider or mark the test with @pytest.mark.allow_model_provider"
+        )
+
+    for target in (
+        "netsec_control_plane.app.build_provider",
+        "netsec_control_plane.agent_worker_runner.build_provider",
+        "agent.llm.factory.build_provider",
+    ):
+        monkeypatch.setattr(target, _forbid_provider, raising=False)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _close_leaked_test_clients() -> None:
     # The Kali binary inventory caches each PATH lookup for a few seconds.  A
     # test that monkeypatches ``shutil.which`` (several executor tests do, to
