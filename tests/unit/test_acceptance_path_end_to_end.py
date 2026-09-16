@@ -87,7 +87,7 @@ def _judge_turn(*, with_class: bool, with_evidence_suffix: bool = False) -> _Eve
     verdict = {
         "channel": CHANNEL,
         "verdict": "confirmed",
-        "evidence_ref": rf"ev_tool_22caa5af0e41c326776d9fa3",
+        "evidence_ref": EVIDENCE,
         "note": "target-facing 200 response with the config source body",
     }
     if with_class:
