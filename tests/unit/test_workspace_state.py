@@ -283,3 +283,40 @@ def test_apply_legacy_event_refs_seeds_channels_and_depth():
     assert ws.channels["l3:sql-login"].status == CANDIDATE
     assert ws.channels["command:sql-login"].status == CONFIRMED
     assert ws.channels["command:sql-login"].validation_depth == "command_primitive"
+def test_a_ref_object_is_read_as_its_id_not_as_a_dict_repr() -> None:
+    """r19 (2026-09-16): 25 of 32 channels had ids that were Python dict reprs.
+
+    Producers write ref lists both ways (``["l3c_x"]`` and
+    ``[{"id": "l3c_x", "type": "sql_injection"}]``); the projection stringified
+    the object form, so nothing could match it to a declared class and the run
+    reported ``channel_without_class 27/32``, ``hashed=98`` and nine
+    proof-ref-resolved report rows.  One resolver, both readers.
+    """
+
+    from netsec_control_plane.claim_registry import ref_token
+    from netsec_control_plane.workspace_state_engine import build_workspace_state_from_events
+    from netsec_control_plane.workspace_state import _refs
+
+    assert ref_token({"id": "l3c_x", "type": "sql_injection"}) == "l3c_x"
+    assert ref_token({"ref": "cmd_prim_y"}) == "cmd_prim_y"
+    assert ref_token("wo-1") == "wo-1"
+    assert ref_token({"unrelated": "v"}) == ""
+    assert _refs([{"id": "l3c_x", "type": "sql_injection"}, "wo-1"]) == ("l3c_x", "wo-1")
+
+    state = build_workspace_state_from_events(
+        "eng-ref-objects",
+        (
+            {
+                "event_type": "agent_runtime.host_stage_tool_loop_progress",
+                "payload": {
+                    "task_id": "t1",
+                    "l3_candidate_refs": [{"id": "l3c_x", "type": "sql_injection"}],
+                    "l3_candidates": [{"id": "l3c_x", "type": "sql_injection"}],
+                },
+            },
+        ),
+    )
+    assert "l3c_x" in state.channels
+    assert "{" not in "".join(state.channels)
+    assert state.channels["l3c_x"].category == "sql_injection"
+

@@ -264,10 +264,31 @@ def _text_list(value: Any) -> tuple[str, ...]:
         text = value.strip()
         return (text,) if text else ()
     if isinstance(value, (list, tuple, set, frozenset)):
-        return tuple(
-            str(entry).strip() for entry in value if str(entry or "").strip()
-        )
+        return tuple(token for token in (ref_token(entry) for entry in value) if token)
     return ()
+
+
+def ref_token(value: Any) -> str:
+    """The id a ref entry names, whether the producer wrote a string or an object.
+
+    Producers write ref lists both ways, and they always did: ``l3_candidate_refs``
+    may be ``["l3c_x"]`` or ``[{"id": "l3c_x", "type": "sql_injection"}]``.  The
+    readers used ``str(entry)``, so the object form became a *channel id that is
+    a Python dict repr* -- measured r19 (2026-09-16): 25 of 32 registered
+    channels were ids like ``"{'id': 'l3c_sqli_id', 'type': ...}"``, which
+    nothing could ever match to a declared class, which is why the run reported
+    ``channel_without_class 27/32``, ``hash_claim_id hashed=98`` and nine
+    report rows resolved by proof-ref naming.  One resolver, both readers.
+    """
+
+    if isinstance(value, Mapping):
+        for key in _ID_KEYS:
+            token = str(value.get(key) or "").strip()
+            if token:
+                return token
+        return ""
+    text = str(value or "").strip()
+    return "" if text.lower() in {"", "none"} else text
 
 
 def _declared_objects(body: Mapping[str, Any]) -> Iterable[Mapping[str, Any]]:

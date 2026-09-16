@@ -24,6 +24,7 @@ from .claim_registry import (
     SURFACE_REF_KEYS,
     UNCLASSIFIED,
     declared_claim_facts,
+    ref_token,
 )
 
 # ---- canonical status vocabulary ------------------------------------------
@@ -335,8 +336,10 @@ def _refs(value: Any) -> tuple[str, ...]:
         iterable = [value]
     out: list[str] = []
     for item in iterable:
-        text = str(item or "").strip()
-        if text and text.lower() != "none" and text not in out:
+        # A ref list may hold ids *or* objects; ``str(object)`` produced channel
+        # ids that were Python dict reprs (r19: 25 of 32 channels).
+        text = ref_token(item)
+        if text and text not in out:
             out.append(text)
     return tuple(out)
 
