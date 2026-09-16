@@ -2198,9 +2198,25 @@ _ZH_RISK_LABELS = {
 _ZH_CATEGORY_LABELS = {
     "sqli": "SQL 注入",
     "xss": "跨站脚本",
+    "dom_xss": "跨站脚本",
+    "stored_xss": "跨站脚本",
+    "reflected_xss": "跨站脚本",
     "rce": "命令注入/远程代码执行",
+    "command_injection": "命令注入/远程代码执行",
+    "os_command_injection": "命令注入/远程代码执行",
+    "lfi": "文件包含/路径穿越",
+    "path_traversal": "文件包含/路径穿越",
     "ssrf": "服务端请求伪造",
+    "xxe": "XML 外部实体",
+    "ssti": "模板注入",
+    "idor": "越权访问",
+    "jwt": "JWT 缺陷",
+    "jwt_none": "JWT 缺陷",
+    "deserialization": "反序列化",
+    "known_cve": "已知 CVE",
+    "default_credentials": "默认口令",
     "file_upload": "文件上传",
+    "upload": "文件上传",
     "file_inclusion": "文件包含",
     "csrf": "跨站请求伪造",
     "auth": "认证/弱口令",
@@ -2231,8 +2247,13 @@ def _zh_category_label(category: str) -> str:
     normalized = key.lower().replace("-", "_").replace(" ", "_")
     if normalized in _ZH_CATEGORY_LABELS:
         return _ZH_CATEGORY_LABELS[normalized]
+    canonical = class_alias(normalized)
+    if canonical in _ZH_CATEGORY_LABELS:
+        # ``upload`` -> ``file_upload`` -> 文件上传: an alias must not reach the
+        # report as a raw token (r21 printed "类别/CWE：upload").
+        return _ZH_CATEGORY_LABELS[canonical]
     if is_known_class(normalized):
-        return key or "其他"
+        return canonical.replace("_", " ") or "其他"
     # Not a class at all: a tool/template id ("readme-md"), a CWE number
     # ("cwe_284") or free text.  Printing it as the category label made the
     # report look like it carried classes the platform does not know; the raw
@@ -3554,7 +3575,54 @@ def _ref_human_label(ref: str) -> str:
         if label.startswith(prefix):
             label = label[len(prefix):]
             break
-    return label.replace("-", " ").replace("_", " ").strip()[:120] or str(ref or "")[:120]
+    # Never publish an internal identifier as prose.  Measured on r21's report
+    # (2026-09-16): titles read "ev tool 9674484c25f5d8d4423c3d80",
+    # "evidence://ev tool 08897406ce7df67a334769b7", "asset url
+    # 14a7685ad64a9cf7091f", "mission 3bca451ff4bc9aa1626b74bf" -- internal ids
+    # with underscores turned into spaces.  A reader learns nothing from them and
+    # they make a real finding look like debug output, so an id-shaped label is
+    # refused and the caller falls back to a fact the report can state.
+    if _looks_like_internal_ref(label):
+        return ""
+    return label.replace("-", " ").replace("_", " ").strip()[:120]
+
+
+_INTERNAL_REF_PREFIXES = (
+    "ev_",
+    "evt_",
+    "ev tool",
+    "evidence://",
+    "evidence_",
+    "toolenv_",
+    "web_access:",
+    "web_existence:",
+    "asset url ",
+    "asset_url_",
+    "mission ",
+    "mission_",
+    "claim_",
+    "reportdoc_",
+    "session.",
+    "host_stage.",
+    "asm-depth",
+    "operator.",
+)
+
+
+def _looks_like_internal_ref(value: str) -> bool:
+    """True when a string is a platform identifier rather than a description."""
+
+    text = str(value or "").strip()
+    if not text:
+        return False
+    lowered = text.lower()
+    if any(lowered.startswith(prefix) for prefix in _INTERNAL_REF_PREFIXES):
+        return True
+    # A long hex/uuid-ish blob with no spaces is an id, not a title.
+    compact = lowered.replace("-", "").replace("_", "")
+    if " " not in text and len(compact) >= 16 and all(ch in "0123456789abcdef" for ch in compact):
+        return True
+    return False
 
 
 def _host_validation_poc(summary: str) -> str:
@@ -4655,7 +4723,22 @@ def _markdown_findings_blocks(
         return "、".join(numbered) if zh else ", ".join(numbered)
 
     for item in section.items:
-        title = str(item.get("title") or item.get("category_label") or item.get("finding_id") or "finding")
+        # Never publish an internal identifier as a heading: r21's report had
+        # titles like "ev tool 9674484c25f5d8d4423c3d80" and
+        # "asset url 14a7685ad64a9cf7091f" because ``finding_id`` was the last
+        # fallback.  A row without a readable title is titled by what it is and
+        # where it is, and only then falls back to a neutral placeholder.
+        raw_title = str(item.get("title") or "").strip()
+        if raw_title and _looks_like_internal_ref(raw_title):
+            raw_title = ""
+        title = raw_title or str(item.get("category_label") or "").strip()
+        if not title:
+            target = str(item.get("target") or "").strip()
+            title = (
+                f"未命名发现 · {target}"
+                if zh and target
+                else ("Unnamed finding" + (f" · {target}" if target else ""))
+            )
         risk = str(item.get("risk_label") or item.get("risk_level") or "")
         category = str(item.get("category_label") or item.get("category") or "")
         cwe = str(item.get("cwe") or "")

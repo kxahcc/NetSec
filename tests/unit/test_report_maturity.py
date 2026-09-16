@@ -563,6 +563,32 @@ def test_confirmed_finding_without_evidence_is_downgraded() -> None:
     assert _host_finding_row(backed, "zh-CN")["verified"] is True
 
 
+def test_the_report_never_publishes_an_internal_identifier_as_prose() -> None:
+    """r21's report read "ev tool 9674484c25f5d8d4423c3d80", "asset url 14a7685ad64a9cf7091f".
+
+    Two paths produced that: ``_ref_human_label`` (underscores -> spaces) and the
+    markdown title fallback that used ``finding_id`` last.  A reader learns
+    nothing from an id, and it makes a real finding look like debug output.
+    """
+
+    from netsec_control_plane.reporting import (
+        _looks_like_internal_ref,
+        _ref_human_label,
+        _zh_category_label,
+    )
+
+    assert _ref_human_label("ev_tool_9674484c25f5d8d4423c3d80") == ""
+    assert _ref_human_label("evidence://ev_tool_08897406ce7df67a334769b7") == ""
+    assert _looks_like_internal_ref("asset url 14a7685ad64a9cf7091f") is True
+    assert _looks_like_internal_ref("mission 3bca451ff4bc9aa1626b74bf") is True
+    # A readable ref still becomes a label.
+    assert _ref_human_label("l4_control:curl-exec-readback") == "curl exec readback"
+    # Aliases reach the report as labels, not raw tokens.
+    assert _zh_category_label("upload") == "文件上传"
+    assert _zh_category_label("lfi") == "文件包含/路径穿越"
+    assert _zh_category_label("readme-md") == "未分类"
+
+
 def test_report_metrics_accept_every_type_the_producer_writes() -> None:
     """r19 (2026-09-16): a *non-zero ratio* broke report serving completely.
 
