@@ -33,6 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .claim_registry import (
     UNCLASSIFIED,
     channel_registrations,
+    declared_claim_facts,
     declared_verdicts,
     is_registration_source,
     registration_source,
@@ -41,7 +42,11 @@ from .claim_registry import (
 #: (review 02 §1.1).  ``is_vulnerability_class`` is re-exported because the
 #: ledger is the module most consumers already import it from; a second list
 #: somewhere else is how "one class silently stops confirming" starts.
-from .class_vocabulary import is_vulnerability_class  # noqa: F401 - re-exported
+from .class_vocabulary import (  # noqa: F401 - is_vulnerability_class re-exported
+    is_surface_category,
+    is_vulnerability_class,
+    normalize_class_token,
+)
 
 LEDGER_SCHEMA_VERSION = "netsec.judgement_ledger/1"
 
@@ -133,10 +138,27 @@ CLAIM_KINDS: tuple[str, ...] = (
     CLAIM_KIND_COVERAGE,
 )
 
-#: Structured fields that make a claim a *finding* claim.  A class/category or
-#: a finding id is what separates "this is vulnerable" from "this exists";
-#: nothing here is target-specific.
-_FINDING_SIGNAL_KEYS = ("category", "vulnerability_class", "class", "cwe", "finding_id")
+#: Structured fields that make a claim a *finding* claim.  Two tiers, mirroring
+#: ``claim_registry``'s rule so "the channel's class" and "is this a finding" can
+#: never drift apart (review 02 §1.1 -- one vocabulary, one source):
+#:
+#: * class-naming by construction -- a producer that writes ``category`` /
+#:   ``vulnerability_type`` / ``candidate_type`` is naming a class, so our word
+#:   list must not be the gate (r15: ``information_disclosure`` candidates were
+#:   registered ``unclassified`` for exactly that reason);
+#: * surface descriptors -- ``channel_type`` / ``family`` usually say
+#:   "query_param", "login-interface / auth", so they only count when the token
+#:   really names a class.
+_CLASS_NAMING_KEYS = (
+    "category",
+    "vulnerability_class",
+    "class",
+    "vulnerability_type",
+    "candidate_type",
+    "type",
+    "cwe",
+)
+_SURFACE_KIND_KEYS = ("channel_type", "family")
 
 #: Shapes that describe the surface rather than a vulnerability.
 _OBSERVATION_SHAPES = frozenset({"version_association", "response_bound"})
@@ -259,13 +281,23 @@ def depth_for_shapes(shapes: Iterable[str]) -> str:
     return best
 
 
-def infer_claim_kind(item: Mapping[str, Any], *, shape: str = "") -> str:
+def infer_claim_kind(
+    item: Mapping[str, Any],
+    *,
+    shape: str = "",
+    declared_class: str = "",
+) -> str:
     """Classify a claim as finding / observation / coverage from structure only.
 
     The default is ``observation``: a claim is only treated as a *finding* when
-    it carries a class signal (category / class / cwe / finding id), so a weak
-    producer can never inflate the findings count -- the same reason the report
-    keeps observations in their own section.
+    it carries a class signal or the channel it names already declared one, so a
+    weak producer can never inflate the findings count -- the same reason the
+    report keeps observations in their own section.
+
+    ``declared_class`` is the class the *registration* of the same claim id
+    declared.  A verdict that names the channel ("``wo-1`` is accepted, here is
+    the evidence ref") does not have to restate the class: identity is one space,
+    and the class travels with it.
     """
 
     explicit = str(item.get("claim_kind") or item.get("kind") or "").strip().lower()
@@ -273,12 +305,20 @@ def infer_claim_kind(item: Mapping[str, Any], *, shape: str = "") -> str:
         return explicit
     if str(item.get("coverage_unit") or "").strip() or explicit == "coverage":
         return CLAIM_KIND_COVERAGE
-    class_signals = [
-        str(item.get(key) or "").strip()
-        for key in _FINDING_SIGNAL_KEYS
-        if str(item.get(key) or "").strip()
-    ]
-    if any(is_vulnerability_class(value) or value.upper().startswith("CWE-") for value in class_signals):
+    for key in _CLASS_NAMING_KEYS:
+        token = normalize_class_token(item.get(key))
+        # ``unclassified``/``technology``/``endpoint``… are surface facts, not a
+        # class; anything else the producer wrote here is a declared class.
+        if token and not is_surface_category(token):
+            return CLAIM_KIND_FINDING
+    for key in _SURFACE_KIND_KEYS:
+        token = normalize_class_token(item.get(key))
+        if token and is_vulnerability_class(token):
+            return CLAIM_KIND_FINDING
+    if str(item.get("finding_id") or "").strip():
+        return CLAIM_KIND_FINDING
+    declared = normalize_class_token(declared_class)
+    if declared and not is_surface_category(declared):
         return CLAIM_KIND_FINDING
     if str(item.get("hypothesis_id") or "").strip():
         return CLAIM_KIND_FINDING
@@ -453,17 +493,23 @@ def _record_from_item(
     source: str = "",
     revision: int = 1,
     history: Sequence[Mapping[str, Any]] = (),
+    declared_class: str = "",
 ) -> JudgementRecord:
     refs = _refs_of(item)
     shape = infer_evidence_shape(item)
     shapes = (shape,)
-    claim_kind = infer_claim_kind(item, shape=shape)
     claim_class = ""
     for key in ("category", "vulnerability_class", "class", "cwe"):
         value = str(item.get(key) or "").strip().lower().replace("-", "_").replace(" ", "_")
         if value:
             claim_class = value
             break
+    # The channel's own declaration is the fallback, never a replacement: a
+    # judgement that restates the class wins, and one that only names the
+    # channel still inherits it (see ``infer_claim_kind``).
+    if not claim_class:
+        claim_class = str(declared_class or "").strip()
+    claim_kind = infer_claim_kind(item, shape=shape, declared_class=claim_class)
     status = _coerce_status(item.get("status") or item.get("decision") or item.get("judgement_status"))
     missing = list(
         str(entry).strip()
@@ -695,10 +741,53 @@ def _ingest_channel_registrations(
         )
 
 
+def _event_body(event: Any) -> Mapping[str, Any]:
+    """The payload body a turn writer wrote facts into (nested preferred)."""
+
+    payload = (
+        getattr(event, "payload", None)
+        if not isinstance(event, Mapping)
+        else event.get("payload")
+    )
+    if not isinstance(payload, Mapping):
+        return {}
+    nested = payload.get("payload")
+    return nested if isinstance(nested, Mapping) else payload
+
+
+def _declared_classes_across_events(events: Sequence[Any]) -> dict[str, dict[str, str]]:
+    """Merged declared facts per claim id, over the whole run.
+
+    Later declarations win, so a producer that re-emits an object with a filled
+    in category upgrades the earlier, thinner one -- and every judgement read
+    afterwards sees the same merged view the channel projection does.
+    """
+
+    merged: dict[str, dict[str, str]] = {}
+    for event in events:
+        body = _event_body(event)
+        if not body:
+            continue
+        for claim_id, facts in declared_claim_facts(body).items():
+            if not facts:
+                continue
+            row = merged.setdefault(claim_id, {})
+            for key, value in facts.items():
+                if value:
+                    row[key] = value
+    return merged
+
+
 def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
     """Build the ledger from recorded run events (read-only, deterministic)."""
 
     ledger = JudgementLedger()
+    # Declarations are merged over the *whole* stream before any judgement is
+    # read, for the same reason the workspace projection does it: a claim is
+    # opened by one turn and described by another, in either order.  Reading the
+    # class only from the turn that happened to write the verdict is how an
+    # accepted finding could be filed as an observation.
+    declared_classes = _declared_classes_across_events(events)
     for event in events:
         event_type = str(
             getattr(event, "event_type", None)
@@ -764,6 +853,9 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
                         )
                         if previous is not None
                         else ()
+                    ),
+                    declared_class=str(
+                        (declared_classes.get(claim_id) or {}).get("category") or ""
                     ),
                 )
                 ledger.records[claim_id] = record

@@ -29,7 +29,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
-from .probe_specs import CLASS_PROBE_SPECS
 from .probe_spec_registry import (
     SEQUENCE_MAX_STEPS,
     SEQUENCE_METHODS,
@@ -691,6 +690,24 @@ _PROBE_CANDIDATE_SOURCE = {
 }
 _DOM_SINK_MARKERS = ("location.hash", "location.search", "document.write", "innerhtml", "insertadjacenthtml", "eval(")
 
+#: Fuzzing/templating placeholders.  These are *tool* conventions (ffuf's
+#: ``FUZZ``, wfuzz's ``WFUZZ``, shell/Go template markers), not target
+#: knowledge, and a placeholder is not a target: r17s registered
+#: ``http://host/FUZZ`` as an attack channel and probed it, because the URL
+#: harvested from a fuzzer's command line passed every plausibility check.
+_PLACEHOLDER_TOKENS = (
+    "fuzz",
+    "wfuzz",
+    "payload",
+    "injection",
+)
+_PLACEHOLDER_RE = re.compile(
+    r"(?i)(?:^|[/?&=_.,;%\[\]-])(?:"
+    + "|".join(_PLACEHOLDER_TOKENS)
+    + r")(?:[/?&=_.,;%\[\]-]|$)"
+)
+_TEMPLATE_MARKERS = ("{{", "}}", "${", "{{", "%s", "%d", "<", ">")
+
 
 def _structural_probe_candidates(
     events: Iterable[Any],
@@ -746,6 +763,10 @@ def _plausible_probe_url(url: str, origins: Iterable[str] | None = None) -> bool
     r11 run probed ``http://host/redirect:cross_domain:http://login.php`` for
     that reason: a colon-bearing path is not a path.  Candidates must also stay
     on an observed origin so a probe never wanders off target.
+
+    Placeholders are rejected for the same reason: ``http://host/FUZZ`` (r17s) is
+    a *request template* a fuzzer was handed, not an endpoint the run saw, and
+    registering it as a channel invents a target that does not exist.
     """
 
     text = str(url or "").strip()
@@ -755,6 +776,10 @@ def _plausible_probe_url(url: str, origins: Iterable[str] | None = None) -> bool
     if not split.netloc or ":" in split.path:
         return False
     if any(ch in text for ch in (" ", "<", ">", '"', "'", "|")):
+        return False
+    if _PLACEHOLDER_RE.search(f"{split.path}{'?' + split.query if split.query else ''}"):
+        return False
+    if any(marker in text for marker in _TEMPLATE_MARKERS):
         return False
     if origins:
         allowed = {

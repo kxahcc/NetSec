@@ -640,6 +640,104 @@ def test_a_thinner_opening_cannot_erase_a_declared_class() -> None:
         assert record.claim_class == "sql_injection"
 
 
+def test_the_judge_accepting_a_channel_by_id_inherits_the_channels_class() -> None:
+    """A verdict that names the channel does not have to restate its class.
+
+    A judge writes "the channel ``wo-1`` is accepted, here is the evidence ref".
+    The class is a fact the *registration* already declared, so reading it back
+    out of the judgement text is both unnecessary and lossy: with no class on
+    the judgement the record was classified as an *observation*, so the
+    acceptance could never become a confirmed finding -- no matter how good the
+    evidence was.  Identity is one space (the channel id); class travels with it.
+    """
+
+    ledger = ledger_from_events(
+        (
+            _registration_turn(
+                work_orders=[{"id": "wo-1", "category": "sqli", "url": "http://h/a"}]
+            ),
+            _Event(
+                "agent_runtime.host_stage_tool_loop_progress",
+                {
+                    "task_id": "task-1",
+                    "evidence_judgements": [
+                        {
+                            "channel_id": "wo-1",
+                            "status": "accepted",
+                            "evidence_shape": "readback",
+                            "evidence_ref": "ev_readback_1",
+                            "reason": "row read back from the parameter",
+                        }
+                    ],
+                },
+            ),
+        )
+    )
+
+    record = ledger.record_for_claim("wo-1")
+    assert record is not None
+    assert record.status == STATUS_ACCEPTED
+    assert record.claim_class == "sqli", "the class travels with the channel identity"
+    assert record.accepted_finding is True
+    assert summarize(ledger)["accepted_finding_claim_count"] == 1
+
+
+def test_a_class_our_vocabulary_does_not_know_is_still_a_finding() -> None:
+    """The word list is a floor for surface descriptors, never a gate on a class.
+
+    ``is_vulnerability_class`` decides *kind* in ``infer_claim_kind`` today, so an
+    accepted judgement whose class our list happens not to contain (a real class
+    the model knows and we do not) was demoted to an observation and could never
+    be confirmed -- the same defect the claim registry already fixed for
+    *declarations* (r15 ``information_disclosure``).  One word list must not be
+    the difference between "confirmed" and "never confirmable".
+    """
+
+    ledger = ledger_from_events(
+        (
+            _registration_turn(
+                work_orders=[
+                    {"id": "wo-2", "category": "http_request_smuggling", "url": "http://h/b"}
+                ]
+            ),
+            _Event(
+                "agent_runtime.host_stage_tool_loop_progress",
+                {
+                    "task_id": "task-1",
+                    "evidence_judgements": [
+                        {
+                            "channel_id": "wo-2",
+                            "status": "accepted",
+                            "evidence_shape": "readback",
+                            "evidence_ref": "ev_readback_2",
+                            "reason": "desync read back from the backend",
+                        }
+                    ],
+                },
+            ),
+        )
+    )
+
+    record = ledger.record_for_claim("wo-2")
+    assert record is not None
+    assert record.claim_class == "http_request_smuggling"
+    assert record.accepted_finding is True, (
+        "a declared class outside the vocabulary must not demote a finding to an "
+        "observation"
+    )
+
+
+def test_a_surface_descriptor_is_still_an_observation() -> None:
+    """Non-vacuity for the rule above: the vocabulary still means something."""
+
+    from netsec_control_plane.judgement_ledger import infer_claim_kind
+
+    assert infer_claim_kind({"category": "technology"}) == "observation"
+    assert infer_claim_kind({"category": "endpoint"}) == "observation"
+    assert infer_claim_kind({"category": "unclassified"}) == "observation"
+    assert infer_claim_kind({"category": "http_request_smuggling"}) == "finding"
+
+
 def test_channel_terminal_states_separates_openings_from_verdicts() -> None:
     from netsec_control_plane.workspace_state import (
         Channel,

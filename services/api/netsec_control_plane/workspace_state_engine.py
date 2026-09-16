@@ -20,6 +20,7 @@ from .workspace_state import (
     CONFIRMED,
     DEGRADED,
     REFUTED,
+    VALIDATION_EVIDENCE_ONLY,
     VALIDATION_NONE,
     _VALIDATION_DEPTH_RANK,
     Channel,
@@ -171,12 +172,64 @@ def class_is_known(category: Any) -> bool:
     return bool(text) and text.lower() != UNCLASSIFIED
 
 
+def unclassified_depth_floor(
+    definitions: Mapping[str, Any],
+    coverage_depth: str,
+) -> str:
+    """The depth demanded of a channel whose class nobody declared.
+
+    Review 02 §4.2: an unknown class is judged by the *generic* standard -- the
+    model states the threshold that would decide it and the meta-rules check it
+    -- so the floor here is "evidence only", never the profile's ``default``.
+    Publishing the default made "we do not know what this is" the strictest
+    requirement in the table (r12/r13: every registered channel sat at
+    ``required_depth=l4_control`` and nothing could ever close).
+
+    The shipped profiles name ``unclassified`` explicitly.  A profile that does
+    not still gets ``evidence_only`` rather than the default, so the property
+    holds for every config instead of only the one we happen to ship.
+    """
+
+    coverage = definitions.get("coverage_depths") or {}
+    profile = (
+        coverage.get(coverage_depth)
+        or coverage.get(definitions.get("default_coverage_depth") or "standard")
+        or {}
+    )
+    if isinstance(profile, Mapping):
+        explicit = str(profile.get(UNCLASSIFIED) or "").strip()
+        if explicit:
+            return explicit
+    return VALIDATION_EVIDENCE_ONLY
+
+
+def _channel_required_depth(
+    definitions: Mapping[str, Any],
+    coverage_depth: str,
+    channel: Channel,
+) -> str:
+    """The depth a channel owes: its declared class, else the generic floor."""
+
+    if channel.required_depth and channel.required_depth != VALIDATION_NONE:
+        return channel.required_depth
+    if class_is_known(channel.category):
+        return required_depth_for(definitions, coverage_depth, channel.category)
+    return unclassified_depth_floor(definitions, coverage_depth)
+
+
 def _channel_ready(channel: Channel, required_depth: str) -> bool:
     # Refuted/degraded are terminal only when they are evidence-backed; otherwise
     # an unverified negative can be used to close coverage without probing.
     if channel.status in (REFUTED, DEGRADED):
         return bool(channel.evidence_refs or (channel.status == DEGRADED and channel.degraded_reason))
     if channel.status != CONFIRMED:
+        return False
+    # A confirmation has to point at the evidence it rests on.  The ledger path
+    # already guarantees this (acceptance requires a target-bound ref); requiring
+    # it here too keeps the legacy bookkeeping path from closing a run on a bare
+    # ``status: confirmed``, which is what the terminal-state reading has always
+    # refused ("confirmed_without_evidence_ref").
+    if not channel.evidence_refs:
         return False
     current_rank = _VALIDATION_DEPTH_RANK.get(channel.validation_depth, 0)
     required_rank = _VALIDATION_DEPTH_RANK.get(required_depth, 0)
@@ -217,22 +270,7 @@ def check_completion(
         record = _ledger_record_for_channel(ledger, channel)
         if record is not None and record.accepted_finding:
             continue
-        if not class_is_known(channel.category):
-            # The completion gate and the terminal-state reading have to agree on
-            # a channel nobody classified.  Without this the gate could accept a
-            # run the report still calls unresolved -- the "two criteria for one
-            # fact" defect this engine exists to avoid.
-            blockers.append(
-                {
-                    "channel_id": channel.channel_id,
-                    "status": channel.status,
-                    "validation_depth": channel.validation_depth,
-                    "required_depth": "",
-                    "reason": "class_unknown",
-                }
-            )
-            continue
-        required = required_depth_for(definitions, coverage_depth, channel.category)
+        required = _channel_required_depth(definitions, coverage_depth, channel)
         if not _channel_ready(channel, required):
             blocker: dict[str, Any] = {
                 "channel_id": channel.channel_id,
@@ -240,13 +278,17 @@ def check_completion(
                 "validation_depth": channel.validation_depth,
                 "required_depth": required,
             }
-            if record is not None:
-                blocker["reason"] = (
-                    "ledger_observation_only"
-                    if record.accepted
-                    else f"ledger_{record.status}"
-                )
+            if record is not None and record.accepted:
+                # A confirmed *observation* ("the target is reachable") does not
+                # close a class-level attack channel.
+                blocker["reason"] = "ledger_observation_only"
+            elif record is not None:
+                blocker["reason"] = f"ledger_{record.status}"
                 blocker["ledger_missing"] = list(record.missing)
+            elif not class_is_known(channel.category):
+                # Worth naming, but it is not what keeps the channel open: the
+                # missing verdict or evidence is.
+                blocker["reason"] = "class_unknown"
             blockers.append(blocker)
     return (not blockers, tuple(blockers))
 
@@ -285,33 +327,25 @@ def channel_terminal_states(
     rows: list[dict[str, Any]] = []
     ledger_judged = 0
     registered_unjudged = 0
+    class_gap = 0
     for channel in state.channels.values():
-        required = (
-            channel.required_depth
-            if channel.required_depth and channel.required_depth != VALIDATION_NONE
-            else required_depth_for(definitions, coverage_depth, channel.category)
-        )
         # A channel whose class nobody declared is a *classification* gap, not a
         # demand for a control pair.  Publishing the profile default here made
         # "class unknown" the strictest requirement there is (r12/r13: every
         # registered channel required l4_control while no web-led lane can ever
-        # produce a control pair, so nothing could close).  The class-unknown
-        # case is therefore held at no class-specific depth, and the confirmed
-        # branch below refuses to confirm it at all -- a lower floor must never
-        # manufacture a verdict.
+        # produce a control pair, so nothing could close).  The floor is
+        # therefore "evidence only" (review 02 §4.2: the generic standard), and
+        # the gap is *counted* below instead of being turned into a stricter
+        # requirement -- a missing label must never be what loses a finding.
         class_known = class_is_known(channel.category)
+        required = _channel_required_depth(definitions, coverage_depth, channel)
         if not class_known:
-            required = ""
+            class_gap += 1
         evidence_refs = [str(ref) for ref in (channel.evidence_refs or []) if str(ref).strip()]
         reason = ""
         terminal = UNRESOLVED_TERMINAL
         if channel.status == CONFIRMED:
-            if not class_known:
-                reason = (
-                    "class_unknown: the channel never declared its vulnerability class, "
-                    "so no class-specific evidence standard can be applied"
-                )
-            elif not evidence_refs:
+            if not evidence_refs:
                 reason = "confirmed_without_evidence_ref"
             elif _validation_depth_rank(channel.validation_depth) < _validation_depth_rank(required):
                 reason = (
@@ -320,6 +354,10 @@ def channel_terminal_states(
                 )
             else:
                 terminal = CONFIRMED_TERMINAL
+                if not class_known:
+                    # Confirmed on the generic standard: the evidence decided it,
+                    # the missing label stays visible as a gap.
+                    reason = "class_unknown_generic_standard"
         elif channel.status == REFUTED:
             if evidence_refs:
                 terminal = REFUTED_TERMINAL
@@ -414,6 +452,10 @@ def channel_terminal_states(
         "unresolved": sum(1 for row in rows if row["terminal_state"] == UNRESOLVED_TERMINAL),
         "ledger_judged_channel_count": ledger_judged,
         "channels_registered_unjudged": registered_unjudged,
+        # The classification gap, counted where the verdicts are read: a channel
+        # that reached a terminal state on the generic standard is still a gap
+        # worth fixing, and the number is what keeps it from being silent.
+        "channels_without_class": class_gap,
         # A channel with no ledger record at all is the residual blind spot; it
         # should be 0 now that every opening registers itself.
         "legacy_channel_verdict_count": sum(

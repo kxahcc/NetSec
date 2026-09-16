@@ -137,6 +137,19 @@ def test_g33_skill_usage_feedback_event_recorded() -> None:
 
 
 def test_g32_distilled_skill_name_validation() -> None:
+    """The ``distilled-`` prefix is a platform *naming convention*, not a content
+    judgement (H4, 2026-09-16).
+
+    This test used to require the whole distillation to be thrown away when the
+    model proposed ``Bad Name``: measured on the r12 acceptance run, the
+    distiller's only execution was deferred for a naming mismatch, so experience
+    distillation stayed at zero for a reason that had nothing to do with the
+    lesson.  The platform now normalises the proposal (``Bad Name`` ->
+    ``distilled-bad-name``) and keeps the draft; ``skill_name_invalid`` remains
+    for a name that cannot be normalised at all (empty after sanitising *and*
+    without content to derive a stable digest from).
+    """
+
     envelope = {
         "agent_role": "skill_distiller",
         "node_id": "skill_distiller",
@@ -159,8 +172,9 @@ def test_g32_distilled_skill_name_validation() -> None:
         envelope=envelope,
         task={"worker_kind": "skill_distiller"},
     )
-    assert normalized["status"] == "deferred"
-    assert "skill_name_invalid" in normalized["failure_attribution"]["blockers"]
+    assert normalized["status"] == "completed", "a naming convention must not lose the lesson"
+    assert normalized["metadata"]["skill_draft_name_normalized"] is True
+    assert normalized["metadata"]["skill_draft_candidate"]["name"] == "distilled-bad-name"
 
     parsed["skill_draft"]["name"] = "distilled-web-scan"
     parsed["eval_report"] = {

@@ -8838,7 +8838,31 @@ def test_host_report_recovery_completion_gate_blocks_incomplete_coverage() -> No
     assert "completion_invariant_not_met" in result["blockers"]
     assert calls
 
+    # A control proof that names no evidence is a claim, not coverage: the
+    # terminal-state reading has always called it "confirmed_without_evidence_ref"
+    # and the report downgrades it, so the gate must not accept it either.
+    proof_without_evidence = [
+        {
+            "event_type": "agent_runtime.host_stage_node_executed",
+            "payload": {
+                "attack_channels": [{"finding_id": "candidate.sqli.1", "category": "sqli"}],
+                "l4_control_refs": ["candidate.sqli.1"],
+            },
+        }
+    ]
+    result, _ = make_gate(proof_without_evidence)
+    assert result is not None and result["status"] == "deferred"
+
     complete = [
+        {
+            "event_type": "channel.update",
+            "payload": {
+                "channel_id": "candidate.sqli.1",
+                "status": "confirmed",
+                "validation_depth": "l4_control",
+                "evidence_refs": ["ev_l4_control_1"],
+            },
+        },
         {
             "event_type": "agent_runtime.host_stage_node_executed",
             "payload": {

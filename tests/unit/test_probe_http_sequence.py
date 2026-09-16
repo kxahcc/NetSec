@@ -232,6 +232,43 @@ def test_a_page_level_spec_discovers_pages_without_keyword_hints() -> None:
     assert "http://t/static/app.js" not in urls
 
 
+def test_a_request_template_is_not_a_target_the_run_observed() -> None:
+    """r17s (2026-09-16): ``http://<target>/FUZZ`` became a channel and was probed.
+
+    A fuzzer's command line carries a ``FUZZ`` placeholder; scanning event JSON
+    for URLs harvests the *template*, which is not an endpoint the run ever saw.
+    The marker set is a tool convention (ffuf/wfuzz/templates), never target
+    knowledge, so a generic URL is unaffected.
+    """
+
+    from netsec_control_plane.capability_probe_executor import (
+        discover_class_urls,
+        discover_spec_urls,
+    )
+
+    events = [
+        {
+            "payload": {
+                "tool_result_envelopes": [
+                    {
+                        "summary": (
+                            "ffuf -u http://t/FUZZ -w words.txt ; "
+                            "also fetched http://t/index.php and "
+                            "http://t/{{page}}"
+                        )
+                    },
+                ]
+            }
+        }
+    ]
+
+    pages = discover_spec_urls(events, "csp_missing", {"url_source": "observed_pages"})
+    assert "http://t/index.php" in pages, "a real observed page still qualifies"
+    assert "http://t/FUZZ" not in pages
+    assert "http://t/{{page}}" not in pages
+    assert "http://t/FUZZ" not in discover_class_urls(events, "setup_unauth")
+
+
 def test_a_page_level_spec_may_omit_url_hint_at_approval() -> None:
     from netsec_control_plane.probe_spec_registry import validate_proposed_spec
 

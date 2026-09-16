@@ -1,5 +1,6 @@
 from netsec_control_plane.workspace_state import (
     CONFIRMED,
+    VALIDATION_EVIDENCE_ONLY,
     VALIDATION_L4_CONTROL,
     VALIDATION_L5_IMPACT,
     Channel,
@@ -67,6 +68,16 @@ def test_check_completion_requires_depth_and_terminal_status():
     state.channels["sqli"].validation_depth = VALIDATION_L4_CONTROL
     state.channels["rce"].status = CONFIRMED
     state.channels["rce"].validation_depth = VALIDATION_L5_IMPACT
+    # Depth + status is not enough: a confirmation has to name the evidence it
+    # rests on.  The terminal-state reading has always refused a bare
+    # ``confirmed`` ("confirmed_without_evidence_ref"); the gate used to accept
+    # it, which is one fact with two criteria.
+    ready, blockers = check_completion(state, DEFS)
+    assert ready is False
+    assert {blocker["channel_id"] for blocker in blockers} == {"sqli", "rce"}
+
+    state.channels["sqli"].evidence_refs = ["ev_sqli"]
+    state.channels["rce"].evidence_refs = ["ev_rce"]
     ready, blockers = check_completion(state, DEFS)
     assert ready is True and blockers == ()
 
@@ -453,7 +464,14 @@ def test_an_unclassified_channel_is_not_held_to_a_class_specific_depth() -> None
     inherited the profile default (``l4_control``) -- a demand no web-led lane
     can satisfy, so no channel could ever close.  The class gap is a
     *classification* gap: it must not become the strictest requirement, and it
-    must not become a confirmation either.
+    must not by itself become a confirmation either.
+
+    Review 02 §4.2 says what an unknown class gets: the *generic* standard.  So
+    the floor is ``evidence_only`` (never the profile default), and a channel
+    that reaches a terminal state on target-bound evidence is allowed to close --
+    with the missing label still counted (``channels_without_class``) instead of
+    silently losing the finding.  Confirmation never comes from the lower floor:
+    it comes from the evidence, which is why a bare ``confirmed`` still fails.
     """
 
     state = WorkspaceState(
@@ -464,8 +482,12 @@ def test_an_unclassified_channel_is_not_held_to_a_class_specific_depth() -> None
     )
 
     terminal = channel_terminal_states(state, DEFS)["channels"][0]
-    assert terminal["required_depth"] == "", "no class-specific demand can be justified"
+    assert terminal["required_depth"] == "evidence_only", (
+        "no *class-specific* demand can be justified; the generic floor is the "
+        "weakest one, never the profile default"
+    )
     assert terminal["terminal_state"] == "unresolved"
+    assert channel_terminal_states(state, DEFS)["channels_without_class"] == 1
 
     # The completion gate has to say the same thing, otherwise it accepts a run
     # the report still calls unresolved.
@@ -475,10 +497,34 @@ def test_an_unclassified_channel_is_not_held_to_a_class_specific_depth() -> None
 
     channel = state.channels["wo_unknown"]
     channel.status = CONFIRMED
+    # A confirmation must at least reach the generic floor; the *shape* of the
+    # evidence (not the missing label) is what sets that.
+    channel.validation_depth = "none"
     channel.evidence_refs = ("ev_1",)
     terminal = channel_terminal_states(state, DEFS)["channels"][0]
+    assert terminal["terminal_state"] == "unresolved", (
+        "evidence without any declared depth is still below the generic floor"
+    )
+
+    channel.validation_depth = VALIDATION_EVIDENCE_ONLY
+    channel.evidence_refs = ("ev_1",)
+    terminal = channel_terminal_states(state, DEFS)["channels"][0]
+    assert terminal["terminal_state"] == "confirmed", (
+        "the evidence decides the channel; the label gap is counted, not fatal"
+    )
+    assert terminal["terminal_reason"] == "class_unknown_generic_standard"
+    ready, blockers = check_completion(state, DEFS)
+    assert ready is True and blockers == (), (
+        "the gate and the terminal-state reading must agree"
+    )
+
+    # ...and the lower floor still cannot manufacture a verdict.
+    channel.evidence_refs = ()
+    terminal = channel_terminal_states(state, DEFS)["channels"][0]
     assert terminal["terminal_state"] == "unresolved"
-    assert terminal["terminal_reason"].startswith("class_unknown")
+    assert terminal["terminal_reason"] == "confirmed_without_evidence_ref"
+    ready, blockers = check_completion(state, DEFS)
+    assert ready is False
 
 
 def test_the_shipped_depth_table_does_not_escalate_an_unknown_class() -> None:
