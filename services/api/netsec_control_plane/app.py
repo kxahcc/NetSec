@@ -282,6 +282,7 @@ from .report_lifecycle import (
 from .evidence_learning import (
     suggested_learning_summary,
 )
+from .report_self_check import revise_narrative
 from .reporting import (
     EngagementReportResponse,
     apply_report_narrative,
@@ -5933,7 +5934,6 @@ def _with_report_narrative(live_report: EngagementReportResponse, *, active_mode
             timeout_seconds=60.0,
         )
         provider = build_provider(config)
-        facts_json = json.dumps(facts, ensure_ascii=False)[:4000]
         if live_report.report_kind == "audit":
             system_narrative = (
                 "You write the process-overview section of a security assessment audit report. "
@@ -5956,19 +5956,31 @@ def _with_report_narrative(live_report: EngagementReportResponse, *, active_mode
                 if live_report.response_language == "zh-CN"
                 else "Write in English."
             )
-        messages = [
-            {
-                "role": "system",
-                "content": f"{system_narrative}\n{language_instruction}",
-            },
-            {
-                "role": "user",
-                "content": f"Report kind: {live_report.report_kind}\nReport language: {live_report.response_language}\n\nStructured facts:\n{facts_json}",
-            },
-        ]
-        result = provider.chat(messages, temperature=0.1)
-        text = str((result.message or {}).get("content") or "").strip()
-        if not text:
+        # F9: draft -> structural self-check -> bounded revision.  The writer
+        # must label each paragraph with the fact ids it used; a paragraph that
+        # stays unbacked is **dropped** rather than published (r21 shipped text
+        # nobody could trace because this loop did not exist).
+        def _call_model(prompt: str) -> str:
+            result = provider.chat(
+                [
+                    {"role": "system", "content": f"{system_narrative}\n{language_instruction}"},
+                    {"role": "user", "content": prompt},
+                ],
+                temperature=0.1,
+            )
+            return str((result.message or {}).get("content") or "")
+
+        text, narrative_trace = revise_narrative(
+            facts=facts,
+            call_model=_call_model,
+            response_language=live_report.response_language,
+            report_kind=live_report.report_kind,
+        )
+        print(
+            f"[report-narrative] self-check: {json.dumps(narrative_trace, ensure_ascii=False)}",
+            flush=True,
+        )
+        if not text.strip():
             raise RuntimeError("empty narrative from LLM")
         return apply_report_narrative(live_report, text)
     except Exception as exc:  # noqa: BLE001 - narrative must never break report creation
