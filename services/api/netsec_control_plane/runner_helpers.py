@@ -4865,6 +4865,60 @@ def _normalized_applicability_records(parsed: dict[str, Any]) -> list[dict[str, 
     return records
 
 
+def _coverage_gaps_from_task(task: dict[str, Any]) -> dict[str, Any]:
+    """The coverage-gap guidance this turn was actually given, if any.
+
+    The prompt renders it from the task's stage guidance; the response
+    validation reads it from the same place, so "the platform asked for it" and
+    "the platform checks it" cannot drift apart.  That drift is why
+    ``applicability_records`` stayed 0/46 across r12/r13/r14: the ask existed,
+    the check did not.
+    """
+
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    for key in ("stage_guidance", "host_stage_guidance"):
+        guidance = metadata.get(key)
+        if not isinstance(guidance, dict):
+            continue
+        workbench = guidance.get("workbench")
+        if not isinstance(workbench, dict):
+            continue
+        gaps = workbench.get("coverage_gaps")
+        if isinstance(gaps, dict):
+            return gaps
+    return {}
+
+
+def _platform_subagent_usage_from_task(task: dict[str, Any]) -> list[dict[str, str]]:
+    """Sub-agent results the platform delivered to this turn.
+
+    Only the model ever wrote ``subagent_usage``, so a silent turn made the
+    result "unconsumed" with no record of the delivery.  The platform can attest
+    to delivery even when the model says nothing, and ``decided_by`` keeps the
+    model's own accept/reject visible as a separate fact.
+    """
+
+    usage: list[dict[str, str]] = []
+    for message in _agent_inbox_messages_from_task(task):
+        text = str(message if isinstance(message, str) else message.get("content") or "")
+        for marker in ("subagent_task_id=", "task_id="):
+            index = text.find(marker)
+            if index == -1:
+                continue
+            tail = text[index + len(marker):].split()[0].strip("',\"")
+            if tail:
+                usage.append(
+                    {
+                        "task_id": tail,
+                        "decision": "delivered",
+                        "reason": "platform delivered this sub-agent result to the parent turn",
+                        "decided_by": "platform",
+                    }
+                )
+            break
+    return usage
+
+
 def _normalize_final_agent_response(
     parsed: dict[str, Any],
     *,
@@ -4987,6 +5041,12 @@ def _normalize_final_agent_response(
             "decided_by": "platform",
             "note": "the model did not emit a skill contract this turn",
         }
+    # Sub-agent hand-off: record the deliveries the platform can attest to, then
+    # the model's own accept/reject (if any) on top.
+    if not metadata.get("subagent_usage"):
+        delivered = _platform_subagent_usage_from_task(task)
+        if delivered:
+            metadata["subagent_usage"] = delivered
     refuted_refs = _strings(parsed.get("refuted_refs"))
     if refuted_refs:
         metadata["refuted_refs"] = list(refuted_refs)
@@ -5129,6 +5189,44 @@ def _normalize_final_agent_response(
         state.failure_attribution["category"] = "no_progress"
     if state.repair_actions:
         state.metadata["repair_actions"] = list(_dedupe_strings(state.repair_actions))
+    # Applicability: the platform listed the units nobody judged, so a turn that
+    # silently omits the records is an *incomplete contract*, not a shrug.  This
+    # reuses the existing automatic contract retry (structured_output_invalid ->
+    # re-queue with a corrective instruction) instead of inventing a second path.
+    coverage = _coverage_gaps_from_task(task)
+    unreviewed_units = coverage.get("unreviewed_units") if isinstance(coverage, dict) else None
+    if (
+        coverage.get("request")
+        and isinstance(unreviewed_units, list)
+        and unreviewed_units
+        and not metadata.get("applicability_records")
+    ):
+        sample = ", ".join(
+            str(item.get("name") or item.get("endpoint") or "")
+            for item in unreviewed_units[:5]
+            if isinstance(item, dict)
+        )
+        state.failure_attribution = {
+            **state.failure_attribution,
+            "category": (
+                state.failure_attribution.get("category") or "structured_output_invalid"
+            ),
+            "blockers": _dedupe_strings(
+                (
+                    *_strings(state.failure_attribution.get("blockers")),
+                    "applicability_records_missing",
+                )
+            ),
+        }
+        state.repair_actions = list(
+            _dedupe_strings((*state.repair_actions, "emit_applicability_records"))
+        )
+        if state.status == "completed":
+            state.status = "deferred"
+        state.next_action = (
+            f"Emit applicability_records for the {len(unreviewed_units)} unit(s) this turn "
+            f"was asked to judge (e.g. {sample}); a judgement nobody wrote cannot be counted."
+        )
     failure_blockers = _strings(state.failure_attribution.get("blockers"))
     if not state.blocker and failure_blockers:
         state.blocker = failure_blockers[0]

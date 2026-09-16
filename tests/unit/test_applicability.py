@@ -229,3 +229,62 @@ def test_the_platform_records_what_it_loaded_even_without_a_model_contract() -> 
         task={"worker_kind": "web_surface", "metadata": {}},
     )
     assert model_out["metadata"]["skill_contract"]["decided_by"] == "model"
+
+
+def test_a_turn_that_ignores_the_asked_applicability_units_is_an_incomplete_contract() -> None:
+    """r12/r13/r14 (2026-09-16): the prompt asked for applicability_records and
+    the reading stayed 0/46 because nothing checked.  The ask and the check now
+    read the same source, and an omission is an incomplete contract that the
+    existing automatic retry repairs -- not a silent zero.
+    """
+
+    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+
+    gaps = {
+        "request": "请为每个输入单元给出 applicability_records",
+        "unreviewed_units": [
+            {"endpoint": "http://h/item", "location": "query", "name": "id"},
+            {"endpoint": "http://h/upload", "location": "upload", "name": "file"},
+        ],
+        "unreviewed_unit_count": 2,
+    }
+    task = {
+        "worker_kind": "web_surface",
+        "metadata": {
+            "stage_guidance": {"feedback": "", "workbench": {"coverage_gaps": gaps}}
+        },
+    }
+
+    ignored = _normalize_final_agent_response(
+        {"status": "completed", "summary": "done"},
+        message={"role": "assistant", "content": ""},
+        envelope={"response_language": "en-US"},
+        task=task,
+    )
+    assert ignored["status"] == "deferred"
+    assert ignored["failure_attribution"]["category"] == "structured_output_invalid"
+    assert "applicability_records_missing" in ignored["failure_attribution"]["blockers"]
+    assert "emit_applicability_records" in ignored["repair_actions"]
+    assert "2 unit(s)" in ignored["next_action"]
+
+    answered = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "done",
+            "applicability_records": [
+                {
+                    "endpoint": "http://h/item",
+                    "method": "GET",
+                    "location": "query",
+                    "name": "id",
+                    "classes": ["sqli"],
+                    "basis": ["id is reflected"],
+                    "decided_by": "model",
+                }
+            ],
+        },
+        message={"role": "assistant", "content": ""},
+        envelope={"response_language": "en-US"},
+        task=task,
+    )
+    assert answered["status"] == "completed", "a recorded judgement is not deferred"
