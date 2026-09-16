@@ -21,6 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HOST_GRAPH = ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "host_stage_graph.py"
 BRIDGE = ROOT / "services" / "api" / "netsec_control_plane" / "agent_framework_bridge.py"
+SEMANTICS = ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "graph_semantics.py"
 
 # The only Host transitions allowed to consult a model, and the only top-level
 # nodes allowed to route semi-autonomously.
@@ -108,11 +109,27 @@ def test_the_global_allow_list_names_only_true_branch_points() -> None:
     same by only calling the router from three transitions. Both allow-lists are
     pinned here so neither can widen silently."""
 
-    text = BRIDGE.read_text(encoding="utf-8-sig")
-    match = re.search(r"_GLOBAL_MODEL_ROUTABLE_NODES\s*=\s*frozenset\(\{([^}]*)\}\)", text)
-
-    assert match is not None, "the global model-routable allow-list is gone"
+    # The list now lives in the framework's graph semantics -- one home for the
+    # router and for every reader of it (the participation reading imports the
+    # same name).  This test used to regex a literal in the *bridge*; when the
+    # list moved it went red rather than guarding, so it now pins the shape that
+    # actually matters: the framework owns the set, and the bridge aliases it
+    # instead of keeping a second copy that can drift.
+    semantics = SEMANTICS.read_text(encoding="utf-8-sig")
+    match = re.search(
+        r"MODEL_ROUTABLE_NODES\s*:\s*frozenset\[str\]\s*=\s*frozenset\(\{([^}]*)\}\)",
+        semantics,
+    )
+    assert match is not None, "the model-routable allow-list is gone from graph_semantics"
     names = {item.strip().strip('"\'') for item in match.group(1).split(",") if item.strip()}
     assert names == set(EXPECTED_GLOBAL_MODEL_ROUTABLE_NODES), (
         f"global model-routable nodes drifted: {sorted(names)}"
+    )
+
+    bridge = BRIDGE.read_text(encoding="utf-8-sig")
+    assert re.search(
+        r"_GLOBAL_MODEL_ROUTABLE_NODES\s*=\s*MODEL_ROUTABLE_NODES\b", bridge
+    ), "the bridge must alias the framework's allow-list rather than restate it"
+    assert not re.search(r"_GLOBAL_MODEL_ROUTABLE_NODES\s*=\s*frozenset", bridge), (
+        "a second literal copy of the allow-list is how the two drift apart"
     )
