@@ -291,6 +291,53 @@ def test_an_unvisited_node_is_never_replaced_by_the_terminal_fallback() -> None:
         executed_nodes=("host_context_bootstrap", "web_attack_channel_review"),
     )
     assert entry == "web_existence_validation"
+
+
+def test_history_walk_uses_the_route_functions_not_graph_order() -> None:
+    """r18's decision time, exactly: the projection has no usable latest node.
+
+    The board still knows which nodes ran (bootstrap, then channel review), so
+    the frontier comes from the route functions along that history:
+    ``web_attack_channel_review --work_orders_ready--> web_existence_validation``.
+    Walking plain graph order instead would have picked ``l1_service_recheck``,
+    which sits next to it in the node tuple but belongs to the other branch
+    (``no_web_attack_channels``).
+    """
+
+    state = _state(work_order_refs=("wo-1",), metadata={})
+    decision: dict = {}
+    entry = _host_stage_run_entrypoint(
+        build_host_pentest_graph_spec(),
+        state,
+        requested="auto",
+        node_task_statuses={"host_context_bootstrap": "completed"},
+        executed_nodes=("host_context_bootstrap", "web_attack_channel_review"),
+        decision=decision,
+    )
+    assert entry == "web_existence_validation"
+    assert decision["rule"] == "successor_from_history"
+    assert decision["from_node"] == "web_attack_channel_review"
+
+    # A completed terminal node still ends the run: that is the B4 downgraded
+    # finish, and it must stay available.
+    finished = _host_stage_run_entrypoint(
+        build_host_pentest_graph_spec(),
+        _state(
+            work_order_refs=("wo-1",),
+            metadata={
+                "latest_host_stage_node": "host_report_recovery",
+                "latest_host_stage_node_status": "completed",
+            },
+        ),
+        requested="auto",
+        node_task_statuses={"host_report_recovery": "completed"},
+        executed_nodes=(
+            "host_context_bootstrap",
+            "web_attack_channel_review",
+            "host_report_recovery",
+        ),
+    )
+    assert finished == ""
     assert entry != "host_report_recovery"
 
     # ...and with a usable latest node the deterministic successor still wins.

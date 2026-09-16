@@ -3385,22 +3385,30 @@ def _host_stage_run_entrypoint(
                     from_node=latest_node,
                 )
         latest_node = latest_node
-    # Last-resort safety net (r18): a node this run has never executed is
-    # outstanding work, and jumping past it to the terminal node is how a run
-    # reports "done" without ever validating anything.  Only reached when the
-    # deterministic successor chain could not name a node, and an already
-    # executed node is never re-entered here (that was the r11 loop).
-    if executed_order:
-        executed = set(executed_order)
-        unvisited = [
-            node_id
-            for node_id in graph_order
-            if node_id not in executed
-            and node_id not in completed_nodes
-            and statuses.get(node_id, "") != "cancelled"
-        ]
-        if unvisited:
-            return note("unvisited_node", unvisited[0], unvisited=unvisited[:8])
+    # Safety net (r18): when the projection cannot name the current node, walk
+    # the *executed history* backwards and take the first node that still has a
+    # forward successor.  Graph order alone is not enough -- after
+    # ``host_context_bootstrap`` the graph branches (``channel_review`` for a web
+    # hand-off, ``l1_service_recheck`` otherwise), and only the route function
+    # knows which branch this run took.  Iterating history keeps that route
+    # decision, and never re-enters an executed node (that was the r11 loop).
+    for past_node in reversed(executed_order):
+        if past_node not in node_ids:
+            continue
+        lg_state = host_stage_state_to_langgraph_state(state)
+        successor = host_stage_successor_node(past_node, lg_state)
+        for _hop in range(8):
+            if not successor or successor not in node_ids:
+                break
+            if successor not in completed_nodes and statuses.get(successor, "") != "cancelled":
+                return note(
+                    "successor_from_history",
+                    successor,
+                    from_node=past_node,
+                    executed_nodes=list(executed_order),
+                )
+            lg_state = host_stage_state_to_langgraph_state(state)
+            successor = host_stage_successor_node(successor, lg_state)
     for candidate in (
         str(state.metadata.get("recovery_latest_phase") or "").strip(),
         str(state.phase or "").strip(),
