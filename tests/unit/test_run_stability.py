@@ -352,3 +352,55 @@ def test_the_target_is_never_read_off_a_name() -> None:
     signature = run_signature(events)
     assert list(signature["verdicts"]) == ["sqli"], "the id is an id, not a target"
     assert signature["findings_without_target"] == 1
+
+
+def test_an_abbreviated_evidence_id_resolves_when_it_is_unambiguous() -> None:
+    """r21's judge wrote a 20-hex-char prefix of the recorded 24-char id."""
+
+    events = [
+        _created(["http://h"]),
+        _evidence_ref("ev_tool_9f05c61a784746f24a770725", "http://h/login.php"),
+        _Event(
+            "agent_runtime.tool_loop_turn_recorded",
+            {
+                "metadata": {
+                    "evidence_judgements": [
+                        {
+                            "channel_id": "ch-1",
+                            "class": "auth",
+                            "status": "needs_evidence",
+                            "evidence": ["ev_tool_9f05c61a784746f24a77"],
+                        }
+                    ]
+                }
+            },
+        ),
+    ]
+    signature = run_signature(events)
+    assert set(signature["verdicts"]) == {"auth @ http://h/login.php"}
+    assert signature["findings_without_target"] == 0
+
+
+def test_an_ambiguous_abbreviation_is_not_guessed() -> None:
+    events = [
+        _created(["http://h"]),
+        _evidence_ref("ev_tool_aaaabbbbccccddddeeee0001", "http://h/one"),
+        _evidence_ref("ev_tool_aaaabbbbccccddddeeee0002", "http://h/two"),
+        _Event(
+            "agent_runtime.tool_loop_turn_recorded",
+            {
+                "metadata": {
+                    "evidence_judgements": [
+                        {
+                            "channel_id": "ch-1",
+                            "class": "auth",
+                            "status": "needs_evidence",
+                            "evidence": ["ev_tool_aaaabbbbccccdddd"],
+                        }
+                    ]
+                }
+            },
+        ),
+    ]
+    signature = run_signature(events)
+    assert signature["findings_without_target"] == 1

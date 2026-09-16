@@ -556,14 +556,27 @@ def _evidence_target_index(events: Iterable[Any]) -> dict[str, str]:
 
 
 def _target_from_evidence_refs(refs: Sequence[str], targets: Mapping[str, str] | None) -> str:
-    """The first cited evidence whose recorder bound it to a target."""
+    """The first cited evidence whose recorder bound it to a target.
+
+    A cited id that is a *unique prefix* of exactly one recorded id resolves too:
+    measured 2026-09-17, r21's judge wrote ``ev_tool_9f05c61a784746f24a77`` for the
+    recorded ``ev_tool_9f05c61a784746f24a770725`` -- the real evidence carried a
+    target binding, and only the abbreviation hid it.  An ambiguous prefix resolves
+    to nothing: guessing which record was meant is exactly what this codebase does
+    not do.
+    """
 
     if not targets:
         return ""
     for ref in refs or ():
-        text = targets.get(str(ref).strip())
+        token = str(ref).strip()
+        text = targets.get(token)
         if text:
             return text
+        if len(token) >= 12:
+            candidates = [key for key in targets if key.startswith(token)]
+            if len(candidates) == 1:
+                return targets[candidates[0]]
     return ""
 
 
