@@ -1,0 +1,115 @@
+"""How often the model's vocabulary had to be normalised, and how often it was unreadable (F22).
+
+The platform already accepts the dialects a model actually writes -- ``channel`` for
+``channel_id``, ``category`` for ``class``, ``verdict`` for ``status``, a bare
+``evidence_ref`` string for a list -- and maps ``channel_verdicts`` onto judgements.
+What was missing is the *reading*: nothing said whether the contract speaks the
+model's language (canonical keys used) or whether every turn needed translation, and
+an unreadable row was indistinguishable from a row that was never written.
+
+This module counts, per field and per row:
+
+* ``canonical`` -- the contract's own key carried the value;
+* ``alias``     -- a recognised synonym carried it (normalised, semantics unchanged);
+* ``missing``   -- neither, so the platform had to fall back (or drop the row).
+
+``rows_illegal`` is the count of rows the ledger cannot read at all (no id or no
+status).  Rows like that already go through the bounded contract retry with the
+model's own previous output attached (F14) -- the retry lane is the fix, this
+reading is how often it is needed.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+#: field -> (canonical key, every accepted synonym).  The canonical key is what the
+#: contract asks for; the synonyms are what models write in practice.
+FIELD_KEYS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("id", "channel_id", ("claim_id", "channel_id", "channel", "claim", "ref", "finding_id", "work_order_id")),
+    ("class", "class", ("class", "category", "vulnerability_class", "vulnerability_type", "class_name")),
+    ("status", "status", ("status", "decision", "verdict", "judgement_status", "result")),
+    ("evidence", "evidence", ("evidence", "evidence_ref", "evidence_refs", "refs", "proof_refs", "ref")),
+)
+
+
+def _iter_rows(events: Iterable[Any]) -> Iterable[Mapping[str, Any]]:
+    """Every judgement-ish row the ledger would try to read."""
+
+    for event in events or ():
+        payload = getattr(event, "payload", None)
+        if not isinstance(payload, Mapping):
+            continue
+        bodies = [payload]
+        inner = payload.get("payload")
+        if isinstance(inner, Mapping):
+            bodies.append(inner)
+        for body in bodies:
+            for holder in (body, body.get("metadata") if isinstance(body.get("metadata"), Mapping) else {}):
+                if not isinstance(holder, Mapping):
+                    continue
+                for key in ("evidence_judgements", "channel_verdicts", "judgements"):
+                    for row in holder.get(key) or ():
+                        if isinstance(row, Mapping):
+                            yield row
+
+
+def summarize_dialect(events: Iterable[Any]) -> dict[str, Any]:
+    """Normalisation and illegality readings over the recorded judgement rows."""
+
+    rows = list(_iter_rows(events))
+    per_field: dict[str, dict[str, int]] = {
+        field: {"canonical": 0, "alias": 0, "missing": 0} for field, _canonical, _keys in FIELD_KEYS
+    }
+    rows_illegal = 0
+    used_aliases: dict[str, int] = {}
+    for row in rows:
+        illegal = False
+        for field, canonical, keys in FIELD_KEYS:
+            carrier = ""
+            for key in keys:
+                value = row.get(key)
+                if isinstance(value, (list, tuple, set)) and not value:
+                    continue
+                if value not in (None, "", [], {}):
+                    carrier = key
+                    break
+            if not carrier:
+                per_field[field]["missing"] += 1
+                if field in {"id", "status"}:
+                    illegal = True
+                continue
+            if carrier == canonical:
+                per_field[field]["canonical"] += 1
+            else:
+                per_field[field]["alias"] += 1
+                used_aliases[carrier] = used_aliases.get(carrier, 0) + 1
+        if illegal:
+            rows_illegal += 1
+
+    def _rate(canonical: int, alias: int) -> float:
+        total = canonical + alias
+        return round(alias / total, 4) if total else 0.0
+
+    rows_seen = len(rows)
+    return {
+        "dialect_rows_seen": rows_seen,
+        "dialect_by_field": per_field,
+        "dialect_normalization_rate": {
+            field: _rate(per_field[field]["canonical"], per_field[field]["alias"])
+            for field, _canonical, _keys in FIELD_KEYS
+        },
+        "dialect_aliases_used": dict(sorted(used_aliases.items(), key=lambda item: (-item[1], item[0]))),
+        "dialect_rows_illegal": rows_illegal,
+        "dialect_illegal_rate": round(rows_illegal / rows_seen, 4) if rows_seen else 0.0,
+        "dialect_readable": (
+            f"rows={rows_seen} illegal={rows_illegal} "
+            + " ".join(
+                f"{field}:alias={per_field[field]['alias']}/missing={per_field[field]['missing']}"
+                for field, _canonical, _keys in FIELD_KEYS
+            )
+            if rows_seen
+            else "no judgement rows recorded"
+        ),
+    }

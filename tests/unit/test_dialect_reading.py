@@ -1,0 +1,101 @@
+"""F22: the platform speaks the model's dialects -- and now counts how often it must.
+
+Accepting synonyms was already implemented (channel/category/verdict, channel_verdicts
+mapped onto judgements).  What was missing is the reading: whether the contract speaks
+the model's language, and how often a row was unreadable.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_control_plane.dialect_reading import FIELD_KEYS, summarize_dialect  # noqa: E402
+from netsec_control_plane.judgement_ledger import _coerce_status  # noqa: E402
+
+
+class _Event:
+    def __init__(self, payload: dict) -> None:
+        self.event_type = "agent_runtime.tool_loop_turn_recorded"
+        self.payload = payload
+
+
+def _turn(rows: list[dict]) -> _Event:
+    return _Event({"metadata": {"evidence_judgements": rows}})
+
+
+def test_a_canonical_turn_needs_no_normalisation() -> None:
+    summary = summarize_dialect(
+        [
+            _turn(
+                [
+                    {
+                        "channel_id": "ch-1",
+                        "class": "sqli",
+                        "status": "accepted",
+                        "evidence": ["ev_1"],
+                    }
+                ]
+            )
+        ]
+    )
+    assert summary["dialect_rows_seen"] == 1
+    assert summary["dialect_aliases_used"] == {}
+    assert all(rate == 0.0 for rate in summary["dialect_normalization_rate"].values())
+    assert summary["dialect_rows_illegal"] == 0
+
+
+def test_the_synonyms_a_model_actually_writes_are_counted_as_normalisation() -> None:
+    summary = summarize_dialect(
+        [
+            _turn(
+                [
+                    {"channel": "ch-9", "category": "command_injection", "verdict": "confirmed", "evidence_ref": "ev_9"}
+                ]
+            )
+        ]
+    )
+    assert summary["dialect_rows_seen"] == 1
+    assert summary["dialect_by_field"]["id"]["alias"] == 1
+    assert summary["dialect_by_field"]["class"]["alias"] == 1
+    assert summary["dialect_by_field"]["status"]["alias"] == 1
+    assert summary["dialect_by_field"]["evidence"]["alias"] == 1
+    assert summary["dialect_normalization_rate"]["status"] == 1.0
+    assert summary["dialect_aliases_used"]["channel"] == 1
+    assert summary["dialect_rows_illegal"] == 0
+
+
+def test_a_row_without_id_or_status_is_counted_illegal() -> None:
+    summary = summarize_dialect([_turn([{"reason": "looks vulnerable to me"}])])
+    assert summary["dialect_rows_illegal"] == 1
+    assert summary["dialect_illegal_rate"] == 1.0
+    assert summary["dialect_by_field"]["id"]["missing"] == 1
+    assert summary["dialect_by_field"]["status"]["missing"] == 1
+
+
+def test_channel_verdicts_are_read_as_rows_too() -> None:
+    summary = summarize_dialect(
+        [_Event({"metadata": {"channel_verdicts": [{"channel": "ch-1", "verdict": "refuted", "class": "xss"}]}})]
+    )
+    assert summary["dialect_rows_seen"] == 1
+    assert summary["dialect_normalization_rate"]["id"] == 1.0
+
+
+def test_normalisation_does_not_change_the_meaning() -> None:
+    """A synonym must land on the same state as the canonical word, not a new one."""
+
+    assert _coerce_status("confirmed") == _coerce_status("accepted")
+    assert _coerce_status("insufficient") == _coerce_status("needs_evidence")
+    assert _coerce_status("unresolved") == _coerce_status("needs_evidence")
+    assert {field for field, _c, _k in FIELD_KEYS} == {"id", "class", "status", "evidence"}
+
+
+def test_an_empty_stream_is_a_visible_zero() -> None:
+    summary = summarize_dialect([])
+    assert summary["dialect_rows_seen"] == 0
+    assert summary["dialect_rows_illegal"] == 0
+    assert summary["dialect_readable"] == "no judgement rows recorded"
