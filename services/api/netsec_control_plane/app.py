@@ -283,6 +283,7 @@ from .evidence_learning import (
     suggested_learning_summary,
 )
 from .report_self_check import revise_report
+from .status_digest import build_status_digest
 from .reporting import (
     EngagementReportResponse,
     apply_report_narrative,
@@ -4802,6 +4803,11 @@ def _host_stage_guidance(
             "coverage_gaps": coverage_gaps,
             "knowledge_evidence": knowledge_evidence,
         },
+        # F21: one six-item situation summary, built from the same recorded events
+        # the rest of this guidance reads (coverage, open claims, the last thing the
+        # platform asked for, what has been spent, the latest failures with their
+        # alternatives, and how often the platform limited or substituted).
+        "status_digest": build_status_digest(events),
     }
 
 def _validate_worker_report_lease(
@@ -5078,7 +5084,9 @@ def _publish_host_stage_guidance(
     actor_id: str, active_store,
 ) -> None:
     guidance = _host_stage_guidance(engagement_id, run_id, node_id, stage_state, events, active_store=active_store)
-    if not guidance["feedback"]:
+    # F21: the situation digest is worth delivering on its own -- a turn with no
+    # guidance text still needs to see where it stands.
+    if not guidance["feedback"] and not guidance.get("status_digest"):
         return
     run_agent_task_id = ""
     for event in events:

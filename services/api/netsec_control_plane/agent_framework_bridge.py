@@ -51,6 +51,7 @@ from netsec_web_intel_agent.domains import is_subdomain, registrable_domain
 
 from .conversation_memory import ConversationMemoryQuery, build_conversation_memory_snapshot
 from .coverage_guidance import coverage_gap_guidance
+from .status_digest import build_status_digest
 from .host_evidence import collect_evidence_refs
 from .mission_identity import (
     graph_run_id_for,
@@ -2099,7 +2100,14 @@ def _ensure_graph_runtime_task_locked(
         # (2026-09-16 r12s: model-authored units=0/46, unreviewed=46).
         gaps = coverage_gap_guidance(events)
         if gaps:
-            metadata["stage_guidance"] = {"feedback": "", "workbench": {"coverage_gaps": gaps}}
+            # F21: the same six-item digest the Host run agent gets, from the same
+            # source (the recorded events), so a Stage-1 turn sees its own situation
+            # instead of assembling it from five places.
+            metadata["stage_guidance"] = {
+                "feedback": "",
+                "workbench": {"coverage_gaps": gaps},
+                "status_digest": build_status_digest(events),
+            }
     task = task_from_create_request(
         engagement_id=engagement_id,
         current_phase=global_state.current_phase or call.node_id,

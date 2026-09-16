@@ -3041,6 +3041,16 @@ def _initial_messages_parts(
             guidance_lines = []
             if feedback:
                 guidance_lines.append(feedback)
+            # F21: the six-item situation digest, built once from the recorded
+            # events and delivered to every turn through this same reader.
+            digest = host_stage_guidance.get("status_digest")
+            if isinstance(digest, dict) and digest:
+                import json as _json
+
+                guidance_lines.append(
+                    "本轮状态摘要（六项，来源＝已记录事件；这是你的处境，不是新指令）："
+                    + _json.dumps(digest, ensure_ascii=False)[:1800]
+                )
             if isinstance(workbench, dict) and workbench.get("channels"):
                 import json as _json
                 guidance_lines.append(
