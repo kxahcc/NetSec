@@ -170,7 +170,16 @@ class EngagementReportResponse(BaseModel):
     safety_boundary: tuple[str, ...]
     source_sha256: str
     markdown_sha256: str
-    metrics: dict[str, int | bool | str]
+    # Floats belong here: the report publishes *ratios* (cache hit rate,
+    # confirmation ratio, applicability ratios).  Typing the mapping as
+    # ``int | bool | str`` passed for as long as every ratio happened to be 0 --
+    # an int -- and r19 (2026-09-16) was the first run with a non-zero one:
+    # ``model_authored_unit_ratio = 0.0652`` made every EngagementReportResponse
+    # raise ValidationError, so `host_report_recovery` failed on each pass and
+    # retried (5 passes / ~4 minutes of model calls) instead of ever delivering
+    # the report.  A metric whose value decides whether a report can be served
+    # must accept every type the producer writes.
+    metrics: dict[str, int | float | bool | str]
     sections: tuple[ReportSection, ...]
     markdown: str
 

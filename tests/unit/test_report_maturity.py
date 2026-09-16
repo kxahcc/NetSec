@@ -563,6 +563,57 @@ def test_confirmed_finding_without_evidence_is_downgraded() -> None:
     assert _host_finding_row(backed, "zh-CN")["verified"] is True
 
 
+def test_report_metrics_accept_every_type_the_producer_writes() -> None:
+    """r19 (2026-09-16): a *non-zero ratio* broke report serving completely.
+
+    ``EngagementReportResponse.metrics`` was typed ``dict[str, int | bool | str]``.
+    Ratios are floats, so every ratio that happened to be 0 (an int) validated
+    and the first non-zero one -- ``model_authored_unit_ratio = 0.0652`` -- made
+    the response model raise three union errors.  ``host_report_recovery`` then
+    failed on every pass and retried instead of delivering a report (5 failed
+    passes, ~4 minutes of wasted model calls).
+    """
+
+    from datetime import datetime, timezone
+
+    from netsec_control_plane.reporting import EngagementReportResponse
+
+    report = EngagementReportResponse(
+        engagement_id="eng-metrics-types",
+        report_id="rpt_metrics_types",
+        document_id="doc_metrics_types",
+        generated_at=datetime.now(timezone.utc),
+        title="Metrics types",
+        executive_summary="summary",
+        safety_boundary=("scope is limited to the authorized target",),
+        source_sha256="deadbeef",
+        markdown_sha256="",
+        # Every shape the reporting layer actually writes.
+        metrics={
+            "model_authored_unit_ratio": 0.0652,
+            "narrowed_with_reason_ratio": 1.0,
+            "finding_confirmation_ratio": 0.0,
+            "cache_hit_rate": 0.928,
+            "zero_model_units_run": False,
+            "endpoint_unprobed_count": 0,
+            "highest_risk_level": "high",
+        },
+        sections=(),
+        markdown="",
+    )
+    assert report.metrics["model_authored_unit_ratio"] == 0.0652
+
+
+def test_report_metrics_type_list_keeps_float() -> None:
+    """Non-vacuity: dropping ``float`` from the union must fail this test."""
+
+    from netsec_control_plane.reporting import EngagementReportResponse
+
+    annotation = EngagementReportResponse.model_fields["metrics"].annotation
+    value_type = getattr(annotation, "__args__", ())[-1]
+    assert float in getattr(value_type, "__args__", ()), annotation
+
+
 def test_report_header_states_the_deduped_category_count() -> None:
     """P5: the header must state the category count *after* dedup."""
 
