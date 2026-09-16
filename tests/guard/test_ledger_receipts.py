@@ -33,9 +33,16 @@ def test_legacy_sections_keep_their_receipt_debt_visible() -> None:
 
     gaps = legacy_receipt_gaps(REPO_ROOT)
     if gaps:
-        print(f"\n[ledger] {len(gaps)} legacy row(s) still need a receipt:")
+        # Write bytes: a Chinese row rendered to a non-UTF-8 console raises
+        # UnicodeEncodeError and would fail this test for the wrong reason
+        # (measured on a GBK console with -s).
+        import sys as _sys
+
+        out = _sys.stdout.buffer
+        out.write(f"\n[ledger] {len(gaps)} legacy row(s) still need a receipt:\n".encode("utf-8"))
         for row in gaps[:40]:
-            print(f"[ledger]   {row}")
+            out.write(f"[ledger]   {row}\n".encode("utf-8"))
+        out.flush()
 
 
 def test_the_guard_flags_a_claim_without_a_receipt(tmp_path: Path) -> None:

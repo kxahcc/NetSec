@@ -32,11 +32,17 @@ _RECEIPT = re.compile(
     # count from a named run (``r11 02:48:03``, ``r10/r11 31 次``, ``FAIL=0``).
     r"\b[0-9a-f]{7,40}\b|test_[a-z_]+|tests/|passed|FAIL=|实测|复核|读数|事件|HTTP \d"
     r"|metrics\.|\br\d+\b|\d 次|\d次"
+    # ...and the two the ledger header also lists: a file/line reference and a
+    # re-measurement ("复测/复现").  Leaving them out flagged rows whose receipt
+    # was exactly that (`app_helpers.py:10322-10346`, a ui_probe re-measurement).
+    r"|\.py:\d+|\.py\b|\.mjs\b|复测|复现|判据"
 )
 _VERIFICATION_HINT = re.compile(
     # 🟡 means "the code is in, a real run has not confirmed it": the evidence
     # cell has to say which reading will, or which test currently pins it.
-    r"验证|实测|读数|passed|run|待|test_[a-z_]+|测试|\bgate\b|闸"
+    r"验证|实测|读数|passed|run|待|test_[a-z_]+|测试|\bgate\b|闸|复查|判据|复测"
+    # A build-enforced guard is a verification: it fails the build, not a note.
+    r"|\.mjs\b|构建守卫"
 )
 _NEXT_STEP_HINT = re.compile(r"[A-Za-z0-9\u4e00-\u9fff]")
 _STATUSES = ("✅", "🟡", "🟠", "⚪")
@@ -77,7 +83,10 @@ def legacy_receipt_gaps(repo_root: Path) -> list[str]:
                 _RECEIPT.search(evidence) or _COMMIT.search(" | ".join(cells))
             ):
                 gaps.append(f"{path.name}:{number} {cells[0]}: ✅ no receipt in evidence cell")
-            if status.startswith("🟡") and not _VERIFICATION_HINT.search(evidence):
+            # The verification may be named in the next-step cell ("r12 判据：…").
+            if status.startswith("🟡") and not _VERIFICATION_HINT.search(
+                f"{evidence} {cells[-1]}"
+            ):
                 gaps.append(
                     f"{path.name}:{number} {cells[0]}: 🟡 evidence cell names no verification"
                 )
@@ -131,7 +140,9 @@ def scan(repo_root: Path) -> tuple[bool, list[str]]:
                     f"{path.name}:{number} {row_id}: ✅ must cite a verifiable receipt "
                     "(commit / test / event / reading)"
                 )
-            if status.startswith("🟡") and not _VERIFICATION_HINT.search(evidence):
+            if status.startswith("🟡") and not _VERIFICATION_HINT.search(
+                f"{evidence} {cells[-1]}"
+            ):
                 violations.append(
                     f"{path.name}:{number} {row_id}: 🟡 must name in its evidence cell the "
                     "reading that verifies it"
