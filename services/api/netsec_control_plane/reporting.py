@@ -2496,14 +2496,19 @@ def _host_finding_verification(row: dict[str, Any]) -> tuple[bool, str]:
         if ledger_status == LEDGER_STATUS_ACCEPTED:
             # Findings and observations never share a count (review 07): a
             # confirmed fact about the surface ("it is reachable", "it runs
-            # technology T") is not a confirmed vulnerability.  A row counts as
-            # a finding when either the ledger says so or the row itself is
-            # anchored to a class (category/cwe/finding id), because historical
-            # producers recorded the class on the row rather than on the
-            # judgement; the second path is counted so it can be removed once
-            # the producers write ``claim_kind`` themselves.
+            # technology T") is not a confirmed vulnerability.
+            #
+            # Only the ledger decides (review 01 decision 5).  The row's own
+            # class text used to be enough to promote an accepted *observation*
+            # into a confirmed row, which made the report disagree with the
+            # ledger: measured r20 (2026-09-16) it published five confirmed
+            # findings while the ledger held zero accepted finding claims -- the
+            # "unbacked confirmation" the completion gate exists to prevent, and
+            # exactly what the hard report/ledger criterion then caught.  A row
+            # whose judgement is an observation is downgraded; the upstream fix
+            # is for the judgement to carry the class (then it *is* a finding).
             ledger_kind = str(row.get("ledger_claim_kind") or "")
-            if ledger_kind == LEDGER_KIND_FINDING or _row_is_class_anchored(row):
+            if ledger_kind == LEDGER_KIND_FINDING:
                 return True, ""
             return False, "observation_not_finding"
         return False, f"ledger_{ledger_status}"

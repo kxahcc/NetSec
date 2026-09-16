@@ -310,6 +310,34 @@ def test_confirmed_observation_is_not_a_finding() -> None:
     assert reason == "observation_not_finding"
 
 
+def test_an_accepted_observation_cannot_be_promoted_by_the_rows_own_class() -> None:
+    """r20 (2026-09-16): the report published five confirmed rows the ledger never accepted.
+
+    The ledger held zero accepted *finding* claims while the report showed five
+    confirmed findings, because a row whose accepted record was an *observation*
+    was promoted by the class text on the row itself.  That is one fact with two
+    criteria -- and it put unbacked confirmations into the deliverable.  Only the
+    ledger's claim kind decides; the counters
+    (``ledger_kind_upgraded_by_row_class_count``) stay in the metrics at 0 so a
+    regression is visible.
+    """
+
+    row = {
+        "title": "read back from the parameter",
+        "evidence_refs": ["ev_x"],
+        "proof_refs": ["l5/impact/x"],
+        "category": "sqli",
+        "risk_level": "high",
+        "ledger_status": "accepted",
+        "ledger_claim_kind": "observation",
+    }
+    assert reporting._host_finding_verification(row) == (False, "observation_not_finding")
+
+    # A judgement that really is a finding still confirms.
+    row["ledger_claim_kind"] = "finding"
+    assert reporting._host_finding_verification(row) == (True, "")
+
+
 def test_report_row_legacy_path_is_unchanged() -> None:
 
     unjudged = _turn(ref_id="l4/control/proof-2", evidence_ref="ev_unjudged")
