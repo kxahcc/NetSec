@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from collections.abc import Mapping
+
 from typing import Any
 from urllib.parse import quote, urlencode, urlparse
 from agent.core.common import dedupe_strings, safe_int
@@ -32,7 +34,7 @@ from agent.integrations.mcp import (
     mcp_tools_to_deepseek_tools,
 )
 from netsec_v2_contracts import ToolResourceReadResponse
-from .claim_registry import PROOF_CHANNEL_BINDING_KEYS, PROOF_OBJECT_KEYS
+from .claim_registry import PROOF_CHANNEL_BINDING_KEYS, PROOF_OBJECT_KEYS, ref_token
 from .external_policy import load_tool_policy
 from .context_planner import _required_tool_ids
 from .probe_spec_registry import normalize_probe_spec_lists, probe_spec_execution_mode
@@ -5354,11 +5356,11 @@ def _structured_refs_from_response(
         "failure_attribution_refs": [],
     }
     for key in ("hypothesis_refs", "candidate_finding_refs", "l2_refs"):
-        refs["hypothesis_refs"].extend(_strings(parsed.get(key)))
+        refs["hypothesis_refs"].extend(_ref_strings(parsed.get(key)))
     for key in ("work_order_refs", "attack_work_order_refs"):
-        refs["work_order_refs"].extend(_strings(parsed.get(key)))
+        refs["work_order_refs"].extend(_ref_strings(parsed.get(key)))
     for key in ("web_existence_refs", "web_existence"):
-        refs["web_existence_refs"].extend(_strings(parsed.get(key)))
+        refs["web_existence_refs"].extend(_ref_strings(parsed.get(key)))
     refs["web_existence_refs"].extend(
         _refs_from_object_list(
             parsed.get("web_existence") or parsed.get("web_existence_results"),
@@ -5369,7 +5371,7 @@ def _structured_refs_from_response(
         )
     )
     for key in ("web_access_refs", "web_access_validations", "web_access_results"):
-        refs["web_access_refs"].extend(_strings(parsed.get(key)))
+        refs["web_access_refs"].extend(_ref_strings(parsed.get(key)))
     refs["web_access_refs"].extend(
         _refs_from_object_list(
             parsed.get("web_access_validations") or parsed.get("web_access_results"),
@@ -5390,7 +5392,7 @@ def _structured_refs_from_response(
             refs["web_access_refs"].append(confirmed_ref)
             refs["web_existence_refs"].append(confirmed_ref)
     for key in ("l3_candidate_refs", "validation_refs"):
-        values = _strings(parsed.get(key))
+        values = _ref_strings(parsed.get(key))
         refs["l3_candidate_refs"].extend(values)
         refs["candidate_finding_refs"].extend(values)
     # Auto-learn validated payloads: any confirmed web access validation that
@@ -5473,16 +5475,16 @@ def _structured_refs_from_response(
             )
             refs[ref_key].extend(nested)
     for key in ("poc_strategy_refs", "poc_refs", "strategy_refs"):
-        refs["poc_strategy_refs"].extend(_strings(parsed.get(key)))
-    refs["command_primitive_refs"].extend(_strings(parsed.get("command_primitive_refs")))
-    refs["l4_control_refs"].extend(_strings(parsed.get("l4_control_refs")))
-    refs["l5_impact_refs"].extend(_strings(parsed.get("l5_impact_refs")))
+        refs["poc_strategy_refs"].extend(_ref_strings(parsed.get(key)))
+    refs["command_primitive_refs"].extend(_ref_strings(parsed.get("command_primitive_refs")))
+    refs["l4_control_refs"].extend(_ref_strings(parsed.get("l4_control_refs")))
+    refs["l5_impact_refs"].extend(_ref_strings(parsed.get("l5_impact_refs")))
     for key in ("checkpoint_refs", "checkpoint_ids", "checkpoint_ref_ids"):
-        refs["checkpoint_refs"].extend(_strings(parsed.get(key)))
+        refs["checkpoint_refs"].extend(_ref_strings(parsed.get(key)))
     for key in ("resume_plan_refs", "resume_refs", "prepared_resume_refs"):
-        refs["resume_plan_refs"].extend(_strings(parsed.get(key)))
+        refs["resume_plan_refs"].extend(_ref_strings(parsed.get(key)))
     for key in ("failure_attribution_refs", "failure_refs", "failure_ids"):
-        refs["failure_attribution_refs"].extend(_strings(parsed.get(key)))
+        refs["failure_attribution_refs"].extend(_ref_strings(parsed.get(key)))
     refs["hypothesis_refs"].extend(
         _refs_from_object_list(parsed.get("hypotheses"), prefix="hypothesis", envelope=envelope, task=task, node_id=node_id)
     )
@@ -7022,6 +7024,34 @@ def _dict_tuple(value: Any) -> tuple[dict[str, Any], ...]:
     if isinstance(value, (list, tuple)):
         return tuple(dict(item) for item in value if isinstance(item, dict))
     return ()
+def _ref_strings(value: Any) -> tuple[str, ...]:
+    """Ref ids from a producer list, resolving an object to the id it names.
+
+    ``_strings`` stringifies a mapping, so a producer that wrote refs as objects
+    (``l3_candidate_refs: [{"id": "l3c_x", "type": "sql_injection"}]``) landed a
+    *channel id that is a Python dict repr* in the event stream.  Measured r19
+    (2026-09-16): 25 of 32 registered channels had such ids, nothing could match
+    them to a declared class, and the run reported ``channel_without_class
+    27/32``, ``hash_claim_id hashed=98`` and nine report rows resolved by
+    proof-ref naming.  A ref that cannot be named is dropped instead of
+    invented.
+    """
+
+    if isinstance(value, str):
+        return (value.strip(),) if value.strip() else ()
+    if isinstance(value, Mapping):
+        token = ref_token(value)
+        return (token,) if token else ()
+    if isinstance(value, (list, tuple, set)):
+        out: list[str] = []
+        for item in value:
+            token = ref_token(item)
+            if token:
+                out.append(token)
+        return tuple(out)
+    return ()
+
+
 def _strings(value: Any) -> tuple[str, ...]:
     if isinstance(value, str):
         return (value,) if value else ()
