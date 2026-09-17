@@ -9,6 +9,7 @@ import os
 import re
 import threading
 import time
+import traceback
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
@@ -3950,11 +3951,29 @@ def _event_ids(engagement_id: str, *, active_store) -> set[str]:
     return {event.event_id for event in active_store.list_events(engagement_id)}
 
 def _report_snapshot_by_id(report_id: str, *, active_store) -> EngagementReportResponse:
+    scanned = 0
+    events_seen = 0
     for engagement in active_store.list_engagements():
-        payload = lifecycle_report_payload(active_store.list_events(engagement.engagement_id), report_id)
+        scanned += 1
+        events = active_store.list_events(engagement.engagement_id)
+        events_seen += len(events)
+        payload = lifecycle_report_payload(events, report_id)
         if payload is not None:
             return EngagementReportResponse.model_validate(payload)
-    raise ContractViolation(f"unknown persisted report {report_id}")
+    # r22 (2026-09-17) raised this from inside report recovery and the message
+    # named only the id: no caller, no scope, so root-causing it meant guessing.
+    # The next occurrence must identify itself: which function asked, and how
+    # much history was searched.
+    caller = "unknown"
+    try:
+        stack = traceback.extract_stack()
+        caller = f"{Path(stack[-2].filename).name}:{stack[-2].lineno}:{stack[-2].name}"
+    except Exception:  # noqa: BLE001 - diagnostics must never mask the error
+        pass
+    raise ContractViolation(
+        f"unknown persisted report {report_id} "
+        f"(asked by {caller}; scanned {scanned} engagement(s), {events_seen} event(s))"
+    )
 
 
 def _inherit_host_mission_context(record: HostRunRecord, *, actor_id: str, active_store) -> tuple[AgentEvent, ...]:

@@ -153,7 +153,17 @@ def project_report_lifecycle(
 
 
 def lifecycle_report_payload(events: tuple[AgentEvent, ...], report_id: str) -> dict[str, Any] | None:
-    """Return the latest immutable report snapshot carried by lifecycle events."""
+    """Return the latest immutable report snapshot carried by lifecycle events.
+
+    Lifecycle events are not all born equal: ``report.draft_created`` and the
+    review transitions embed the immutable report under ``payload["report"]``,
+    while a transition that only flips status may carry the lifecycle metadata
+    alone.  The first version returned ``None`` on the *newest* event for the
+    report id, so a metadata-only event made a perfectly persisted report read
+    as ``unknown persisted report`` (r22 logged exactly that as
+    ``host_report_persist_failed``).  Walk newest-to-oldest until a snapshot is
+    found instead of stopping at the first metadata-only event.
+    """
 
     for event in reversed(events):
         if event.event_type not in REPORT_LIFECYCLE_EVENT_TYPES:
@@ -162,7 +172,8 @@ def lifecycle_report_payload(events: tuple[AgentEvent, ...], report_id: str) -> 
         if not isinstance(lifecycle, dict) or str(lifecycle.get("report_id") or "") != report_id:
             continue
         report = event.payload.get("report")
-        return dict(report) if isinstance(report, dict) else None
+        if isinstance(report, dict):
+            return dict(report)
     return None
 
 
