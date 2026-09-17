@@ -15182,6 +15182,20 @@ def _append_projected_host_stage_tool_loop_turn(
     return (turn_event, progress_event) if progress_event is not None else (turn_event,)
 
 
+def _should_write_negative_experience_draft(
+    *, evidence_ref_count: int, accepted_finding_count: int
+) -> bool:
+    """F83: the rule is "a run that confirmed nothing", not "a run with no evidence".
+
+    r22 (2026-09-17) had probe evidence and zero accepted findings: it satisfied
+    neither the old negative-draft trigger (``no evidence refs``) nor the
+    positive distillation (``confirmed findings``), so the run left no learning
+    artifact at all.
+    """
+
+    return evidence_ref_count == 0 or accepted_finding_count == 0
+
+
 def _save_negative_experience_draft(
     engagement_id: str,
     *,
@@ -15271,10 +15285,30 @@ def _dispatch_skill_distiller_worker(
             },
         )
     evidence_refs = tuple(ref.evidence_id for ref in assessment.evidence_refs)
-    if not evidence_refs:
-        # A run that confirmed nothing must still leave a learning artifact
-        # (review 06 §4.3).  The negative-experience draft says what was tried
-        # and what each attempt lacked; it is explicitly not proof.
+    # F83 (r22 2026-09-17): the trigger used to be "the assessment carries no
+    # evidence refs", but the rule it implements is "**a run that confirmed
+    # nothing** must still leave a learning artifact" (review 06 §4.3).  A run
+    # full of probe evidence and zero accepted findings -- exactly r22 -- took
+    # neither branch: it had refs, so no negative draft, and it had no accepted
+    # finding, so nothing positive to distil.  Ask the ledger instead.
+    try:
+        from .judgement_ledger import ledger_from_events, summarize as _summarize_ledger
+
+        _ledger_events = runtime.active_store.list_events(engagement_id)
+        accepted_findings = int(
+            _summarize_ledger(ledger_from_events(_ledger_events)).get(
+                "accepted_finding_claim_count"
+            )
+            or 0
+        )
+    except Exception:  # noqa: BLE001 - the learning path must never break a dispatch
+        accepted_findings = 0
+    if _should_write_negative_experience_draft(
+        evidence_ref_count=len(evidence_refs),
+        accepted_finding_count=accepted_findings,
+    ):
+        # The negative-experience draft says what was tried and what each attempt
+        # lacked; it is explicitly not proof.
         negative = _save_negative_experience_draft(
             engagement_id,
             actor_id=request.actor_id,

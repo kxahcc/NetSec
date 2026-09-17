@@ -7630,6 +7630,18 @@ def _distill_evidence_learned_pass(
         for ev in events
     ):
         return 0, None
+    # F83: say which scope the "confirmed" count came from.  The distillation
+    # reads this Host run's validation rows; the operator reads the engagement's
+    # accepted findings in the report.  Both numbers travel with the event so the
+    # two can never look like they contradict each other.
+    try:
+        from .judgement_ledger import ledger_from_events, summarize as _summarize_ledger
+
+        ledger_accepted_findings = int(
+            _summarize_ledger(ledger_from_events(events)).get("accepted_finding_claim_count") or 0
+        )
+    except Exception:  # noqa: BLE001 - the count is best effort, the run is not
+        ledger_accepted_findings = -1
     # Distillation reads what the evidence pipeline actually confirmed (host
     # validation rows).  It used to also read a pattern table's rows, which let
     # unproven readbacks seed "learned" payload/CVE candidates.
@@ -7662,7 +7674,14 @@ def _distill_evidence_learned_pass(
     if added:
         distill_reason = f"distilled {added} entry(ies) from confirmed evidence"
     elif not findings:
-        distill_reason = "no confirmed finding in this run, so there is nothing to distil"
+        # F83 (r22): the first wording said "no confirmed finding in this run"
+        # while this function only ever looked at the *host* validation rows --
+        # and the run's report later published two confirmed findings from the
+        # engagement-level ledger.  The message has to name the scope it read.
+        distill_reason = (
+            "this Host run closed no confirmed validation row, so there is nothing to distil "
+            f"(engagement-level accepted finding claims: {ledger_accepted_findings})"
+        )
     elif not technologies:
         distill_reason = "confirmed findings carried no technology to learn from"
     else:
@@ -7680,6 +7699,10 @@ def _distill_evidence_learned_pass(
             "host_run_id": host_run.run_id,
             "added_entries": added,
             "confirmed_finding_count": len(findings),
+            # The row count the distiller actually read (this Host run) and the
+            # engagement-level accepted findings the report publishes.
+            "host_confirmed_row_count": len(findings),
+            "engagement_accepted_finding_count": ledger_accepted_findings,
             "technology_count": len(technologies),
             "reason": distill_reason,
         },

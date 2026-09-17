@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 """Regression tests for evidence-derived learning (write/read/review)."""
-import json
 
 import pytest
 
@@ -104,6 +103,47 @@ def test_a_zero_distillation_says_why(tmp_store, monkeypatch):
     # The zero is explained, and the facts behind it are on the record.
     assert payload["confirmed_finding_count"] == 0
     assert "nothing to distil" in payload["reason"]
+
+
+def test_the_zero_distillation_names_the_scope_it_read(tmp_store, monkeypatch):
+    """F83 (r22 2026-09-17): the message said "no confirmed finding in this run"
+    while the function only ever read this Host run's validation rows -- and the
+    run's report later published confirmed findings from the engagement-level
+    ledger.  Both counts now travel with the event, and the reason says which
+    scope is the zero one."""
+
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+    from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore
+    from netsec_control_plane.app_helpers import _distill_evidence_learned_pass
+
+    store = InMemoryControlPlaneStore()
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-learn-scope", root_domains=("example.test",))
+    )
+    host_run = _Run()
+    host_run.run_id = "run-learn-scope"
+    host_run.mission_id = ""
+    host_run.conversation_id = ""
+    host_run.graph_run_id = ""
+
+    added, event = _distill_evidence_learned_pass(
+        store=store,
+        engagement_id="eng-learn-scope",
+        host_run=host_run,
+        events=(),
+    )
+
+    assert added == 0
+    payload = event.payload
+    assert payload["host_confirmed_row_count"] == 0
+    assert payload["engagement_accepted_finding_count"] == 0
+    assert "Host run" in payload["reason"]
+    assert "engagement-level accepted finding claims" in payload["reason"]
 
 
 def test_evidence_learned_rows_only_approved(tmp_store):

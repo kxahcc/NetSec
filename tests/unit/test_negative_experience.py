@@ -73,3 +73,39 @@ def test_no_negative_records_means_no_document() -> None:
         )
         is None
     )
+
+
+def test_the_draft_trigger_is_zero_confirmations_not_zero_evidence() -> None:
+    """F83 (r22 2026-09-17): r22 had probe evidence and zero accepted findings,
+    which satisfied neither the old trigger (no evidence refs) nor the positive
+    distillation -- so the run left no learning artifact at all."""
+
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
+
+    from netsec_control_plane.app import _should_write_negative_experience_draft
+
+    # evidence present, nothing confirmed -> the draft must still be written
+    assert (
+        _should_write_negative_experience_draft(
+            evidence_ref_count=12, accepted_finding_count=0
+        )
+        is True
+    )
+    # no evidence at all -> also a draft
+    assert (
+        _should_write_negative_experience_draft(
+            evidence_ref_count=0, accepted_finding_count=0
+        )
+        is True
+    )
+    # something was confirmed -> the distiller's positive path owns this run
+    assert (
+        _should_write_negative_experience_draft(
+            evidence_ref_count=12, accepted_finding_count=2
+        )
+        is False
+    )
