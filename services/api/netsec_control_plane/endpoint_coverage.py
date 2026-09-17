@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Iterator, Mapping
 
 from netsec_v2_contracts import canonical_endpoint, endpoint_origin
 
@@ -159,10 +159,14 @@ def discovered_endpoints(assessment: Any) -> dict[str, str]:
     return found
 
 
-def probed_endpoints(events: Iterable[Any]) -> dict[str, set[str]]:
-    """Map canonical endpoint -> tool ids that issued a request against it."""
+def observation_slices(events: Iterable[Any]) -> Iterator[tuple[str, str, Any]]:
+    """Yield ``(canonical_endpoint, tool_id, payload)`` for every recorded request.
 
-    probed: dict[str, set[str]] = {}
+    One reader for "what did this run actually ask the target for": the coverage
+    reading counts these, and the obligation ledger grounds units with the artifacts
+    they produced.  Two readers is how "probed" and "has evidence" drift apart.
+    """
+
     for event in events or ():
         # Accept both `AgentEvent` records and the raw JSON documents the
         # offline replay tools read back from the events endpoint.
@@ -208,8 +212,51 @@ def probed_endpoints(events: Iterable[Any]) -> dict[str, set[str]]:
                 for match in _URL_RE.findall(str(text)):
                     canonical = canonical_endpoint(match)
                     if canonical:
-                        probed.setdefault(canonical, set()).add(tool_id)
+                        yield canonical, tool_id, source
+
+
+def probed_endpoints(events: Iterable[Any]) -> dict[str, set[str]]:
+    """Map canonical endpoint -> tool ids that issued a request against it."""
+
+    probed: dict[str, set[str]] = {}
+    for canonical, tool_id, _source in observation_slices(events):
+        probed.setdefault(canonical, set()).add(tool_id)
     return probed
+
+
+def _evidence_refs_of(source: Any) -> tuple[str, ...]:
+    """The recorded artifacts that back one observation, in citation order."""
+
+    if not isinstance(source, Mapping):
+        return ()
+    metadata = source.get("metadata") if isinstance(source.get("metadata"), Mapping) else {}
+    refs: list[str] = []
+    for container in (metadata, source):
+        for key in ("artifact_refs", "evidence_refs", "artifact_uris"):
+            value = container.get(key)
+            if isinstance(value, (list, tuple)):
+                refs.extend(str(item).strip() for item in value if str(item).strip())
+        envelope = str(container.get("result_envelope_id") or "").strip()
+        if envelope:
+            refs.append(f"netsec://tool-result-envelope/{envelope}")
+    return tuple(dict.fromkeys(refs))
+
+
+def probed_evidence(events: Iterable[Any]) -> dict[str, tuple[str, ...]]:
+    """Map canonical endpoint -> the recorded artifacts that observed it.
+
+    Grounding, not counting: a unit exists because something fetched it, and the
+    reference has to be the recorded artifact (the raw output) rather than a
+    synthesized id -- the obligation's terminal state cites it, and the report's
+    evidence chain points at it.
+    """
+
+    found: dict[str, list[str]] = {}
+    for canonical, _tool_id, source in observation_slices(events):
+        refs = _evidence_refs_of(source)
+        if refs:
+            found.setdefault(canonical, []).extend(refs)
+    return {unit: tuple(dict.fromkeys(refs)) for unit, refs in found.items()}
 
 
 def _is_same_host(endpoint: str, origin: str) -> bool:

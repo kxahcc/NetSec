@@ -193,6 +193,10 @@ def build_recon_obligations(
                 "status": STATUS_ACCEPTED if refs else "pending",
                 "evidence_refs": list(refs),
                 "decided_by": "recon_observation" if refs else "",
+                # "Seen but never fetched" is a gap with a name, not a silent zero:
+                # the unit was referenced by a page or a tool argument and no recorded
+                # request ever observed it.
+                "missing": [] if refs else ["observation_not_recorded"],
                 "risk_level": risk.get(key.unit_id, ""),
             }
         )
@@ -266,10 +270,24 @@ def build_recon_obligations(
             origin="enumeration",
         )
 
+    # A URL the run fetched is an observed unit: the request *is* the evidence that
+    # the endpoint exists, and the artifact is what the verdict cites.  Counting probed
+    # endpoints without letting them become obligations is how a run whose surface came
+    # from its own requests produced an empty ledger -- a zero denominator and a
+    # vacuous terminal rate.
+    for endpoint in sorted(probed):
+        _add(
+            ObligationKey.build(
+                domain="recon",
+                unit_kind="endpoint",
+                claim_class=CLASS_ENDPOINT_EXISTS,
+                endpoint=endpoint,
+            ),
+            origin="observation",
+            created_from=endpoint,
+        )
+
     ledger = ObligationLedger.from_items(items)
-    # Probed units are recorded work even without a separate evidence reference;
-    # keep the count visible to the caller instead of turning it into a verdict.
-    _ = probed
     return ledger
 
 

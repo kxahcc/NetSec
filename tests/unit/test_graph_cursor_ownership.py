@@ -173,7 +173,10 @@ def test_the_close_gate_refuses_a_completion_the_ledger_does_not_support(
 ) -> None:
     monkeypatch.setenv("NETSEC_AGENT_GRAPH", "obligation")
 
-    from netsec_agent_framework.service_handlers import AgentGraphServiceResult  # noqa: PLC0415
+    from netsec_agent_framework.service_handlers import (  # noqa: PLC0415
+        AgentGraphServiceCall,
+        AgentGraphServiceResult,
+    )
     from netsec_control_plane.agent_framework_bridge import (  # noqa: PLC0415
         _with_obligation_close_gate,
     )
@@ -422,6 +425,9 @@ def test_the_supervisor_records_its_batch_from_the_ledger() -> None:
     assert any(item.startswith("lane_not_built_for_domain:web") for item in batch["lane_gaps"])
 
     assert prove_lane_for("host")["node_id"] == "host_pentest"
+    # Mapping facts are proved by observing them, and the surface lane is the lane
+    # that observes; a web *vulnerability* still has no lane and says so.
+    assert prove_lane_for("recon")["node_id"] == "web_surface_assessment"
     assert prove_lane_for("web")["node_id"] == ""
     assert prove_lane_for("web")["gap"] == "lane_not_built_for_domain:web"
     assert prove_lane_for("")["gap"] == "lane_not_built_for_domain:unknown"
@@ -432,7 +438,10 @@ def test_the_obligation_roles_are_served_before_the_legacy_dispatch(
 ) -> None:
     """Wiring check: the roles reach the ledger path, not the legacy node branches."""
 
-    from netsec_agent_framework.service_handlers import AgentGraphServiceResult  # noqa: PLC0415
+    from netsec_agent_framework.service_handlers import (  # noqa: PLC0415
+        AgentGraphServiceCall,
+        AgentGraphServiceResult,
+    )
     from netsec_control_plane.agent_framework_bridge import _with_obligation_roles  # noqa: PLC0415
 
     class _Event:
@@ -452,10 +461,6 @@ def test_the_obligation_roles_are_served_before_the_legacy_dispatch(
                 )
             ]
 
-    class _Call:
-        node_id = "target_selection"
-        graph_node_id = "decide"
-
     legacy_calls: list[str] = []
 
     def _legacy_caller(call, _state):  # noqa: ANN001, ANN202
@@ -468,27 +473,42 @@ def test_the_obligation_roles_are_served_before_the_legacy_dispatch(
         store=_Store(),
         engagement_id="eng-roles-1",
     )
-    result = guarded(_Call(), NetSecAgentGlobalState(engagement_id="eng-roles-1"))
+    decide_call = AgentGraphServiceCall(
+        node_id="target_selection",
+        graph_node_id="decide",
+        title="Decide",
+        agent_role="host_pentest",
+        netsec_service="netsec_control_plane.asset_review",
+    )
+    result = guarded(decide_call, NetSecAgentGlobalState(engagement_id="eng-roles-1"))
 
     assert legacy_calls == [], "the supervisor role went through the legacy handoff branch"
     assert result.state_patch["selected_obligation_ids"], "the supervisor recorded no batch"
     assert result.state_patch["metadata"]["obligation_batch"]["decided_by"] in {"model", "fallback"}
 
-    # The proof role follows the batch: a web obligation has no lane yet, so it defers
-    # with the gap instead of being sent to the host lane's Stage-2 handoff.
-    class _ProveCall:
-        node_id = "host_pentest"
-        graph_node_id = "prove"
-
+    # The proof role follows the batch and reaches the lane's implementation: a mapping
+    # obligation is proved by observing it, so the call arrives at the surface lane.
+    prove_call = AgentGraphServiceCall(
+        node_id="host_pentest",
+        graph_node_id="prove",
+        title="Prove",
+        agent_role="host_pentest",
+        netsec_service="agent.core.orchestrator",
+    )
     selected = result.state_patch["selected_obligation_ids"]
     state = NetSecAgentGlobalState(
         engagement_id="eng-roles-1",
         metadata={"current_obligation_id": selected[0]},
     )
-    proved = guarded(_ProveCall(), state)
-    assert proved.status == "deferred"
-    assert any(str(item).startswith("lane_not_built_for_domain") for item in proved.blockers)
-    assert legacy_calls == []
+    proved = guarded(prove_call, state)
+    assert legacy_calls == ["web_surface_assessment"]
+    assert proved.state_patch["metadata"]["obligation_lane"]["lane"] == "recon"
+
+    # Nothing selected yet: the proof role says which fact is missing instead of
+    # guessing an obligation or falling into another lane's machinery.
+    missing = guarded(prove_call, NetSecAgentGlobalState(engagement_id="eng-roles-1"))
+    assert missing.status == "deferred"
+    assert "obligation_missing_for_prove" in missing.blockers
 
 
 def test_a_service_result_keeps_the_metadata_it_patches_in() -> None:

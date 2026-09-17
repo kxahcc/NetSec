@@ -62,6 +62,7 @@ def build_obligations_for_run(
     assessment: Any = None,
     judgement_ledger: Any = None,
     hypothesis_ledger: Any = None,
+    evidence_by_unit: Mapping[str, Sequence[str]] | None = None,
     extra_urls: Iterable[str] = (),
     extra_inputs: Iterable[Mapping[str, Any]] = (),
 ) -> ObligationLedger:
@@ -76,6 +77,7 @@ def build_obligations_for_run(
     recon = build_recon_obligations(
         events=tuple(events) or (),
         assessment=assessment,
+        evidence_by_unit=evidence_by_unit,
         extra_urls=tuple(extra_urls),
         extra_inputs=tuple(extra_inputs),
     )
@@ -111,6 +113,7 @@ def obligation_summary_from_events(events: Sequence[Any]) -> dict[str, Any]:
 def obligation_ledger_from_events(events: Sequence[Any]) -> ObligationLedger:
     """The run's obligation ledger, derived only from what the run recorded."""
 
+    from .endpoint_coverage import probed_evidence
     from .hypothesis_ledger import ledger_from_events as hypothesis_ledger_from_events
     from .judgement_ledger import ledger_from_events as judgement_ledger_from_events
 
@@ -121,6 +124,9 @@ def obligation_ledger_from_events(events: Sequence[Any]) -> ObligationLedger:
         events=recorded,
         judgement_ledger=judgements,
         hypothesis_ledger=hypotheses,
+        # Observations ground the units they actually fetched; everything else stays
+        # open with a name for what it is missing.
+        evidence_by_unit=probed_evidence(recorded),
     )
 
 
@@ -236,7 +242,13 @@ def close_state(ledger: ObligationLedger) -> dict[str, Any]:
 #: obligation whose domain has no lane is a *gap*, never a quiet fallback into
 #: another lane's machinery (the host lane's Stage-2 handoff proved that the hard
 #: way: every web obligation was sent there and the handoff refused them).
-LANE_NODES: dict[str, str] = {"host": "host_pentest"}
+#: ``recon`` is the mapping lane: proving "this endpoint/input exists" means observing
+#: it, which is what the surface lane does.  A *vulnerability* obligation in the web
+#: domain still has no lane -- that is a gap, not a detour.
+LANE_NODES: dict[str, str] = {
+    "recon": "web_surface_assessment",
+    "host": "host_pentest",
+}
 
 
 def prove_lane_for(domain: str) -> dict[str, Any]:
