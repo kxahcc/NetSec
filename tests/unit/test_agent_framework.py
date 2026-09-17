@@ -7709,7 +7709,9 @@ def test_web_worker_report_without_structured_contract_degrades_gracefully() -> 
     )
 
     # web_assessment is optional enrichment: missing it must close the worker
-    # with a degradation warning instead of deferring/retrying the whole node.
+    # instead of deferring/retrying the whole node, and the recorded signal must
+    # say "optional field omitted" rather than "degraded" (F76: r22 read three
+    # of those as loss when nothing had been lost).
     assert reported.status_code == 200
     assert reported.json()["task"]["status"] == "completed"
     assert "web_output_contract_rejected" not in reported.json()["task"]["blockers"]
@@ -7718,7 +7720,9 @@ def test_web_worker_report_without_structured_contract_degrades_gracefully() -> 
         for event in reported.json()["events"]
         if event["event_type"] == "agent_runtime.web_output_degraded"
     )
-    assert degradation["payload"]["reason"] == "web_assessment_contract_missing_degraded"
+    assert degradation["payload"]["reason"] == "web_assessment_optional_omitted"
+    assert degradation["payload"]["optional"] is True
+    assert degradation["payload"]["field"] == "web_assessment_candidate"
 
 
 def test_web_worker_report_binds_committed_evidence_to_mission_lineage() -> None:

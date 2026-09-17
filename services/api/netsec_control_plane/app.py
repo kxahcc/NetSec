@@ -10733,10 +10733,17 @@ def _process_web_agent_report(
         return tuple(web_events)
     raw_assessment = metadata.get("web_assessment_candidate")
     if not isinstance(raw_assessment, dict):
-        # web_assessment is optional enrichment: the deterministic
-        # bootstrap already recorded surface facts, and the worker may
-        # close with a compact summary.  Record a degradation warning
-        # instead of rejecting the whole worker.
+        # F76: ``web_assessment`` is optional enrichment *by design* -- the
+        # runner says so (``runner_helpers``: "Missing it must not defer the
+        # worker or burn contract retries"), the durable assessment is
+        # assembled from recorded observations plus the model's
+        # ``candidate_findings``, and the deterministic bootstrap already
+        # recorded the surface facts.  Recording its absence as a
+        # ``web_output_degraded`` ("contract missing") therefore read as *loss*
+        # when nothing had been lost: r22 logged three of them, two of them on
+        # tasks that never declared the field.  Keep the signal, drop the
+        # verdict: this is an explicit "optional field omitted", not a
+        # degradation.
         web_events.append(
             active_store.append_event(
                 engagement_id,
@@ -10749,7 +10756,13 @@ def _process_web_agent_report(
                     "source_task_id": task.task_id,
                     "worker_report_id": report_id,
                     "worker_kind": task.worker_kind,
-                    "reason": "web_assessment_contract_missing_degraded",
+                    "reason": "web_assessment_optional_omitted",
+                    "optional": True,
+                    "field": "web_assessment_candidate",
+                    "note": (
+                        "optional enrichment omitted by the worker; the durable assessment is "
+                        "assembled from recorded surface observations and candidate findings"
+                    ),
                 },
             )
         )
