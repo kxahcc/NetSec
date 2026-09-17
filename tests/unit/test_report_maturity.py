@@ -91,7 +91,7 @@ def test_findings_markdown_uses_readable_evidence_numbers_not_raw_ids() -> None:
     assert "evt_internal_b" not in text
 
 
-def test_readable_results_dossier_keeps_cvss_reference_for_report_writer() -> None:
+def test_readable_results_dossier_hands_the_writer_the_rows_own_rating() -> None:
     from netsec_control_plane.app import _readable_results_dossier
 
     dossier = {
@@ -113,8 +113,8 @@ def test_readable_results_dossier_keeps_cvss_reference_for_report_writer() -> No
                 "category_label": "SQL 注入",
                 "cwe": "CWE-89",
                 "risk_level": "high",
-                "cvss_reference_score": 7.5,
-                "cvss_reference_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+                "cvss_score": 7.5,
+                "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
                 "target": "http://example.test",
                 "param": "id",
                 "method": "GET",
@@ -133,8 +133,11 @@ def test_readable_results_dossier_keeps_cvss_reference_for_report_writer() -> No
     readable = _readable_results_dossier(dossier)
     confirmed = readable["已确认漏洞"]
     assert confirmed
-    assert "7.5" in str(confirmed[0].get("参考 CVSS（基线，可依据影响调整）", ""))
-    assert "CVSS:3.1" in str(confirmed[0].get("参考 CVSS（基线，可依据影响调整）", ""))
+    # The row's own stated rating reaches the writer; the platform no longer
+    # supplies a class baseline for it to adjust (I6.1).
+    assert "7.5" in str(confirmed[0].get("已声明的 CVSS", ""))
+    assert "CVSS:3.1" in str(confirmed[0].get("已声明的 CVSS", ""))
+    assert confirmed[0].get("已声明的风险等级") == "high"
 
 
 def test_cvss31_vector_shape_validation() -> None:
@@ -334,8 +337,9 @@ def test_host_validation_rows_carry_structured_fields() -> None:
     row = rows[0]
     assert row["title"] == "Config backup credential exposure"
     assert row["category"] == "info_disclosure"
-    from netsec_control_plane.reporting import _cwe_for_category
-    assert row["cwe"] == _cwe_for_category("info_disclosure")
+    # The CWE column is the model's mapping.  Nothing mapped this row, so it is
+    # empty and the report says "not stated" instead of a class table's guess.
+    assert row["cwe"] == ""
     assert row["risk_level"] == "high"
     assert "GET /config/config.inc.php.bak" in row["poc"]
 

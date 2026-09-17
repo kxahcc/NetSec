@@ -1178,66 +1178,6 @@ def _report_bounded_sentences(value: Any, limit: int) -> str:
     return text[:limit].rstrip() + "……"
 
 
-_CVSS_REFERENCE_BY_CATEGORY: dict[str, tuple[float, str]] = {
-    "command_injection": (8.8, "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"),
-    "rce": (8.8, "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"),
-    "sqli": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"),
-    "file_upload": (8.8, "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"),
-    "path_traversal": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"),
-    "lfi": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"),
-    "xss": (6.1, "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"),
-    "csrf": (8.1, "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H"),
-    "brute_force": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"),
-    "default_credential": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"),
-    "auth": (5.3, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"),
-    "weak_session": (5.3, "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"),
-    "access_control": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"),
-    "info_disclosure": (5.3, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"),
-    "security_misconfiguration": (5.3, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"),
-    "csp": (4.3, "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:L/A:N"),
-    "captcha": (5.3, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"),
-    "open_redirect": (6.1, "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"),
-    "known_cve": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"),
-    "login-interface": (0.0, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"),
-    "content_discovery": (0.0, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"),
-}
-
-
-def _cvss_reference_for_finding(category: Any, risk_level: Any) -> tuple[float, str]:
-    """Return a CVSS 3.1 reference baseline (score + vector) for a finding.
-
-    This is a *reference only*, not the final rating: the Report Writer agent
-    evaluates the actual CVSS from the demonstrated impact and may adjust up or
-    down (e.g. stored XSS or a real account-takeover chain should score higher).
-    Unknown categories fall back to a risk-level-derived baseline.  The system
-    only validates the final score range and vector shape, not this reference.
-    """
-    key = str(category or "").strip().lower()
-    if key in _CVSS_REFERENCE_BY_CATEGORY:
-        return _CVSS_REFERENCE_BY_CATEGORY[key]
-    risk = str(risk_level or "").strip().lower()
-    if risk in {"critical", "high"}:
-        return (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N")
-    if risk == "medium":
-        return (5.3, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N")
-    if risk == "low":
-        return (3.1, "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N")
-    return (0.0, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N")
-
-
-def _risk_level_from_cvss(score: float) -> str:
-    """Map a CVSS 3.1 score to the report risk band (consistent with CVSS)."""
-    if score >= 9.0:
-        return "critical"
-    if score >= 7.0:
-        return "high"
-    if score >= 4.0:
-        return "medium"
-    if score >= 0.1:
-        return "low"
-    return "info"
-
-
 _CVSS31_METRICS_RE = re.compile(
     r"AV:[NALP]/AC:[LH]/PR:[NLH]/UI:[NR]/S:[UC]/"
     r"C:[NLH]/I:[NLH]/A:[NLH]"
@@ -7165,10 +7105,11 @@ def _readable_results_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
             "类别": str(item.get("category_label") or item.get("category") or ""),
             "CWE": str(item.get("cwe") or ""),
             "原始风险等级": str(item.get("risk_level") or ""),
-            "参考 CVSS（基线，可依据影响调整）": (
-                f"{item.get('cvss_reference_score')}（{item.get('cvss_reference_vector')}）"
-                if item.get("cvss_reference_score") is not None
-                else "-"
+            "已声明的风险等级": str(item.get("risk_level") or "未声明"),
+            "已声明的 CVSS": (
+                f"{item.get('cvss_score')}（{item.get('cvss_vector')}）"
+                if item.get("cvss_score") is not None
+                else "未声明"
             ),
             "目标": target or "-",
             "参数": param or "-",
@@ -8210,7 +8151,7 @@ def _report_writer_full_markdown(
             f"事实上下文中共有 {confirmed_total} 条已确认发现、{candidate_total} 条未确认发现"
             "（候选，或已绑定证据但尚未定级），必须全部写入，"
             "不得合并、省略或降级。每条发现请包含完整字段：\n"
-            "```\n#### <序号>. <标题>\n- **风险等级**：<critical/high/medium/low/info>\n- **CVSS 3.1**：<分数>（<向量>；基于证据与影响自行评估，事实上下文给出 cvss_reference_score / cvss_reference_vector 作为参考基线，可依据具体影响调整，但不得脱离影响编造；风险等级应与 CVSS 一致：critical≥9.0 / high≥7.0 / medium≥4.0 / low≥0.1 / else info）\n"
+            "```\n#### <序号>. <标题>\n- **风险等级**：<critical/high/medium/low/info>\n- **CVSS 3.1**：<分数>（<向量>；这是你依据证据与影响自己给出的评分。事实上下文里若该行已有你先前声明的 cvss_score / cvss_vector 与风险等级，就沿用它；若标为“未声明”，依据证据补上，不要凭空编造。风险等级应与 CVSS 一致：critical≥9.0 / high≥7.0 / medium≥4.0 / low≥0.1 / else info）\n"
             "- **类别**：<类别中文>\n- **CWE**：CWE-xxx\n- **目标**：<URL>\n"
             "- **参数**：<参数或 ->\n- **方法**：<GET/POST/...>\n"
             "- **影响/描述**：<2-4 句专业中文说明，基于事实>\n- **PoC**：<请求/命令要点>\n"
@@ -8259,7 +8200,7 @@ def _report_writer_full_markdown(
                 f"The factual context contains {confirmed_total} confirmed finding(s) and {candidate_total} unconfirmed finding(s) "
                 "(candidates, or rows that carry evidence but no verdict yet); "
                 "include ALL of them; do not merge, omit, or downgrade. Each finding must include these fields:\n"
-                "```\n#### <No>. <Title>\n- **Risk Level**: <critical/high/medium/low/info>\n- **CVSS 3.1**: <score> (<vector>; evaluate yourself from evidence and impact; the factual context gives cvss_reference_score / cvss_reference_vector as a reference baseline — you may adjust for specific impact but must not invent beyond impact; the Risk Level must match CVSS: critical>=9.0 / high>=7.0 / medium>=4.0 / low>=0.1 / else info)\n"
+                "```\n#### <No>. <Title>\n- **Risk Level**: <critical/high/medium/low/info>\n- **CVSS 3.1**: <score> (<vector>; this is your own rating from the evidence and the demonstrated impact. If the factual context already carries a cvss_score / cvss_vector and Risk Level you stated earlier, keep them; if it says \"not stated\", fill it in from the evidence and do not invent beyond it. The Risk Level must match CVSS: critical>=9.0 / high>=7.0 / medium>=4.0 / low>=0.1 / else info)\n"
                 "- **Category**: <category in English>\n- **CWE**: CWE-xxx\n- **Target**: <URL>\n"
                 "- **Parameter**: <parameter or ->\n- **Method**: <GET/POST/...>\n"
                 "- **Impact/Description**: <2-4 professional English sentences based on facts>\n- **PoC**: <request/command essentials>\n"
@@ -12159,7 +12100,11 @@ def _report_writer_dossier(
     for section in results.sections:
         if section.section_id == "vulnerability_findings":
             for item in section.items:
-                _cvss_score, _cvss_vector = _cvss_reference_for_finding(item.get("category"), item.get("risk_level"))
+                # The writer is given the row's own rating.  It used to be handed a
+                # class -> CVSS baseline and a risk band recomputed from it, which
+                # is how a table's number ended up published as this finding's
+                # rating; an unstated row now reaches the writer as unstated
+                # (I6.1).
                 findings.append(
                     {
                         "finding_id": str(item.get("finding_id") or ""),
@@ -12167,9 +12112,9 @@ def _report_writer_dossier(
                         "category": str(item.get("category") or ""),
                         "category_label": str(item.get("category_label") or ""),
                         "cwe": str(item.get("cwe") or ""),
-                        "risk_level": _risk_level_from_cvss(_cvss_score),
-                        "cvss_reference_score": _cvss_score,
-                        "cvss_reference_vector": _cvss_vector,
+                        "risk_level": str(item.get("risk_level") or ""),
+                        "cvss_score": item.get("cvss_score"),
+                        "cvss_vector": str(item.get("cvss_vector") or ""),
                         "target": str(item.get("target") or ""),
                         "param": str(item.get("param") or ""),
                         "method": str(item.get("method") or ""),

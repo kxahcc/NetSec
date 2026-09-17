@@ -150,9 +150,9 @@ def _row_value(row: Mapping[str, Any], column: str) -> str:
     if column == "status":
         return row_status(row)
     if column == "cvss_score":
-        return _text(row.get("cvss_reference_score"), single_line=True)
+        return _text(row.get("cvss_score"), single_line=True)
     if column == "cvss_vector":
-        return _text(row.get("cvss_reference_vector"), single_line=True)
+        return _text(row.get("cvss_vector"), single_line=True)
     if column == "provenance":
         return _text(row.get("provenance_label") or row.get("provenance"), single_line=True)
     if column == "evidence_count":

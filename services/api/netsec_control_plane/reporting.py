@@ -50,6 +50,7 @@ from .subagent_lifecycle import collect_subagents, summarize_subagents
 from .dialect_reading import summarize_dialect
 from .model_participation import summarize_model_participation
 from .platform_limitations import summarize_platform_limitations
+from .report_authorship import CONTENT_FIELDS, summarize_report_field_authorship
 from .tool_failure_repair import summarize_tool_failures
 from .artifact_reads import summarize_artifact_reads
 from .judgement_ledger import (
@@ -868,6 +869,19 @@ def build_engagement_report(
     metrics["candidate_finding_count"] = candidate_rows
     metrics["observation_row_count"] = observation_rows
     metrics["unrated_row_count"] = unrated_rows
+    # I6.1: who wrote the content of each row.  A field the model stated is
+    # ``model``; a field it left out is published as ``unstated`` and says so; a
+    # field the platform filled in from a table would be ``platform``, which is the
+    # defect this reading exists to keep at zero (it used to be every row).
+    _authorship = summarize_report_field_authorship(finding_items)
+    metrics["report_field_authored_by"] = json.dumps(
+        {field: _authorship[field] for field in CONTENT_FIELDS},
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    metrics["report_fields_from_platform_count"] = int(
+        _authorship["report_fields_from_platform_count"]
+    )
     # The header row is built by `_summary_section` from the assessment, so it
     # kept printing 43 while the rows below carried 8.  Rebuild that row from the
     # same row-derived counts (the assessment numbers stay, explicitly named), so
@@ -1386,18 +1400,6 @@ def _finding_description(finding: Any, response_language: ResponseLanguage = "en
     if detail:
         text += f" Detail: {_compact_text(detail, 300)}"
     return text
-
-
-def _impact_for_category(category: str, response_language: ResponseLanguage = "en-US") -> str:
-    """Deprecated: the impact text is the model's to write (I6.1, 2026-09-18).
-
-    The report used to describe what a finding means from a per-class table, which is the
-    platform writing the sentence only the model can write from the evidence it read.
-    Kept as a stub for the same reason as ``_cwe_for_category``: an unexpected caller
-    shows up rather than silently reintroducing a table.
-    """
-
-    return ""
 
 
 def build_deterministic_narrative(
@@ -2042,30 +2044,6 @@ def _endpoint_coverage_section(
     )
 
 
-def _remediation_for_category(category: str, response_language: ResponseLanguage) -> str:
-    """Deprecated: advice about *this target* is the model's to write (I6.1).
-
-    A per-class remediation paragraph is generic advice dressed as findings text; the
-    model knows what it actually found and what would fix it here.  The report renders
-    the model's own remediation when it gave one and says it did not otherwise.
-    """
-
-    return ""
-
-
-def _cwe_for_category(category: str) -> str:
-    """Deprecated: the report no longer derives a CWE from the class.
-
-    The CWE is the model's to state (I6.1: it knows the class it found, and the judge
-    contract asks for the mapping inside the run).  Deriving it here produced the exact
-    reading the user rejected -- a report whose CWE column was written by a platform
-    table, and "unknown" when the table had no row.  Kept as a stub so an unexpected
-    caller fails visibly instead of silently reintroducing a table.
-    """
-
-    return ""
-
-
 def _risk_level(severity_signal: str) -> str:
     normalized = str(severity_signal or "").lower()
     if normalized in {"critical", "high"} or "critical" in normalized:
@@ -2498,7 +2476,7 @@ def _candidate_finding_row(
         "category": category,
         "category_raw": category,
         "category_label": _zh_category_label(category),
-        "cwe": _cwe_for_category(category),
+        "cwe": _model_text(finding, "cwe"),
         "risk_level": risk_level,
         "risk_label": _zh_risk_label(risk_level),
         "risk_basis": risk_basis,
@@ -2506,12 +2484,12 @@ def _candidate_finding_row(
         "param": str(getattr(finding, "param", "") or ""),
         "method": str(getattr(finding, "method", "") or ""),
         "description": _finding_description(finding, response_language),
-        "impact": _impact_for_category(str(getattr(finding, "category", "") or ""), response_language),
+        "impact": _model_text(finding, "impact"),
         "poc": _finding_poc_from_host_validation(finding, host_validation_findings),
         "repro": str((getattr(finding, "validation_plan", None) or {}).get("command") or ""),
         "test_tool": str((getattr(finding, "validation_plan", None) or {}).get("tool") or ""),
         "test_command": str((getattr(finding, "validation_plan", None) or {}).get("command") or ""),
-        "remediation": _remediation_for_category(str(getattr(finding, "category", "") or ""), response_language),
+        "remediation": _model_text(finding, "remediation"),
         "evidence_ids": [ref.evidence_id for ref in (getattr(finding, "evidence_refs", None) or ())],
         "artifact_uris": [ref.artifact_uri for ref in (getattr(finding, "evidence_refs", None) or ()) if ref.artifact_uri],
         "verified": _candidate_verified_by_host(finding, host_validation_findings),
@@ -2519,27 +2497,62 @@ def _candidate_finding_row(
     }
 
 
-#: Empty on purpose (I6.1, 2026-09-18): the report used to carry a class -> CVSS
-#: vector table and *print it as the finding's rating*, which is the platform
-#: answering a question the model is better placed to answer from the evidence it
-#: read.  The model states `severity` (with a basis) and `cvss`; the platform keeps
-#: only the standard score -> band conversion below.  Left as an empty mapping so an
-#: unexpected caller shows up instead of silently reintroducing a table.
-_REPORT_CVSS_REFERENCE: dict[str, tuple[float, str]] = {}
+_LOOKS_NUMERIC = re.compile(r"^\d{1,2}(?:\.\d+)?$")
 
 
-def _cvss_reference_for_category(category: str, risk_level: str) -> tuple[float, str]:
-    key = str(category or "").strip().lower()
-    if key in _REPORT_CVSS_REFERENCE:
-        return _REPORT_CVSS_REFERENCE[key]
-    risk = str(risk_level or "").strip().lower()
-    if risk in {"critical", "high"}:
-        return (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N")
-    if risk in {"medium"}:
-        return (5.3, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N")
-    if risk in {"low"}:
-        return (3.1, "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N")
-    return (0.0, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N")
+def _stated_cvss(row: Mapping[str, Any]) -> tuple[float | None, str]:
+    """The CVSS this row's own producer stated, as ``(score, vector)``.
+
+    The report used to print a *class -> CVSS* table here, so a finding nobody had
+    rated arrived with a rating -- the platform answering a question the model is
+    better placed to answer from the evidence it read (I6.1).  What is left is
+    plumbing: the model's number and vector when it stated them, and ``(None, "")``
+    when it did not, which the renderer publishes as "not stated" rather than
+    filling in.
+    """
+
+    score: Any = row.get("cvss_score")
+    vector = str(row.get("cvss_vector") or "").strip()
+    raw = row.get("cvss")
+    if isinstance(raw, Mapping):
+        if score is None:
+            score = raw.get("score")
+        vector = vector or str(raw.get("vector") or "").strip()
+    elif isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        if score is None:
+            score = raw
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if "AV:" in text.upper():
+            vector = vector or text
+        elif score is None and _LOOKS_NUMERIC.match(text):
+            score = text
+    if isinstance(score, bool):
+        score = None
+    if isinstance(score, str):
+        text = score.strip()
+        score = float(text) if _LOOKS_NUMERIC.match(text) else None
+    if isinstance(score, (int, float)):
+        score = float(score)
+    else:
+        score = None
+    return score, vector
+
+
+def _model_text(source: Any, field: str) -> str:
+    """Read a content field off the row or object that *wrote* it.
+
+    Both shapes reach the report: a judgement/host row is a mapping, an ASM
+    candidate is an object.  Neither is a table, and neither is filled in when
+    the producer said nothing -- an absent field stays absent so the renderer can
+    publish "not stated by the model" instead of a platform guess.
+    """
+
+    if isinstance(source, Mapping):
+        value = source.get(field)
+    else:
+        value = getattr(source, field, "")
+    return str(value or "").strip()
 
 
 def _report_description(value: Any) -> str:
@@ -2631,12 +2644,11 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
         "l5_impact": "L5 影响验证",
     }
     row_risk_level, row_risk_basis = _risk_level_for_finding(category, row.get("risk_level"))
-    if row_risk_basis == "severity_signal" and not str(row.get("risk_level") or "").strip():
-        # A host row without any risk field is not a measured "info": fall back to
-        # the class baseline the way candidate rows do, so a validated
-        # command-injection / SQLi channel does not read as informational.
-        row_risk_level, row_risk_basis = _risk_level_for_finding(category, "")
-    cvss_score, cvss_vector = _cvss_reference_for_category(category, row_risk_level)
+    # The rating and the vector are the producer's to state.  The report used to
+    # fall back to a class baseline here -- which is why a validated
+    # command-injection row read as ``high`` even when nobody had rated it, and
+    # why the CVSS column was a table lookup rather than a measurement (I6.1).
+    cvss_score, cvss_vector = _stated_cvss(row)
     # Provenance must be explicit.  A finding produced by the deterministic
     # signal layer has no Host validation channel, so the old default labelled it
     # "Host 验证" -- the report then claimed Host verification for something the
@@ -2670,24 +2682,24 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
         "title": str(row.get("title") or ""),
         "category": category,
         "category_label": _zh_category_label(category),
-        "cwe": str(row.get("cwe") or _cwe_for_category(category)),
+        "cwe": str(row.get("cwe") or ""),
         "risk_level": row_risk_level,
         "risk_label": _zh_risk_label(row_risk_level),
         "risk_basis": row_risk_basis,
-        "cvss_reference_score": cvss_score,
-        "cvss_reference_vector": cvss_vector,
+        "cvss_score": cvss_score,
+        "cvss_vector": cvss_vector,
         "target": str(row.get("target") or ""),
         "param": str(row.get("param") or ""),
         "method": str(row.get("method") or ""),
         "description": description,
-        "impact": _impact_for_category(category, response_language),
+        "impact": str(row.get("impact") or ""),
         "poc": _report_command(row.get("poc")),
         "repro": _report_command(row.get("repro")),
         "test_tool": test_tool,
         "provenance": provenance,
         "provenance_label": provenance_label,
         "test_command": _report_command(row.get("repro")),
-        "remediation": _remediation_for_category(category, response_language),
+        "remediation": str(row.get("remediation") or ""),
         "evidence_ids": _clean_evidence_ids(row.get("evidence_refs")),
         "artifact_uris": _clean_artifact_uris(row.get("artifact_uris")),
         "evidence_notes": list(dict.fromkeys(str(x) for x in (row.get("evidence_notes") or ()))),
@@ -3251,7 +3263,7 @@ def _finding_section(
                     "finding_id": finding.finding_id,
                     "title": finding.title,
                     "category": finding.category,
-                    "cwe": _cwe_for_category(finding.category),
+                    "cwe": _model_text(finding, "cwe"),
                     "risk_level": _risk_level(finding.severity_signal),
                     "stage_cap": finding.stage_cap,
                     "target": finding.url or "",
@@ -3260,10 +3272,10 @@ def _finding_section(
                     "test_tool": str((finding.validation_plan or {}).get("tool") or ""),
                     "test_command": str((finding.validation_plan or {}).get("command") or ""),
                     "description": _finding_description(finding, response_language),
-                    "impact": _impact_for_category(finding.category, response_language),
+                    "impact": _model_text(finding, "impact"),
                     "poc": _finding_poc_from_host_validation(finding, host_validation_findings),
                     "repro": str((finding.validation_plan or {}).get("command") or ""),
-                    "remediation": _remediation_for_category(finding.category, response_language),
+                    "remediation": _model_text(finding, "remediation"),
                     "evidence_ids": [ref.evidence_id for ref in finding.evidence_refs],
                     "artifact_uris": [ref.artifact_uri for ref in finding.evidence_refs if ref.artifact_uri],
                     "verified_by_host": _candidate_verified_by_host(finding, host_validation_findings),
@@ -3481,7 +3493,7 @@ def _host_validation_findings(
                 "finding_id": finding_id,
                 "title": title,
                 "category": category,
-                "cwe": str(row.get("cwe") or _cwe_for_category(category)),
+                "cwe": str(row.get("cwe") or ""),
                 "risk_level": str(row.get("risk_level") or _derive_host_finding_risk(str(row.get("channel") or ""), category)),
                 "target": str(row.get("target") or ""),
                 "param": str(row.get("param") or ""),
@@ -3917,10 +3929,16 @@ def _enrich_host_validation_from_candidates(
         row["finding_id"] = str(getattr(matched, "finding_id", "") or "")
         row["title"] = str(getattr(matched, "title", "") or "")
         row["category"] = str(getattr(matched, "category", "") or "")
-        row["cwe"] = _cwe_for_category(str(getattr(matched, "category", "") or ""))
-        row["risk_level"], row["risk_basis"] = _risk_level_for_finding(
-            getattr(matched, "category", ""), getattr(matched, "severity_signal", "")
-        )
+        # The candidate supplies the *unit*, never the content: the row keeps the
+        # CWE and the rating its own producer stated, and only takes the matched
+        # candidate's value when the row has none.  Overwriting it here is how a
+        # model-written CWE column silently became a platform table lookup.
+        if not str(row.get("cwe") or "").strip():
+            row["cwe"] = _model_text(matched, "cwe")
+        if not str(row.get("risk_level") or "").strip():
+            row["risk_level"], row["risk_basis"] = _risk_level_for_finding(
+                getattr(matched, "category", ""), getattr(matched, "severity_signal", "")
+            )
         row["target"] = str(getattr(matched, "url", "") or "")
         row["param"] = str(getattr(matched, "param", "") or "")
         row["method"] = str(getattr(matched, "method", "") or "")
@@ -3929,7 +3947,11 @@ def _enrich_host_validation_from_candidates(
         row["title"] = _ref_human_label(refs[0]) if refs else ""
         row["category"] = ""
         row["cwe"] = ""
-        row["risk_level"] = "medium" if any("l5_impact" in ref for ref in refs) else "info"
+        # No rating is stated anywhere for this row.  It used to be invented from
+        # the proof reference's name ("l5_impact" -> medium), which published a
+        # platform rating as if the model had given one; unstated is the honest
+        # value, and the report says so.
+        row["risk_level"] = str(row.get("risk_level") or "")
         row["target"] = ""
         row["param"] = ""
         row["method"] = ""
@@ -4964,8 +4986,8 @@ def _markdown_findings_blocks(
         risk = str(item.get("risk_label") or item.get("risk_level") or "")
         category = str(item.get("category_label") or item.get("category") or "")
         cwe = str(item.get("cwe") or "")
-        cvss_score = item.get("cvss_reference_score")
-        cvss_vector = str(item.get("cvss_reference_vector") or "")
+        cvss_score = item.get("cvss_score")
+        cvss_vector = str(item.get("cvss_vector") or "")
         verified = bool(item.get("verified"))
         lines.extend([
             f"### {title}",
@@ -4976,6 +4998,10 @@ def _markdown_findings_blocks(
             lines.append(f"- 风险等级：{risk}  |  状态：{status}")
             if cvss_score is not None:
                 lines.append(f"- CVSS 3.1：{cvss_score}（{cvss_vector}）")
+            else:
+                # A rating nobody stated is published as unstated.  The platform
+                # used to fill this in from a class table (I6.1).
+                lines.append("- CVSS 3.1：未由模型声明（本 run 内已重问）")
             if cwe:
                 lines.append(f"- 类别/CWE：{category} / {cwe}")
             elif category:
@@ -4988,6 +5014,8 @@ def _markdown_findings_blocks(
                 lines.append(f"- 参数：{item.get('param')}")
             if item.get("impact"):
                 lines.append(f"- 影响：{item.get('impact')}")
+            else:
+                lines.append("- 影响：未由模型声明（本 run 内已重问）")
             # F5: the writer model's description is the row's prose; publishing it
             # is the point of the change (it was stored but never rendered).
             description = str(item.get("description") or "").strip()
@@ -5003,11 +5031,15 @@ def _markdown_findings_blocks(
                 lines.append(f"- 证据：{_numbered_evidence(list(item.get('evidence_ids'))[:8], zh=True)}")
             if item.get("remediation"):
                 lines.append(f"- 修复建议：{item.get('remediation')}")
+            else:
+                lines.append("- 修复建议：未由模型声明（本 run 内已重问）")
         else:
             status = "verified" if verified else "candidate"
             lines.append(f"- Risk: {risk} | Status: {status}")
             if cvss_score is not None:
                 lines.append(f"- CVSS 3.1: {cvss_score} ({cvss_vector})")
+            else:
+                lines.append("- CVSS 3.1: not stated by the model (re-asked inside this run)")
             if cwe:
                 lines.append(f"- Category/CWE: {category} / {cwe}")
             elif category:
@@ -5023,6 +5055,8 @@ def _markdown_findings_blocks(
                 lines.append(f"- Parameter: {item.get('param')}")
             if item.get("impact"):
                 lines.append(f"- Impact: {item.get('impact')}")
+            else:
+                lines.append("- Impact: not stated by the model (re-asked inside this run)")
             description = str(item.get("description") or "").strip()
             if description and description != str(item.get("impact") or "").strip():
                 lines.append(f"- Details: {description}")
@@ -5036,6 +5070,8 @@ def _markdown_findings_blocks(
                 lines.append(f"- Evidence: {_numbered_evidence(list(item.get('evidence_ids'))[:8], zh=False)}")
             if item.get("remediation"):
                 lines.append(f"- Remediation: {item.get('remediation')}")
+            else:
+                lines.append("- Remediation: not stated by the model (re-asked inside this run)")
         lines.append("")
     return lines
 

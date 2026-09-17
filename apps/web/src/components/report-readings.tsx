@@ -67,6 +67,7 @@ export const READING_LABEL_KEYS: Record<string, string> = {
   subagent_executed_count: "readings.subagentExecutedCount",
   subagent_never_executed_count: "readings.subagentNeverExecutedCount",
   report_ledger_consistent: "readings.reportLedgerConsistent",
+  report_fields_from_platform_count: "readings.reportFieldsFromPlatformCount",
   export_consistent: "readings.exportConsistent",
   export_all_csv_row_count: "readings.exportAllCsvRowCount",
   export_confirmed_csv_row_count: "readings.exportConfirmedCsvRowCount",
@@ -87,6 +88,7 @@ export const READING_GROUPS: { titleKey: string; keys: string[] }[] = [
       "evidence_accepted_count",
       "confirmed_finding_count",
       "finding_confirmation_ratio",
+      "report_fields_from_platform_count",
     ],
   },
   {
