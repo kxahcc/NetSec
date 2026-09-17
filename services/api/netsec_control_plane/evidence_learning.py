@@ -386,6 +386,9 @@ def suggested_learning_summary(component: str = "", version: str = "") -> str:
         sections.append(
             "已批准证据模式（仅用于验证指导，不是 CVE，也不会由 cve_lookup 返回）：\n"
             + "\n".join(pattern_lines)
+            + "\n（如果其中某条影响了你的判断，在 `source_usage` 里用 `sources: [\"experience\"]` "
+            "标注，并在 `outcome` 里写上它的名字——这样“经验被复用”才是可追溯的读数，"
+            "而不是只看它被打印过。）"
         )
     try:
         from .payload_generator import _read_learned_payloads  # noqa: PLC0415

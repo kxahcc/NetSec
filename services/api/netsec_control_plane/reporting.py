@@ -718,6 +718,9 @@ def build_engagement_report(
     metrics["claims_citing_knowledge_source_count"] = _attribution[
         "claims_citing_knowledge_source_count"
     ]
+    metrics["claims_citing_experience_source_count"] = _attribution[
+        "claims_citing_experience_source_count"
+    ]
     metrics["capability_attribution_gap"] = _attribution["capability_attribution_gap"]
     metrics["model_authored_unit_count"] = _applicability["model_authored_unit_count"]
     metrics["model_authored_unit_ratio"] = _applicability["model_authored_unit_ratio"]

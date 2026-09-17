@@ -26,7 +26,17 @@ from typing import Any
 
 #: The four places a proof may come from.  One list, so the guidance, the ledger
 #: and the report cannot drift into three vocabularies.
-SOURCE_KINDS: tuple[str, ...] = ("skill", "knowledge", "online_search", "external_mcp")
+#: ``experience`` is cross-run learning this system produced and an operator approved
+#: (the learned evidence patterns and payloads).  It is a *source of judgement* like the
+#: others, so a claim that leaned on it has to be able to say so -- otherwise "the
+#: experience was reused" is unverifiable and the reading cannot tell reuse from display.
+SOURCE_KINDS: tuple[str, ...] = (
+    "skill",
+    "knowledge",
+    "online_search",
+    "external_mcp",
+    "experience",
+)
 
 #: tool id prefix -> source kind.  Prefixes, not a table of tool names: any skill
 #: or knowledge tool the platform registers later lands in the same bucket.

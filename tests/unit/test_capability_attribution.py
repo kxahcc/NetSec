@@ -98,3 +98,20 @@ def test_nothing_loaded_is_not_a_gap_and_not_a_ratio() -> None:
     assert readout["skills_loaded_count"] == 0
     assert readout["skills_loaded_and_used_ratio"] == 0.0
     assert readout["capability_attribution_gap"] == ""
+
+
+def test_cross_run_experience_can_be_cited_and_counted() -> None:
+    """C22: "the learned pattern informed this claim" has to be a readable fact."""
+
+    from netsec_control_plane.claim_sources import normalize_source_usage
+
+    rows, unknown = normalize_source_usage(
+        [{"claim_id": "ch-1", "sources": ["experience"], "outcome": "sqlmap-pattern-3"}]
+    )
+    assert unknown == []
+    assert rows and rows[0]["sources"] == ["experience"]
+
+    readout = summarize_capability_attribution((_judged_with_sources("experience"),))
+    assert readout["claims_citing_experience_source_count"] == 1
+    # Citing the experience closes the "we retrieved and nothing cites it" gap.
+    assert readout["capability_attribution_gap"] == ""

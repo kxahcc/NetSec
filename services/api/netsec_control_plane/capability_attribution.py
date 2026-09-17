@@ -23,6 +23,8 @@ from .skill_usage import build_skill_usage
 #: The kind names ``source_usage`` uses (see ``claim_sources.SOURCE_KINDS``).
 SKILL_SOURCE_KIND = "skill"
 KNOWLEDGE_SOURCE_KIND = "knowledge"
+#: Cross-run learning this system produced and an operator approved (C22).
+EXPERIENCE_SOURCE_KIND = "experience"
 
 
 def _source_rows(events: Iterable[Any]) -> list[dict[str, Any]]:
@@ -49,12 +51,15 @@ def summarize_capability_attribution(events: Iterable[Any]) -> dict[str, Any]:
     knowledge_read = int(knowledge.get("matched_count") or 0)
     citing_skill = 0
     citing_knowledge = 0
+    citing_experience = 0
     for row in rows:
         sources = {str(item) for item in (row.get("sources") or ())}
         if SKILL_SOURCE_KIND in sources:
             citing_skill += 1
         if KNOWLEDGE_SOURCE_KIND in sources:
             citing_knowledge += 1
+        if EXPERIENCE_SOURCE_KIND in sources:
+            citing_experience += 1
 
     def _ratio(cited: int, loaded: int) -> float:
         """Share of the run's *loads* that ended in at least one citing claim.
@@ -71,7 +76,9 @@ def summarize_capability_attribution(events: Iterable[Any]) -> dict[str, Any]:
         return round(min(1.0, cited / loaded), 4)
 
     gap = ""
-    if (skills_loaded or knowledge_read) and not (citing_skill or citing_knowledge):
+    if (skills_loaded or knowledge_read) and not (
+        citing_skill or citing_knowledge or citing_experience
+    ):
         # The shape that used to look identical to "the capability layer worked":
         # retrievals happened, nothing cites them.
         gap = "loaded_but_never_cited"
@@ -80,12 +87,15 @@ def summarize_capability_attribution(events: Iterable[Any]) -> dict[str, Any]:
         "knowledge_retrieved_count": knowledge_read,
         "claims_citing_skill_source_count": citing_skill,
         "claims_citing_knowledge_source_count": citing_knowledge,
+        # C22: "the learned pattern informed this claim" -- the reuse reading.
+        "claims_citing_experience_source_count": citing_experience,
         "skills_loaded_and_used_ratio": _ratio(citing_skill, skills_loaded),
         "knowledge_retrieved_and_used_ratio": _ratio(citing_knowledge, knowledge_read),
         "capability_attribution_gap": gap,
         "capability_attribution_readable": (
             f"skills_loaded={skills_loaded} knowledge_read={knowledge_read} "
-            f"claims_citing_skill={citing_skill} claims_citing_knowledge={citing_knowledge}"
+            f"claims_citing_skill={citing_skill} claims_citing_knowledge={citing_knowledge} "
+            f"claims_citing_experience={citing_experience}"
             + (f" gap={gap}" if gap else "")
         ),
     }
