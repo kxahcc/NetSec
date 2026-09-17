@@ -423,6 +423,10 @@ def build_engagement_agent_framework_state(
         metadata={
             "source": "control_plane_event_sourced_bridge",
             "obligation_summary": _obligation_summary(events),
+            "obligation_summary_source": {
+                "publisher": "framework_state_builder",
+                "events": len(events),
+            },
             "model_routing_enabled": bool(model_routing_enabled),
             "model_next_proposal": "",
             "mission_id": resolved_mission_id,
@@ -1155,7 +1159,17 @@ def _obligation_progress_refresher(*, store: ControlPlaneStore, engagement_id: s
 
         events = store.list_events(engagement_id)
         summary = obligation_summary_from_events(events)
-        return {"metadata": {"obligation_summary": summary}}
+        return {
+            "metadata": {
+                "obligation_summary": summary,
+                # Provenance: a reader has to be able to tell "nothing was enumerated"
+                # from "this reading was derived from nothing".
+                "obligation_summary_source": {
+                    "publisher": "obligation_progress_refresher",
+                    "events": len(events),
+                },
+            }
+        }
 
     return refresh
 
