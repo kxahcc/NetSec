@@ -566,3 +566,127 @@ def obligations_from_judgements(
             }
         )
     return ObligationLedger.from_items(items)
+
+
+#: The event the platform already records when targets are chosen for disposition.
+SELECTION_EVENT_TYPE = "targets.selected"
+
+
+def _event_type_of(event: Any) -> str:
+    if isinstance(event, Mapping):
+        return str(event.get("event_type") or "")
+    return str(getattr(event, "event_type", "") or "")
+
+
+def _event_payload(event: Any) -> Mapping[str, Any]:
+    payload: Any = None
+    if isinstance(event, Mapping):
+        payload = event.get("payload")
+    else:
+        payload = getattr(event, "payload", None)
+    return payload if isinstance(payload, Mapping) else {}
+
+
+def selections_from_events(events: Iterable[Any]) -> dict[str, Any]:
+    """Read the recorded target-selection decisions and flag duplicate decisions.
+
+    The platform already writes a selection event; this adapter reads it (no new
+    store) and answers the one question that used to be unanswerable: *was the
+    same batch of targets decided twice?*  Two decisions over the same target set
+    and lanes, neither superseding the other, are a defect -- a run must decide a
+    batch once, and may append a later decision only by superseding.
+    """
+
+    selections: list[SelectionRecord] = []
+    duplicates: list[dict[str, Any]] = []
+    for event in events or ():
+        if _event_type_of(event) != SELECTION_EVENT_TYPE:
+            continue
+        payload = _event_payload(event)
+        targets = _strings(
+            payload.get("asset_ids") or payload.get("targets") or payload.get("selected")
+        )
+        lanes = _strings(payload.get("lanes") or payload.get("lane") or payload.get("mode"))
+        if not targets:
+            continue
+        record = SelectionRecord.build(
+            targets=targets,
+            lanes=lanes,
+            reason=str(payload.get("reason") or payload.get("selection_reason") or ""),
+            source=str(payload.get("source") or ("operator" if payload.get("operator_id") else "auto")),
+            operator_id=str(payload.get("operator_id") or ""),
+            supersedes=str(payload.get("supersedes") or ""),
+        )
+        for earlier in selections:
+            if record.is_duplicate_of(earlier):
+                duplicates.append(
+                    {
+                        "selection_id": record.selection_id,
+                        "duplicates_selection_id": earlier.selection_id,
+                        "targets": list(record.targets),
+                        "reason": record.reason,
+                    }
+                )
+                break
+        selections.append(record)
+    return {
+        "schema_version": "netsec.selections/1",
+        "selection_count": len(selections),
+        "selections": [record.to_payload() for record in selections],
+        "duplicate_count": len(duplicates),
+        "duplicates": duplicates,
+    }
+
+
+#: Hypothesis lifecycle -> obligation status.  "Refuted" only carries over when the
+#: hypothesis records evidence; otherwise it is an unresolved attempt, not a proof
+#: that the class is absent.
+_HYPOTHESIS_STATUS_MAP: dict[str, str] = {
+    "proposed": STATUS_PENDING,
+    "testing": STATUS_PENDING,
+    "confirmed": STATUS_ACCEPTED,
+    "refuted": STATUS_REFUTED,
+    "abandoned": STATUS_NOT_ATTEMPTED,
+    "dropped": STATUS_NOT_ATTEMPTED,
+}
+
+
+def obligations_from_hypotheses(hypothesis_ledger: Any, *, domain: str = "") -> ObligationLedger:
+    """Adopt the hypotheses' lifecycle as obligations (a legal source, not a store).
+
+    A hypothesis is how the model proposes something the enumeration did not
+    reach; each (unit x class) it names becomes an obligation that must reach a
+    terminal state.  The hypothesis ledger stays the record of *why* the idea
+    existed; this adapter only expresses it in the obligation identity space.
+    """
+
+    records = getattr(hypothesis_ledger, "records", None)
+    if not isinstance(records, Mapping):
+        return ObligationLedger()
+    items: list[dict[str, Any]] = []
+    for hypothesis_id, record in records.items():
+        claim_class = str(getattr(record, "claim_class", "") or "").strip()
+        target = str(getattr(record, "target_binding", "") or "").strip()
+        if not claim_class or not target:
+            continue
+        status = str(getattr(record, "status", "") or "proposed").strip().lower()
+        is_url = "://" in target
+        key = ObligationKey.build(
+            domain=domain or ("web" if is_url else "host"),
+            unit_kind="endpoint" if is_url else "service",
+            claim_class=claim_class,
+            endpoint=target,
+        )
+        items.append(
+            {
+                "key": key,
+                "origin": "hypothesis",
+                "hypothesis_id": str(hypothesis_id),
+                "created_from": str(hypothesis_id),
+                "status": _HYPOTHESIS_STATUS_MAP.get(status, STATUS_PENDING),
+                "evidence_refs": list(getattr(record, "evidence_refs", ()) or ()),
+                "reason": str(getattr(record, "reason", "") or ""),
+                "decided_by": "hypothesis_ledger",
+            }
+        )
+    return ObligationLedger.from_items(items)

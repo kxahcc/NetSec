@@ -259,6 +259,93 @@ def test_the_obligation_ledger_reads_the_existing_verdicts_instead_of_a_second_s
     assert record.decided_by == "host_evidence_judge"
 
 
+def test_selections_are_read_from_recorded_events_and_duplicates_are_flagged() -> None:
+    """selection 的读写通道：读既有 `targets.selected` 事件，并检出重复决定。"""
+
+    from netsec_control_plane.obligations import selections_from_events
+
+    class _Event:
+        def __init__(self, event_type, payload):
+            self.event_type = event_type
+            self.payload = payload
+
+    events = (
+        _Event("targets.selected", {"asset_ids": ["site", "login"], "reason": "mapping says single site", "source": "auto"}),
+        _Event("targets.selected", {"asset_ids": ["login", "site"], "reason": "fallback selection", "source": "auto"}),
+        _Event("targets.selected", {"asset_ids": ["site", "upload"], "reason": "new endpoint found", "supersedes": "selection:x"}),
+        _Event("assets.approved", {"asset_ids": ["site"]}),
+    )
+    readings = selections_from_events(events)
+
+    assert readings["selection_count"] == 3, "只读选择事件，别的类型不掺进来"
+    assert readings["duplicate_count"] == 1, "同一批目标的第二次决定必须被点名"
+    assert readings["duplicates"][0]["targets"] == ["login", "site"], "集合语义：顺序不同仍是同一批"
+    assert readings["selections"][1]["reason"] == "fallback selection"
+
+
+def test_hypotheses_become_obligations_with_their_lifecycle() -> None:
+    """假设台账 → 义务：先提议的是 pending；被证实的要带证据才算确认。"""
+
+    from netsec_control_plane.obligations import obligations_from_hypotheses
+
+    class _Hypothesis:
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+
+    class _HypothesisLedger:
+        def __init__(self, records):
+            self.records = records
+
+    ledger = _HypothesisLedger(
+        {
+            "hyp-1": _Hypothesis(
+                hypothesis_id="hyp-1",
+                claim="low-privilege user may reach the admin page",
+                target_binding="http://h/security.php",
+                claim_class="access_control",
+                status="proposed",
+                reason="",
+            ),
+            "hyp-2": _Hypothesis(
+                hypothesis_id="hyp-2",
+                claim="id parameter is injectable",
+                target_binding="http://h/item?id=1",
+                claim_class="sqli",
+                status="confirmed",
+                evidence_refs=("ev_tool_3",),
+                reason="judgement accepted",
+            ),
+            "hyp-3": _Hypothesis(
+                hypothesis_id="hyp-3",
+                claim="maybe upload filter bypass",
+                target_binding="http://h/upload.php",
+                claim_class="file_upload",
+                status="refuted",
+                reason="tried three extensions, all rejected",
+            ),
+        }
+    )
+    obligations = obligations_from_hypotheses(ledger)
+
+    assert obligations.total == 3
+    proposed = next(
+        record for record in obligations.records.values() if record.hypothesis_id == "hyp-1"
+    )
+    assert proposed.status == STATUS_PENDING and proposed.origin == "hypothesis"
+
+    confirmed = next(
+        record for record in obligations.records.values() if record.hypothesis_id == "hyp-2"
+    )
+    assert confirmed.status == STATUS_ACCEPTED and confirmed.evidence_refs == ("ev_tool_3",)
+
+    # "tried and it did not work" is not a reproducible counterexample.
+    refuted = next(
+        record for record in obligations.records.values() if record.hypothesis_id == "hyp-3"
+    )
+    assert refuted.status == STATUS_INCONCLUSIVE
+    assert "counterexample" in refuted.missing
+
+
 def test_the_same_obligation_has_the_same_id_across_runs() -> None:
     """方差的地基：同一目标两次 run 里，同一 (单元 × 类别) 必须得到同一个 id。"""
 
