@@ -8,8 +8,8 @@ split that makes sense is the other way round:
 * **the skeleton** -- what any proof has to satisfy, true for every class on every
   target -- belongs in every prompt, because a worker that cannot tell a proof from a
   claim will produce claims;
-* **the threshold table** (``coverage_depths``: class -> required depth) stays on the
-  judging side, where it is applied.  Publishing it would invite a worker to argue
+* **the threshold table** (class -> the evidence shapes that carry a verdict) stays on
+  the judging side, where it is applied.  Publishing it would invite a worker to argue
   with the gate instead of producing evidence.
 
 This module is the single source for the skeleton; ``coverage_guidance`` used to hold

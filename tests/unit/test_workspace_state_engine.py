@@ -12,7 +12,6 @@ from netsec_control_plane.workspace_state_engine import (
     check_completion,
     evaluate_state,
     legal_next_phases,
-    required_depth_for,
     workspace_completion_advisory,
     workspace_completion_advisory_from_state,
 )
@@ -49,8 +48,12 @@ class _FakeRecord:
         self.status = status
         self.accepted = accepted
         self.accepted_finding = accepted_finding
+        self.accepted_finding_gap = ""
         self.evidence_refs = evidence_refs
         self.missing = missing
+        self.target = ""
+        self.reason = ""
+        self.source = ""
 
 
 class _FakeLedger:
@@ -76,12 +79,6 @@ def _state():
 def test_legal_next_phases():
     assert legal_next_phases(DEFS, "recon") == ("hypothesis", "validation", "reporting")
     assert legal_next_phases(DEFS, "finalize") == ()
-
-
-def test_required_depth_for():
-    assert required_depth_for(DEFS, "standard", "sqli") == "l4_control"
-    assert required_depth_for(DEFS, "standard", "command_injection") == "l5_impact"
-    assert required_depth_for(DEFS, "quick", "sqli") == "evidence_only"
 
 
 def test_check_completion_needs_a_verdict_not_a_depth():
@@ -407,11 +404,13 @@ def test_build_workspace_state_projects_evidence_bound_refutations_from_metadata
     assert channel is not None
     assert channel.status == "refuted"
 def test_channel_terminal_states_classify_every_open_channel() -> None:
-    """P2 invariant: no channel may stay in "found it" limbo.
+    """No channel may stay in "found it" limbo -- and the verdict comes from the ledger.
 
-    The 2026-09-13 run ended with 32 candidate channels against 11 evidence
-    refs; the report could not say which channel had which verdict.  Every
-    channel now resolves to confirmed / refuted / unresolved(+reason).
+    The terminal-state reading used to classify a channel from its own object
+    (``status`` + ``validation_depth`` + a class -> depth table).  It is now a view
+    over the judgement ledger: confirmed / refuted / unresolved, each with the
+    reason (or the ``missing`` list) the ledger itself recorded.  A channel the
+    ledger never judged is ``no_verdict``, whatever its object claims.
     """
 
     from netsec_control_plane.workspace_state import REFUTED
@@ -452,19 +451,39 @@ def test_channel_terminal_states_classify_every_open_channel() -> None:
         },
     )
 
-    report = channel_terminal_states(state, DEFS)
+    ledger = _FakeLedger(
+        {
+            "confirmed_ok": _FakeRecord(
+                status="accepted", accepted=True, accepted_finding=True, evidence_refs=("ev:sqli-1",)
+            ),
+            "refuted_ok": _FakeRecord(
+                status="refuted", accepted=False, accepted_finding=False, evidence_refs=("ev:xss-negative",)
+            ),
+            "too_shallow": _FakeRecord(
+                status="needs_evidence",
+                accepted=False,
+                accepted_finding=False,
+                missing=("insufficient_evidence_shape",),
+                evidence_refs=("ev:rce-1",),
+            ),
+        }
+    )
+    report = channel_terminal_states(state, DEFS, ledger=ledger)
     by_id = {row["channel_id"]: row for row in report["channels"]}
 
     assert by_id["confirmed_ok"]["terminal_state"] == "confirmed"
     assert by_id["confirmed_ok"]["terminal_reason"] == ""
     assert by_id["refuted_ok"]["terminal_state"] == "refuted"
+    # A channel object saying "confirmed with evidence" is still not a verdict.
     assert by_id["confirmed_no_evidence"]["terminal_state"] == "unresolved"
-    assert by_id["confirmed_no_evidence"]["terminal_reason"] == "confirmed_without_evidence_ref"
+    assert by_id["confirmed_no_evidence"]["terminal_reason"] == "no_verdict"
+    assert by_id["confirmed_no_evidence"]["missing"] == ["verdict"]
     assert by_id["still_candidate"]["terminal_state"] == "unresolved"
-    assert by_id["still_candidate"]["terminal_reason"].startswith("channel_status candidate")
-    assert "below required l4_control" in by_id["still_candidate"]["terminal_reason"]
+    assert by_id["still_candidate"]["terminal_reason"] == "no_verdict"
     assert by_id["too_shallow"]["terminal_state"] == "unresolved"
-    assert "below required l5_impact" in by_id["too_shallow"]["terminal_reason"]
+    assert by_id["too_shallow"]["terminal_reason"] == "ledger_needs_evidence"
+    assert by_id["too_shallow"]["missing"] == ["insufficient_evidence_shape"]
+    assert all("required_depth" not in row for row in report["channels"])
 
     assert report["channel_count"] == 5
     assert (report["confirmed"], report["refuted"], report["unresolved"]) == (1, 1, 3)
@@ -540,11 +559,12 @@ def test_an_unclassified_channel_is_not_held_to_a_class_specific_depth() -> None
     )
 
     terminal = channel_terminal_states(state, DEFS)["channels"][0]
-    assert terminal["required_depth"] == "evidence_only", (
-        "no *class-specific* demand can be justified; the generic floor is the "
-        "weakest one, never the profile default"
-    )
+    # No verdict in the ledger: the channel is a blind spot with a named gap, and
+    # the class gap is counted separately rather than turned into a requirement.
     assert terminal["terminal_state"] == "unresolved"
+    assert terminal["terminal_reason"] == "no_verdict"
+    assert terminal["missing"] == ["verdict"]
+    assert "required_depth" not in terminal
     assert channel_terminal_states(state, DEFS)["channels_without_class"] == 1
 
     # The completion gate no longer speaks about classes or depths at all: with
@@ -574,10 +594,12 @@ def test_an_unclassified_channel_is_not_held_to_a_class_specific_depth() -> None
     assert ready is True and blockers == ()
 
 
-def test_the_shipped_depth_table_does_not_escalate_an_unknown_class() -> None:
-    """The shipped config is what production reads (r12/r13: ``standard.default``
-    applied to ``unclassified`` and demanded ``l4_control``, a depth no web-led
-    lane can produce).  Known classes keep their designed depths.
+def test_the_shipped_host_state_machine_has_no_depth_table() -> None:
+    """The shipped config must not carry a class -> depth table any more.
+
+    Reading it is what made an unknown class inherit ``l4_control``; the config
+    itself is now the place that would silently restore that behaviour, so the
+    shipped file is asserted directly.
     """
 
     from pathlib import Path
@@ -587,8 +609,5 @@ def test_the_shipped_depth_table_does_not_escalate_an_unknown_class() -> None:
     definitions = load_definitions(
         Path(__file__).resolve().parents[2] / "configs" / "host-state-machine.yaml"
     )
-    for profile in ("quick", "standard", "full"):
-        assert required_depth_for(definitions, profile, "unclassified") == "evidence_only"
-    assert required_depth_for(definitions, "standard", "command_injection") == "l5_impact"
-    assert required_depth_for(definitions, "standard", "upload") == "l5_impact"
-    assert required_depth_for(definitions, "standard", "sqli") == "l4_control"
+    assert "coverage_depths" not in definitions
+    assert "default_coverage_depth" not in definitions

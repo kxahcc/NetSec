@@ -3731,7 +3731,7 @@ def _attach_ledger_records(
                 # downgraded with a specific one instead of reading as confirmed.
                 "ledger_binding_gap": record.accepted_finding_gap if record is not None else "",
                 "ledger_depth": record.depth if record is not None else "",
-                "ledger_missing": list(record.missing) if record is not None else [],
+                "missing": list(record.missing) if record is not None else [],
                 "ledger_reason": record.reason if record is not None else "",
             }
         )
@@ -3791,7 +3791,7 @@ def _rows_for_ledger_only_claims(
                 "ledger_claim_kind": record.claim_kind,
                 "ledger_status": record.status,
                 "ledger_depth": record.depth,
-                "ledger_missing": list(record.missing),
+                "missing": list(record.missing),
                 "ledger_reason": record.reason,
             }
         )

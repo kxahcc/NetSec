@@ -30,32 +30,12 @@ evidence_promotion:
   l4_control: confirmed
   l5_impact: confirmed
 
-coverage_depths:
-  quick:
-    default: evidence_only
-    command_injection: l4_control
-    sqli: l4_control
-    upload: l4_control
-    lfi: l4_control
-    # An unknown class is a *classification* gap, not a demand for a control
-    # pair.  Inheriting ``default`` here made "we do not know what this channel
-    # is" the strictest possible requirement, so a web-led channel could never
-    # close (measured on r12/r13 2026-09-16: every registered channel sat at
-    # required_depth=l4_control with status not_attempted, and no finding was
-    # ever accepted).  The engine separately refuses to *confirm* a channel whose
-    # class is unknown, so this floor cannot manufacture confirmations.
-    unclassified: evidence_only
-  standard:
-    default: l4_control
-    command_injection: l5_impact
-    upload: l5_impact
-    unclassified: evidence_only
-  full:
-    default: l5_impact
-    unclassified: evidence_only
-
-default_coverage_depth: standard
-
+# NOTE (2026-09-17): the former class -> depth table and its profile selector are
+# gone.  The completion gate and the terminal-state reading now ask the judgement
+# ledger one question -- is there a verdict, and if not what is missing -- so the
+# burden of proof for a class lives in ``configs/evidence-standards.yaml`` (judge
+# side only).  A depth table here made "we could not classify this" the strictest
+# requirement there is, and it measured bookkeeping instead of evidence.
 budget_defaults:
   max_turns: 48
   max_tokens: null

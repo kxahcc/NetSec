@@ -20,9 +20,7 @@ from .workspace_state import (
     CONFIRMED,
     DEGRADED,
     REFUTED,
-    VALIDATION_EVIDENCE_ONLY,
     VALIDATION_NONE,
-    _VALIDATION_DEPTH_RANK,
     Channel,
     WorkspaceState,
     apply_event,
@@ -146,20 +144,6 @@ from netsec_agent_framework.graph_semantics import (  # noqa: E402
 )
 
 
-def required_depth_for(
-    definitions: Mapping[str, Any],
-    coverage_depth: str,
-    category: str,
-) -> str:
-    coverage = definitions.get("coverage_depths") or {}
-    profile = coverage.get(coverage_depth) or coverage.get(
-        definitions.get("default_coverage_depth") or "standard"
-    ) or {}
-    if not isinstance(profile, dict):
-        return profile or VALIDATION_NONE
-    return str(profile.get(category) or profile.get("default") or VALIDATION_NONE)
-
-
 def class_is_known(category: Any) -> bool:
     """True when the channel actually declared a vulnerability class.
 
@@ -170,70 +154,6 @@ def class_is_known(category: Any) -> bool:
 
     text = str(category or "").strip()
     return bool(text) and text.lower() != UNCLASSIFIED
-
-
-def unclassified_depth_floor(
-    definitions: Mapping[str, Any],
-    coverage_depth: str,
-) -> str:
-    """The depth demanded of a channel whose class nobody declared.
-
-    Review 02 §4.2: an unknown class is judged by the *generic* standard -- the
-    model states the threshold that would decide it and the meta-rules check it
-    -- so the floor here is "evidence only", never the profile's ``default``.
-    Publishing the default made "we do not know what this is" the strictest
-    requirement in the table (r12/r13: every registered channel sat at
-    ``required_depth=l4_control`` and nothing could ever close).
-
-    The shipped profiles name ``unclassified`` explicitly.  A profile that does
-    not still gets ``evidence_only`` rather than the default, so the property
-    holds for every config instead of only the one we happen to ship.
-    """
-
-    coverage = definitions.get("coverage_depths") or {}
-    profile = (
-        coverage.get(coverage_depth)
-        or coverage.get(definitions.get("default_coverage_depth") or "standard")
-        or {}
-    )
-    if isinstance(profile, Mapping):
-        explicit = str(profile.get(UNCLASSIFIED) or "").strip()
-        if explicit:
-            return explicit
-    return VALIDATION_EVIDENCE_ONLY
-
-
-def _channel_required_depth(
-    definitions: Mapping[str, Any],
-    coverage_depth: str,
-    channel: Channel,
-) -> str:
-    """The depth a channel owes: its declared class, else the generic floor."""
-
-    if channel.required_depth and channel.required_depth != VALIDATION_NONE:
-        return channel.required_depth
-    if class_is_known(channel.category):
-        return required_depth_for(definitions, coverage_depth, channel.category)
-    return unclassified_depth_floor(definitions, coverage_depth)
-
-
-def _channel_ready(channel: Channel, required_depth: str) -> bool:
-    # Refuted/degraded are terminal only when they are evidence-backed; otherwise
-    # an unverified negative can be used to close coverage without probing.
-    if channel.status in (REFUTED, DEGRADED):
-        return bool(channel.evidence_refs or (channel.status == DEGRADED and channel.degraded_reason))
-    if channel.status != CONFIRMED:
-        return False
-    # A confirmation has to point at the evidence it rests on.  The ledger path
-    # already guarantees this (acceptance requires a target-bound ref); requiring
-    # it here too keeps the legacy bookkeeping path from closing a run on a bare
-    # ``status: confirmed``, which is what the terminal-state reading has always
-    # refused ("confirmed_without_evidence_ref").
-    if not channel.evidence_refs:
-        return False
-    current_rank = _VALIDATION_DEPTH_RANK.get(channel.validation_depth, 0)
-    required_rank = _VALIDATION_DEPTH_RANK.get(required_depth, 0)
-    return current_rank >= required_rank
 
 
 def check_completion(
@@ -335,57 +255,18 @@ def channel_terminal_states(
     projection becomes visible instead of silently shrinking the denominator.
     """
 
-    coverage_depth = state.coverage_depth or str(
-        definitions.get("default_coverage_depth") or "standard"
-    )
     rows: list[dict[str, Any]] = []
     ledger_judged = 0
     registered_unjudged = 0
     class_gap = 0
     for channel in state.channels.values():
-        # A channel whose class nobody declared is a *classification* gap, not a
-        # demand for a control pair.  Publishing the profile default here made
-        # "class unknown" the strictest requirement there is (r12/r13: every
-        # registered channel required l4_control while no web-led lane can ever
-        # produce a control pair, so nothing could close).  The floor is
-        # therefore "evidence only" (review 02 §4.2: the generic standard), and
-        # the gap is *counted* below instead of being turned into a stricter
-        # requirement -- a missing label must never be what loses a finding.
-        class_known = class_is_known(channel.category)
-        required = _channel_required_depth(definitions, coverage_depth, channel)
-        if not class_known:
-            class_gap += 1
         evidence_refs = [str(ref) for ref in (channel.evidence_refs or []) if str(ref).strip()]
-        reason = ""
-        terminal = UNRESOLVED_TERMINAL
-        if channel.status == CONFIRMED:
-            if not evidence_refs:
-                reason = "confirmed_without_evidence_ref"
-            elif _validation_depth_rank(channel.validation_depth) < _validation_depth_rank(required):
-                reason = (
-                    f"validation_depth {channel.validation_depth or VALIDATION_NONE} "
-                    f"below required {required or VALIDATION_NONE}"
-                )
-            else:
-                terminal = CONFIRMED_TERMINAL
-                if not class_known:
-                    # Confirmed on the generic standard: the evidence decided it,
-                    # the missing label stays visible as a gap.
-                    reason = "class_unknown_generic_standard"
-        elif channel.status == REFUTED:
-            if evidence_refs:
-                terminal = REFUTED_TERMINAL
-            else:
-                reason = "refuted_without_evidence_ref"
-        elif channel.status == DEGRADED:
-            reason = channel.degraded_reason or "degraded_without_reason"
-        else:
-            reason = f"channel_status {channel.status or CANDIDATE} is not a verdict"
-            if _validation_depth_rank(channel.validation_depth) < _validation_depth_rank(required):
-                reason += (
-                    f"; validation_depth {channel.validation_depth or VALIDATION_NONE} "
-                    f"below required {required or VALIDATION_NONE}"
-                )
+        if not class_is_known(channel.category):
+            # A classification gap is a *reading*, never a requirement: the
+            # verdict comes from the evidence, and the missing label is counted.
+            class_gap += 1
+        # Without a ledger record the channel has no verdict yet.  The channel
+        # object's own status/depth is bookkeeping; it is never a verdict.
         rows.append(
             {
                 "channel_id": channel.channel_id,
@@ -393,12 +274,11 @@ def channel_terminal_states(
                 "target": channel.target,
                 "status": channel.status,
                 "validation_depth": channel.validation_depth,
-                "required_depth": required,
-                "terminal_state": terminal,
-                "terminal_reason": reason,
-                "verdict_source": "legacy",
+                "terminal_state": UNRESOLVED_TERMINAL,
+                "terminal_reason": "no_verdict",
+                "verdict_source": "none",
                 "ledger_status": "",
-                "ledger_missing": [],
+                "missing": ["verdict"],
                 # A channel with no ledger record is a blind spot: nothing has
                 # judged it, so its unresolved state is bookkeeping, not a
                 # verdict.  Counted so the gap is visible instead of silent.
@@ -417,7 +297,7 @@ def channel_terminal_states(
             row = rows[-1]
             row["ledger_record_missing"] = False
             row["ledger_status"] = record.status
-            row["ledger_missing"] = list(record.missing)
+            row["missing"] = list(record.missing)
             # F70: the ledger is the source that knows the binding.  The channel
             # registry may hold neither a target nor a ref while the record
             # derived them (F36② / declared-target transfer), and a projection
@@ -497,12 +377,7 @@ def channel_terminal_states(
         "missing_terminal_state_count": len(missing),
         "missing_terminal_state": missing,
         "terminal_without_evidence": without_evidence,
-        "coverage_depth": coverage_depth,
     }
-
-
-def _validation_depth_rank(value: Any) -> int:
-    return _VALIDATION_DEPTH_RANK.get(str(value or VALIDATION_NONE).strip().lower(), 0)
 
 
 def _ledger_record_for_channel(ledger: Any, channel: Channel) -> Any:
@@ -832,9 +707,8 @@ def workspace_completion_advisory_from_state(
                 {
                     "channel_id": problem,
                     "status": "candidate",
-                    "validation_depth": VALIDATION_NONE,
-                    "required_depth": VALIDATION_NONE,
                     "reason": "model_channel_without_identity",
+                    "missing": ["channel_identity"],
                 }
                 for problem in registration_problems
             ),

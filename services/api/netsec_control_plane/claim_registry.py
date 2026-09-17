@@ -14,9 +14,8 @@ Before this module the second answer was parsed out of the id string:
 ``work_order:wo-info-disclosure-root-redirect`` to ``open_redirect`` purely
 because the substring ``redirect`` appears in it, and mapped every id it did not
 recognise to ``other``.  That is the same defect class the hint vocabulary was
-deleted for -- a *name* deciding a class -- and it leaked into a criterion
-(``required_depth_for`` looks the category up to pick the required depth), so
-renaming a claim silently changed how deeply it had to be validated.
+deleted for -- a *name* deciding a class -- and it leaked into a criterion:
+renaming a claim silently changed how deeply it was required to be validated.
 
 The only sources here are the structured objects the producers already write
 into the same payload (``metadata.agent_work_orders`` and friends).  Nothing in

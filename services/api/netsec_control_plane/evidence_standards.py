@@ -1,9 +1,9 @@
 """The per-class evidence standard, loaded from one data file.
 
-Why a module and not a table in code: the threshold used to live in
-``configs/host-state-machine.yaml`` as ``coverage_depths``
--- three profiles, four named classes, everything else ``default: l4_control`` --
-and it was consumed by the *completion* path.  That is three deviations at once:
+Why a module and not a table in code: the threshold used to live in the host state
+machine config, as three profiles with four named classes and a blanket default of
+``l4_control`` for everything else -- and it was consumed by the *completion*
+path.  That is three deviations at once:
 
 * too coarse: it could not say "this is a horizontal access-control claim and it
   is missing the second identity's view";
