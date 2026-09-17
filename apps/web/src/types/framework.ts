@@ -230,6 +230,10 @@ export interface ObligationRow {
   reason?: string;
   origin?: string;
   created_from?: string;
+  /** Provenance the ledger keeps on every row: which lead or batch decided it. */
+  hypothesis_id?: string;
+  selection_id?: string;
+  decided_by?: string;
   risk_level?: string;
 }
 
