@@ -44,11 +44,65 @@ def _finding(category, cwe, title, poc, repro=""):
     }
 
 
-def test_extract_payload_candidates_category_level():
-    assert any("' AND" in p or "--" in p for p in el._extract_payload_candidates("sqli", "curl http://x/?id=1%27 AND %271%27=%271", ""))
-    assert any("<script" in p for p in el._extract_payload_candidates("xss", "curl http://x/?name=%3Cscript%3Ealert(1)%3C%2Fscript%3E", ""))
-    assert any(";" in p for p in el._extract_payload_candidates("command_injection", "curl -d ip=127.0.0.1;id http://x/exec/", ""))
-    assert any("etc/passwd" in p.lower() or ".." in p for p in el._extract_payload_candidates("lfi", "curl http://x/fi/?page=../../etc/passwd", ""))
+def test_the_model_names_the_payload_and_the_platform_only_checks_it():
+    """I6.5: the extractor is the model reading the proof, not a per-class table.
+
+    The counter-example the ledger names: a real SQL injection sent as ``user=`` was
+    invisible to the old per-class extraction (SQLi looked for ``id=``), so nothing was
+    learned from a proof that plainly carried a payload.
+    """
+
+    finding = _finding(
+        "sqli",
+        "CWE-89",
+        "SQL injection in user",
+        "curl -s 'http://x/?user=1%27%20AND%20%271%27=%271'",
+    )
+    seen: list[dict] = []
+
+    def extractor(packet):
+        seen.append(dict(packet))
+        return [
+            {
+                "value": "1' AND '1'='1",
+                "parameter": "user",
+                "evidence_ref": "ev_1",
+                "why": "the boolean pair flipped the row set",
+            }
+        ]
+
+    rows, reasons = el.extract_payload_declarations(finding, extractor=extractor)
+    assert reasons == []
+    assert rows and rows[0]["parameter"] == "user"
+    assert rows[0]["value"] == "1' AND '1'='1"
+    # The model was handed the recorded proof text, not a list of parameter names.
+    assert "user=" in seen[0]["poc"]
+
+
+def test_a_declaration_the_proof_does_not_support_is_named_not_stored():
+    finding = _finding("sqli", "CWE-89", "SQL injection", "curl -s 'http://x/?user=1'")
+    rows, reasons = el.extract_payload_declarations(
+        finding,
+        extractor=lambda _packet: [
+            {"value": "union select 1,2", "parameter": "user", "evidence_ref": "", "why": ""}
+        ],
+    )
+    assert rows == []
+    assert "payload_declaration_value_not_in_recorded_proof" in reasons
+
+
+def test_no_extractor_is_a_named_gap_not_a_silent_zero():
+    finding = _finding("sqli", "CWE-89", "SQL injection", "curl -s 'http://x/?user=1'")
+    rows, reasons = el.extract_payload_declarations(finding, extractor=None)
+    assert rows == []
+    assert reasons == ["payload_extraction_gap:no_model"]
+
+
+def test_a_proof_with_no_payload_is_an_answer_not_a_gap():
+    finding = _finding("info_disclosure", "CWE-200", "config backup", "curl -s http://x/config.bak")
+    rows, reasons = el.extract_payload_declarations(finding, extractor=lambda _packet: [])
+    assert rows == []
+    assert reasons == ["payload_extraction_gap:model_declared_no_payload"]
 
 
 def test_distill_writes_pattern_and_payload_candidates(tmp_store, monkeypatch):
@@ -60,14 +114,49 @@ def test_distill_writes_pattern_and_payload_candidates(tmp_store, monkeypatch):
         _finding("sqli", "CWE-89", "SQL 注入（布尔差异）", "curl http://x/?id=1' AND '1'='1 -- -", "id=1 vs id=1' AND '1'='2"),
         _finding("command_injection", "CWE-78", "命令注入", "curl -d ip=127.0.0.1;id http://x/exec/", "uid=33"),
     ]
-    added = el.distill_evidence_learned(engagement_id="eng_test", host_run=run, findings=findings)
-    assert added >= 2
+    declared = {
+        "curl http://x/?id=1' AND '1'='1 -- -": [
+            {"value": "1' AND '1'='1 -- -", "parameter": "id", "evidence_ref": "ev_1", "why": "boolean pair"}
+        ],
+        "curl -d ip=127.0.0.1;id http://x/exec/": [
+            {"value": "127.0.0.1;id", "parameter": "ip", "evidence_ref": "ev_1", "why": "command ran"}
+        ],
+    }
+
+    def extractor(packet):
+        return declared.get(packet["poc"], [])
+
+    outcome = el.distill_evidence_learned(
+        engagement_id="eng_test", host_run=run, findings=findings, payload_extractor=extractor
+    )
+    assert outcome.added >= 2
+    assert outcome.payloads_declared == 2
+    assert outcome.payloads_unverifiable == 0
     entries = el._read_evidence_learned()
     assert any(e["component"] == "apache" and e["category"] == "sqli" for e in entries)
     assert all(e["status"] == "candidate" for e in entries)
     assert not any(e["component"] in {"debian", "dvwa", "dvwa 1.10"} for e in entries)
     # payload-learned candidates written through auto_learn_payload_candidates
     assert learned_path.is_file()
+    import json as _json
+
+    learned = _json.loads(learned_path.read_text(encoding="utf-8"))
+    assert isinstance(learned, list) and learned, "the declaration must reach the learned store"
+    assert all(row.get("parameter") for row in learned)
+    assert all(row.get("evidence_ref") for row in learned)
+
+
+def test_a_distillation_without_a_model_says_which_gap_it_hit(tmp_store, monkeypatch):
+    """A silent zero would look like "there was nothing to learn" (I6.5)."""
+
+    import netsec_control_plane.payload_generator as pg
+    monkeypatch.setattr(pg, "_learned_payload_path", lambda: tmp_store / "payload-learned.json")
+    findings = [_finding("sqli", "CWE-89", "SQL 注入", "curl http://x/?user=1' AND '1'='1")]
+    outcome = el.distill_evidence_learned(
+        engagement_id="eng_gap", host_run=_Run(), findings=findings
+    )
+    assert outcome.payloads_declared == 0
+    assert outcome.gap_reasons == ("payload_extraction_gap:no_model",)
 
 
 def test_a_zero_distillation_says_why(tmp_store, monkeypatch):
@@ -103,6 +192,11 @@ def test_a_zero_distillation_says_why(tmp_store, monkeypatch):
     # The zero is explained, and the facts behind it are on the record.
     assert payload["confirmed_finding_count"] == 0
     assert "nothing to distil" in payload["reason"]
+    # I6.5: the payload half reports its own numbers, so a payload zero can never hide
+    # behind the pattern zero.
+    assert payload["payloads_declared_from_model"] == 0
+    assert payload["payloads_unverifiable"] == 0
+    assert payload["payload_extraction_gaps"] == []
 
 
 def test_the_zero_distillation_names_the_scope_it_read(tmp_store, monkeypatch):

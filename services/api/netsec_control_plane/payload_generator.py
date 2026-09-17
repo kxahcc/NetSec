@@ -265,6 +265,11 @@ def auto_learn_payload_candidates(candidates: Any) -> int:
                 "name": f"agent-validated-{payload_class}",
                 "value": value,
                 "source": str(item.get("source") or "agent_validation"),
+                # Provenance of the declaration: which parameter carried it and which
+                # recorded reference the model read it from.  A learned payload whose
+                # origin cannot be pointed at is a claim, not experience.
+                "parameter": str(item.get("parameter") or "")[:120],
+                "evidence_ref": str(item.get("evidence_ref") or "")[:200],
                 "status": "candidate",
                 "learned_at": datetime.now(timezone.utc).isoformat(),
             }
@@ -325,6 +330,5 @@ def _encode(value: str, encoding: str) -> str:
             for ch in value
         )
     return value
-
 
 

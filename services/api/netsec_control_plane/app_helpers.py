@@ -700,6 +700,7 @@ __all__ = [
     '_build_llm_obligation_selector_from_model_config',
     '_build_llm_hypothesis_proposer_from_model_config',
     '_build_llm_obligation_experiment_from_model_config',
+    '_build_llm_payload_extractor_from_model_config',
     'obligation_experiment_prompt',
     '_load_json_object_from_model_content',
     '_require_configured_model_role',
@@ -7644,6 +7645,7 @@ def _distill_evidence_learned_pass(
     events: tuple[AgentEvent, ...],
     actor_id: str = "operator",
     force: bool = False,
+    payload_extractor: Callable[[Mapping[str, Any]], Any] | None = None,
 ) -> tuple[int, AgentEvent | None]:
     """Distill confirmed findings into learned CVE/pattern and payload
     candidates (evidence -> review -> learned -> reuse). Idempotent per run."""
@@ -7686,12 +7688,14 @@ def _distill_evidence_learned_pass(
                 technologies.append(str(tech))
         except Exception:  # noqa: BLE001 - best-effort
             pass
-    added = distill_evidence_learned(
+    outcome = distill_evidence_learned(
         engagement_id=engagement_id,
         host_run=host_run,
         findings=findings,
         technologies=technologies,
+        payload_extractor=payload_extractor,
     )
+    added = outcome.added
     # F52: "0 entries" used to be indistinguishable from "the distiller is
     # broken" -- the event carried only the count.  The producer knows why, so it
     # says it: nothing confirmed is a legitimate zero, not a silent one.
@@ -7710,6 +7714,12 @@ def _distill_evidence_learned_pass(
         distill_reason = "confirmed findings carried no technology to learn from"
     else:
         distill_reason = "the distiller found no new entry for this run's confirmed evidence"
+    if not added and findings and outcome.payloads_declared == 0 and outcome.gap_reasons:
+        # The zero is a payload zero, and it has a name (no model wired in, no proof
+        # text to read, a call that failed, or an answer that did not survive the
+        # structural checks).  Naming it is what keeps this from reading as "there was
+        # simply nothing to learn".
+        distill_reason = f"{distill_reason}; no payload learned: {', '.join(outcome.gap_reasons[:3])}"
     event = store.append_event(
         engagement_id,
         event_type="agent_runtime.evidence_learning_distilled",
@@ -7728,6 +7738,13 @@ def _distill_evidence_learned_pass(
             "host_confirmed_row_count": len(findings),
             "engagement_accepted_finding_count": ledger_accepted_findings,
             "technology_count": len(technologies),
+            # I6.5: the payload half of learning is the model's reading of the recorded
+            # proof, and these three numbers say whether that reading happened, what it
+            # could not verify, and why -- "0 payloads" with no reason is the shape that
+            # let a per-class parameter table pass for a working extractor.
+            "payloads_declared_from_model": outcome.payloads_declared,
+            "payloads_unverifiable": outcome.payloads_unverifiable,
+            "payload_extraction_gaps": list(outcome.gap_reasons),
             "reason": distill_reason,
         },
     )
@@ -13733,6 +13750,45 @@ def _build_llm_graph_router_from_model_config(
         return proposal
 
     return route
+
+
+def _build_llm_payload_extractor_from_model_config(
+    model_config_store: LocalModelConfigStore,
+) -> Callable[[Mapping[str, Any]], Any] | None:
+    """Ask the model which value in a recorded proof was the payload.
+
+    Learning used to pull payloads out of the proof text with a per-class table (SQLi
+    looked for ``id=``, XSS for four parameter names, command execution for ``ip=``), so a
+    payload sent as ``user=`` was never learned.  The model reads the recorded proof and
+    names the value, the parameter it was sent in and the reference it read it from; the
+    platform's part is the structural check in ``evidence_learning``.
+    """
+
+    base_router = _build_llm_intake_router_from_model_config(model_config_store)
+    if base_router is None:
+        return None
+
+    def extract(packet: Mapping[str, Any]) -> Any:
+        from .evidence_learning import payload_extraction_prompt
+
+        schema_hint = {
+            "payloads": [
+                {
+                    "value": "the exact string that carried the exploit",
+                    "parameter": "the parameter or field it was sent in (empty string if none)",
+                    "evidence_ref": "the reference id you read it from",
+                    "why": "one sentence naming what it demonstrated",
+                }
+            ]
+        }
+        payload = base_router(payload_extraction_prompt(packet), schema_hint)
+        if isinstance(payload, Mapping):
+            rows = payload.get("payloads", payload.get("payload_declarations"))
+            if rows is not None:
+                return rows
+        return payload
+
+    return extract
 
 
 def _build_llm_hypothesis_proposer_from_model_config(

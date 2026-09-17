@@ -16,9 +16,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from .payload_generator import auto_learn_payload_candidates
 
@@ -48,47 +49,159 @@ def _entry_id(component: str, category: str, cwe: str) -> str:
     return f"evidence-learned-{digest}"
 
 
-def _extract_payload_candidates(category: str, poc: str, repro: str) -> list[str]:
-    """Generic, category-level payload extraction from probe commands.
+@dataclass(frozen=True)
+class DistillOutcome:
+    """What one distillation pass did -- including what it could not do.
 
-    These are language-level heuristics (not per-target rules): pull the
-    actual value that carried the payload out of the recorded probe command so
-    the learning loop stores real evidence, not full command dumps.
+    ``added`` is the number of new stored entries.  The payload numbers are separate
+    because "no payload was learned" has three very different causes: the model read the
+    proof and said there was no payload, the model could not be asked at all, or the
+    model's answer did not survive the structural checks.  Only naming them separately
+    keeps a silent zero from looking like a clean zero (I6.5).
     """
-    from urllib.parse import unquote
-    blob = " ".join(str(x) for x in (poc, repro) if x)
-    candidates: list[str] = []
-    cat = str(category or "").lower().replace("-", "_")
-    if "sqli" in cat or "blind" in cat:
-        for m in re.finditer(r"id=([^&<\x22>]+)", blob, re.I):
-            val = m.group(1)
-            plain = unquote(val)
-            if "\x27" in plain or "--" in plain or " or " in plain.lower():
-                candidates.append(plain if plain != val else val)
-    if "xss" in cat or cat == "xss":
-        for m in re.finditer(r"(?:name|q|search|msg)=([^&<\x22>]+)", blob, re.I):
-            val = m.group(1)
-            plain = unquote(val)
-            if "<script" in plain.lower() or "alert(" in plain.lower() or "svg" in plain.lower():
-                candidates.append(plain if plain != val else val)
-    if "command" in cat or "cmdi" in cat or "rce" in cat or "exec" in cat:
-        for m in re.finditer(r"ip=([^&<\x22>]+?)(?:\s+https?://|\s*$)", blob, re.I):
-            val = m.group(1)
-            plain = unquote(val)
-            if ";" in plain or "|" in plain or "$(" in plain or "`" in plain:
-                candidates.append(plain if plain != val else val)
-    if "lfi" in cat or "file" in cat or "path" in cat:
-        for m in re.finditer(r"page=([^&<\x22>]+)", blob, re.I):
-            val = m.group(1)
-            plain = unquote(val)
-            if ".." in plain or "etc/passwd" in plain.lower() or "file://" in plain.lower():
-                candidates.append(plain if plain != val else val)
-    out: list[str] = []
-    for c in candidates:
-        c = c.strip()
-        if 2 <= len(c) <= 2000 and c not in out:
-            out.append(c)
-    return out[:8]
+
+    added: int = 0
+    payloads_declared: int = 0
+    payloads_unverifiable: int = 0
+    gap_reasons: tuple[str, ...] = ()
+
+
+#: How many confirmed rows one pass offers to the model.  The call happens after the run
+#: (learning lives in the shell, behind the review gate), so the bound is not about the
+#: run's budget but about not turning a forty-finding run into forty post-run calls; the
+#: rows left over are counted as an explicit gap rather than dropped quietly.
+MAX_MODEL_EXTRACTIONS = 8
+
+
+def payload_extraction_packet(finding: Mapping[str, Any]) -> dict[str, Any]:
+    """The material the model reads when asked which value was the payload.
+
+    The recorded proof text plus the identity of the finding -- nothing else.  The
+    platform does not tell it which parameter names or markers to look for, because
+    that list is exactly what used to make an ordinary ``user=`` payload invisible.
+    """
+
+    return {
+        "title": str(finding.get("title") or "")[:300],
+        "category": str(finding.get("category") or ""),
+        "cwe": str(finding.get("cwe") or ""),
+        "target": str(finding.get("target") or finding.get("url") or ""),
+        "poc": str(finding.get("poc") or finding.get("test_command") or "")[:2000],
+        "repro": str(finding.get("repro") or "")[:2000],
+        "evidence_refs": [str(ref) for ref in (finding.get("evidence_refs") or ())][:12],
+    }
+
+
+def payload_extraction_prompt(packet: Mapping[str, Any]) -> str:
+    """Ask the model which value in this recorded proof was the payload.
+
+    The answer is a list of ``{value, parameter, evidence_ref, why}``.  An empty list is
+    a legitimate answer ("this proof carries no payload -- it is a readback of a
+    configuration") and is treated as a declaration, not as a silence to be filled in.
+    """
+
+    return "\n".join(
+        [
+            "You are recording what a finished, confirmed test actually sent.",
+            "Read the recorded proof below and answer with strict JSON only: a list of "
+            "objects, each {value, parameter, evidence_ref, why}.",
+            "value = the exact string that carried the exploit (already decoded if it was "
+            "URL-encoded); parameter = the field or query parameter it was sent in (empty "
+            "string if it was a path segment or a header); evidence_ref = the reference id "
+            "you read it from; why = one sentence naming what it demonstrated.",
+            "If this proof carries no payload at all, answer with an empty list -- do not "
+            "invent one.",
+            "",
+            json.dumps(dict(packet), ensure_ascii=False, sort_keys=True),
+            "",
+        ]
+    )
+
+
+def _recorded_proof_text(finding: Mapping[str, Any]) -> str:
+    parts = (
+        finding.get("poc"),
+        finding.get("test_command"),
+        finding.get("repro"),
+        finding.get("artifact_text"),
+    )
+    return " ".join(str(part) for part in parts if part)
+
+
+def validate_payload_declarations(
+    finding: Mapping[str, Any],
+    declared: Any,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Structural checks on the model's answer -- never a rewrite of it.
+
+    What the platform may check is whether the answer is *about this proof*: the value
+    has to appear in the recorded text (or be cited to an artifact reference the finding
+    really carries), and a named parameter has to appear in the same text.  What the
+    platform may not do is decide the payload from a class table.
+    """
+
+    text = _recorded_proof_text(finding)
+    refs = {str(ref) for ref in (finding.get("evidence_refs") or ()) if str(ref).strip()}
+    rows: list[dict[str, Any]] = []
+    reasons: list[str] = []
+    items: Sequence[Any]
+    if isinstance(declared, Mapping):
+        items = (declared,)
+    elif isinstance(declared, (list, tuple)):
+        items = declared
+    else:
+        items = ()
+    for item in items:
+        if not isinstance(item, Mapping):
+            reasons.append("payload_declaration_not_an_object")
+            continue
+        value = str(item.get("value") or "").strip()
+        parameter = str(item.get("parameter") or "").strip()
+        ref = str(item.get("evidence_ref") or "").strip()
+        if not (2 <= len(value) <= 2000):
+            reasons.append("payload_declaration_without_usable_value")
+            continue
+        quoted = bool(ref and ref in refs)
+        if value not in text and not quoted:
+            reasons.append("payload_declaration_value_not_in_recorded_proof")
+            continue
+        if parameter and parameter not in text:
+            reasons.append("payload_declaration_parameter_not_in_recorded_proof")
+            continue
+        if ref and refs and ref not in refs:
+            reasons.append("payload_declaration_evidence_ref_unknown")
+            continue
+        rows.append(
+            {
+                "value": value,
+                "parameter": parameter,
+                "evidence_ref": ref,
+                "why": str(item.get("why") or "")[:400],
+                "source": "model_declared",
+            }
+        )
+    return rows[:8], reasons
+
+
+def extract_payload_declarations(
+    finding: Mapping[str, Any],
+    *,
+    extractor: Callable[[Mapping[str, Any]], Any] | None,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Ask the model what this proof sent, then check the answer structurally."""
+
+    if not _recorded_proof_text(finding).strip():
+        return [], ["payload_extraction_gap:no_recorded_proof"]
+    if extractor is None:
+        return [], ["payload_extraction_gap:no_model"]
+    try:
+        declared = extractor(payload_extraction_packet(finding))
+    except Exception as exc:  # noqa: BLE001 - a failed call is a named reason
+        return [], [f"payload_extraction_gap:model_call_failed:{type(exc).__name__}"]
+    rows, reasons = validate_payload_declarations(finding, declared)
+    if not rows and not reasons:
+        return [], ["payload_extraction_gap:model_declared_no_payload"]
+    return rows, reasons
 
 
 def distill_evidence_learned(
@@ -97,9 +210,17 @@ def distill_evidence_learned(
     host_run: Any,
     findings: Iterable[dict[str, Any]],
     technologies: list[str] | None = None,
-) -> int:
-    """Distill confirmed findings into learned pattern/CVE + payload
-    candidates. Returns the number of new entries written."""
+    payload_extractor: Callable[[Mapping[str, Any]], Any] | None = None,
+) -> DistillOutcome:
+    """Distill confirmed findings into learned pattern and payload candidates.
+
+    The pattern half is a projection of what the run recorded.  The payload half used to
+    be a per-class regex over the proof text -- SQLi looked for ``id=``, XSS for four
+    parameter names, command execution for ``ip=`` -- so a real payload sent as ``user=``
+    was invisible and the store filled with whatever the table happened to recognise.
+    Now the model reads the recorded proof and names the payload, and the platform only
+    checks that the answer is about *this* proof (I6.5).
+    """
     if technologies is None:
         technologies = []
         try:
@@ -139,6 +260,10 @@ def distill_evidence_learned(
     existing = {str(e.get("entry_id") or "") for e in entries}
     added = 0
     payload_candidates: list[dict[str, Any]] = []
+    payloads_declared = 0
+    payloads_unverifiable = 0
+    gap_reasons: list[str] = []
+    extractions_used = 0
     for finding in findings:
         status = str(finding.get("status") or "").lower()
         if status not in {"completed", "succeeded", "confirmed", "ok"}:
@@ -152,10 +277,26 @@ def distill_evidence_learned(
         repro = str(finding.get("repro") or "")
         verification = (poc + " " + repro).strip()[:600]
         evidence_refs = [str(r) for r in (finding.get("evidence_refs") or ()) if r]
-        for payload in _extract_payload_candidates(category, poc, repro):
-            payload_candidates.append(
-                {"payload_class": category or "custom", "value": payload, "source": "evidence_distill"}
+        if extractions_used >= MAX_MODEL_EXTRACTIONS:
+            gap_reasons.append("payload_extraction_gap:extraction_budget_exhausted")
+        else:
+            extractions_used += 1
+            rows, reasons = extract_payload_declarations(finding, extractor=payload_extractor)
+            gap_reasons.extend(reasons)
+            payloads_unverifiable += sum(
+                1 for reason in reasons if reason.startswith("payload_declaration")
             )
+            for row in rows:
+                payload_candidates.append(
+                    {
+                        "payload_class": category or "custom",
+                        "value": row["value"],
+                        "parameter": row.get("parameter", ""),
+                        "evidence_ref": row.get("evidence_ref", ""),
+                        "source": row.get("source", "model_declared"),
+                    }
+                )
+                payloads_declared += 1
         for component, versions in components:
             entry_id = _entry_id(component, category, cwe)
             if entry_id in existing:
@@ -184,7 +325,12 @@ def distill_evidence_learned(
         added += auto_learn_payload_candidates(payload_candidates)
     if added:
         _write_evidence_learned(entries)
-    return added
+    return DistillOutcome(
+        added=added,
+        payloads_declared=payloads_declared,
+        payloads_unverifiable=payloads_unverifiable,
+        gap_reasons=tuple(dict.fromkeys(gap_reasons)),
+    )
 
 
 def evidence_learned_rows(component: str = "", version: str = "") -> tuple[dict[str, Any], ...]:

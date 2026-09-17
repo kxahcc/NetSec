@@ -407,6 +407,7 @@ from .app_helpers import (
    _build_llm_obligation_selector_from_model_config,
    _build_llm_hypothesis_proposer_from_model_config,
     _build_llm_obligation_experiment_from_model_config,
+    _build_llm_payload_extractor_from_model_config,
     _build_llm_intake_router_from_model_config,
     _build_stage2_handoffs,
     _collect_runtime_dispatch_jobs,
@@ -4917,7 +4918,14 @@ def _host_stage_node_execution(
         events=(*extra_events, event),
     )
 
-def _auto_sync_host_run_evidence(*, engagement_id: str, run_id: str, actor_id: str, active_store) -> None:
+def _auto_sync_host_run_evidence(
+    *,
+    engagement_id: str,
+    run_id: str,
+    actor_id: str,
+    active_store,
+    model_config_store: Any | None = None,
+) -> None:
     """Best-effort automatic Host evidence sync after graph execution.
 
     Mature agents persist tool-derived evidence continuously; the Host
@@ -4960,6 +4968,11 @@ def _auto_sync_host_run_evidence(*, engagement_id: str, run_id: str, actor_id: s
                     host_run=host_run_record,
                     events=tuple(active_store.list_events(engagement_id)),
                     actor_id=actor_id,
+                    payload_extractor=_build_llm_payload_extractor_from_model_config(
+                        model_config_store
+                    )
+                    if model_config_store is not None
+                    else None,
                 )
             except Exception:  # noqa: BLE001 - learning is best-effort
                 logger.exception("evidence learning distill failed; graph:run continues")
@@ -12380,6 +12393,9 @@ def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenera
                 host_run=host_run,
                 events=tuple(runtime.active_store.list_events(engagement_id)),
                 actor_id=actor_id,
+                payload_extractor=_build_llm_payload_extractor_from_model_config(
+                    runtime.active_model_config_store
+                ),
             )
             _process_proposed_probe_spec_pass(
                 store=runtime.active_store,
@@ -18557,6 +18573,7 @@ def _run_host_stage_framework(
             run_id=run_id,
             actor_id=request.actor_id,
             active_store=runtime.active_store,
+            model_config_store=runtime.active_model_config_store,
         )
         # Terminal short-circuit must also close the durable Host run:
         # a run whose terminal node was consumed by an earlier graph pass
@@ -19141,6 +19158,7 @@ def _run_host_stage_framework(
             run_id=run_id,
             actor_id=request.actor_id,
             active_store=runtime.active_store,
+            model_config_store=runtime.active_model_config_store,
         )
         _benchmark_verdict_probe(engagement_id, actor_id=request.actor_id, runtime=runtime)
         _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id, runtime=runtime)
