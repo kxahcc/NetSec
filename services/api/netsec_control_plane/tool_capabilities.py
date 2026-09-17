@@ -818,11 +818,17 @@ def build_agent_tool_catalog(
             "approved_external_mcp_tool_count": sum(1 for tool in external_mcp_tools if tool.callable),
             "group_count": len(group_summaries),
             # The reading that says the payload is a starting kit, not the catalogue.
-            "resident_tool_count": len(
-                {
-                    *(str(item.tool_id) for item in bootstrap_tools),
-                    *(str(item.tool_id) for item in callable_tools),
-                }
+            # Zero on the search path: that path deliberately offers everything, and
+            # calling its size "resident" would make the two numbers mean two things.
+            "resident_tool_count": (
+                len(
+                    {
+                        *(str(item.tool_id) for item in bootstrap_tools),
+                        *(str(item.tool_id) for item in callable_tools),
+                    }
+                )
+                if resident_core
+                else 0
             ),
             "registry_tool_count": len(deduped_target_tools),
         },
