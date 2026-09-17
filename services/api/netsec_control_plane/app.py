@@ -253,6 +253,7 @@ from .missions import (
     ActionRequestDecisionRequest,
     build_mission_control_projection,
 )
+from .stage_labels import stage_title
 from .mcp_config import (
     LocalMCPConnectorConfigStore,
 )
@@ -6259,7 +6260,7 @@ def _ensure_host_mission_control_records(record: HostRunRecord, *, actor_id: str
         mission_id=mission_id,
         engagement_id=engagement_id,
         mission_type=MissionType.HOST_PENTEST,
-        title=f"Host · {_host_stage_target_label(record)}",
+        title=stage_title("host_pentest", _host_stage_target_label(record)),
         objective=(
             f"Validate the authorized Host target {_host_stage_target_label(record)} "
             "through the evidence-backed L1-L5 proof loop."

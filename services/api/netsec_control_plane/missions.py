@@ -29,6 +29,7 @@ from .mission_identity import (
     stage1_mission_id,
 )
 from .report_lifecycle import project_report_lifecycle
+from .stage_labels import stage_title
 
 
 class MissionListResponse(BaseModel):
@@ -210,7 +211,7 @@ def build_mission_control_projection(
             # "Recon · <the project name>" -- indistinguishable from the project
             # row in every project/sub-item selector (operator report).  A
             # rename still wins (see `renamed_missions` below).
-            f"Recon · {_engagement_target_label(engagement, events)}"
+            stage_title("recon", _engagement_target_label(engagement, events))
         )
         stage1_conversations = tuple(stage1_sessions)
         primary_conversation = _primary_session(stage1_conversations) or primary_stage1
@@ -297,7 +298,7 @@ def build_mission_control_projection(
                 mission_id=mission_id,
                 engagement_id=engagement.engagement_id,
                 mission_type=MissionType.HOST_PENTEST,
-                title=renamed_missions.get(mission_id, f"Host · {_host_target_label(host_run)}"),
+        title=renamed_missions.get(mission_id, stage_title("host_pentest", _host_target_label(host_run))),
                 objective=f"Validate the authorized Host target {_host_target_label(host_run)} through the evidence-backed L1-L5 proof loop.",
                 status=_host_mission_status(host_run, run_sessions),
                 scope_snapshot_id=engagement.scope_snapshot.snapshot_id,
@@ -353,7 +354,7 @@ def build_mission_control_projection(
                 events=events,
                 conversations=conversations,
                 graph_runs=graph_runs,
-                base_conversation_title=f"Host · {_host_target_label(host_run)}",
+        base_conversation_title=stage_title("host_pentest", _host_target_label(host_run)),
             )
         else:
             thread_id = graph_thread_id_for(primary_conversation_id)
@@ -363,7 +364,7 @@ def build_mission_control_projection(
                     engagement_id=engagement.engagement_id,
                     mission_id=mission_id,
                     conversation_type=ConversationType.PRIMARY,
-                    title=f"Host · {_host_target_label(host_run)}",
+            title=stage_title("host_pentest", _host_target_label(host_run)),
                     status=MissionStatus.WAITING_USER,
                     runtime_session_id=primary_conversation_id,
                     graph_thread_id=thread_id,

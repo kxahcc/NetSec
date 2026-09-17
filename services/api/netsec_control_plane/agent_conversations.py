@@ -9,6 +9,7 @@ from netsec_v2_contracts import AgentEvent
 
 from .agent_runtime import AgentRuntimeSession, AgentRuntimeSnapshot, AgentRuntimeTask
 from .mission_identity import mission_id_for
+from .stage_labels import stage_title as _stage_title
 
 
 class AgentConversationSummary(BaseModel):
@@ -336,7 +337,9 @@ def _conversation_title(
             or getattr(target, "ip", None)
             or getattr(host_run, "run_id", "Host")
         )
-        base = f"Host · {target_label}"
+        # One source for the stage prefixes (C28): this module used to build the label
+        # itself, and the console built its own copy of the same proper nouns.
+        base = _stage_title("host_pentest", target_label)
         return f"{base} · Fork" if is_branch else base
     if not is_branch:
         return engagement_title
