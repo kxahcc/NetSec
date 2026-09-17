@@ -73,6 +73,7 @@ def node_skill_context_terms(
     assessment: Any | None = None,
     host_run: Any | None = None,
     target_assets: Iterable[Any] = (),
+    obligation_classes: Iterable[Any] = (),
 ) -> dict[str, tuple[str, ...]]:
     """Collect the node's stage/technology/family terms from existing state."""
 
@@ -107,6 +108,9 @@ def node_skill_context_terms(
         "agent_role": _terms((agent_role,)),
         "worker_kind": _terms((worker_kind,)),
         "vulnerability_families": _terms(families),
+        # The classes the obligation ledger is actually working; kept in their own
+        # bucket so the reason on a recommendation can say which of the two selected it.
+        "obligation_classes": _terms(obligation_classes),
         "technologies": _terms(technologies),
         "services": _terms(services),
         "asset_types": _terms(asset_types),
@@ -128,6 +132,9 @@ def select_node_skills(
     asset_terms = set(terms.get("asset_types") or ())
     role_terms = set(terms.get("agent_role") or ()) | set(terms.get("worker_kind") or ())
     phase_terms = set(terms.get("phase") or ())
+    # The obligations this run is working (C12): a Skill that declares one of those
+    # classes is picked on demand for the work at hand, not only for the node's phase.
+    obligation_terms = set(terms.get("obligation_classes") or ())
     # ``node_skill_context_terms`` already normalises, but callers may hand in
     # raw values (a category straight from an event, a service from a handoff):
     # normalise once here so "-" / "_" / case differences can never silently
@@ -138,6 +145,7 @@ def select_node_skills(
     asset_terms = {_norm(item) for item in asset_terms}
     role_terms = {_norm(item) for item in role_terms}
     phase_terms = {_norm(item) for item in phase_terms}
+    obligation_terms = {_norm(item) for item in obligation_terms}
 
     scored: list[tuple[int, str, str]] = []
     for skill in skills:
@@ -154,6 +162,12 @@ def select_node_skills(
         if family_hits:
             score += 3 * min(2, len(family_hits))
             reasons.append("class " + "/".join(family_hits[:2]))
+        obligation_hits = sorted(skill_families & obligation_terms)
+        if obligation_hits:
+            # Heavier than a context family: this is what the ledger says is being
+            # worked right now, so the Skill for it is wanted now.
+            score += 6 * min(2, len(obligation_hits))
+            reasons.append("obligation " + "/".join(obligation_hits[:2]))
         technology_hits = sorted(skill_technologies & technology_terms)
         if technology_hits:
             score += 3 * min(2, len(technology_hits))

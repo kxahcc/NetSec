@@ -2593,6 +2593,36 @@ def _skill_resource_summary(skill_name: str, resource: Mapping[str, Any]) -> Ski
         resource_uri=f"netsec://skills/{quote(skill_name, safe='')}/{quote(path, safe='/')}",
     )
 
+#: How many obligation classes one Skill selection may key on.  More than a handful is
+#: the whole ledger, which is not "on demand" any more: the point is the work at hand.
+MAX_OBLIGATION_CLASSES_FOR_SKILLS = 8
+
+
+def _open_obligation_classes(events: Iterable[AgentEvent]) -> tuple[str, ...]:
+    """The vulnerability classes the run's obligation ledger currently has open (C12).
+
+    Read from the one obligation source (the same ledger the supervisor decides from), so
+    a Skill recommendation cannot disagree with the work the run is doing.  Only the
+    *classes* travel -- never a unit, a target or evidence -- because this feeds a
+    methodology recommendation, not a finding.
+    """
+
+    try:
+        from .obligation_runtime import obligation_ledger_from_events
+
+        ledger = obligation_ledger_from_events(tuple(events))
+    except Exception:  # noqa: BLE001 - a selection must still work without a ledger
+        return ()
+    classes: list[str] = []
+    for record in ledger.open_records():
+        claim_class = str(getattr(getattr(record, "key", None), "claim_class", "") or "").strip()
+        if claim_class and claim_class not in classes:
+            classes.append(claim_class)
+        if len(classes) >= MAX_OBLIGATION_CLASSES_FOR_SKILLS:
+            break
+    return tuple(classes)
+
+
 def _engagement_skill_selection(
     events: Iterable[AgentEvent],
     *,
@@ -4537,6 +4567,10 @@ def _build_agent_context_response_impl(
             assessment=assessment,
             host_run=host_run,
             target_assets=target_assets,
+            # Per-obligation, on demand (C12): the classes the run's own ledger is
+            # working right now.  Read from the one obligation source rather than
+            # re-derived here, bounded, and only the classes (never target details).
+            obligation_classes=_open_obligation_classes(events),
         ),
     )
     safety_policy = _build_agent_safety_policy(

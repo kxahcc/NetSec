@@ -9,6 +9,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
+from collections.abc import Iterable
 from typing import Any
 
 import yaml
@@ -550,26 +551,63 @@ class SkillRegistry:
         for skill in (*curated, *full_library):
             if skill.kind is SkillKind.EXPERIENCE and not include_experience:
                 continue
-            document = _skill_search_document(skill)
+            fields = _skill_search_fields(skill)
+            document = " ".join(value for value in fields.values() if value)
             score = 0
             reasons: list[str] = []
-            if normalized_query and normalized_query in document:
+            normalized_name = skill.name.replace("-", " ").replace("_", " ")
+            if normalized_query and normalized_query in fields["name"]:
+                score += 30
+                reasons.append("phrase:name")
+            elif normalized_query and normalized_query in document:
                 score += 20
                 reasons.append("phrase")
-            normalized_name = skill.name.replace("-", " ").replace("_", " ")
             for term in query_terms:
                 if term in normalized_name:
-                    score += 10
+                    score += 12
                     reasons.append(f"name:{term}")
-                elif term in document:
-                    score += 4
-                    reasons.append(f"metadata:{term}")
+                    continue
+                # The order of ``_FIELD_WEIGHTS`` is the priority order: a declared
+                # category/CWE/technology outranks a word that merely appears in the
+                # summary, and the reason says which field it hit.
+                for field, weight in _FIELD_WEIGHTS:
+                    if field == "name":
+                        continue
+                    if term in fields.get(field, ""):
+                        score += weight
+                        reasons.append(f"{field}:{term}")
+                        break
             if skill.review.sanitized:
                 score += 1
             if not normalized_query or score > 1:
                 ranked.append((skill, score, tuple(dict.fromkeys(reasons))))
         ranked.sort(key=lambda item: (-item[1], item[0].name, item[0].version))
         return tuple(ranked[: max(1, min(max_results, 100))])
+
+    def closest(
+        self,
+        query: str,
+        *,
+        limit: int = 3,
+        exclude: Iterable[str] = (),
+    ) -> tuple[str, ...]:
+        """The nearest Skill names to a query that found nothing.
+
+        "No match" on its own tells the model nothing about whether the library is
+        empty, whether its wording was wrong, or whether it should search again -- so a
+        miss has to come with the closest names and the field that matched them
+        (C14).  Same scorer, same deterministic order as :meth:`search`; this only
+        changes the cut-off.
+        """
+
+        excluded = {str(name).strip().lower() for name in exclude}
+        ranked = self.search(query, max_results=100, include_disabled=True)
+        names = [
+            skill.name
+            for skill, _score, _reasons in ranked
+            if skill.name.strip().lower() not in excluded
+        ]
+        return tuple(names[: max(1, min(limit, 10))])
 
     def related(
         self,
@@ -1177,7 +1215,24 @@ def _metadata_values(skill: NetSecSkill, key: str) -> set[str]:
     return {str(value).strip().lower()} if str(value).strip() else set()
 
 
-def _skill_search_document(skill: NetSecSkill) -> str:
+#: Which class of field a query term matched, and what that is worth.  A term that
+#: hits a Skill's *declared applicability* (its category, CWE, tech stack, tools) says
+#: far more than the same word appearing somewhere in its prose.  Ranking used to treat
+#: every match the same, so a Skill that merely mentioned a word could outrank the one
+#: that declared it -- the reason the model got generic methodology back.
+_FIELD_WEIGHTS: tuple[tuple[str, int], ...] = (
+    ("name", 12),
+    ("metadata", 8),
+    ("applies_to", 6),
+    ("tool", 4),
+    ("tag", 4),
+    ("text", 2),
+)
+
+
+def _skill_search_fields(skill: NetSecSkill) -> dict[str, str]:
+    """One Skill's searchable text, split by the field class it came from."""
+
     applies_to = skill.applies_to
     metadata_values: list[str] = []
     for key in (
@@ -1192,19 +1247,28 @@ def _skill_search_document(skill: NetSecSkill) -> str:
         "upstream_path",
     ):
         metadata_values.extend(sorted(_metadata_values(skill, key)))
-    return " ".join(
-        str(item).lower()
-        for item in (
-            skill.name,
-            skill.title or "",
-            skill.summary,
-            *skill.tags,
-            *skill.allowed_tools,
-            *applies_to.technologies,
-            *applies_to.services,
-            *applies_to.vulnerability_families,
-            *(value.value for value in applies_to.asset_types),
-            *metadata_values,
-        )
-        if str(item).strip()
-    )
+
+    def _join(values: Any) -> str:
+        return " ".join(str(item).lower() for item in values if str(item).strip())
+
+    return {
+        "name": _join((skill.name,)),
+        "metadata": _join(metadata_values),
+        "applies_to": _join(
+            (
+                *applies_to.technologies,
+                *applies_to.services,
+                *applies_to.vulnerability_families,
+                *(value.value for value in applies_to.asset_types),
+            )
+        ),
+        "tool": _join(skill.allowed_tools),
+        "tag": _join(skill.tags),
+        "text": _join((skill.title or "", skill.summary)),
+    }
+
+
+def _skill_search_document(skill: NetSecSkill) -> str:
+    """Every field joined: the haystack for the coarse "does it mention this at all"."""
+
+    return " ".join(value for value in _skill_search_fields(skill).values() if value)

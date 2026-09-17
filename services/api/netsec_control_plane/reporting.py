@@ -684,6 +684,14 @@ def build_engagement_report(
     metrics["skill_tool_call_count"] = _skill_usage["skill_tool_call_count"]
     metrics["skill_usage_reason"] = _skill_usage["reason"]
     metrics["skill_names_loaded"] = ", ".join(_skill_usage["loaded"][:10])
+    # C12/C14: an index stays resident and a body only arrives through skill_load, so
+    # the loaded body volume is a reading; a search that matched nothing is recorded
+    # with the closest names the model was given.
+    metrics["skill_body_tokens_loaded"] = _skill_usage["skill_body_tokens_loaded"]
+    metrics["skill_miss_count"] = _skill_usage["skill_miss_count"]
+    metrics["skill_miss_queries"] = ", ".join(_skill_usage["skill_miss_queries"][:5])
+    metrics["skill_miss_with_closest_count"] = len(_skill_usage["skill_miss_closest"])
+    metrics["skill_result_unreadable_count"] = _skill_usage["skill_result_unreadable_count"]
     # Knowledge usage (Wave 6): which queries hit, which found nothing, and
     # which had an unknown result shape.  "Retrieved 0" is no longer the only
     # thing the report can say.

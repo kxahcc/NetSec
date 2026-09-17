@@ -277,6 +277,28 @@ def _candidate_skill_dirs(root: Path, name: str) -> list[Path]:
     return unique
 
 
+def closest_skill_names(
+    query: str,
+    *,
+    registry: SkillRegistry | None = None,
+    limit: int = 3,
+) -> tuple[str, ...]:
+    """The nearest Skill names when a search found nothing (C14).
+
+    A miss has to be actionable: "no match" without a neighbour leaves the model unable
+    to tell an empty library from a badly worded query, and the next action becomes a
+    guess.  The registry scores by field class (name > declared applicability >
+    metadata > tools/tags > prose), so the neighbours it names are the ones that came
+    closest to the request rather than the first alphabetically.
+    """
+
+    active = registry or SkillRegistry()
+    try:
+        return tuple(active.closest(query, limit=limit) or ())
+    except Exception:  # noqa: BLE001 - a hint must never break the tool call itself
+        return tuple()
+
+
 def _normalize_skill_name(value: str) -> str:
     return "".join(ch.lower() for ch in value if ch.isalnum())
 

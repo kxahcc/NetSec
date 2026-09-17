@@ -12,6 +12,7 @@ Pure function over recorded events; no target knowledge.
 
 from __future__ import annotations
 
+import json
 from typing import Any, Iterable, Mapping, Sequence
 
 SKILL_USAGE_SCHEMA_VERSION = "netsec.skill_usage/1"
@@ -88,6 +89,10 @@ def build_skill_usage(events: Sequence[Any]) -> dict[str, Any]:
     chained: list[str] = []
     unloaded: list[str] = []
     calls = 0
+    misses: list[str] = []
+    miss_closest: dict[str, list[str]] = {}
+    body_tokens_loaded = 0
+    unreadable_results = 0
     for event in events:
         event_type = str(
             getattr(event, "event_type", None)
@@ -99,6 +104,42 @@ def build_skill_usage(events: Sequence[Any]) -> dict[str, Any]:
             "agent_runtime.tool_loop_turn_recorded",
         }:
             continue
+        if event_type == "agent_runtime.tool_loop_turn_recorded":
+            # The *answer* of a skill tool lives in the turn's tool-result envelopes;
+            # the same event also lists the turn's calls, so this branch falls through
+            # to the call listing below rather than skipping it.
+            payload = (
+                getattr(event, "payload", None)
+                if not isinstance(event, Mapping)
+                else event.get("payload")
+            )
+            body = payload if isinstance(payload, Mapping) else {}
+            for envelope in body.get("tool_result_envelopes") or ():
+                if not isinstance(envelope, Mapping):
+                    continue
+                tool_id = str(envelope.get("tool_id") or "")
+                if tool_id not in SKILL_SEARCH_TOOLS and tool_id not in SKILL_LOAD_TOOLS:
+                    continue
+                parsed = _parsed_result(envelope)
+                if parsed is None:
+                    unreadable_results += 1
+                    continue
+                if tool_id in SKILL_SEARCH_TOOLS:
+                    results = parsed.get("results")
+                    if isinstance(results, list) and not results:
+                        query = str(
+                            (envelope.get("request_arguments") or {}).get("query")
+                            if isinstance(envelope.get("request_arguments"), Mapping)
+                            else ""
+                        ).strip()
+                        label = query or f"<{tool_id}>"
+                        if label not in misses:
+                            misses.append(label)
+                        closest = parsed.get("closest")
+                        if isinstance(closest, list) and closest:
+                            miss_closest[label] = [str(item) for item in closest][:5]
+                    continue
+                body_tokens_loaded += _skill_body_tokens(parsed)
         for tool_id, name in _iter_tool_calls(event):
             if tool_id not in _SKILL_TOOLS:
                 continue
@@ -122,5 +163,47 @@ def build_skill_usage(events: Sequence[Any]) -> dict[str, Any]:
         "unloaded": list(dict.fromkeys(unloaded)),
         "searched_count": len(set(searched)),
         "loaded_count": len(set(loaded)),
+        # C14: a search that matched nothing is recorded *with* what the run was told
+        # instead -- the closest names -- so "no match" is information rather than an
+        # empty list the model has to interpret.
+        "skill_miss_count": len(misses),
+        "skill_miss_queries": tuple(misses),
+        "skill_miss_closest": dict(miss_closest),
+        "skill_miss_readable": (
+            f"misses={len(misses)} with_closest={len(miss_closest)}"
+            if misses
+            else "no skill miss recorded"
+        ),
+        # C12: bodies enter the context only through skill_load, so the loaded body
+        # volume is a reading, and the resident block stays an index.
+        "skill_body_tokens_loaded": body_tokens_loaded,
+        "skill_result_unreadable_count": unreadable_results,
         "reason": "" if calls else "no_skill_tool_calls",
     }
+
+
+def _parsed_result(envelope: Mapping[str, Any]) -> dict[str, Any] | None:
+    preview = envelope.get("result_preview")
+    if not isinstance(preview, str) or not preview.strip():
+        return None
+    try:
+        parsed = json.loads(preview)
+    except (TypeError, ValueError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _skill_body_tokens(parsed: Mapping[str, Any]) -> int:
+    """Rough size of the body a skill_load put in front of the model.
+
+    Four characters per token is the same estimate the budget code uses; the reading is
+    about the order of magnitude ("an index, not a corpus"), so the estimate is enough
+    and is labelled as one.
+    """
+
+    skill = parsed.get("skill")
+    if not isinstance(skill, Mapping):
+        return 0
+    body = skill.get("body") or skill.get("markdown") or skill.get("content") or ""
+    text = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
+    return max(0, len(text) // 4)

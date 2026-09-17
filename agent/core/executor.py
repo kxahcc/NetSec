@@ -39,7 +39,13 @@ from agent.core.sandbox import resolve_sandbox_plan, sandbox_mode
 from agent.core.models import PolicyDecision, ToolCall, ToolOutput, ToolSpec
 from agent.core.knowledge import search_knowledge
 from agent.core.parsers import attach_request_context, parse_tool_output
-from agent.core.skills import chain_skills, load_skill_by_name, search_skills, suggest_skills
+from agent.core.skills import (
+    chain_skills,
+    closest_skill_names,
+    load_skill_by_name,
+    search_skills,
+    suggest_skills,
+)
 from agent.core.tool_arguments import normalize_tool_arguments
 from agent.core.tool_discovery import (
     discover_known_tools,
@@ -1116,13 +1122,29 @@ class ToolExecutor:
     ) -> ToolOutput:
         try:
             if tool.id == "skill_search":
+                query = str(arguments.get("query") or "")
                 results = search_skills(
-                    query=str(arguments.get("query") or ""),
+                    query=query,
                     max_results=int(arguments.get("max_results") or 5),
                     include_registry_skills=True,
                     registry=self.skill_registry,
                 )
-                payload = {"type": "skill_search_result", "results": results}
+                payload = {"type": "skill_search_result", "query": query, "results": results}
+                if not results:
+                    # "The search returned nothing" is information: say which library was
+                    # searched, that it found no match, and which names are closest, so
+                    # the model can reword, pick a neighbour, or move on deliberately
+                    # instead of reading an empty list as "there is nothing to learn"
+                    # (C14).
+                    payload["matched"] = 0
+                    payload["closest"] = list(
+                        closest_skill_names(query, registry=self.skill_registry, limit=3)
+                    )
+                    payload["note"] = (
+                        "No Skill matched this query. The list above is the closest by "
+                        "declared applicability; reword the query, load a neighbour, or "
+                        "say in your next action what capability you are missing."
+                    )
             elif tool.id == "skill_load":
                 payload = {
                     "type": "skill_load_result",
