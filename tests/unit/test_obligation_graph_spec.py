@@ -1,0 +1,72 @@
+"""S2: the obligation graph spec -- five roles, seven edges, validated.
+
+This is the first step of replacing the methodology pipeline: the spec exists and
+is validated on its own, while the pipeline still runs.  The switch and the
+deletion of the old graph follow in separate steps, each verifiable.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+
+from netsec_agent_framework.graph_consistency import validate_graph_spec  # noqa: E402
+from netsec_agent_framework.obligation_graph_spec import (  # noqa: E402
+    OBLIGATION_GRAPH_NODES,
+    build_obligation_graph_spec,
+)
+
+
+def test_the_spec_is_valid_and_has_five_roles_in_order() -> None:
+    spec = build_obligation_graph_spec()
+
+    assert validate_graph_spec(spec) == ()
+    assert tuple(node.node_id for node in spec.nodes) == OBLIGATION_GRAPH_NODES
+    assert spec.entrypoint == "enumerate"
+    assert spec.terminal_nodes == ("close",)
+
+
+def test_the_edges_are_the_seven_the_design_calls_for() -> None:
+    spec = build_obligation_graph_spec()
+    edges = {(edge.source, edge.target, edge.framework_target) for edge in spec.edges}
+
+    assert edges == {
+        ("enumerate", "decide", "langgraph_edge"),
+        ("decide", "prove", "langgraph_send"),
+        ("decide", "close", "langgraph_conditional_edge"),
+        ("prove", "verify", "langgraph_edge"),
+        ("verify", "decide", "langgraph_conditional_edge"),
+        ("verify", "close", "langgraph_conditional_edge"),
+        ("close", "END", "langgraph_edge"),
+    }
+    assert len(spec.edges) == 7
+
+
+def test_the_supervisor_owns_the_order_and_the_proof_node_owns_the_tools() -> None:
+    spec = build_obligation_graph_spec()
+    by_id = {node.node_id: node for node in spec.nodes}
+
+    # The model owns the order: only `decide` selects work.
+    assert "selected_obligation_ids" in by_id["decide"].state_writes
+    assert by_id["decide"].kind == "supervisor"
+    # Proof is where tools and the model/tool loop live.
+    assert by_id["prove"].owns_tools is True
+    # The judge writes verdicts and gaps, never findings text.
+    assert "obligation_missing" in by_id["verify"].state_writes
+    assert by_id["verify"].kind == "evidence_worker"
+    # Nothing but `close` is terminal.
+    assert [node.node_id for node in spec.nodes if node.node_id in spec.terminal_nodes] == ["close"]
+
+
+def test_the_graph_state_is_the_ledger_not_a_stage_checklist() -> None:
+    spec = build_obligation_graph_spec()
+
+    assert "obligation_ledger" in spec.state_contract
+    joined = " ".join(spec.invariants)
+    assert "terminal state" in joined
+    # No stage vocabulary leaked back in as a state lane.
+    assert not any("stage" in key for key in spec.state_contract)
