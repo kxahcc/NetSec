@@ -13,10 +13,16 @@ from datetime import datetime, timezone
 from netsec_control_plane.asm_depth import (
     ASM_RUN_AGENT_METADATA_FLAG,
     ASM_RUN_AGENT_SOURCE,
+    ASM_MAX_RUN_AGENT_GENERATIONS,
     AsmDepthState,
     ReconPlan,
+    advance_asm_depth,
+    asm_applicable_unwalked_gates,
     asm_depth_task_metadata,
+    asm_run_agent_generation_count,
+    asm_run_agent_generation_task_id,
     asm_run_agent_task_id,
+    asm_should_redispatch,
     build_recon_plan,
     claimable_asm_run_agent_tasks,
     hypotheses_from_findings,
@@ -72,6 +78,95 @@ def test_run_agent_task_id_is_stable_per_engagement() -> None:
     second = asm_run_agent_task_id("eng-1")
     assert first == second
     assert first != asm_run_agent_task_id("eng-2")
+    # A redispatch is a *new* generation: same persistent agent, a fresh claiming
+    # opportunity (F51).  Generation 1 keeps the base id so nothing already
+    # recorded moves.
+    assert asm_run_agent_generation_task_id("eng-1", 1) == first
+    assert asm_run_agent_generation_task_id("eng-1", 2) != first
+    assert asm_run_agent_generation_task_id("eng-1", 2) == f"{first}::gen2"
+
+
+class _Durable:
+    """A stored event: content one level inside ``payload`` (the durable shape)."""
+
+    def __init__(self, event_type: str, inner: dict) -> None:
+        self.event_type = event_type
+        self.payload = {"schema_version": "netsec.agent_event/1", "payload": inner}
+
+
+def test_redispatch_needs_an_applicable_rung_and_a_free_ladder() -> None:
+    """F51: r21's run-agent finished with ``exposure_modeling`` still applicable."""
+
+    state = AsmDepthState(engagement_id="eng-1", lanes_required=("web", "service_port"))
+    # A single-URL scope has no ownership question even though the lane list is
+    # explicit; exposure + hypotheses are the rungs this scope can answer.
+    assert asm_applicable_unwalked_gates(state) == ("exposure_modeling", "hypothesis_authoring")
+
+    allowed, reason = asm_should_redispatch(
+        state=state,
+        authoritative_status="completed",
+        lease_live=False,
+        generation_count=2,
+    )
+    assert allowed is True
+    assert "exposure_modeling" in reason
+
+    # No second chance while a claim is live, while the generation is not
+    # terminal, or once the cap is reached.
+    for kwargs, fragment in (
+        ({"lease_live": True}, "claim is still live"),
+        ({"authoritative_status": "running"}, "not terminal"),
+        ({"generation_count": ASM_MAX_RUN_AGENT_GENERATIONS}, "cap"),
+    ):
+        blocked, why = asm_should_redispatch(
+            state=state,
+            authoritative_status=kwargs.get("authoritative_status", "completed"),
+            lease_live=kwargs.get("lease_live", False),
+            generation_count=kwargs.get("generation_count", 2),
+        )
+        assert blocked is False, kwargs
+        assert fragment in why, (kwargs, why)
+
+    # A complete ladder and a ladder with nothing applicable do not get a claim.
+    complete = state.model_copy(update={"complete": True})
+    assert asm_should_redispatch(
+        state=complete, authoritative_status="completed", lease_live=False, generation_count=1
+    )[0] is False
+    from netsec_control_plane.asm_depth import GateRecord
+
+    walked = state.model_copy(
+        update={
+            "gates": tuple(
+                GateRecord(gate=gate, status="skipped", reason="looked, no artifact")
+                for gate in ("exposure_modeling", "hypothesis_authoring")
+            )
+        }
+    )
+    assert asm_applicable_unwalked_gates(walked) == ()
+    blocked, why = asm_should_redispatch(
+        state=walked, authoritative_status="completed", lease_live=False, generation_count=1
+    )
+    assert blocked is False
+    assert "every applicable rung has been walked" in why
+
+
+def test_generation_count_reads_the_durable_shape() -> None:
+    events = (
+        _Durable(
+            "agent_runtime.task_created",
+            {"task": {"task_id": "asm-depth-run-agent::eng-1", "status": "ready"}},
+        ),
+        _Durable(
+            "agent_runtime.task_created",
+            {"task": {"task_id": "asm-depth-run-agent::eng-1::gen2", "status": "ready"}},
+        ),
+        _Durable(
+            "agent_runtime.task_created",
+            {"task": {"task_id": "web-surface-other", "status": "ready"}},
+        ),
+    )
+    assert asm_run_agent_generation_count(events) == 2
+    assert asm_run_agent_generation_count(()) == 0
 
 
 def test_only_tasks_with_the_run_agent_flag_are_selected() -> None:

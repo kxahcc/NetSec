@@ -136,6 +136,7 @@ from .agent_actions import (
 from .asm_depth import (
     ASM_DEPTH_STATE_EVENT,
     ASM_RUN_AGENT_PRIORITY,
+    ASM_RUN_AGENT_OBJECTIVE,
     ASM_RUN_AGENT_ROLE,
     ASM_RUN_AGENT_SOURCE,
     ASM_RUN_AGENT_TITLE,
@@ -147,7 +148,10 @@ from .asm_depth import (
     advance_asm_depth,
     asm_depth_task_metadata,
     asm_depth_state_from_task_metadata,
+    asm_run_agent_generation_count,
+    asm_run_agent_generation_task_id,
     asm_run_agent_task_id,
+    asm_should_redispatch,
     build_recon_plan,
     cidr_is_a_range,
     claimable_asm_run_agent_conflicts,
@@ -14040,11 +14044,7 @@ def _materialize_asm_depth_runtime_task(
             engagement_id=engagement_id,
             agent_role=ASM_RUN_AGENT_ROLE,
             title=ASM_RUN_AGENT_TITLE,
-            objective=(
-                "Map the approved assets to Stage 1 depth: route them across the domain/web/"
-                "service-port/cloud-CDN/organisation lanes, then pass the ownership, exposure and "
-                "hypothesis gates with evidence or an explicit skip reason."
-            ),
+            objective=ASM_RUN_AGENT_OBJECTIVE,
             status="ready",
             phase=_ASM_DEPTH_PHASE,
             worker_kind=ASM_RUN_AGENT_WORKER_KIND,
@@ -14116,6 +14116,49 @@ def _materialize_asm_depth_runtime_task(
                 },
             )
         elif state is not None:
+            # F51: the ladder still has rungs this scope can answer, but the only
+            # run-agent generation is terminal -- no claim can arrive, so those
+            # rungs would be closed as "the run ended" while the run is still
+            # going.  Open the next claiming opportunity (bounded by the rung
+            # count, recorded on the event) instead of re-queueing a finished task.
+            generations = asm_run_agent_generation_count(events)
+            should_redispatch, redispatch_reason = asm_should_redispatch(
+                state=state,
+                authoritative_status=str(getattr(task, "status", "")),
+                lease_live=lease_is_live(getattr(task, "lease", None)),
+                generation_count=generations,
+            )
+            if should_redispatch:
+                generation = generations + 1
+                redispatch_task = AgentRuntimeTask(
+                    task_id=asm_run_agent_generation_task_id(engagement_id, generation),
+                    engagement_id=engagement_id,
+                    agent_role=ASM_RUN_AGENT_ROLE,
+                    title=ASM_RUN_AGENT_TITLE,
+                    objective=ASM_RUN_AGENT_OBJECTIVE,
+                    status="ready",
+                    phase=_ASM_DEPTH_PHASE,
+                    worker_kind=ASM_RUN_AGENT_WORKER_KIND,
+                    priority=ASM_RUN_AGENT_PRIORITY,
+                    target_asset_ids=tuple(str(asset.asset_id) for asset in assets),
+                    next_action=state.node,
+                    metadata={
+                        **asm_depth_task_metadata(state, plan),
+                        "asm_depth_redispatch_index": generation,
+                    },
+                )
+                store.append_event(
+                    engagement_id,
+                    event_type="agent_runtime.task_created",
+                    actor=actor_id,
+                    payload={
+                        "schema_version": "netsec.agent_runtime_task_created/1",
+                        "task": redispatch_task.model_dump(mode="json"),
+                        "source": ASM_RUN_AGENT_SOURCE,
+                        "reason": f"ASM depth redispatch generation {generation}: {redispatch_reason}",
+                    },
+                )
+                created_task_ids.append(redispatch_task.task_id)
             # Keep the plan/lane view fresh without advancing the machine.
             store.append_event(
                 engagement_id,

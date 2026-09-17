@@ -493,6 +493,14 @@ ASM_RUN_AGENT_WORKER_KIND = "web_surface"
 ASM_RUN_AGENT_ROLE = "web_asset_intelligence"
 ASM_RUN_AGENT_TITLE = "ASM Depth Run Agent"
 ASM_RUN_AGENT_PRIORITY = 100
+#: The run-agent's objective, stated once: the materializer and the redispatch
+#: path both hand it to a worker, and two copies drift (the reason this file
+#: keeps one home per fact).
+ASM_RUN_AGENT_OBJECTIVE = (
+    "Map the approved assets to Stage 1 depth: route them across the domain/web/"
+    "service-port/cloud-CDN/organisation lanes, then pass the ownership, exposure and "
+    "hypothesis gates with evidence or an explicit skip reason."
+)
 #: Emitted once per internal-node advance; carries the whole durable state so a
 #: restart can rebuild it without replaying every intermediate step.
 ASM_DEPTH_STATE_EVENT = "asm_depth.state_advanced"
@@ -852,6 +860,87 @@ def _asm_advance_payload_from_events(events: Sequence[Any]) -> dict[str, Any]:
 #: Statuses that mean the run-agent is no longer able to produce a claim.
 _RUN_AGENT_STOPPED_STATUSES = frozenset({"completed", "failed", "cancelled"})
 
+#: A generation is one claiming opportunity.  The ladder has one rung per stage
+#: node, so that is the natural cap: enough to walk every applicable rung, never
+#: "re-queued forever" -- a generation that produces no claim is not retried (F51).
+ASM_MAX_RUN_AGENT_GENERATIONS: int = len(ASM_STAGE_NODES)
+
+
+def asm_applicable_unwalked_gates(state: AsmDepthState) -> tuple[str, ...]:
+    """Depth gates this scope can answer that the run has not walked yet (F51).
+
+    The rung's applicability is the plan's question, not ours: ``ownership_boundary``
+    is a domain/ASN question (inapplicable for a single URL), ``exposure_modeling``
+    needs a web or service lane, ``hypothesis_authoring`` always applies.  When the
+    plan is not known the rungs are reported as applicable rather than guessed away.
+    """
+
+    unwalked = [gate for gate in ASM_DEPTH_GATES if state.gate(gate) is None]
+    lanes = {str(lane) for lane in (state.lanes_required or ())}
+    if not lanes:
+        return tuple(unwalked)
+    return tuple(gate for gate in unwalked if _node_applies(gate, lanes)[0])
+
+
+def asm_should_redispatch(
+    *,
+    state: AsmDepthState | None,
+    authoritative_status: str,
+    lease_live: bool,
+    generation_count: int,
+    max_generations: int = ASM_MAX_RUN_AGENT_GENERATIONS,
+) -> tuple[bool, str]:
+    """Whether the ladder needs another claiming opportunity, and why (F51).
+
+    Measured on r21: the run-agent was released ``completed`` after two claims
+    while ``exposure_modeling`` was still an applicable rung, so the ladder could
+    never advance again and the "ASM hypothesis -> Host" path never ran.  A new
+    generation is opened only while the work is real: a rung the scope can answer
+    remains, no claim is live, the current generation is terminal, and the cap has
+    not been reached.
+    """
+
+    if state is None:
+        return False, "there is no depth state to advance"
+    if state.complete:
+        return False, "the depth ladder is complete"
+    applicable = asm_applicable_unwalked_gates(state)
+    if not applicable:
+        return False, "every applicable rung has been walked"
+    if lease_live:
+        return False, "a claim is still live"
+    if str(authoritative_status or "") not in ASM_RUN_AGENT_SUPERSEDED_STATUSES:
+        return False, f"generation status {authoritative_status or 'unknown'!r} is not terminal"
+    if int(generation_count) >= int(max_generations):
+        return False, f"generation cap {max_generations} reached"
+    return True, (
+        f"ladder incomplete at {state.node}; applicable rungs remain: "
+        + ", ".join(applicable)
+    )
+
+
+def asm_run_agent_generation_task_id(engagement_id: str, generation: int) -> str:
+    """Stable id for one claiming opportunity (generation 1 keeps the base id)."""
+
+    base = asm_run_agent_task_id(engagement_id)
+    return base if int(generation) <= 1 else f"{base}::gen{int(generation)}"
+
+
+def asm_run_agent_generation_count(events: Sequence[Any]) -> int:
+    """How many run-agent generations have been created (the redispatch reading)."""
+
+    count = 0
+    for event in events:
+        if str(getattr(event, "event_type", "")) != "agent_runtime.task_created":
+            continue
+        payload = _event_payload(event)
+        task = payload.get("task") if isinstance(payload.get("task"), dict) else {}
+        task_id = str(task.get("task_id") or payload.get("task_id") or "")
+        metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+        if task_id.startswith("asm-depth-run-agent::") or metadata.get(ASM_RUN_AGENT_METADATA_FLAG):
+            count += 1
+    return count
+
 
 def asm_run_agent_status_from_events(events: Sequence[Any]) -> str:
     """The newest recorded status of *the* ASM run-agent task (F49).
@@ -1141,6 +1230,11 @@ def build_asm_depth_view(
     return {
         "schema_version": "netsec.asm_depth_view/1",
         "engagement_id": engagement_id,
+        # F51: how many times the platform had to open another claiming
+        # opportunity (generations beyond the first).  A ladder that needed
+        # redispatches is a fact the panel and the run reading must show, not
+        # something to infer from task history.
+        "redispatch_count": max(0, asm_run_agent_generation_count(events) - 1),
         "node": state.node if state is not None else "",
         "complete": bool(state.complete) if state is not None else False,
         "depth_status": (state.depth_status if state is not None else "pending"),
