@@ -9,6 +9,7 @@ import {
   SortAscendingOutlined,
 } from "@ant-design/icons";
 import { AdvancedSection, WorkspaceOverview } from "../../components/product-workspace";
+import { ReconBoard } from "../../components/recon-board";
 import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
 import { Stage1ResultDetails } from "../../components/agent-execution-details";
 import { AsmDepthPanel } from "./AsmDepthPanel";
@@ -1478,6 +1479,10 @@ export function AssetsPage({
       />
 
       {notice ? <div className="panel span-12 operation-feedback-banner" role="status">{notice}</div> : null}
+
+      {/* Stage 1's deliverable, read from the same projection the disposal view uses
+          (C45): the mapping phase shows what it produced, not just that it ran. */}
+      {engagementId ? <ReconBoard engagementId={engagementId} /> : null}
 
       <TaskScopeSwitcher
         selectedMissionId={selectedMissionId}

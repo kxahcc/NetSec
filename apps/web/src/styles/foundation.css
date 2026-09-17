@@ -1568,6 +1568,35 @@ h3 {
 
 /* The obligation view (C26/C52): same card language as the readings panel, because it is
    the same kind of surface -- a projection of the run's own records, read by an operator. */
+.recon-board {
+  margin: 0.4rem 0 0.9rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid rgba(214, 224, 230, 0.76);
+  border-radius: 18px;
+  background: #f8fafb;
+}
+
+.recon-board-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  align-items: baseline;
+  margin-bottom: 0.6rem;
+}
+
+.recon-board-head .muted {
+  font-size: 0.82rem;
+}
+
+.recon-board-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.2rem;
+  align-items: baseline;
+  margin-bottom: 0.6rem;
+  font-size: 0.88rem;
+}
+
 .obligation-board {
   margin: 0.4rem 0 0.9rem;
   padding: 0.85rem 1rem;
