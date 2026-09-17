@@ -124,7 +124,80 @@ def test_the_obligation_graph_walks_through_its_own_roles(
     )
 
 
-def test_the_next_batch_changes_after_verify_in_a_real_run() -> None:
+def test_an_empty_ledger_is_not_a_closed_run() -> None:
+    """A run that enumerated nothing cannot report completion.
+
+    Measured on the first controlled run of the obligation graph: the ledger was
+    empty and the summary said ``obligation_terminal_rate = 1.0``, so the graph
+    walked straight to ``close`` and completed while the engagement was still
+    producing its surface.
+    """
+
+    from netsec_control_plane.obligation_runtime import close_state  # noqa: PLC0415
+    from netsec_control_plane.obligations import ObligationKey, ObligationLedger  # noqa: PLC0415
+
+    empty = close_state(ObligationLedger())
+    assert empty["ready"] is False
+    assert empty["obligations_empty"] is True
+    assert empty["gaps"][0]["missing"] == ["obligations_empty"]
+
+    key = ObligationKey.build(
+        domain="web",
+        unit_kind="input",
+        endpoint="http://h/item",
+        name="id",
+        claim_class="sqli",
+    )
+
+    open_ledger = ObligationLedger.from_items([{"key": key, "origin": "enumeration"}])
+    open_state = close_state(open_ledger)
+    assert open_state["ready"] is False
+    assert open_state["obligations_empty"] is False
+
+    closed_ledger = ObligationLedger.from_items(
+        [
+            {
+                "key": key,
+                "origin": "enumeration",
+                "status": "accepted",
+                "evidence_refs": ["ev-1"],
+            }
+        ]
+    )
+    closed_state = close_state(closed_ledger)
+    assert closed_state["ready"] is True and closed_state["gap_count"] == 0
+
+
+def test_the_close_gate_refuses_a_completion_the_ledger_does_not_support(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("NETSEC_AGENT_GRAPH", "obligation")
+
+    from netsec_agent_framework.service_handlers import AgentGraphServiceResult  # noqa: PLC0415
+    from netsec_control_plane.agent_framework_bridge import (  # noqa: PLC0415
+        _with_obligation_close_gate,
+    )
+
+    class _Store:
+        def list_events(self, engagement_id: str):  # noqa: ANN202, ARG002
+            return []
+
+    class _Call:
+        node_id = "report_recovery"
+
+    def _caller(_call, _state):  # noqa: ANN001, ANN202, ARG001
+        return AgentGraphServiceResult(node_id="report_recovery", status="completed")
+
+    guarded = _with_obligation_close_gate(
+        _caller,
+        store=_Store(),
+        engagement_id="eng-gate-1",
+    )
+    result = guarded(_Call(), NetSecAgentGlobalState(engagement_id="eng-gate-1"))
+
+    assert result.status == "deferred"
+    assert "obligation_ledger_not_closed" in result.blockers
+    assert result.state_patch["metadata"]["obligation_close_gate"]["obligations_empty"] is True
     pytest.skip(
         "run-level reading: whether the batch changes after verify depends on verdicts a "
         "live run recorded, so it is read from a controlled run, not from a unit fixture"

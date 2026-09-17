@@ -1018,6 +1018,11 @@ def run_engagement_agent_graph(
             host_handoff_fn=host_handoff_fn,
             model_route_fn=model_route_fn,
         )
+        caller = _with_obligation_close_gate(
+            caller,
+            store=store,
+            engagement_id=engagement_id,
+        )
         handler_dry_run = False
     else:
         caller = _engagement_graph_service_caller(state)
@@ -1165,6 +1170,64 @@ def _obligation_summary(events: Sequence[Any]) -> dict[str, Any]:
         return obligation_summary_from_events(events)
     except Exception:  # noqa: BLE001 - the graph names the missing reading itself
         return {}
+
+
+def _obligation_close_gate(*, store: ControlPlaneStore, engagement_id: str) -> dict[str, Any]:
+    """Whether the run's obligation ledger lets the graph close, and what is missing.
+
+    Read only, from the run's own events.  The obligation graph's terminal role is
+    the report/recovery node, so under that graph this is the completion gate: a run
+    may not report completion while an obligation is open, nor while nothing has
+    been enumerated at all.
+    """
+
+    from .obligation_runtime import close_state, obligation_ledger_from_events
+
+    return close_state(obligation_ledger_from_events(store.list_events(engagement_id)))
+
+
+def _with_obligation_close_gate(
+    caller: Callable[[Any, NetSecAgentGlobalState], Any],
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+) -> Callable[[Any, NetSecAgentGlobalState], Any]:
+    """Refuse a completion that the obligation ledger does not support.
+
+    Only the obligation graph is guarded: the methodology graph's completion is
+    decided by its own gate, and changing that here would be a second rule for the
+    same fact.
+    """
+
+    def guarded(call: Any, global_state: NetSecAgentGlobalState) -> Any:
+        result = caller(call, global_state)
+        if str(getattr(call, "node_id", "")) != "report_recovery":
+            return result
+        if canonical_graph_spec().graph_id != "netsec-v2-obligation-graph":
+            return result
+        gate = _obligation_close_gate(store=store, engagement_id=engagement_id)
+        if gate.get("ready"):
+            return result
+        blockers = tuple(result.blockers or ()) + ("obligation_ledger_not_closed",)
+        state_patch = dict(getattr(result, "state_patch", None) or {})
+        state_patch["metadata"] = {
+            **(state_patch.get("metadata") or {}),
+            "obligation_close_gate": {
+                "gap_count": gate.get("gap_count", 0),
+                "gaps": list(gate.get("gaps") or ())[:20],
+                "summary": gate.get("summary") or {},
+                "obligations_empty": bool(gate.get("obligations_empty")),
+            },
+        }
+        return result.model_copy(
+            update={
+                "status": "deferred",
+                "blockers": blockers,
+                "state_patch": state_patch,
+            }
+        )
+
+    return guarded
 
 
 def _engagement_graph_service_caller(

@@ -105,18 +105,23 @@ def obligation_summary_from_events(events: Sequence[Any]) -> dict[str, Any]:
     vocabulary.
     """
 
+    return obligation_ledger_from_events(events).summarize()
+
+
+def obligation_ledger_from_events(events: Sequence[Any]) -> ObligationLedger:
+    """The run's obligation ledger, derived only from what the run recorded."""
+
     from .hypothesis_ledger import ledger_from_events as hypothesis_ledger_from_events
     from .judgement_ledger import ledger_from_events as judgement_ledger_from_events
 
     recorded = tuple(events)
     judgements = judgement_ledger_from_events(recorded)
     hypotheses = hypothesis_ledger_from_events(recorded, judgement_ledger=judgements)
-    ledger = build_obligations_for_run(
+    return build_obligations_for_run(
         events=recorded,
         judgement_ledger=judgements,
         hypothesis_ledger=hypotheses,
     )
-    return ledger.summarize()
 
 
 def _order_key(record: ObligationRecord) -> tuple[int, str, str]:
@@ -194,12 +199,33 @@ def close_state(ledger: ObligationLedger) -> dict[str, Any]:
     This is the same question the completion gate asks (the ledger is the single
     source), expressed for the graph's ``close`` role: ready means every
     obligation reached a terminal state, and the gaps name the rest.
+
+    An *empty* ledger is not a closed run: nothing was enumerated, so the coverage
+    denominator is zero and every rate derived from it is vacuous.  A probe run of
+    the obligation graph closed exactly this way (``obligation_total=0``,
+    ``obligation_terminal_rate=1.0``, ``node_runs=enumerate,decide,close``) while the
+    engagement was still producing its surface -- a clean-looking completion that
+    had worked on nothing.
     """
 
-    gaps = ledger.gaps()
+    summary = ledger.summarize()
+    total = int(summary.get("obligation_total") or 0)
+    gaps = list(ledger.gaps())
+    if total == 0:
+        gaps = [
+            {
+                "obligation_id": "",
+                "missing": ["obligations_empty"],
+                "reason": (
+                    "nothing was enumerated from this run's recorded observations; "
+                    "an empty ledger cannot be a closed run"
+                ),
+            }
+        ]
     return {
-        "ready": not gaps,
+        "ready": bool(total) and not gaps,
         "gap_count": len(gaps),
-        "gaps": list(gaps),
-        "summary": ledger.summarize(),
+        "gaps": gaps,
+        "obligations_empty": total == 0,
+        "summary": summary,
     }
