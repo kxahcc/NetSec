@@ -25,6 +25,58 @@ from netsec_control_plane.report_self_check import (  # noqa: E402
 )
 
 
+def _section(*items: dict) -> object:
+    from netsec_control_plane.reporting import ReportSection  # noqa: PLC0415
+
+    return ReportSection(
+        section_id="findings",
+        title="Findings",
+        summary="",
+        items=list(items),
+    )
+
+
+def test_the_cwe_column_is_the_models_own_mapping_not_a_platform_table() -> None:
+    """I6.1 / F108: the report publishes the model's CWE, or says the model did not give
+    one -- it never derives one from the class.
+
+    The category table that used to fill this column was the reason a report could read
+    "类别/CWE: upload" or "unknown": a platform guess presented as a finding's own
+    mapping.  The judge now asks the model for the mapping inside the run (F109), so at
+    render time the only honest options are the model's value or nothing.
+    """
+
+    from netsec_control_plane.reporting import _markdown_findings_blocks  # noqa: PLC0415
+
+    stated = _markdown_findings_blocks(
+        _section(
+            {
+                "title": "SQL injection in the id parameter",
+                "category": "sqli",
+                "cwe": "CWE-89",
+                "risk_level": "high",
+                "evidence_ids": ["ev_1"],
+            }
+        ),
+        response_language="en-US",
+    )
+    assert any("CWE-89" in line for line in stated)
+
+    unstated = _markdown_findings_blocks(
+        _section(
+            {
+                "title": "SQL injection in the id parameter",
+                "category": "sqli",
+                "cwe": "",
+                "risk_level": "high",
+                "evidence_ids": ["ev_1"],
+            }
+        ),
+        response_language="en-US",
+    )
+    joined = "\n".join(unstated)
+    assert "CWE not stated by the model" in joined
+    assert "CWE-89" not in joined, "the report derived a mapping the model never gave"
 FINDINGS = (
     {
         "finding_id": "finding-1",

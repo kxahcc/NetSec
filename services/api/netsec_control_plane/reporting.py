@@ -2073,57 +2073,15 @@ def _remediation_for_category(category: str, response_language: ResponseLanguage
 
 
 def _cwe_for_category(category: str) -> str:
-    normalized = str(category or "").lower()
-    cwes = {
-        "sqli": "CWE-89",
-        "sql injection": "CWE-89",
-        "xss": "CWE-79",
-        "reflected xss": "CWE-79",
-        "stored xss": "CWE-79",
-        "rce": "CWE-78",
-        "command injection": "CWE-78",
-        "ssrf": "CWE-918",
-        "file inclusion": "CWE-98",
-        "path traversal": "CWE-22",
-        "traversal": "CWE-22",
-        "open redirect": "CWE-601",
-        "cors": "CWE-942",
-        "csrf": "CWE-352",
-        "auth": "CWE-287",
-        "default credentials": "CWE-798",
-        "login": "CWE-287",
-        "access control": "CWE-284",
-        "info disclosure": "CWE-200",
-        "misconfiguration": "CWE-16",
-        "security misconfiguration": "CWE-16",
-        "content discovery": "CWE-538",
-        "api": "CWE-200",
-        "api endpoint": "CWE-200",
-        "api-endpoint": "CWE-200",
-        "api_endpoint": "CWE-200",
-        "info_disclosure": "CWE-200",
-        "information_disclosure": "CWE-200",
-        "login_interface": "CWE-287",
-        "security_misconfiguration": "CWE-16",
-        "access_control": "CWE-284",
-        "content_discovery": "CWE-538",
-        "weak_session": "CWE-384",
-        "open_redirect": "CWE-601",
-        "brute_force": "CWE-307",
-        "file_upload": "CWE-434",
-        "file_inclusion": "CWE-98",
-        "command_injection": "CWE-78",
-        "login interface": "CWE-287",
-        "login-interface": "CWE-287",
-        "weak session": "CWE-384",
-        "captcha": "CWE-307",
-        "file upload": "CWE-434",
-        "brute force": "CWE-307",
-        "directory listing": "CWE-548",
-    }
-    for key, cwe in cwes.items():
-        if key in normalized:
-            return cwe
+    """Deprecated: the report no longer derives a CWE from the class.
+
+    The CWE is the model's to state (I6.1: it knows the class it found, and the judge
+    contract asks for the mapping inside the run).  Deriving it here produced the exact
+    reading the user rejected -- a report whose CWE column was written by a platform
+    table, and "unknown" when the table had no row.  Kept as a stub so an unexpected
+    caller fails visibly instead of silently reintroducing a table.
+    """
+
     return ""
 
 
@@ -5039,8 +4997,12 @@ def _markdown_findings_blocks(
             lines.append(f"- 风险等级：{risk}  |  状态：{status}")
             if cvss_score is not None:
                 lines.append(f"- CVSS 3.1：{cvss_score}（{cvss_vector}）")
-            if category or cwe:
-                lines.append(f"- 类别/CWE：{category}{' / ' + cwe if cwe else ''}")
+            if cwe:
+                lines.append(f"- 类别/CWE：{category} / {cwe}")
+            elif category:
+                # No mapping from the model (it was asked inside the run): say that,
+                # instead of printing a table's guess or the word "unknown".
+                lines.append(f"- 类别/CWE：{category} / CWE 未由模型声明（本 run 内已重问）")
             if item.get("target"):
                 lines.append(f"- 目标：{item.get('target')}{' (' + str(item.get('method') or '') + ')' if item.get('method') else ''}")
             if item.get("param"):
@@ -5067,8 +5029,15 @@ def _markdown_findings_blocks(
             lines.append(f"- Risk: {risk} | Status: {status}")
             if cvss_score is not None:
                 lines.append(f"- CVSS 3.1: {cvss_score} ({cvss_vector})")
-            if category or cwe:
-                lines.append(f"- Category/CWE: {category}{' / ' + cwe if cwe else ''}")
+            if cwe:
+                lines.append(f"- Category/CWE: {category} / {cwe}")
+            elif category:
+                # No mapping from the model (it was asked inside the run): say that,
+                # instead of printing a table's guess or the word "unknown".
+                lines.append(
+                    f"- Category/CWE: {category} / CWE not stated by the model "
+                    "(re-asked inside this run)"
+                )
             if item.get("target"):
                 lines.append(f"- Target: {item.get('target')}{' (' + str(item.get('method') or '') + ')' if item.get('method') else ''}")
             if item.get("param"):

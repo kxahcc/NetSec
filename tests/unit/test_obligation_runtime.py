@@ -151,6 +151,9 @@ def test_decide_uses_the_model_answer_when_it_matches_the_ledger() -> None:
         "selected": [ids[1]],
         "decided_by": DECIDED_BY_MODEL,
         "fallback_reason": "",
+        # The model's own sentence travels with its choice: "the model chose" and
+        # "the platform ordered" have to be told apart in the reading (C2).
+        "reason": "",
         "open_count": 2,
     }
 
@@ -192,8 +195,17 @@ def test_close_state_mirrors_the_completion_gate() -> None:
         "ready": True,
         "gap_count": 0,
         "gaps": [],
+        # An empty ledger is a gap, so the reading has to say whether the ledger had a
+        # denominator at all: "nothing enumerated" is not "everything closed".
+        "obligations_empty": False,
         "summary": closed.summarize(),
     }
+
+    # ... and the empty case is its own named gap rather than a vacuous closure.
+    empty = close_state(ObligationLedger())
+    assert empty["ready"] is False
+    assert empty["obligations_empty"] is True
+    assert empty["gaps"][0]["missing"] == ["obligations_empty"]
 
 
 def _key(claim_class: str, endpoint: str) -> ObligationKey:
