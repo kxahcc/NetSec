@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .dependencies import detect_agent_framework_stack
 from .checkpoints import DurableCheckpointerUnavailable, durable_checkpointer
 from .graph_semantics import build_node_patch, interrupts_for_node, next_node
-from .graph_spec import build_netsec_v2_graph_spec
+from .graph_spec import canonical_graph_spec
 from .langgraph_backend import (
     AgentFrameworkDependencyError,
     build_netsec_dry_run_node_handlers,
@@ -431,7 +431,7 @@ def _run_langgraph_execution(
     checkpointer: Any | None = None,
     runtime_config: AgentGraphRuntimeConfig | None = None,
 ) -> AgentGraphRunResponse:
-    spec = build_netsec_v2_graph_spec()
+    spec = canonical_graph_spec()
     nodes_by_id = {node.node_id: node for node in spec.nodes}
     state = _prepare_state(request.initial_state, request=request)
     initial_hash = _state_hash(state)
@@ -744,7 +744,7 @@ def _run_langgraph_execution(
 
 
 def _run_spec_dry(request: AgentGraphRunRequest) -> AgentGraphRunResponse:
-    spec = build_netsec_v2_graph_spec()
+    spec = canonical_graph_spec()
     nodes_by_id = {node.node_id: node for node in spec.nodes}
     state = _prepare_state(request.initial_state, request=request)
     initial_hash = _state_hash(state)

@@ -4,7 +4,7 @@ from collections.abc import Callable
 from typing import Annotated, Any, NotRequired, TypedDict
 
 from .graph_semantics import build_node_patch, resolve_model_route
-from .graph_spec import build_netsec_v2_graph_spec
+from .graph_spec import canonical_graph_spec
 from .models import AgentGraphNode
 from .state import NetSecAgentGlobalState
 
@@ -103,7 +103,7 @@ def compile_netsec_v2_langgraph(
             "LangGraph is not installed. Install requirements.txt before enabling graph-backed Agent execution."
         ) from exc
 
-    spec = spec or build_netsec_v2_graph_spec()
+    spec = spec or canonical_graph_spec()
     handlers = node_handlers or {}
     graph = StateGraph(NetSecV2GraphState)
     for node in spec.nodes:
@@ -274,7 +274,7 @@ def build_netsec_dry_run_node_handlers() -> dict[str, NodeHandler]:
     wired into the same node contracts.
     """
 
-    spec = build_netsec_v2_graph_spec()
+    spec = canonical_graph_spec()
     return {node.node_id: _dry_run_node_handler(node) for node in spec.nodes}
 
 

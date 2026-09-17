@@ -27,10 +27,10 @@ def _declared_decision_points() -> frozenset[str]:
     choices either.
     """
 
-    from .graph_spec import build_netsec_v2_graph_spec
+    from .graph_spec import canonical_graph_spec
 
     conditions: dict[str, set[str]] = {}
-    for edge in build_netsec_v2_graph_spec().edges:
+    for edge in canonical_graph_spec().edges:
         if str(getattr(edge, "framework_target", "") or "") != "langgraph_conditional_edge":
             continue
         source = str(getattr(edge, "source", "") or "").strip()

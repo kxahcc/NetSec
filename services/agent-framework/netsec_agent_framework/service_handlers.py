@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .agent_execution import AgentNodeObservationFeedback
 from .graph_semantics import build_node_patch
-from .graph_spec import build_netsec_v2_graph_spec
+from .graph_spec import canonical_graph_spec
 from .langgraph_backend import NetSecV2GraphState, NodeHandler, langgraph_state_to_global_state
 from .models import AgentGraphNode
 from .obligation_role_dispatch import dispatch_target
@@ -133,7 +133,7 @@ def build_service_node_handlers(
     obligation graph while the legacy graph is still the default.
     """
 
-    spec = spec or build_netsec_v2_graph_spec()
+    spec = spec or canonical_graph_spec()
     return {node.node_id: _service_node_handler(node, caller, dry_run=dry_run) for node in spec.nodes}
 
 

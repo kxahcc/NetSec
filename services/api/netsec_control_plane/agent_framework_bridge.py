@@ -25,7 +25,7 @@ from netsec_agent_framework import (
     MODEL_ROUTABLE_NODES,
     NetSecGraphExecutionRuntime,
     NetSecAgentGlobalState,
-    build_netsec_v2_graph_spec,
+    canonical_graph_spec,
     build_service_node_handlers,
 )
 from netsec_v2_contracts import (
@@ -91,7 +91,7 @@ def _top_level_model_route_conditions() -> dict[str, tuple[str, ...]]:
     conditional edges are eligible for model routing; direct edges stay
     deterministic by design.
     """
-    spec = build_netsec_v2_graph_spec()
+    spec = canonical_graph_spec()
     result: dict[str, tuple[str, ...]] = {}
     for edge in spec.edges:
         if edge.framework_target != "langgraph_conditional_edge":

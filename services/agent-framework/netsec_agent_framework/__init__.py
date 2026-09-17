@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 from .dependencies import detect_agent_framework_stack
-from .graph_spec import build_netsec_v2_graph_spec, build_netsec_v2_migration_plan
+from .graph_spec import (
+    build_netsec_v2_graph_spec,
+    build_netsec_v2_migration_plan,
+    canonical_graph_spec,
+)
 from .graph_semantics import MODEL_ROUTABLE_NODES, MODEL_ROUTE_OUTCOMES
 from .host_stage_graph import (
     HostPentestLangGraphState,
@@ -121,6 +125,7 @@ __all__ = [
     "AgentFrameworkStateLane",
     "NetSecAgentGlobalState",
     "build_netsec_v2_graph_spec",
+    "canonical_graph_spec",
     "build_host_pentest_graph_spec",
     "build_netsec_v2_migration_plan",
     "build_default_langgraph_checkpointer",

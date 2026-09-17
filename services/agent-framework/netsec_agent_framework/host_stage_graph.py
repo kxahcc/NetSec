@@ -5,7 +5,7 @@ from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .graph_spec import build_netsec_v2_graph_spec
+from .graph_spec import canonical_graph_spec
 from .graph_semantics import resolve_model_route
 from .langgraph_backend import AgentFrameworkDependencyError
 from .models import AgentGraphEdge, AgentGraphNode, AgentGraphSpec
@@ -239,7 +239,7 @@ def build_host_pentest_graph_spec() -> AgentGraphSpec:
             "deferred_resource_read_context",
             "skill_and_knowledge_loaded_context",
         ),
-        state_lanes=build_netsec_v2_graph_spec().state_lanes,
+        state_lanes=canonical_graph_spec().state_lanes,
         human_interrupts=(
             {
                 "interrupt_id": "host_high_risk_action",
@@ -260,7 +260,7 @@ def build_host_pentest_graph_spec() -> AgentGraphSpec:
                 "reason": "Long Host runs can resume or branch from checkpoints after failures or alternative TTP choices.",
             },
         ),
-        checkpoint_policy=build_netsec_v2_graph_spec().checkpoint_policy,
+        checkpoint_policy=canonical_graph_spec().checkpoint_policy,
         metadata={
             "orchestration_framework": "LangGraph",
             "host_runtime_boundary": "V2 shared LangGraph Agent Worker, Tool Runtime, Evidence Judge and checkpoint store",

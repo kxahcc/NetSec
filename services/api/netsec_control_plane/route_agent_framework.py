@@ -6,7 +6,7 @@ from netsec_agent_framework import (
     AgentGraphRunResponse,
     AgentGraphSpec,
     build_host_pentest_graph_spec,
-    build_netsec_v2_graph_spec,
+    canonical_graph_spec,
     build_netsec_v2_migration_plan,
     detect_agent_framework_stack,
     run_netsec_v2_graph,
@@ -52,7 +52,7 @@ def register_agent_framework_routes(
     def agent_framework_overview() -> AgentFrameworkOverviewResponse:
         return AgentFrameworkOverviewResponse(
             status=detect_agent_framework_stack(),
-            graph=build_netsec_v2_graph_spec(),
+            graph=canonical_graph_spec(),
             host_graph=build_host_pentest_graph_spec(),
             migration_plan=build_netsec_v2_migration_plan(),
         )
