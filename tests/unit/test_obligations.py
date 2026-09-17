@@ -1,0 +1,213 @@
+"""S1：义务身份与义务台账（C1 / C47 / C48）。
+
+四件套（本片）
+  落点：`services/api/netsec_control_plane/obligations.py`（新）+ 本文件
+  接口：`ObligationKey` / `obligation_id` / `ObligationRecord` / `ObligationLedger` /
+        `SelectionRecord` / `obligation_ids_from_hypothesis`
+  删除清单：本片不删代码；它取代的是"三套待办 id 空间"（`work_order:` / `agent_work_orders` /
+        `l3_candidate_refs`）——旧生产者会在 S2 迁到义务身份，届时由守卫禁止旧拼法。
+  判据：`obligation_total` / `obligation_terminal_rate` / `open_obligation_count`（结果读数）。
+  反例（G3）：F4（覆盖读数没变成作业单）+ O1b（同一件事两种 id 空间 → 52/64 通道无法裁定）
+        + F84（假设不是一等对象）——本片让这三条有可复现的红→绿。
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_control_plane.obligations import (  # noqa: E402
+    STATUS_ACCEPTED,
+    STATUS_INCONCLUSIVE,
+    STATUS_NOT_ATTEMPTED,
+    STATUS_PENDING,
+    STATUS_REFUTED,
+    ObligationKey,
+    ObligationLedger,
+    SelectionRecord,
+    obligation_ids_from_hypothesis,
+)
+
+
+def _key(class_name: str = "sqli", name: str = "id", endpoint: str = "http://h/item?id=1"):
+    return ObligationKey.build(
+        domain="web",
+        unit_kind="input",
+        endpoint=endpoint,
+        method="get",
+        location="query",
+        name=name,
+        claim_class=class_name,
+    )
+
+
+def test_the_same_unit_and_class_has_one_identity_whatever_it_is_spelled_like() -> None:
+    """反例 O1b：同一件事被三种拼法表达 → 必须收敛成一条义务。
+
+    r11 的实测是 64 条通道里 52 条没有对应 claim；r10 是 41/41。根因不是"少了记录"，
+    而是同一件事在 `work_order:` / `agent_work_orders` / `l3_candidate_refs` 三套 id 空间里各写一遍。
+    """
+
+    a = _key(endpoint="http://H/item/?id=1", name="ID")
+    b = _key(endpoint="http://h/item?id=1", name="id")
+    assert a == b, "大小写/尾斜杠/查询串位置不同，身份必须相同"
+
+    ledger = ObligationLedger.from_items(
+        [
+            {"key": a, "origin": "enumeration", "created_from": "obs_1"},
+            {"key": b, "origin": "work_order", "created_from": "wo-1"},
+        ]
+    )
+    assert ledger.total == 1, "同一 (单元 × 类别) 只能有一条义务"
+
+
+def test_terminal_states_are_the_only_four_and_each_has_a_meaning() -> None:
+    ledger = ObligationLedger.from_items(
+        [
+            {"key": _key(), "origin": "enumeration"},
+            {
+                "key": _key("xss"),
+                "origin": "enumeration",
+                "status": STATUS_REFUTED,
+                "reason": "去掉载荷后响应逐字节相同",
+                "counterexample": {"baseline": "ev_1", "payload": "ev_2"},
+                "evidence_refs": ["ev_1", "ev_2"],
+            },
+            {
+                "key": _key("command_injection"),
+                "origin": "enumeration",
+                "status": STATUS_INCONCLUSIVE,
+                "reason": "被 WAF 拦截，未取得回读",
+                "missing": ["readback"],
+            },
+            {
+                "key": _key("path_traversal"),
+                "origin": "enumeration",
+                "status": STATUS_NOT_ATTEMPTED,
+                "reason": "预算耗尽",
+            },
+            {
+                "key": _key("open_redirect"),
+                "origin": "enumeration",
+                "status": STATUS_ACCEPTED,
+                "evidence_refs": ["ev_3"],
+            },
+        ]
+    )
+    states = {record.status for record in ledger.records.values()}
+    assert states <= {
+        STATUS_PENDING,
+        STATUS_ACCEPTED,
+        STATUS_REFUTED,
+        STATUS_INCONCLUSIVE,
+        STATUS_NOT_ATTEMPTED,
+    }
+    # 规则：refuted 必须有可复现反例；inconclusive / not_attempted 必须有理由
+    grounded = ledger.record_for(_key("xss"))
+    assert grounded is not None and grounded.counterexample, "refuted 必须带可复现反例"
+    assert grounded.reason, "refuted 必须说明反例是什么"
+    inc = ledger.record_for(_key("command_injection"))
+    assert inc is not None and inc.reason and inc.missing, "inconclusive 必须带理由与 missing"
+    na = ledger.record_for(_key("path_traversal"))
+    assert na is not None and na.reason, "not_attempted 必须带原因"
+
+
+def test_terminal_rate_counts_terminal_states_only() -> None:
+    ledger = ObligationLedger.from_items(
+        [
+            {"key": _key(), "origin": "enumeration"},
+            {
+                "key": _key("xss"),
+                "origin": "enumeration",
+                "status": STATUS_ACCEPTED,
+                "evidence_refs": ["ev_1"],
+            },
+            {
+                "key": _key("csrf"),
+                "origin": "enumeration",
+                "status": STATUS_NOT_ATTEMPTED,
+                "reason": "授权范围外",
+            },
+        ]
+    )
+    summary = ledger.summarize()
+    assert summary["obligation_total"] == 3
+    assert summary["open_obligation_count"] == 1
+    assert summary["obligation_terminal_rate"] == round(2 / 3, 4)
+    assert summary["by_domain"] == {"web": 3}
+    assert summary["terminal_by_status"][STATUS_ACCEPTED] == 1
+
+
+def test_a_selection_record_carries_a_set_of_targets_and_flags_duplicates() -> None:
+    """C47：selection 的载荷是**目标集合**；对同一批目标的重复决定是缺陷（O14）。"""
+
+    first = SelectionRecord.build(
+        targets=["asset:site", "endpoint:/login.php", "endpoint:/vulnerabilities/sqli/"],
+        lanes=["web"],
+        reason="测绘显示这是单站点 web 应用",
+        source="auto",
+    )
+    same_again = SelectionRecord.build(
+        targets=["endpoint:/login.php", "asset:site", "endpoint:/vulnerabilities/sqli/"],
+        lanes=["web"],
+        reason="fallback selection",
+        source="auto",
+    )
+    assert first.targets == same_again.targets, "集合语义：顺序不同不算不同决定"
+    assert first.is_duplicate_of(same_again) is True, "同一批目标重复决定必须被检出（O14）"
+
+    later = SelectionRecord.build(
+        targets=["asset:site", "endpoint:/upload.php"],
+        lanes=["web"],
+        reason="处置阶段回填了新端点",
+        source="auto",
+        supersedes=first.selection_id,
+    )
+    assert first.is_duplicate_of(later) is False, "回填后追加目标属于新增决定，不是重复"
+
+
+def test_a_hypothesis_becomes_an_obligation_and_must_reach_a_terminal_state() -> None:
+    """C48：假设是义务的合法来源（origin=hypothesis），且该义务必须闭环。"""
+
+    ids = obligation_ids_from_hypothesis(
+        {
+            "hypothesis_id": "hyp-1",
+            "target": "http://h/security.php",
+            "classes": ["access_control"],
+            "rationale": "低权限用户可能能直接访问该页",
+        }
+    )
+    assert len(ids) == 1
+    obligation_id, key = next(iter(ids.items()))
+    assert key.domain == "web" and key.claim_class == "access_control"
+
+    ledger = ObligationLedger.from_items(
+        [{"key": key, "origin": "hypothesis", "hypothesis_id": "hyp-1"}]
+    )
+    record = ledger.record_for(key)
+    assert record is not None
+    assert record.origin == "hypothesis" and record.hypothesis_id == "hyp-1"
+    assert record.status == STATUS_PENDING, "假设派生的义务同样必须有终态"
+    assert obligation_id in ledger.records
+
+
+def test_the_same_obligation_has_the_same_id_across_runs() -> None:
+    """方差的地基：同一目标两次 run 里，同一 (单元 × 类别) 必须得到同一个 id。"""
+
+    import uuid
+
+    def _run() -> str:
+        key = _key(endpoint=f"http://h/item?id={uuid.uuid4().hex}")
+        ledger = ObligationLedger.from_items([{"key": key, "origin": "enumeration"}])
+        return next(iter(ledger.records))
+
+    from netsec_control_plane.obligations import obligation_id
+
+    key = _key()
+    assert obligation_id(key) == obligation_id(_key())
+    assert obligation_id(key) == obligation_id(_key())
+    assert _run() != _run()
