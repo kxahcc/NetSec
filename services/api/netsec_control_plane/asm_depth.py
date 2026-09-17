@@ -805,8 +805,21 @@ def _presentable_binding(value: str, fallback: str) -> str:
 
 
 def _event_payload(event: Any) -> dict[str, Any]:
+    """The event's own payload, envelope or not.
+
+    Durable rows store the *envelope* (``event_type`` / ``payload`` / ids) and the
+    content is one level down.  Reading ``event.payload`` directly made every ASM
+    reader blind on real runs: the depth view reported "no ASM depth run-agent has
+    been materialized" and every gate ``pending`` for r21 -- a run that had
+    advanced the ladder twice (measured 2026-09-17, F48).  Both shapes are
+    accepted so the in-memory tests and the durable rows agree.
+    """
+
     payload = getattr(event, "payload", None)
-    return payload if isinstance(payload, dict) else {}
+    if not isinstance(payload, dict):
+        return {}
+    inner = payload.get("payload")
+    return inner if isinstance(inner, dict) else payload
 
 
 def _asm_run_agent_metadata_from_events(events: Sequence[Any]) -> dict[str, Any]:

@@ -12,6 +12,7 @@ from netsec_control_plane.asm_depth import (
     ScopeShape,
     advance_asm_depth,
     asm_run_agent_count,
+    build_asm_depth_view,
     build_recon_plan,
     cidr_is_a_range,
     route_asset_lanes,
@@ -187,6 +188,39 @@ def test_hypotheses_are_tagged_with_asm_origin() -> None:
         hypotheses=[{"target_binding": "https://example.test/login", "claim": "weak auth surface"}],
     )
     assert state.hypotheses and state.hypotheses[0]["origin"] == "asm"
+
+
+class _DurableEvent:
+    """A stored event row: the content sits one level inside ``payload`` (F48)."""
+
+    def __init__(self, event_type: str, inner: dict) -> None:
+        self.event_type = event_type
+        self.payload = {"schema_version": "netsec.agent_event/1", "payload": inner}
+
+
+def test_the_depth_view_reads_the_envelope_a_real_run_writes() -> None:
+    """F48: the panel said "no run-agent" for a run that had advanced twice."""
+
+    state = AsmDepthState(engagement_id="eng-1", intensity="direct", lanes_required=("web",))
+    state = advance_asm_depth(state, lane_results={"web": {"assets": ["a1"]}})
+    advance = {
+        "schema_version": "netsec.asm_depth_state/1",
+        "engagement_id": "eng-1",
+        "from_node": "asset_classification",
+        "to_node": state.node,
+        "trigger": "production graph run reached the ASM depth node",
+        "state": state.model_dump(mode="json"),
+        "recon_plan": build_recon_plan(ScopeShape(has_url=True, amount=1)).model_dump(mode="json"),
+    }
+    view = build_asm_depth_view(
+        engagement_id="eng-1",
+        events=(_DurableEvent("asm_depth.state_advanced", advance),),
+    )
+    assert view["node"] == state.node, view["warnings"]
+    assert view["node"] == "lane_routing"
+    assert view["intensity"] == "direct"
+    assert view["lanes_required"] == ["web"]
+    assert not any("no ASM depth run-agent" in warning for warning in view["warnings"])
 
 
 def test_unresolved_gates_flags_a_silent_skip() -> None:
