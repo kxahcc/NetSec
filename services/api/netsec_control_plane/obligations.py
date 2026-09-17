@@ -1,22 +1,30 @@
-"""Obligations: "必须被判定的事" = 单元 × 类别（S1 骨架）。
+"""Obligation identity: the unit of accountable work (S1 skeleton).
 
-四件套（本片）
-  落点：本模块（新）+ `tests/unit/test_obligations.py`
-  接口：`ObligationKey` / `obligation_id` / `ObligationRecord` / `ObligationLedger` /
-        `SelectionRecord` / `obligation_ids_from_hypothesis`
-  删除清单：本片不删代码。它建立的身份**取代**三套旧待办 id 空间
-        （`work_order:` / `agent_work_orders` / `l3_candidate_refs`）——旧生产者由 S2 迁移，届时加守卫禁止旧拼法。
-  判据：`obligation_total` / `obligation_terminal_rate` / `open_obligation_count`（结果读数，见 W0 D1 表）。
-  反例（G3）：F4（覆盖读数没变成作业单）、O1b（同一件事两种 id 空间 → 52/64 通道无法裁定）、
-        F84（假设不是一等对象）——本片让这三条有可复现的红→绿。
+An *obligation* is "something that must be decided" = one unit x one class.
+This module is the identity layer for that, and nothing else:
 
-为什么需要它（评审 12 §4 的四条根因）：
-  * 覆盖没有分母 → 义务是分母，且**必须有终态**；
-  * 同一事实多套 id 空间 → 义务身份**只有一个**（大小写/尾斜杠/查询串位置不同不算不同事）；
-  * 平台替模型决定 → 义务只记录"要判定什么"，**不记录怎么打**；
-  * 假设不是一等对象 → 假设是义务的合法来源（``origin=hypothesis``），并同样必须闭环。
+* ``ObligationKey`` / ``obligation_id`` -- one deterministic, readable identity
+  per (domain, unit, class), stable across runs.  Why (O1b, 2026-09-16): the same
+  thing was written under three id spaces (``work_order:`` / ``agent_work_orders``
+  / ``l3_candidate_refs``), so r11 had 64 channels and 52 of them could not be
+  adjudicated; r10 was 41/41.  One identity space is the fix.
+* ``ObligationLedger`` -- the countable denominator of coverage: every obligation
+  must reach a terminal state, and a terminal state always has a ground.
+* ``SelectionRecord`` -- the selection layer's decision (a *set* of targets),
+  with duplicate-decision detection (O14).
+* ``obligation_ids_from_hypothesis`` -- a hypothesis is a legal *source* of
+  obligations (F84), never a replacement for them.
 
-本模块是纯函数/纯数据结构：不做 IO、不读配置、不判漏洞。
+Terminal-state discipline is enforced on write (review 01 decision 4, F70/F91):
+``accepted`` without an evidence reference, or ``refuted`` without a reproducible
+counterexample, is downgraded to ``inconclusive``; ``inconclusive`` and
+``not_attempted`` must state a reason.
+
+The module is pure: no IO, no configuration, no verdicts of its own.  Verdicts
+stay in the judgement ledger; this layer owns identity and the obligation's
+lifecycle, so the wiring step has exactly one identity to join on.
+
+Test file: ``tests/unit/test_obligations.py``.
 """
 
 from __future__ import annotations
@@ -31,7 +39,7 @@ STATUS_REFUTED = "refuted"
 STATUS_INCONCLUSIVE = "inconclusive"
 STATUS_NOT_ATTEMPTED = "not_attempted"
 
-#: 只有这五种状态；四种终态 + 未开始（``pending`` 不是终态）。
+#: The only statuses.  Four are terminal; ``pending`` is not.
 OBLIGATION_STATUSES: tuple[str, ...] = (
     STATUS_PENDING,
     STATUS_ACCEPTED,
@@ -47,10 +55,12 @@ MISSING_EVIDENCE_REF = "evidence_ref"
 MISSING_COUNTEREXAMPLE = "counterexample"
 MISSING_REASON = "reason"
 
-#: 义务的领域：这三层/五条 lane 由 C.12/C.14 定稿；``recon`` 是测绘层。
+#: Domains come from the three-layer design (review 11 section 5.0 / ledger C.14):
+#: ``recon`` is the mapping layer, the rest are disposition lanes.
 DOMAINS: tuple[str, ...] = ("recon", "web", "host", "whitebox", "supply_chain", "identity")
 
-#: 单元种类：前六种来自测绘/处置的观测结构，``code_unit`` 供白盒扩展。
+#: Unit kinds: the observed structures of mapping/disposition, plus ``code_unit``
+#: for the whitebox extension point.
 UNIT_KINDS: tuple[str, ...] = (
     "asset",
     "service",
@@ -65,10 +75,11 @@ _DEFAULT_PORTS = {"http": "80", "https": "443"}
 
 
 def _canonical_endpoint(value: Any) -> str:
-    """URL-ish identity: scheme/host 小写、去默认端口、去尾斜杠、保留查询串顺序。
+    """URL-ish identity: lowercase scheme/host, drop default port, drop trailing slash.
 
-    "http://H/item/?id=1" 与 "http://h/item?id=1" 必须是同一件事——否则同一单元会在台账里
-    变成两条义务（O1b 的根因：同一件事三套拼法）。
+    ``http://H/item/?id=1`` and ``http://h/item?id=1`` are the same unit; if they
+    did not collapse, one unit would become two obligations (the O1b root cause
+    was one thing written under three spellings).
     """
 
     text = str(value or "").strip()
@@ -104,7 +115,7 @@ def _token(value: Any) -> str:
 
 @dataclass(frozen=True)
 class ObligationKey:
-    """一条义务的身份：领域 + 单元 + 类别。"""
+    """Identity of one obligation: domain + unit + class."""
 
     domain: str
     unit_kind: str
@@ -143,7 +154,11 @@ class ObligationKey:
             "credential": credential or endpoint,
             "code_unit": code_unit or endpoint,
         }[kind]
-        unit_id = _canonical_endpoint(raw_unit) if "://" in str(raw_unit) else str(raw_unit or "").strip()
+        unit_id = (
+            _canonical_endpoint(raw_unit)
+            if "://" in str(raw_unit)
+            else str(raw_unit or "").strip()
+        )
         return cls(
             domain=_token(domain) or "web",
             unit_kind=kind,
@@ -167,14 +182,19 @@ class ObligationKey:
 
 
 def obligation_id(key: ObligationKey) -> str:
-    """确定性、可读、可跨 run 复现的义务 id（方差的地基）。"""
+    """Deterministic, readable, cross-run reproducible obligation id.
+
+    Cross-run stability is the base of the variance reading: two runs on the same
+    target must produce the same obligation set, so a difference is attributable
+    instead of random.
+    """
 
     return "obligation:" + ":".join(key.as_parts())
 
 
 @dataclass
 class ObligationRecord:
-    """一条义务的当前状态（终态语义见模块头）。"""
+    """One obligation's current state (terminal semantics: see module docstring)."""
 
     obligation_id: str
     key: ObligationKey
@@ -223,11 +243,13 @@ def _strings(value: Any) -> tuple[str, ...]:
 
 
 def _record_from_item(item: Mapping[str, Any]) -> ObligationRecord:
-    """把模型/平台写的一条义务写成记录，并**在写入时强制终态语义**。
+    """Write one obligation, enforcing the terminal-state discipline on the way in.
 
-    * ``accepted`` 没有证据引用 → 降级为 ``inconclusive``（F70/F91 的老纪律：没有证据就不是确认）；
-    * ``refuted`` 没有可复现反例 → 降级为 ``inconclusive``（评审 01 决策 4：未复现 ≠ 证伪）；
-    * ``inconclusive`` / ``not_attempted`` 没有理由 → 记 ``missing=[reason]``。
+    * ``accepted`` without an evidence reference -> downgraded to ``inconclusive``
+      (F70/F91: without evidence it is not a confirmation);
+    * ``refuted`` without a reproducible counterexample -> downgraded to
+      ``inconclusive`` (review 01 decision 4: not-reproduced is not refutation);
+    * ``inconclusive`` / ``not_attempted`` without a reason -> ``missing=[reason]``.
     """
 
     key_value = item.get("key")
@@ -243,7 +265,11 @@ def _record_from_item(item: Mapping[str, Any]) -> ObligationRecord:
     missing = list(_strings(item.get("missing")))
     reason = str(item.get("reason") or "").strip()
     counterexample = item.get("counterexample")
-    counterexample = dict(counterexample) if isinstance(counterexample, Mapping) and counterexample else None
+    counterexample = (
+        dict(counterexample)
+        if isinstance(counterexample, Mapping) and counterexample
+        else None
+    )
 
     if status == STATUS_ACCEPTED and not evidence_refs:
         status = STATUS_INCONCLUSIVE
@@ -281,9 +307,11 @@ def _merge(previous: ObligationRecord, incoming: ObligationRecord) -> Obligation
     merged.evidence_refs = tuple(
         dict.fromkeys((*previous.evidence_refs, *incoming.evidence_refs))
     )
-    merged.missing = tuple(
-        dict.fromkeys((*previous.missing, *incoming.missing))
-    ) if incoming.terminal else incoming.missing
+    merged.missing = (
+        tuple(dict.fromkeys((*previous.missing, *incoming.missing)))
+        if incoming.terminal
+        else incoming.missing
+    )
     merged.hypothesis_id = incoming.hypothesis_id or previous.hypothesis_id
     merged.selection_id = incoming.selection_id or previous.selection_id
     merged.created_from = incoming.created_from or previous.created_from
@@ -294,7 +322,11 @@ def _merge(previous: ObligationRecord, incoming: ObligationRecord) -> Obligation
 
 @dataclass
 class ObligationLedger:
-    """义务台账：唯一身份、可计数分母、必须闭环。"""
+    """Obligation ledger: one identity, a countable denominator, mandatory closure.
+
+    The verdict itself stays in the judgement ledger; this ledger owns identity
+    and lifecycle, and is the thing every other reading joins on.
+    """
 
     records: dict[str, ObligationRecord] = field(default_factory=dict)
 
@@ -322,7 +354,11 @@ class ObligationLedger:
         return tuple(record for record in self.records.values() if not record.terminal)
 
     def gaps(self) -> tuple[dict[str, Any], ...]:
-        """未终态 + 带 missing 的终态：报告里"还差什么"的来源。"""
+        """Not-terminal plus terminal-with-``missing``: the source of "what is left".
+
+        This is what the report's coverage-gap section reads, so an unfinished
+        obligation can never disappear silently.
+        """
 
         rows: list[dict[str, Any]] = []
         for record in self.records.values():
@@ -342,6 +378,8 @@ class ObligationLedger:
         return tuple(rows)
 
     def summarize(self) -> dict[str, Any]:
+        """Result readings only (never a process reading -- ledger C.19 / G4)."""
+
         by_domain: dict[str, int] = {}
         by_class: dict[str, int] = {}
         terminal_by_status: dict[str, int] = {}
@@ -353,7 +391,9 @@ class ObligationLedger:
             by_origin[record.origin] = by_origin.get(record.origin, 0) + 1
             if record.terminal:
                 terminal += 1
-                terminal_by_status[record.status] = terminal_by_status.get(record.status, 0) + 1
+                terminal_by_status[record.status] = (
+                    terminal_by_status.get(record.status, 0) + 1
+                )
         total = self.total
         return {
             "schema_version": "netsec.obligations/1",
@@ -370,7 +410,13 @@ class ObligationLedger:
 
 @dataclass(frozen=True)
 class SelectionRecord:
-    """选择层的一次决定（C47）：载荷是**目标集合**，同一批目标不得重复决定。"""
+    """One decision of the selection layer (C47): a *set* of targets, not one target.
+
+    Why (O14, 2026-09-16): one run recorded two ``targets.selected`` events -- one
+    from the open-mode fallback, one from the handoff builder -- so the ledger
+    could not say which decision was real.  Same batch + same lanes, neither
+    superseding the other, is now a detectable duplicate.
+    """
 
     selection_id: str
     targets: tuple[str, ...]
@@ -391,8 +437,12 @@ class SelectionRecord:
         operator_id: str = "",
         supersedes: str = "",
     ) -> SelectionRecord:
-        normalized_targets = tuple(sorted({str(item).strip() for item in targets or () if str(item).strip()}))
-        normalized_lanes = tuple(sorted({_token(item) for item in lanes or () if _token(item)}))
+        normalized_targets = tuple(
+            sorted({str(item).strip() for item in targets or () if str(item).strip()})
+        )
+        normalized_lanes = tuple(
+            sorted({_token(item) for item in lanes or () if _token(item)})
+        )
         digest = hashlib.sha1(
             ("|".join(normalized_targets) + "#" + "|".join(normalized_lanes)).encode("utf-8")
         ).hexdigest()[:16]
@@ -407,7 +457,7 @@ class SelectionRecord:
         )
 
     def is_duplicate_of(self, other: SelectionRecord) -> bool:
-        """同一批目标 + 同一组 lane 且互不 supersede ⇒ 重复决定（O14 的守卫判据）。"""
+        """Same batch + same lanes, neither superseding => duplicate (the O14 guard)."""
 
         if not isinstance(other, SelectionRecord):
             return False
@@ -428,9 +478,11 @@ class SelectionRecord:
 
 
 def obligation_ids_from_hypothesis(hypothesis: Mapping[str, Any]) -> dict[str, ObligationKey]:
-    """假设 → 义务（C48）：假设是义务的合法来源，``origin=hypothesis``。
+    """Hypothesis -> obligations (C48): a legal source, never a replacement.
 
-    一个假设可以点名多个类别（``classes``）；每个 (单元 × 类别) 生成一条义务。
+    A hypothesis may name several classes; every (unit x class) becomes one
+    obligation.  A hypothesis with no class or no target produces nothing --
+    ungrounded obligations are exactly what the ledger must not invent.
     """
 
     target = str(
@@ -438,7 +490,11 @@ def obligation_ids_from_hypothesis(hypothesis: Mapping[str, Any]) -> dict[str, O
     ).strip()
     if not target:
         return {}
-    classes = _strings(hypothesis.get("classes") or hypothesis.get("class") or hypothesis.get("vulnerability_class"))
+    classes = _strings(
+        hypothesis.get("classes")
+        or hypothesis.get("class")
+        or hypothesis.get("vulnerability_class")
+    )
     if not classes:
         return {}
     is_url = "://" in target
