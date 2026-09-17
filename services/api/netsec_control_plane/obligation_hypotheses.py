@@ -64,6 +64,32 @@ def observed_units(events: Sequence[Any]) -> dict[str, Any]:
     return {"endpoints": sorted(endpoints), "inputs": inputs}
 
 
+_RISK_LEVELS = frozenset({"critical", "high", "medium", "low"})
+
+
+def _risk_level(row: Mapping[str, Any]) -> str:
+    """The model's risk call for a unit, kept only when it is one of the four levels.
+
+    A rating the model did not make is empty, not a default: the mapping deliverable says
+    "unrated" and the reading counts it (``risk_unrated_count``), which is how an unrated
+    surface stays visible instead of being ranked by a platform table.
+    """
+
+    value = (
+        row.get("risk")
+        or row.get("risk_level")
+        or row.get("severity")
+        or row.get("severity_signal")
+    )
+    token = str(value or "").strip().lower()
+    if token in _RISK_LEVELS:
+        return token
+    for level in _RISK_LEVELS:
+        if level in token:
+            return level
+    return ""
+
+
 def _unit_target(row: Mapping[str, Any], units: Mapping[str, Any]) -> str:
     """The observed endpoint a hypothesis is about, or "" when it names none.
 
@@ -124,6 +150,10 @@ def normalize_hypotheses(
             "class": claim_class,
             "claim": statement[:400] or f"{claim_class} is worth testing on this unit",
             "why": str(row.get("why") or row.get("reason") or "").strip()[:400],
+            # C41: the model's own risk call for this unit, kept verbatim when it made one.
+            # The mapping deliverable ranks a target set, and the rating is a judgement
+            # about this surface -- the platform records it, it does not invent it.
+            "risk": _risk_level(row),
             "evidence_criteria": [
                 str(item).strip()
                 for item in (row.get("evidence_criteria") or row.get("criteria") or ())

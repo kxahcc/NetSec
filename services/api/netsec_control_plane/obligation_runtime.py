@@ -75,13 +75,6 @@ def build_obligations_for_run(
     again by the model is one obligation, not two.
     """
 
-    recon = build_recon_obligations(
-        events=tuple(events) or (),
-        assessment=assessment,
-        evidence_by_unit=evidence_by_unit,
-        extra_urls=tuple(extra_urls),
-        extra_inputs=tuple(extra_inputs),
-    )
     from_judgements = (
         obligations_from_judgements(judgement_ledger) if judgement_ledger is not None else None
     )
@@ -92,8 +85,20 @@ def build_obligations_for_run(
     # the model asked about, so "this component has known issues" becomes work on the
     # table.  It never carries a verdict -- the obligation starts open like any other.
     from .intel_obligations import obligations_from_intel
+    from .recon_ratings import unit_ratings_from_events
 
     from_intel = obligations_from_intel(events) if events else None
+    # The mapping layer's risk grading is the model's recorded call (C41); the ledger and
+    # the ranked target set read the same source, so a unit cannot be ranked here and
+    # unrated there.
+    recon = build_recon_obligations(
+        events=tuple(events) or (),
+        assessment=assessment,
+        evidence_by_unit=evidence_by_unit,
+        extra_urls=tuple(extra_urls),
+        extra_inputs=tuple(extra_inputs),
+        risk_by_unit=unit_ratings_from_events(events) if events else None,
+    )
     return merge_ledgers(recon, from_judgements, from_hypotheses, from_intel)
 
 

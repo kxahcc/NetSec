@@ -1042,10 +1042,14 @@ def register_engagement_misc_routes(
         events = tuple(active_store.list_recent_events(engagement_id, limit=5000))
         from .obligation_runtime import obligation_ledger_from_events
         from .obligation_projection import obligation_projection
+        from .recon_ratings import summarize_recon_deliverable
 
         ledger = obligation_ledger_from_events(events)
         return obligation_projection(
-            ledger, engagement_id=engagement_id, event_count=len(events)
+            ledger,
+            engagement_id=engagement_id,
+            event_count=len(events),
+            recon=summarize_recon_deliverable(events, ledger=ledger),
         )
     @app.get("/engagements/{engagement_id}/channel-graph")
     def channel_graph_snapshot(engagement_id: str) -> dict[str, Any]:

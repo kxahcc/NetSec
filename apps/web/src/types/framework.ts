@@ -248,6 +248,8 @@ export interface ObligationProjection {
   generated_at: string;
   event_count: number;
   summary: Record<string, string | number | boolean | Record<string, number>>;
+  /** The mapping layer's own deliverable (C41): readings, risk grading, ranked targets. */
+  recon: Record<string, unknown>;
   obligations: ObligationRow[];
   gaps: ObligationGap[];
 }

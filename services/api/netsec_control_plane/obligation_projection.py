@@ -16,6 +16,7 @@ Two properties the frontend depends on:
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from collections.abc import Mapping
 from typing import Any
 
 PROJECTION_SCHEMA_VERSION = "netsec.obligation_projection/1"
@@ -35,6 +36,7 @@ def obligation_projection(
     engagement_id: str,
     event_count: int = 0,
     generated_at: str = "",
+    recon: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Render one ledger as the console's obligation view."""
 
@@ -61,4 +63,8 @@ def obligation_projection(
         "summary": dict(summary),
         "obligations": rows,
         "gaps": gaps,
+        # C41: the mapping layer is its own deliverable -- asset inventory, profile,
+        # risk grading and the ranked target set the selection layer consumes.  It rides
+        # with the ledger projection because it is derived from the same events.
+        "recon": dict(recon or {}),
     }
