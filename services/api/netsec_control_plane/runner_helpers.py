@@ -1342,6 +1342,16 @@ def _node_output_contract_node_variant(
                         "status": "accepted|needs_evidence|refuted|inconclusive",
                         "evidence": "target-bound evidence ids that decide it (list, or one comma-separated string)",
                         "evidence_ref": "alias for evidence",
+                        # F91: the class's standard is applied to these shapes, so
+                        # the contract has to name the field.  The vocabulary is
+                        # the worker-visible one (review 02 §1.1) -- no threshold
+                        # is published here.
+                        "evidence_shape": "readback|differential|callback|cross_identity|browser_execution|"
+                        "state_change_readback|credential_accepted|unauthenticated_reachable|"
+                        "version_association|other:<name it>",
+                        "sensitivity_basis": "for an exposure/access claim: why this content or object is not "
+                        "meant to be public (list, or one string) -- the platform asks for the basis, never for "
+                        "particular wording",
                         "missing": "what would make it acceptable when the answer is needs_evidence",
                         "reason": "one sentence grounded in the resource you opened in this task, not in the channel name",
                         # F12: an acceptance carries its own counter-hypothesis.
@@ -1358,6 +1368,8 @@ def _node_output_contract_node_variant(
                         "verdict": "confirmed|refuted|unresolved",
                         "class": "the class judged",
                         "evidence": "target-bound evidence ids",
+                        "evidence_shape": "as above (required when you confirm)",
+                        "sensitivity_basis": "as above (required for an exposure/access claim)",
                         "note": "why",
                     }
                 ],

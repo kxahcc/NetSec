@@ -45,6 +45,10 @@ def _judgement(claim: str, klass: str, target: str, status: str, missing: list[s
                         "class": klass,
                         "status": status,
                         "evidence": [f"ev_{claim}"],
+                        # F91: an accepted verdict now has to name the shape it
+                        # rests on (the class standard is applied to it), so the
+                        # synthetic row carries what a real producer records.
+                        "evidence_shape": "readback",
                         "target": target,
                         "missing": missing or [],
                         # F62: give the synthetic rows a reason, so this helper

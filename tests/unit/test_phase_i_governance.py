@@ -406,12 +406,16 @@ def test_g56_regression_passes_on_an_accepted_target_bound_finding() -> None:
             "verdict": "confirmed",
             "class": "sql_injection",
             "evidence_ref": "ev_tool_lab_sqli",
+            # F91: the accepted verdict names the shape it rests on (the judge's
+            # contract asks for it; the ledger applies the class standard to it).
+            "evidence_shape": "differential",
         },
         {
             "channel": "http://lab.test/login.php#auth",
             "verdict": "confirmed",
             "class": "authentication_bypass",
             "evidence_ref": "ev_tool_lab_auth",
+            "evidence_shape": "cross_identity",
         },
     ]
     judgements = [
@@ -419,12 +423,15 @@ def test_g56_regression_passes_on_an_accepted_target_bound_finding() -> None:
             "evidence_id": "ev_tool_lab_sqli",
             "level": "l3_candidate",
             "status": "accepted",
+            # F91: an accepted verdict names the shape it rests on.
+            "evidence_shape": "differential",
             "reason": "target-bound 200 with a boolean differential; the baseline differs",
         },
         {
             "evidence_id": "ev_tool_lab_auth",
             "level": "l3_candidate",
             "status": "accepted",
+            "evidence_shape": "cross_identity",
             "reason": "session-bound request without credentials reaches the console",
         },
     ]

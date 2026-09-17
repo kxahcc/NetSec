@@ -89,6 +89,12 @@ def _judge_turn(*, with_class: bool, with_evidence_suffix: bool = False) -> _Eve
         "verdict": "confirmed",
         "evidence_ref": EVIDENCE,
         "note": "target-facing 200 response with the config source body",
+        # F91: an exposure claim is carried by E7 (unauthenticated reachability)
+        # *plus* the model's reason why the content is not meant to be public
+        # (review 02 §3 / decision 2).  The fixture states both, so "accepted"
+        # here means what it says.
+        "evidence_shape": "unauthenticated_reachable",
+        "sensitivity_basis": ["the body is the application's configuration source"],
     }
     if with_class:
         verdict["class"] = CLASS
@@ -241,6 +247,8 @@ def test_a_platform_ref_citation_resolves_to_the_evidence_it_wraps() -> None:
                             "verdict": "confirmed",
                             "class": CLASS,
                             "evidence_ref": "web_access:ev_tool_abc:curl_http_probe:200",
+                            "evidence_shape": "unauthenticated_reachable",
+                            "sensitivity_basis": ["the body is the application's configuration source"],
                         }
                     ],
                 },

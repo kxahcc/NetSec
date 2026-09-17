@@ -53,6 +53,13 @@ from .class_vocabulary import (  # noqa: F401 - is_vulnerability_class re-export
 #: The narrowing criterion (F87) lives with the record it judges, so the ledger
 #: summary and the report cannot derive two different values for one run.
 from .applicability import narrowing_justified
+#: F91: the per-class burden of proof (review 02 §3).  This module is the
+#: standard's only reader -- the guard ``test_evidence_standards_are_judge_only``
+#: fails the build if any other product module imports it.
+from .evidence_standards import (
+    DEFAULT_SHAPE as DEFAULT_EVIDENCE_SHAPE,
+    evaluate as evaluate_evidence_standard,
+)
 
 LEDGER_SCHEMA_VERSION = "netsec.judgement_ledger/1"
 
@@ -110,6 +117,19 @@ MISSING_CLASS_UNSTATED = "class_unstated"
 #: this?" is not an empty field nobody can see (r21: 88 of 175 judgement rows).
 MISSING_REASON_UNSTATED = "reason_unstated"
 MISSING_WRITE_FORBIDDEN = "write_forbidden"
+#: F91 (2026-09-17 external review): the class's own burden of proof
+#: (``configs/evidence-standards.yaml``, review 02 §3) is not met by the shapes
+#: the judgement cites.  A named, countable gap -- never a refusal to publish:
+#: the claim stays a candidate.
+MISSING_INSUFFICIENT_SHAPE = "insufficient_evidence_shape"
+#: The producer relied on the platform's default shape (``response_bound``)
+#: without declaring what actually carries the verdict.  Used for classes the
+#: table deliberately leaves to the model (review 02 §1.1 decision 1).
+MISSING_EVIDENCE_SHAPE_UNSTATED = "evidence_shape_unstated"
+#: F91: the threshold table itself could not be read.  Fail closed *and* loud --
+#: the claim stays at needs_evidence and the gap is named, so a broken table can
+#: never be mistaken for "every class meets its standard".
+MISSING_STANDARDS_UNAVAILABLE = "standards_table_unavailable"
 MISSING_AUTHORIZATION = "authorization"
 MISSING_BUDGET = "budget"
 MISSING_NO_CAPABILITY = "no_capability"
@@ -260,6 +280,37 @@ def _refs_of(item: Mapping[str, Any]) -> tuple[str, ...]:
         if isinstance(value, (list, tuple)):
             refs.extend(str(entry).strip() for entry in value if str(entry).strip())
     return tuple(dict.fromkeys(refs))
+
+
+def _has_structured_basis(item: Mapping[str, Any], keys: Sequence[str]) -> bool:
+    """True when any of ``keys`` carries a non-empty value (str / list / tuple).
+
+    Structural only: the platform never reads *what* the model wrote, just that
+    it recorded a basis at all (F91, review 02 §1.1 -- the platform does not
+    judge the model's prose).
+    """
+
+    for key in keys:
+        value = item.get(key)
+        if isinstance(value, str) and value.strip():
+            return True
+        if isinstance(value, (list, tuple)) and any(str(entry).strip() for entry in value):
+            return True
+    return False
+
+
+def _basis_passthrough(item: Mapping[str, Any]) -> list[str]:
+    """The sensitivity/exposure basis a producer recorded, as a list of strings."""
+
+    for key in ("sensitivity_basis", "sensitivity", "sensitivity_reason", "basis"):
+        value = item.get(key)
+        if isinstance(value, str) and value.strip():
+            return [value.strip()]
+        if isinstance(value, (list, tuple)):
+            entries = [str(entry).strip() for entry in value if str(entry).strip()]
+            if entries:
+                return entries
+    return []
 
 
 def infer_evidence_shape(item: Mapping[str, Any]) -> str:
@@ -715,6 +766,45 @@ def _record_from_item(
             reason = (reason + " " if reason else "") + (
                 "a version/fingerprint association can only produce a candidate"
             )
+        elif claim_kind == CLAIM_KIND_FINDING:
+            # F91: the class's own burden of proof (review 02 §3).  The platform
+            # holds the threshold; the model holds the verdict.  A claim whose
+            # cited shapes do not carry that class is downgraded to
+            # ``needs_evidence`` **with a named gap** -- not refuted, not
+            # silently accepted, and still published as a candidate.
+            #
+            # Only findings carry a class threshold: an accepted *observation*
+            # ("this interface exists") or a coverage claim is not a statement
+            # about a vulnerability class, so no class standard applies to it.
+            declared_shape = shape != DEFAULT_EVIDENCE_SHAPE or any(
+                str(item.get(key) or "").strip() for key in _SHAPE_KEYS
+            )
+            standard_verdict = evaluate_evidence_standard(
+                claim_class=claim_class,
+                shapes=shapes,
+                declared_shape=declared_shape,
+                has_sensitivity_basis=_has_structured_basis(
+                    item, ("sensitivity_basis", "sensitivity", "sensitivity_reason", "basis")
+                ),
+            )
+            if not standard_verdict.satisfied:
+                status = STATUS_NEEDS_EVIDENCE
+                if standard_verdict.table_unavailable:
+                    missing.append(MISSING_STANDARDS_UNAVAILABLE)
+                if standard_verdict.needs_declared_shape:
+                    missing.append(MISSING_EVIDENCE_SHAPE_UNSTATED)
+                if standard_verdict.needs_sensitivity_rationale:
+                    missing.append(MISSING_SENSITIVITY_RATIONALE)
+                if (
+                    standard_verdict.standard is not None
+                    and standard_verdict.standard.required_shapes
+                ):
+                    missing.append(MISSING_INSUFFICIENT_SHAPE)
+                needed = ", ".join(standard_verdict.accepted_shapes) or "a declared evidence shape"
+                reason = (reason + " " if reason else "") + (
+                    f"the evidence recorded for this class does not meet its standard "
+                    f"({standard_verdict.source}); shapes that would: {needed}"
+                )
     elif _has_counterexample(item):
         # A reproducible counterexample *is* a refutation, whatever word the
         # producer used for it.
@@ -863,6 +953,10 @@ def judge_node_judgements(body: Mapping[str, Any]) -> tuple[dict[str, Any], ...]
                     "category": category,
                     "evidence_refs": list(refs),
                     "evidence_shape": str(item.get("evidence_shape") or ""),
+                    # F91: the judge's own sensitivity basis must survive this
+                    # mapping -- otherwise the class standard demands something
+                    # the platform throws away while the ledger reads it.
+                    "sensitivity_basis": _basis_passthrough(item),
                     "missing": list(missing),
                     "reason": str(item.get("note") or item.get("detail") or item.get("reason") or "")[:600],
                     "decided_by": "host_evidence_judge",
@@ -1448,6 +1542,21 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
         # gets a record at birth, so "how many channels were never adjudicated"
         # is a ledger count instead of a missing row in another projection.
         "registration_claim_count": len(registration_records),
+        # F91 (2026-09-17 external review): how often the *class's own standard*
+        # is what keeps a claim at needs_evidence.  Kept separate from the
+        # missing-counter so a reader can tell "the judge found the evidence
+        # insufficient" from "the producer never declared a shape at all".
+        "judge_standard_gap_count": sum(
+            1
+            for record in ledger.records.values()
+            if MISSING_INSUFFICIENT_SHAPE in record.missing
+            or MISSING_EVIDENCE_SHAPE_UNSTATED in record.missing
+        ),
+        "insufficient_evidence_shape_count": sum(
+            1
+            for record in ledger.records.values()
+            if MISSING_INSUFFICIENT_SHAPE in record.missing
+        ),
         "registered_unjudged_claim_count": sum(
             1 for record in registration_records if record.status == STATUS_NOT_ATTEMPTED
         ),
