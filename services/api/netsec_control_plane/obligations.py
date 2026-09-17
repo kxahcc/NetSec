@@ -4,21 +4,20 @@ An *obligation* is "something that must be decided" = one unit x one class.
 This module is the identity layer for that, and nothing else:
 
 * ``ObligationKey`` / ``obligation_id`` -- one deterministic, readable identity
-  per (domain, unit, class), stable across runs.  Why (O1b, 2026-09-16): the same
-  thing was written under three id spaces (``work_order:`` / ``agent_work_orders``
-  / ``l3_candidate_refs``), so r11 had 64 channels and 52 of them could not be
-  adjudicated; r10 was 41/41.  One identity space is the fix.
+  per (domain, unit, class), stable across runs.  Why: the same thing used to be
+  written under three id spaces (``work_order:`` / ``agent_work_orders`` /
+  ``l3_candidate_refs``), so a large share of recorded channels had no identity a
+  verdict could attach to.  One identity space is the fix.
 * ``ObligationLedger`` -- the countable denominator of coverage: every obligation
   must reach a terminal state, and a terminal state always has a ground.
 * ``SelectionRecord`` -- the selection layer's decision (a *set* of targets),
-  with duplicate-decision detection (O14).
+  with duplicate-decision detection.
 * ``obligation_ids_from_hypothesis`` -- a hypothesis is a legal *source* of
-  obligations (F84), never a replacement for them.
+  obligations, never a replacement for them.
 
-Terminal-state discipline is enforced on write (review 01 decision 4, F70/F91):
-``accepted`` without an evidence reference, or ``refuted`` without a reproducible
-counterexample, is downgraded to ``inconclusive``; ``inconclusive`` and
-``not_attempted`` must state a reason.
+Terminal-state discipline is enforced on write: ``accepted`` without an evidence
+reference, or ``refuted`` without a reproducible counterexample, is downgraded to
+``inconclusive``; ``inconclusive`` and ``not_attempted`` must state a reason.
 
 The module is pure: no IO, no configuration, no verdicts of its own.  Verdicts
 stay in the judgement ledger; this layer owns identity and the obligation's
@@ -55,8 +54,7 @@ MISSING_EVIDENCE_REF = "evidence_ref"
 MISSING_COUNTEREXAMPLE = "counterexample"
 MISSING_REASON = "reason"
 
-#: Domains come from the three-layer design (review 11 section 5.0 / ledger C.14):
-#: ``recon`` is the mapping layer, the rest are disposition lanes.
+#: Domains: ``recon`` is the mapping layer, the rest are disposition lanes.
 DOMAINS: tuple[str, ...] = ("recon", "web", "host", "whitebox", "supply_chain", "identity")
 
 #: Unit kinds: the observed structures of mapping/disposition, plus ``code_unit``
@@ -246,9 +244,9 @@ def _record_from_item(item: Mapping[str, Any]) -> ObligationRecord:
     """Write one obligation, enforcing the terminal-state discipline on the way in.
 
     * ``accepted`` without an evidence reference -> downgraded to ``inconclusive``
-      (F70/F91: without evidence it is not a confirmation);
+      (without evidence it is not a confirmation);
     * ``refuted`` without a reproducible counterexample -> downgraded to
-      ``inconclusive`` (review 01 decision 4: not-reproduced is not refutation);
+      ``inconclusive`` (not-reproduced is not refutation);
     * ``inconclusive`` / ``not_attempted`` without a reason -> ``missing=[reason]``.
     """
 
@@ -378,7 +376,7 @@ class ObligationLedger:
         return tuple(rows)
 
     def summarize(self) -> dict[str, Any]:
-        """Result readings only (never a process reading -- ledger C.19 / G4)."""
+        """Result readings only: a process reading may never stand in for these."""
 
         by_domain: dict[str, int] = {}
         by_class: dict[str, int] = {}
@@ -410,12 +408,12 @@ class ObligationLedger:
 
 @dataclass(frozen=True)
 class SelectionRecord:
-    """One decision of the selection layer (C47): a *set* of targets, not one target.
+    """One decision of the selection layer: a *set* of targets, not one target.
 
-    Why (O14, 2026-09-16): one run recorded two ``targets.selected`` events -- one
-    from the open-mode fallback, one from the handoff builder -- so the ledger
-    could not say which decision was real.  Same batch + same lanes, neither
-    superseding the other, is now a detectable duplicate.
+    Why: a single run once recorded two ``targets.selected`` events -- one from the
+    open-mode fallback, one from the handoff builder -- so no reader could say
+    which decision was real.  Same batch + same lanes, neither superseding the
+    other, is now a detectable duplicate.
     """
 
     selection_id: str
@@ -457,7 +455,7 @@ class SelectionRecord:
         )
 
     def is_duplicate_of(self, other: SelectionRecord) -> bool:
-        """Same batch + same lanes, neither superseding => duplicate (the O14 guard)."""
+        """Same batch + same lanes, neither superseding => duplicate decision."""
 
         if not isinstance(other, SelectionRecord):
             return False

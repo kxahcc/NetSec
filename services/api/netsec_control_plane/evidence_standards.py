@@ -1,16 +1,15 @@
-"""The per-class evidence standard (review 02 §3), loaded from one data file.
+"""The per-class evidence standard, loaded from one data file.
 
-Why a module and not a table in code (F91, 2026-09-17 external review): the
-threshold used to live in ``configs/host-state-machine.yaml`` as ``coverage_depths``
+Why a module and not a table in code: the threshold used to live in
+``configs/host-state-machine.yaml`` as ``coverage_depths``
 -- three profiles, four named classes, everything else ``default: l4_control`` --
-and it was consumed by the *completion* path.  That is three deviations at once
-(review 00 §5 decisions 3 and 6, review 02 §3):
+and it was consumed by the *completion* path.  That is three deviations at once:
 
 * too coarse: it could not say "this is a horizontal access-control claim and it
   is missing the second identity's view";
 * it made L4 a global gate for every unlisted class (including XSS, CSRF,
-  access control and information disclosure, which review 02 lists as needing
-  *less* than a control pair);
+  access control and information disclosure, which need *less* than a control
+  pair);
 * it was read by the wrong module.  The standard belongs to the judge; workers
   see only the generic skeleton, and the completion path must read the judge's
   verdict and ``missing`` -- not recompute a depth.
@@ -86,7 +85,11 @@ class StandardVerdict:
 
     @property
     def source(self) -> str:
-        return self.standard.source if self.standard else "review-02 §1.1 (model proposes the threshold)"
+        return (
+            self.standard.source
+            if self.standard
+            else "generic evidence skeleton (the model proposes the threshold)"
+        )
 
 
 def _tuple_of_strings(value: Any) -> tuple[str, ...]:
@@ -170,7 +173,7 @@ def evaluate(
         return StandardVerdict(satisfied=False, table_unavailable=True)
     if standard is None:
         # Unknown class: the model proposes the threshold; the platform checks
-        # the generic structure only (review 02 §1.1, decision 1).
+        # the generic structure (target-bound reference + a declared shape) only.
         return StandardVerdict(
             standard=None,
             satisfied=declared_shape,
