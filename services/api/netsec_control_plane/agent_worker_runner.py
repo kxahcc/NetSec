@@ -2681,6 +2681,9 @@ def _run_claimed_task_impl(
                         "auto_continue_reason": "structured_output_contract_retry",
                         "auto_continue_count": contract_retry["attempt"],
                         "contract_failure_count": contract_retry["attempt"],
+                        # Decision 5: the next attempt compares its failure shape
+                        # against this one, so "no progress" is decidable.
+                        "contract_failure_signature": contract_retry["contract_failure_signature"],
                         "contract_retry_summary": contract_retry["missing_contract_hint"],
                         # F14: the next claim's prompt renders these, so the
                         # correction is in-context instead of blind.
@@ -5685,10 +5688,28 @@ def _contract_retry_plan(
         if str(task_metadata.get("source") or "") == "coverage_fanout"
         else MAX_CONTRACT_AUTO_RETRIES
     )
-    if previous_attempts >= max_contract_retries or total_turns_consumed >= config.max_total_turns_per_task:
+    # Decision 5 (2026-09-17): reflexion is not "one fixed retry".  The loop
+    # keeps going while the model's next attempt fails *differently* -- that is
+    # progress -- and stops as soon as the same failure comes back (repeating
+    # the identical mistake is what burns tokens).  The numeric cap stays only
+    # as a backstop against a runaway that keeps producing new-but-useless
+    # shapes, so a progressing chain is allowed two extra rounds.
+    blockers_now = tuple(_strings(failure_attribution.get("blockers")))
+    signature = "|".join(sorted(blockers_now)) or str(
+        failure_attribution.get("category") or ""
+    )
+    previous_signature = str(task_metadata.get("contract_failure_signature") or "")
+    # Progress means "this attempt failed *differently* from the last one".  With
+    # no recorded previous signature there is nothing to compare against, so the
+    # platform does not claim progress -- it falls back to the plain cap.
+    progress = bool(previous_signature) and signature != previous_signature
+    if previous_attempts >= 1 and not progress:
+        return None
+    backstop = max_contract_retries + (2 if progress else 0)
+    if previous_attempts >= backstop or total_turns_consumed >= config.max_total_turns_per_task:
         return None
     attempt = previous_attempts + 1
-    blockers = tuple(_strings(failure_attribution.get("blockers")))
+    blockers = blockers_now
     missing_hint = ", ".join(blockers) if blockers else str(
         failure_attribution.get("category") or "the required output contract"
     )
@@ -5794,28 +5815,34 @@ def _contract_retry_plan(
         ),
         "refresh_context": attempt >= 2,
         "repair_only": not needs_evidence,
+        # Decision 5: the next attempt compares its failure against this one, so
+        # "did the model make progress?" is answerable without a second store.
+        "contract_failure_signature": signature,
         "summary": _localized(
             envelope,
             (
                 f"输出契约校验未通过（缺少 {missing_hint}），Agent 将自动重试"
-                f"（第 {attempt}/{MAX_CONTRACT_AUTO_RETRIES} 次），任务保持可认领，无需人工介入。"
+                f"（第 {attempt}/{backstop} 次{'，本轮失败形状与上次不同＝有进展' if progress and previous_attempts else ''}），"
+                "任务保持可认领，无需人工介入。"
             ),
             (
                 f"Structured output contract check failed (missing {missing_hint}); the Agent retries "
-                f"automatically (attempt {attempt}/{MAX_CONTRACT_AUTO_RETRIES}) and the task stays "
+                f"automatically (attempt {attempt}/{backstop}"
+                f"{'; the failure shape changed, so this is progress' if progress and previous_attempts else ''}"
+                ") and the task stays "
                 "claimable without operator intervention."
             ),
         ),
         "next_action": _localized(
             envelope,
             (
-                f"下一段执行将携带契约纠正指令自动重试；连续 {MAX_CONTRACT_AUTO_RETRIES} 次仍失败"
-                "或达到总轮次预算后才转人工。"
+                f"下一段执行将携带契约纠正指令自动重试；**同样的失败重复出现**（无进展）"
+                f"或达到兜底上限 {backstop} 次 / 总轮次预算后才转人工。"
             ),
             (
-                f"The next claim retries with a contract-correction instruction; only "
-                f"{MAX_CONTRACT_AUTO_RETRIES} consecutive failures or the total turn budget escalate "
-                "to a human gate."
+                "The next claim retries with a contract-correction instruction; escalation happens when "
+                "the **same failure repeats** (no progress) or the backstop of "
+                f"{backstop} attempts / the total turn budget is reached."
             ),
         ),
     }
