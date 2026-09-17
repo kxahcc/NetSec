@@ -22,6 +22,7 @@ from netsec_v2_contracts import (
 )
 from .agent_runtime import (
     AgentRuntimeMutationResponse,
+    _task_is_projection_only,
     AgentRuntimeLeaseSweepRequest,
     AgentRuntimeLeaseSweepResponse,
     AgentRuntimeSnapshot,
@@ -172,6 +173,66 @@ def _record_knowledge_tool_retrieval(
         )
     except Exception:  # noqa: BLE001 - observability must never fail a tool call.
         return
+
+
+def _record_claim_miss(
+    store: Any,
+    engagement_id: str,
+    *,
+    request: AgentRuntimeTaskClaimRequest,
+    snapshot: AgentRuntimeSnapshot,
+    skipped_task_ids: tuple[str, ...],
+    reason: str,
+) -> None:
+    """Record a claim that came back empty while work was waiting (F54).
+
+    The endpoint returned ``reason`` and ``skipped_task_ids`` to the caller and
+    wrote **nothing** -- so "a ready task existed and nobody claimed it" was
+    unanswerable from history (r11: two spawned sub-agents sat ready for 60-80 s
+    and were then cancelled by the terminal sweep; whether any worker ever *tried*
+    to claim them is not recorded anywhere).
+
+    Silence stays silent: if no ready task exists, there was nothing to claim and
+    no event is written.  When there was, the miss is recorded **once per distinct
+    (reason, skipped set)** so a polling loop cannot turn the ledger into noise.
+    """
+
+    ready_ids = tuple(
+        task.task_id
+        for task in snapshot.tasks
+        if task.status == "ready" and not _task_is_projection_only(task)
+    )
+    if not ready_ids:
+        return
+    signature = f"{reason}|{','.join(sorted(skipped_task_ids))}"
+    for event in reversed(store.list_events(engagement_id)):
+        if event.event_type != "agent_runtime.task_claim_missed":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if str(payload.get("signature") or "") == signature:
+            return
+        break
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.task_claim_missed",
+        actor=str(request.actor_id or "agent_worker"),
+        payload={
+            "schema_version": "netsec.agent_runtime_claim_miss/1",
+            "worker_id": request.worker_id,
+            "reason": reason,
+            "signature": signature,
+            "ready_task_ids": list(ready_ids[:8]),
+            "ready_task_count": len(ready_ids),
+            "skipped_task_ids": list(skipped_task_ids[:8]),
+            "skipped_task_count": len(skipped_task_ids),
+            "claim_criteria": {
+                "agent_role": request.agent_role,
+                "worker_kind": request.worker_kind,
+                "execution_owner": request.execution_owner,
+                "host_run_id": request.host_run_id,
+            },
+        },
+    )
 
 
 def register_engagement_agent_runtime_routes(
@@ -513,6 +574,14 @@ def register_engagement_agent_runtime_routes(
             snapshot = current_engagement_agent_runtime(engagement_id)
             task, skipped_task_ids, reason = claimable_task_from_snapshot(snapshot, request)
             if task is None:
+                _record_claim_miss(
+                    active_store,
+                    engagement_id,
+                    request=request,
+                    snapshot=snapshot,
+                    skipped_task_ids=skipped_task_ids,
+                    reason=reason,
+                )
                 return AgentRuntimeTaskClaimResponse(
                     engagement_id=engagement_id,
                     claimed=False,
