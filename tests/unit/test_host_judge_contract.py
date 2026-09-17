@@ -207,6 +207,50 @@ def test_the_judge_inputs_reach_the_prompt_the_model_sees() -> None:
     assert "verbatim" in rendered
 
 
+def test_the_judge_is_asked_for_the_shape_and_the_sensitivity_basis() -> None:
+    """F91: the platform applies a class standard to the shape it is told.
+
+    The ledger downgrades an accepted verdict that names no shape (and an
+    exposure/access verdict that gives no sensitivity basis), so the ask has to
+    reach the model -- otherwise the rule is a trap, and "the first run loses
+    confirmations because the model did not know" becomes "the platform never
+    asked".  Wiring is not delivery: this asserts the assembled prompt.
+    """
+
+    import json
+
+    from netsec_control_plane.runner_helpers import _initial_messages_parts
+
+    envelope = {
+        "schema_version": "netsec.agent_node_execution_envelope/1",
+        "objective": "Judge the handed-off channels.",
+        "system_prompt": "You are the host pentest worker.",
+        "risk_mode": "manual_review",
+        "response_language": "zh-CN",
+        "target": {"value": "http://192.168.78.1:9100/login.php"},
+        "task_prompt": "host evidence judge task prompt",
+        "node_id": "host_evidence_judge",
+        "context_refs": {"extra_context": {}},
+    }
+    task = {
+        "task_id": "task-judge",
+        "agent_role": "host_pentest",
+        "worker_kind": "host_pentest",
+        "phase": "host_evidence_judge",
+        "metadata": {"host_stage_node": "host_evidence_judge"},
+    }
+    messages, dynamic = _initial_messages_parts(envelope=envelope, task=task)
+    rendered = json.dumps([*messages, *dynamic], ensure_ascii=False)
+
+    assert "evidence_shape" in rendered, "the judge must be asked which shape carries its verdict"
+    assert "readback" in rendered and "differential" in rendered, (
+        "the shape vocabulary must be shown, so the answer uses the platform's words"
+    )
+    assert "sensitivity_basis" in rendered, (
+        "an exposure/access verdict needs the model's reason and must be asked for it"
+    )
+
+
 def test_applicability_is_asked_of_the_category_deciders_only() -> None:
     """r20: the ask hit every host node and failed 60 contract retries without producing a record.
 
