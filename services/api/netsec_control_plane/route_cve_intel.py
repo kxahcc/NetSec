@@ -41,6 +41,22 @@ _MCP_TRANSPORT_FAILURE_MARKERS = (
 )
 
 
+def _lookup_target(request: CveLookupRequest) -> str:
+    """Which unit this fingerprint was taken from, when the caller said so.
+
+    The snapshot is written by the model, so several spellings arrive; the reader
+    accepts the ones a model actually uses and leaves the value empty rather than
+    guessing -- an obligation must never be anchored to a unit the run did not name.
+    """
+
+    snapshot = request.fingerprint_snapshot if isinstance(request.fingerprint_snapshot, dict) else {}
+    for key in ("url", "endpoint", "target", "host", "asset", "asset_id"):
+        value = " ".join(str(snapshot.get(key) or "").split())[:240]
+        if value:
+            return value
+    return ""
+
+
 def _mcp_payload_is_transport_failure(payload: dict[str, Any]) -> bool:
     """True when the MCP server reported its *upstream* call as failed."""
 
@@ -161,6 +177,15 @@ def register_cve_intel_routes(
                 "candidate_count": response.count,
                 "cached": response.cached,
                 "cve_ids": [item.get("cve_id") for item in response.candidates],
+                # C17: the unit the fingerprint was taken from, and the classes the
+                # caller asked about.  Without these two the run can record that it
+                # looked something up but not turn the result into work, which is how
+                # "intel was consulted" stayed invisible to the obligation ledger.
+                "target": _lookup_target(request),
+                "expected_classes": list(request.expected_classes or ()),
+                "matched_fingerprint": str(
+                    (response.candidates[0] or {}).get("matched_fingerprint") or ""
+                )[:600],
             },
         )
         return response

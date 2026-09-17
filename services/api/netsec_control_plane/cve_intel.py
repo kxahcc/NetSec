@@ -66,6 +66,10 @@ class CveLookupRequest(BaseModel):
     version: str = Field(default="", max_length=200)
     fingerprint_snapshot: dict[str, Any] = Field(default_factory=dict)
     reason: str = Field(default="", max_length=1200)
+    #: The classes the caller wants checked for this component (C17).  Intel does not
+    #: decide what a CVE means for a target -- the model does -- so the class request is
+    #: recorded with the lookup and is what a fingerprint-to-obligation chain keys on.
+    expected_classes: tuple[str, ...] = Field(default_factory=tuple, max_length=8)
 
     @field_validator("fingerprint_snapshot", mode="before")
     @classmethod

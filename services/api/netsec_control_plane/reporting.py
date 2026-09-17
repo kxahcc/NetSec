@@ -53,6 +53,7 @@ from .platform_limitations import summarize_platform_limitations
 from .report_authorship import CONTENT_FIELDS, summarize_report_field_authorship
 from .tool_discovery_usage import summarize_tool_discovery_usage
 from .capability_attribution import summarize_capability_attribution
+from .intel_obligations import summarize_intel_obligations
 from .tool_failure_repair import summarize_tool_failures
 from .artifact_reads import summarize_artifact_reads
 from .judgement_ledger import (
@@ -819,6 +820,19 @@ def build_engagement_report(
     metrics["tool_discovery_unreadable_result_count"] = _discovery[
         "tool_discovery_unreadable_result_count"
     ]
+    # C17: what the intel path produced (obligations from a fingerprint) and what it
+    # could not (a lookup with no class request or no unit).  External intel never
+    # confirms, so the count of accepted findings that leaned on it stays visible too.
+    _intel = summarize_intel_obligations(events)
+    metrics["intel_lookup_count"] = _intel["intel_lookup_count"]
+    metrics["intel_lookup_with_candidates_count"] = _intel["intel_lookup_with_candidates_count"]
+    metrics["intel_obligation_count"] = _intel["intel_obligation_count"]
+    metrics["intel_lookup_without_class_request"] = ", ".join(
+        _intel["intel_lookup_without_class_request"][:5]
+    )
+    metrics["intel_lookup_without_target"] = ", ".join(
+        _intel["intel_lookup_without_target"][:5]
+    )
     # F28: whether the model's resource reads actually resolved, and in which uri
     # form -- "the reads all worked" and "the reads all missed" were the same
     # number before this row existed.

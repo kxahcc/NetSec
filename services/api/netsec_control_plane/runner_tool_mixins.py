@@ -1837,6 +1837,17 @@ class _CveToolMixin:
                     "component": component,
                     "version": version,
                     "fingerprint_snapshot": fingerprint_snapshot,
+                    # C17: the model names the classes it wants checked for this
+                    # component; the platform records them with the lookup so a
+                    # fingerprint can become an obligation instead of a note.
+                    "expected_classes": [
+                        str(item)[:80]
+                        for item in (
+                            arguments.get("expected_classes")
+                            or arguments.get("classes")
+                            or ()
+                        )
+                    ][:8],
                     "reason": str(arguments.get("reason") or "Agent fingerprint-to-CVE lookup"),
                 },
             )

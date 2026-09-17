@@ -87,7 +87,13 @@ def build_obligations_for_run(
     from_hypotheses = (
         obligations_from_hypotheses(hypothesis_ledger) if hypothesis_ledger is not None else None
     )
-    return merge_ledgers(recon, from_judgements, from_hypotheses)
+    # The intel source (C17): a fingerprint that produced CVE candidates names classes
+    # the model asked about, so "this component has known issues" becomes work on the
+    # table.  It never carries a verdict -- the obligation starts open like any other.
+    from .intel_obligations import obligations_from_intel
+
+    from_intel = obligations_from_intel(events) if events else None
+    return merge_ledgers(recon, from_judgements, from_hypotheses, from_intel)
 
 
 def open_obligations(ledger: ObligationLedger) -> tuple[ObligationRecord, ...]:
