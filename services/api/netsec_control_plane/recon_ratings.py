@@ -77,6 +77,12 @@ def summarize_recon_deliverable(
     # C44: how the run was started decides how much mapping it owes, and a named unit still
     # owes its minimal profile before disposal.
     from .entry_shape import summarize_entry_shape
+    from .mapping_backfill import summarize_mapping_backfill
 
     summary.update(summarize_entry_shape(entry_roots, profile=profile))
+    # C46: mapping keeps taking back what disposition finds; the count and the rated ones
+    # travel with the deliverable, so "mapping froze" is a reading, not an assumption.
+    summary.update(
+        summarize_mapping_backfill(recorded, rated_units=unit_ratings_from_events(recorded))
+    )
     return summary
