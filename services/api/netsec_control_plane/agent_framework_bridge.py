@@ -1046,6 +1046,7 @@ def run_engagement_agent_graph(
     model_route_fn: Callable[[str, dict[str, Any], tuple[str, ...]], str] | None = None,
     obligation_selector_fn: Callable[[Sequence[Any]], Any] | None = None,
     hypothesis_proposer_fn: Callable[[Mapping[str, Any]], Any] | None = None,
+    obligation_experiment_fn: Callable[[Mapping[str, Any]], Any] | None = None,
 ) -> EngagementAgentGraphRunResponse:
     """Run one graph generation for an engagement."""
     if request.handler_mode == "production_plan":
@@ -1085,6 +1086,7 @@ def run_engagement_agent_graph(
             engagement_id=engagement_id,
             model_hook=obligation_selector_fn,
             hypothesis_hook=hypothesis_proposer_fn,
+            experiment_hook=obligation_experiment_fn,
             handoff_fn=host_handoff_fn,
             actor=request.actor_id,
             reason=request.reason,
@@ -1306,6 +1308,56 @@ def _with_obligation_close_gate(
     return guarded
 
 
+def _prove_obligation_by_experiment(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    obligation: Mapping[str, Any],
+    model_hook: Callable[[Mapping[str, Any]], Any] | None,
+    actor: str,
+) -> dict[str, Any]:
+    """One bounded experiment for one obligation, planned by the model.
+
+    The reading always says what happened: what was planned (or why planning failed),
+    what came back, and the evidence reference the judge can cite.  A plan that cannot
+    be run leaves that reason behind instead of an empty result.
+    """
+
+    from .obligation_prove import plan_experiment, record_experiment, run_experiment
+
+    plan = plan_experiment(model_hook=model_hook, obligation=obligation)
+    reading: dict[str, Any] = {
+        "obligation_id": str(obligation.get("obligation_id") or ""),
+        "planned": bool(plan.get("ok")),
+        "plan_reason": str(plan.get("reason") or ""),
+        "method": str(plan.get("method") or ""),
+        "url": str(plan.get("url") or ""),
+        "rationale": str(plan.get("rationale") or ""),
+        "expectation": str(plan.get("expectation") or ""),
+    }
+    if not plan.get("ok"):
+        return reading
+    observation = run_experiment(plan)
+    reading.update(
+        {
+            "executed": bool(observation.get("ok")),
+            "status": observation.get("status"),
+            "reason": str(observation.get("reason") or ""),
+            "body_chars": observation.get("body_chars"),
+        }
+    )
+    recorded = record_experiment(
+        store=store,
+        engagement_id=engagement_id,
+        obligation=obligation,
+        plan=plan,
+        observation=observation,
+        actor=actor,
+    )
+    reading["evidence_ref"] = recorded.get("evidence_ref", "")
+    return reading
+
+
 def _propose_hypotheses_once(
     *,
     store: ControlPlaneStore,
@@ -1343,6 +1395,7 @@ def _with_obligation_roles(
     engagement_id: str,
     model_hook: Callable[[Sequence[Any]], Any] | None = None,
     hypothesis_hook: Callable[[Mapping[str, Any]], Any] | None = None,
+    experiment_hook: Callable[[Mapping[str, Any]], Any] | None = None,
     handoff_fn: Callable[[tuple[str, ...], str, str], tuple[str, ...]] | None = None,
     actor: str = "agent_worker",
     reason: str = "",
@@ -1447,6 +1500,30 @@ def _with_obligation_roles(
                 state_patch=lane_patch,
             )
         if plan["node_id"] == "host_pentest":
+            # The model's own experiment comes first for a web obligation: it is the
+            # cheap, direct path to evidence ("try this request on this unit"), and the
+            # lane stays the backstop when the plan cannot be run.
+            experiment = _prove_obligation_by_experiment(
+                store=store,
+                engagement_id=engagement_id,
+                obligation=record.to_payload(),
+                model_hook=experiment_hook,
+                actor=actor,
+            )
+            lane_patch["metadata"]["obligation_experiment"] = experiment
+            if experiment.get("executed"):
+                return AgentGraphServiceResult(
+                    node_id=str(getattr(call, "node_id", "") or ""),
+                    status="deferred",
+                    blockers=(),
+                    notes=(
+                        f"Ran the model's experiment for {record.obligation_id} "
+                        f"({experiment.get('method')} {experiment.get('url')} -> "
+                        f"{experiment.get('status')}); the evidence is recorded and the "
+                        "judge decides the verdict.",
+                    ),
+                    state_patch=lane_patch,
+                )
             # Entering a disposal lane means "the run for this target exists, once".
             # The proof itself is the run's channel validation; the obligation closes
             # when the judge records a verdict that names the same unit and class.

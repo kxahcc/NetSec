@@ -1,0 +1,145 @@
+"""Proving one obligation: the model plans the experiment, the platform runs it.
+
+The disposition lane used to be the only road to a verdict, and it takes the whole host
+stage to walk it. This is the direct road: the model says which request would decide
+this unit and class, the platform runs it inside the unit's own origin, and the raw
+answer becomes the evidence the judge reads.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "services" / "api"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+
+from netsec_control_plane.obligation_prove import (  # noqa: E402
+    EXPERIMENT_EVENT_TYPE,
+    MAX_EXPERIMENTS,
+    plan_experiment,
+    record_experiment,
+    run_experiment,
+    validate_plan,
+)
+
+
+def _obligation() -> dict:
+    return {
+        "obligation_id": "obligation:web:endpoint:http://h/vulnerabilities/sqli::::sqli",
+        "endpoint": "http://h/vulnerabilities/sqli",
+        "claim_class": "sqli",
+    }
+
+
+def test_a_plan_outside_the_units_origin_is_refused() -> None:
+    """The scope guard is the platform's (I2): another host is not this unit's proof."""
+
+    refused = validate_plan(
+        {"url": "http://elsewhere.example/x", "method": "GET"},
+        obligation=_obligation(),
+    )
+    assert refused["ok"] is False
+    assert refused["reason"].startswith("target_outside_the_obligation_origin")
+
+    # A write verb is not a reading, and the loop only runs bounded readings.
+    assert validate_plan(
+        {"path": "/vulnerabilities/sqli", "method": "DELETE"},
+        obligation=_obligation(),
+    )["reason"] == "method_not_allowed:DELETE"
+
+
+def test_a_plan_on_the_unit_is_accepted_and_keeps_its_reasoning() -> None:
+    plan = validate_plan(
+        {
+            "path": "/vulnerabilities/sqli/?id=1'",
+            "method": "get",
+            "expectation": "a database error appears",
+            "rationale": "the parameter is reflected into a query",
+            "evidence_shape": "error_signature",
+        },
+        obligation=_obligation(),
+    )
+
+    assert plan["ok"] is True
+    assert plan["method"] == "GET"
+    assert plan["url"] == "http://h/vulnerabilities/sqli/?id=1'"
+    assert plan["evidence_shape"] == "error_signature"
+    assert "query" in plan["rationale"]
+
+
+def test_the_model_plans_and_the_platform_runs_and_records() -> None:
+    class _Store:
+        def __init__(self) -> None:
+            self.events: list[dict] = []
+
+        def append_event(self, engagement_id, *, event_type, actor, payload, **kwargs):  # noqa: ANN001, ANN202, ARG002
+            self.events.append({"event_type": event_type, "payload": payload, "actor": actor})
+
+    seen_urls: list[str] = []
+
+    def fake_http(url, **kwargs):  # noqa: ANN001, ANN202
+        seen_urls.append(url)
+        return 200, [], [], "You have an error in your SQL syntax near '1'''"
+
+    plan = plan_experiment(
+        model_hook=lambda obligation: {
+            "path": "/vulnerabilities/sqli/?id=1'",
+            "method": "GET",
+            "expectation": "SQL error",
+            "evidence_shape": "error_signature",
+        },
+        obligation=_obligation(),
+    )
+    assert plan["ok"] is True and plan["planned_by"] == "model"
+
+    observation = run_experiment(plan, http_fn=fake_http)
+    assert observation["ok"] is True and observation["status"] == 200
+    assert seen_urls == ["http://h/vulnerabilities/sqli/?id=1'"]
+
+    store = _Store()
+    recorded = record_experiment(
+        store=store,
+        engagement_id="eng-prove-1",
+        obligation=_obligation(),
+        plan=plan,
+        observation=observation,
+    )
+    assert recorded["evidence_ref"].startswith("netsec://obligation-experiment/")
+    event = store.events[0]
+    assert event["event_type"] == EXPERIMENT_EVENT_TYPE
+    payload = event["payload"]
+    assert payload["obligation_id"] == _obligation()["obligation_id"]
+    assert payload["claim_class"] == "sqli"
+    assert payload["plan"]["method"] == "GET"
+    assert "SQL syntax" in payload["observation"]["excerpt"]
+    assert payload["evidence_refs"] == [recorded["evidence_ref"]]
+
+
+def test_every_failure_mode_leaves_a_named_reason() -> None:
+    no_model = plan_experiment(model_hook=None, obligation=_obligation())
+    assert no_model == {"ok": False, "reason": "no_model_hook"}
+
+    def broken(_obligation):  # noqa: ANN001, ANN202
+        raise RuntimeError("provider down")
+
+    failed = plan_experiment(model_hook=broken, obligation=_obligation())
+    assert failed["reason"] == "model_hook_failed:RuntimeError"
+
+    refused = plan_experiment(
+        model_hook=lambda obligation: {"url": "http://elsewhere.example/", "method": "GET"},  # noqa: ARG005
+        obligation=_obligation(),
+    )
+    assert refused["ok"] is False
+    assert run_experiment(refused)["reason"].startswith("target_outside")
+
+    network = run_experiment(
+        {"ok": True, "url": "http://h/x", "method": "GET"},
+        http_fn=lambda url, **kwargs: (_ for _ in ()).throw(TimeoutError("slow")),  # noqa: ARG005
+    )
+    assert network["ok"] is False
+    assert network["reason"] == "request_failed:TimeoutError"
+
+    # Bounded: the loop has a hard ceiling on how many experiments one obligation gets.
+    assert MAX_EXPERIMENTS >= 1

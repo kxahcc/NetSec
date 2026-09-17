@@ -699,6 +699,7 @@ __all__ = [
     '_build_llm_graph_router_from_model_config',
     '_build_llm_obligation_selector_from_model_config',
     '_build_llm_hypothesis_proposer_from_model_config',
+    '_build_llm_obligation_experiment_from_model_config',
     '_load_json_object_from_model_content',
     '_require_configured_model_role',
     '_agent_is_descendant',
@@ -13784,6 +13785,53 @@ def _build_llm_hypothesis_proposer_from_model_config(
         return payload if isinstance(payload, dict) else {}
 
     return propose
+
+
+def _build_llm_obligation_experiment_from_model_config(
+    model_config_store: LocalModelConfigStore,
+) -> Callable[[Mapping[str, Any]], dict[str, Any]] | None:
+    """Ask the model for the experiment that would decide one obligation.
+
+    The obligation gives the unit and the class; the model chooses the request (method,
+    path, parameters) and says what it expects to observe.  The platform keeps the
+    bounds -- inside the unit's own origin, GET/POST only -- and the judge keeps the
+    verdict.
+    """
+
+    base_router = _build_llm_intake_router_from_model_config(model_config_store)
+    if base_router is None:
+        return None
+
+    def plan(obligation: Mapping[str, Any]) -> dict[str, Any]:
+        unit = str(obligation.get("endpoint") or obligation.get("unit") or "").strip()
+        claim_class = str(obligation.get("claim_class") or obligation.get("class") or "").strip()
+        if not unit or not claim_class:
+            return {}
+        schema_hint = {
+            "path": "/path?param=value",
+            "method": "GET",
+            "data": {"field": "value"},
+            "expectation": "what you expect to see if the class is really there",
+            "rationale": "one sentence: why this experiment decides it",
+            "evidence_shape": "readback | differential | error_signature | state_change | counterexample",
+        }
+        prompt = (
+            "You are proving one obligation of an authorized penetration test.\n"
+            "Choose a single bounded HTTP request that would decide whether this class is "
+            "present on this unit. The request must stay on the same origin as the unit. "
+            "Prefer a request whose answer is *evidence*, not a guess: a value read back, "
+            "a differential between two inputs, an error signature, or a state change.\n"
+            "Return strict JSON only, without markdown.\n\n"
+            f"unit: {unit}\n"
+            f"class: {claim_class}\n"
+        )
+        try:
+            payload = base_router(prompt, schema_hint) or {}
+        except Exception:  # noqa: BLE001 - a failed plan is a recorded reason
+            return {}
+        return payload if isinstance(payload, dict) else {}
+
+    return plan
 
 
 def _build_llm_obligation_selector_from_model_config(

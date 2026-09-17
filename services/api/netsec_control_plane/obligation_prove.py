@@ -1,0 +1,202 @@
+"""Proving one obligation: the model chooses the experiment, the platform runs it.
+
+An obligation names a unit and a class; the disposal lane supplies the equipment.  What
+was missing is the step in between -- a run that proves a web obligation by *asking the
+model what to try* and then showing it the raw answer, instead of handing the whole
+question to the legacy pipeline and hoping the verdict comes back.
+
+The platform keeps what it must: the request stays inside the obligation's own origin,
+methods and payloads are bounded, the observation is recorded as an artifact, and the
+*verdict* is still the judge's.  The model owns the experiment and the reading of it.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any, Callable, Mapping
+
+#: How many experiments one obligation may run before the loop gives up and says what it
+#: is missing.  Bounded so "prove" cannot become an unbounded search.
+MAX_EXPERIMENTS = 3
+
+#: Requests the prover may make.  Reading a target is the proof's default; a POST is how
+#: a parameter that lives in a form is exercised at all.
+ALLOWED_METHODS = frozenset({"GET", "POST"})
+
+#: How much of a response body is kept as the observation.  The raw artifact keeps the
+#: whole thing; the event carries a bounded view of it.
+OBSERVATION_CHARS = 4000
+
+EXPERIMENT_EVENT_TYPE = "agent_runtime.obligation_experiment"
+
+
+def obligation_origin(obligation: Mapping[str, Any]) -> str:
+    """``scheme://host[:port]`` of the unit an obligation is about."""
+
+    endpoint = str(obligation.get("endpoint") or obligation.get("unit") or "").strip()
+    match = re.match(r"^([a-zA-Z][a-zA-Z0-9+.\-]*://[^/]+)", endpoint)
+    return match.group(1) if match else ""
+
+
+def validate_plan(plan: Any, *, obligation: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep the experiment inside the obligation's origin, or say why it cannot be run.
+
+    The scope guard is the platform's job (I2): a plan that names another host is not a
+    proof of this unit, and running it would reach outside what the engagement approved.
+    """
+
+    if not isinstance(plan, Mapping):
+        return {"ok": False, "reason": "plan_not_an_object"}
+    method = str(plan.get("method") or "GET").strip().upper()
+    if method not in ALLOWED_METHODS:
+        return {"ok": False, "reason": f"method_not_allowed:{method or 'empty'}"}
+    target = str(plan.get("url") or plan.get("path") or "").strip()
+    if not target:
+        return {"ok": False, "reason": "plan_has_no_target"}
+    origin = obligation_origin(obligation)
+    if "://" in target:
+        url = target
+    else:
+        if not origin:
+            return {"ok": False, "reason": "obligation_has_no_origin"}
+        url = origin + (target if target.startswith("/") else f"/{target}")
+    expected_origin = obligation_origin({"endpoint": url})
+    if not origin or expected_origin != origin:
+        return {"ok": False, "reason": f"target_outside_the_obligation_origin:{expected_origin}"}
+    data = plan.get("data") if isinstance(plan.get("data"), Mapping) else {}
+    return {
+        "ok": True,
+        "reason": "",
+        "method": method,
+        "url": url,
+        "data": {str(key): str(value) for key, value in data.items()},
+        "expectation": str(plan.get("expectation") or plan.get("what_would_confirm") or "").strip()[:600],
+        "rationale": str(plan.get("rationale") or plan.get("why") or "").strip()[:600],
+        "evidence_shape": str(plan.get("evidence_shape") or "").strip()[:120],
+    }
+
+
+def plan_experiment(
+    *,
+    model_hook: Callable[[Mapping[str, Any]], Any] | None,
+    obligation: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Ask the model for the experiment to try on this obligation."""
+
+    if model_hook is None:
+        return {"ok": False, "reason": "no_model_hook"}
+    try:
+        proposed = model_hook(dict(obligation)) or {}
+    except Exception as exc:  # noqa: BLE001 - a failed plan is a recorded reason
+        return {"ok": False, "reason": f"model_hook_failed:{type(exc).__name__}"}
+    validated = validate_plan(proposed, obligation=obligation)
+    if not validated["ok"]:
+        return validated
+    validated["planned_by"] = "model"
+    validated["raw_plan"] = json.loads(json.dumps(proposed, default=str)) if isinstance(proposed, Mapping) else {}
+    return validated
+
+
+def run_experiment(
+    plan: Mapping[str, Any],
+    *,
+    http_fn: Callable[..., Any] | None = None,
+    timeout: float = 15.0,
+) -> dict[str, Any]:
+    """Run the planned request and keep the raw answer.
+
+    ``http_fn`` is the platform's bounded HTTP call
+    (``capability_probe_executor._http_request`` by default), so tests can drive the
+    loop without a network and production uses the same executor the deterministic
+    probes already use.
+    """
+
+    if not plan.get("ok"):
+        return {"ok": False, "reason": plan.get("reason") or "plan_not_runnable"}
+    if http_fn is None:
+        from .capability_probe_executor import _http_request as http_fn  # noqa: PLC0415
+    data = plan.get("data") or None
+    try:
+        status, _headers, _cookies, body = http_fn(
+            str(plan["url"]),
+            data=data or None,
+            method=str(plan["method"]),
+            timeout=timeout,
+        )
+    except Exception as exc:  # noqa: BLE001 - a failed experiment is an observation too
+        return {
+            "ok": False,
+            "reason": f"request_failed:{type(exc).__name__}",
+            "url": str(plan.get("url") or ""),
+            "method": str(plan.get("method") or ""),
+        }
+    text = str(body or "")
+    return {
+        "ok": True,
+        "reason": "",
+        "url": str(plan.get("url") or ""),
+        "method": str(plan.get("method") or ""),
+        "status": int(status),
+        "body_chars": len(text),
+        "observation": text[:OBSERVATION_CHARS],
+        "truncated": len(text) > OBSERVATION_CHARS,
+    }
+
+
+def record_experiment(
+    *,
+    store: Any,
+    engagement_id: str,
+    obligation: Mapping[str, Any],
+    plan: Mapping[str, Any],
+    observation: Mapping[str, Any],
+    actor: str = "agent_worker",
+) -> dict[str, Any]:
+    """Record the experiment and its raw answer as the obligation's evidence.
+
+    The event carries the obligation id, so "which experiment was run for which
+    obligation, and what came back" is one fact in one place -- the run's own history.
+    """
+
+    obligation_id = str(obligation.get("obligation_id") or obligation.get("id") or "")
+    evidence_ref = (
+        f"netsec://obligation-experiment/{obligation_id or 'unidentified'}"
+        f"/{abs(hash((str(plan.get('url')), str(observation.get('status')), str(observation.get('observation'))[:200]))):x}"
+    )
+    store.append_event(
+        engagement_id,
+        event_type=EXPERIMENT_EVENT_TYPE,
+        actor=actor,
+        payload={
+            "schema_version": "netsec.obligation_experiment/1",
+            "obligation_id": obligation_id,
+            "unit": str(obligation.get("endpoint") or obligation.get("unit") or ""),
+            "claim_class": str(obligation.get("claim_class") or obligation.get("class") or ""),
+            "plan": {
+                "method": str(plan.get("method") or ""),
+                "url": str(plan.get("url") or ""),
+                "data_keys": sorted((plan.get("data") or {}).keys()),
+                "expectation": str(plan.get("expectation") or ""),
+                "rationale": str(plan.get("rationale") or ""),
+                "evidence_shape": str(plan.get("evidence_shape") or ""),
+                "planned_by": str(plan.get("planned_by") or ""),
+            },
+            "observation": {
+                "ok": bool(observation.get("ok")),
+                "reason": str(observation.get("reason") or ""),
+                "status": observation.get("status"),
+                "body_chars": observation.get("body_chars"),
+                "truncated": bool(observation.get("truncated")),
+                "excerpt": str(observation.get("observation") or "")[:OBSERVATION_CHARS],
+            },
+            "evidence_refs": [evidence_ref],
+        },
+    )
+    return {
+        "obligation_id": obligation_id,
+        "executed": bool(observation.get("ok")),
+        "status": observation.get("status"),
+        "reason": str(observation.get("reason") or ""),
+        "evidence_ref": evidence_ref,
+    }

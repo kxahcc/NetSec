@@ -405,7 +405,8 @@ from .app_helpers import (
     _build_knowledge_langchain_chat_model,
    _build_llm_graph_router_from_model_config,
    _build_llm_obligation_selector_from_model_config,
-    _build_llm_hypothesis_proposer_from_model_config,
+   _build_llm_hypothesis_proposer_from_model_config,
+    _build_llm_obligation_experiment_from_model_config,
     _build_llm_intake_router_from_model_config,
     _build_stage2_handoffs,
     _collect_runtime_dispatch_jobs,
@@ -14422,6 +14423,11 @@ def _execute_engagement_agent_graph(
         # The second legal source of obligations: leads the model raises over the
         # observed surface (a ledger of mapping facts alone finishes without work).
         hypothesis_proposer_fn=_build_llm_hypothesis_proposer_from_model_config(
+            runtime.active_model_config_store
+        ),
+        # The proof role's experiment: the model chooses the request, the platform runs
+        # it inside the unit's origin and keeps the raw answer as evidence.
+        obligation_experiment_fn=_build_llm_obligation_experiment_from_model_config(
             runtime.active_model_config_store
         ),
     )
