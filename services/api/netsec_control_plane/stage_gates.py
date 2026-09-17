@@ -1,11 +1,16 @@
-"""Stage quality gates (PentestEval-style modular progression).
+"""Stage-gate readings: a checklist an operator can read, not a gate.
 
-Every Stage in an engagement must satisfy explicit evidence/coverage
-requirements before the workflow can promote to the next Stage.  A gate
-is evaluated against a compact state snapshot (counts of approved assets,
-coverage, work orders, evidence refs, validated PoCs, ...); the result is
-persisted per engagement so operators can see exactly which requirement
-is blocking progression.
+This module used to describe itself as "every Stage must satisfy these
+requirements before the workflow can promote".  That is no longer true, and it
+must not become true again: progression is decided by obligation terminal states
+and the evidence standard, and a per-stage count table is exactly the kind of
+bookkeeping that made a run look complete while nothing was proven.
+
+What it is now: an operator-facing **reading**.  It evaluates a snapshot against
+a checklist and records, per requirement, whether it is met and what is still
+missing (``gaps``).  Nothing in the runtime refuses to progress on it -- the
+import-graph guard ``tests/guard/test_stage_gates_are_a_reading.py`` keeps the
+judgement and completion modules from ever depending on it.
 """
 
 from __future__ import annotations
@@ -49,6 +54,10 @@ class StageGateResult(BaseModel):
     passed: bool
     requirements: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     blocker: str = Field(default="", max_length=2000)
+    #: What is still missing, one entry per unmet requirement.  This is the
+    #: reading an operator reads; ``passed``/``blocker`` stay for the existing
+    #: console, which shows the same checklist.
+    gaps: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     evaluated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -158,10 +167,19 @@ def evaluate_stage_gate(stage: StageName, state: dict[str, Any]) -> StageGateRes
         )
     failed = [item for item in requirements if not item["met"]]
     passed = not failed
+    gaps = tuple(
+        {
+            "name": item["name"],
+            "key": item["key"],
+            "detail": item["detail"],
+            "missing": item["key"] or item["name"],
+        }
+        for item in failed
+    )
     blocker = (
         ""
         if passed
-        else f"Stage {stage} blocked by: " + "; ".join(
+        else f"Stage {stage} still missing: " + "; ".join(
             f"{item['name']} ({item['detail']})" for item in failed[:4]
         )
     )
@@ -172,6 +190,7 @@ def evaluate_stage_gate(stage: StageName, state: dict[str, Any]) -> StageGateRes
         passed=passed,
         requirements=tuple(requirements),
         blocker=blocker[:2000],
+        gaps=gaps,
     )
 
 

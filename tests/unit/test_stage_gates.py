@@ -12,7 +12,7 @@ from netsec_control_plane.stage_gates import (  # noqa: E402
 )
 
 
-def test_channel_review_gate_blocks_when_work_orders_missing() -> None:
+def test_channel_review_reading_names_what_is_missing() -> None:
     result = evaluate_stage_gate(
         "channel_review",
         {
@@ -22,8 +22,18 @@ def test_channel_review_gate_blocks_when_work_orders_missing() -> None:
         },
     )
     assert result.passed is False
-    assert "blocked" in result.blocker
+    assert "still missing" in result.blocker
     assert any(item["key"] == "channels_with_work_orders" and not item["met"] for item in result.requirements)
+    # The reading is what an operator consumes: one gap entry per unmet item.
+    assert [gap["key"] for gap in result.gaps] == ["channels_with_work_orders"]
+    assert result.gaps[0]["missing"] == "channels_with_work_orders"
+
+
+def test_a_met_reading_has_no_gaps() -> None:
+    result = evaluate_stage_gate(
+        "asset_discovery", {"engagement_id": "eng-1", "approved_assets": 1}
+    )
+    assert result.passed is True and result.gaps == () and result.blocker == ""
 
 
 def test_channel_review_gate_passes_when_covered() -> None:
