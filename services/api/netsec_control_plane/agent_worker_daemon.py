@@ -2269,6 +2269,7 @@ class AgentWorkerDaemon:
             # An enabled, unpaused pool is itself the driver.
             return
         pending: list[str] = []
+        pending_metadata: dict[str, dict] = {}
         for row in _rows_of(tasks):
             if not isinstance(row, dict) or not _is_closure_task(row):
                 continue
@@ -2285,6 +2286,8 @@ class AgentWorkerDaemon:
             task_id = str(row.get("task_id") or "")
             if task_id:
                 pending.append(task_id)
+                metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+                pending_metadata[task_id] = metadata
         pending_ids = tuple(sorted(pending))
         if not pending_ids:
             self._undrivable_closure_warned.pop(engagement_id, None)
@@ -2329,6 +2332,31 @@ class AgentWorkerDaemon:
             if stage == "blocked":
                 continue
             if stage == "annotated":
+                # F65: a task that is *itself* an automatic retry has already had
+                # its one bounded attempt -- retrying it again is how the chain
+                # forked 168 ``retry.report_writer.*`` tasks on r21.  Mark it
+                # undrivable instead of minting generation N+1.
+                if bool(pending_metadata.get(task_id, {}).get("automatic_retry")):
+                    try:
+                        client.post_json(
+                            (
+                                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/"
+                                f"tasks/{quote(task_id, safe='')}:update"
+                            ),
+                            {
+                                "actor_id": "embedded_agent_worker",
+                                "status": "blocked",
+                                "blockers": ["automatic_retry_already_attempted"],
+                                "summary": (
+                                    "Automatic retry already attempted and the task is still "
+                                    "undriven; waiting for an operator or a pool."
+                                ),
+                            },
+                        )
+                    except Exception:  # noqa: BLE001 - diagnosis must not break the poll
+                        continue
+                    stages[task_id] = "blocked"
+                    continue
                 # One bounded automatic attempt: the closure chain is what writes
                 # the report, so an undriven one is worth one retry.
                 try:

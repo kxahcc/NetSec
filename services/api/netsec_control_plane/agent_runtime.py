@@ -890,19 +890,63 @@ def live_automatic_retry_for(
     ``(source task, branch mode)``; operator retries still branch.
     """
 
+    tasks = tuple(tasks or ())
+    by_id = {str(getattr(task, "task_id", "") or ""): task for task in tasks}
     source = str(source_task_id or "")
+    # The watchdog retries the undriven task it *found*, which may itself be an
+    # automatic retry: without collapsing to the root subject, every generation
+    # looks like a new source and the chain keeps forking (measured r21: 168
+    # ``retry.report_writer.*`` tasks, each one's source being the previous retry).
+    root = automatic_retry_root(by_id.get(source), by_id)
     mode = str(branch_mode or "")
-    for task in tasks or ():
-        if str(getattr(task, "source_task_id", "") or "") != source:
-            continue
+    for task in tasks:
         metadata = getattr(task, "metadata", None)
         metadata = metadata if isinstance(metadata, Mapping) else {}
         if str(metadata.get("branch_mode") or "") != mode:
             continue
         if str(getattr(task, "status", "") or "") in {"completed", "failed", "cancelled"}:
             continue
+        if automatic_retry_root(task, by_id) != root:
+            continue
         return task
     return None
+
+
+def automatic_retry_root(
+    task: AgentRuntimeTask | None,
+    tasks_by_id: Mapping[str, AgentRuntimeTask],
+) -> str:
+    """The subject an automatic retry chain belongs to (F65).
+
+    Walks ``source_task_id`` while the parent is itself an automatic retry, so
+    "retry of a retry of X" is still X.  A task that is not an automatic retry is
+    its own root.
+    """
+
+    seen: set[str] = set()
+    current = task
+    while current is not None:
+        task_id = str(getattr(current, "task_id", "") or "")
+        if not task_id or task_id in seen:
+            return task_id
+        seen.add(task_id)
+        metadata = getattr(current, "metadata", None)
+        metadata = metadata if isinstance(metadata, Mapping) else {}
+        parent_id = str(getattr(current, "source_task_id", "") or "")
+        # Follow any retry branch (automatic or operator-made): a retry of a retry
+        # is still the same subject.  ``fork``/``resume`` branches are subjects of
+        # their own and stop the walk.
+        is_retry_branch = bool(metadata.get("automatic_retry")) or str(
+            metadata.get("branch_mode") or ""
+        ) == "retry"
+        if not is_retry_branch or not parent_id:
+            return task_id
+        current = tasks_by_id.get(parent_id)
+        if current is None:
+            # The parent is not in this snapshot (older generation): the parent id
+            # is the best root this view can name, and it is stable.
+            return parent_id
+    return ""
 
 
 def task_from_retry_request(
