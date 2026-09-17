@@ -279,6 +279,11 @@ def _record_from_item(item: Mapping[str, Any]) -> ObligationRecord:
         missing.append(MISSING_COUNTEREXAMPLE)
     if status in {STATUS_INCONCLUSIVE, STATUS_NOT_ATTEMPTED} and not reason:
         missing.append(MISSING_REASON)
+    if status == STATUS_PENDING and not missing:
+        # "Not judged yet" is the gap, stated in the same vocabulary the
+        # completion gate uses, so the ledger and the gate never disagree about
+        # what an open obligation is missing.
+        missing.append("verdict")
 
     return ObligationRecord(
         obligation_id=obligation_id(key),
@@ -297,7 +302,7 @@ def _record_from_item(item: Mapping[str, Any]) -> ObligationRecord:
     )
 
 
-def _merge(previous: ObligationRecord, incoming: ObligationRecord) -> ObligationRecord:
+def merge_records(previous: ObligationRecord, incoming: ObligationRecord) -> ObligationRecord:
     """Later facts refine; a terminal state is never undone by a later ``pending``."""
 
     if previous.terminal and not incoming.terminal:
@@ -341,7 +346,7 @@ class ObligationLedger:
             incoming = _record_from_item(item)
             previous = ledger.records.get(incoming.obligation_id)
             ledger.records[incoming.obligation_id] = (
-                _merge(previous, incoming) if previous is not None else incoming
+                merge_records(previous, incoming) if previous is not None else incoming
             )
         return ledger
 

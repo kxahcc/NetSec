@@ -1,0 +1,179 @@
+"""The obligation graph's roles, as compositions of the ledgers that exist.
+
+This module is the wiring half of the orchestration swap: the graph spec names
+five roles (enumerate / decide / prove / verify / close), and each role is a
+composition of pieces the platform already has, not a new engine:
+
+* **enumerate** merges the three legal sources of an obligation into one ledger
+  -- recorded observations (the mapping layer), the judgement ledger (verdicts
+  already recorded) and the hypothesis ledger (what the model proposed).  One
+  ledger, one identity space: the same unit x class cannot appear twice.
+* **decide** asks the model which obligations to work next and validates the
+  answer against the ledger.  A missing or invalid answer is a recorded fallback
+  (:attr:`DECIDED_BY_FALLBACK`), never a silent default.
+* **close** mirrors the completion gate: a run may end only when every obligation
+  is terminal, and the remaining work is named.
+
+The proof and verification of a single obligation stay where they already are:
+``prove`` runs the existing host tool loop, and ``verify`` is the judgement ledger
+plus the class standard.  Keeping those two out of this module is deliberate --
+they are the parts that must keep working exactly as they do today.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Callable, Iterable, Mapping, Sequence
+
+from .obligations import (
+    ObligationLedger,
+    ObligationRecord,
+    merge_records,
+    obligations_from_hypotheses,
+    obligations_from_judgements,
+)
+from .recon_obligations import build_recon_obligations
+
+DECIDED_BY_MODEL = "model"
+DECIDED_BY_FALLBACK = "fallback"
+
+#: Why a fallback happened, so the reading can distinguish the causes.
+FALLBACK_NO_MODEL = "no_model_selection_available"
+FALLBACK_INVALID_SELECTION = "model_selection_did_not_match_the_ledger"
+
+
+def merge_ledgers(*ledgers: ObligationLedger) -> ObligationLedger:
+    """Union of ledgers, keyed by obligation id; a terminal state always wins."""
+
+    merged = ObligationLedger()
+    for ledger in ledgers:
+        if ledger is None:
+            continue
+        for obligation_id, record in ledger.records.items():
+            previous = merged.records.get(obligation_id)
+            merged.records[obligation_id] = (
+                merge_records(previous, record) if previous is not None else record
+            )
+    return merged
+
+
+def build_obligations_for_run(
+    *,
+    events: Sequence[Any] = (),
+    assessment: Any = None,
+    judgement_ledger: Any = None,
+    hypothesis_ledger: Any = None,
+    extra_urls: Iterable[str] = (),
+    extra_inputs: Iterable[Mapping[str, Any]] = (),
+) -> ObligationLedger:
+    """Enumerate a run's obligations from every legal source, into one ledger.
+
+    The three sources answer different questions -- what was observed, what has
+    already been judged, and what the model proposed -- and they deliberately
+    share one identity space, so a unit x class judged by the judge and proposed
+    again by the model is one obligation, not two.
+    """
+
+    recon = build_recon_obligations(
+        events=tuple(events) or (),
+        assessment=assessment,
+        extra_urls=tuple(extra_urls),
+        extra_inputs=tuple(extra_inputs),
+    )
+    from_judgements = (
+        obligations_from_judgements(judgement_ledger) if judgement_ledger is not None else None
+    )
+    from_hypotheses = (
+        obligations_from_hypotheses(hypothesis_ledger) if hypothesis_ledger is not None else None
+    )
+    return merge_ledgers(recon, from_judgements, from_hypotheses)
+
+
+def open_obligations(ledger: ObligationLedger) -> tuple[ObligationRecord, ...]:
+    """The work still on the table, in a stable order (hypotheses first)."""
+
+    def _order(record: ObligationRecord) -> tuple[int, str, str]:
+        # A hypothesis is the model's own lead, so it goes first; within a group
+        # the order is deterministic, which is what makes two runs comparable.
+        origin_rank = 0 if record.origin == "hypothesis" else 1
+        return (origin_rank, record.key.unit_kind, record.obligation_id)
+
+    return tuple(sorted(ledger.open_records(), key=_order))
+
+
+def decide_next_batch(
+    ledger: ObligationLedger,
+    *,
+    limit: int = 3,
+    model_hook: Callable[[Sequence[Mapping[str, Any]]], Any] | None = None,
+) -> dict[str, Any]:
+    """Choose the next batch of obligations, with a stated reason.
+
+    ``model_hook`` receives the open obligations (as payloads) and returns the ids
+    it wants to work next.  The platform validates the answer against the ledger:
+    an id the ledger does not hold, or no answer at all, falls back to the
+    deterministic order and *says so* -- a fallback is a recorded state, never a
+    silent default (`decided_by` and `fallback_reason` are always present).
+    """
+
+    open_records = open_obligations(ledger)
+    open_ids = {record.obligation_id for record in open_records}
+    wanted = min(max(1, int(limit)), len(open_records))
+
+    if model_hook is not None and open_records:
+        try:
+            proposed = model_hook(tuple(record.to_payload() for record in open_records))
+        except Exception:  # noqa: BLE001 - a broken hook is a fallback, not a crash
+            proposed = None
+        proposed_ids = _ids_of(proposed)
+        if proposed_ids and set(proposed_ids) <= open_ids:
+            return {
+                "selected": list(proposed_ids[:wanted]),
+                "decided_by": DECIDED_BY_MODEL,
+                "fallback_reason": "",
+                "open_count": len(open_records),
+            }
+        if proposed_ids:
+            return _fallback(
+                open_records[:wanted],
+                len(open_records),
+                FALLBACK_INVALID_SELECTION,
+            )
+    return _fallback(open_records[:wanted], len(open_records), FALLBACK_NO_MODEL)
+
+
+def _ids_of(proposed: Any) -> tuple[str, ...]:
+    if isinstance(proposed, Mapping):
+        proposed = proposed.get("obligation_ids") or proposed.get("selected") or ()
+    if isinstance(proposed, str):
+        proposed = (proposed,)
+    return tuple(str(item).strip() for item in (proposed or ()) if str(item).strip())
+
+
+def _fallback(
+    records: Sequence[ObligationRecord],
+    open_count: int,
+    reason: str,
+) -> dict[str, Any]:
+    return {
+        "selected": [record.obligation_id for record in records],
+        "decided_by": DECIDED_BY_FALLBACK,
+        "fallback_reason": reason,
+        "open_count": open_count,
+    }
+
+
+def close_state(ledger: ObligationLedger) -> dict[str, Any]:
+    """Whether the run may close, and what is still missing if it may not.
+
+    This is the same question the completion gate asks (the ledger is the single
+    source), expressed for the graph's ``close`` role: ready means every
+    obligation reached a terminal state, and the gaps name the rest.
+    """
+
+    gaps = ledger.gaps()
+    return {
+        "ready": not gaps,
+        "gap_count": len(gaps),
+        "gaps": list(gaps),
+        "summary": ledger.summarize(),
+    }

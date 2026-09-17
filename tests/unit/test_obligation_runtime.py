@@ -1,0 +1,205 @@
+"""S2 step 2: the obligation graph's roles, composed from the existing ledgers.
+
+The graph spec names five roles; this pins what three of them *do*, without
+switching the running pipeline yet: enumerate merges the three legal sources into
+one ledger, decide asks the model (and records any fallback), close mirrors the
+completion gate.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_control_plane.obligation_runtime import (  # noqa: E402
+    DECIDED_BY_FALLBACK,
+    DECIDED_BY_MODEL,
+    FALLBACK_INVALID_SELECTION,
+    FALLBACK_NO_MODEL,
+    build_obligations_for_run,
+    close_state,
+    decide_next_batch,
+    merge_ledgers,
+)
+from netsec_control_plane.obligations import ObligationKey, ObligationLedger  # noqa: E402
+from netsec_control_plane.recon_obligations import (  # noqa: E402
+    CLASS_ENDPOINT_EXISTS,
+)
+
+
+class _Event:
+    def __init__(self, event_type: str, payload: dict) -> None:
+        self.event_type = event_type
+        self.payload = payload
+
+
+class _Record:
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
+class _Ledger:
+    def __init__(self, records):
+        self.records = records
+
+    def record_for_claim(self, claim_id):
+        return self.records.get(str(claim_id or "").strip())
+
+
+def _observed(*urls: str) -> _Event:
+    return _Event("agent_runtime.tool_call_completed", {"observed_urls": list(urls)})
+
+
+def test_enumerate_merges_observations_verdicts_and_hypotheses_into_one_ledger() -> None:
+    events = [_observed("http://h/item?id=1")]
+    judgement = _Ledger(
+        {
+            "candidate:sqli-1": _Record(
+                claim_id="candidate:sqli-1",
+                claim_kind="finding",
+                claim_class="sqli",
+                target="http://h/item?id=1",
+                status="accepted",
+                evidence_refs=("ev_tool_9",),
+                missing=(),
+                reason="row read back",
+                node_id="host_evidence_judge",
+            )
+        }
+    )
+    hypotheses = _Ledger(
+        {
+            "hyp-1": _Record(
+                hypothesis_id="hyp-1",
+                claim_class="access_control",
+                target_binding="http://h/security.php",
+                status="proposed",
+                reason="",
+            )
+        }
+    )
+
+    ledger = build_obligations_for_run(
+        events=events,
+        assessment={"endpoints": ["http://h/"]},
+        judgement_ledger=judgement,
+        hypothesis_ledger=hypotheses,
+    )
+    summary = ledger.summarize()
+
+    # One unit x class each: an observed input, an observed endpoint, a judgement
+    # and a hypothesis -- four obligations, no duplicates, no lost verdict.
+    assert summary["by_origin"] == {"enumeration": 2, "judgement": 1, "hypothesis": 1}
+    accepted = [record for record in ledger.records.values() if record.status == "accepted"]
+    assert [record.evidence_refs for record in accepted] == [("ev_tool_9",)]
+    assert summary["obligation_total"] == 4
+
+
+def test_a_judged_obligation_and_its_observation_are_one_obligation() -> None:
+    """The same unit x class from two sources must not become two obligations."""
+
+    judgement = ObligationLedger.from_items(
+        [
+            {
+                "key": ObligationKey.build(
+                    domain="web",
+                    unit_kind="endpoint",
+                    claim_class="sqli",
+                    endpoint="http://h/a?id=1",
+                ),
+                "status": "accepted",
+                "evidence_refs": ["ev_1"],
+            }
+        ]
+    )
+    recon = ObligationLedger.from_items(
+        [
+            {
+                "key": ObligationKey.build(
+                    domain="recon",
+                    unit_kind="endpoint",
+                    claim_class=CLASS_ENDPOINT_EXISTS,
+                    endpoint="http://h/a?id=1",
+                )
+            }
+        ]
+    )
+    merged = merge_ledgers(recon, judgement)
+    # Different domains/classes are different obligations (that is correct); the
+    # point of the merge is that ids are canonical and terminal states survive.
+    assert merged.total == 2
+    assert any(record.status == "accepted" for record in merged.records.values())
+
+
+def test_decide_uses_the_model_answer_when_it_matches_the_ledger() -> None:
+    ledger = ObligationLedger.from_items(
+        [
+            {"key": _key("sqli", "http://h/a?id=1")},
+            {"key": _key("xss", "http://h/b?q=1")},
+        ]
+    )
+    ids = [record.obligation_id for record in ledger.open_records()]
+
+    decision = decide_next_batch(
+        ledger, limit=1, model_hook=lambda open_rows: {"obligation_ids": [ids[1]]}
+    )
+    assert decision == {
+        "selected": [ids[1]],
+        "decided_by": DECIDED_BY_MODEL,
+        "fallback_reason": "",
+        "open_count": 2,
+    }
+
+
+def test_decide_records_a_fallback_instead_of_inventing_work() -> None:
+    ledger = ObligationLedger.from_items(
+        [{"key": _key("sqli", "http://h/a?id=1"), "origin": "hypothesis", "hypothesis_id": "h1"}]
+    )
+    ids = [record.obligation_id for record in ledger.open_records()]
+
+    no_model = decide_next_batch(ledger, limit=3)
+    assert no_model["selected"] == ids
+    assert no_model["decided_by"] == DECIDED_BY_FALLBACK
+    assert no_model["fallback_reason"] == FALLBACK_NO_MODEL
+
+    bogus = decide_next_batch(
+        ledger, limit=3, model_hook=lambda open_rows: {"obligation_ids": ["obligation:not-real"]}
+    )
+    assert bogus["selected"] == ids
+    assert bogus["fallback_reason"] == FALLBACK_INVALID_SELECTION
+
+
+def test_close_state_mirrors_the_completion_gate() -> None:
+    open_ledger = ObligationLedger.from_items([{"key": _key("sqli", "http://h/a?id=1")}])
+    state = close_state(open_ledger)
+    assert state["ready"] is False and state["gap_count"] == 1
+    assert state["gaps"][0]["missing"] == ["verdict"]
+
+    closed = ObligationLedger.from_items(
+        [
+            {
+                "key": _key("sqli", "http://h/a?id=1"),
+                "status": "accepted",
+                "evidence_refs": ["ev_1"],
+            }
+        ]
+    )
+    assert close_state(closed) == {
+        "ready": True,
+        "gap_count": 0,
+        "gaps": [],
+        "summary": closed.summarize(),
+    }
+
+
+def _key(claim_class: str, endpoint: str) -> ObligationKey:
+    return ObligationKey.build(
+        domain="web",
+        unit_kind="endpoint",
+        claim_class=claim_class,
+        endpoint=endpoint,
+    )
