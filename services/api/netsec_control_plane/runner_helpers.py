@@ -44,6 +44,7 @@ from .claim_registry import (
 )
 from .external_policy import load_tool_policy
 from .evidence_standard import render_evidence_skeleton
+from .class_vocabulary import class_alias, is_known_class
 from .context_planner import _required_tool_ids
 from .probe_spec_registry import normalize_probe_spec_lists, probe_spec_execution_mode
 from .route_health import RouteHealthRegistry
@@ -5110,6 +5111,18 @@ def _normalize_node_contract(
                 for index, row in accepted_rows
                 if not _row_text(row, ("description", "finding_text", "details"))
             )
+            # I6.3 (F110): a class spelling the table cannot place used to fall silently
+            # onto the *looser* unknown-class path -- a misspelling of a class we do know
+            # therefore skipped that class's evidence floor.  The model is asked once,
+            # with our names as few-shot, to say whether it meant one of ours; a genuinely
+            # new class comes back unchanged and keeps the meta-rule.
+            unknown_class_rows = tuple(
+                _judgement_row_label(row, index=index)
+                for index, row in accepted_rows
+                if _judgement_row_class(row)
+                and not is_known_class(_judgement_row_class(row))
+                and class_alias(_judgement_row_class(row)) == _judgement_row_class(row)
+            )
             for prefix, rows, repair in (
                 ("judge_row_without_cwe:", missing_cwe, "name_the_cwe_of_every_accepted_row"),
                 (
@@ -5121,6 +5134,11 @@ def _normalize_node_contract(
                     "judge_row_without_description:",
                     missing_description,
                     "describe_every_accepted_row",
+                ),
+                (
+                    "judge_row_unknown_class:",
+                    unknown_class_rows,
+                    "restate_the_class_of_every_accepted_row_or_say_it_is_new",
                 ),
             ):
                 if not rows:

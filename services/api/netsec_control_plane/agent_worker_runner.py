@@ -5555,6 +5555,18 @@ def _judge_content_field_hints(blockers: Sequence[str]) -> str:
             "was observed on this target and why it matters -- the words a reader of the report "
             "needs -- and cite the evidence id you read it from."
         )
+    unknown_class_rows = named("judge_row_unknown_class:")
+    if unknown_class_rows:
+        from .class_vocabulary import known_class_names
+
+        vocabulary = ", ".join(known_class_names())
+        clauses.append(
+            f"These accepted rows named a class this platform does not know: {unknown_class_rows}. "
+            f"If you meant one of these, restate it with that name: {vocabulary}. If the class is "
+            "genuinely new, keep your own name and make sure the row also states the evidence shape "
+            "that proves it (a listed shape, or `other:<your mechanism>`) -- that is what carries an "
+            "unknown class, and it is how a new class stays allowed."
+        )
     return "\n".join(clauses)
 
 

@@ -226,14 +226,25 @@ CWE_CLASSES: dict[str, str] = {
 def class_alias(value: Any) -> str:
     """Canonical class for a spelling: ``rce``/``cwe_78`` -> ``command_injection``.
 
-    A CWE resolves to the class it describes, which is what gives a
-    CWE-declared claim its severity baseline.  It does not make the CWE a *class
-    name*: ``is_known_class`` stays false for it, so the report still labels the
-    row as unclassified rather than inventing a class called ``cwe_284``.
+    A CWE resolves to the class it describes.  When nothing in the table matches, the
+    model's own token is returned unchanged: the table is an *identity* helper, not a
+    gate, and rewriting an unknown-but-well-formed class into "unknown" would hide what
+    the model actually said (I6.3).
     """
 
     key = normalize_class_token(value)
     return CLASS_ALIASES.get(key) or CWE_CLASSES.get(key) or key
+
+
+def known_class_names() -> tuple[str, ...]:
+    """Canonical class names, for a prompt that offers them as few-shot.
+
+    Not a gate: a class the model states that is not here stays what the model said
+    (``class_alias`` keeps it), and the judge applies the meta-rule to it.  This list is
+    what a repair asks the model to pick from *when it meant one of ours*.
+    """
+
+    return tuple(sorted({*CLASS_ALIASES.values(), *CWE_CLASSES.values()}))
 
 
 def class_family(value: Any) -> str:

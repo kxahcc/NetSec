@@ -657,3 +657,35 @@ def test_the_content_field_retry_is_a_worked_example_not_a_platform_answer() -> 
     # It names the rows and asks the model to write; it never supplies the finding text.
     assert "c-1" in hints
     assert _judge_content_field_hints([]) == ""
+
+
+def test_a_class_the_table_cannot_place_is_asked_back_with_our_names() -> None:
+    """F110's second half: a misspelling must not buy the looser unknown-class path.
+
+    ``sqli_blind`` / ``cross_site_scripting`` kept their token (good: the model's word is
+    not rewritten) but were *not* placed in the table, so they took the unknown-class
+    meta-rule and skipped that class's evidence floor.  The row is now asked back once,
+    with the platform's class names offered as few-shot; a genuinely new class comes back
+    unchanged and stays legal as long as it states a recognised evidence shape.
+    """
+
+    misspelled = _normalize_row(_judged_row(**{"class": "cross_site_scripting"}))
+    assert "judge_row_unknown_class:c-1" in _blockers_of(misspelled)
+    assert "restate_the_class_of_every_accepted_row_or_say_it_is_new" in (
+        (misspelled.get("metadata") or {}).get("repair_actions") or []
+    )
+
+    known = _normalize_row(_judged_row())
+    assert not any(
+        str(item).startswith("judge_row_unknown_class:") for item in _blockers_of(known)
+    )
+
+    # A genuinely new class is asked to confirm itself, and the hint shows the vocabulary
+    # plus the rule that keeps it allowed.
+    brand_new = _normalize_row(_judged_row(**{"class": "snmp_weak_community"}))
+    assert "judge_row_unknown_class:c-1" in _blockers_of(brand_new)
+    from netsec_control_plane.agent_worker_runner import _judge_content_field_hints  # noqa: PLC0415
+
+    hints = _judge_content_field_hints(["judge_row_unknown_class:c-1"])
+    assert "cross_site_scripting" not in hints and "command_injection" in hints
+    assert "genuinely new" in hints and "other:<your mechanism>" in hints
