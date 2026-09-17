@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from netsec_control_plane.tool_capabilities import build_agent_tool_catalog  # noqa: E402
 from netsec_control_plane.app_helpers import _build_agent_safety_policy  # noqa: E402
-from netsec_v2_contracts import RiskMode, ScopePolicySnapshot  # noqa: E402
+from netsec_v2_contracts import ScopePolicySnapshot  # noqa: E402
 
 SESSION_TOOLS = {
     "browser_session_create",
