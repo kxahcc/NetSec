@@ -47,6 +47,10 @@ def _judgement(claim: str, klass: str, target: str, status: str, missing: list[s
                         "evidence": [f"ev_{claim}"],
                         "target": target,
                         "missing": missing or [],
+                        # F62: give the synthetic rows a reason, so this helper
+                        # exercises verdict comparison and not the new
+                        # ``reason_unstated`` marker (which has its own test).
+                        "reason": f"recorded for {claim}: {status}",
                     }
                 ]
             }
@@ -255,6 +259,50 @@ def test_a_row_without_a_class_says_class_unstated() -> None:
     record = next(iter(ledger_from_events(events).records.values()))
     assert record.claim_class == ""
     assert "class_unstated" in record.missing, record.missing
+
+
+def test_a_verdict_without_a_reason_says_reason_unstated() -> None:
+    """F62 (AS-2): the judge's verdict is on the record but nobody wrote why.
+
+    r21: 88 of 175 judgement rows carried a status and no reason -- the ledger
+    could show *what* the judge decided and not *why*, which is the half an
+    operator actually reads.
+    """
+
+    from netsec_control_plane.judgement_ledger import ledger_from_events
+
+    silent = _Event(
+        "agent_runtime.tool_loop_turn_recorded",
+        {
+            "metadata": {
+                "evidence_judgements": [
+                    {"channel_id": "ch-1", "class": "sqli", "status": "needs_evidence", "evidence": ["ev_tool_1"]}
+                ]
+            }
+        },
+    )
+    record = next(iter(ledger_from_events((silent,)).records.values()))
+    assert record.status == "needs_evidence"
+    assert "reason_unstated" in record.missing, record.missing
+
+    explained = _Event(
+        "agent_runtime.tool_loop_turn_recorded",
+        {
+            "metadata": {
+                "evidence_judgements": [
+                    {
+                        "channel_id": "ch-1",
+                        "class": "sqli",
+                        "status": "needs_evidence",
+                        "evidence": ["ev_tool_1"],
+                        "reason": "the response differs from the baseline but carries no payload echo",
+                    }
+                ]
+            }
+        },
+    )
+    explained_record = next(iter(ledger_from_events((explained,)).records.values()))
+    assert "reason_unstated" not in explained_record.missing
 
 
 def test_a_row_with_a_class_does_not_gain_the_marker() -> None:

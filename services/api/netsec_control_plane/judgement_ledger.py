@@ -102,6 +102,10 @@ MISSING_IDENTITY_PAIR = "identity_pair"
 #: F26: the platform filed this row without a class.  Written into ``missing`` so
 #: the substitution is an explicit state instead of an empty field nobody can count.
 MISSING_CLASS_UNSTATED = "class_unstated"
+#: F62: the row states a verdict but no reason.  Like ``class_unstated`` this is a
+#: countable gap, not a change of verdict -- it exists so "why did the judge decide
+#: this?" is not an empty field nobody can see (r21: 88 of 175 judgement rows).
+MISSING_REASON_UNSTATED = "reason_unstated"
 MISSING_WRITE_FORBIDDEN = "write_forbidden"
 MISSING_AUTHORIZATION = "authorization"
 MISSING_BUDGET = "budget"
@@ -681,6 +685,12 @@ def _record_from_item(
         missing.append(MISSING_COUNTEREXAMPLE)
 
     depth = depth_for_shapes(shapes) if status == STATUS_ACCEPTED else depth_for_shapes(shapes)
+    # F62: the verdict is on the record but nobody wrote why.  Marked here -- after
+    # every platform substitution above -- so a row the platform *did* explain is
+    # not accused of being silent.  It changes no verdict; it makes the gap
+    # countable (mirrors ``class_unstated``).
+    if not reason and MISSING_REASON_UNSTATED not in missing:
+        missing.append(MISSING_REASON_UNSTATED)
     return JudgementRecord(
         claim_id=claim_id_for(item, task_id=task_id),
         claim_id_source=(
