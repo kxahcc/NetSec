@@ -15,6 +15,7 @@ from netsec_v2_contracts import (  # noqa: E402
     ToolResourceReadMode,
     ToolResourceReadRequest,
     classify_resource_uri,
+    resource_read_rule,
     resource_uri_documentation,
     supported_uri_hint,
 )
@@ -144,3 +145,16 @@ def test_the_bootstrap_schema_and_the_reader_share_one_documentation() -> None:
     descriptor = resource_read_descriptor()
     assert descriptor["inputSchema"]["properties"]["uri"]["description"] == resource_uri_documentation()
     assert len(supported_uri_hint()) >= len(READER_RESOURCE_ROUTES) + len(LOADER_RESOURCE_ROUTES) + 1
+
+
+def test_every_node_is_told_the_payload_keys_are_not_addresses() -> None:
+    """F44: r21's four unresolvable reads were all ``netsec://<a key it can see>``."""
+
+    from netsec_control_plane.evidence_standard import render_evidence_skeleton
+
+    rule = resource_read_rule()
+    assert "不是" in rule and "netsec://<route>" in rule
+    skeleton = render_evidence_skeleton()
+    assert skeleton["resource_read_rule"] == rule
+    # The skeleton still carries no target detail of any kind.
+    assert "http" not in str(skeleton).lower().replace("netsec://", "")

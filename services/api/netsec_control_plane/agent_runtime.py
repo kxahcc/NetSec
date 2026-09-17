@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from netsec_v2_contracts import AgentEvent
+from netsec_v2_contracts import AgentEvent, resource_read_rule
 
 from .mission_identity import graph_run_id_for, mission_id_for, runtime_conversation_id, stage1_mission_id
 
@@ -1819,6 +1819,9 @@ def build_agent_runtime_context_window(
             "Use tool_detail before unfamiliar or schema-sensitive tool_call execution.",
             "Use Evidence Explorer artifact_uri/hash for raw proof instead of pasting large output into the prompt.",
             "Use Knowledge citations/source ids instead of uncited web snippets.",
+            # F44: the keys in this payload are not resource addresses; only
+            # netsec://<route> is, and a deferred object brings its own URI.
+            resource_read_rule(),
         ),
     )
 

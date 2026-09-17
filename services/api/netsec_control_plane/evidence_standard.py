@@ -19,6 +19,8 @@ up describing two different standards.
 
 from __future__ import annotations
 
+from netsec_v2_contracts import resource_read_rule
+
 #: The protocol vocabulary a proof can be *stated* in.  Generic by design: it names
 #: how an effect is demonstrated, never what to send where.
 EVIDENCE_SHAPE_VOCABULARY: tuple[str, ...] = (
@@ -48,6 +50,10 @@ def render_evidence_skeleton() -> dict[str, object]:
     return {
         "questions": list(EVIDENCE_SHAPE_QUESTIONS),
         "vocabulary": list(EVIDENCE_SHAPE_VOCABULARY),
+        # F44: the payload's own keys are not addresses.  Every node sees this
+        # skeleton, and r21 showed the model building URIs out of the keys it can
+        # see (``netsec://context_refs``, ``netsec://node_output_contract``).
+        "resource_read_rule": resource_read_rule(),
         "rule": (
             "任何证据都要能对这四个问题给出答案；形状从词汇表里选一个（没有合适的就 "
             "other:<自命名>），并在结论里写明你产出的是哪一种。判据的具体门槛由证据裁判按"

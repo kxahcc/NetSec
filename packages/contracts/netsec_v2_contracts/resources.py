@@ -127,3 +127,20 @@ def classify_resource_uri(uri: str) -> str:
     if text.startswith(("/", "\\")) or (len(text) > 2 and text[1] == ":"):
         return "absolute-path"
     return "relative-path"
+
+
+def resource_read_rule() -> str:
+    """One sentence that stops the payload's own keys being read as addresses.
+
+    r21's four unresolvable reads were all ``netsec://<key you can see in the
+    payload>`` (``context_refs``, ``node_output_contract``, ``task/context_refs``,
+    ``scope/...``): the harness hands the model keys, and says elsewhere "read by
+    URI", so the model builds one.  The keys are not addresses -- the object that
+    carries a deferred thing also carries its URI.
+    """
+
+    return (
+        "提示里的键名（如 context_refs / node_output_contract）**不是**资源地址；"
+        "可读地址只有 netsec://<route>（清单见 resource_read 的 uri 参数说明，或故意写错一次让它回给你）。"
+        "要读某个延迟对象，就用它自带的那条 URI（例如 netsec://tool-result-envelope/<envelope_id>）。"
+    )

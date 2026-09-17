@@ -75,6 +75,7 @@ from .resources import (
     RESOURCE_ROUTE_NAMES,
     classify_resource_uri,
     resource_uri_documentation,
+    resource_read_rule,
     supported_uri_hint,
 )
 from .validation import (
@@ -164,6 +165,7 @@ __all__ = [
     "RESOURCE_ROUTE_NAMES",
     "classify_resource_uri",
     "resource_uri_documentation",
+    "resource_read_rule",
     "supported_uri_hint",
     "require_asset_approved",
     "require_handoff_target_approved",
