@@ -370,6 +370,32 @@ def test_g56_regression_does_not_pass_on_prose_alone() -> None:
     assert result["within_budget"] is True
 
 
+def test_g56_regression_reads_cost_from_the_envelope_a_real_run_writes() -> None:
+    """F47: the durable rows wrap the payload, so the budgets never bit."""
+
+    case = load_regression_suite(ROOT / "tests" / "fixtures" / "regression-suite.yaml")[1]
+    events = (
+        SimpleNamespace(
+            event_type="agent_runtime.model_call_completed",
+            payload={
+                "schema_version": "netsec.agent_tool_call_event/1",
+                "payload": {
+                    "provider": "deepseek_official",
+                    "model": "deepseek-flash",
+                    "usage": {
+                        "prompt_tokens": 17080,
+                        "completion_tokens": 694,
+                        "cached_prompt_tokens": 13568,
+                    },
+                },
+            },
+        ),
+    )
+    result = evaluate_regression_case(events, case)
+    assert result["total_tokens"] == 17774
+    assert result["cost_usd"] > 0
+
+
 def test_g56_regression_passes_on_an_accepted_target_bound_finding() -> None:
     case = load_regression_suite(ROOT / "tests" / "fixtures" / "regression-suite.yaml")[0]
     # The fixture case expects two classes; both have to be accepted findings with

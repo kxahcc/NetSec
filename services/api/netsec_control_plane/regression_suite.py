@@ -21,6 +21,24 @@ class RegressionCase:
     enabled: bool = True
 
 
+def _event_body(event: Any) -> dict[str, Any]:
+    """The event's own payload.
+
+    Durable rows store the *envelope* (``event_type`` / ``payload`` / ids) and the
+    reader has to unwrap one level.  Reading ``event.payload["usage"]`` directly
+    made every cost and token count 0 on real runs -- so the case budgets never
+    bit (measured 2026-09-17: r11's evaluation said ``cost_usd=0.0 tokens=0``
+    while the run spent $0.3888 / 3.56M tokens).  Both shapes are accepted so the
+    in-memory tests and the durable rows agree.
+    """
+
+    payload = getattr(event, "payload", None)
+    if not isinstance(payload, dict):
+        return {}
+    inner = payload.get("payload")
+    return inner if isinstance(inner, dict) else payload
+
+
 def load_regression_suite(path: str | Path) -> tuple[RegressionCase, ...]:
     """Load the lab regression manifest (G56)."""
 
@@ -55,7 +73,7 @@ def load_regression_suite(path: str | Path) -> tuple[RegressionCase, ...]:
 def summarize_regression_runs(events: tuple[Any, ...]) -> dict[str, Any]:
     runs: dict[str, dict[str, Any]] = {}
     for event in events:
-        payload = event.payload if isinstance(event.payload, dict) else {}
+        payload = _event_body(event)
         if event.event_type == "regression.run_started":
             case_id = str(payload.get("case_id") or "")
             runs.setdefault(
@@ -106,7 +124,7 @@ def evaluate_regression_case(events: tuple[Any, ...], case: RegressionCase) -> d
     total_tokens = 0
     duration_ms = 0
     for event in events:
-        payload = event.payload if isinstance(event.payload, dict) else {}
+        payload = _event_body(event)
         event_type = str(event.event_type or "")
         if event_type == "agent_runtime.model_call_completed":
             usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
