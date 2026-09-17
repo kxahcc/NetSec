@@ -339,7 +339,9 @@ def test_g55_playbook_runs_success_rate() -> None:
     assert row["success_rate"] == 0.5
 
 
-def test_g56_regression_evaluation_passes_with_evidence_and_budget() -> None:
+def test_g56_regression_does_not_pass_on_prose_alone() -> None:
+    """F45: the evaluation used to pass whenever a summary contained the word."""
+
     case = load_regression_suite(ROOT / "tests" / "fixtures" / "regression-suite.yaml")[0]
     events = (
         SimpleNamespace(
@@ -360,8 +362,89 @@ def test_g56_regression_evaluation_passes_with_evidence_and_budget() -> None:
         ),
     )
     result = evaluate_regression_case(events, case)
-    assert result["passed"] is True
-    assert "sql_injection" in result["found"]
+    # The prose mentioned both expected classes; the ledger holds nothing.
+    assert result["text_mentions"] == ["authentication_bypass", "sql_injection"]
+    assert result["passed"] is False
+    assert result["found"] == []
+    assert result["verdict_source"] == "judgement_ledger"
+    assert result["within_budget"] is True
+
+
+def test_g56_regression_passes_on_an_accepted_target_bound_finding() -> None:
+    case = load_regression_suite(ROOT / "tests" / "fixtures" / "regression-suite.yaml")[0]
+    # The fixture case expects two classes; both have to be accepted findings with
+    # their own target-bound evidence for the case to pass.
+    verdicts = [
+        {
+            "channel": "http://lab.test/login.php#sqli",
+            "verdict": "confirmed",
+            "class": "sql_injection",
+            "evidence_ref": "ev_tool_lab_sqli",
+        },
+        {
+            "channel": "http://lab.test/login.php#auth",
+            "verdict": "confirmed",
+            "class": "authentication_bypass",
+            "evidence_ref": "ev_tool_lab_auth",
+        },
+    ]
+    judgements = [
+        {
+            "evidence_id": "ev_tool_lab_sqli",
+            "level": "l3_candidate",
+            "status": "accepted",
+            "reason": "target-bound 200 with a boolean differential; the baseline differs",
+        },
+        {
+            "evidence_id": "ev_tool_lab_auth",
+            "level": "l3_candidate",
+            "status": "accepted",
+            "reason": "session-bound request without credentials reaches the console",
+        },
+    ]
+    events = (
+        SimpleNamespace(
+            event_type="agent_runtime.tool_loop_turn_recorded",
+            payload={
+                "task_id": "task-judge",
+                "status": "completed",
+                "summary": "Host Evidence Judge reviewed the proof refs",
+                "metadata": {"host_stage_node": "host_evidence_judge"},
+                "channel_verdicts": verdicts,
+                "evidence_judgements": judgements,
+                # The target identity comes from recorded facts: the evidence the
+                # judge cites carries the binding (F36②), not the judge's prose.
+                "tool_result_envelopes": [
+                    {
+                        "envelope_id": "toolenv-lab-1",
+                        "evidence_refs": [
+                            {
+                                "evidence_id": "ev_tool_lab_sqli",
+                                "target_binding": {"url": "http://lab.test/login.php"},
+                            },
+                            {
+                                "evidence_id": "ev_tool_lab_auth",
+                                "target_binding": {"url": "http://lab.test/login.php"},
+                            },
+                        ],
+                    }
+                ],
+            },
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.model_call_completed",
+            payload={
+                "provider": "ollama",
+                "model": "local",
+                "usage": {"prompt_tokens": 1000, "completion_tokens": 500},
+            },
+        ),
+    )
+    result = evaluate_regression_case(events, case)
+    assert result["passed"] is True, result
+    assert result["found"] == ["authentication_bypass", "sql_injection"]
+    assert result["ledger_accepted_finding_claim_count"] == 2
+    assert result["accepted_without_target"] == []
     assert result["within_budget"] is True
 
 

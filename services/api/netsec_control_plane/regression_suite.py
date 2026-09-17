@@ -89,11 +89,19 @@ def summarize_regression_runs(events: tuple[Any, ...]) -> dict[str, Any]:
 def evaluate_regression_case(events: tuple[Any, ...], case: RegressionCase) -> dict[str, Any]:
     """Evaluate a regression case against durable events (G56).
 
-    Pass means every expected finding category appears in evidence-bearing
-    events and the recorded LLM cost/time stay inside the case budget.
+    Pass means every expected class appears in the **judgement ledger** as an
+    accepted *finding* with target-bound evidence, and the recorded LLM
+    cost/tokens stay inside the case budget (AS-6/F45).
+
+    The first version decided this by substring-matching the expected class
+    against event text (``summary`` / ``tool_id`` / ``category``), so a case
+    passed when any summary happened to contain the word -- the same "text is not
+    a verdict" defect as F41/F44, one layer up: the *evaluation* was matching
+    words instead of reading the record.  Text may still be reported, but only as
+    a diagnostic (``text_mentions``), never as the pass condition.
     """
 
-    found: set[str] = set()
+    mentions: set[str] = set()
     total_cost_usd = 0.0
     total_tokens = 0
     duration_ms = 0
@@ -131,7 +139,36 @@ def evaluate_regression_case(events: tuple[Any, ...], case: RegressionCase) -> d
         for expected in case.expected_findings:
             normalized = str(expected).lower()
             if normalized in text or normalized.replace("_", " ") in text:
-                found.add(normalized)
+                mentions.add(normalized)
+
+    # The pass condition reads the record, not the prose: an accepted finding
+    # claim, of the expected class, carrying at least one target-bound evidence
+    # reference.  ``evidence_refs`` without a target is exactly what F36/F38 were
+    # about, so it does not count here either.
+    from .judgement_ledger import ledger_from_events, summarize as summarize_ledger
+
+    ledger = ledger_from_events(tuple(events))
+    ledger_summary = summarize_ledger(ledger)
+    accepted: set[str] = set()
+    accepted_without_target: set[str] = set()
+    for record in ledger.records.values():
+        if record.record_type != "judgement" or record.claim_kind != "finding":
+            continue
+        if record.status != "accepted":
+            continue
+        claim_class = str(record.claim_class or "").strip().lower()
+        if not claim_class:
+            continue
+        if str(record.target or "").strip() and tuple(record.evidence_refs or ()):
+            accepted.add(claim_class)
+        else:
+            accepted_without_target.add(claim_class)
+    found = {
+        str(expected).lower()
+        for expected in case.expected_findings
+        if str(expected).lower() in accepted
+        or str(expected).lower().replace("_", " ") in accepted
+    }
     missing = tuple(
         expected
         for expected in case.expected_findings
@@ -140,6 +177,7 @@ def evaluate_regression_case(events: tuple[Any, ...], case: RegressionCase) -> d
     within_token_budget = case.token_budget_tokens <= 0 or total_tokens <= case.token_budget_tokens
     passed = (
         not missing
+        and ledger_summary["accepted_finding_claim_count"] > 0
         and total_cost_usd <= case.cost_budget_usd
         and within_token_budget
     )
@@ -148,6 +186,13 @@ def evaluate_regression_case(events: tuple[Any, ...], case: RegressionCase) -> d
         "passed": passed,
         "found": sorted(found),
         "missing": list(missing),
+        # Diagnostics, not verdicts: what the prose said, and what the ledger
+        # accepted but could not bind to a target (both are the reasons a case
+        # fails, made visible).
+        "text_mentions": sorted(mentions),
+        "accepted_without_target": sorted(accepted_without_target),
+        "ledger_accepted_finding_claim_count": ledger_summary["accepted_finding_claim_count"],
+        "verdict_source": "judgement_ledger",
         "cost_usd": round(total_cost_usd, 4),
         "cost_budget_usd": case.cost_budget_usd,
         "total_tokens": total_tokens,
