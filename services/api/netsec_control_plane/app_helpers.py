@@ -13807,8 +13807,13 @@ def _build_llm_obligation_experiment_from_model_config(
         return None
 
     def plan(obligation: Mapping[str, Any]) -> dict[str, Any]:
-        unit = str(obligation.get("endpoint") or obligation.get("unit") or "").strip()
-        claim_class = str(obligation.get("claim_class") or obligation.get("class") or "").strip()
+        # One reader for the unit and the class: the ledger's payload spells them
+        # ``unit_id`` / ``class``, and reading only one spelling made the hook answer
+        # nothing at all while the model itself was fine.
+        from .obligation_prove import obligation_class, obligation_unit
+
+        unit = obligation_unit(obligation)
+        claim_class = obligation_class(obligation)
         if not unit or not claim_class:
             return {}
         schema_hint = {

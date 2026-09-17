@@ -31,10 +31,36 @@ OBSERVATION_CHARS = 4000
 EXPERIMENT_EVENT_TYPE = "agent_runtime.obligation_experiment"
 
 
+def obligation_unit(obligation: Mapping[str, Any]) -> str:
+    """The unit an obligation payload is about, whichever spelling it uses.
+
+    One reader for one fact: the ledger's payload calls it ``unit_id``, the hypothesis
+    rows call it ``endpoint``, and a caller that reads only one of them silently gets an
+    empty unit -- which is how the first live experiment came back as "the plan has no
+    target" while the model had answered fine.
+    """
+
+    for key in ("unit_id", "endpoint", "unit", "target"):
+        text = str(obligation.get(key) or "").strip()
+        if text:
+            return text
+    return ""
+
+
+def obligation_class(obligation: Mapping[str, Any]) -> str:
+    """The class an obligation payload is about, whichever spelling it uses."""
+
+    for key in ("class", "claim_class", "category"):
+        text = str(obligation.get(key) or "").strip()
+        if text:
+            return text
+    return ""
+
+
 def obligation_origin(obligation: Mapping[str, Any]) -> str:
     """``scheme://host[:port]`` of the unit an obligation is about."""
 
-    endpoint = str(obligation.get("endpoint") or obligation.get("unit") or "").strip()
+    endpoint = obligation_unit(obligation)
     match = re.match(r"^([a-zA-Z][a-zA-Z0-9+.\-]*://[^/]+)", endpoint)
     return match.group(1) if match else ""
 
@@ -194,8 +220,8 @@ def record_experiment(
         payload={
             "schema_version": "netsec.obligation_experiment/1",
             "obligation_id": obligation_id,
-            "unit": str(obligation.get("endpoint") or obligation.get("unit") or ""),
-            "claim_class": str(obligation.get("claim_class") or obligation.get("class") or ""),
+            "unit": obligation_unit(obligation),
+            "claim_class": obligation_class(obligation),
             "plan": {
                 "method": str(plan.get("method") or ""),
                 "url": str(plan.get("url") or ""),

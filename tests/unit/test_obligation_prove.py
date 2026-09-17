@@ -26,11 +26,26 @@ from netsec_control_plane.obligation_prove import (  # noqa: E402
 
 
 def _obligation() -> dict:
+    # The production spelling: the ledger's payload calls the unit ``unit_id`` and the
+    # class ``class``.  The first version of this fixture used spellings the product never
+    # emits, so the tests passed while the live loop planned nothing.
     return {
         "obligation_id": "obligation:web:endpoint:http://h/vulnerabilities/sqli::::sqli",
-        "endpoint": "http://h/vulnerabilities/sqli",
-        "claim_class": "sqli",
+        "unit_id": "http://h/vulnerabilities/sqli",
+        "class": "sqli",
     }
+
+
+def test_both_spellings_of_a_payload_are_read() -> None:
+    """One reader for one fact: the ledger and the hypothesis rows name it differently."""
+
+    from netsec_control_plane.obligation_prove import obligation_class, obligation_unit
+
+    ledger_payload = {"unit_id": "http://h/item", "class": "sqli"}
+    hypothesis_payload = {"endpoint": "http://h/item", "claim_class": "sqli"}
+
+    assert obligation_unit(ledger_payload) == obligation_unit(hypothesis_payload) == "http://h/item"
+    assert obligation_class(ledger_payload) == obligation_class(hypothesis_payload) == "sqli"
 
 
 def test_a_plan_outside_the_units_origin_is_refused() -> None:
