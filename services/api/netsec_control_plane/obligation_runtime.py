@@ -256,11 +256,15 @@ def close_state(ledger: ObligationLedger) -> dict[str, Any]:
 #: obligation whose domain has no lane is a *gap*, never a quiet fallback into
 #: another lane's machinery (the host lane's Stage-2 handoff proved that the hard
 #: way: every web obligation was sent there and the handoff refused them).
-#: ``recon`` is the mapping lane: proving "this endpoint/input exists" means observing
-#: it, which is what the surface lane does.  A *vulnerability* obligation in the web
-#: domain still has no lane -- that is a gap, not a detour.
+#: One lane per domain.  ``recon`` is the mapping lane: proving "this endpoint/input
+#: exists" means observing it, which is what the surface lane does.  ``web`` and
+#: ``host`` are disposal lanes that today prove through the same machinery (the Host
+#: run's channel validation), so both enter through the Host stage -- what differs is
+#: the obligation's evidence standard, not the entry point.  A domain with no lane is
+#: a gap, never a quiet detour into another lane.
 LANE_NODES: dict[str, str] = {
     "recon": "web_surface_assessment",
+    "web": "host_pentest",
     "host": "host_pentest",
 }
 

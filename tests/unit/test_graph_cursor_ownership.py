@@ -173,10 +173,7 @@ def test_the_close_gate_refuses_a_completion_the_ledger_does_not_support(
 ) -> None:
     monkeypatch.setenv("NETSEC_AGENT_GRAPH", "obligation")
 
-    from netsec_agent_framework.service_handlers import (  # noqa: PLC0415
-        AgentGraphServiceCall,
-        AgentGraphServiceResult,
-    )
+    from netsec_agent_framework.service_handlers import AgentGraphServiceResult  # noqa: PLC0415
     from netsec_control_plane.agent_framework_bridge import (  # noqa: PLC0415
         _with_obligation_close_gate,
     )
@@ -418,19 +415,17 @@ def test_the_supervisor_records_its_batch_from_the_ledger() -> None:
     assert batch["decided_by"] == "fallback"
     assert batch["fallback_reason"]
     assert batch["open_count"] == 2
-    # The batch carries its lane plan: the host lane exists, the web lane does not yet,
-    # and that shows up as a named gap instead of a silent detour.
-    assert batch["lanes"]["host"] == 1
-    assert batch["lanes"]["unassigned"] == 1
-    assert any(item.startswith("lane_not_built_for_domain:web") for item in batch["lane_gaps"])
+    # The batch carries its lane plan: both disposal lanes exist (they prove through the
+    # same machinery today), so nothing in this batch is unassigned.
+    assert batch["lanes"] == {"web": 1, "host": 1}
+    assert batch["lane_gaps"] == []
 
     assert prove_lane_for("host")["node_id"] == "host_pentest"
-    # Mapping facts are proved by observing them, and the surface lane is the lane
-    # that observes; a web *vulnerability* still has no lane and says so.
     assert prove_lane_for("recon")["node_id"] == "web_surface_assessment"
-    assert prove_lane_for("web")["node_id"] == ""
-    assert prove_lane_for("web")["gap"] == "lane_not_built_for_domain:web"
+    assert prove_lane_for("web")["node_id"] == "host_pentest"
     assert prove_lane_for("")["gap"] == "lane_not_built_for_domain:unknown"
+    # A domain nobody built a lane for is still a named gap, not a detour.
+    assert prove_lane_for("whitebox")["gap"] == "lane_not_built_for_domain:whitebox"
 
 
 def test_the_model_chooses_the_batch_and_its_reason_is_recorded() -> None:
@@ -587,3 +582,90 @@ def test_a_service_result_keeps_the_metadata_it_patches_in() -> None:
     # ... and the keys the adapter owns are still written.
     assert patch["metadata"]["source"] == "bridge"
     assert patch["metadata"]["last_service_handler_status"] == "completed"
+
+
+def test_entering_a_disposal_lane_happens_once() -> None:
+    """Both disposal lanes prove through the Host run's channel validation.
+
+    "Enter the lane" therefore means "the run for this target exists" -- and it has to
+    be created at most once, or every pass would hand off another run for the same
+    targets (two decisions for one fact).
+    """
+
+    from netsec_control_plane.agent_framework_bridge import _ensure_host_lane_run  # noqa: PLC0415
+
+    class _Run:
+        def __init__(self, run_id: str) -> None:
+            self.run_id = run_id
+
+    class _Store:
+        def __init__(self, runs=(), events=()) -> None:
+            self._runs = list(runs)
+            self._events = list(events)
+            self.selected: list[tuple[str, ...]] = []
+
+        def list_host_runs(self, engagement_id: str):  # noqa: ANN202, ARG002
+            return self._runs
+
+        def list_events(self, engagement_id: str):  # noqa: ANN202, ARG002
+            return self._events
+
+        def select_targets(self, engagement_id, asset_ids, *, actor_id="", reason=""):  # noqa: ANN001, ANN202, ARG002
+            self.selected.append(tuple(asset_ids))
+
+    state = NetSecAgentGlobalState(engagement_id="eng-lane-1", approved_asset_ids=("asset-1",))
+    calls: list[tuple[str, ...]] = []
+
+    def handoff(asset_ids, actor, reason):  # noqa: ANN001, ANN202, ARG002
+        calls.append(tuple(asset_ids))
+        return ("host-run-1",)
+
+    # No lane machinery available: a named reason, not an empty success.
+    runs, failure = _ensure_host_lane_run(
+        store=_Store(),
+        engagement_id="eng-lane-1",
+        state=state,
+        actor="operator",
+        reason="",
+        handoff_fn=None,
+    )
+    assert runs == () and failure == "host_lane_handoff_unavailable"
+
+    # First entry creates the run; a second entry reuses it instead of deciding again.
+    store = _Store()
+    runs, failure = _ensure_host_lane_run(
+        store=store,
+        engagement_id="eng-lane-1",
+        state=state,
+        actor="operator",
+        reason="lane entry",
+        handoff_fn=handoff,
+    )
+    assert runs == ("host-run-1",) and failure == ""
+    assert calls == [("asset-1",)]
+
+    store_with_run = _Store(runs=[_Run("host-run-9")])
+    runs, failure = _ensure_host_lane_run(
+        store=store_with_run,
+        engagement_id="eng-lane-1",
+        state=state,
+        actor="operator",
+        reason="lane entry",
+        handoff_fn=handoff,
+    )
+    assert runs == ("host-run-9",) and failure == ""
+    assert len(calls) == 1, "the lane handed off a second run for the same targets"
+
+    # A lane that cannot start says why.
+    def broken_handoff(asset_ids, actor, reason):  # noqa: ANN001, ANN202, ARG002
+        raise RuntimeError("no approved targets")
+
+    _, failure = _ensure_host_lane_run(
+        store=_Store(),
+        engagement_id="eng-lane-1",
+        state=state,
+        actor="operator",
+        reason="lane entry",
+        handoff_fn=broken_handoff,
+    )
+    assert failure == "host_lane_handoff_failed:RuntimeError"

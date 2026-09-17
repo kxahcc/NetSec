@@ -779,6 +779,55 @@ def _auto_resolve_candidate_assets(
         )
 
 
+def _ensure_host_lane_run(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    state: NetSecAgentGlobalState,
+    actor: str,
+    reason: str,
+    handoff_fn: Callable[[tuple[str, ...], str, str], tuple[str, ...]] | None,
+) -> tuple[tuple[str, ...], str]:
+    """Make sure the lane that proves web/host obligations is running, once.
+
+    Both lanes prove through the same machinery today (the Host run's channel
+    validation), so "enter the lane" means "the run for this target exists".  It is
+    created at most once per engagement: a second tick must reuse it, otherwise every
+    pass would hand off another run for the same targets -- two decisions for one fact.
+
+    Returns ``(host_run_ids, failure)``; the failure is a token a caller can put in a
+    blocker, never a silent empty tuple.
+    """
+
+    existing = tuple(run.run_id for run in store.list_host_runs(engagement_id))
+    if existing:
+        return existing, ""
+    if handoff_fn is None:
+        return (), "host_lane_handoff_unavailable"
+    selected = _durable_selected_target_ids(state, store)
+    if not selected:
+        selected = _stage2_eligible_asset_ids(store, engagement_id, state)
+        if selected:
+            try:
+                store.select_targets(
+                    engagement_id,
+                    selected,
+                    actor_id=actor,
+                    reason=reason or "obligation lane entry selected the eligible targets",
+                )
+            except Exception:  # noqa: BLE001 - reported through the caller's blocker
+                return (), "host_lane_target_selection_failed"
+    if not selected:
+        return (), "host_lane_no_eligible_target"
+    try:
+        run_ids = tuple(handoff_fn(selected, actor, reason))
+    except Exception as exc:  # noqa: BLE001 - the lane says why it could not start
+        return (), f"host_lane_handoff_failed:{type(exc).__name__}"
+    if not run_ids:
+        return (), "host_lane_handoff_returned_no_runs"
+    return run_ids, ""
+
+
 def _stage2_eligible_asset_ids(
     store: ControlPlaneStore,
     engagement_id: str,
@@ -1033,6 +1082,9 @@ def run_engagement_agent_graph(
             store=store,
             engagement_id=engagement_id,
             model_hook=obligation_selector_fn,
+            handoff_fn=host_handoff_fn,
+            actor=request.actor_id,
+            reason=request.reason,
         )
         handler_dry_run = False
     else:
@@ -1257,6 +1309,9 @@ def _with_obligation_roles(
     store: ControlPlaneStore,
     engagement_id: str,
     model_hook: Callable[[Sequence[Any]], Any] | None = None,
+    handoff_fn: Callable[[tuple[str, ...], str, str], tuple[str, ...]] | None = None,
+    actor: str = "agent_worker",
+    reason: str = "",
 ) -> Callable[[Any, NetSecAgentGlobalState], Any]:
     """Serve the obligation graph's supervisor and proof roles from the ledger.
 
@@ -1338,6 +1393,40 @@ def _with_obligation_roles(
                 status="deferred",
                 blockers=(plan["gap"],),
                 notes=(plan["reason"],),
+                state_patch=lane_patch,
+            )
+        if plan["node_id"] == "host_pentest":
+            # Entering a disposal lane means "the run for this target exists, once".
+            # The proof itself is the run's channel validation; the obligation closes
+            # when the judge records a verdict that names the same unit and class.
+            run_ids, lane_failure = _ensure_host_lane_run(
+                store=store,
+                engagement_id=engagement_id,
+                state=global_state,
+                actor=actor,
+                reason=reason or f"obligation lane entry for {current_id}",
+                handoff_fn=handoff_fn,
+            )
+            lane_patch["metadata"]["obligation_lane"]["host_run_ids"] = list(run_ids)
+            if lane_failure or not run_ids:
+                return AgentGraphServiceResult(
+                    node_id=str(getattr(call, "node_id", "") or ""),
+                    status="deferred",
+                    blockers=(lane_failure or "host_lane_run_not_prepared",),
+                    notes=(
+                        "The lane could not be entered; the obligation stays open with the "
+                        "reason named instead of being retried unchanged.",
+                    ),
+                    state_patch=lane_patch,
+                )
+            return AgentGraphServiceResult(
+                node_id=str(getattr(call, "node_id", "") or ""),
+                status="deferred",
+                blockers=(),
+                notes=(
+                    f"The {plan['lane']} lane is running in host run(s) {', '.join(run_ids)}; "
+                    "the obligation closes when the judge records a verdict for it.",
+                ),
                 state_patch=lane_patch,
             )
         lane_call = call.model_copy(update={"node_id": plan["node_id"]})
@@ -1629,12 +1718,18 @@ def _engagement_graph_production_service_caller(
                         effective_selected = ()
             existing_host_runs = tuple(store.list_host_runs(engagement_id))
             if effective_selected and not existing_host_runs:
-                try:
-                    handoff_host_run_ids = tuple(host_handoff_fn(effective_selected, actor, reason))
-                except Exception as exc:  # noqa: BLE001 - surface as durable failed blocker.
-                    handoff_failure = f"{type(exc).__name__}: {exc}"
-                if not handoff_host_run_ids and not handoff_failure:
-                    handoff_failure = "deterministic_host_handoff_returned_no_runs"
+                # One lane-entry helper for both the methodology graph and the
+                # obligation graph: "the run for this target exists, and only once".
+                handoff_host_run_ids, lane_failure = _ensure_host_lane_run(
+                    store=store,
+                    engagement_id=engagement_id,
+                    state=global_state,
+                    actor=actor,
+                    reason=reason,
+                    handoff_fn=host_handoff_fn,
+                )
+                if lane_failure:
+                    handoff_failure = lane_failure
                 if handoff_host_run_ids:
                     effective_global_state = global_state.model_copy(
                         update={
