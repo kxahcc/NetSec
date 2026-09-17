@@ -5903,6 +5903,19 @@ def _build_agent_safety_policy(
                 "knowledge_lookup",
                 "skill_lookup",
                 "external_mcp",
+                # F80/F81 (§10 decisions 1 and 4, r22): Stage 1 is where the
+                # login wall is *met* and where the durable session has to be
+                # created for the deterministic crawler to reuse it.  Denying
+                # these groups left the lane able to see the wall and unable to
+                # do anything about it: `safe_validation` carries the browser
+                # session tools and the bounded configured-credential check,
+                # `credential_planning` carries the (non-executing) candidate
+                # planner, and `test_identity` carries the operator-registered
+                # identities the engagement was started with.  `credential_attack`
+                # stays blocked here: brute force is the Host lane's job.
+                "safe_validation",
+                "credential_planning",
+                "test_identity",
             ),
             blocked_tool_groups=("rce_exploit", "credential_attack", "impact_test", "post_exploitation", "blind_fuzzing"),
             human_gate_points=("scope_confirmation", "web_surface_assessment", "stage2_handoff"),
@@ -5927,6 +5940,12 @@ def _build_agent_safety_policy(
                 "session_management",
                 "impact_proposal",
                 "custom_probe",
+                # §10 decision 1/4: the Host lane must be able to ask for the
+                # platform's generic credential candidates and read the
+                # engagement's registered test identities.  Brute force stays a
+                # separate decision (`credential_attack`).
+                "credential_planning",
+                "test_identity",
                 "knowledge_lookup",
                 "skill_lookup",
                 "external_mcp",
@@ -5951,6 +5970,10 @@ def _build_agent_safety_policy(
                 "service_recheck",
                 "safe_validation",
                 "custom_probe",
+                # §10 decision 1/4 (non-executing planner + registered
+                # identities are safe in every mode).
+                "credential_planning",
+                "test_identity",
                 "knowledge_lookup",
                 "skill_lookup",
                 "external_mcp",

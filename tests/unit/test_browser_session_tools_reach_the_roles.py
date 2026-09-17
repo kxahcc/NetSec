@@ -19,6 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contr
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane.tool_capabilities import build_agent_tool_catalog  # noqa: E402
+from netsec_control_plane.app_helpers import _build_agent_safety_policy  # noqa: E402
+from netsec_v2_contracts import RiskMode, ScopePolicySnapshot  # noqa: E402
 
 SESSION_TOOLS = {
     "browser_session_create",
@@ -68,3 +70,25 @@ def test_both_roles_can_reach_the_approved_credential_sources() -> None:
         callable_ids = _callable_ids(agent_role, phase)
         missing = CREDENTIAL_TOOLS - callable_ids
         assert not missing, f"{agent_role} cannot see {sorted(missing)}"
+
+
+def test_the_stage_one_policy_allows_the_groups_it_now_needs() -> None:
+    """The effective gate is the safety policy's group allow-list, not the
+    required-id set: the catalog API passes those groups in, so a missing group
+    removes the tool no matter what the catalog would otherwise include."""
+
+    policy = _build_agent_safety_policy(
+        agent_role="web_asset_intelligence",
+        flow_state=None,
+        host_run=None,
+        scope_snapshot=ScopePolicySnapshot(
+            snapshot_id="scope-policy-test",
+            engagement_id="eng-policy",
+            allowed_roots=("http://target.test/",),
+        ),
+    )
+
+    for group in ("safe_validation", "test_identity", "credential_planning"):
+        assert group in policy.allowed_tool_groups, group
+    # Brute force stays out of the ASM lane.
+    assert "credential_attack" in policy.blocked_tool_groups

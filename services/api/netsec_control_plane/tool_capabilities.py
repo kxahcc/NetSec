@@ -1775,7 +1775,16 @@ def _tool_group_for_registry_tool(tool_id: str, category: str) -> str:
         (("impact",), "impact_proposal"),
         (("nmap", "rustscan", "masscan", "fscan"), "service_recheck"),
         (("http", "curl", "whatweb", "web", "nikto", "ffuf", "gobuster", "ferox"), "web_surface_safe_probe"),
-        (("credential", "hydra"), "credential_attack"),
+           # F81 (r22): the credential *planner* is not a credential attack.
+           # It returns bounded candidate references and never executes target
+           # authentication (see its registry notes), yet matching the token
+           # "credential" filed it under ``credential_attack`` -- a group Stage 1
+           # is (correctly) not allowed to use -- so the ASM lane could not even
+           # ask for the platform's generic candidate set while standing in front
+           # of a login wall.  Planning is its own group; brute force stays
+           # ``credential_attack``.
+           (("credential_candidate_query", "credential_planning"), "credential_planning"),
+           (("credential", "hydra"), "credential_attack"),
         (("local_kali", "bash", "shell", "custom_probe"), "custom_probe"),
     )
     for tokens, group in rules:
