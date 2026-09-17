@@ -995,6 +995,7 @@ def run_engagement_agent_graph(
     host_handoff_fn: Callable[[tuple[str, ...], str, str], tuple[str, ...]] | None = None,
     model_routing_enabled: bool = False,
     model_route_fn: Callable[[str, dict[str, Any], tuple[str, ...]], str] | None = None,
+    obligation_selector_fn: Callable[[Sequence[Any]], Any] | None = None,
 ) -> EngagementAgentGraphRunResponse:
     if request.handler_mode == "production_plan":
         _auto_resolve_candidate_assets(store, engagement_id, actor=request.actor_id)
@@ -1031,6 +1032,7 @@ def run_engagement_agent_graph(
             caller,
             store=store,
             engagement_id=engagement_id,
+            model_hook=obligation_selector_fn,
         )
         handler_dry_run = False
     else:
@@ -1254,6 +1256,7 @@ def _with_obligation_roles(
     *,
     store: ControlPlaneStore,
     engagement_id: str,
+    model_hook: Callable[[Sequence[Any]], Any] | None = None,
 ) -> Callable[[Any, NetSecAgentGlobalState], Any]:
     """Serve the obligation graph's supervisor and proof roles from the ledger.
 
@@ -1280,12 +1283,15 @@ def _with_obligation_roles(
 
         ledger = obligation_ledger_from_events(store.list_events(engagement_id))
         if role == "decide":
-            patch = decide_patch(ledger)
+            patch = decide_patch(ledger, model_hook=model_hook)
             return AgentGraphServiceResult(
                 node_id=str(getattr(call, "node_id", "") or "target_selection"),
                 status="completed",
                 state_patch=patch,
-                notes=("The supervisor recorded its batch from the obligation ledger.",),
+                notes=(
+                    "The supervisor recorded its batch from the obligation ledger "
+                    f"(decided_by={patch['metadata']['obligation_batch']['decided_by']}).",
+                ),
             )
 
         metadata = getattr(global_state, "metadata", None) or {}

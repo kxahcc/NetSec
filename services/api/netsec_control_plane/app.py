@@ -403,7 +403,8 @@ from .app_helpers import (
     _build_agent_safety_policy,
     _build_flow_state,
     _build_knowledge_langchain_chat_model,
-    _build_llm_graph_router_from_model_config,
+   _build_llm_graph_router_from_model_config,
+    _build_llm_obligation_selector_from_model_config,
     _build_llm_intake_router_from_model_config,
     _build_stage2_handoffs,
     _collect_runtime_dispatch_jobs,
@@ -14411,6 +14412,11 @@ def _execute_engagement_agent_graph(
             _build_llm_graph_router_from_model_config(runtime.active_model_config_store)
             if model_routing_enabled
             else None
+        ),
+        # The order of work is the model's decision: hand it the open obligations and
+        # check the answer against the ledger (a non-answer is a recorded fallback).
+        obligation_selector_fn=_build_llm_obligation_selector_from_model_config(
+            runtime.active_model_config_store
         ),
     )
     try:

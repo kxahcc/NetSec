@@ -697,6 +697,7 @@ __all__ = [
     '_subagent_profile_registry',
     '_build_llm_intake_router_from_model_config',
     '_build_llm_graph_router_from_model_config',
+    '_build_llm_obligation_selector_from_model_config',
     '_load_json_object_from_model_content',
     '_require_configured_model_role',
     '_agent_is_descendant',
@@ -13729,6 +13730,52 @@ def _build_llm_graph_router_from_model_config(
         return proposal
 
     return route
+
+
+def _build_llm_obligation_selector_from_model_config(
+    model_config_store: LocalModelConfigStore,
+) -> Callable[[Sequence[Mapping[str, Any]]], dict[str, Any]] | None:
+    """Ask the supervisor model which obligations to work next.
+
+    The order of work is the model's decision, so the platform's job here is only to
+    hand it the open obligations and check its answer against the ledger.  The callable
+    never mutates state and returns an empty mapping on any failure: the caller records
+    the deterministic fallback *and says so* rather than presenting a platform order as
+    the model's choice.
+    """
+
+    base_router = _build_llm_intake_router_from_model_config(model_config_store)
+    if base_router is None:
+        return None
+
+    def choose(open_obligations: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        offered = [dict(item) for item in open_obligations if isinstance(item, Mapping)]
+        if not offered:
+            return {}
+        schema_hint = {
+            "obligation_ids": ["<obligation id>"],
+            "reason": "One sentence: why this order, and what you expect from it.",
+        }
+        prompt = (
+            "You are the supervisor of an authorized penetration test.\n"
+            "The ledger below lists every obligation that is still open: one unit "
+            "(endpoint, input, service, component) plus the vulnerability class that "
+            "must be decided for it.\n"
+            "Choose the next batch to work, most promising first (at most three). "
+            "Prefer obligations where a concrete experiment is available and where the "
+            "expected impact is highest. Answer with ids from the list only.\n"
+            "Return strict JSON only, without markdown.\n\n"
+            f"open_obligations: {json.dumps(offered, ensure_ascii=False, sort_keys=True)}\n"
+        )
+        try:
+            payload = base_router(prompt, schema_hint) or {}
+        except Exception:  # noqa: BLE001 - a failed call is a recorded fallback
+            return {}
+        if not isinstance(payload, dict):
+            return {}
+        return payload
+
+    return choose
 
 
 def _load_json_object_from_model_content(content: str) -> dict[str, Any]:

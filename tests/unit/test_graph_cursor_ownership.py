@@ -433,6 +433,53 @@ def test_the_supervisor_records_its_batch_from_the_ledger() -> None:
     assert prove_lane_for("")["gap"] == "lane_not_built_for_domain:unknown"
 
 
+def test_the_model_chooses_the_batch_and_its_reason_is_recorded() -> None:
+    """The order of work belongs to the model; the platform records *who* chose.
+
+    A fallback (nobody chose) and a model choice are different readings, and an answer
+    that names an obligation the ledger does not hold is neither -- it falls back and
+    says which of the two cases happened.
+    """
+
+    from netsec_control_plane.obligation_runtime import decide_patch  # noqa: PLC0415
+    from netsec_control_plane.obligations import ObligationKey, ObligationLedger  # noqa: PLC0415
+
+    keys = [
+        ObligationKey.build(
+            domain="recon",
+            unit_kind="input",
+            endpoint=f"http://h/vulnerabilities/{name}/",
+            name=name,
+            claim_class="input_exists",
+        )
+        for name in ("fi", "exec")
+    ]
+    ledger = ObligationLedger.from_items([{"key": key, "origin": "enumeration"} for key in keys])
+    wanted = [record.obligation_id for record in ledger.records.values()][-1:]
+
+    chosen = decide_patch(
+        ledger,
+        model_hook=lambda offered: {  # noqa: ARG005
+            "obligation_ids": wanted,
+            "reason": "This input reaches the filesystem, so it is the shortest path to a finding.",
+        },
+    )
+    batch = chosen["metadata"]["obligation_batch"]
+    assert batch["decided_by"] == "model"
+    assert batch["fallback_reason"] == ""
+    assert batch["selected"] == wanted
+    assert chosen["current_obligation_id"] == wanted[0]
+    assert "shortest path" in batch["selection_reason"]
+
+    invented = decide_patch(
+        ledger,
+        model_hook=lambda offered: {"obligation_ids": ["obligation:recon:input:http://nope"]},  # noqa: ARG005
+    )
+    invented_batch = invented["metadata"]["obligation_batch"]
+    assert invented_batch["decided_by"] == "fallback"
+    assert invented_batch["fallback_reason"] == "model_selection_did_not_match_the_ledger"
+
+
 def test_the_obligation_roles_are_served_before_the_legacy_dispatch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

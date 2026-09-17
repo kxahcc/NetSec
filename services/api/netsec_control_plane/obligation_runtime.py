@@ -167,6 +167,7 @@ def decide_next_batch(
                 "selected": list(proposed_ids[:wanted]),
                 "decided_by": DECIDED_BY_MODEL,
                 "fallback_reason": "",
+                "reason": _reason_of(proposed),
                 "open_count": len(open_records),
             }
         if proposed_ids:
@@ -176,6 +177,18 @@ def decide_next_batch(
                 FALLBACK_INVALID_SELECTION,
             )
     return _fallback(open_records[:wanted], len(open_records), FALLBACK_NO_MODEL)
+
+
+def _reason_of(proposed: Any) -> str:
+    """The one sentence a chooser gave for its order, when it gave one."""
+
+    if not isinstance(proposed, Mapping):
+        return ""
+    for key in ("reason", "selection_reason", "why", "reasoning"):
+        text = str(proposed.get(key) or "").strip()
+        if text:
+            return text[:600]
+    return ""
 
 
 def _ids_of(proposed: Any) -> tuple[str, ...]:
@@ -195,6 +208,7 @@ def _fallback(
         "selected": [record.obligation_id for record in records],
         "decided_by": DECIDED_BY_FALLBACK,
         "fallback_reason": reason,
+        "reason": "",
         "open_count": open_count,
     }
 
@@ -307,6 +321,9 @@ def decide_patch(
                 "selected": selected,
                 "decided_by": decision.get("decided_by", ""),
                 "fallback_reason": decision.get("fallback_reason", ""),
+                # Why this order: the model's sentence when it chose, and the reason
+                # the platform ordered the batch when nobody chose.
+                "selection_reason": decision.get("reason", ""),
                 "open_count": int(decision.get("open_count") or 0),
                 "lanes": lanes,
                 "lane_gaps": lane_gaps[:20],
