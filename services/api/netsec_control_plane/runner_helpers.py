@@ -5055,6 +5055,41 @@ def _normalize_node_contract(
                 state.repair_actions = list(
                     _dedupe_strings((*state.repair_actions, "name_the_class_of_every_judged_row"))
                 )
+            # F91 + 用户原则（2026-09-17：**一个目标一次 run 必须出结果**）：
+            # 一条"确认"没写它依赖的证据形状时，这个缺口必须在**同一场 run 内**
+            # 回到模型（既有有界契约重试道），而不是等到账本被读、run 结束、
+            # 靠"下一场 run"补。形状字段是平台无关的（不读门槛表，不评具体类别），
+            # 所以放在契约校验里不违反"门槛只允许 Judge 读"。
+            accepted_rows = tuple(
+                (index, row)
+                for index, row in enumerate(judge_rows)
+                if _judgement_row_accepts(row)
+            )
+            shapeless_rows = tuple(
+                _judgement_row_label(row, index=index)
+                for index, row in accepted_rows
+                if not _judgement_row_shape(row)
+            )
+            if shapeless_rows:
+                state.failure_attribution = {
+                    **state.failure_attribution,
+                    "category": (
+                        "structured_output_invalid"
+                        if not str(state.failure_attribution.get("category") or "").strip()
+                        else str(state.failure_attribution.get("category") or "")
+                    ),
+                    "blockers": _dedupe_strings(
+                        (
+                            *_strings(state.failure_attribution.get("blockers")),
+                            *(f"judge_row_without_shape:{label}" for label in shapeless_rows[:6]),
+                        )
+                    ),
+                }
+                state.repair_actions = list(
+                    _dedupe_strings(
+                        (*state.repair_actions, "name_the_evidence_shape_of_every_accepted_row")
+                    )
+                )
 
     if node_id == "l3_safe_validation" and state.status == "completed" and structured_refs.get("l3_candidate_refs") and not evidence_ref_ids:
         state.status = "deferred"
@@ -7635,6 +7670,42 @@ def _judgement_row_class(row: Mapping[str, Any]) -> str:
     for key in _JUDGEMENT_CLASS_KEYS:
         value = str(row.get(key) or "").strip()
         if value and value.lower() not in {"unclassified", "unknown", "n/a"}:
+            return value
+    return ""
+
+
+_JUDGEMENT_ACCEPT_WORDS = frozenset(
+    {"accepted", "confirmed", "validated", "verified", "accepted_with_evidence"}
+)
+
+
+def _judgement_row_accepts(row: Mapping[str, Any]) -> bool:
+    """True when the row claims a vulnerability is proven (status/verdict)."""
+
+    for key in ("status", "verdict", "decision", "judgement_status"):
+        value = str(row.get(key) or "").strip().lower()
+        if not value:
+            continue
+        if value in _JUDGEMENT_ACCEPT_WORDS:
+            return True
+        if value.startswith(("accept", "confirm", "validat", "verif")):
+            return True
+        return False
+    return False
+
+
+def _judgement_row_shape(row: Mapping[str, Any]) -> str:
+    """The evidence shape a judgement row declares ("" when it declares none).
+
+    Only the explicit field counts here.  The ledger also infers a shape from
+    structured facts (``canary_id`` / ``counter_identity`` / ``diff`` / readback)
+    for historical rows; on the *contract* lane the model is being asked to say
+    which shape carries its verdict, so an undeclared shape is the gap.
+    """
+
+    for key in ("evidence_shape", "evidence_kind", "shape", "proof_type"):
+        value = str(row.get(key) or "").strip()
+        if value:
             return value
     return ""
 

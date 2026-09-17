@@ -5729,6 +5729,16 @@ def _contract_retry_plan(
         if blocker.startswith("judge_row_without_class:")
     ]
     classless_list = ", ".join(classless_rows)
+    # F91: an accepted row must name the shape it rests on; the class standard is
+    # applied to that shape, so a row that omits it is re-asked *inside this run*
+    # (the bounded contract-retry lane) instead of being downgraded silently and
+    # discovered on the next run.
+    shapeless_rows = [
+        blocker.split("judge_row_without_shape:", 1)[1]
+        for blocker in blockers
+        if blocker.startswith("judge_row_without_shape:")
+    ]
+    shapeless_list = ", ".join(shapeless_rows)
     # F12: an acceptance that arrived without its counter-hypothesis is re-asked by
     # name -- the model gets its own verdict back (previous_response_excerpt) and
     # one chance to answer the question.
@@ -5766,6 +5776,9 @@ def _contract_retry_plan(
             "missing_refs",
             "work_order",
             "channel",
+            # F91: deciding *which* shape carries a verdict can require reading the
+            # artifact again, so the retry must not run repair-only.
+            "shape",
         )
     )
     return {
@@ -5791,6 +5804,17 @@ def _contract_retry_plan(
                 "unread bytes is downgraded to needs_evidence."
             )
             if unread_ids
+            else (
+                "Your previous judgement confirmed these rows without naming the evidence shape "
+                f"they rest on: {shapeless_list}. Add `evidence_shape` to each of them -- one of "
+                "readback / differential / callback / cross_identity / browser_execution / "
+                "state_change_readback / credential_accepted / unauthenticated_reachable / "
+                "version_association / other:<name it> -- or change the verdict to needs_evidence "
+                "and say what evidence would settle it. A confirmation that does not state a shape "
+                "is recorded as needs_evidence (the class standard is applied to the shape). "
+                "Do not re-judge rows that already name one."
+            )
+            if shapeless_rows
             else (
                 "Your previous verdict accepted these rows without answering the counter-hypothesis "
                 f"question: {unreviewed_list}. For each one, name what else could explain exactly the same "

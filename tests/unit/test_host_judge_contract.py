@@ -414,6 +414,117 @@ def test_a_judgement_row_without_a_class_is_re_asked_once() -> None:
     )
 
 
+def test_a_confirmed_row_without_a_shape_is_re_asked_inside_the_same_run() -> None:
+    """F91 + the user's principle: one run on one target has to produce a result.
+
+    The class standard is applied to the *shape* a verdict declares, and the
+    ledger records a confirmation without one as ``needs_evidence``.  The first
+    version of that fix only spoke on the ledger side, so the gap would have
+    surfaced *after* the run (report/next run).  That is the shape the user
+    rejected: a mature agent closes this inside the run it is already in.  The
+    judge node's contract lane therefore names the offending rows and re-asks
+    through the existing bounded retry lane -- status stays ``completed`` (a
+    deferred judge node is what parks a run with nobody driving it).
+    """
+
+    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+
+    envelope = {
+        "agent_role": "host_pentest",
+        "node_id": "host_evidence_judge",
+        "node_phase": "host_evidence_judge",
+        "response_language": "en-US",
+        "system_prompt": "worker",
+        "context_refs": {},
+    }
+    task = {
+        "task_id": "t-judge",
+        "worker_kind": "host_pentest",
+        "metadata": {"host_stage_node": "host_evidence_judge", "input_evidence_refs": ["ev_1"]},
+    }
+    parsed = {
+        "status": "completed",
+        "summary": "judged",
+        "next_action": "continue",
+        "evidence_judgements": [
+            {"channel_id": "c-1", "class": "sqli", "status": "accepted", "evidence": ["ev_1"], "reason": "read back"}
+        ],
+    }
+    normalized = _normalize_final_agent_response(
+        parsed,
+        message={"role": "assistant", "content": "judged"},
+        envelope=envelope,
+        task=task,
+    )
+    blockers = (normalized.get("failure_attribution") or {}).get("blockers") or []
+    assert "judge_row_without_shape:c-1" in blockers, blockers
+    assert "name_the_evidence_shape_of_every_accepted_row" in (
+        (normalized.get("metadata") or {}).get("repair_actions") or []
+    )
+    assert normalized["status"] == "completed", "a recoverable shape gap must not park the node"
+
+    # A verdict that declares its shape is left alone...
+    parsed["evidence_judgements"][0]["evidence_shape"] = "readback"
+    clean = _normalize_final_agent_response(
+        parsed,
+        message={"role": "assistant", "content": "judged"},
+        envelope=envelope,
+        task=task,
+    )
+    assert not any(
+        str(item).startswith("judge_row_without_shape:")
+        for item in ((clean.get("failure_attribution") or {}).get("blockers") or [])
+    )
+
+    # ...and neither is a row that does *not* claim acceptance (needs_evidence
+    # rows are supposed to be honest about what is missing, not shape-complete).
+    parsed["evidence_judgements"][0].pop("evidence_shape")
+    parsed["evidence_judgements"][0]["status"] = "needs_evidence"
+    parsed["evidence_judgements"][0]["missing"] = ["readback not obtained"]
+    unclaimed = _normalize_final_agent_response(
+        parsed,
+        message={"role": "assistant", "content": "judged"},
+        envelope=envelope,
+        task=task,
+    )
+    assert not any(
+        str(item).startswith("judge_row_without_shape:")
+        for item in ((unclaimed.get("failure_attribution") or {}).get("blockers") or [])
+    )
+
+
+def test_the_shape_gap_retry_names_the_rows_and_allows_tools() -> None:
+    """The re-ask has to be answerable: it names the shapes and can open artifacts."""
+
+    from netsec_control_plane.agent_worker_runner import _contract_retry_plan
+
+    class _Config:
+        max_total_turns_per_task = 48
+
+    normalized = {
+        "status": "completed",
+        "summary": "judged",
+        "failure_attribution": {
+            "category": "structured_output_invalid",
+            "blockers": ["judge_row_without_shape:c-1"],
+        },
+    }
+    plan = _contract_retry_plan(
+        normalized,
+        {},
+        envelope={"response_language": "en-US"},
+        turn_index=1,
+        config=_Config(),
+    )
+    assert plan is not None
+    assert "c-1" in plan["correction"]
+    assert "evidence_shape" in plan["correction"]
+    assert "readback" in plan["correction"]
+    assert plan["repair_only"] is False, (
+        "choosing the shape can require re-opening the artifact, so tools stay available"
+    )
+
+
 def test_the_class_gap_retry_names_the_rows() -> None:
     from netsec_control_plane.agent_worker_runner import _contract_retry_plan
 
