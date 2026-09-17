@@ -195,6 +195,70 @@ def test_a_hypothesis_becomes_an_obligation_and_must_reach_a_terminal_state() ->
     assert obligation_id in ledger.records
 
 
+def test_the_obligation_ledger_reads_the_existing_verdicts_instead_of_a_second_store() -> None:
+    """接线：义务的状态来自**已有的判定台账**，不是第二份判决存储。
+
+    这条是"孤岛条款"的反面：如果义务台账自己存状态，就会变成第二套事实源。
+    它也把同一件事的两种写法（`candidate:` / `finding:` 前缀）收敛到同一条义务。
+    """
+
+    from netsec_control_plane.obligations import obligations_from_judgements
+
+    class _Record:
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+
+    class _Ledger:
+        def __init__(self, records):
+            self.records = records
+
+    verdicts = _Ledger(
+        {
+            "candidate:sqli-1": _Record(
+                claim_id="candidate:sqli-1",
+                claim_kind="finding",
+                claim_class="sqli",
+                target="http://h/item?id=1",
+                status="accepted",
+                evidence_refs=("ev_tool_9",),
+                missing=(),
+                reason="row read back from the parameter",
+                node_id="host_evidence_judge",
+            ),
+            "finding:sqli-1": _Record(
+                claim_id="finding:sqli-1",
+                claim_kind="finding",
+                claim_class="sqli",
+                target="http://h/item?id=1",
+                status="accepted",
+                evidence_refs=("ev_tool_9",),
+                missing=(),
+                reason="row read back from the parameter",
+                node_id="host_evidence_judge",
+            ),
+            "obs:1": _Record(
+                claim_id="obs:1",
+                claim_kind="observation",
+                claim_class="technology",
+                target="http://h/",
+                status="accepted",
+                evidence_refs=("ev_tool_1",),
+                missing=(),
+                reason="fingerprint",
+                node_id="host_evidence_judge",
+            ),
+        }
+    )
+
+    ledger = obligations_from_judgements(verdicts)
+    assert ledger.total == 1, "两种写法同一条义务；观察类不生成处置义务"
+    record = next(iter(ledger.records.values()))
+    assert record.status == STATUS_ACCEPTED
+    assert record.evidence_refs == ("ev_tool_9",)
+    assert record.origin == "judgement"
+    assert record.decided_by == "host_evidence_judge"
+
+
 def test_the_same_obligation_has_the_same_id_across_runs() -> None:
     """方差的地基：同一目标两次 run 里，同一 (单元 × 类别) 必须得到同一个 id。"""
 

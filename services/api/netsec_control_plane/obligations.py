@@ -510,3 +510,59 @@ def obligation_ids_from_hypothesis(hypothesis: Mapping[str, Any]) -> dict[str, O
         )
         keys[obligation_id(key)] = key
     return keys
+
+
+def obligations_from_judgements(
+    judgement_ledger: Any,
+    *,
+    domain: str = "",
+) -> ObligationLedger:
+    """Adopt the verdicts an existing judgement ledger already holds.
+
+    The obligation ledger must never become a *second* place where a verdict
+    lives: this adapter reads the judgement records and expresses each one as an
+    obligation, so the disposition layer and the judge share one state.
+
+    Only finding-kind claims become disposition obligations (a vulnerability
+    claim is what must be decided); mapping obligations come from the
+    observations, and observations are not findings.  Records without a class or
+    a target cannot form an obligation identity and are skipped -- an
+    unidentifiable verdict is a gap the judge's own contract already names.
+
+    ``domain`` overrides the inferred lane (``web`` for URL-shaped targets,
+    otherwise ``host``).
+    """
+
+    records = getattr(judgement_ledger, "records", None)
+    if not isinstance(records, Mapping):
+        return ObligationLedger()
+
+    items: list[dict[str, Any]] = []
+    for claim_id, record in records.items():
+        kind = str(getattr(record, "claim_kind", "") or "")
+        if kind != "finding":
+            continue
+        claim_class = getattr(record, "claim_class", "") or ""
+        target = str(getattr(record, "target", "") or "").strip()
+        if not claim_class or not target:
+            continue
+        is_url = "://" in target
+        key = ObligationKey.build(
+            domain=domain or ("web" if is_url else "host"),
+            unit_kind="endpoint" if is_url else "service",
+            claim_class=claim_class,
+            endpoint=target,
+        )
+        items.append(
+            {
+                "key": key,
+                "origin": "judgement",
+                "created_from": str(claim_id),
+                "status": getattr(record, "status", STATUS_PENDING),
+                "evidence_refs": list(getattr(record, "evidence_refs", ()) or ()),
+                "missing": list(getattr(record, "missing", ()) or ()),
+                "reason": str(getattr(record, "reason", "") or ""),
+                "decided_by": str(getattr(record, "node_id", "") or ""),
+            }
+        )
+    return ObligationLedger.from_items(items)
