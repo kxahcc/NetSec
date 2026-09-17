@@ -799,6 +799,17 @@ class AgentWorkerDaemon:
                 if not _is_host_proof_task(item)
                 or bool((item.get("metadata") or {}).get("host_stage_run_agent"))
             )
+        # The pool owns "a generation is running or one is started", not the claim
+        # path.  A fresh engagement with no claimable task used to depend on a claim
+        # succeeding before anything called the graph kickoff, so an enabled pool could
+        # sit next to a run that never started (measured: six minutes, zero
+        # generations).  The kickoff itself refuses while real work is active and is
+        # debounced per engagement, so this is the same rule for the first generation
+        # and for the re-drive after the lane goes idle (F107).
+        if not structurally_finished:
+            self._kick_off_unstarted_pool_graph(
+                client, engagement_id=engagement_id, rows=tasks
+            )
         try:
             client.post_json(
                 f"/engagements/{quote(engagement_id, safe='')}/agent-runtime:reap-expired-leases",
@@ -1980,7 +1991,10 @@ class AgentWorkerDaemon:
         ):
             return
         now = time.monotonic()
-        if now - self._last_pool_kickoff_at.get(engagement_id, 0.0) < 300.0:
+        # A minute, not five: the graph is the driver of the obligation loop, and the
+        # lane it depends on finishes work in seconds.  Waiting five minutes between
+        # generations is what made a controlled run look frozen (F107).
+        if now - self._last_pool_kickoff_at.get(engagement_id, 0.0) < 60.0:
             return
         self._last_pool_kickoff_at[engagement_id] = now
         try:
