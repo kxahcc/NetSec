@@ -43,6 +43,7 @@ export const READING_LABEL_KEYS: Record<string, string> = {
   tool_failure_repeated_count: "readings.toolFailureRepeatedCount",
   tool_failure_no_retry_count: "readings.toolFailureNoRetryCount",
   tool_failure_class_mismatch_count: "readings.toolFailureClassMismatchCount",
+  capability_gap_without_search_count: "readings.capabilityGapWithoutSearchCount",
   artifact_read_count: "readings.artifactReadCount",
   artifact_read_resolved_count: "readings.artifactReadResolvedCount",
   artifact_read_unresolved_count: "readings.artifactReadUnresolvedCount",
@@ -114,6 +115,7 @@ export const READING_GROUPS: { titleKey: string; keys: string[] }[] = [
       "tool_failure_repeated_count",
       "tool_failure_no_retry_count",
       "tool_failure_class_mismatch_count",
+      "capability_gap_without_search_count",
     ],
   },
   {

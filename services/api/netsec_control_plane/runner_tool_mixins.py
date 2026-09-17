@@ -20,6 +20,40 @@ from .runner_helpers import (
 )
 
 
+def _tool_index_row(row: dict[str, Any]) -> dict[str, Any]:
+    """One line about a capability: what it is for, what it costs to use, where the schema is.
+
+    The search answer is what the model reads to decide *which* tool to reach for, so it
+    has to be cheap enough to read several times per run.  The full ``input_schema`` is
+    deliberately absent -- ``tool_detail`` has it for the one tool a call is about.
+    """
+
+    def _line(*values: Any) -> str:
+        for value in values:
+            text = " ".join(str(value or "").split())
+            if text:
+                return text[:200]
+        return ""
+
+    return {
+        "tool_id": str(row.get("tool_id") or ""),
+        "title": _line(row.get("title"), row.get("tool_id")),
+        "purpose": _line(row.get("usage_hint"), row.get("notes"), row.get("description")),
+        "tool_group": str(row.get("tool_group") or row.get("category") or ""),
+        "risk_level": str(row.get("risk_level") or ""),
+        "callable": bool(row.get("callable", True)),
+        "requires_approval": bool(
+            row.get("requires_human_gate")
+            or row.get("requires_policy_decision")
+            or row.get("requires_review")
+        ),
+        "availability": str(row.get("availability") or ""),
+        "missing_reason": str(row.get("missing_reason") or ""),
+        # Where to read the arguments before calling it.
+        "schema": "tool_detail",
+    }
+
+
 class _TestIdentityToolMixin:
     def _call_test_identity_read(self, arguments: dict[str, Any]) -> Any:
         identity_id = str(arguments.get("identity_id") or "").strip()
@@ -1020,7 +1054,12 @@ class _ToolInspectionMixin:
                     ranked.append((score, item))
             ranked.sort(key=lambda row: (-row[0], str(row[1].get("tool_id") or "")))
             limit = max(1, min(30, int(arguments.get("limit") or 8)))
-            results = [item for _, item in ranked[:limit]]
+            # Index rows, not full schemas: the search answer has to be scannable, and
+            # the schema a call needs comes from tool_detail.  A search that returned
+            # every matched schema would put the catalogue back into the context the
+            # moment it was used -- the payload is a starting kit, and this is how the
+            # rest is reached.
+            results = [_tool_index_row(item) for _, item in ranked[:limit]]
             status = "success"
             payload = {
                 "type": "tool_search_result",

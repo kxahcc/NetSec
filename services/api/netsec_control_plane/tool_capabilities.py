@@ -210,6 +210,69 @@ _WEB_ASSET_REQUIRED_CATALOG_IDS = frozenset(
 # rustscan/masscan/fscan rows for the supervisor role, so the model planned
 # enumeration phases without seeing a single port scanner and fell back to
 # http-only probing.
+#: How many capability schemas a run keeps in the model payload for its whole life.
+#: The registry holds ~140 callable adapters; sending every schema costs the prompt
+#: tens of thousands of tokens before any real context and invites the model to pick
+#: from a list instead of reasoning about the job.  The payload is a *starting kit*
+#: (the discovery/read layer plus the lane's workhorses); everything else is one
+#: ``tool_search`` away as an index row, with the schema fetched by ``tool_detail``
+#: and execution through ``tool_call``.
+RESIDENT_TOOL_CAP = 20
+
+#: The lane's workhorses, per role.  These stay resident because they are what the
+#: first move of a run almost always needs; everything else is discovered.  Every id
+#: here must be registered -- a resident id nobody can execute would be a promise the
+#: payload cannot keep (a guard test checks exactly that).
+_RESIDENT_CORE_IDS: dict[str, tuple[str, ...]] = {
+    "web_asset_intelligence": (
+        "curl_http_probe",
+        "httpx_probe",
+        "nmap_scan",
+        "katana_crawl",
+        "whatweb_fingerprint",
+        "tlsx_probe",
+        "skill_search",
+        "skill_load",
+    ),
+    "host_pentest": (
+        "curl_http_probe",
+        "browser_session_create",
+        "browser_session_observe",
+        "web_login_form",
+        "payload_generate",
+        "cve_lookup",
+        "skill_search",
+        "skill_load",
+    ),
+    "supervisor": (
+        "agent_spawn",
+        "agent_wait",
+        "agent_finish",
+        "agent_view_graph",
+        "action_register",
+        "action_classify",
+        "skill_search",
+        "skill_load",
+    ),
+    "subagent": (
+        "agent_finish",
+        "agent_stop",
+        "curl_http_probe",
+        "local_file_read",
+        "payload_generate",
+        "cve_lookup",
+        "skill_search",
+        "skill_load",
+    ),
+}
+
+
+def resident_core_tool_ids(agent_role: str) -> tuple[str, ...]:
+    """The ids a role keeps in the payload (see :data:`_RESIDENT_CORE_IDS`)."""
+
+    return _RESIDENT_CORE_IDS.get(str(agent_role or "").strip(), _RESIDENT_CORE_IDS["subagent"])
+
+
 _HOST_ENUMERATION_PHASE_TOOL_IDS = frozenset(
     {
         "nmap_scan",
@@ -485,6 +548,7 @@ def build_agent_tool_catalog(
     include_unregistered: bool = True,
     required_tool_ids: tuple[str, ...] = (),
     stable_tool_catalog: bool | None = None,
+    resident_core: bool = False,
 ) -> AgentToolCapabilityCatalog:
     if stable_tool_catalog is None:
         stable_tool_catalog = stable_tool_catalog_enabled()
@@ -500,6 +564,7 @@ def build_agent_tool_catalog(
         str(include_unregistered),
         repr(tuple(required_tool_ids)),
         f"stable_tool_catalog={stable_tool_catalog}",
+        f"resident_core={resident_core}",
     ]
     for path in (tools_path, mcp_servers_path):
         try:
@@ -512,6 +577,13 @@ def build_agent_tool_catalog(
         if cached is not None and time.monotonic() - cached[0] <= _CATALOG_CACHE_TTL_SECONDS:
             return cached[1]
     warnings: list[str] = []
+    if resident_core:
+        # The starting kit: never more than the cap, whatever a caller asked for.
+        max_tools = min(int(max_tools or RESIDENT_TOOL_CAP), RESIDENT_TOOL_CAP)
+        # A resident payload is not a superset of anything -- capability is preserved
+        # by the discovery layer, not by the payload -- so the phase union and the
+        # node-scoped pinning do not apply.
+        stable_tool_catalog = False
     if max_tools is None:
         # Host Stage nodes run Web and port-service branches in one loop and
         # need the full Web validation toolset (curl/nuclei/ffuf/sqlmap/ZAP/
@@ -565,16 +637,25 @@ def build_agent_tool_catalog(
         if agent_role == "web_asset_intelligence"
         else frozenset()
     )
-    required = set(required_tool_ids or ()) | _DEFAULT_REQUIRED_CATALOG_IDS | role_required
+    if resident_core:
+        # The starting kit is exactly the role's core plus whatever the caller named
+        # explicitly: no phase union, no role-wide "required" list.  Those lists exist
+        # to survive the *slice* of a large payload; with a 20-slot payload the long
+        # tail is reached through tool_search instead of by widening the payload.
+        required = set(required_tool_ids or ()) | set(resident_core_tool_ids(agent_role))
+    else:
+        required = set(required_tool_ids or ()) | _DEFAULT_REQUIRED_CATALOG_IDS | role_required
     if current_phase in _HOST_ENUMERATION_PHASES and agent_role != "web_asset_intelligence":
-        required |= _HOST_ENUMERATION_PHASE_TOOL_IDS
+        if not resident_core:
+            required |= _HOST_ENUMERATION_PHASE_TOOL_IDS
     if agent_role == "web_asset_intelligence":
         # The bounded Stage 1 port/liveness lane must survive the catalog cap;
         # the deep-sweep intents stay blocked by PolicyEngine instead.
-        required |= _STAGE1_PORT_LANE_TOOL_IDS
+        if not resident_core:
+            required |= _STAGE1_PORT_LANE_TOOL_IDS
         # Same for the surface-probing lane: without this the ready-made probes
         # lose the cap race to curl and the agent hand-rolls HTTP instead.
-        if current_phase in {"web_surface_assessment", "web_surface_coverage"}:
+        if not resident_core and current_phase in {"web_surface_assessment", "web_surface_coverage"}:
             required |= _STAGE1_SURFACE_LANE_TOOL_IDS
     if stable_tool_catalog:
         # Stabilising must be a strict superset: the phase union enlarges the
@@ -628,20 +709,34 @@ def build_agent_tool_catalog(
             )
         )
 
-    callable_tools = _prioritized(tool for tool in deduped_target_tools if tool.callable)[:max_tools]
-    gated_tools = _prioritized(
-        tool
-        for tool in deduped_target_tools
-        if tool.availability != "missing"
-        and tool.visible_to_llm
-        and (tool.requires_human_gate or tool.requires_policy_decision or tool.requires_review)
-    )[:max_tools]
-    unavailable_tools = _prioritized(
-        tool for tool in deduped_target_tools if not tool.callable and tool.availability == "missing"
-    )[:max_tools]
-    available_unregistered = _prioritized(
-        tool for tool in unregistered if tool.callable or tool.availability == "available"
-    )[:max_tools]
+    if resident_core:
+        # The payload carries the core and nothing else.  Everything the registry
+        # holds is still *reachable*: ``tool_search`` searches the whole catalogue and
+        # ``tool_call`` executes any registered id, so nothing is lost -- only moved
+        # out of the prompt until it is needed.
+        core_ids = set(required)
+        callable_tools = _prioritized(
+            tool for tool in deduped_target_tools if tool.callable and tool.tool_id in core_ids
+        )
+        gated_tools = ()
+        unavailable_tools = ()
+        available_unregistered = ()
+    else:
+        callable_tools = _prioritized(tool for tool in deduped_target_tools if tool.callable)[:max_tools]
+    if not resident_core:
+        gated_tools = _prioritized(
+            tool
+            for tool in deduped_target_tools
+            if tool.availability != "missing"
+            and tool.visible_to_llm
+            and (tool.requires_human_gate or tool.requires_policy_decision or tool.requires_review)
+        )[:max_tools]
+        unavailable_tools = _prioritized(
+            tool for tool in deduped_target_tools if not tool.callable and tool.availability == "missing"
+        )[:max_tools]
+        available_unregistered = _prioritized(
+            tool for tool in unregistered if tool.callable or tool.availability == "available"
+        )[:max_tools]
     # Required ids must survive their list cap (the prioritizer sorts them
     # first, but a large registry can still overflow the slice).  Re-append
     # any required row that was truncated so the model never loses core tools.
@@ -663,10 +758,19 @@ def build_agent_tool_catalog(
         and (tool.requires_human_gate or tool.requires_policy_decision or tool.requires_review)
         and tool.tool_id not in gated_ids
     )
-    if missing_required_gated:
+    if missing_required_gated and not resident_core:
         gated_tools = (*missing_required_gated, *gated_tools)
     group_summaries = _group_summaries(
-        _dedupe_capabilities((*callable_tools, *gated_tools, *unavailable_tools, *available_unregistered, *external_mcp_tools))
+        _dedupe_capabilities(
+            (
+                *(deduped_target_tools if resident_core else ()),
+                *callable_tools,
+                *gated_tools,
+                *unavailable_tools,
+                *available_unregistered,
+                *external_mcp_tools,
+            )
+        )
     )
     catalog = AgentToolCapabilityCatalog(
         agent_role=agent_role,
@@ -675,6 +779,16 @@ def build_agent_tool_catalog(
         mcp_servers_path=mcp_servers_path,
         phase_filters=phase_filters,
         discovery_strategy=(
+            "The payload carries a bounded starting kit of registered native, Skill, Agent-coordination and "
+            "approved MCP tools with full schemas; call them by name. Everything else in the registry is one "
+            "tool_search away (an index row: id, one-line purpose, group, risk) and runs through tool_call with "
+            "the exact schema from tool_detail. Built-in discovery tools (tool_search/tool_detail/resource_read/"
+            "online_search/tool_call) are always present. Kali tools are platform-owned native adapters with "
+            "policy/parser/evidence metadata; External MCP is an operator-approved connector layer, not the "
+            "default way to wrap local Kali tools."
+        )
+        if resident_core
+        else (
             "A phase-bounded set of registered native, Skill, Agent-coordination and approved MCP tools is exposed "
             "directly with full schemas; call them by name. Built-in discovery tools (tool_search/tool_detail/"
             "resource_read/online_search/tool_call) remain available for the long tail and for exact schema review. "
@@ -703,6 +817,14 @@ def build_agent_tool_catalog(
             "external_mcp_tool_count": len(external_mcp_tools),
             "approved_external_mcp_tool_count": sum(1 for tool in external_mcp_tools if tool.callable),
             "group_count": len(group_summaries),
+            # The reading that says the payload is a starting kit, not the catalogue.
+            "resident_tool_count": len(
+                {
+                    *(str(item.tool_id) for item in bootstrap_tools),
+                    *(str(item.tool_id) for item in callable_tools),
+                }
+            ),
+            "registry_tool_count": len(deduped_target_tools),
         },
     )
     with _CATALOG_CACHE_LOCK:
@@ -1867,23 +1989,40 @@ def _group_summaries(capabilities: tuple[AgentToolCapability, ...]) -> tuple[Age
 
 def _prompt_instructions(agent_role: AgentToolRole) -> tuple[str, ...]:
     common = (
-        # Awareness, not steering: measured on a URL-target acceptance run the
-        # agent called `curl_http_probe` 45 times while `httpx_probe` ran twice,
-        # because this list named only the exploitation specialists and omitted
-        # every enumeration/probing adapter -- so the model never learned they
-        # exist.  Each entry now says what the tool is *for*, which is what lets
-        # the model pick the right one instead of defaulting to raw HTTP.
-        "Specialist adapters are exposed directly; call them by name with exact arguments and prefer them over raw curl/kali_bash for the job they do: "
-        "httpx_probe (HTTP liveness, status, title, tech), tlsx_probe (TLS/certificate facts), "
-        "cdncheck_probe (CDN/WAF/cloud edge), subfinder_passive (passive subdomain discovery), "
-        "dnsx_probe (DNS resolution/records), naabu_port_scan (port discovery), "
-        "katana_crawl (crawl URLs/JS/forms), nuclei_fingerprint (template fingerprint), nuclei_safe_templates (safe template checks), "
-        "wafw00f_probe (WAF detection), whatweb_fingerprint (CMS/tech fingerprint), "
-        "ffuf_content_discovery (path/param discovery), sqlmap_* (injection proof), "
-        "zap_* (proxy/scan), hydra_* (credential testing), browser_verify/browser_challenge_solve (JS/login walls), "
-        "arjun_parameter_discovery (hidden params), nmap_* (service/version), fscan_* (internal sweep). "
-        "Use tool_search/tool_detail to discover the rest of the registry and exact schemas.",
+        # Awareness, not steering: measured on a URL-target acceptance run the agent called
+        # `curl_http_probe` 45 times while `httpx_probe` ran twice, because the instruction
+        # named only the exploitation specialists -- so the model never learned the probing
+        # adapters exist.  Now the block is an *index*: what exists, one clause each, and the
+        # one call that fetches the rest.  The payload carries only the starting kit, so this
+        # text is how the model knows the long tail is there at all.
+        "Your payload carries a starting kit of tools. The toolbox is much larger (100+ "
+        "registered adapters) and every one of them is reachable: call tool_search with a "
+        "capability description (e.g. \"parameter discovery\", \"TLS certificate\", \"SMB "
+        "enumeration\", \"credential brute force\") to get index rows, then tool_detail for "
+        "the exact arguments, then tool_call with that tool_id. Prefer a registered adapter "
+        "over raw curl/kali_bash for the job it does.",
+        "Registered groups you can search: http/httpx_probe, tlsx_probe, cdncheck_probe (HTTP, "
+        "TLS, CDN/edge); dnsx_probe, subfinder_passive, shuffledns_bruteforce, asnmap_lookup, "
+        "tldfinder_lookup, mapcidr_expand (DNS, subdomains, scope expansion); nmap_scan, "
+        "nmap_service_scan, naabu_top_ports, masscan_fast_ports, rustscan_fast_ports, "
+        "fping_sweep, arp_scan_discovery (ports and liveness); katana_crawl, urlfinder_extract, "
+        "ffuf_content_discovery, gobuster_content_discovery, feroxbuster_content_discovery, "
+        "dirsearch_content_discovery, arjun_parameter_discovery, wfuzz_parameter_fuzz (crawl, "
+        "paths, parameters); whatweb_fingerprint, nuclei_fingerprint, nuclei_safe_templates, "
+        "nikto_web_scan, wpscan_fingerprint, searchsploit_lookup, cvemap_lookup (fingerprint "
+        "and known-vulnerability lookup); sqlmap_safe_probe, dalfox_xss_scan, jwt_tool_analyze, "  # lab-shape-ok: registered adapter id, not one target's knowledge
+        "webshell_probe (injection and web checks); hydra_wordlist_brute, "
+        "hydra_configured_credential_check, cewl_wordlist, hashcat_offline_audit, "
+        "john_offline_audit (credentials); smbclient_enum, smbmap_share_enum, "
+        "netexec_protocol_enum, enum4linux_ng, ssh_audit_scan, evil_winrm_connect_check, "
+        "xfreerdp_connect_check (host services); metasploit_* (exploit modules and sessions); "
+        "zap_*, burp_*, http_replay, http_intruder, proxy_request (interception and replay); "
+        "browser_session_*, browser_verify, web_login_form, interaction_* (browser and "
+        "out-of-band interaction); secret_scan_run, local_file_*, python_probe_runner, "
+        "target_shell_command, kali_bash_* (local work and scripting).",
         "Do not repeat failed tool calls without changing target, parameters, tool, timeout, or evidence objective.",
+        "When a call fails because the capability is missing or the wrong tool did the job, "
+        "search for one that fits before falling back to a shell command.",
         "Missing tools should produce a repair/action candidate or local setup recommendation, not silent stopping.",
     )
     if agent_role == "web_asset_intelligence":

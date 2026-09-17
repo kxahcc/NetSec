@@ -48,6 +48,7 @@ from .class_vocabulary import class_alias, is_known_class
 from .context_planner import _required_tool_ids
 from .probe_spec_registry import normalize_probe_spec_lists, probe_spec_execution_mode
 from .route_health import RouteHealthRegistry
+from .tool_capabilities import RESIDENT_TOOL_CAP
 
 __all__ = [
     'AGENT_GRAPH_TOOL_IDS',
@@ -1926,23 +1927,29 @@ def _direct_model_tools(
                 continue
             rows[tool_id] = item
     if registry is not None:
-        for tool in registry.to_deepseek_tools():
-            function = tool.get("function") if isinstance(tool.get("function"), dict) else {}
-            name = str(function.get("name") or "")
-            if not name or name in BOOTSTRAP_TOOL_IDS or name in NATIVE_KNOWLEDGE_TOOL_IDS:
-                continue
-            if name in rows or (name not in product_tool_ids and name not in _role_required_tool_ids(envelope)):
-                continue
-            rows[name] = {
-                "tool_id": name,
-                "title": name,
-                "source": "native_registry",
-                "callable": True,
-                "input_schema": function.get("parameters") or {},
-                "phases": tuple(str(phase) for phase in (tool.get("phases") or ())),
-                "risk_level": "low",
-                "notes": str(function.get("description") or ""),
-            }
+        # A resident-core payload is the starting kit and nothing else: the harness
+        # and role-wide "required" sets used to be re-appended here, which is how the
+        # payload grew back to ~76 schemas even when the catalogue had been cut.  The
+        # long tail is reached with tool_search/tool_detail instead, so this branch
+        # only runs for the (non-resident) node-scoped catalogue.
+        if not bool(envelope.get("resident_tool_core")):
+            for tool in registry.to_deepseek_tools():
+                function = tool.get("function") if isinstance(tool.get("function"), dict) else {}
+                name = str(function.get("name") or "")
+                if not name or name in BOOTSTRAP_TOOL_IDS or name in NATIVE_KNOWLEDGE_TOOL_IDS:
+                    continue
+                if name in rows or (name not in product_tool_ids and name not in _role_required_tool_ids(envelope)):
+                    continue
+                rows[name] = {
+                    "tool_id": name,
+                    "title": name,
+                    "source": "native_registry",
+                    "callable": True,
+                    "input_schema": function.get("parameters") or {},
+                    "phases": tuple(str(phase) for phase in (tool.get("phases") or ())),
+                    "risk_level": "low",
+                    "notes": str(function.get("description") or ""),
+                }
     if not rows:
         return []
 
@@ -4320,6 +4327,10 @@ def _prompt_prefix_diagnostics(
                 else ""
             ),
             "tool_count": len(tools) if tools is not None else 0,
+            # The cap the payload was built against (C8).  Without it a reader cannot
+            # tell "the payload stayed a starting kit" from "the catalogue happened to
+            # be small": tool_count alone has no expectation attached.
+            "tool_count_cap": RESIDENT_TOOL_CAP,
             # Groups calls by the shared policy prefix, which proves cross-worker
             # cache reuse; system_sha covers the whole leading system message.
             "shared_sha": hashlib.sha256(

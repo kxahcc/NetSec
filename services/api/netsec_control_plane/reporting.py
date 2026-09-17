@@ -776,6 +776,11 @@ def build_engagement_report(
     metrics["tool_failure_class_mismatch_count"] = _tool_failures[
         "tool_failure_class_mismatch_count"
     ]
+    # C10: a capability gap the run walked away from instead of searching.  The failure
+    # feedback names tool_search; this is the number that says whether the naming landed.
+    metrics["capability_gap_without_search_count"] = _tool_failures[
+        "capability_gap_without_search_count"
+    ]
     # F28: whether the model's resource reads actually resolved, and in which uri
     # form -- "the reads all worked" and "the reads all missed" were the same
     # number before this row existed.

@@ -57,7 +57,11 @@ from .evidence_replay import (
 from .judgement_self_review import apply_self_review_gate
 from .degradation import degradation_strategy_for
 from .provider_capabilities import probe_provider_capabilities
-from .tool_capabilities import build_agent_tool_catalog, stable_tool_catalog_enabled
+from .tool_capabilities import (
+    RESIDENT_TOOL_CAP,
+    build_agent_tool_catalog,
+    stable_tool_catalog_enabled,
+)
 from .worker_pool_runner import UrlLibJsonHttpClient
 from .runner_tool_mixins import _TestIdentityToolMixin, _AgentGraphToolMixin, _InteractionToolMixin, _AttackChainToolMixin, _KnowledgeToolMixin, _ToolInspectionMixin, _OnlineSearchMixin, _WebTrafficToolMixin, _BrowserSessionToolMixin, _PocToolMixin, _CveToolMixin, _GovernanceToolMixin, _SpaSnapshotToolMixin, _ZapToolMixin, _ApiContractToolMixin, _SelfBuiltToolMixin, _ExternalMcpToolMixin
 from .runner_helpers import (
@@ -758,14 +762,17 @@ def _run_stable_bootstrap_catalog(
 ) -> dict[str, Any]:
     """The pinned catalogue used to build the model tool payload for a run.
 
-    Measured on a full acceptance run (host run-agent timeline):
-    the payload changed at node transitions (44 -> 38 -> 41 tools), and every
-    boundary that crossed such a change credited 54-71% of the prompt while the
-    one boundary with an unchanged payload credited 73%.  Tools serialise before
-    messages, so the change invalidates the whole cached prefix.  With
-    `stable_tool_catalog=True` the catalogue is phase-independent (it pins the
-    union of every node-scoped tool set), so building it once per role gives one
-    payload for the whole run without dropping any capability.
+    Two properties, both measured:
+
+    * the payload must not change inside a run.  Measured on a full acceptance run:
+      it changed at node transitions (44 -> 38 -> 41 tools) and every boundary that
+      crossed such a change credited 54-71% of the prompt while the one boundary with
+      an unchanged payload credited 73%.  Tools serialise before the messages, so a
+      change invalidates the whole cached prefix.
+    * the payload must not be the whole registry.  It is built in resident-core mode:
+      a bounded starting kit (the discovery/read layer plus the lane's workhorses).
+      Everything else stays one ``tool_search`` away, which is what keeps the schema
+      block out of every call.
     """
 
     key = (str(agent_role), str(tools_path), str(mcp_servers_path))
@@ -778,8 +785,8 @@ def _run_stable_bootstrap_catalog(
             current_phase="web_surface_assessment",
             tools_path=tools_path,
             mcp_servers_path=mcp_servers_path,
-            max_tools=64,
-            stable_tool_catalog=True,
+            max_tools=RESIDENT_TOOL_CAP,
+            resident_core=True,
         )
         payload = catalog.model_dump(mode="json")
     except Exception:  # noqa: BLE001 - fall back to the node-scoped envelope
@@ -1237,8 +1244,18 @@ def _assemble_claimed_task_messages_and_tools(
                     **envelope,
                     "tool_catalog": pinned_catalog,
                     "node_phase": "web_surface_assessment",
+                    # Marks this payload as the run's *starting kit*: the helper must
+                    # not re-append the harness/required sets, or the payload grows
+                    # back to the whole catalogue.
+                    "resident_tool_core": True,
                 }
-        tools.extend(_direct_model_tools(envelope=bootstrap_envelope, registry=runtime.registry, cap=64))
+        tools.extend(
+            _direct_model_tools(
+                envelope=bootstrap_envelope,
+                registry=runtime.registry,
+                cap=RESIDENT_TOOL_CAP,
+            )
+        )
     # Strict providers reject duplicate function names. Built-in harness tools
     # must win over any catalog/registry row that shadows them, and every name
     # must appear exactly once in the payload sent to the model.

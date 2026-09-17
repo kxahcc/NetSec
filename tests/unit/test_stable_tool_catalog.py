@@ -80,15 +80,114 @@ def test_stable_catalog_is_byte_identical_across_every_phase() -> None:
         )
 
 
-def test_stable_catalog_does_not_drop_any_node_scoped_tool() -> None:
-    """Stabilising must be a union: no node may lose a tool it used to see."""
+def test_the_resident_payload_keeps_every_node_scoped_tool_reachable() -> None:
+    """Capability is preserved by discovery, not by a wide payload (C8/C9).
+
+    The payload is a starting kit: a node-scoped catalogue may name a tool the resident
+    payload does not carry, and that is fine *only* because the search catalogue still
+    offers it.  This is the assertion that used to require the resident payload to be a
+    superset of every node-scoped catalogue -- the invariant that kept the payload at
+    ~76 schemas.
+    """
 
     for role, phases in (("web_asset_intelligence", WEB_PHASES), ("host_pentest", HOST_PHASES)):
-        stable_ids = _catalog_tool_ids(role, phases[0], stable=True)
+        search_ids = _catalog_tool_ids(role, phases[0], stable=True)
         for phase in phases:
             node_ids = _catalog_tool_ids(role, phase, stable=False)
-            missing = sorted(node_ids - stable_ids)
-            assert missing == [], f"{role}/{phase} lost {missing} in the stable catalogue"
+            missing = sorted(node_ids - search_ids)
+            assert missing == [], f"{role}/{phase}: {missing} is not even searchable"
+
+
+def test_the_resident_payload_is_a_bounded_starting_kit() -> None:
+    """C8: payload <= 20 schemas, and every resident id is registered.
+
+    The registry holds 100+ callable adapters; sending all of them costs the prompt tens
+    of thousands of tokens before any context, so the payload carries the discovery/read
+    layer plus the lane's workhorses and the rest is searched.
+    """
+
+    from netsec_control_plane.tool_capabilities import (
+        RESIDENT_TOOL_CAP,
+        build_agent_tool_catalog,
+        resident_core_tool_ids,
+    )
+
+    for role in ("web_asset_intelligence", "host_pentest", "supervisor"):
+        catalog = build_agent_tool_catalog(
+            agent_role=role,
+            current_phase="web_surface_assessment",
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+            mcp_servers_path=str(ROOT / "configs" / "runtime.defaults.yaml"),
+            max_tools=RESIDENT_TOOL_CAP,
+            resident_core=True,
+        )
+        resident = {
+            *(tool.tool_id for tool in catalog.bootstrap_tools),
+            *(tool.tool_id for tool in catalog.callable_tools),
+        }
+        assert len(resident) <= RESIDENT_TOOL_CAP, (role, len(resident))
+        assert catalog.metrics["resident_tool_count"] == len(resident)
+        # Discovery + read are always resident: the long tail is only reachable through
+        # them.
+        assert {"tool_search", "tool_detail", "tool_call", "resource_read"} <= resident
+        # The payload is *not* the catalogue, and the catalogue is still counted.
+        assert catalog.metrics["registry_tool_count"] >= len(resident)
+        # A resident id that nobody registered would be a promise the payload cannot
+        # keep, so the core list is checked against the catalogue, not assumed.
+        known = {
+            tool.tool_id
+            for tool in (
+                *catalog.bootstrap_tools,
+                *catalog.callable_tools,
+                *catalog.gated_tools,
+            )
+        }
+        # "Registered" means the registry knows it -- on a host where the binary is
+        # missing it lands in ``unavailable_tools`` instead of ``callable_tools``, and
+        # that is a property of the machine, not of the core list.
+        full = build_agent_tool_catalog(
+            agent_role=role,
+            current_phase="",
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+            mcp_servers_path=str(ROOT / "configs" / "runtime.defaults.yaml"),
+            max_tools=300,
+            include_hidden=True,
+        )
+        registered = {
+            tool.tool_id
+            for tool in (
+                *full.callable_tools,
+                *full.gated_tools,
+                *full.unavailable_tools,
+                *full.available_unregistered,
+            )
+        }
+        for tool_id in resident_core_tool_ids(role):
+            assert tool_id in known or tool_id in registered, (role, tool_id)
+
+
+def test_the_resident_payload_is_still_byte_identical_across_phases() -> None:
+    """The cache-prefix property survives the smaller payload."""
+
+    for role, phases in (("web_asset_intelligence", WEB_PHASES), ("host_pentest", HOST_PHASES)):
+        payloads = set()
+        for phase in phases:
+            catalog = build_agent_tool_catalog(
+                agent_role=role,
+                current_phase=phase,
+                tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+                mcp_servers_path=str(ROOT / "configs" / "runtime.defaults.yaml"),
+                max_tools=20,
+                resident_core=True,
+            )
+            payloads.add(
+                json.dumps(
+                    [tool.tool_id for tool in catalog.callable_tools]
+                    + [tool.tool_id for tool in catalog.bootstrap_tools],
+                    ensure_ascii=False,
+                )
+            )
+        assert len(payloads) == 1, role
 
 
 def test_switch_off_keeps_the_node_scoped_default() -> None:

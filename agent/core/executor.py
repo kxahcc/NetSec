@@ -1564,6 +1564,14 @@ def _failure_repair_guidance(
 ) -> list[str]:
     base = [
         "Inspect the stdout/stderr previews and artifact_paths before switching attack surfaces.",
+        # C10: the payload carries a starting kit, not the whole registry, so "the tool
+        # is missing or wrong" has to lead to the discovery call by name -- otherwise
+        # the model falls back to hand-rolling a shell command and the registry is
+        # never reached.
+        "If the job needs a capability this tool does not have, call tool_search with a "
+        "short description of the capability (e.g. \"parameter discovery\", \"TLS "
+        "certificate\", \"smb enumeration\") -- index rows come back, tool_detail gives "
+        "the exact arguments, tool_call runs it.",
     ]
     if failure_class == "dependency_missing":
         return base + [

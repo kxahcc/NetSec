@@ -55,6 +55,21 @@ _EMPTY_CATEGORIES = frozenset({"", "unknown", "execution_error", "none"})
 #: still running "a repair".
 _EVENT_PREFIX = "agent_runtime.tool_call_"
 _NON_TERMINAL_STATUSES = frozenset({"started", "running", ""})
+#: The two discovery tools.  A capability gap that was followed by one of these was
+#: acted on as a capability gap; one that was not is the reading below (C10).
+_DISCOVERY_TOOL_IDS = frozenset({"tool_search", "tool_detail"})
+#: Failure classes where "the tool was wrong or absent" is a plausible reading, so a
+#: next step that neither retried nor searched wasted the failure's information.
+_CAPABILITY_GAP_CLASSES = frozenset(
+    {
+        "dependency_missing",
+        "file_not_found",
+        "tool_misuse",
+        "invalid_arguments",
+        "tool_failure",
+        "unknown_tool",
+    }
+)
 
 
 def _body(event: Any) -> Mapping[str, Any]:
@@ -121,6 +136,7 @@ def summarize_tool_failures(events: Iterable[Any]) -> dict[str, Any]:
     per_class: dict[str, dict[str, int]] = {}
     mismatches: list[str] = []
     failures = 0
+    capability_gap_without_search = 0
     for index, (tool_id, status, failure_class, envelope_category, _live) in enumerate(rows):
         if status not in FAILED_STATUSES:
             continue
@@ -145,6 +161,17 @@ def summarize_tool_failures(events: Iterable[Any]) -> dict[str, Any]:
             outcome = "repaired"
         outcomes[outcome] += 1
         bucket[outcome] += 1
+        if failure_class in _CAPABILITY_GAP_CLASSES:
+            # Did the run reach for a *capability* after this failure?  Reading the
+            # whole event order (not just this tool's next call) is the point: the
+            # repair for "wrong or missing tool" is a search, not a retry.
+            searched = any(
+                row[0] in _DISCOVERY_TOOL_IDS
+                for row in rows[index + 1 :]
+                if row[0] in _DISCOVERY_TOOL_IDS
+            )
+            if not searched and outcome == "no_retry":
+                capability_gap_without_search += 1
 
     return {
         "tool_failure_count": failures,
@@ -162,6 +189,9 @@ def summarize_tool_failures(events: Iterable[Any]) -> dict[str, Any]:
         "tool_failure_by_class": {key: dict(value) for key, value in sorted(per_class.items())},
         "tool_failure_class_mismatch_count": len(mismatches),
         "tool_failure_class_mismatches": tuple(mismatches),
+        # C10: a capability gap the run walked away from.  The feedback text names
+        # tool_search; this is the number that says whether the naming worked.
+        "capability_gap_without_search_count": capability_gap_without_search,
         "tool_failure_readable": (
             f"failures={failures} repaired={outcomes['repaired']} "
             f"repeated={outcomes['repeated']} blocked={outcomes['blocked']} "
