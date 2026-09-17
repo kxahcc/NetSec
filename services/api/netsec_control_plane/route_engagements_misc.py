@@ -1030,6 +1030,23 @@ def register_engagement_misc_routes(
             },
         )
         return SecretScanResponse(matches=matches, count=len(matches))
+    @app.get("/engagements/{engagement_id}/obligations")
+    def engagement_obligations(engagement_id: str) -> dict[str, Any]:
+        """The obligation ledger as a read-only projection (C26/C52).
+
+        Derived from the same recorded events every other reader uses; the console never
+        gets a second notion of what the run is working on.
+        """
+
+        active_store.get_engagement(engagement_id)
+        events = tuple(active_store.list_recent_events(engagement_id, limit=5000))
+        from .obligation_runtime import obligation_ledger_from_events
+        from .obligation_projection import obligation_projection
+
+        ledger = obligation_ledger_from_events(events)
+        return obligation_projection(
+            ledger, engagement_id=engagement_id, event_count=len(events)
+        )
     @app.get("/engagements/{engagement_id}/channel-graph")
     def channel_graph_snapshot(engagement_id: str) -> dict[str, Any]:
         active_store.get_engagement(engagement_id)

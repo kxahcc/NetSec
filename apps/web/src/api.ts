@@ -1,4 +1,5 @@
 import { getAccessToken, refreshSession } from "./auth";
+import type { ObligationProjection } from "./types";
 const API_BASE_STORAGE_KEY = "netsec.v2.apiBase";
 const API_BASE_MIGRATION_KEY = "netsec.v2.apiBase.default-port-migrated";
 export const API_BASE_CHANGED_EVENT = "netsec:v2-api-base-changed";
@@ -318,6 +319,15 @@ export const api = {
   agentFrameworkHostGraph: () => requestJson("/agent-framework/host-graph"),
   channelJournal: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/channel-journal`),
+  /**
+   * The obligation ledger as the console reads it (C26/C52).  One projection, derived
+   * from the recorded events on the server: the page never keeps its own notion of what
+   * the run is working on.
+   */
+  obligations: (engagementId: string) =>
+    requestJson<ObligationProjection>(
+      `/engagements/${encodeURIComponent(engagementId)}/obligations`,
+    ),
   engagementEvents: (engagementId: string, afterEvent = "") =>
     requestJson(
       `/engagements/${encodeURIComponent(engagementId)}/events?limit=50${

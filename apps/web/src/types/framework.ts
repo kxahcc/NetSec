@@ -208,6 +208,46 @@ export interface ConformanceCapability {
   critical: boolean;
 }
 
+/**
+ * The console's obligation view (C26/C52).  It is a *projection* of the run's ledger:
+ * one row per obligation (unit x class) with its terminal state and its named gap, plus
+ * the counts.  The page renders this and nothing else about "what the run is working on".
+ */
+export interface ObligationRow {
+  obligation_id: string;
+  domain: string;
+  unit_kind: string;
+  unit_id: string;
+  method?: string;
+  location?: string;
+  name?: string;
+  class: string;
+  status: string;
+  terminal: boolean;
+  evidence_refs: string[];
+  evidence_ref_count: number;
+  missing: string[];
+  reason?: string;
+  origin?: string;
+  created_from?: string;
+  risk_level?: string;
+}
+
+export interface ObligationGap {
+  obligation_id: string;
+  missing: string;
+}
+
+export interface ObligationProjection {
+  schema_version: string;
+  engagement_id: string;
+  generated_at: string;
+  event_count: number;
+  summary: Record<string, string | number | boolean | Record<string, number>>;
+  obligations: ObligationRow[];
+  gaps: ObligationGap[];
+}
+
 export interface ConformanceReportResponse {
   schema_version: string;
   engagement_id: string;

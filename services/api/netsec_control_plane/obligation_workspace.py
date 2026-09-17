@@ -83,13 +83,17 @@ def build_obligation_workspace(
         }
     return {
         "available": True,
+        # The ledger's own names: the prompt reads the same vocabulary the daemon and the
+        # console read, so "0 open" here and "0 open" there mean the same set.
         "digest": {
-            "total": int(summary.get("total") or 0),
-            "open": int(summary.get("open") or 0),
-            "terminal_rate": summary.get("terminal_rate", 0.0),
+            "total": int(summary.get("obligation_total") or 0),
+            "open": int(summary.get("open_obligation_count") or 0),
+            "terminal_rate": summary.get("obligation_terminal_rate", 0.0),
             "by_status": dict(summary.get("terminal_by_status") or {}),
             "by_origin": dict(summary.get("by_origin") or {}),
             "by_class": dict(summary.get("by_class") or {}),
+            "by_domain": dict(summary.get("by_domain") or {}),
+            "gap_count": int(summary.get("gap_count") or 0),
         },
         "open": rows,
         "open_total": len(open_records),

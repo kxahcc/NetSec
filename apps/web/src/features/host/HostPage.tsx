@@ -1,16 +1,9 @@
-import type { ComponentProps } from "react";
 import { FileTextOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { Button, Space } from "antd";
 
-import { HostEvidencePanel, RunRecoveryPanel } from "../../components/host-evidence-board";
+import { ObligationBoard } from "../../components/obligation-board";
 import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
 import { WorkspaceOverview } from "../../components/product-workspace";
-
-type HostEvidencePanelProps = Omit<
-  ComponentProps<typeof HostEvidencePanel>,
-  "onOpenCockpit" | "onOpenSettings" | "onOpenReports" | "onRetryFromAssets"
->;
-type RunRecoveryPanelProps = ComponentProps<typeof RunRecoveryPanel>;
 
 export function HostPage({
   L,
@@ -25,8 +18,6 @@ export function HostPage({
   onOpenSettings,
   onOpenReports,
   onRefresh,
-  hostEvidenceProps,
-  runRecoveryProps,
   selectedMissionId,
   onSelectMission,
   onSelectEngagement,
@@ -44,8 +35,6 @@ export function HostPage({
   onOpenSettings: () => void;
   onOpenReports: () => void;
   onRefresh: () => void;
-  hostEvidenceProps: HostEvidencePanelProps;
-  runRecoveryProps: RunRecoveryPanelProps;
   selectedMissionId: string;
   onSelectMission: (mission: { mission_id: string; mission_type: string; title: string; engagement_id?: string; primary_conversation_id?: string }) => void;
   onSelectEngagement: (engagementId: string) => void;
@@ -84,14 +73,10 @@ export function HostPage({
           </Space>
         }
       />
-      <HostEvidencePanel
-        {...hostEvidenceProps}
-        onOpenCockpit={onOpenCockpit}
-        onOpenSettings={onOpenSettings}
-        onOpenReports={onOpenReports}
-        onRetryFromAssets={onCreateFromAssets}
-      />
-      <RunRecoveryPanel {...runRecoveryProps} />
+      {/* The disposal view is the obligation ledger (C26/C52).  The stage-progress /
+          channel / work-order panels it replaces were deleted, not hidden: they showed a
+          second, coarser story about the same run. */}
+      <ObligationBoard engagementId={engagementId} onOpenCockpit={onOpenCockpit} />
     </>
   );
 }

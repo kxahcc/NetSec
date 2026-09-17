@@ -1566,6 +1566,64 @@ h3 {
   background: #f8fafb;
 }
 
+/* The obligation view (C26/C52): same card language as the readings panel, because it is
+   the same kind of surface -- a projection of the run's own records, read by an operator. */
+.obligation-board {
+  margin: 0.4rem 0 0.9rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid rgba(214, 224, 230, 0.76);
+  border-radius: 18px;
+  background: #f8fafb;
+}
+
+.obligation-board-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.6rem;
+}
+
+.obligation-board-head .muted {
+  font-size: 0.82rem;
+}
+
+.obligation-board-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.2rem;
+  align-items: baseline;
+  margin-bottom: 0.6rem;
+  font-size: 0.88rem;
+}
+
+.obligation-detail {
+  margin-top: 0.8rem;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid rgba(214, 224, 230, 0.9);
+  border-radius: 14px;
+  background: #ffffff;
+}
+
+.obligation-detail dl {
+  display: grid;
+  grid-template-columns: minmax(120px, max-content) 1fr;
+  gap: 0.25rem 0.9rem;
+  margin: 0;
+}
+
+.obligation-detail dt {
+  color: var(--muted, #6b7c85);
+  font-size: 0.82rem;
+}
+
+.obligation-detail dd {
+  margin: 0;
+  word-break: break-word;
+  font-size: 0.88rem;
+}
+
 .report-readings-head {
   display: flex;
   flex-wrap: wrap;

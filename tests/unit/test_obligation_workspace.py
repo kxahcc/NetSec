@@ -74,7 +74,15 @@ def test_the_workspace_folds_the_ledger_into_lines() -> None:
         (_observation(), _hypothesis("http://target/item", "sqli"))
     )
     assert workspace["available"] is True
+    # Non-vacuity: a ledger with one open obligation must read as one, not as zero.  The
+    # first version of this block read its own key names and would have rendered "0 total"
+    # for a non-empty ledger (found while wiring the console projection, which reads the
+    # ledger's names: obligation_total / open_obligation_count / obligation_terminal_rate).
+    assert workspace["digest"]["total"] == 1
+    assert workspace["digest"]["open"] == 1
+    assert workspace["digest"]["by_domain"] == {"web": 1}
     rendered = render_obligation_workspace(workspace, language="en-US")
+    assert "1 total" in rendered and "1 open" in rendered
     assert "Obligation ledger:" in rendered
     # One line per open obligation, each carrying its own missing list -- folded, not
     # summarised: nothing in the block is prose the reader cannot check.
