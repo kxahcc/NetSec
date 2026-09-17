@@ -168,11 +168,25 @@ def build_input_coverage(
         }
         for endpoint, method, location, param, url in untested[:MAX_LISTED]
     ]
+    # The full discovered inventory (bounded), so a caller can turn "we saw this
+    # input point" into work with a state instead of only reading counts.
+    discovered_rows = [
+        {
+            "endpoint": endpoint,
+            "method": method,
+            "location": location,
+            "param": param,
+            "observed_url": url,
+        }
+        for (endpoint, method, location, param), url in sorted(discovered.items())[:MAX_LISTED]
+    ]
     return {
         "schema_version": INPUT_COVERAGE_SCHEMA_VERSION,
         "discovered_count": len(discovered),
         "tested_count": len(discovered.keys() & tested.keys()),
         "untested_count": len(untested),
+        "discovered": discovered_rows,
+        "discovered_truncated": max(0, len(discovered) - MAX_LISTED),
         "untested": rows,
         "untested_truncated": max(0, len(untested) - len(rows)),
         "untested_reason": "not_attempted",

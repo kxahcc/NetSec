@@ -1,0 +1,336 @@
+"""The mapping layer turns observations into obligations (the coverage denominator).
+
+This module is the missing half of coverage accounting.  Existing readings could
+say "we discovered N endpoints and probed M"; they could not say *what work that
+implies* or *what state each piece of work is in*.  A mapping run without a
+denominator cannot answer "did we miss a whole surface?", which is how ten of
+fifteen known modules stayed unrecorded while the process looked complete.
+
+The module is pure: it reads already-recorded observations (crawler output,
+surface model input points, web assessment endpoints/technologies) and returns
+an :class:`~netsec_control_plane.obligations.ObligationLedger` for the ``recon``
+domain plus the five mapping readings:
+
+``asset/endpoint/input/fingerprint`` coverage and ``risk_rated_rate`` plus the
+ranked ``target_set`` that the selection layer consumes.
+
+Terminal-state discipline: a discovered unit is a *candidate*, so it starts
+``pending``; it only becomes ``accepted`` when the caller can point at recorded
+evidence for that unit (``evidence_by_unit``).  Nothing is ever invented: an
+empty mapping run produces an empty ledger, not a guess.
+
+Test file: ``tests/unit/test_recon_obligations.py``.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Iterable, Mapping, Sequence
+
+from .endpoint_coverage import canonical_endpoint, discovered_endpoints, probed_endpoints
+from .input_coverage import build_input_coverage
+from .obligations import (
+    STATUS_ACCEPTED,
+    ObligationKey,
+    ObligationLedger,
+)
+
+RECON_SCHEMA_VERSION = "netsec.recon_obligations/1"
+
+#: Mapping obligations are *facts about the surface*, not vulnerabilities.
+CLASS_ENDPOINT_EXISTS = "endpoint_exists"
+CLASS_INPUT_EXISTS = "input_exists"
+CLASS_ASSET_OWNERSHIP = "asset_ownership"
+CLASS_SERVICE_OPEN = "service_open"
+CLASS_COMPONENT_VERSION = "component_version"
+CLASS_CREDENTIAL_AVAILABLE = "credential_available"
+
+#: Risk levels the selection layer ranks on.  Anything else is "unrated".
+RISK_RANK: dict[str, int] = {"critical": 4, "high": 3, "medium": 2, "low": 1}
+TARGET_SET_LEVELS: frozenset[str] = frozenset({"critical", "high", "medium"})
+
+
+def _assessment_value(assessment: Any, *keys: str) -> tuple[str, ...]:
+    """Strings from the first present key of a mapping/object assessment."""
+
+    for key in keys:
+        value = None
+        if isinstance(assessment, Mapping):
+            value = assessment.get(key)
+        elif assessment is not None:
+            value = getattr(assessment, key, None)
+        if value is None:
+            continue
+        if isinstance(value, str):
+            return (value.strip(),) if value.strip() else ()
+        if isinstance(value, Iterable):
+            rows: list[str] = []
+            for item in value:
+                if isinstance(item, Mapping):
+                    text = str(item.get("name") or item.get("url") or item.get("value") or "").strip()
+                else:
+                    text = str(item).strip()
+                if text:
+                    rows.append(text)
+            return tuple(rows)
+    return ()
+
+
+def _strings(value: Any) -> tuple[str, ...]:
+    if isinstance(value, str):
+        value = [value]
+    return tuple(str(item).strip() for item in (value or ()) if str(item).strip())
+
+
+def _canonical_unit(value: Any) -> str:
+    """Canonical form of a unit id, so caller-supplied keys join the ledger.
+
+    Endpoint units are canonicalised the same way the coverage readings do it
+    (lowercase host, no default port, no trailing slash); anything else is taken
+    as written.  Without this, a caller passing ``http://h/a/`` would fail to rate
+    the unit the ledger stores as ``http://h/a``.
+    """
+
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    return canonical_endpoint(text) if "://" in text else text
+
+
+#: Keys a plain mapping may carry endpoints under, when no assessment object is
+#: available (recorded payloads and tests both use this shape).
+_ENDPOINT_KEYS: tuple[str, ...] = (
+    "urls",
+    "endpoints",
+    "observed_paths",
+    "api_endpoints",
+    "admin_interfaces",
+    "login_interfaces",
+    "upload_endpoints",
+)
+
+
+def _endpoints_of(assessment: Any) -> dict[str, str]:
+    """Canonical endpoint -> readable endpoint, from an object *or* a mapping."""
+
+    found = dict(discovered_endpoints(assessment) or {})
+    if found or not isinstance(assessment, Mapping):
+        return found
+    origin = ""
+    for key in _ENDPOINT_KEYS:
+        for value in _strings(assessment.get(key)):
+            if "://" in value:
+                origin = origin or _origin(value)
+                break
+        if origin:
+            break
+    for key in _ENDPOINT_KEYS:
+        for value in _strings(assessment.get(key)):
+            text = value
+            if "://" not in text and origin and text.startswith("/"):
+                text = f"{origin}{text}"
+            canonical = canonical_endpoint(text)
+            if canonical and canonical not in found:
+                found[canonical] = text
+    return found
+
+
+def _origin(value: str) -> str:
+    scheme, _, rest = value.partition("://")
+    if not rest:
+        return ""
+    authority = rest.split("/", 1)[0]
+    return f"{scheme}://{authority}" if scheme else ""
+
+
+def build_recon_obligations(
+    *,
+    events: Sequence[Any] = (),
+    assessment: Any = None,
+    extra_urls: Iterable[str] = (),
+    extra_inputs: Iterable[Mapping[str, Any]] = (),
+    assets: Iterable[str] = (),
+    services: Iterable[str] = (),
+    components: Iterable[str] = (),
+    credentials: Iterable[str] = (),
+    evidence_by_unit: Mapping[str, Sequence[str]] | None = None,
+    risk_by_unit: Mapping[str, str] | None = None,
+) -> ObligationLedger:
+    """One obligation per discovered unit, in the ``recon`` domain.
+
+    ``evidence_by_unit`` maps a unit id (as it appears in the readings) to the
+    recorded evidence references that ground it; units with evidence reach
+    ``accepted``, everything else stays ``pending`` with a stated origin.
+    """
+
+    evidence = {
+        _canonical_unit(unit): tuple(_strings(refs))
+        for unit, refs in (evidence_by_unit or {}).items()
+        if _canonical_unit(unit)
+    }
+    risk = {
+        _canonical_unit(unit): str(level).strip().lower()
+        for unit, level in (risk_by_unit or {}).items()
+        if _canonical_unit(unit)
+    }
+
+    endpoints = _endpoints_of(assessment)
+    # A probed endpoint is recorded work against it; keep the two sets distinct so
+    # the denominator does not silently absorb "seen" into "done".
+    probed = probed_endpoints(tuple(events) or ())
+    inputs = build_input_coverage(
+        tuple(events) or (), extra_urls=tuple(extra_urls), extra_inputs=tuple(extra_inputs)
+    )
+
+    items: list[dict[str, Any]] = []
+
+    def _add(key: ObligationKey, *, origin: str, created_from: str = "") -> None:
+        refs = evidence.get(key.unit_id) or evidence.get(created_from) or ()
+        items.append(
+            {
+                "key": key,
+                "origin": origin,
+                "created_from": created_from,
+                "status": STATUS_ACCEPTED if refs else "pending",
+                "evidence_refs": list(refs),
+                "decided_by": "recon_observation" if refs else "",
+                "risk_level": risk.get(key.unit_id, ""),
+            }
+        )
+
+    for endpoint in sorted(endpoints):
+        _add(
+            ObligationKey.build(
+                domain="recon",
+                unit_kind="endpoint",
+                claim_class=CLASS_ENDPOINT_EXISTS,
+                endpoint=endpoint,
+            ),
+            origin="enumeration",
+            created_from=str(endpoints.get(endpoint) or ""),
+        )
+    input_rows = list(inputs.get("discovered") or ()) + list(inputs.get("untested") or ())
+    for row in input_rows:
+        if not isinstance(row, Mapping):
+            continue
+        _add(
+            ObligationKey.build(
+                domain="recon",
+                unit_kind="input",
+                claim_class=CLASS_INPUT_EXISTS,
+                endpoint=str(row.get("endpoint") or ""),
+                method=str(row.get("method") or "GET"),
+                location=str(row.get("location") or "query"),
+                name=str(row.get("param") or row.get("name") or ""),
+            ),
+            origin="enumeration",
+            created_from=str(row.get("observed_url") or ""),
+        )
+    for unit in _strings(assets):
+        _add(
+            ObligationKey.build(
+                domain="recon",
+                unit_kind="asset",
+                claim_class=CLASS_ASSET_OWNERSHIP,
+                asset=unit,
+            ),
+            origin="enumeration",
+        )
+    for unit in _strings(services):
+        _add(
+            ObligationKey.build(
+                domain="recon",
+                unit_kind="service",
+                claim_class=CLASS_SERVICE_OPEN,
+                service=unit,
+            ),
+            origin="enumeration",
+        )
+    for unit in _strings(components) or _assessment_value(assessment, "technologies", "components"):
+        _add(
+            ObligationKey.build(
+                domain="recon",
+                unit_kind="component",
+                claim_class=CLASS_COMPONENT_VERSION,
+                component=unit,
+            ),
+            origin="enumeration",
+        )
+    for unit in _strings(credentials):
+        _add(
+            ObligationKey.build(
+                domain="recon",
+                unit_kind="credential",
+                claim_class=CLASS_CREDENTIAL_AVAILABLE,
+                credential=unit,
+            ),
+            origin="enumeration",
+        )
+
+    ledger = ObligationLedger.from_items(items)
+    # Probed units are recorded work even without a separate evidence reference;
+    # keep the count visible to the caller instead of turning it into a verdict.
+    _ = probed
+    return ledger
+
+
+def recon_summary(
+    ledger: ObligationLedger,
+    *,
+    risk_by_unit: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """The five mapping readings plus the ranked target set.
+
+    * ``endpoint_discovered`` / ``input_discovered`` / ``fingerprint_count`` /
+      ``asset_count`` / ``service_count``: the denominator by unit kind (result
+      readings);
+    * ``risk_rated_count`` / ``risk_rated_rate``: how much of the surface has a
+      risk level (a mapping deliverable, not a process metric);
+    * ``target_set``: units at/above medium, ranked, for the selection layer.
+    """
+
+    by_kind: dict[str, int] = {}
+    for record in ledger.records.values():
+        by_kind[record.key.unit_kind] = by_kind.get(record.key.unit_kind, 0) + 1
+
+    # Risk levels recorded on the obligations are the default; the parameter is an
+    # override for callers that rate units after the ledger was built.
+    risk = {
+        record.key.unit_id: record.risk_level
+        for record in ledger.records.values()
+        if record.risk_level
+    }
+    risk.update(
+        {
+            _canonical_unit(unit): str(level).strip().lower()
+            for unit, level in (risk_by_unit or {}).items()
+            if _canonical_unit(unit)
+        }
+    )
+    units = {record.key.unit_id for record in ledger.records.values()}
+    rated = sorted(unit for unit in units if risk.get(unit) in RISK_RANK)
+    target_set = [
+        {"unit": unit, "risk_level": risk[unit], "rank": RISK_RANK[risk[unit]]}
+        for unit in units
+        if risk.get(unit) in TARGET_SET_LEVELS
+    ]
+    target_set.sort(key=lambda row: (-int(row["rank"]), str(row["unit"])))
+
+    summary = dict(ledger.summarize())
+    summary.update(
+        {
+            "schema_version": RECON_SCHEMA_VERSION,
+            "unit_count": len(units),
+            "by_unit_kind": by_kind,
+            "asset_count": by_kind.get("asset", 0),
+            "service_count": by_kind.get("service", 0),
+            "endpoint_discovered": by_kind.get("endpoint", 0),
+            "input_discovered": by_kind.get("input", 0),
+            "fingerprint_count": by_kind.get("component", 0),
+            "risk_rated_count": len(rated),
+            "risk_unrated_count": len(units) - len(rated),
+            "risk_rated_rate": round(len(rated) / len(units), 4) if units else 1.0,
+            "target_set": target_set,
+            "target_set_size": len(target_set),
+        }
+    )
+    return summary

@@ -206,6 +206,7 @@ class ObligationRecord:
     hypothesis_id: str = ""
     selection_id: str = ""
     decided_by: str = ""
+    risk_level: str = ""
     history: tuple[Mapping[str, Any], ...] = field(default_factory=tuple)
 
     @property
@@ -231,6 +232,7 @@ class ObligationRecord:
             "hypothesis_id": self.hypothesis_id,
             "selection_id": self.selection_id,
             "decided_by": self.decided_by,
+            "risk_level": self.risk_level,
         }
 
 
@@ -291,6 +293,7 @@ def _record_from_item(item: Mapping[str, Any]) -> ObligationRecord:
         hypothesis_id=str(item.get("hypothesis_id") or "").strip(),
         selection_id=str(item.get("selection_id") or "").strip(),
         decided_by=str(item.get("decided_by") or "").strip(),
+        risk_level=str(item.get("risk_level") or "").strip().lower(),
     )
 
 
@@ -315,6 +318,7 @@ def _merge(previous: ObligationRecord, incoming: ObligationRecord) -> Obligation
     merged.created_from = incoming.created_from or previous.created_from
     merged.reason = incoming.reason or previous.reason
     merged.counterexample = incoming.counterexample or previous.counterexample
+    merged.risk_level = incoming.risk_level or previous.risk_level
     return merged
 
 
