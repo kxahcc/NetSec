@@ -35,6 +35,16 @@ OBSERVATION_CATEGORIES: frozenset[str] = frozenset(
         "version",
         "version_disclosure",
         "exposure_signal",
+        # F71 (r22, 2026-09-17): an *interface* is inventory, not a
+        # vulnerability.  r22 published "login_interface" (the login page
+        # answered 200) as a confirmed finding because the token was unknown to
+        # the platform and the row carried a finding_id.  These are the generic
+        # spellings the ASM stage synthesises from its own surface inventory;
+        # the class of what *might* be wrong there still has to be claimed by a
+        # producer that says so.
+        "login_interface",
+        "admin_interface",
+        "api_endpoint",
         "info",
         "unverified",
         "unknown",

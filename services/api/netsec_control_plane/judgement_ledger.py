@@ -321,6 +321,15 @@ def infer_claim_kind(
         return explicit
     if str(item.get("coverage_unit") or "").strip() or explicit == "coverage":
         return CLAIM_KIND_COVERAGE
+    # F71 (r22, 2026-09-17): a *surface pseudo-class* settles the kind before
+    # anything else.  "login_interface" (the login page answered 200) was filed
+    # as a confirmed finding because the token was unknown to the platform and
+    # the row carried a finding_id -- the same bytes prove a page exists, not
+    # that it is vulnerable.  This consults the platform's own generic surface
+    # vocabulary only; it never guesses from a target's name.
+    for key in _CLASS_NAMING_KEYS:
+        if is_surface_category(item.get(key)):
+            return CLAIM_KIND_OBSERVATION
     for key in _CLASS_NAMING_KEYS:
         token = normalize_class_token(item.get(key))
         # ``unclassified``/``technology``/``endpoint``… are surface facts, not a
