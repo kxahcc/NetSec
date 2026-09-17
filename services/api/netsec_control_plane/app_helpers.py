@@ -6500,12 +6500,24 @@ def _build_agent_prompt_brief(
         )
     )
     access_strategy_guidance = (
+        # F80 (r22, 2026-09-17): the old text ended at "request an operator gate
+        # for any single login attempt" -- it named the wall and stopped, so an
+        # agent that solved the wall had no instruction to *record* the session
+        # and the crawler (which only reuses a recorded session) kept reporting
+        # the login-walled surface as unprobed.  It also framed the attempt as an
+        # approval request rather than the bounded, model-chosen action the
+        # operator decision (review 10 §10) makes it.
         "Access strategy: this target currently has a login/auth/verification wall. If the forced Skills include "
         "credential-leak-search, captcha-challenge-handling or waf-challenge-bypass, follow their procedures before "
-        "improvising: classify the wall, prefer legitimate non-interactive routes, search public GitHub/OSINT sources "
-        "for recent credential candidates (recency + belonging checks), then request an operator gate for any single "
-        "login attempt. Public intelligence is Knowledge (evidence_eligible=false); only target-facing tool results "
-        "become observations."
+        "improvising: classify the wall, prefer legitimate non-interactive routes, and assemble candidate credentials "
+        "from what is already in hand -- the engagement's registered test identities (`test_identity_read`), the "
+        "platform's generic default/wordlist candidates (`credential_candidate_query`), and public intelligence "
+        "(Knowledge; evidence_eligible=false, only target-facing results become observations). You choose which "
+        "candidates to try and in what order; attempts are bounded (<=5 per origin) and stop immediately on any "
+        "lockout/challenge signal, recording the stop reason. A successful login only counts once the session is "
+        "*recorded*: capture the cookies and call `browser_session_create` for this origin so the surface crawler and "
+        "later channels reuse it instead of re-authenticating. If no session can be established, say so explicitly -- "
+        "the login-walled surface stays a coverage gap, it does not become covered."
         if has_auth_wall
         else ""
     )

@@ -134,9 +134,23 @@ _HOST_PENTEST_REQUIRED_CATALOG_IDS = frozenset(
         "zap_active_scan",
         "zap_findings",
         "browser_verify",
+        # F81 (r22): the platform told the model to handle challenges
+        # ("browser challenge handling") and the runtime repair line named
+        # `browser_session_observe`, yet only *observe* was required -- the
+        # Host agent could classify a challenge it had no way to record or
+        # reuse.  Listing the whole session family keeps the capability and the
+        # guidance in the same place.
+        "browser_session_create",
         "browser_session_observe",
+        "browser_session_list",
+        "browser_session_mark_solved",
         "payload_generate",
         "secret_scan_run",
+        # §10 decision 1/4: the operator-approved credential paths have to be in
+        # hand where the wall is handled -- the platform's generic default
+        # candidate set, and the engagement's registered test identities.
+        "credential_candidate_query",
+        "test_identity_read",
         "hydra_configured_credential_check",
         "hydra_wordlist_brute",
         "knowledge_search",
@@ -169,8 +183,22 @@ _WEB_ASSET_REQUIRED_CATALOG_IDS = frozenset(
         "nuclei_fingerprint",
         "nuclei_safe_templates",
         "browser_verify",
+        # F81 (r22): Stage 1 is where the durable session has to be *created* --
+        # the deterministic crawler only binds a session that is already
+        # recorded for the origin (`web_probe_session_binding`).  Without these
+        # the ASM lane could not record a session even when the model solved the
+        # login/challenge, so every login-walled endpoint stayed unprobed and the
+        # run wrote `auth_session_unavailable` instead (58 inputs discovered, 6
+        # probed).
+        "browser_session_create",
+        "browser_session_observe",
+        "browser_session_list",
+        "browser_session_mark_solved",
         "payload_generate",
         "secret_scan_run",
+        # §10 decision 1/4 (same reason as the Host role above).
+        "credential_candidate_query",
+        "test_identity_read",
         "knowledge_search",
     }
 )
