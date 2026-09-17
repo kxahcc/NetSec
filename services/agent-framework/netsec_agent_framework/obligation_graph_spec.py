@@ -201,6 +201,14 @@ def _edges() -> tuple[AgentGraphEdge, ...]:
             condition="all_obligations_terminal",
             framework_target="langgraph_conditional_edge",
         ),
+        # An empty ledger is not "nothing to decide": it means nothing has been
+        # enumerated yet, so the supervisor sends the graph back to look again.
+        AgentGraphEdge(
+            source=DECIDE,
+            target=ENUMERATE,
+            condition="obligations_empty_needs_enumeration",
+            framework_target="langgraph_conditional_edge",
+        ),
         AgentGraphEdge(source=PROVE, target=VERIFY, framework_target="langgraph_edge"),
         AgentGraphEdge(
             source=VERIFY,

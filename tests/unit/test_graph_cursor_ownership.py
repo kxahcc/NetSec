@@ -333,3 +333,48 @@ def test_the_run_publishes_the_obligation_reading_the_graph_routes_on() -> None:
     )
     patch = handlers["verify"]({"metadata": {}})
     assert patch["metadata"]["obligation_summary"] == refreshed
+
+
+def test_the_obligation_graph_lifecycle_follows_the_ledger(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Three ledger states, three run shapes -- and only a closed ledger completes.
+
+    Nothing enumerated yet: the run keeps looking (it may not finish, and it may not
+    claim to have worked either).  Work open: it works a batch and yields.  Every
+    obligation terminal: it closes.
+    """
+
+    from netsec_agent_framework import run_netsec_v2_graph  # noqa: PLC0415
+
+    monkeypatch.setenv("NETSEC_AGENT_GRAPH", "obligation")
+
+    def run(*, total: int, open_count: int):  # noqa: ANN202
+        response = run_netsec_v2_graph(
+            AgentGraphRunRequest(
+                initial_state=NetSecAgentGlobalState(
+                    engagement_id="eng-lifecycle-1",
+                    metadata={
+                        "obligation_summary": {
+                            "obligation_total": total,
+                            "open_obligation_count": open_count,
+                        }
+                    },
+                ),
+                max_nodes=6,
+                require_langgraph=True,
+            )
+        )
+        return response.status, [item.node_id for item in response.node_runs]
+
+    status, nodes = run(total=0, open_count=0)
+    assert status == "blocked"
+    assert set(nodes) <= {"enumerate", "decide"}
+
+    status, nodes = run(total=3, open_count=2)
+    assert status == "blocked"
+    assert nodes[:4] == ["enumerate", "decide", "prove", "verify"]
+
+    status, nodes = run(total=3, open_count=0)
+    assert status == "completed"
+    assert nodes == ["enumerate", "decide", "close"]

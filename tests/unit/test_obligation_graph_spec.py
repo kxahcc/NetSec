@@ -38,6 +38,7 @@ def test_the_edges_are_the_ones_the_design_calls_for() -> None:
         ("enumerate", "decide", "langgraph_edge"),
         ("decide", "prove", "langgraph_send"),
         ("decide", "close", "langgraph_conditional_edge"),
+        ("decide", "enumerate", "langgraph_conditional_edge"),
         ("prove", "verify", "langgraph_edge"),
         ("verify", "decide", "langgraph_conditional_edge"),
         ("verify", "close", "langgraph_conditional_edge"),
@@ -47,7 +48,7 @@ def test_the_edges_are_the_ones_the_design_calls_for() -> None:
         ("close", "decide", "langgraph_conditional_edge"),
         ("close", "END", "langgraph_conditional_edge"),
     }
-    assert len(spec.edges) == 9
+    assert len(spec.edges) == 10
 
 
 def test_the_supervisor_owns_the_order_and_the_proof_node_owns_the_tools() -> None:
