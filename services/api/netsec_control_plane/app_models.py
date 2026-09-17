@@ -497,6 +497,20 @@ class AssetIdsRequest(BaseModel):
     asset_ids: tuple[str, ...] = Field(min_length=1)
     actor_id: str = Field(default="operator", min_length=1)
     reason: str | None = None
+    #: The path each selected target is handed to (C42): a lane name per target, with the
+    #: reason it was chosen.  The selection layer picks targets *and* routes; a target with
+    #: no route is still selected but is counted as unrouted rather than given a default.
+    routes: tuple["TargetRouteSelection", ...] = Field(default_factory=tuple, max_length=32)
+
+
+class TargetRouteSelection(BaseModel):
+    """One target's chosen lane and the reason for it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    asset_id: str = Field(min_length=1, max_length=200)
+    lane: str = Field(min_length=1, max_length=40)
+    reason: str = Field(default="", max_length=600)
 
 class AssetApprovalResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")

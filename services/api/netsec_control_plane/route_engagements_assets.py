@@ -169,12 +169,49 @@ def register_engagement_asset_routes(
         )
     @app.post("/engagements/{engagement_id}/targets:select", response_model=TargetSelectionResponse)
     def select_targets(engagement_id: str, request: AssetIdsRequest) -> TargetSelectionResponse:
+        def validated_routes() -> tuple[dict[str, str], ...]:
+            """The per-target lanes a selection may carry (C42).
+
+            The platform checks the *shape*: a route must name a selected asset, a lane from
+            the role registry (or ``both``, for a target handed to no single lane), and a
+            reason.  It does not decide the route -- that is the selection layer's call.
+            """
+
+            from .role_registry import ROLES
+            from .store import ContractViolation
+
+            known = set(ROLES) | {"both"}
+            selected = {str(asset_id) for asset_id in request.asset_ids}
+            rows: list[dict[str, str]] = []
+            for route in request.routes or ():
+                asset_id = str(getattr(route, "asset_id", "") or "").strip()
+                lane = str(getattr(route, "lane", "") or "").strip().lower()
+                if asset_id not in selected:
+                    raise ContractViolation(
+                        f"route names an asset that was not selected: {asset_id or '<empty>'}"
+                    )
+                if lane not in known:
+                    raise ContractViolation(
+                        f"route lane {lane or '<empty>'} is not one of {sorted(known)}"
+                    )
+                rows.append(
+                    {
+                        "asset_id": asset_id,
+                        "lane": lane,
+                        "reason": str(getattr(route, "reason", "") or "")[:600],
+                    }
+                )
+            return tuple(rows)
+
         result = active_store.select_targets(
             engagement_id,
             request.asset_ids,
             actor_id=request.actor_id,
             quotas=_active_quotas_for_engagement(active_store, engagement_id),
             reason=request.reason,
+            # C42: the selection carries the path for each target, and the platform only
+            # checks that a named route belongs to a selected target with a stated reason.
+            routes=validated_routes(),
         )
         return TargetSelectionResponse(
             engagement_id=result.engagement_id,

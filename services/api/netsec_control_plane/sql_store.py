@@ -629,6 +629,7 @@ class SqlControlPlaneStore:
         actor_id: str,
         quotas: LayeredQuotas | None = None,
         reason: str | None = None,
+        routes: tuple[dict[str, str], ...] = (),
     ) -> TargetSelectionResult:
         if not asset_ids:
             raise ContractViolation("target selection requires at least one asset")
@@ -658,7 +659,14 @@ class SqlControlPlaneStore:
                 engagement_id,
                 event_type="targets.selected",
                 actor=actor_id,
-                payload={"decision_id": decision.decision_id, "asset_ids": list(asset_ids)},
+                payload={
+                    "decision_id": decision.decision_id,
+                    "asset_ids": list(asset_ids),
+                    "reason": reason or "",
+                    # C42: the lane each selected target is handed to, recorded on the
+                    # decision itself.
+                    "routes": [dict(route) for route in routes],
+                },
             )
         return TargetSelectionResult(
             engagement_id=engagement_id,
