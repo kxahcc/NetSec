@@ -763,7 +763,20 @@ def _run_langgraph_execution(
         )
         executed_count += 1
         if node_id in spec.terminal_nodes:
-            status = "completed"
+            reported = str(
+                ((state_patch.get("metadata") or {}).get("last_service_handler_status") or "")
+            ).strip()
+            if reported in {"deferred", "blocked", "failed"}:
+                # The terminal node ran and refused to finish: the run's own status
+                # has to say so, otherwise "walked to the end" reads as "done".
+                status = "blocked"
+                state = _patch_state(
+                    state,
+                    blockers=(*state.blockers, f"terminal_node_did_not_complete:{node_id}"),
+                    next_action=f"The terminal node reported {reported}; this run is not finished.",
+                )
+            else:
+                status = "completed"
             break
         if executed_count >= request.max_nodes:
             status = "blocked"

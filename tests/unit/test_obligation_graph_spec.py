@@ -1,4 +1,4 @@
-"""S2: the obligation graph spec -- five roles, seven edges, validated.
+"""S2: the obligation graph spec -- five roles, their edges, validated.
 
 This is the first step of replacing the methodology pipeline: the spec exists and
 is validated on its own, while the pipeline still runs.  The switch and the
@@ -30,7 +30,7 @@ def test_the_spec_is_valid_and_has_five_roles_in_order() -> None:
     assert spec.terminal_nodes == ("close",)
 
 
-def test_the_edges_are_the_seven_the_design_calls_for() -> None:
+def test_the_edges_are_the_ones_the_design_calls_for() -> None:
     spec = build_obligation_graph_spec()
     edges = {(edge.source, edge.target, edge.framework_target) for edge in spec.edges}
 
@@ -41,9 +41,13 @@ def test_the_edges_are_the_seven_the_design_calls_for() -> None:
         ("prove", "verify", "langgraph_edge"),
         ("verify", "decide", "langgraph_conditional_edge"),
         ("verify", "close", "langgraph_conditional_edge"),
-        ("close", "END", "langgraph_edge"),
+        # ``close`` is terminal but not an unconditional end: nothing enumerated yet
+        # means there is no ledger to close, so the graph goes back for the work.
+        ("close", "enumerate", "langgraph_conditional_edge"),
+        ("close", "decide", "langgraph_conditional_edge"),
+        ("close", "END", "langgraph_conditional_edge"),
     }
-    assert len(spec.edges) == 7
+    assert len(spec.edges) == 9
 
 
 def test_the_supervisor_owns_the_order_and_the_proof_node_owns_the_tools() -> None:

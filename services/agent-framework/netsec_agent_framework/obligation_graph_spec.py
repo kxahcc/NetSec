@@ -214,7 +214,29 @@ def _edges() -> tuple[AgentGraphEdge, ...]:
             condition="all_obligations_terminal",
             framework_target="langgraph_conditional_edge",
         ),
-        AgentGraphEdge(source=CLOSE, target="END", framework_target="langgraph_edge"),
+        # ``close`` is the terminal role, but not an unconditional end: while nothing
+        # has been enumerated there is no ledger to close, and the honest next step is
+        # to enumerate again (the lane may have produced observations since).  The
+        # platform's close gate is the authority on "may this run finish"; these edges
+        # are what let the graph go back for the work instead of stopping.
+        AgentGraphEdge(
+            source=CLOSE,
+            target=DECIDE,
+            condition="obligations_remain_open",
+            framework_target="langgraph_conditional_edge",
+        ),
+        AgentGraphEdge(
+            source=CLOSE,
+            target=ENUMERATE,
+            condition="obligations_empty_needs_enumeration",
+            framework_target="langgraph_conditional_edge",
+        ),
+        AgentGraphEdge(
+            source=CLOSE,
+            target="END",
+            condition="all_obligations_terminal",
+            framework_target="langgraph_conditional_edge",
+        ),
     )
 
 
@@ -280,7 +302,14 @@ def _obligations_remain_open(state: Any) -> bool:
 
 def _all_obligations_terminal(state: Any) -> bool:
     total, open_count = obligation_progress(state)
-    return open_count == 0
+    # A ledger with nothing in it is not a closed run: the denominator is zero, so
+    # every rate derived from it is vacuous.  That case has its own condition below.
+    return total > 0 and open_count == 0
+
+
+def _obligations_empty_needs_enumeration(state: Any) -> bool:
+    total, _ = obligation_progress(state)
+    return total == 0
 
 
 #: Condition name -> evaluation.  The spec declares the names; this table says what
@@ -289,6 +318,7 @@ OBLIGATION_CONDITIONS: dict[str, Any] = {
     "obligations_remain_open": _obligations_remain_open,
     "verdict_incomplete_or_new_observations": _obligations_remain_open,
     "all_obligations_terminal": _all_obligations_terminal,
+    "obligations_empty_needs_enumeration": _obligations_empty_needs_enumeration,
 }
 
 

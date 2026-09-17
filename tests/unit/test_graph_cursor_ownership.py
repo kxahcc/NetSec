@@ -265,7 +265,6 @@ def test_the_obligation_graph_routes_from_its_own_edges() -> None:
     # Unconditional edges: the roles that always follow one another.
     assert route_obligation_graph("enumerate", work_left) == "decide"
     assert route_obligation_graph("prove", work_left) == "verify"
-    assert route_obligation_graph("close", work_left) == "END"
 
     # Conditional edges: the same node branches on the ledger, and the branch flips
     # with the reading rather than with a hard-coded order.
@@ -273,6 +272,17 @@ def test_the_obligation_graph_routes_from_its_own_edges() -> None:
     assert route_obligation_graph("decide", done) == "close"
     assert route_obligation_graph("verify", work_left) == "decide"
     assert route_obligation_graph("verify", done) == "close"
+    # ``close`` is terminal but never an unconditional end: work left goes back to the
+    # supervisor, an empty ledger goes back to enumeration, only a closed ledger ends.
+    assert route_obligation_graph("close", work_left) == "decide"
+    assert route_obligation_graph("close", done) == "END"
+    assert (
+        route_obligation_graph(
+            "close",
+            _state_with_progress(total=0, open_count=0),
+        )
+        == "enumerate"
+    )
 
 
 def test_the_compiler_builds_the_branches_the_spec_declares(
