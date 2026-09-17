@@ -187,8 +187,21 @@ function formatValue(value: MetricValue, L: (key: string) => string): string {
   return text.length > 160 ? `${text.slice(0, 160)}…` : text;
 }
 
-export function ReportReadings({ metrics }: { metrics?: Metrics | null }) {
+export function ReportReadings({
+  metrics,
+  source = "live",
+}: {
+  metrics?: Metrics | null;
+  /** Where the numbers came from: the live view (same source as self_audit) or a
+   *  report snapshot.  F57: the panel must not silently mix the two -- a persisted
+   *  snapshot lags the live readings (measured: 226 vs 234 judgement records on
+   *  one run), and "not recorded" then reads as "this run had none". */
+  source?: "live" | "report";
+}) {
   const { L } = useI18n();
+
+  /** The source line, in the operator's language, without inventing a timestamp. */
+  const sourceLabel = source === "live" ? L("readings.source.live") : L("readings.source.report");
   const values = metrics || {};
   const curated = new Set(Object.values(READING_GROUPS).flatMap((group) => group.keys));
   const rawKeys = Object.keys(values)
@@ -200,6 +213,7 @@ export function ReportReadings({ metrics }: { metrics?: Metrics | null }) {
       <div className="report-readings-head">
         <strong>{L("readings.title")}</strong>
         <span className="muted">{L("readings.hint")}</span>
+        <span className="muted report-readings-source">{sourceLabel}</span>
       </div>
       <div className="report-readings-groups">
         {READING_GROUPS.map((group) => (

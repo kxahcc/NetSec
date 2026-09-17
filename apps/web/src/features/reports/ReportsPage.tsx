@@ -164,16 +164,34 @@ function ResultsReportTab({
   const effectiveScope: "mission" | "engagement" = reportScope === "engagement" || !missionId ? "engagement" : "mission";
   const [latest, setLatest] = useState<ReportResponse | null>(null);
   const [selected, setSelected] = useState<ReportResponse | null>(null);
+  // F57: the readings come from the live view, never from the persisted snapshot
+  // that backs the prose.  The panel labels which one it is showing.
+  const [liveMetrics, setLiveMetrics] = useState<Record<string, string | number | boolean> | null>(null);
   useEffect(() => {
     let alive = true;
     const target = effectiveScope === "engagement" ? engagementId : missionId;
     setLatest(null);
     setSelected(null);
+    setLiveMetrics(null);
     if (!target) {
       return () => {
         alive = false;
       };
     }
+    const loadLive =
+      effectiveScope === "engagement"
+        ? (api.report(engagementId, { language: responseLanguage, view: "live", kind: "results" }) as Promise<ReportResponse>)
+        : (api.missionReport(missionId, {
+            language: responseLanguage,
+            conversationId,
+            view: "live",
+            kind: "results",
+          }) as Promise<ReportResponse>);
+    loadLive
+      .then((data) => {
+        if (alive && data && data.metrics) setLiveMetrics(data.metrics as Record<string, string | number | boolean>);
+      })
+      .catch(() => undefined);
     const load =
       effectiveScope === "engagement"
         ? (api.report(engagementId, { language: responseLanguage, view: "latest", kind: "results" }) as Promise<ReportResponse>)
@@ -212,7 +230,7 @@ function ResultsReportTab({
         reportKind="results"
       />
       <ReportPanel
-        {...({ report, responseLanguage } as ReportPanelProps)}
+        {...({ report, responseLanguage, readingsMetrics: liveMetrics } as ReportPanelProps)}
         report={report}
         group="report"
         exportScope={{ kind: effectiveScope, id: effectiveScope === "mission" ? missionId : engagementId }}

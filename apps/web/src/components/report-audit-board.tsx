@@ -27,6 +27,7 @@ export function ReportPanel({
   responseLanguage,
   group = "report",
   exportScope,
+  readingsMetrics,
 }: {
   report: ReportResponse | null;
   responseLanguage: string;
@@ -35,6 +36,9 @@ export function ReportPanel({
   // knows the report payload, and a mission-scope report is served by a
   // different route than an engagement one, so the caller states the scope.
   exportScope?: { kind: "engagement" | "mission"; id: string };
+  // F57: the caller may hand over the *live* reading set; without it the panel
+  // falls back to the report snapshot and says so.
+  readingsMetrics?: Record<string, string | number | boolean> | null;
 }) {
   const { locale, t, L } = useI18n();
   const [exportError, setExportError] = useState("");
@@ -158,8 +162,13 @@ export function ReportPanel({
           {exportNotice ? (
             <Alert type="info" showIcon className="report-export-notice" message={exportNotice} />
           ) : null}
-          {/* F56: the readings the platform publishes live here, not only in the API. */}
-          <ReportReadings metrics={report.metrics} />
+          {/* F56/F57: the readings the platform publishes live here, not only in the
+              API -- and from the live view when the caller has it, so the panel
+              never shows a stale snapshot without saying which one it is. */}
+          <ReportReadings
+            metrics={readingsMetrics ?? report.metrics}
+            source={readingsMetrics ? "live" : "report"}
+          />
           {hasContent ? (
             report.markdown ? (
               <article id="report-print-area" className="report-markdown">

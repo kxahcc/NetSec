@@ -2,6 +2,8 @@
 export const GENERATED_ZH: Record<string, string> = {
   "readings.title": "读数",
   "readings.hint": "平台记录的事实；未记录表示这场 run 没有该读数",
+  "readings.source.live": "来源：live 视图（与 self_audit 同口径）",
+  "readings.source.report": "来源：报告快照（可能与 live 读数不同步）",
   "readings.raw": "其余原始指标（{count}）",
   "readings.rawHint": "未列入上面分组的 metrics 原样展示，避免任何读数被隐藏",
   "readings.notRecorded": "未记录",
@@ -2631,6 +2633,8 @@ export const GENERATED_ZH: Record<string, string> = {
 export const GENERATED_EN: Record<string, string> = {
   "readings.title": "Readings",
   "readings.hint": "Facts the platform recorded; “not recorded” means this run produced no such reading",
+  "readings.source.live": "Source: live view (same reading as self_audit)",
+  "readings.source.report": "Source: report snapshot (may lag the live readings)",
   "readings.raw": "Other raw metrics ({count})",
   "readings.rawHint": "Metrics outside the groups above, shown as recorded so no reading is hidden",
   "readings.notRecorded": "not recorded",
