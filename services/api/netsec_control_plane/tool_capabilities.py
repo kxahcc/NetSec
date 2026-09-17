@@ -144,6 +144,7 @@ _HOST_PENTEST_REQUIRED_CATALOG_IDS = frozenset(
         "browser_session_observe",
         "browser_session_list",
         "browser_session_mark_solved",
+        "web_login_form",
         "payload_generate",
         "secret_scan_run",
         # §10 decision 1/4: the operator-approved credential paths have to be in
@@ -194,6 +195,7 @@ _WEB_ASSET_REQUIRED_CATALOG_IDS = frozenset(
         "browser_session_observe",
         "browser_session_list",
         "browser_session_mark_solved",
+        "web_login_form",
         "payload_generate",
         "secret_scan_run",
         # §10 decision 1/4 (same reason as the Host role above).

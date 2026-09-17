@@ -27,6 +27,9 @@ SESSION_TOOLS = {
     "browser_session_observe",
     "browser_session_list",
     "browser_session_mark_solved",
+    # F80: the login action is how a session is *acquired*; without it the
+    # family can only reuse or observe sessions that already exist.
+    "web_login_form",
 }
 
 

@@ -492,6 +492,32 @@ tools:
     output_parser: json_output_parser
     notes: List persistent browser sessions for the engagement, optionally solved-only, so the Agent can reuse a session instead of re-solving a challenge.
 
+  - id: web_login_form
+    binary: netsec-control-plane
+    category: browser_validation
+    phases: [web_enumeration, vulnerability_hypothesis, validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 45
+    max_timeout_seconds: 120
+    input_schema:
+      target: url
+      username: optional_string
+      password: optional_string
+      username_field: optional_string
+      password_field: optional_string
+      extra_fields: optional_string_map
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: >-
+      Log in through the page's own form (hidden CSRF fields are carried
+      automatically) with a credential the caller supplies, then record the
+      resulting cookies as a durable browser session for the origin so the
+      surface crawler and later channels reuse it. Attempts are bounded per
+      origin and stop on a lockout/challenge answer; credentials come from the
+      operator's registered identities, the platform's generic candidate set,
+      or the model's own proposal -- never from a built-in target-specific list.
+
   - id: poc_contract_create
     binary: netsec-control-plane
     category: poc_validation

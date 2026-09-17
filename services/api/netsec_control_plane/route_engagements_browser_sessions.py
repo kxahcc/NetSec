@@ -11,6 +11,13 @@ from .browser_sessions import (
     BrowserSessionObserveRequest,
     detect_challenge,
 )
+from .web_login import (
+    WebLoginAttemptRequest,
+    WebLoginAttemptResponse,
+    attempt_budget,
+    attempt_form_login,
+    origin_of,
+)
 
 from typing import Any
 # NOTE: no names from the wildcard imports are used by this module.
@@ -23,6 +30,120 @@ def register_engagement_browser_session_routes(
     active_browser_session_store: Any,
     active_store: Any,
 ) -> None:
+    @app.post(
+        "/engagements/{engagement_id}/web-login:attempt",
+        response_model=WebLoginAttemptResponse,
+    )
+    def attempt_web_login(
+        engagement_id: str,
+        request: WebLoginAttemptRequest,
+    ) -> WebLoginAttemptResponse:
+        """One bounded form-login attempt; a success records the session (F80).
+
+        The crawler and every later channel only reuse a *recorded* session, so
+        this endpoint does both halves: try the credentials, and -- when the
+        response proves a session -- hand the cookies to the durable browser
+        session store, which is what closes the login wall for the rest of the
+        run.  Attempts are bounded per origin (review 10 §10 decision 2) and a
+        lockout answer stops immediately.
+        """
+
+        active_store.get_engagement(engagement_id)
+        origin = origin_of(request.target)
+        attempts_by_origin: dict[str, int] = {}
+        for event in active_store.list_events(engagement_id):
+            if event.event_type != "web_surface.auth_attempt":
+                continue
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            event_origin = str(payload.get("origin") or "")
+            if event_origin:
+                attempts_by_origin[event_origin] = attempts_by_origin.get(event_origin, 0) + 1
+        allowed, used = attempt_budget(attempts_by_origin, origin=origin)
+        if not allowed:
+            outcome = WebLoginAttemptResponse(
+                engagement_id=engagement_id,
+                origin=origin,
+                outcome="budget_exhausted",
+                reason="attempt_budget_exhausted",
+                attempts_used=used,
+                attempts_allowed=used,
+                detail="bounded attempts per origin reached; ask the operator for a credential or another route",
+            )
+            return outcome
+
+        try:
+            attempt = attempt_form_login(
+                target=request.target,
+                username=request.username,
+                password=request.password,
+                username_field=request.username_field,
+                password_field=request.password_field,
+                extra_fields=request.extra_fields,
+            )
+        except Exception as exc:  # noqa: BLE001 - the outcome is the reading
+            attempt_outcome = "error"
+            attempt_reason = f"{type(exc).__name__}"
+            cookies: dict[str, str] = {}
+            post_login_url = ""
+        else:
+            attempt_outcome = attempt.outcome
+            attempt_reason = attempt.reason
+            cookies = dict(attempt.session_cookies)
+            post_login_url = attempt.post_login_url
+
+        session_id = ""
+        if attempt_outcome == "established" and cookies:
+            session = active_browser_session_store.create(
+                engagement_id,
+                BrowserSessionCreateRequest(
+                    actor_id=request.actor_id,
+                    target=origin or request.target,
+                    correlation_group="",
+                    cookies=cookies,
+                    headers={},
+                    source="browser_verify",
+                ),
+            )
+            session_id = session.session_id
+            active_store.append_event(
+                engagement_id,
+                event_type="web_surface.auth_session_established",
+                actor=request.actor_id,
+                payload={
+                    "schema_version": "netsec.web_surface_auth_session/1",
+                    "origin": origin,
+                    "session_id": session_id,
+                    "cookie_names": sorted(cookies),
+                    "post_login_url": post_login_url,
+                },
+            )
+        active_store.append_event(
+            engagement_id,
+            event_type="web_surface.auth_attempt",
+            actor=request.actor_id,
+            payload={
+                "schema_version": "netsec.web_surface_auth_attempt/1",
+                "origin": origin,
+                "target": request.target,
+                "outcome": attempt_outcome,
+                "reason": attempt_reason,
+                "username_present": bool(request.username),
+                "post_login_url": post_login_url,
+                "session_id": session_id,
+                "reason_asked": request.reason,
+            },
+        )
+        return WebLoginAttemptResponse(
+            engagement_id=engagement_id,
+            origin=origin,
+            outcome=attempt_outcome,
+            reason=attempt_reason,
+            attempts_used=used + 1,
+            attempts_allowed=used + 1,
+            session_id=session_id,
+            cookie_names=tuple(sorted(cookies)),
+            post_login_url=post_login_url,
+        )
     @app.get(
         "/engagements/{engagement_id}/browser-sessions",
         response_model=BrowserSessionListResponse,

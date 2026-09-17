@@ -233,6 +233,9 @@ BROWSER_SESSION_TOOL_IDS = frozenset(
         "browser_session_observe",
         "browser_session_mark_solved",
         "browser_session_list",
+        # F80: the login action belongs to the same family -- it is how a
+        # session is *acquired*, and it records the session the crawler reuses.
+        "web_login_form",
     }
 )
 POC_TOOL_IDS = frozenset(

@@ -1453,6 +1453,49 @@ class _BrowserSessionToolMixin:
             "actor_id": self.config.actor_id,
             "reason": str(arguments.get("reason") or "Agent browser session operation"),
         }
+        if tool_id == "web_login_form":
+            # F80: log in through the page's own form and hand the cookies to
+            # the durable session store.  The credential comes from the caller
+            # (§10 decisions 1/2/4); this call only performs the exchange and
+            # records the outcome.
+            try:
+                response = self.client.post_json(
+                    f"/engagements/{quote(self.config.engagement_id, safe='')}/web-login:attempt",
+                    {
+                        "actor_id": self.config.actor_id,
+                        "target": str(arguments.get("target") or ""),
+                        "username": str(arguments.get("username") or ""),
+                        "password": str(arguments.get("password") or ""),
+                        "username_field": str(arguments.get("username_field") or "username"),
+                        "password_field": str(arguments.get("password_field") or "password"),
+                        "extra_fields": dict(arguments.get("extra_fields") or {}),
+                        "reason": str(arguments.get("reason") or "Agent form login attempt"),
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="failed",
+                    summary=f"web_login_form failed: {type(exc).__name__}: {exc}",
+                    stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                    stderr=str(exc),
+                    command=("control-plane", "web-login", "attempt"),
+                    request_arguments={k: v for k, v in arguments.items() if k != "password"},
+                )
+            outcome = str(response.get("outcome") or "")
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="success" if outcome == "established" else "failed",
+                summary=(
+                    f"Form login {outcome}: {response.get('reason') or 'session recorded'} "
+                    f"(session {response.get('session_id') or '-'})"
+                ),
+                stdout=response,
+                stderr="" if outcome == "established" else str(response.get("reason") or outcome),
+                command=("control-plane", "web-login", "attempt"),
+                # Never echo the credential back into the transcript.
+                request_arguments={k: v for k, v in arguments.items() if k != "password"},
+            )
         if tool_id == "browser_session_create":
             payload.update(
                 {
