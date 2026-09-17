@@ -63,6 +63,8 @@ def summarize_recon_deliverable(
     events: Iterable[Any],
     *,
     ledger: Any = None,
+    entry_roots: Iterable[Any] = (),
+    profile: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The mapping deliverable: five readings, the risk grading and the ranked target set."""
 
@@ -71,4 +73,10 @@ def summarize_recon_deliverable(
 
     recorded = tuple(events)
     active_ledger = ledger if ledger is not None else obligation_ledger_from_events(recorded)
-    return recon_summary(active_ledger, risk_by_unit=unit_ratings_from_events(recorded))
+    summary = recon_summary(active_ledger, risk_by_unit=unit_ratings_from_events(recorded))
+    # C44: how the run was started decides how much mapping it owes, and a named unit still
+    # owes its minimal profile before disposal.
+    from .entry_shape import summarize_entry_shape
+
+    summary.update(summarize_entry_shape(entry_roots, profile=profile))
+    return summary

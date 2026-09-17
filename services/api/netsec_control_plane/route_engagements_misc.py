@@ -1045,11 +1045,16 @@ def register_engagement_misc_routes(
         from .recon_ratings import summarize_recon_deliverable
 
         ledger = obligation_ledger_from_events(events)
+        scope = active_store.get_engagement(engagement_id).scope_snapshot
         return obligation_projection(
             ledger,
             engagement_id=engagement_id,
             event_count=len(events),
-            recon=summarize_recon_deliverable(events, ledger=ledger),
+            recon=summarize_recon_deliverable(
+                events,
+                ledger=ledger,
+                entry_roots=getattr(scope, "allowed_roots", ()) or (),
+            ),
         )
     @app.get("/engagements/{engagement_id}/channel-graph")
     def channel_graph_snapshot(engagement_id: str) -> dict[str, Any]:
