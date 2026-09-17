@@ -56,6 +56,7 @@ from .capability_attribution import summarize_capability_attribution
 from .intel_obligations import summarize_intel_obligations
 from .context_growth import summarize_context_growth
 from .subagent_binding import summarize_subagent_binding
+from .report_place import summarize_report_and_learning_placement
 from .tool_failure_repair import summarize_tool_failures
 from .artifact_reads import summarize_artifact_reads
 from .judgement_ledger import (
@@ -846,6 +847,14 @@ def build_engagement_report(
     metrics["context_prompt_tokens_last"] = _growth["context_prompt_tokens_last"]
     metrics["context_prompt_tokens_median"] = _growth["context_prompt_tokens_median"]
     metrics["context_last_over_first"] = _growth["context_last_over_first"]
+    # C50/C51: the report is written once after the run closes, and learning waits behind
+    # the approval gate.  Drafts, documents and revisions are the readings that say so.
+    _placement = summarize_report_and_learning_placement(events)
+    metrics["report_draft_created_count"] = _placement["report_draft_created_count"]
+    metrics["report_document_count"] = _placement["report_document_count"]
+    metrics["report_max_revision"] = _placement["report_max_revision"]
+    metrics["skill_draft_created_count"] = _placement["skill_draft_created_count"]
+    metrics["learning_candidate_entry_count"] = _placement["learning_candidate_entry_count"]
     # C24/C25: were the children bound to work, and did anybody work them?  The three
     # states are separate on purpose -- claimed / claim-missed / never offered -- because
     # only the third is the blind spot F55 could not distinguish.
