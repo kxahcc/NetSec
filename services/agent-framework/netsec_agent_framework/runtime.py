@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .dependencies import detect_agent_framework_stack
 from .checkpoints import DurableCheckpointerUnavailable, durable_checkpointer
-from .graph_semantics import build_node_patch, interrupts_for_node, next_node
+from .graph_semantics import GraphRoutingError, build_node_patch, interrupts_for_node, next_node
 from .graph_spec import canonical_graph_spec
 from .langgraph_backend import (
     AgentFrameworkDependencyError,
@@ -193,6 +193,11 @@ class NetSecGraphExecutionRuntime:
             except GraphCheckpointRuntimeError as exc:
                 notes.append(f"Durable LangGraph checkpoint operation was blocked: {exc}")
                 return self._checkpoint_blocked_response(request, dependency_status, notes)
+            except GraphRoutingError as exc:
+                notes.append(f"The active graph cannot be built: {exc}")
+                result = self._routing_blocked_response(
+                    request, dependency_status, notes, reason=str(exc)
+                )
             except AgentFrameworkDependencyError:
                 result = _run_spec_dry(request)
                 backend = "spec_dry_run"
@@ -271,6 +276,39 @@ class NetSecGraphExecutionRuntime:
             run_id=_run_id(),
             backend="langgraph",
             status="blocked",
+            dry_run=request.dry_run,
+            dependency_status=dependency_status,
+            initial_state_sha256=_state_hash(request.initial_state),
+            final_state_sha256=_state_hash(state),
+            final_state=state,
+            notes=tuple(notes),
+        )
+
+    def _routing_blocked_response(
+        self,
+        request: AgentGraphRunRequest,
+        dependency_status: AgentFrameworkStatus,
+        notes: list[str],
+        *,
+        reason: str,
+    ) -> AgentGraphRunResponse:
+        """A run that stops because the graph itself is not buildable.
+
+        The alternative used to be a silent fall back to the deterministic walk,
+        which ran a *different* routing table than the one the deployment asked
+        for; recording the failure names the graph and the unroutable edges.
+        """
+
+        state = _prepare_state(request.initial_state, request=request)
+        state = _patch_state(
+            state,
+            blockers=(*state.blockers, f"graph_routing_error:{reason}"),
+            next_action="Give the active graph its own edge selection and rebuild it.",
+        )
+        return AgentGraphRunResponse(
+            run_id=_run_id(),
+            backend="langgraph",
+            status="failed",
             dry_run=request.dry_run,
             dependency_status=dependency_status,
             initial_state_sha256=_state_hash(request.initial_state),
@@ -815,7 +853,16 @@ def _run_spec_dry(request: AgentGraphRunRequest) -> AgentGraphRunResponse:
         )
         if node.node_id in spec.terminal_nodes:
             break
-        node_id = next_node(node.node_id, state)
+        try:
+            node_id = next_node(node.node_id, state)
+        except GraphRoutingError as exc:
+            status = "failed"
+            state = _patch_state(
+                state,
+                blockers=(*state.blockers, f"graph_routing_error:{exc}"),
+                next_action="Give the active graph its own edge selection; do not route with another graph's names.",
+            )
+            break
     else:
         status = "blocked"
         state = _patch_state(state, blockers=(*state.blockers, "max_nodes_reached"), next_action="Increase max_nodes or inspect graph loop.")

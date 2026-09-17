@@ -29,6 +29,8 @@ from netsec_agent_framework.graph_spec import (  # noqa: E402
     build_netsec_v2_graph_spec,
     canonical_graph_spec,
 )
+from netsec_agent_framework.graph_semantics import GraphRoutingError, next_node  # noqa: E402
+from netsec_agent_framework.langgraph_backend import compile_netsec_v2_langgraph  # noqa: E402
 from netsec_agent_framework.obligation_graph_spec import build_obligation_graph_spec  # noqa: E402
 from netsec_agent_framework.runtime import _entrypoint_for_active_graph, _run_spec_dry  # noqa: E402
 
@@ -135,3 +137,32 @@ def test_the_projection_only_names_a_node_of_the_active_graph(
         "a_phase_the_table_never_heard_of",
     ):
         assert _agent_framework_node_for_phase(phase) in node_ids
+
+
+def test_routing_never_leaves_the_active_graph(monkeypatch: pytest.MonkeyPatch) -> None:
+    state = NetSecAgentGlobalState(engagement_id="eng-route-1", scope_snapshot_id="scope-1")
+
+    # The methodology graph: its own nodes route to its own nodes, unchanged.
+    monkeypatch.delenv("NETSEC_AGENT_GRAPH", raising=False)
+    assert next_node("host_pentest", state) == "evidence_judge"
+
+    # The obligation graph: a routing table that does not know these nodes must say
+    # so, instead of inventing a node that belongs to the other orchestration.
+    monkeypatch.setenv("NETSEC_AGENT_GRAPH", "obligation")
+    with pytest.raises(GraphRoutingError) as excinfo:
+        next_node("enumerate", state)
+    assert "obligation" in str(excinfo.value)
+
+
+def test_the_compiler_refuses_a_spec_with_an_unroutable_condition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("NETSEC_AGENT_GRAPH", "obligation")
+
+    # The obligation graph declares conditional edges on ``decide``/``verify`` and
+    # the compiler has no route function for those roles yet, so building it must
+    # stop with a named reason rather than silently dropping the edges.
+    with pytest.raises(GraphRoutingError) as excinfo:
+        compile_netsec_v2_langgraph(spec=canonical_graph_spec())
+    message = str(excinfo.value)
+    assert "decide" in message and "verify" in message

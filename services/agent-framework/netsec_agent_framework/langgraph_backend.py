@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Annotated, Any, NotRequired, TypedDict
 
-from .graph_semantics import build_node_patch, resolve_model_route
+from .graph_semantics import GraphRoutingError, build_node_patch, resolve_model_route
 from .graph_spec import canonical_graph_spec
 from .models import AgentGraphNode
 from .state import NetSecAgentGlobalState
@@ -127,6 +127,24 @@ def compile_netsec_v2_langgraph(
             graph.add_edge(edge.source, END if edge.target == "END" else edge.target)
 
     spec_node_ids = {node.node_id for node in spec.nodes}
+    # A conditional edge the compiler cannot evaluate used to be skipped, and the
+    # compiled graph then ended early -- the spec looked complete while the running
+    # graph was missing its branches.  Refuse to build that graph instead.
+    unroutable = sorted(
+        {
+            f"{edge.source}->{edge.condition or 'END'}"
+            for edge in spec.edges
+            if edge.framework_target == "langgraph_conditional_edge"
+            and edge.source in spec_node_ids
+            and edge.source not in conditional_routes
+        }
+    )
+    if unroutable:
+        raise GraphRoutingError(
+            f"graph {spec.graph_id!r} declares conditional edges nothing can evaluate: "
+            + ", ".join(unroutable)
+            + "; register a route function for their source nodes"
+        )
     for source, route_fn in conditional_routes.items():
         if source not in spec_node_ids:
             continue

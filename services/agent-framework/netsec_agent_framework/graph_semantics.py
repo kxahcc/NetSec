@@ -241,7 +241,39 @@ def build_node_patch(node: AgentGraphNode, state: NetSecAgentGlobalState) -> dic
     }
 
 
+class GraphRoutingError(RuntimeError):
+    """Raised when a route would leave the graph that is actually running.
+
+    Two ways this happens: the walker is asked about a node the active graph does
+    not have, or the routing table sends it to a node the active graph does not
+    have.  Both used to be answered with a legacy default (``report_recovery``),
+    which turns a naming mismatch into a silent detour -- the run either dies on
+    the next step or wanders into a node that belongs to another orchestration.
+    """
+
+
 def next_node(node_id: str, state: NetSecAgentGlobalState) -> str:
+    """The node that follows ``node_id``, always inside the active graph."""
+
+    from .graph_spec import canonical_graph_spec
+
+    spec = canonical_graph_spec()
+    node_ids = {node.node_id for node in spec.nodes}
+    if node_id not in node_ids:
+        raise GraphRoutingError(
+            f"node {node_id!r} is not part of graph {spec.graph_id!r}"
+        )
+    target = _methodology_next_node(node_id, state)
+    if target not in node_ids:
+        raise GraphRoutingError(
+            f"the routing table sends {node_id!r} to {target!r}, which graph "
+            f"{spec.graph_id!r} does not have; a graph's edges have to be the only "
+            "source of its routes"
+        )
+    return target
+
+
+def _methodology_next_node(node_id: str, state: NetSecAgentGlobalState) -> str:
     if node_id == "operator_intake":
         return "scope_confirmation"
     if node_id == "scope_confirmation":
