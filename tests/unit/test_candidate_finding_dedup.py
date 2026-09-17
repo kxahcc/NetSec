@@ -248,8 +248,8 @@ def test_a_non_class_category_is_not_printed_as_a_class() -> None:
     assert _zh_category_label("upload") == "文件上传"
 
 
-def test_a_cwe_only_claim_still_uses_its_class_baseline() -> None:
-    """A CWE resolves to a class for severity, without becoming a class name."""
+def test_a_cwe_only_claim_keeps_its_cwe_without_inventing_a_rating() -> None:
+    """A CWE resolves to a class for *identity*, and no longer for a rating (I6.1)."""
 
     from netsec_control_plane.class_vocabulary import class_alias, is_known_class
     from netsec_control_plane.reporting import _risk_level_for_finding
@@ -259,9 +259,9 @@ def test_a_cwe_only_claim_still_uses_its_class_baseline() -> None:
     assert is_known_class("cwe_284") is False, "a CWE is not one of our class names"
     assert class_alias("cwe_9999") == "cwe_9999", "an unknown CWE keeps its own spelling"
 
-    # Command injection is high/critical by baseline, never "info".
-    level, basis = _risk_level_for_finding("cwe_78", "")
-    assert level != "info", (level, basis)
-    # An unknown CWE stays honest.
-    unknown_level, unknown_basis = _risk_level_for_finding("cwe_9999", "")
-    assert unknown_basis == "unclassified"
+    # The class a CWE maps to is protocol identity, and the rating is not the
+    # platform's to supply: a row that stated no severity is published as unstated
+    # rather than filled in from the class (this assertion used to require the
+    # opposite -- the r8/r9 "never info" fix that I6.1 reverses).
+    assert _risk_level_for_finding("cwe_78", "") == ("unstated", "severity_unstated")
+    assert _risk_level_for_finding("cwe_9999", "") == ("unstated", "severity_unstated")

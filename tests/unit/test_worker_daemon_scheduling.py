@@ -396,34 +396,49 @@ def test_finished_engagement_sweep_cancels_only_unclaimed_lane_tasks():
 
 
 class _PausedPoolClient:
-    def __init__(self, *, paused: bool) -> None:
+    def __init__(self, *, paused: bool, tasks: tuple[dict, ...] = ()) -> None:
         self.paused = paused
+        self.tasks = tasks
         self.puts: list[tuple[str, dict]] = []
+        self.posts: list[tuple[str, dict]] = []
 
     def get_json(self, path: str) -> dict:
         if path.endswith("/agent-runtime/worker-pool"):
             return {"policy": {"enabled": True, "paused": self.paused}}
         if "/agent-runtime" in path:
-            return {"tasks": []}
+            return {"tasks": list(self.tasks)}
         return {}
 
     def post_json(self, path: str, payload: dict) -> dict:
-        return {}
+        self.posts.append((path, payload))
+        return {"status": "queued"}
 
     def put_json(self, path: str, payload: dict) -> dict:
         self.puts.append((path, payload))
         return {}
 
 
-def test_finished_engagement_clears_a_stale_worker_pool_pause():
-    """终态项目的残留暂停必须被清除，否则收尾路径永远被挡住。"""
+def test_finished_engagement_keeps_its_pause_and_still_gets_its_report():
+    """终态项目的收尾不能被暂停挡住，但也不能靠"解除暂停"来通过。
+
+    早前的做法是**清除暂停**，好让轮询走到报告写手那一步——代价是整块任务板重新变活：
+    run 的 supervisor / run agent / 阶段 lane 又一次可被认领，于是已经结束的 run 被反复重新驱动、
+    任务板反复长出新任务（实测：一个终态 engagement 在 146 次 poll 后仍带着开放任务）。
+    现在收尾走**专用直发**（report-writer:enqueue），池子策略原样保留。
+    """
     from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
         AgentWorkerDaemon,
         AgentWorkerDaemonConfig,
     )
 
     daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane"))
-    finished = _PausedPoolClient(paused=True)
+    finished = _PausedPoolClient(
+        paused=True,
+        tasks=(
+            {"task_id": "task.report.writer.eng-finished-pool", "status": "ready", "worker_kind": "report_writer", "metadata": {}},
+            {"task_id": "derived.supervisor.root.eng-finished-pool", "status": "ready", "worker_kind": "supervisor", "metadata": {}},
+        ),
+    )
 
     daemon._run_engagement_workers(
         finished,
@@ -431,8 +446,21 @@ def test_finished_engagement_clears_a_stale_worker_pool_pause():
         structurally_finished=True,
     )
 
-    assert finished.puts, "a finished engagement must clear the stale pause"
-    assert finished.puts[0][1]["paused"] is False
+    # The operator's pause stays exactly where they put it ...
+    assert finished.puts == [], "a finished engagement must not clear its pause"
+    # ... and the report is still dispatched, through its dedicated route.
+    assert any(path.endswith("/report-writer:enqueue") for path, _payload in finished.posts)
+    # Nothing is *claimed*: the board's leftovers are only retired, and the sweep
+    # names the supervisor projection as a leftover rather than handing it work.
+    assert all(":claim-next" not in path for path, _payload in finished.posts)
+    supervisor_updates = [
+        payload
+        for path, payload in finished.posts
+        if "derived.supervisor.root.eng-finished-pool" in path
+    ]
+    assert supervisor_updates and all(
+        payload.get("status") == "cancelled" for payload in supervisor_updates
+    )
 
 
 def test_active_engagement_keeps_its_worker_pool_pause():

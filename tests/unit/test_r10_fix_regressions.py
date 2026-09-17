@@ -9,7 +9,14 @@ from netsec_control_plane.app_helpers import _evidence_lifecycle_counts
 from netsec_control_plane.reporting import _host_finding_row, _vulnerability_findings_section
 
 
-def test_host_finding_rows_get_a_class_risk_band_when_unrated() -> None:
+def test_a_host_finding_nobody_rated_says_it_is_unrated() -> None:
+    """r10's symptom was fixed by a class baseline; I6.1 (2026-09-18) removes it.
+
+    The r10 fix made a silent model read as ``high`` for SQLi by filling in a
+    per-class rating -- which is the platform rating the finding.  The rating is the
+    model's to state, the judge contract re-asks it inside the run when it did not
+    (F109), and the report publishes the absence honestly.
+    """
     row = {
         "finding_id": "evidence_signal:l4:x",
         "title": "SQLi confirmed",
@@ -21,8 +28,12 @@ def test_host_finding_rows_get_a_class_risk_band_when_unrated() -> None:
     }
 
     rendered = _host_finding_row(row, "en-US")
-    assert rendered["risk_level"] == "high"
-    assert rendered["risk_basis"] == "category_reference"
+    assert rendered["risk_level"] == "unstated"
+    assert rendered["risk_basis"] == "severity_unstated"
+    # A stated signal still wins, unchanged by this decision.
+    rated = _host_finding_row({**row, "risk_level": "high"}, "en-US")
+    assert rated["risk_level"] == "high"
+    assert rated["risk_basis"] == "severity_signal"
 
 
 def test_findings_section_summary_excludes_observation_rows() -> None:

@@ -23,6 +23,55 @@ def _daemon() -> AgentWorkerDaemon:
     return AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000"))
 
 
+class _SnapshotClient(_RecordingClient):
+    """A client whose runtime snapshot is fixed, so a poll path can be driven."""
+
+    def __init__(self, tasks: tuple[dict[str, object], ...]) -> None:
+        super().__init__()
+        self._tasks = tasks
+
+    def get_json(self, path: str) -> dict[str, object]:
+        return {"tasks": list(self._tasks)}
+
+
+def test_a_finished_engagement_dispatches_closure_without_waking_the_pool() -> None:
+    """A finished run must not be re-driven to get its report written.
+
+    The old path cleared the worker-pool pause on a structurally finished
+    engagement so the report-writer fallback could be reached -- which made the
+    whole board live again, so the run's supervisor and stage lanes were claimable
+    a second time and a finished baseline's task board refilled poll after poll
+    (observed live: r21 kept re-creating closure retries, and a finished baseline
+    still carried open tasks after 146 polls).
+    """
+
+    daemon = _daemon()
+    client = _SnapshotClient(
+        tasks=(
+            {"task_id": "task.report.writer.eng-x", "status": "ready", "worker_kind": "report_writer", "metadata": {}},
+            {"task_id": "derived.supervisor.root.eng-x", "status": "ready", "worker_kind": "supervisor", "metadata": {}},
+            {"task_id": "host_stage.eng-x.run_agent", "status": "planned", "worker_kind": "run_agent", "metadata": {}},
+        )
+    )
+
+    daemon._dispatch_closure_work(client, engagement_id="eng-x")
+
+    # Only the report writer is dispatched, through its dedicated route.
+    paths = [path for path, _payload in client.posts]
+    assert any(path.endswith("/report-writer:enqueue") for path in paths)
+    assert all("supervisor" not in path and "run_agent" not in path for path in paths)
+    # The operator's policy is left alone: no pause is cleared.
+    assert client.puts == []
+
+
+def test_the_daemon_no_longer_clears_a_pause_to_reach_the_report() -> None:
+    """Deletion certificate for the auto-resume that re-drove finished runs."""
+
+    daemon = _daemon()
+    assert not hasattr(daemon, "_resume_finished_engagement_pool")
+    assert not hasattr(daemon, "_finished_pool_resumed")
+
+
 def test_finished_engagement_pool_is_settled_once() -> None:
     daemon = _daemon()
     client = _RecordingClient()
@@ -277,7 +326,12 @@ def test_finished_engagement_closes_a_blocked_subagent_task() -> None:
             "worker_kind": "safe_validation",
             "metadata": {"source": "agent_spawn"},
         },
-        # Closure work still has to run after the Host run finishes.
+        # A closure projection left over on a terminal run.  It used to be preserved
+        # here "because it can still run"; on an engagement whose runs are all
+        # terminal nothing drives it, and preserving these is how r21 kept 169
+        # `retry.report_writer.*` tasks open long after the run had ended.  The
+        # report is still written: the poll dispatches ready report-writer closure
+        # work directly, without the pool.
         {
             "task_id": "task.evidence.judge.eng-11",
             "status": "ready",
@@ -290,7 +344,7 @@ def test_finished_engagement_closes_a_blocked_subagent_task() -> None:
         client, engagement_id="eng-11", tasks=tasks
     )
 
-    assert cancelled == 1
+    assert cancelled == 2
     path, payload = client.posts[0]
     assert path.endswith("xss-validator.1:update")
     assert payload["status"] == "cancelled"
@@ -299,6 +353,13 @@ def test_finished_engagement_closes_a_blocked_subagent_task() -> None:
         "re_dispatch_channel_validation",
         "needs_browser",
     ]
+    closure_path, closure_payload = client.posts[1]
+    assert closure_path.endswith("task.evidence.judge.eng-11:update")
+    assert closure_payload["metadata"]["closure_task"] is True
+    assert closure_payload["metadata"]["preserved_status_before_supersede"] == "ready"
+    # The executing agent is untouched: a live worker is the one thing that has to
+    # survive the sweep.
+    assert all("sqli-validator.2" not in path for path, _payload in client.posts)
     assert "2 blocker(s)" in payload["summary"]
 
 

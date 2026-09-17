@@ -357,7 +357,6 @@ class AgentWorkerDaemon:
         self._host_run_terminal_latched: set[str] = set()
         self._budget_paused_engagements: set[str] = set()
         # Finished engagements whose stale worker-pool pause was already cleared.
-        self._finished_pool_resumed: set[str] = set()
         # Engagements whose pool was already settled (turned off) after they
         # reached a clean terminal state.  r8 and r9 both finished with the pool
         # still at desired_state=running and needed a manual operator stop.
@@ -741,35 +740,38 @@ class AgentWorkerDaemon:
         # sat with an open `blocked` subagent task and 2 blockers for hours,
         # which also kept `_runtime_tasks_cleanly_terminal` false forever so the
         # project never latched clean.
-        if structurally_finished and (
-            not bool(policy.get("enabled", True)) or bool(policy.get("paused", False))
-        ):
-            leftover_tasks = self._finished_engagement_leftover_tasks(
-                client, engagement_id=engagement_id
-            )
-            if leftover_tasks:
-                self._supersede_finished_engagement_lane_tasks(
-                    client, engagement_id=engagement_id, tasks=leftover_tasks
+        pool_off_or_paused = not bool(policy.get("enabled", True)) or bool(
+            policy.get("paused", False)
+        )
+        if pool_off_or_paused:
+            if structurally_finished:
+                # A finished engagement still owes its reader a report, and that is
+                # the only leftover work that has to happen -- so it is dispatched
+                # directly, and the pool policy is left exactly as the operator set
+                # it.  This poll used to *clear the pause* to reach the report, which
+                # made the whole board live again: the run's supervisor, run agents
+                # and stage lanes became claimable a second time, so finished
+                # baselines were re-driven and their task boards refilled poll after
+                # poll (observed live: a finished engagement carried open tasks
+                # again after 146 polls, and r21's closure retries kept being
+                # re-created after the run ended).
+                #
+                # Order matters: the report is dispatched *before* the sweep, because
+                # the sweep retires every leftover on a terminal engagement --
+                # including the report-writer projection it is about to hand off.
+                self._dispatch_closure_work(client, engagement_id=engagement_id)
+                leftover_tasks = self._finished_engagement_leftover_tasks(
+                    client, engagement_id=engagement_id
                 )
-            if not bool(policy.get("enabled", True)):
+                if leftover_tasks:
+                    self._supersede_finished_engagement_lane_tasks(
+                        client, engagement_id=engagement_id, tasks=leftover_tasks
+                    )
                 return [], leftover_tasks
-        if not bool(policy.get("enabled", True)) or bool(policy.get("paused", False)):
-            if (
-                structurally_finished
-                and bool(policy.get("enabled", True))
-                and bool(policy.get("paused", False))
-                and self._resume_finished_engagement_pool(client, engagement_id)
-            ):
-                # A pause only describes an in-flight run.  On a finished
-                # engagement it is leftover state that also blocks the
-                # idempotent report-writer fallback and the leftover-lane
-                # sweep, so it is cleared once and this poll continues.
-                policy = {**policy, "paused": False}
-            else:
-                # Operator paused/disabled the runtime worker pool (e.g. from
-                # the cockpit pause control). The embedded daemon must honor it
-                # too: paused sessions/tasks stay queued until resumed.
-                return [], ()
+            # Operator paused/disabled the runtime worker pool (e.g. from the
+            # cockpit pause control). The embedded daemon honors it: paused
+            # sessions/tasks stay queued until resumed.
+            return [], ()
         try:
             snapshot = client.get_json(
                 f"/engagements/{quote(engagement_id, safe='')}/agent-runtime?lightweight=1"
@@ -2172,33 +2174,36 @@ class AgentWorkerDaemon:
         with self._lock:
             return int(getattr(self._state, key, 0) or 0)
 
-    def _resume_finished_engagement_pool(self, client: Any, engagement_id: str) -> bool:
-        """Clear a stale worker-pool pause on a structurally finished project.
+    def _dispatch_closure_work(
+        self,
+        client: UrlLibJsonHttpClient,
+        *,
+        engagement_id: str,
+    ) -> None:
+        """Run a finished engagement's closure work without waking the pool.
 
-        A pause only describes an in-flight run.  Once every Host run is
-        terminal the pause is leftover state: it blocks the idempotent
-        report-writer fallback and the leftover-lane sweep, and it was part of
-        why completed baselines kept surfacing paused projections.  The clear is
-        latched so a failing control plane cannot be hammered every poll.
+        The report writer is the one piece of a run that still has to happen after
+        every Host run is terminal, and it has a dedicated dispatch route (the same
+        one the poll uses below).  Everything else on a terminal engagement's board
+        is a leftover: the sweep retires it with a reason, and nothing is claimed.
         """
-        if engagement_id in self._finished_pool_resumed:
-            return False
-        self._finished_pool_resumed.add(engagement_id)
+
         try:
-            client.put_json(
-                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/worker-pool",
-                {
-                    "actor_id": "embedded_agent_worker",
-                    "enabled": True,
-                    "paused": False,
-                    "reason": "auto-resumed: engagement finished (all Host runs terminal)",
-                    "notes": "Cleared a stale pause left over from an in-flight run.",
-                },
+            snapshot = client.get_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime?lightweight=1"
             )
-        except Exception:  # noqa: BLE001 - hygiene is best-effort per poll
-            self._finished_pool_resumed.discard(engagement_id)
-            return False
-        return True
+        except Exception:  # noqa: BLE001 - closure dispatch must never break the poll
+            return
+        tasks = snapshot.get("tasks") if isinstance(snapshot, dict) else ()
+        if not isinstance(tasks, list):
+            return
+        for task in tasks:
+            if not isinstance(task, dict) or not _is_report_writer_task(task):
+                continue
+            if str(task.get("status") or "").lower() != "ready":
+                continue
+            self._dispatch_report_writer_task(client, engagement_id=engagement_id, task=task)
+            return
 
     _FANOUT_VALIDATION_NODES = frozenset(
         {

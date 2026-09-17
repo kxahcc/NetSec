@@ -5831,8 +5831,14 @@ def _contract_retry_plan(
             "work_order",
             "channel",
             # F91: deciding *which* shape carries a verdict can require reading the
-            # artifact again, so the retry must not run repair-only.
-            "shape",
+            # artifact again, so that retry must not run repair-only.  The marker has
+            # to name the evidence-shape gap: a bare "shape" also matched
+            # ``json_object_shape_invalid``, which is a pure format failure -- giving
+            # it tool access spends budget on a retry the model could answer from what
+            # it already has (found by the full-suite sweep 2026-09-18).
+            "without_shape",
+            "shape_unrecognized",
+            "evidence_shape",
         )
     )
     return {

@@ -137,7 +137,12 @@ def test_target_selection_uses_actual_host_runs_not_stale_state() -> None:
     assert 'if effective_selected and not existing_host_runs:' in bridge
     assert 'or _latest_selected_target_ids(' in bridge
     assert '_durable_selected_target_ids(global_state, store)' in bridge
-    assert 'host_handoff_fn(effective_selected, actor, reason)' in bridge
+    # The direct call became the single lane-entry helper, which also enforces "one
+    # host run per target" -- the invariant this test is about.  The helper is the
+    # only place allowed to call the handoff, so the assertion follows it.
+    assert '_ensure_host_lane_run(' in bridge
+    assert 'handoff_fn=host_handoff_fn' in bridge
+    assert 'host_handoff_fn(effective_selected' not in bridge
 
 
 def test_target_selection_no_longer_materializes_host_handoff_worker() -> None:
@@ -154,7 +159,10 @@ def test_target_selection_no_longer_materializes_host_handoff_worker() -> None:
 
 def test_deterministic_handoff_fails_closed_on_empty_run_list() -> None:
     bridge = _read("services/api/netsec_control_plane/agent_framework_bridge.py")
-    assert 'deterministic_host_handoff_returned_no_runs' in bridge
+    # The fail-closed behaviour moved into the lane-entry helper, which names the
+    # reason it could not start a run instead of returning an empty tuple.
+    assert 'host_lane_handoff_returned_no_runs' in bridge
+    assert 'return (), "host_lane_handoff_unavailable"' in bridge
 
 
 def test_deterministic_handoff_writes_host_run_ids_to_state_patch() -> None:
