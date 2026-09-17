@@ -7621,6 +7621,17 @@ def _distill_evidence_learned_pass(
         findings=findings,
         technologies=technologies,
     )
+    # F52: "0 entries" used to be indistinguishable from "the distiller is
+    # broken" -- the event carried only the count.  The producer knows why, so it
+    # says it: nothing confirmed is a legitimate zero, not a silent one.
+    if added:
+        distill_reason = f"distilled {added} entry(ies) from confirmed evidence"
+    elif not findings:
+        distill_reason = "no confirmed finding in this run, so there is nothing to distil"
+    elif not technologies:
+        distill_reason = "confirmed findings carried no technology to learn from"
+    else:
+        distill_reason = "the distiller found no new entry for this run's confirmed evidence"
     event = store.append_event(
         engagement_id,
         event_type="agent_runtime.evidence_learning_distilled",
@@ -7633,6 +7644,9 @@ def _distill_evidence_learned_pass(
             "schema_version": "netsec.evidence_learning/1",
             "host_run_id": host_run.run_id,
             "added_entries": added,
+            "confirmed_finding_count": len(findings),
+            "technology_count": len(technologies),
+            "reason": distill_reason,
         },
     )
     return added, event

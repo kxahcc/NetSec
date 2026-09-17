@@ -71,6 +71,41 @@ def test_distill_writes_pattern_and_payload_candidates(tmp_store, monkeypatch):
     assert learned_path.is_file()
 
 
+def test_a_zero_distillation_says_why(tmp_store, monkeypatch):
+    """F52: both live runs recorded ``added_entries: 0`` and nothing else."""
+
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+    from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore
+    from netsec_control_plane.app_helpers import _distill_evidence_learned_pass
+
+    store = InMemoryControlPlaneStore()
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-learn", root_domains=("example.test",))
+    )
+    host_run = _Run()
+    host_run.run_id = "run-learn"
+    host_run.mission_id = ""
+    host_run.conversation_id = ""
+    host_run.graph_run_id = ""
+    added, event = _distill_evidence_learned_pass(
+        store=store,
+        engagement_id="eng-learn",
+        host_run=host_run,
+        events=(),
+    )
+    assert added == 0
+    assert event is not None
+    payload = event.payload
+    # The zero is explained, and the facts behind it are on the record.
+    assert payload["confirmed_finding_count"] == 0
+    assert "nothing to distil" in payload["reason"]
+
+
 def test_evidence_learned_rows_only_approved(tmp_store):
     entries = [
         {"entry_id": "e1", "kind": "pattern", "component": "apache", "versions": ["2.4.25"], "category": "sqli", "cwe": "CWE-89", "status": "candidate"},
