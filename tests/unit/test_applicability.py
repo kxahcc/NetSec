@@ -288,3 +288,64 @@ def test_a_turn_that_ignores_the_asked_applicability_units_is_an_incomplete_cont
         task=task,
     )
     assert answered["status"] == "completed", "a recorded judgement is not deferred"
+
+
+def test_the_applicability_ask_is_part_of_the_turn_s_output_contract() -> None:
+    """F78 (r22 2026-09-17): the platform deferred 35 turns for a field its own
+    contract never named, so the model kept answering the contract it was given.
+    Whatever the platform enforces has to be in the contract it sends."""
+
+    from netsec_control_plane.runner_helpers import _initial_messages_parts
+
+    gaps = {
+        "request": "请为每个输入单元给出 applicability_records",
+        "unreviewed_units": [
+            {"endpoint": "http://h/item", "location": "query", "name": "id"},
+            {"endpoint": "http://h/upload", "location": "upload", "name": "file"},
+        ],
+        "unreviewed_unit_count": 2,
+    }
+    task = {
+        "worker_kind": "web_surface",
+        "task_id": "task-applicability-contract",
+        "title": "Map the surface",
+        "objective": "Judge which classes each unit can carry.",
+        "metadata": {
+            "stage_guidance": {"feedback": "", "workbench": {"coverage_gaps": gaps}}
+        },
+    }
+
+    messages, dynamic_messages = _initial_messages_parts(
+        envelope={"response_language": "en-US", "engagement_id": "eng-1"},
+        task=task,
+    )
+    blob = "\n".join(
+        str(item.get("content") or "") for item in (*messages, *dynamic_messages)
+    )
+
+    assert "本轮输出契约追加字段（必填）" in blob
+    assert "`applicability_records`" in blob
+
+
+def test_a_target_without_unreviewed_units_is_not_asked() -> None:
+    from netsec_control_plane.runner_helpers import _initial_messages_parts
+
+    task = {
+        "worker_kind": "web_surface",
+        "task_id": "task-no-gaps",
+        "title": "Map the surface",
+        "objective": "Nothing to judge.",
+        "metadata": {
+            "stage_guidance": {"feedback": "", "workbench": {"coverage_gaps": {}}}
+        },
+    }
+
+    messages, dynamic_messages = _initial_messages_parts(
+        envelope={"response_language": "en-US", "engagement_id": "eng-1"},
+        task=task,
+    )
+    blob = "\n".join(
+        str(item.get("content") or "") for item in (*messages, *dynamic_messages)
+    )
+
+    assert "本轮输出契约追加字段" not in blob

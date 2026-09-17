@@ -3190,19 +3190,38 @@ def _initial_messages_parts(
                         "缺口样例（端点/位置/字段，供你构造探针）："
                         + _json.dumps(samples[:5], ensure_ascii=False)[:1200]
                     )
-                if coverage_gaps.get("unreviewed_unit_count"):
+            # F78 (r22): the applicability ask is driven by its *own* reading.
+            # It used to sit inside the coverage-work-order branch
+            # (``untried_classes`` and ``orders``), so a run with unreviewed
+            # units but no open work order was never asked to judge them -- r22
+            # recorded 50 unreviewed units and zero model-authored records while
+            # the instruction to produce them hung behind two false conditions.
+            if isinstance(coverage_gaps, dict) and coverage_gaps.get("unreviewed_unit_count"):
+                import json as _json
+
+                guidance_lines.append(
+                    f"未判读单元：{coverage_gaps['unreviewed_unit_count']} 个输入单元还没有适用性判读。"
+                    "**请对下面列出的每一个单元逐条给出 applicability_records（同一 endpoint/method/location/name 逐字回显），"
+                    "给出多少条就要覆盖多少单元；只判读一部分会被判为契约未完成并重试。**"
+                    + str(coverage_gaps.get("request") or "")
+                )
+                unreviewed = coverage_gaps.get("unreviewed_units") or []
+                if unreviewed:
                     guidance_lines.append(
-                        f"未判读单元：{coverage_gaps['unreviewed_unit_count']} 个输入单元还没有适用性判读。"
-                        "**请对上面列出的每一个单元逐条给出 applicability_records（同一 endpoint/method/location/name 逐字回显），"
-                        "给出多少条就要覆盖多少单元；只判读一部分会被判为契约未完成并重试。**"
-                        + str(coverage_gaps.get("request") or "")
+                        "未判读样例："
+                        + _json.dumps(unreviewed[:3], ensure_ascii=False)[:600]
                     )
-                    unreviewed = coverage_gaps.get("unreviewed_units") or []
-                    if unreviewed:
-                        guidance_lines.append(
-                            "未判读样例："
-                            + _json.dumps(unreviewed[:3], ensure_ascii=False)[:600]
-                        )
+                # F78 (r22): the ask lived only in this guidance text while the
+                # turn's declared output contract never named the field, so the
+                # model kept answering the contract it was given and the run
+                # burned 35 "applicability_records_missing" deferrals / 24
+                # re-asks without ever producing one record.  A requirement the
+                # platform enforces has to be part of the contract it sends.
+                guidance_lines.append(
+                    "**本轮输出契约追加字段（必填）**：`applicability_records` —— 对上列每个单元一条，"
+                    "字段 endpoint/method/location/name（逐字回显）/classes/basis/narrowed/reason。"
+                    "缺这个字段＝本轮契约未完成，会被自动重试。"
+                )
             # Skill contract (review 06 §4.1): the model states what it was
             # required/recommended/loaded/rejected for this turn.  The platform
             # deliberately does not pick skills on the model's behalf.
