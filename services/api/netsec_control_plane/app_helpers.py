@@ -13897,6 +13897,8 @@ def _build_llm_hypothesis_proposer_from_model_config(
                     "class": "vulnerability class token, e.g. sqli / command_execution / file_inclusion / xss",
                     "claim": "what you suspect, in one sentence",
                     "why": "the observation or technology that makes it plausible",
+                    "risk": "critical | high | medium | low -- your call for disposing of this "
+                    "unit first, with the why above as its basis",
                     "evidence_criteria": ["what would have to be observed to accept it"],
                 }
             ]
@@ -13907,8 +13909,11 @@ def _build_llm_hypothesis_proposer_from_model_config(
             "points it extracted.\n"
             "Propose the vulnerability hypotheses worth testing, most promising first "
             "(at most 12). Each hypothesis must name one of the observed endpoints, a "
-            "vulnerability class, and what you would have to observe to accept it. Do "
-            "not propose anything about a unit that is not in the lists.\n"
+            "vulnerability class, and what you would have to observe to accept it. Also "
+            "rate the unit: `risk` is critical / high / medium / low and is what the "
+            "mapping layer ranks its target set on, so say why in `why` -- do not leave "
+            "it out, and do not rate a unit you have no basis for. Do not propose "
+            "anything about a unit that is not in the lists.\n"
             "Return strict JSON only, without markdown.\n\n"
             f"observed_endpoints: {json.dumps(endpoints, ensure_ascii=False)}\n"
             f"observed_inputs: {json.dumps(inputs, ensure_ascii=False, sort_keys=True)}\n"
