@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HOST_GRAPH = ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "host_stage_graph.py"
 BRIDGE = ROOT / "services" / "api" / "netsec_control_plane" / "agent_framework_bridge.py"
 SEMANTICS = ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "graph_semantics.py"
+GLOBAL_GRAPH = ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "langgraph_backend.py"
 
 # The only Host transitions allowed to consult a model, and the only top-level
 # nodes allowed to route semi-autonomously.
@@ -102,6 +103,67 @@ def test_every_host_route_parks_before_it_decides() -> None:
             without_guard.append(node.name)
 
     assert not without_guard, f"Host routes that do not check the waiting state first: {without_guard}"
+
+
+def test_the_global_routing_table_names_exactly_the_nodes_that_ask_a_model() -> None:
+    """F61 (AS-1): who asks the model is pinned by the routing table itself.
+
+    The Host side has this guard (only the three declared transitions call the
+    guarded router); the global side only pinned the *allow-list contents*, so a
+    router could start consulting the model -- or the list could grow a node
+    nobody asks -- without a test noticing.  The source of truth for "which node
+    uses which router" is the ``conditional_routes`` table in the backend, and the
+    answer must be exactly ``MODEL_ROUTABLE_NODES``.
+    """
+
+    from netsec_agent_framework.graph_semantics import MODEL_ROUTABLE_NODES
+
+    tree = ast.parse(GLOBAL_GRAPH.read_text(encoding="utf-8-sig"))
+    routes: dict[str, str] = {}
+    for node in tree.body:
+        if not isinstance(node, ast.FunctionDef):
+            continue
+        for child in ast.walk(node):
+            if not isinstance(child, ast.Assign) or not isinstance(child.value, ast.Dict):
+                continue
+            if not any(
+                isinstance(target, ast.Name) and target.id == "conditional_routes"
+                for target in child.targets
+            ):
+                continue
+            for key, value in zip(child.value.keys, child.value.values):
+                if isinstance(key, ast.Constant) and isinstance(value, ast.Name):
+                    routes[str(key.value)] = value.id
+    assert routes, "the routing table is gone"
+
+    functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+
+    def _asks_the_model(function_name: str) -> bool:
+        node = functions.get(function_name)
+        assert node is not None, f"router {function_name} is declared but not defined"
+        return any(
+            isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Name)
+            and call.func.id == "_maybe_model_route"
+            for call in ast.walk(node)
+        )
+
+    asking = {node_id for node_id, router in routes.items() if _asks_the_model(router)}
+    assert asking == set(MODEL_ROUTABLE_NODES), (
+        f"routers that ask the model: {sorted(asking)}; declared: {sorted(MODEL_ROUTABLE_NODES)}"
+    )
+    # Every other declared router is deterministic: say so explicitly so a new one
+    # cannot slip in without a decision.
+    deterministic = sorted(node_id for node_id in routes if node_id not in asking)
+    assert deterministic == [
+        "asm_depth_assessment",
+        "asset_review",
+        "host_pentest",
+        "stage1_summary",
+        "target_selection",
+        "web_asset_discovery",
+        "web_surface_assessment",
+    ], deterministic
 
 
 def test_the_global_allow_list_names_only_true_branch_points() -> None:
