@@ -698,6 +698,7 @@ __all__ = [
     '_build_llm_intake_router_from_model_config',
     '_build_llm_graph_router_from_model_config',
     '_build_llm_obligation_selector_from_model_config',
+    '_build_llm_hypothesis_proposer_from_model_config',
     '_load_json_object_from_model_content',
     '_require_configured_model_role',
     '_agent_is_descendant',
@@ -13730,6 +13731,59 @@ def _build_llm_graph_router_from_model_config(
         return proposal
 
     return route
+
+
+def _build_llm_hypothesis_proposer_from_model_config(
+    model_config_store: LocalModelConfigStore,
+) -> Callable[[Mapping[str, Any]], dict[str, Any]] | None:
+    """Ask the model what is worth testing on the surface the run has observed.
+
+    Mapping obligations close as soon as a unit is seen, so a ledger of those alone
+    finishes without examining a vulnerability class.  This is the second legal source
+    of obligations: leads the model raises over the observed endpoints and inputs, each
+    naming a unit, a class and why.  The platform keeps only the ones that name a unit
+    it actually observed and a class from the protocol vocabulary.
+    """
+
+    base_router = _build_llm_intake_router_from_model_config(model_config_store)
+    if base_router is None:
+        return None
+
+    def propose(units: Mapping[str, Any]) -> dict[str, Any]:
+        endpoints = [str(item) for item in (units.get("endpoints") or ())]
+        inputs = [dict(item) for item in (units.get("inputs") or ()) if isinstance(item, Mapping)]
+        if not endpoints and not inputs:
+            return {}
+        schema_hint = {
+            "hypotheses": [
+                {
+                    "target": "one of the observed endpoints",
+                    "class": "vulnerability class token, e.g. sqli / command_execution / file_inclusion / xss",
+                    "claim": "what you suspect, in one sentence",
+                    "why": "the observation or technology that makes it plausible",
+                    "evidence_criteria": ["what would have to be observed to accept it"],
+                }
+            ]
+        }
+        prompt = (
+            "You are the supervisor of an authorized penetration test. Below is the "
+            "surface this run has already observed: endpoints it fetched and input "
+            "points it extracted.\n"
+            "Propose the vulnerability hypotheses worth testing, most promising first "
+            "(at most 12). Each hypothesis must name one of the observed endpoints, a "
+            "vulnerability class, and what you would have to observe to accept it. Do "
+            "not propose anything about a unit that is not in the lists.\n"
+            "Return strict JSON only, without markdown.\n\n"
+            f"observed_endpoints: {json.dumps(endpoints, ensure_ascii=False)}\n"
+            f"observed_inputs: {json.dumps(inputs, ensure_ascii=False, sort_keys=True)}\n"
+        )
+        try:
+            payload = base_router(prompt, schema_hint) or {}
+        except Exception:  # noqa: BLE001 - a failed proposal is a recorded reason
+            return {}
+        return payload if isinstance(payload, dict) else {}
+
+    return propose
 
 
 def _build_llm_obligation_selector_from_model_config(

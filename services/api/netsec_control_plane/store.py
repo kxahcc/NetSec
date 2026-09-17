@@ -51,6 +51,7 @@ _DEFAULT_VIEW_PAYLOAD_TYPES: frozenset[str] = frozenset(
         "agent_framework.graph_run",
         "agent_framework.service_handler_executed",
         "agent_runtime.web_assessment_committed",
+        "agent_runtime.hypotheses_proposed",
         "agent_context.knowledge_selected",
         "agent_context.skills_selected",
         "operator_intake.plan_committed",

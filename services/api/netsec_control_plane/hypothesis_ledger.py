@@ -37,9 +37,23 @@ def _body(payload: Any) -> Mapping[str, Any]:
     return nested if isinstance(nested, Mapping) else payload
 
 
+def _event_payload(event: Any) -> Any:
+    """The payload of an event, whether it arrives as a record or as a raw document.
+
+    The store hands over ``AgentEvent`` records; the offline replay tools read the same
+    events back as plain mappings.  Reading only the attribute made every hypothesis
+    invisible to the tools (and to any test that used mappings), which is exactly the
+    shape of "the reading exists and nobody sees it".
+    """
+
+    if isinstance(event, Mapping):
+        return event.get("payload")
+    return getattr(event, "payload", None)
+
+
 def _iter_hypotheses(events: Iterable[Any]) -> Iterable[Mapping[str, Any]]:
     for event in events or ():
-        body = _body(getattr(event, "payload", None))
+        body = _body(_event_payload(event))
         metadata = body.get("metadata") if isinstance(body.get("metadata"), Mapping) else {}
         for container in (body, metadata):
             for item in container.get("agent_hypotheses") or ():

@@ -7,7 +7,7 @@ import json
 from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-from typing import Any, Callable, Literal, Sequence
+from typing import Any, Callable, Literal, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -1045,7 +1045,9 @@ def run_engagement_agent_graph(
     model_routing_enabled: bool = False,
     model_route_fn: Callable[[str, dict[str, Any], tuple[str, ...]], str] | None = None,
     obligation_selector_fn: Callable[[Sequence[Any]], Any] | None = None,
+    hypothesis_proposer_fn: Callable[[Mapping[str, Any]], Any] | None = None,
 ) -> EngagementAgentGraphRunResponse:
+    """Run one graph generation for an engagement."""
     if request.handler_mode == "production_plan":
         _auto_resolve_candidate_assets(store, engagement_id, actor=request.actor_id)
     state = build_engagement_agent_framework_state_from_store(
@@ -1082,6 +1084,7 @@ def run_engagement_agent_graph(
             store=store,
             engagement_id=engagement_id,
             model_hook=obligation_selector_fn,
+            hypothesis_hook=hypothesis_proposer_fn,
             handoff_fn=host_handoff_fn,
             actor=request.actor_id,
             reason=request.reason,
@@ -1303,12 +1306,43 @@ def _with_obligation_close_gate(
     return guarded
 
 
+def _propose_hypotheses_once(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    model_hook: Callable[[Mapping[str, Any]], Any] | None,
+    actor: str,
+) -> dict[str, Any]:
+    """Raise the model's leads over the observed surface -- once per engagement.
+
+    Bounded on purpose: the proposals are recorded as ``agent_hypotheses`` and the
+    hypothesis ledger keys them by target+class, so asking again would either repeat
+    the same facts or invent new ones on every tick.  A reading is returned in all
+    cases, including the ticks that did nothing and why.
+    """
+
+    from .hypothesis_ledger import ledger_from_events as hypothesis_ledger_from_events
+    from .obligation_hypotheses import propose_hypotheses
+
+    events = tuple(store.list_events(engagement_id))
+    if hypothesis_ledger_from_events(events).records:
+        return {"recorded": 0, "reason": "hypotheses_already_proposed"}
+    return propose_hypotheses(
+        store=store,
+        engagement_id=engagement_id,
+        model_hook=model_hook,
+        actor=actor,
+        events=events,
+    )
+
+
 def _with_obligation_roles(
     caller: Callable[[Any, NetSecAgentGlobalState], Any],
     *,
     store: ControlPlaneStore,
     engagement_id: str,
     model_hook: Callable[[Sequence[Any]], Any] | None = None,
+    hypothesis_hook: Callable[[Mapping[str, Any]], Any] | None = None,
     handoff_fn: Callable[[tuple[str, ...], str, str], tuple[str, ...]] | None = None,
     actor: str = "agent_worker",
     reason: str = "",
@@ -1333,10 +1367,27 @@ def _with_obligation_roles(
         if canonical_graph_spec().graph_id != "netsec-v2-obligation-graph":
             return caller(call, global_state)
         role = str(getattr(call, "graph_node_id", "") or "")
-        if role not in {"decide", "prove"}:
+        if role not in {"enumerate", "decide", "prove"}:
             return caller(call, global_state)
 
         ledger = obligation_ledger_from_events(store.list_events(engagement_id))
+        if role == "enumerate":
+            # Observations first (the surface lane), then the model's leads over what it
+            # just saw: a ledger of mapping facts alone closes without examining a single
+            # vulnerability class.
+            result = caller(call, global_state)
+            reading = _propose_hypotheses_once(
+                store=store,
+                engagement_id=engagement_id,
+                model_hook=hypothesis_hook,
+                actor=actor,
+            )
+            state_patch = dict(getattr(result, "state_patch", None) or {})
+            state_patch["metadata"] = {
+                **(state_patch.get("metadata") or {}),
+                "obligation_hypotheses": reading,
+            }
+            return result.model_copy(update={"state_patch": state_patch})
         if role == "decide":
             patch = decide_patch(ledger, model_hook=model_hook)
             return AgentGraphServiceResult(
