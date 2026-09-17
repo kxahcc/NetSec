@@ -2429,6 +2429,24 @@ class AgentWorkerDaemon:
             for row in rows
         ):
             return
+        # F66 (I-A at engagement level): a settle means *nobody will drive*
+        # whatever is still on the board.  r21 settled its pool while 169 tasks
+        # were still ready/deferred/blocked; nothing ever touched them again and
+        # the board read as "work waiting for a driver" for the rest of the
+        # project's life.  Close them here first, one auditable event each, so
+        # "settled" and "no open work" are the same statement.
+        leftovers = [
+            row
+            for row in rows
+            if str(row.get("status") or "").strip().lower()
+            not in {"completed", "failed", "cancelled"}
+        ]
+        if leftovers:
+            self._close_terminal_leftovers(
+                client,
+                engagement_id=engagement_id,
+                rows=leftovers,
+            )
         self._completed_pool_settled.add(engagement_id)
         try:
             client.put_json(
@@ -2449,6 +2467,49 @@ class AgentWorkerDaemon:
             )
         except Exception:  # noqa: BLE001 - retry the settle on a later poll.
             self._completed_pool_settled.discard(engagement_id)
+
+    def _close_terminal_leftovers(
+        self,
+        client: Any,
+        *,
+        engagement_id: str,
+        rows: list[dict[str, Any]],
+    ) -> None:
+        """Close the work a settled engagement will never drive (F66, I-A).
+
+        The sweep is deliberately *not* exempting closure tasks here: the pool
+        is being disabled, so "a closure task may still run" is exactly the
+        assumption r21 disproved (178 retries minted over ~12 hours, 154 still
+        ready).  Each close is one auditable event carrying the reason.
+        """
+
+        for row in rows:
+            task_id = str(row.get("task_id") or "")
+            if not task_id:
+                continue
+            try:
+                client.post_json(
+                    (
+                        f"/engagements/{quote(engagement_id, safe='')}"
+                        f"/agent-runtime/tasks/{quote(task_id, safe='')}:update"
+                    ),
+                    {
+                        "actor_id": "embedded_agent_worker",
+                        "status": "cancelled",
+                        "next_action": (
+                            "closed because the engagement settled: nothing will drive this task"
+                        ),
+                        "metadata": {
+                            "terminal_closure": True,
+                            "terminal_closure_reason": "engagement_settled",
+                        },
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 - a failed close is retried next poll
+                print(
+                    f"[daemon] terminal-closure {task_id}: {type(exc).__name__}: {exc}",
+                    flush=True,
+                )
 
     def _watch_unclaimed_ready_tasks(
         self,

@@ -37,6 +37,7 @@ from .agent_runtime import (
     AgentRuntimeWorkerReportRequest,
     AgentRuntimeWorkerReportResponse,
     claimable_task_from_snapshot,
+    engagement_is_settled,
     live_automatic_retry_for,
     task_from_retry_request,
     task_with_heartbeat,
@@ -859,6 +860,13 @@ def register_engagement_agent_runtime_routes(
         source_run_id = str(getattr(source, "host_run_id", "") or "")
         if source_run_id:
             assert_host_run_accepts_new_tasks(active_store, engagement_id, source_run_id)
+        elif engagement_is_settled(active_store.list_events(engagement_id)):
+            # F66 (I-B, engagement scope): a settled engagement has no driver,
+            # so retrying unbound work would only mint another orphan.
+            raise ContractViolation(
+                f"engagement {engagement_id} is settled: enable the worker pool "
+                "(or continue a session) before retrying work"
+            )
         # F65: an *automatic* retry must be idempotent per source task.  The
         # watchdog retries an undriven closure task once -- but the retry itself is
         # a new task id, the next poll sees *that* task as undriven, and so on:

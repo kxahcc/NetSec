@@ -178,6 +178,7 @@ from .agent_runtime import (
     AgentRuntimeWorkerReportRequest,
     build_agent_runtime_snapshot,
     build_runtime_explicit_tasks,
+    engagement_is_settled,
     task_from_create_request,
     task_with_release,
     sweep_expired_task_leases,
@@ -21547,6 +21548,15 @@ def create_app(
         if request.host_run_id:
             runtime.active_host_scheduler.assert_accepts_new_tasks(
                 engagement_id, request.host_run_id
+            )
+        elif engagement_is_settled(runtime.active_store.list_events(engagement_id)):
+            # F66 (I-B, engagement scope): once the daemon settles a finished
+            # engagement, unbound work may not be minted again.  r21 grew from a
+            # clean settle to 169 open tasks this way (retries carry no
+            # host_run_id).  Re-enabling the pool is the explicit way back.
+            raise ContractViolation(
+                f"engagement {engagement_id} is settled: enable the worker pool "
+                "(or continue a session) before creating work"
             )
         flow_state = _build_flow_state(
             engagement_id,

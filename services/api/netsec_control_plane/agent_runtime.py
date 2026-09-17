@@ -2504,6 +2504,36 @@ def open_tasks_for_run(
     )
 
 
+_SETTLED_NOTES_PREFIX = "Settled automatically"
+
+
+def engagement_is_settled(events: tuple[AgentEvent, ...]) -> bool:
+    """True while the newest worker-pool policy is the automatic settle (F66).
+
+    The daemon settles a finished engagement by disabling the pool with the
+    note "Settled automatically ...".  From that moment nothing may create
+    unbound work again until an explicit action re-enables the pool (or
+    resumes a session).  r21 is why: the settle stood, and the board still grew
+    to 169 open tasks because every write path ignored it.
+
+    Only the newest ``worker_pool_configured`` payload counts, so re-enabling
+    the pool clears the state with no extra bookkeeping.
+    """
+
+    latest: dict[str, Any] | None = None
+    for event in events:
+        if str(event.event_type or "") != "agent_runtime.worker_pool_configured":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        policy = payload.get("policy") if isinstance(payload.get("policy"), dict) else {}
+        latest = dict(policy)
+    if not latest:
+        return False
+    if bool(latest.get("enabled")):
+        return False
+    return str(latest.get("notes") or "").startswith(_SETTLED_NOTES_PREFIX)
+
+
 def _expire_stale_task_leases(
     tasks: tuple[AgentRuntimeTask, ...],
     *,

@@ -150,6 +150,51 @@ def test_a_terminal_host_run_rejects_new_tasks() -> None:
     assert run_id in str(raised.value)
 
 
+def test_a_settled_engagement_rejects_unbound_work() -> None:
+    """I-B at engagement scope: after the settle, unbound work may not grow.
+
+    r21's board went from a clean settle to 169 open tasks because the retries
+    carry no ``host_run_id`` and every write path ignored the settled state.
+    """
+
+    from fastapi.testclient import TestClient
+
+    from netsec_control_plane import create_app
+
+    client = TestClient(create_app())
+    engagement_id = f"eng-settled-{uuid4().hex[:8]}"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    store = client.app.state.store
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.worker_pool_configured",
+        actor="embedded_agent_worker",
+        payload={
+            "schema_version": "netsec.agent_runtime_worker_pool/1",
+            "policy": {
+                "enabled": False,
+                "paused": False,
+                "notes": "Settled automatically. Enable the pool again to continue.",
+            },
+            "reason": "engagement completed: every Host run is terminal",
+        },
+    )
+
+    response = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "host_pentest",
+            "title": "unbound work after the settle",
+            "objective": "Must be refused: the engagement is settled.",
+            "worker_kind": "host_pentest",
+            "actor_id": "operator",
+        },
+    )
+
+    assert response.status_code >= 400, response.text
+    assert "settled" in response.text
+
+
 def test_the_task_api_refuses_work_for_a_terminal_host_run() -> None:
     """I-B wiring: the HTTP write path asks the same guard."""
 

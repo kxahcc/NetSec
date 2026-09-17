@@ -69,6 +69,51 @@ def test_pool_is_not_settled_while_real_work_or_a_report_is_pending() -> None:
     assert client.puts == []
 
 
+def test_settling_closes_the_leftovers_it_will_never_drive() -> None:
+    """F66 (I-A at engagement level).
+
+    r21 settled its pool while 169 tasks were still ready/deferred/blocked and
+    nothing ever drove them again.  A settle already means "no claimable work
+    left", so the board must be closed at the same moment -- one auditable
+    event per task, with the reason attached.
+    """
+
+    daemon = _daemon()
+    client = _RecordingClient()
+    tasks = (
+        {
+            "task_id": "retry.l4_control.l4_control.aaa",
+            "status": "deferred",
+            "worker_kind": "host_pentest",
+            "metadata": {"automatic_retry": True},
+        },
+        {
+            "task_id": "retry.l4_control.l4_control.bbb",
+            "status": "waiting_agent",
+            "worker_kind": "host_pentest",
+            "metadata": {"automatic_retry": True},
+        },
+        {
+            "task_id": "task.evidence.judge.eng-9",
+            "status": "blocked",
+            "worker_kind": "evidence_judge",
+            "metadata": {},
+        },
+    )
+
+    daemon._settle_completed_engagement_pool(client, engagement_id="eng-9", tasks=tasks)
+
+    closed = [payload for path, payload in client.posts if path.endswith(":update")]
+    assert {payload["status"] for payload in closed} == {"cancelled"}
+    assert all(payload["metadata"]["terminal_closure"] is True for payload in closed)
+    assert all(
+        payload["metadata"]["terminal_closure_reason"] == "engagement_settled"
+        for payload in closed
+    )
+    assert len(closed) == len(tasks)
+    assert client.puts and client.puts[0][1]["enabled"] is False
+
+
 def test_a_running_task_without_a_live_lease_is_closed_on_a_finished_project() -> None:
     """r13 (2026-09-16): the attack_correlator task stayed ``running`` after its
     worker released the lease and never reported a verdict, so a structurally
