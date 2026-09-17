@@ -48,6 +48,7 @@ from .agent_conversations import (
     AgentRuntimeSessionArchiveResponse,
 )
 from .http_exchanges import exchange_from_envelope
+from .host_scheduler import assert_host_run_accepts_new_tasks
 from .mission_identity import (
     graph_run_id_for,
     runtime_conversation_id,
@@ -852,6 +853,12 @@ def register_engagement_agent_runtime_routes(
         source = next((item for item in snapshot.tasks if item.task_id == task_id), None)
         if source is None:
             raise ContractViolation(f"unknown agent runtime task {task_id}")
+        # F66 (I-B): a retry is a new task, so it may not be minted for a Host
+        # run that is already terminal.  This is the path the watchdog used to
+        # breed ``retry.report_writer.*`` generations on r21.
+        source_run_id = str(getattr(source, "host_run_id", "") or "")
+        if source_run_id:
+            assert_host_run_accepts_new_tasks(active_store, engagement_id, source_run_id)
         # F65: an *automatic* retry must be idempotent per source task.  The
         # watchdog retries an undriven closure task once -- but the retry itself is
         # a new task id, the next poll sees *that* task as undriven, and so on:

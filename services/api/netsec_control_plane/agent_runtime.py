@@ -2444,6 +2444,66 @@ def build_runtime_explicit_tasks(
     return _apply_task_runtime_events(existing, events=events)
 
 
+def _lightweight_context_window() -> AgentRuntimeContextWindow:
+    """The smallest valid context window: the projection only needs the shape."""
+
+    return AgentRuntimeContextWindow(
+        schema_version="netsec.agent_context_window/1",
+        strategy="lightweight",
+        max_context_tokens=1,
+        estimated_input_tokens=0,
+        retained_tokens=0,
+        compressed_tokens=0,
+        raw_item_count=0,
+        retained_item_count=0,
+        compressed_item_count=0,
+        overflow_state="ok",
+        pinned_refs=(),
+        sections=(),
+    )
+
+
+def open_tasks_for_run(
+    *,
+    engagement_id: str,
+    events: tuple[AgentEvent, ...],
+    host_run_id: str,
+) -> tuple[AgentRuntimeTask, ...]:
+    """Tasks owned by one Host run that are still open (F66, invariant I-A).
+
+    r21 (2026-09-16) closed the run at 14:46 and kept minting
+    ``retry.report_writer.*`` tasks until 02:33 the next day -- 178 of them.
+    Two rules were missing; this helper serves the first one: *a run may not
+    read as finished while work it owns is open.*
+
+    The projection is the same state machine the runtime board uses
+    (:func:`build_runtime_explicit_tasks`), so the scheduler's closure check
+    cannot drift from what the operator sees.  Projection-only rows (derived
+    supervisor/plan rows) are not work and are excluded.
+
+    Note (r22 evidence): graph-materialised Host stage node tasks can still sit
+    ``planned``/``ready`` while LangGraph drives them, so callers must decide
+    *which* open tasks block a terminal transition; the helper reports them all
+    and lets the caller classify.
+    """
+
+    if not host_run_id:
+        return ()
+    tasks = build_runtime_explicit_tasks(
+        engagement_id=engagement_id,
+        events=events,
+        current_phase="host_pentest",
+        context_window=_lightweight_context_window(),
+    )
+    return tuple(
+        task
+        for task in tasks
+        if str(getattr(task, "host_run_id", "") or "") == host_run_id
+        and str(getattr(task, "status", "") or "") not in _TERMINAL_TASK_STATUSES
+        and not _task_is_projection_only(task)
+    )
+
+
 def _expire_stale_task_leases(
     tasks: tuple[AgentRuntimeTask, ...],
     *,

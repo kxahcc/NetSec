@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict
 
 from netsec_v2_contracts import ContractViolation, HostRunRecord, HostRunStatus
 
+from .agent_runtime import open_tasks_for_run
 from .store import ControlPlaneStore
 
 
@@ -410,6 +411,17 @@ class HostRunScheduler:
                 f"host run {run_id} cannot complete before execution starts: {record.status.value}"
             )
         now = utc_now()
+        # F66 invariant I-A: a terminal run leaves no open work behind.  The
+        # graph has reached its terminal node, so nothing is left to drive the
+        # tasks this run still owns: closing them here (with a reason, one
+        # event each) is what makes "terminal" and the task board agree.
+        # r21 instead left 154 ``ready`` retries on the board for ~12 hours.
+        terminal_closure_ids = self._close_run_owned_tasks(
+            engagement_id,
+            run_id,
+            actor=actor,
+            reason="terminal_closure",
+        )
         updated = record.model_copy(
             update={
                 "status": HostRunStatus.SUCCEEDED,
@@ -428,11 +440,60 @@ class HostRunScheduler:
                 "execution_backend": record.execution_backend,
                 "graph_entrypoint": record.graph_entrypoint,
                 "message": message,
+                "terminal_closure_task_ids": list(terminal_closure_ids),
+                "terminal_closure_reason": "terminal_closure",
                 **dict(metadata or {}),
             },
         )
         self._chain_advance_after_completion(engagement_id, updated_record)
         return updated_record
+
+    def _close_run_owned_tasks(
+        self,
+        engagement_id: str,
+        run_id: str,
+        *,
+        actor: str,
+        reason: str,
+    ) -> tuple[str, ...]:
+        """Close every task the run still owns (F66 invariant I-A)."""
+
+        open_tasks = open_tasks_for_run(
+            engagement_id=engagement_id,
+            events=self.store.list_events(engagement_id),
+            host_run_id=run_id,
+        )
+        closed: list[str] = []
+        for task in open_tasks:
+            self.store.append_event(
+                engagement_id,
+                event_type="agent_runtime.task_updated",
+                actor=actor,
+                run_id=run_id,
+                payload={
+                    "task_id": task.task_id,
+                    "update": {
+                        "status": "cancelled",
+                        "next_action": (
+                            f"closed because host run {run_id} reached its terminal state "
+                            f"({reason})"
+                        ),
+                        "metadata": {
+                            "terminal_closure": True,
+                            "terminal_closure_reason": reason,
+                            "terminal_closure_run_id": run_id,
+                            "terminal_closure_previous_status": task.status,
+                        },
+                    },
+                },
+            )
+            closed.append(task.task_id)
+        return tuple(closed)
+
+    def assert_accepts_new_tasks(self, engagement_id: str, host_run_id: str) -> HostRunRecord:
+        """F66 invariant I-B; see :func:`assert_host_run_accepts_new_tasks`."""
+
+        return assert_host_run_accepts_new_tasks(self.store, engagement_id, host_run_id)
 
     def publish_chain_artifact(
         self,
@@ -596,6 +657,38 @@ def _checkpoint_ids_from_value(value: Any, *, depth: int = 0) -> list[str]:
 
 def _is_terminal(status: HostRunStatus) -> bool:
     return status in {HostRunStatus.SUCCEEDED, HostRunStatus.FAILED, HostRunStatus.CANCELLED}
+
+
+def assert_host_run_accepts_new_tasks(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    host_run_id: str,
+) -> HostRunRecord | None:
+    """F66 invariant I-B: a terminal Host run accepts no new work.
+
+    r21 (2026-09-16) reached terminal state at 14:46 and kept minting
+    ``retry.report_writer.*`` tasks until 02:33 the next day -- 178 of them,
+    154 still ``ready``.  Every write path that can bind work to a run (the
+    task API, the retry/watchdog dispatch) asks this first; the only legal way
+    back is an explicit "reopen the run" action.
+
+    An id that names no run of this engagement is *not* this rule's business
+    (whether such a task should exist at all is a separate question), so the
+    guard returns ``None`` instead of inventing a rejection.
+    """
+
+    record = next(
+        (run for run in store.list_host_runs(engagement_id) if run.run_id == host_run_id),
+        None,
+    )
+    if record is None:
+        return None
+    if _is_terminal(record.status):
+        raise ContractViolation(
+            f"host run {host_run_id} is already terminal ({record.status.value}): "
+            "no new task may be created for it; reopen the run first"
+        )
+    return record
 
 
 def _host_run_dir(record: HostRunRecord) -> Path | None:

@@ -1,0 +1,200 @@
+"""A terminal Host run may not leave work behind (F66).
+
+Why this exists (r21, 2026-09-16): the run reached terminal state at 14:46 and
+kept minting ``retry.report_writer.*`` tasks until 02:33 the next day -- 178 of
+them, 154 still ``ready``.  Two rules were missing:
+
+* **I-A closure**: a run may not *declare* itself terminal while tasks that
+  belong to it are still non-terminal.  Leftovers must be closed explicitly
+  (``cancelled`` + a reason) or the run must stay open and say who can drive it.
+* **I-B no writes after terminal**: once a run is terminal, creating /
+  re-dispatching / retrying tasks for it must be rejected with a structured
+  reason.  The only legal path back is an explicit "reopen the run" action.
+
+The daemon's hygiene sweep already closes leftovers on a finished engagement,
+but it deliberately *exempts* closure tasks ("so they can still run").  Without
+these two rules that exemption is an unbounded leak: the exemption is only
+legitimate while the run is still open.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "skill-service"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowledge-service"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore  # noqa: E402
+from netsec_control_plane.agent_runtime import (  # noqa: E402
+    AgentRuntimeTaskCreateRequest,
+    open_tasks_for_run,
+    task_from_create_request,
+)
+from netsec_control_plane.host_scheduler import (  # noqa: E402
+    HostRunLaunch,
+    HostRunLaunchResult,
+    HostRunScheduler,
+)
+from netsec_v2_contracts import (  # noqa: E402
+    ContractViolation,
+    HostRunRecord,
+    HostRunStatus,
+    PentestHandoff,
+    PentestTarget,
+    RunIsolation,
+)
+
+
+class _RunningExecutor:
+    def start(self, record: HostRunRecord) -> HostRunLaunch:
+        return HostRunLaunch(result=HostRunLaunchResult(status=HostRunStatus.RUNNING))
+
+
+def _running_store() -> tuple[InMemoryControlPlaneStore, str, str]:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id=f"eng-terminal-{uuid4().hex[:8]}", root_domains=("example.test",))
+    )
+    namespace = f"host-terminal-{uuid4().hex[:8]}"
+    handoff = PentestHandoff(
+        handoff_id=f"handoff-{uuid4().hex[:8]}",
+        source_package_id="pkg-terminal-closure",
+        target=PentestTarget(asset_id="asset-1", host="www.example.test"),
+        approved_asset_ids=("asset-1",),
+        scope_snapshot=engagement.scope_snapshot,
+        run_isolation=RunIsolation(
+            run_namespace=namespace,
+            evidence_namespace="evidence-terminal-closure",
+            approval_queue_id="approval-terminal-closure",
+        ),
+    )
+    record = HostRunRecord(
+        run_id=namespace,
+        engagement_id=engagement.engagement_id,
+        handoff=handoff,
+    )
+    store.create_host_run(record, actor="operator")
+    scheduler = HostRunScheduler(store, executor=_RunningExecutor())
+    scheduler.start_host_run(engagement.engagement_id, record.run_id, actor="operator")
+    return store, engagement.engagement_id, record.run_id
+
+
+def _open_task_event(engagement_id: str, run_id: str) -> dict[str, object]:
+    task = task_from_create_request(
+        engagement_id=engagement_id,
+        current_phase="host_pentest",
+        request=AgentRuntimeTaskCreateRequest(
+            agent_role="host_pentest",
+            status="ready",
+            title="closure task the run never finished",
+            objective="Prove that a run cannot close while this task is open.",
+            worker_kind="host_pentest",
+            host_run_id=run_id,
+            actor_id="operator",
+        ),
+    )
+    return task.model_dump(mode="json")
+
+
+def test_a_terminal_run_closes_the_tasks_it_still_owns() -> None:
+    """I-A: terminal and the task board must agree -- leftovers are closed."""
+
+    store, engagement_id, run_id = _running_store()
+    task_id = _open_task_event(engagement_id, run_id)["task_id"]
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.task_created",
+        actor="operator",
+        payload={"task": _open_task_event(engagement_id, run_id)},
+    )
+    scheduler = HostRunScheduler(store, executor=_RunningExecutor())
+
+    completed = scheduler.complete_host_run(engagement_id, run_id, actor="agent_runtime")
+
+    assert completed.status is HostRunStatus.SUCCEEDED
+    completion = [e for e in store.list_events(engagement_id) if e.event_type == "host_run.completed"][-1]
+    assert completion.payload["terminal_closure_task_ids"] == [task_id]
+    # The reading that must be zero: no non-terminal task owned by a terminal run.
+    assert open_tasks_for_run(
+        engagement_id=engagement_id,
+        events=store.list_events(engagement_id),
+        host_run_id=run_id,
+    ) == ()
+    closures = [
+        event
+        for event in store.list_events(engagement_id)
+        if event.payload.get("update", {}).get("metadata", {}).get("terminal_closure")
+    ]
+    assert len(closures) == 1
+    assert closures[0].payload["update"]["status"] == "cancelled"
+
+
+def test_a_terminal_host_run_rejects_new_tasks() -> None:
+    """I-B: the write path refuses to bind work to a finished run."""
+
+    store, engagement_id, run_id = _running_store()
+    scheduler = HostRunScheduler(store, executor=_RunningExecutor())
+    scheduler.complete_host_run(engagement_id, run_id, actor="agent_runtime")
+
+    with pytest.raises(ContractViolation) as raised:
+        scheduler.assert_accepts_new_tasks(engagement_id, run_id)
+
+    assert "already terminal" in str(raised.value)
+    assert run_id in str(raised.value)
+
+
+def test_the_task_api_refuses_work_for_a_terminal_host_run() -> None:
+    """I-B wiring: the HTTP write path asks the same guard."""
+
+    from fastapi.testclient import TestClient
+
+    from netsec_control_plane import create_app
+
+    client = TestClient(create_app())
+    engagement_id = f"eng-terminal-api-{uuid4().hex[:8]}"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    store = client.app.state.store
+    engagement = store.get_engagement(engagement_id)
+    namespace = f"host-terminal-api-{uuid4().hex[:8]}"
+    handoff = PentestHandoff(
+        handoff_id=f"handoff-{uuid4().hex[:8]}",
+        source_package_id="pkg-terminal-api",
+        target=PentestTarget(asset_id="asset-1", host="www.example.test"),
+        approved_asset_ids=("asset-1",),
+        scope_snapshot=engagement.scope_snapshot,
+        run_isolation=RunIsolation(
+            run_namespace=namespace,
+            evidence_namespace="evidence-terminal-api",
+            approval_queue_id="approval-terminal-api",
+        ),
+    )
+    store.create_host_run(
+        HostRunRecord(
+            run_id=namespace,
+            engagement_id=engagement_id,
+            handoff=handoff,
+            status=HostRunStatus.SUCCEEDED,
+        ),
+        actor="operator",
+    )
+
+    response = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "host_pentest",
+            "title": "work for a finished run",
+            "objective": "Must be refused: the run is terminal.",
+            "worker_kind": "host_pentest",
+            "host_run_id": namespace,
+            "actor_id": "operator",
+        },
+    )
+
+    assert response.status_code >= 400, response.text

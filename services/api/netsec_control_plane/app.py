@@ -21541,6 +21541,13 @@ def create_app(
         request: AgentRuntimeTaskCreateRequest,
     ) -> AgentRuntimeMutationResponse:
         engagement = runtime.active_store.get_engagement(engagement_id)
+        # F66 (I-B): a task may not be bound to a Host run that is already
+        # terminal.  r21 minted 178 ``retry.report_writer.*`` tasks for a run
+        # that had been finished for ~12 hours because this path never asked.
+        if request.host_run_id:
+            runtime.active_host_scheduler.assert_accepts_new_tasks(
+                engagement_id, request.host_run_id
+            )
         flow_state = _build_flow_state(
             engagement_id,
             assets=runtime.active_store.list_assets(engagement_id),
