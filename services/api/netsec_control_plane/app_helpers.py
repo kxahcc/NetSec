@@ -700,6 +700,7 @@ __all__ = [
     '_build_llm_obligation_selector_from_model_config',
     '_build_llm_hypothesis_proposer_from_model_config',
     '_build_llm_obligation_experiment_from_model_config',
+    'obligation_experiment_prompt',
     '_load_json_object_from_model_content',
     '_require_configured_model_role',
     '_agent_is_descendant',
@@ -13815,15 +13816,11 @@ def _build_llm_obligation_experiment_from_model_config(
             "rationale": "one sentence: why this experiment decides it",
             "evidence_shape": "readback | differential | error_signature | state_change | counterexample",
         }
-        prompt = (
-            "You are proving one obligation of an authorized penetration test.\n"
-            "Choose a single bounded HTTP request that would decide whether this class is "
-            "present on this unit. The request must stay on the same origin as the unit. "
-            "Prefer a request whose answer is *evidence*, not a guess: a value read back, "
-            "a differential between two inputs, an error signature, or a state change.\n"
-            "Return strict JSON only, without markdown.\n\n"
-            f"unit: {unit}\n"
-            f"class: {claim_class}\n"
+        prompt = obligation_experiment_prompt(
+            unit=unit,
+            claim_class=claim_class,
+            previous_answer=obligation.get("previous_answer"),
+            validation_error=str(obligation.get("validation_error") or ""),
         )
         try:
             payload = base_router(prompt, schema_hint) or {}
@@ -13832,6 +13829,47 @@ def _build_llm_obligation_experiment_from_model_config(
         return payload if isinstance(payload, dict) else {}
 
     return plan
+
+
+def obligation_experiment_prompt(
+    *,
+    unit: str,
+    claim_class: str,
+    previous_answer: Any = None,
+    validation_error: str = "",
+) -> str:
+    """The prompt for one experiment, including the model's own last mistake.
+
+    A retry that repeats the same question gets the same answer.  When the platform
+    could not use the previous plan, that plan and the reason go back to the model --
+    the repair is the model's to make, and the platform's job is to show it exactly what
+    was wrong (I1 + the harness's feedback duty).
+    """
+
+    parts = [
+        "You are proving one obligation of an authorized penetration test.",
+        "Choose a single bounded HTTP request that would decide whether this class is "
+        "present on this unit. The request must stay on the same origin as the unit. "
+        "Prefer a request whose answer is *evidence*, not a guess: a value read back, a "
+        "differential between two inputs, an error signature, or a state change.",
+        "Return strict JSON only, without markdown.",
+        "",
+        f"unit: {unit}",
+        f"class: {claim_class}",
+    ]
+    if previous_answer is not None or validation_error:
+        parts.extend(
+            [
+                "",
+                "Your previous answer was not usable.",
+                f"reason: {validation_error or 'unusable'}",
+                "previous_answer: "
+                + json.dumps(previous_answer, ensure_ascii=False, sort_keys=True, default=str),
+                "Answer again, and make sure the answer carries a path or url on the "
+                "unit's own origin.",
+            ]
+        )
+    return "\n".join(parts) + "\n"
 
 
 def _build_llm_obligation_selector_from_model_config(
