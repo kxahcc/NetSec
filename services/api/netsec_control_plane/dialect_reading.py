@@ -74,7 +74,8 @@ def summarize_dialect(events: Iterable[Any]) -> dict[str, Any]:
     except Exception:  # noqa: BLE001 - the reading must survive on its own
         declared_classes = {}
     per_field: dict[str, dict[str, int]] = {
-        field: {"canonical": 0, "alias": 0, "missing": 0} for field, _canonical, _keys in FIELD_KEYS
+        field: {"canonical": 0, "alias": 0, "missing": 0, "not_applicable": 0}
+        for field, _canonical, _keys in FIELD_KEYS
     }
     rows_illegal = 0
     used_aliases: dict[str, int] = {}
@@ -90,6 +91,19 @@ def summarize_dialect(events: Iterable[Any]) -> dict[str, Any]:
                     carrier = key
                     break
             if not carrier:
+                # F79 (r22): a row that declares itself an *observation* has no
+                # class by design -- "Root redirects to the login page" is a
+                # fact, not a vulnerability class.  Counting those as "missing
+                # class" made r22 read `class normalization 0.0 / missing 94`
+                # while the ledger itself found seven rows nobody had classed.
+                if field == "class":
+                    declared_kind = str(
+                        row.get("claim_kind") or row.get("kind") or ""
+                    ).strip().lower()
+                    source = str(row.get("information_source") or "").strip().lower()
+                    if declared_kind == "observation" or source == "observation":
+                        per_field[field]["not_applicable"] += 1
+                        continue
                 if field == "class":
                     claim_id = ""
                     for key in ("claim_id", "channel_id", "channel", "finding_id", "work_order_id", "ref"):
@@ -138,6 +152,11 @@ def summarize_dialect(events: Iterable[Any]) -> dict[str, Any]:
             f"rows={rows_seen} illegal={rows_illegal} "
             + " ".join(
                 f"{field}:alias={per_field[field]['alias']}/missing={per_field[field]['missing']}"
+                + (
+                    f"/n_a={per_field[field]['not_applicable']}"
+                    if per_field[field]["not_applicable"]
+                    else ""
+                )
                 for field, _canonical, _keys in FIELD_KEYS
             )
             if rows_seen

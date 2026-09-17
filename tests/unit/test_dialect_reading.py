@@ -137,3 +137,34 @@ def test_a_class_inherited_from_the_registration_is_not_missing() -> None:
     assert summary["dialect_by_field"]["class"]["missing"] == 0
     assert summary["dialect_by_field"]["class"]["alias"] == 1
     assert summary["dialect_normalization_rate"]["class"] == 1.0
+
+
+def test_an_observation_row_does_not_owe_a_class() -> None:
+    """F79 (r22): the 94 "class missing" rows were observation rows -- "Root
+    redirects to the login page" is a fact, not a vulnerability class.  They are
+    counted separately and leave the normalisation denominator."""
+
+    from types import SimpleNamespace
+
+    observation = SimpleNamespace(
+        event_type="agent_runtime.tool_loop_turn_recorded",
+        payload={
+            "metadata": {
+                "evidence_judgements": [
+                    {
+                        "claim": "Root serves the app and redirects to login",
+                        "shape": "readback",
+                        "evidence_ref": "ev_tool_1",
+                        "bound_target": "http://h/",
+                        "information_source": "observation",
+                    }
+                ]
+            }
+        },
+    )
+
+    summary = summarize_dialect((observation,))
+
+    assert summary["dialect_by_field"]["class"]["missing"] == 0
+    assert summary["dialect_by_field"]["class"]["not_applicable"] == 1
+    assert "class:alias=0/missing=0/n_a=1" in summary["dialect_readable"]
