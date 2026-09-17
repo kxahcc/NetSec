@@ -253,6 +253,13 @@ def test_a_stopped_ladder_names_who_stopped_it() -> None:
     assert view["stall"]["node"] == state.node
     assert view["stall"]["run_agent_status"] == "completed"
     assert any("stalled" in warning for warning in view["warnings"])
+    # F50: no rung may stay "pending" for a run that is over -- each un-walked
+    # rung is presented with the reason, while the recorded state stays untouched
+    # (a "skipped" record would claim we looked and decided).
+    assert [gate["status"] for gate in view["gates"]] == ["skipped"] * len(ASM_DEPTH_GATES)
+    assert {gate["reason_code"] for gate in view["gates"]} == {"run_ended_before_rung"}
+    assert all("run ended before this rung" in gate["reason"] for gate in view["gates"])
+    assert all(record.status != "skipped" for record in state.gates), "state must stay as recorded"
 
     # A run-agent that is still holding a lease is not a stall.
     live = build_asm_depth_view(
@@ -267,6 +274,8 @@ def test_a_stopped_ladder_names_who_stopped_it() -> None:
     )
     assert live["stall"] == {}
     assert not any("stalled" in warning for warning in live["warnings"])
+    # A run that is still going keeps the honest "not reached yet".
+    assert [gate["status"] for gate in live["gates"]] == ["pending"] * len(ASM_DEPTH_GATES)
 
 
 def test_unresolved_gates_flags_a_silent_skip() -> None:

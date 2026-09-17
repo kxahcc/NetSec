@@ -1059,20 +1059,46 @@ def build_asm_depth_view(
         hypotheses = hypotheses_from_findings(findings, fallback_binding=fallback_binding)
 
     recorded = {record.gate: record for record in (state.gates if state is not None else ())}
+    # F50: a rung the run never walked is a fact about the *run*, not a decision
+    # about the rung -- so it is presented (with the reason) and never written as
+    # a "skipped" record, which would claim we looked and it did not apply.  r21
+    # and r11 both ended with all three gates "not reached yet", which reads as
+    # "still coming" for a run that is over.
+    run_agent_status = asm_run_agent_status_from_events(events)
+    gates_stopped = bool(
+        state is not None
+        and not state.complete
+        and run_agent_status in _RUN_AGENT_STOPPED_STATUSES
+    )
     gates = []
     for gate in ASM_DEPTH_GATES:
         record = recorded.get(gate)
         if record is None:
-            gates.append(
-                {
-                    "gate": gate,
-                    "status": "pending",
-                    "evidence_refs": [],
-                    "reason": "gate not reached yet",
-                    "reason_code": "not_reached",
-                    "detail": {},
-                }
-            )
+            if gates_stopped:
+                gates.append(
+                    {
+                        "gate": gate,
+                        "status": "skipped",
+                        "evidence_refs": [],
+                        "reason": (
+                            "the run ended before this rung: the ASM run-agent was "
+                            f"released {run_agent_status} and no further claim advanced the ladder"
+                        ),
+                        "reason_code": "run_ended_before_rung",
+                        "detail": {"derived_by": "asm_depth_view"},
+                    }
+                )
+            else:
+                gates.append(
+                    {
+                        "gate": gate,
+                        "status": "pending",
+                        "evidence_refs": [],
+                        "reason": "gate not reached yet",
+                        "reason_code": "not_reached",
+                        "detail": {},
+                    }
+                )
             continue
         gates.append(
             {
@@ -1096,7 +1122,6 @@ def build_asm_depth_view(
     # indistinguishable from work in flight.
     stall: dict[str, Any] = {}
     if state is not None and not state.complete:
-        run_agent_status = asm_run_agent_status_from_events(events)
         if run_agent_status in _RUN_AGENT_STOPPED_STATUSES:
             stall = {
                 "reason_code": "run_agent_stopped_before_the_gates",
