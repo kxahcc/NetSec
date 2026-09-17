@@ -10,6 +10,7 @@ import traceback
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -2614,6 +2615,18 @@ def _run_claimed_task_impl(
             unreviewed_rows = tuple(self_review_report.get("rows_without_review") or ())
             if unreviewed_rows:
                 normalized = _note_rows_without_self_review(normalized, unreviewed_rows)
+            # F53: a claim that leans on a lookup has to say so.  The contract asks
+            # every turn; r11 made 46 source-tool calls and declared source_usage
+            # zero times, so the ask uses the same bounded lane.  Only a turn that
+            # produces claims *and* whose transcript already reached for a source
+            # tool is re-asked, and "no source, with a reason" satisfies it.
+            source_tools_used = _claim_source_tools(messages)
+            if (
+                source_tools_used
+                and _declares_claims(normalized)
+                and not _declares_source_usage(normalized)
+            ):
+                normalized = _note_source_attribution_missing(normalized, source_tools_used)
             task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
             # Strix/LangGraph 对齐：模型不允许以 deferred 收尾。需要人工 →
             # blocked（interrupt 语义）；否则给结论推进（completed unresolved）
@@ -5500,6 +5513,91 @@ def _contract_previous_response_excerpt(normalized: dict[str, Any]) -> str:
     return " | ".join(pieces)[:_CONTRACT_PREVIOUS_EXCERPT_CHARS]
 
 
+def _claim_source_tools(messages: Sequence[Any]) -> tuple[str, ...]:
+    """Source-kind tools this claim has already reached for (F53).
+
+    Read from the transcript's assistant ``tool_calls`` -- the same shape the
+    provider contract requires to stay aligned with the tool messages -- and
+    classified with ``claim_sources.source_kind_for_tool`` so the runner and the
+    ledger cannot disagree about what counts as a source.
+    """
+
+    from .claim_sources import source_kind_for_tool
+
+    found: list[str] = []
+    for message in messages or ():
+        if not isinstance(message, Mapping):
+            continue
+        for call in message.get("tool_calls") or ():
+            if not isinstance(call, Mapping):
+                continue
+            function = call.get("function")
+            name = str((function or {}).get("name") or "") if isinstance(function, Mapping) else ""
+            if not name or not source_kind_for_tool(name):
+                continue
+            if name not in found:
+                found.append(name)
+    return tuple(found)
+
+
+def _declares_claims(normalized: dict[str, Any]) -> bool:
+    """Whether this turn actually states claims (not just plans to look)."""
+
+    for key in ("evidence_judgements", "channel_verdicts", "judgements"):
+        value = normalized.get(key)
+        if isinstance(value, (list, tuple)) and value:
+            return True
+    return False
+
+
+def _declares_source_usage(normalized: dict[str, Any]) -> bool:
+    """Whether the turn's ``source_usage`` survives normalization.
+
+    Uses the same validator the ledger uses: an entry with no sources but a
+    ``no_source_reason`` is a *declaration* ("I looked and it did not inform this
+    conclusion"), which is exactly the answer F53 wants.
+    """
+
+    metadata = normalized.get("metadata") if isinstance(normalized.get("metadata"), dict) else {}
+    entries = metadata.get("source_usage")
+    if not entries:
+        return False
+    try:
+        from .claim_sources import normalize_source_usage
+
+        rows, _unknown = normalize_source_usage(entries)
+    except Exception:  # noqa: BLE001 - attribution must never break the turn
+        return False
+    return bool(rows)
+
+
+def _note_source_attribution_missing(
+    normalized: dict[str, Any],
+    tools: tuple[str, ...],
+) -> dict[str, Any]:
+    """Route "used a lookup, declared nothing" through the retry lane (F53).
+
+    The contract asks every turn and r11 answered zero times across 46 source-tool
+    calls, so the ask gets the same bounded lane the other missing declarations
+    use.  Nothing is downgraded here: a claim without sources is legitimate; the
+    retry exists because *looking and saying nothing* is not a statement.
+    """
+
+    existing = normalized.get("failure_attribution")
+    attribution = dict(existing) if isinstance(existing, dict) else {}
+    if str(attribution.get("category") or "").strip() not in {"", "structured_output_invalid"}:
+        return normalized
+    blockers = [str(item) for item in (attribution.get("blockers") or ()) if str(item).strip()]
+    for tool in tools[:4]:
+        marker = f"source_attribution_missing:{tool}"
+        if marker not in blockers:
+            blockers.append(marker)
+    attribution["category"] = "structured_output_invalid"
+    attribution["blockers"] = blockers
+    normalized["failure_attribution"] = attribution
+    return normalized
+
+
 def _note_rows_without_self_review(
     normalized: dict[str, Any],
     rows: tuple[str, ...],
@@ -5619,6 +5717,14 @@ def _contract_retry_plan(
         if blocker.startswith("judge_row_without_self_review:")
     ]
     unreviewed_list = ", ".join(unreviewed_rows)
+    # F53: a claim whose turn already reached for a lookup has to say what the
+    # lookup did for it -- or say that it did not inform the conclusion.
+    source_tools_used = [
+        blocker.split("source_attribution_missing:", 1)[1]
+        for blocker in blockers
+        if blocker.startswith("source_attribution_missing:")
+    ]
+    source_tools_list = ", ".join(source_tools_used)
     previous_excerpt = _contract_previous_response_excerpt(normalized)
     # A retry that needs NEW target-facing observations (missing channel
     # verdicts, evidence refs, coverage) must allow tool calls: repair-only
@@ -5649,6 +5755,14 @@ def _contract_retry_plan(
         "previous_response_excerpt": previous_excerpt,
         "correction": (
             (
+                "This claim already reached for sources: "
+                f"{source_tools_list}. Declare `source_usage` per claim -- which conclusion leaned on "
+                "which lookup, with the query and the outcome you took from it -- or say in "
+                "`no_source_reason` that the lookup did not inform the conclusion. A claim with no "
+                "sources is fine; saying nothing after a lookup is not."
+            )
+            if source_tools_used
+            else (
                 "Your previous judgement cited evidence you never opened in this task: "
                 f"{unread_list}. Call resource_read on each of those evidence ids "
                 "(or on the tool-result-envelope / artifact URI that carries them) first, then "
@@ -5902,4 +6016,3 @@ def _poll_operator_steering_messages(
 
 # Trailing assistant/tool messages kept whole while compacting; older turns
 # collapse into one bounded summary message (G2/G20).
-

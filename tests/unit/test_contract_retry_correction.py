@@ -17,6 +17,10 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _contract_previous_response_excerpt,
     _contract_retry_plan,
+    _claim_source_tools,
+    _declares_claims,
+    _declares_source_usage,
+    _note_source_attribution_missing,
     _note_unread_citations,
 )
 
@@ -118,3 +122,74 @@ def test_unread_notes_are_kept_apart_from_shape_blockers() -> None:
     }
     attribution = _note_unread_citations(normalized, ("ev_tool_1",))["failure_attribution"]
     assert attribution["blockers"] == ["no judgements", "evidence_not_read:ev_tool_1"]
+
+
+def _judge_turn_using(*tools: str, declared: bool = False) -> tuple[dict, list]:
+    """A normalised judge turn plus the transcript that produced it (F53)."""
+
+    messages = [
+        {
+            "role": "assistant",
+            "tool_calls": [
+                {"function": {"name": name, "arguments": "{}"}} for name in tools
+            ],
+        },
+        {"role": "tool", "content": "{}"},
+    ]
+    metadata = (
+        {"source_usage": [{"claim_id": "chan-1", "sources": ["knowledge"]}]} if declared else {}
+    )
+    return {
+        "status": "completed",
+        "summary": "judged",
+        "evidence_judgements": [{"channel_id": "chan-1", "status": "accepted"}],
+        "metadata": metadata,
+    }, messages
+
+
+def test_a_lookup_without_a_declaration_is_re_asked_by_name() -> None:
+    """F53: r11 made 46 source-tool calls and declared source_usage zero times."""
+
+    normalized, messages = _judge_turn_using("knowledge_search")
+    assert _claim_source_tools(messages) == ("knowledge_search",)
+    assert _declares_claims(normalized) is True
+    assert _declares_source_usage(normalized) is False
+
+    noted = _note_source_attribution_missing(normalized, _claim_source_tools(messages))
+    assert noted["failure_attribution"]["blockers"] == [
+        "source_attribution_missing:knowledge_search"
+    ]
+    plan = _contract_retry_plan(
+        noted,
+        {},
+        envelope={"response_language": "en-US"},
+        turn_index=1,
+        config=_Config(),
+    )
+    assert plan is not None
+    assert "knowledge_search" in plan["correction"]
+    assert "source_usage" in plan["correction"]
+    # A declaration gap does not need new tool calls.
+    assert plan["repair_only"] is True
+
+
+def test_a_declared_source_or_a_non_source_turn_is_left_alone() -> None:
+    declared, declared_messages = _judge_turn_using("knowledge_search", declared=True)
+    assert _declares_source_usage(declared) is True
+
+    # "I looked and it did not inform the conclusion" is a declaration too.
+    justified = {
+        "metadata": {"source_usage": [{"claim_id": "chan-1", "no_source_reason": "match was unrelated"}]}
+    }
+    assert _declares_source_usage(justified) is True
+
+    # An entry the validator drops is not a declaration.
+    dropped = {"metadata": {"source_usage": [{"note": "nothing usable here"}]}}
+    assert _declares_source_usage(dropped) is False
+
+    # A turn that used no source tool is never re-asked, and neither is a turn
+    # that used one but stated no claims (it may still be looking).
+    no_source, no_source_messages = _judge_turn_using("curl_http_probe")
+    assert _claim_source_tools(no_source_messages) == ()
+    looking = {"status": "running", "metadata": {}}
+    assert _declares_claims(looking) is False
