@@ -987,15 +987,41 @@ def register_engagement_agent_runtime_routes(
             tick_interval_seconds=request.tick_interval_seconds,
             notes=request.notes,
         )
-        event = active_store.append_event(
-            engagement_id,
-            event_type="agent_runtime.worker_pool_configured",
-            actor=request.actor_id,
-            payload={
-                "schema_version": "netsec.agent_runtime_worker_pool/1",
-                "policy": policy.model_dump(mode="json"),
-                "reason": request.reason,
-            },
+        # F58: the worker daemon re-asserts the same pool configuration every
+        # poll, and this endpoint appended an event each time -- 2032
+        # ``worker_pool_configured`` events across 21 engagements (the 4th most
+        # common event type), including dozens of identical "engagement
+        # completed: ..." re-assertions every few minutes for a day after the run
+        # had ended.  An unchanged re-assertion is not a new fact: reuse the
+        # previous event so the response still carries one.
+        policy_payload = policy.model_dump(mode="json")
+        previous = next(
+            (
+                item
+                for item in reversed(active_store.list_events(engagement_id))
+                if str(item.event_type or "") == "agent_runtime.worker_pool_configured"
+            ),
+            None,
+        )
+        previous_body = previous.payload if previous is not None and isinstance(previous.payload, dict) else {}
+        unchanged = bool(
+            previous is not None
+            and previous_body.get("policy") == policy_payload
+            and str(previous_body.get("reason") or "") == str(request.reason or "")
+        )
+        event = (
+            previous
+            if unchanged and previous is not None
+            else active_store.append_event(
+                engagement_id,
+                event_type="agent_runtime.worker_pool_configured",
+                actor=request.actor_id,
+                payload={
+                    "schema_version": "netsec.agent_runtime_worker_pool/1",
+                    "policy": policy_payload,
+                    "reason": request.reason,
+                },
+            )
         )
         _sync_host_runs_with_pool_state(
             engagement_id,
