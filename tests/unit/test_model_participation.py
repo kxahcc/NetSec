@@ -61,7 +61,11 @@ def test_a_legal_proposal_at_a_decision_point_is_applied() -> None:
 
 def test_a_non_decision_point_is_recorded_as_such_and_patched_never() -> None:
     patch, decision = resolve_global_model_route(
-        "stage1_summary",
+        # F77: `stage1_summary` is a decision point now (hand off to Stage 2 or
+        # keep mapping).  Use a node that is genuinely not one: `asset_review`'s
+        # only alternative is the operator's approval, which the run already
+        # recorded.
+        "asset_review",
         _state(model_routing_enabled=True),
         model_routing_enabled=True,
         legal_conditions=("web_asset_discovery",),

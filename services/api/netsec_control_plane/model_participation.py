@@ -28,17 +28,53 @@ from netsec_agent_framework.graph_semantics import MODEL_ROUTABLE_NODES, MODEL_R
 _NEEDS_ATTENTION = ("absent", "illegal", "error")
 
 
-def _decision_of(event: Any) -> Mapping[str, Any] | None:
+#: Report snapshots embed the same run state, so the decisions inside them are
+#: copies of decisions another event already carries.  Counting them made the
+#: reading look like the model was asked three times as often as it was.
+_SNAPSHOT_EVENT_PREFIXES = ("report.",)
+
+
+def _audit_decisions(body: Any) -> list[Mapping[str, Any]]:
+    if not isinstance(body, Mapping):
+        return []
+    audit = body.get("audit_payload")
+    if isinstance(audit, Mapping) and isinstance(audit.get("model_route_decision"), Mapping):
+        return [audit["model_route_decision"]]
+    return []
+
+
+def _decisions_of(event: Any) -> list[Mapping[str, Any]]:
+    """Every routing decision carried by one event, wherever it is recorded.
+
+    F77 (r22, 2026-09-17): the router records one decision per conditional node
+    visit inside the service result's audit payload, which the durable event
+    reaches as ``payload.final_state.metadata.service_handler_results[*]
+    .audit_payload.model_route_decision``.  The first version only looked at a
+    top-level ``audit_payload`` and therefore reported ``decisions=0`` for a run
+    that recorded sixteen -- a reading that told the operator the model was
+    never consulted, which was false.
+    """
+
     payload = getattr(event, "payload", None)
     if not isinstance(payload, Mapping):
-        return None
-    for body in (payload, payload.get("payload") if isinstance(payload.get("payload"), Mapping) else None):
-        if not isinstance(body, Mapping):
+        return []
+    if str(getattr(event, "event_type", "") or "").startswith(_SNAPSHOT_EVENT_PREFIXES):
+        return []
+    found: list[Mapping[str, Any]] = []
+    nested = payload.get("payload")
+    for body in (payload, nested):
+        found.extend(_audit_decisions(body))
+    final_state = payload.get("final_state")
+    metadata = final_state.get("metadata") if isinstance(final_state, Mapping) else None
+    for container in (payload, final_state, metadata, payload.get("metadata")):
+        if not isinstance(container, Mapping):
             continue
-        audit = body.get("audit_payload")
-        if isinstance(audit, Mapping) and isinstance(audit.get("model_route_decision"), Mapping):
-            return audit["model_route_decision"]
-    return None
+        results = container.get("service_handler_results")
+        if not isinstance(results, (list, tuple)):
+            continue
+        for result in results:
+            found.extend(_audit_decisions(result))
+    return found
 
 
 def collect_model_route_decisions(events: Iterable[Any]) -> list[dict[str, Any]]:
@@ -46,8 +82,14 @@ def collect_model_route_decisions(events: Iterable[Any]) -> list[dict[str, Any]]
 
     rows: list[dict[str, Any]] = []
     for event in events or ():
-        decision = _decision_of(event)
-        if decision is not None:
+        event_id = str(getattr(event, "event_id", "") or "")
+        seen: set[str] = set()
+        for decision in _decisions_of(event):
+            node_id = str(decision.get("node_id") or "")
+            key = f"{event_id}:{node_id}:{decision.get('outcome')}"
+            if key in seen:
+                continue
+            seen.add(key)
             rows.append(dict(decision))
     return rows
 

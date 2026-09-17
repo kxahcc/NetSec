@@ -344,10 +344,15 @@ def _route_after_scope(state: NetSecV2GraphState) -> str:
 
 def _route_after_discovery(state: NetSecV2GraphState) -> str:
     if _supervisor_prefers_direct_host(state) and _has_target_selection_basis(state):
-        return "supervisor_direct_host"
-    if _service_handler_pending(state, "web_asset_discovery"):
+        deterministic = "supervisor_direct_host"
+    elif _service_handler_pending(state, "web_asset_discovery"):
         return "service_handler_pending"
-    return "discovery_terminal"
+    else:
+        deterministic = "discovery_terminal"
+    # F77: "skip straight to the Host stage" vs "finish mapping the surface" is a
+    # strategic choice once the scope is confirmed, so the model is asked --
+    # bookkeeping states stay deterministic.
+    return _maybe_model_route(state, deterministic, ("supervisor_direct_host", "discovery_terminal"))
 
 
 def _route_after_web_assessment(state: NetSecV2GraphState) -> str:
@@ -384,10 +389,19 @@ def _route_after_stage1_summary(state: NetSecV2GraphState) -> str:
     # basis are both decisive; only fall back to the pending gate when neither
     # exists yet.
     if completion == "handoff_ready" or (not completion and _has_target_selection_basis(state)):
-        return "stage1_handoff_ready"
-    if _service_handler_pending(state, "stage1_summary"):
+        deterministic = "stage1_handoff_ready"
+    elif _service_handler_pending(state, "stage1_summary"):
         return "service_handler_pending"
-    return "stage1_completed_without_handoff_or_blocked"
+    else:
+        deterministic = "stage1_completed_without_handoff_or_blocked"
+    # F77: hand off to Stage 2 now, or keep mapping?  Both are legal once
+    # Stage 1 produced a summary with a selection basis; the deterministic
+    # reading remains the floor when the model proposes nothing.
+    return _maybe_model_route(
+        state,
+        deterministic,
+        ("stage1_handoff_ready", "stage1_completed_without_handoff_or_blocked"),
+    )
 
 
 def _route_after_target_selection(state: NetSecV2GraphState) -> str:

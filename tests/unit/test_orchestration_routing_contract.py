@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import ast
 import re
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -159,9 +158,10 @@ def test_the_global_routing_table_names_exactly_the_nodes_that_ask_a_model() -> 
         "asm_depth_assessment",
         "asset_review",
         "host_pentest",
-        "stage1_summary",
+        # F77: `target_selection` stays deterministic because its alternatives
+        # follow from a recorded fact (`selected_target_ids`); asking the model
+        # there would let it contradict the record.
         "target_selection",
-        "web_asset_discovery",
         "web_surface_assessment",
     ], deterministic
 
@@ -177,15 +177,35 @@ def test_the_global_allow_list_names_only_true_branch_points() -> None:
     # list moved it went red rather than guarding, so it now pins the shape that
     # actually matters: the framework owns the set, and the bridge aliases it
     # instead of keeping a second copy that can drift.
-    semantics = SEMANTICS.read_text(encoding="utf-8-sig")
-    match = re.search(
-        r"MODEL_ROUTABLE_NODES\s*:\s*frozenset\[str\]\s*=\s*frozenset\(\{([^}]*)\}\)",
-        semantics,
+    # F77 (2026-09-17): the allow-list is now *derived* from the graph spec --
+    # a decision point is a conditional node with at least two legal
+    # continuations.  The old literal ({"scope_confirmation", "evidence_judge"})
+    # had drifted from the live path: every node that actually branched reported
+    # `not_a_decision_point`, so the model was consulted sixteen times in one run
+    # and never once had a choice to make.  Pinning a literal again would let the
+    # same drift return; this asserts the derivation instead.
+    from netsec_agent_framework.graph_spec import build_netsec_v2_graph_spec
+    from netsec_agent_framework.graph_semantics import (
+        FACT_DECIDED_BRANCHES,
+        MODEL_ROUTABLE_NODES,
     )
-    assert match is not None, "the model-routable allow-list is gone from graph_semantics"
-    names = {item.strip().strip('"\'') for item in match.group(1).split(",") if item.strip()}
-    assert names == set(EXPECTED_GLOBAL_MODEL_ROUTABLE_NODES), (
-        f"global model-routable nodes drifted: {sorted(names)}"
+
+    spec = build_netsec_v2_graph_spec()
+    conditions: dict[str, set[str]] = {}
+    for edge in spec.edges:
+        if str(getattr(edge, "framework_target", "") or "") != "langgraph_conditional_edge":
+            continue
+        source = str(getattr(edge, "source", "") or "").strip()
+        condition = str(getattr(edge, "condition", "") or "").strip()
+        if not source or not condition or condition in {"service_handler_pending", "host_pentest_terminal"}:
+            continue
+        conditions.setdefault(source, set()).add(condition)
+    expected = {node for node, legal in conditions.items() if len(legal) >= 2} - set(
+        FACT_DECIDED_BRANCHES
+    )
+
+    assert set(MODEL_ROUTABLE_NODES) == expected, (
+        f"global model-routable nodes drifted: {sorted(MODEL_ROUTABLE_NODES)} != {sorted(expected)}"
     )
 
     bridge = BRIDGE.read_text(encoding="utf-8-sig")
