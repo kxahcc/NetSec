@@ -112,6 +112,11 @@ class NetSecV2GraphState(TypedDict, total=False):
     conversation_memory_refs: NotRequired[Annotated[list[str], _dedupe_merge]]
     metrics: NotRequired[Annotated[dict[str, int | float | str | bool], _dict_merge]]
     metadata: NotRequired[Annotated[dict[str, Any], _dict_merge]]
+    # The obligation graph's own state: which obligations exist, which batch the
+    # supervisor chose, which one is being proved, and what a verdict is missing.
+    # A graph may only route on state its runtime actually carries.
+    selected_obligation_ids: NotRequired[Annotated[list[str], _last_write_wins]]
+    obligation_missing: NotRequired[Annotated[list[str], _dedupe_merge]]
 
 
 NodeHandler = Callable[[NetSecV2GraphState], dict[str, Any]]

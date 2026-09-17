@@ -378,3 +378,114 @@ def test_the_obligation_graph_lifecycle_follows_the_ledger(
     status, nodes = run(total=3, open_count=0)
     assert status == "completed"
     assert nodes == ["enumerate", "decide", "close"]
+
+
+def test_the_supervisor_records_its_batch_from_the_ledger() -> None:
+    from netsec_control_plane.obligation_runtime import (  # noqa: PLC0415
+        decide_patch,
+        prove_lane_for,
+    )
+    from netsec_control_plane.obligations import ObligationKey, ObligationLedger  # noqa: PLC0415
+
+    host_key = ObligationKey.build(
+        domain="host",
+        unit_kind="service",
+        service="192.168.78.1:9100",
+        claim_class="weak_session",
+    )
+    web_key = ObligationKey.build(
+        domain="web",
+        unit_kind="input",
+        endpoint="http://192.168.78.1:9100/vulnerabilities/sqli/",
+        name="id",
+        claim_class="sqli",
+    )
+    ledger = ObligationLedger.from_items(
+        [
+            {"key": web_key, "origin": "enumeration"},
+            {"key": host_key, "origin": "enumeration"},
+        ]
+    )
+
+    patch = decide_patch(ledger, limit=2)
+    batch = patch["metadata"]["obligation_batch"]
+    assert set(patch["selected_obligation_ids"]) <= set(ledger.records)
+    assert patch["current_obligation_id"] in patch["selected_obligation_ids"]
+    # Nobody was asked, so the fallback is recorded rather than presented as a choice.
+    assert batch["decided_by"] == "fallback"
+    assert batch["fallback_reason"]
+    assert batch["open_count"] == 2
+    # The batch carries its lane plan: the host lane exists, the web lane does not yet,
+    # and that shows up as a named gap instead of a silent detour.
+    assert batch["lanes"]["host"] == 1
+    assert batch["lanes"]["unassigned"] == 1
+    assert any(item.startswith("lane_not_built_for_domain:web") for item in batch["lane_gaps"])
+
+    assert prove_lane_for("host")["node_id"] == "host_pentest"
+    assert prove_lane_for("web")["node_id"] == ""
+    assert prove_lane_for("web")["gap"] == "lane_not_built_for_domain:web"
+    assert prove_lane_for("")["gap"] == "lane_not_built_for_domain:unknown"
+
+
+def test_the_obligation_roles_are_served_before_the_legacy_dispatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Wiring check: the roles reach the ledger path, not the legacy node branches."""
+
+    from netsec_agent_framework.service_handlers import AgentGraphServiceResult  # noqa: PLC0415
+    from netsec_control_plane.agent_framework_bridge import _with_obligation_roles  # noqa: PLC0415
+
+    class _Event:
+        def __init__(self, payload: dict) -> None:
+            self.event_type = "agent_runtime.tool_call_completed"
+            self.payload = payload
+            self.created_at = "2026-09-17T00:00:00Z"
+
+    class _Store:
+        def list_events(self, engagement_id: str):  # noqa: ANN202, ARG002
+            return [
+                _Event(
+                    {
+                        "tool_id": "httpx_probe",
+                        "observed_urls": ["http://192.168.78.1:9100/vulnerabilities/sqli/?id=1"],
+                    }
+                )
+            ]
+
+    class _Call:
+        node_id = "target_selection"
+        graph_node_id = "decide"
+
+    legacy_calls: list[str] = []
+
+    def _legacy_caller(call, _state):  # noqa: ANN001, ANN202
+        legacy_calls.append(str(call.node_id))
+        return AgentGraphServiceResult(node_id=str(call.node_id), status="completed")
+
+    monkeypatch.setenv("NETSEC_AGENT_GRAPH", "obligation")
+    guarded = _with_obligation_roles(
+        _legacy_caller,
+        store=_Store(),
+        engagement_id="eng-roles-1",
+    )
+    result = guarded(_Call(), NetSecAgentGlobalState(engagement_id="eng-roles-1"))
+
+    assert legacy_calls == [], "the supervisor role went through the legacy handoff branch"
+    assert result.state_patch["selected_obligation_ids"], "the supervisor recorded no batch"
+    assert result.state_patch["metadata"]["obligation_batch"]["decided_by"] in {"model", "fallback"}
+
+    # The proof role follows the batch: a web obligation has no lane yet, so it defers
+    # with the gap instead of being sent to the host lane's Stage-2 handoff.
+    class _ProveCall:
+        node_id = "host_pentest"
+        graph_node_id = "prove"
+
+    selected = result.state_patch["selected_obligation_ids"]
+    state = NetSecAgentGlobalState(
+        engagement_id="eng-roles-1",
+        metadata={"current_obligation_id": selected[0]},
+    )
+    proved = guarded(_ProveCall(), state)
+    assert proved.status == "deferred"
+    assert any(str(item).startswith("lane_not_built_for_domain") for item in proved.blockers)
+    assert legacy_calls == []

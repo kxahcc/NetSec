@@ -229,3 +229,75 @@ def close_state(ledger: ObligationLedger) -> dict[str, Any]:
         "obligations_empty": total == 0,
         "summary": summary,
     }
+
+
+#: domain -> the lane that proves it.  A lane owns its equipment and the evidence its
+#: verdict has to satisfy; this table is the disposition layer's routing, and an
+#: obligation whose domain has no lane is a *gap*, never a quiet fallback into
+#: another lane's machinery (the host lane's Stage-2 handoff proved that the hard
+#: way: every web obligation was sent there and the handoff refused them).
+LANE_NODES: dict[str, str] = {"host": "host_pentest"}
+
+
+def prove_lane_for(domain: str) -> dict[str, Any]:
+    """Where an obligation of this domain is proved, or the gap that says where not."""
+
+    key = str(domain or "").strip().lower()
+    node_id = LANE_NODES.get(key, "")
+    if node_id:
+        return {"lane": key, "node_id": node_id, "gap": "", "reason": ""}
+    name = key or "unknown"
+    return {
+        "lane": "",
+        "node_id": "",
+        "gap": f"lane_not_built_for_domain:{name}",
+        "reason": (
+            f"no lane proves {name} obligations yet; sending them through another lane "
+            "would decide with equipment that does not own them"
+        ),
+    }
+
+
+def decide_patch(
+    ledger: ObligationLedger,
+    *,
+    limit: int = 3,
+    model_hook: Any = None,
+) -> dict[str, Any]:
+    """The supervisor's choice as a state patch, with its reason and its lane plan.
+
+    The model owns the order: ``model_hook`` is how it answers.  A missing or invalid
+    answer falls back to the ledger's deterministic order and *says so*
+    (``decided_by`` / ``fallback_reason``), so "the model chose" and "nobody chose"
+    are different readings.
+    """
+
+    decision = decide_next_batch(ledger, limit=limit, model_hook=model_hook)
+    selected = [str(item) for item in decision.get("selected") or ()]
+    records = {record.obligation_id: record for record in ledger.records.values()}
+    lanes: dict[str, int] = {}
+    lane_gaps: list[str] = []
+    for obligation_id in selected:
+        record = records.get(obligation_id)
+        plan = prove_lane_for(record.key.domain if record is not None else "")
+        lanes[plan["lane"] or "unassigned"] = lanes.get(plan["lane"] or "unassigned", 0) + 1
+        if plan["gap"]:
+            lane_gaps.append(f"{plan['gap']}:{obligation_id}")
+    return {
+        "selected_obligation_ids": selected,
+        "current_obligation_id": selected[0] if selected else "",
+        "next_action": (
+            f"Work obligation {selected[0]}." if selected else "Nothing to work; look for more surface."
+        ),
+        "metadata": {
+            "obligation_batch": {
+                "schema_version": "netsec.obligation_batch/1",
+                "selected": selected,
+                "decided_by": decision.get("decided_by", ""),
+                "fallback_reason": decision.get("fallback_reason", ""),
+                "open_count": int(decision.get("open_count") or 0),
+                "lanes": lanes,
+                "lane_gaps": lane_gaps[:20],
+            }
+        },
+    }

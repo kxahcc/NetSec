@@ -1023,6 +1023,11 @@ def run_engagement_agent_graph(
             store=store,
             engagement_id=engagement_id,
         )
+        caller = _with_obligation_roles(
+            caller,
+            store=store,
+            engagement_id=engagement_id,
+        )
         handler_dry_run = False
     else:
         caller = _engagement_graph_service_caller(state)
@@ -1224,6 +1229,105 @@ def _with_obligation_close_gate(
                 "status": "deferred",
                 "blockers": blockers,
                 "state_patch": state_patch,
+            }
+        )
+
+    return guarded
+
+
+def _with_obligation_roles(
+    caller: Callable[[Any, NetSecAgentGlobalState], Any],
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+) -> Callable[[Any, NetSecAgentGlobalState], Any]:
+    """Serve the obligation graph's supervisor and proof roles from the ledger.
+
+    Under the obligation graph the supervisor's job is to read the ledger and record
+    which obligations to work next -- it is not the legacy Stage-2 handoff, and
+    serving it from there is what made every web obligation fail with a handoff
+    contract violation on every tick.  The proof role is dispatched to the lane that
+    owns the obligation's domain; a domain without a lane becomes a named gap rather
+    than another lane's work.
+    """
+
+    from .obligation_runtime import (  # noqa: PLC0415
+        decide_patch,
+        obligation_ledger_from_events,
+        prove_lane_for,
+    )
+
+    def guarded(call: Any, global_state: NetSecAgentGlobalState) -> Any:
+        if canonical_graph_spec().graph_id != "netsec-v2-obligation-graph":
+            return caller(call, global_state)
+        role = str(getattr(call, "graph_node_id", "") or "")
+        if role not in {"decide", "prove"}:
+            return caller(call, global_state)
+
+        ledger = obligation_ledger_from_events(store.list_events(engagement_id))
+        if role == "decide":
+            patch = decide_patch(ledger)
+            return AgentGraphServiceResult(
+                node_id=str(getattr(call, "node_id", "") or "target_selection"),
+                status="completed",
+                state_patch=patch,
+                notes=("The supervisor recorded its batch from the obligation ledger.",),
+            )
+
+        metadata = getattr(global_state, "metadata", None) or {}
+        current_id = str(metadata.get("current_obligation_id") or "")
+        if not current_id:
+            batch = metadata.get("obligation_batch") or {}
+            selected = list(batch.get("selected") or ())
+            current_id = str(selected[0]) if selected else ""
+        record = ledger.records.get(current_id)
+        if record is None:
+            return AgentGraphServiceResult(
+                node_id=str(getattr(call, "node_id", "") or "host_pentest"),
+                status="deferred",
+                blockers=("obligation_missing_for_prove",),
+                notes=(
+                    "No obligation is selected to prove; the supervisor has to record a "
+                    "batch from the ledger first.",
+                ),
+                state_patch={
+                    "metadata": {
+                        "obligation_lane": {
+                            "obligation_id": current_id,
+                            "lane": "",
+                            "gap": "obligation_missing_for_prove",
+                        }
+                    }
+                },
+            )
+        plan = prove_lane_for(record.key.domain)
+        lane_patch = {
+            "metadata": {
+                "obligation_lane": {
+                    "obligation_id": current_id,
+                    "domain": record.key.domain,
+                    "lane": plan["lane"],
+                    "gap": plan["gap"],
+                    "node_id": plan["node_id"],
+                }
+            }
+        }
+        if not plan["node_id"]:
+            return AgentGraphServiceResult(
+                node_id=str(getattr(call, "node_id", "") or ""),
+                status="deferred",
+                blockers=(plan["gap"],),
+                notes=(plan["reason"],),
+                state_patch=lane_patch,
+            )
+        lane_call = call.model_copy(update={"node_id": plan["node_id"]})
+        result = caller(lane_call, global_state)
+        return result.model_copy(
+            update={
+                "state_patch": {
+                    **(getattr(result, "state_patch", None) or {}),
+                    **lane_patch,
+                }
             }
         )
 

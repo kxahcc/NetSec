@@ -22,6 +22,9 @@ class AgentGraphServiceCall(BaseModel):
 
     schema_version: Literal["netsec.agent_graph_service_call/1"] = "netsec.agent_graph_service_call/1"
     node_id: str
+    #: The node of the graph that is running.  For an obligation role this is the
+    #: role (``prove``), while ``node_id`` is the implementation that serves it.
+    graph_node_id: str = ""
     title: str
     agent_role: str
     netsec_service: str
@@ -311,6 +314,7 @@ def _service_node_handler(
         semantic_patch = _graph_patch(build_node_patch(node, global_state))
         call = AgentGraphServiceCall(
             node_id=dispatch_node_id,
+            graph_node_id=node_id,
             title=node.title,
             agent_role=node.agent_role,
             netsec_service=dispatch_service,
