@@ -13781,8 +13781,11 @@ def _build_llm_hypothesis_proposer_from_model_config(
         )
         try:
             payload = base_router(prompt, schema_hint) or {}
-        except Exception:  # noqa: BLE001 - a failed proposal is a recorded reason
-            return {}
+        except Exception as exc:  # noqa: BLE001 - a failed call is a *named* reason
+            # Swallowing this into ``{}`` made "the model answered nothing" and "the call
+            # failed" the same reading: the run carried an empty answer with no way to
+            # see why. The caller turns this into the answer's reason.
+            return {"_error": f"{type(exc).__name__}: {exc}"[:300]}
         return payload if isinstance(payload, dict) else {}
 
     return propose
@@ -13824,8 +13827,8 @@ def _build_llm_obligation_experiment_from_model_config(
         )
         try:
             payload = base_router(prompt, schema_hint) or {}
-        except Exception:  # noqa: BLE001 - a failed plan is a recorded reason
-            return {}
+        except Exception as exc:  # noqa: BLE001 - a failed call is a *named* reason
+            return {"_error": f"{type(exc).__name__}: {exc}"[:300]}
         return payload if isinstance(payload, dict) else {}
 
     return plan
