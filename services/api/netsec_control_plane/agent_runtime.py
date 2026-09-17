@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 from uuid import uuid4
@@ -872,6 +873,36 @@ def task_with_release(
             },
         }
     )
+
+
+def live_automatic_retry_for(
+    tasks: Iterable[AgentRuntimeTask],
+    *,
+    source_task_id: str,
+    branch_mode: str,
+) -> AgentRuntimeTask | None:
+    """The live automatic retry already mined for this source, if any (F65).
+
+    An automatic retry is a *branch*: it gets a fresh task id.  The watchdog that
+    retries an undriven closure task therefore re-mints on every poll (the new task
+    is itself undriven), which is how r21 ended up with 162 ``retry.report_writer.*``
+    tasks an hour after the run finished.  Automatic retries are idempotent per
+    ``(source task, branch mode)``; operator retries still branch.
+    """
+
+    source = str(source_task_id or "")
+    mode = str(branch_mode or "")
+    for task in tasks or ():
+        if str(getattr(task, "source_task_id", "") or "") != source:
+            continue
+        metadata = getattr(task, "metadata", None)
+        metadata = metadata if isinstance(metadata, Mapping) else {}
+        if str(metadata.get("branch_mode") or "") != mode:
+            continue
+        if str(getattr(task, "status", "") or "") in {"completed", "failed", "cancelled"}:
+            continue
+        return task
+    return None
 
 
 def task_from_retry_request(

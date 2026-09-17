@@ -37,6 +37,7 @@ from .agent_runtime import (
     AgentRuntimeWorkerReportRequest,
     AgentRuntimeWorkerReportResponse,
     claimable_task_from_snapshot,
+    live_automatic_retry_for,
     task_from_retry_request,
     task_with_heartbeat,
     task_with_lease,
@@ -851,6 +852,41 @@ def register_engagement_agent_runtime_routes(
         source = next((item for item in snapshot.tasks if item.task_id == task_id), None)
         if source is None:
             raise ContractViolation(f"unknown agent runtime task {task_id}")
+        # F65: an *automatic* retry must be idempotent per source task.  The
+        # watchdog retries an undriven closure task once -- but the retry itself is
+        # a new task id, the next poll sees *that* task as undriven, and so on:
+        # r21's snapshot holds 204 tasks, 163 non-terminal, 162 of them
+        # ``retry.report_writer.*`` minted over an hour after the run finished.
+        # A second automatic retry of the same source reuses the live one.
+        if bool((request.metadata or {}).get("automatic_retry")):
+            existing = live_automatic_retry_for(
+                snapshot.tasks,
+                source_task_id=source.task_id,
+                branch_mode=str(request.branch_mode),
+            )
+            if existing is not None:
+                return AgentRuntimeMutationResponse(
+                    engagement_id=engagement_id,
+                    task=existing,
+                    event=active_store.append_event(
+                        engagement_id,
+                        event_type="agent_runtime.task_updated",
+                        actor=request.actor_id,
+                        payload={
+                            "task_id": existing.task_id,
+                            "update": {
+                                "status": existing.status,
+                                "next_action": existing.next_action,
+                                "metadata": {
+                                    **existing.metadata,
+                                    "automatic_retry_reused": True,
+                                    "automatic_retry_reason": request.reason,
+                                },
+                            },
+                        },
+                    ),
+                    snapshot=snapshot,
+                )
         retry_task = task_from_retry_request(source, request, engagement_id=engagement_id)
         source_update = source.model_copy(
             update={
