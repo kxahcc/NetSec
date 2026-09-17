@@ -258,6 +258,9 @@ def next_node(node_id: str, state: NetSecAgentGlobalState) -> str:
     from .graph_spec import canonical_graph_spec
 
     spec = canonical_graph_spec()
+    router = graph_router_for(spec)
+    if router is not None:
+        return router(node_id, state)
     node_ids = {node.node_id for node in spec.nodes}
     if node_id not in node_ids:
         raise GraphRoutingError(
@@ -271,6 +274,23 @@ def next_node(node_id: str, state: NetSecAgentGlobalState) -> str:
             "source of its routes"
         )
     return target
+
+
+def graph_router_for(spec: AgentGraphSpec) -> Any | None:
+    """The edge semantics a graph brings, or ``None`` for the methodology graph.
+
+    A graph's routes are the edges it declares; evaluating their conditions needs
+    the graph's own vocabulary (what "all obligations are terminal" means is not a
+    platform question).  The graph module therefore owns a router, and both the
+    compiled graph and the deterministic walk go through it -- one implementation,
+    so a spec cannot describe a branch that nobody takes.
+    """
+
+    if spec.graph_id != "netsec-v2-obligation-graph":
+        return None
+    from .obligation_graph_spec import route_obligation_graph
+
+    return route_obligation_graph
 
 
 def _methodology_next_node(node_id: str, state: NetSecAgentGlobalState) -> str:

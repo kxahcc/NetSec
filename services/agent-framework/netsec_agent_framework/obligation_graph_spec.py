@@ -27,6 +27,9 @@ chain) means adding an enumerate/prove subgraph, not another pipeline.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 from .graph_consistency import ensure_graph_spec_valid
 from .models import AgentGraphEdge, AgentGraphNode, AgentGraphSpec
 from .state import default_checkpoint_policy, default_human_interrupts, default_state_lanes
@@ -212,4 +215,105 @@ def _edges() -> tuple[AgentGraphEdge, ...]:
             framework_target="langgraph_conditional_edge",
         ),
         AgentGraphEdge(source=CLOSE, target="END", framework_target="langgraph_edge"),
+    )
+
+
+#: The progress a run reports about its own obligations.  The platform publishes it
+#: with the rest of the run state; the graph only reads it.
+OBLIGATION_SUMMARY_KEY = "obligation_summary"
+
+
+def _graph_routing_error(message: str) -> Exception:
+    from .graph_semantics import GraphRoutingError
+
+    return GraphRoutingError(message)
+
+
+def _state_metadata(state: Any) -> Mapping[str, Any]:
+    """The metadata of either shape a state reaches a router in.
+
+    The deterministic walk hands over ``NetSecAgentGlobalState``; the compiled graph
+    hands over the LangGraph state dictionary.  Both carry the same metadata, and a
+    router must not care which one it got.
+    """
+
+    metadata = getattr(state, "metadata", None)
+    if isinstance(metadata, Mapping):
+        return metadata
+    if isinstance(state, Mapping):
+        nested = state.get("metadata")
+        if isinstance(nested, Mapping):
+            return nested
+    return {}
+
+
+def obligation_progress(state: Any) -> tuple[int, int]:
+    """``(total, open)`` obligations, or a loud failure when nobody published it.
+
+    A missing progress reading is not "no obligations": treating it that way makes
+    the graph close instantly and the run look finished while nothing was worked.
+    The keys are the obligation ledger's own reading names, published unrenamed.
+    """
+
+    summary = _state_metadata(state).get(OBLIGATION_SUMMARY_KEY)
+    if not isinstance(summary, Mapping):
+        raise _graph_routing_error(
+            "this run has no obligation progress to route on: the platform has to publish "
+            f"{OBLIGATION_SUMMARY_KEY!r} (obligation_total / open_obligation_count) with the run "
+            "state before the "
+            "obligation graph can decide what to work on"
+        )
+    try:
+        total = int(summary.get("obligation_total") or 0)
+        open_count = int(summary.get("open_obligation_count") or 0)
+    except (TypeError, ValueError) as exc:  # pragma: no cover - defensive
+        raise _graph_routing_error(
+            f"obligation progress is not readable: {summary!r} ({exc})"
+        ) from exc
+    return total, open_count
+
+
+def _obligations_remain_open(state: Any) -> bool:
+    total, open_count = obligation_progress(state)
+    return total > 0 and open_count > 0
+
+
+def _all_obligations_terminal(state: Any) -> bool:
+    total, open_count = obligation_progress(state)
+    return open_count == 0
+
+
+#: Condition name -> evaluation.  The spec declares the names; this table says what
+#: they mean, and both the compiled graph and the deterministic walk read it.
+OBLIGATION_CONDITIONS: dict[str, Any] = {
+    "obligations_remain_open": _obligations_remain_open,
+    "verdict_incomplete_or_new_observations": _obligations_remain_open,
+    "all_obligations_terminal": _all_obligations_terminal,
+}
+
+
+def route_obligation_graph(node_id: str, state: Any) -> str:
+    """The next node of the obligation graph, chosen from the graph's own edges."""
+
+    spec = build_obligation_graph_spec()
+    outgoing = [edge for edge in spec.edges if edge.source == node_id]
+    if not outgoing:
+        raise _graph_routing_error(
+            f"node {node_id!r} has no outgoing edge in graph {spec.graph_id!r}"
+        )
+    total, open_count = obligation_progress(state)
+    for edge in outgoing:
+        targets = tuple(edge.fanout_targets) or (edge.target,)
+        if not edge.condition:
+            return targets[0]
+        predicate = OBLIGATION_CONDITIONS.get(edge.condition)
+        if predicate is None:
+            raise _graph_routing_error(
+                f"condition {edge.condition!r} of graph {spec.graph_id!r} has no evaluation; "
+                "declare it in OBLIGATION_CONDITIONS"
+            )
+        if predicate(state):
+            return targets[0]
+    raise _graph_routing_error(
+        f"no condition of {node_id!r} holds with {total} obligation(s), {open_count} open"
     )

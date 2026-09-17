@@ -123,6 +123,7 @@ def build_service_node_handlers(
     *,
     dry_run: bool = True,
     spec: Any = None,
+    progress_refresher: Any = None,
 ) -> dict[str, NodeHandler]:
     """Build LangGraph node handlers backed by a NetSec service caller.
 
@@ -134,7 +135,15 @@ def build_service_node_handlers(
     """
 
     spec = spec or canonical_graph_spec()
-    return {node.node_id: _service_node_handler(node, caller, dry_run=dry_run) for node in spec.nodes}
+    return {
+        node.node_id: _service_node_handler(
+            node,
+            caller,
+            dry_run=dry_run,
+            progress_refresher=progress_refresher,
+        )
+        for node in spec.nodes
+    }
 
 
 def build_runtime_service_call(
@@ -288,6 +297,7 @@ def _service_node_handler(
     caller: AgentGraphServiceCaller,
     *,
     dry_run: bool,
+    progress_refresher: Any = None,
 ) -> NodeHandler:
     node_id = node.node_id
     # An obligation role presents itself to the bridge as the legacy node that
@@ -329,9 +339,44 @@ def _service_node_handler(
         )
         visited = [*state.get("visited_nodes", []), node_id]
         patch["visited_nodes"] = visited
+        if progress_refresher is not None:
+            patch = _apply_progress_refresh(
+                patch,
+                state=state,
+                progress_refresher=progress_refresher,
+            )
         return patch
 
     return handler
+
+
+def _apply_progress_refresh(
+    patch: dict[str, Any],
+    *,
+    state: NetSecV2GraphState,
+    progress_refresher: Any,
+) -> dict[str, Any]:
+    """Let the platform republish the run's progress after this node ran.
+
+    A graph routes on readings the platform owns (how many obligations are still
+    open).  Recomputing them here -- after the node did its work, before the router
+    is asked -- is what makes the second pass see the first pass's verdicts; a
+    router fed a stale reading sends the same batch back forever.
+    """
+
+    try:
+        refresh = progress_refresher(state) or {}
+    except Exception as exc:  # noqa: BLE001 - a failed refresh is a recorded blocker
+        blockers = list(patch.get("blockers") or ())
+        blockers.append(f"obligation_progress_unavailable:{type(exc).__name__}")
+        patch["blockers"] = blockers
+        return patch
+    for key, value in dict(refresh).items():
+        if key == "metadata" and isinstance(value, dict):
+            patch["metadata"] = {**(patch.get("metadata") or {}), **value}
+        else:
+            patch[key] = value
+    return patch
 
 
 def _merge_service_result(

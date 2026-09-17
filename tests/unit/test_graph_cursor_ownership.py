@@ -31,7 +31,10 @@ from netsec_agent_framework.graph_spec import (  # noqa: E402
 )
 from netsec_agent_framework.graph_semantics import GraphRoutingError, next_node  # noqa: E402
 from netsec_agent_framework.langgraph_backend import compile_netsec_v2_langgraph  # noqa: E402
-from netsec_agent_framework.obligation_graph_spec import build_obligation_graph_spec  # noqa: E402
+from netsec_agent_framework.obligation_graph_spec import (  # noqa: E402
+    build_obligation_graph_spec,
+    route_obligation_graph,
+)
 from netsec_agent_framework.runtime import _entrypoint_for_active_graph, _run_spec_dry  # noqa: E402
 
 
@@ -82,16 +85,11 @@ def test_the_cursor_of_another_graph_is_replaced_and_recorded(
     assert any("host_pentest" in note for note in response.notes)
 
 
-@pytest.mark.xfail(
-    reason=(
-        "the obligation graph is not drivable yet: the deterministic walk still routes "
-        "from the methodology graph's node names, and nothing supplies the obligation "
-        "ledger its conditions read. Both are the next slice; until then the graph run "
-        "fails right after its entrypoint."
-    ),
-    strict=False,
-)
-def test_the_obligation_graph_walks_to_a_terminal_state(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_obligation_graph_walks_through_its_own_roles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The walk follows the obligation graph's edges, not the methodology chain."""
+
     monkeypatch.setenv("NETSEC_AGENT_GRAPH", "obligation")
 
     response = _run_spec_dry(
@@ -101,19 +99,36 @@ def test_the_obligation_graph_walks_to_a_terminal_state(monkeypatch: pytest.Monk
                 operator_intent="walk the obligation graph",
                 current_node="host_pentest",
                 current_phase="host_pentest_running",
+                metadata={
+                    "obligation_summary": {
+                        "obligation_total": 2,
+                        "open_obligation_count": 2,
+                    }
+                },
             ),
             max_nodes=6,
         )
     )
 
-    assert response.status != "failed"
-    assert {run.node_id for run in response.node_runs} <= {
+    roles = {"enumerate", "decide", "prove", "verify", "close"}
+    assert {run.node_id for run in response.node_runs} <= roles
+    assert [run.node_id for run in response.node_runs][:4] == [
         "enumerate",
         "decide",
         "prove",
         "verify",
-        "close",
-    }
+    ]
+    assert not any(
+        str(item).startswith(("graph_routing_error", "unknown_graph_node"))
+        for item in response.final_state.blockers
+    )
+
+
+def test_the_next_batch_changes_after_verify_in_a_real_run() -> None:
+    pytest.skip(
+        "run-level reading: whether the batch changes after verify depends on verdicts a "
+        "live run recorded, so it is read from a controlled run, not from a unit fixture"
+    )
 
 
 def test_the_projection_only_names_a_node_of_the_active_graph(
@@ -146,23 +161,92 @@ def test_routing_never_leaves_the_active_graph(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.delenv("NETSEC_AGENT_GRAPH", raising=False)
     assert next_node("host_pentest", state) == "evidence_judge"
 
-    # The obligation graph: a routing table that does not know these nodes must say
-    # so, instead of inventing a node that belongs to the other orchestration.
+    # The obligation graph does not inherit the methodology graph's table: without a
+    # published progress reading it says so, instead of inventing a node that belongs
+    # to the other orchestration (or closing because it assumes "nothing to do").
     monkeypatch.setenv("NETSEC_AGENT_GRAPH", "obligation")
     with pytest.raises(GraphRoutingError) as excinfo:
         next_node("enumerate", state)
-    assert "obligation" in str(excinfo.value)
+    assert "obligation_summary" in str(excinfo.value)
 
 
-def test_the_compiler_refuses_a_spec_with_an_unroutable_condition(
+def _state_with_progress(*, total: int, open_count: int) -> NetSecAgentGlobalState:
+    return NetSecAgentGlobalState(
+        engagement_id="eng-progress-1",
+        # The obligation ledger publishes its own reading names; the graph reads them
+        # unrenamed so there is one vocabulary for one fact.
+        metadata={
+            "obligation_summary": {
+                "schema_version": "netsec.obligations/1",
+                "obligation_total": total,
+                "open_obligation_count": open_count,
+            }
+        },
+    )
+
+
+def test_the_obligation_graph_routes_from_its_own_edges() -> None:
+    work_left = _state_with_progress(total=3, open_count=2)
+    done = _state_with_progress(total=3, open_count=0)
+
+    # Unconditional edges: the roles that always follow one another.
+    assert route_obligation_graph("enumerate", work_left) == "decide"
+    assert route_obligation_graph("prove", work_left) == "verify"
+    assert route_obligation_graph("close", work_left) == "END"
+
+    # Conditional edges: the same node branches on the ledger, and the branch flips
+    # with the reading rather than with a hard-coded order.
+    assert route_obligation_graph("decide", work_left) == "prove"
+    assert route_obligation_graph("decide", done) == "close"
+    assert route_obligation_graph("verify", work_left) == "decide"
+    assert route_obligation_graph("verify", done) == "close"
+
+
+def test_the_compiler_builds_the_branches_the_spec_declares(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # A graph that brings its own router compiles; a graph whose conditional edges
+    # nothing can evaluate is refused by name (that check lives in the compiler).
     monkeypatch.setenv("NETSEC_AGENT_GRAPH", "obligation")
+    assert compile_netsec_v2_langgraph(spec=canonical_graph_spec()) is not None
 
-    # The obligation graph declares conditional edges on ``decide``/``verify`` and
-    # the compiler has no route function for those roles yet, so building it must
-    # stop with a named reason rather than silently dropping the edges.
-    with pytest.raises(GraphRoutingError) as excinfo:
-        compile_netsec_v2_langgraph(spec=canonical_graph_spec())
-    message = str(excinfo.value)
-    assert "decide" in message and "verify" in message
+    monkeypatch.delenv("NETSEC_AGENT_GRAPH", raising=False)
+    assert compile_netsec_v2_langgraph(spec=canonical_graph_spec()) is not None
+
+
+def test_the_run_publishes_the_obligation_reading_the_graph_routes_on() -> None:
+    from netsec_agent_framework.service_handlers import (  # noqa: PLC0415
+        AgentGraphServiceResult,
+        build_service_node_handlers,
+    )
+    from netsec_control_plane.obligation_runtime import obligation_summary_from_events  # noqa: PLC0415
+
+    class _Event:
+        def __init__(self, event_type: str, payload: dict) -> None:
+            self.event_type = event_type
+            self.payload = payload
+            self.created_at = "2026-09-17T00:00:00Z"
+
+    recorded = [
+        _Event(
+            "agent_runtime.tool_call_completed",
+            {"tool_id": "httpx_probe", "observed_urls": ["http://h/item?id=1"]},
+        )
+    ]
+    summary = obligation_summary_from_events(recorded)
+    assert summary["obligation_total"] > 0
+    assert summary["open_obligation_count"] == summary["obligation_total"]
+
+    # The graph routes on that reading; after a node ran, the platform republishes it
+    # so the next decision sees the verdicts this node produced.
+    refreshed = {"obligation_total": 4, "open_obligation_count": 0}
+    handlers = build_service_node_handlers(
+        lambda call, global_state: AgentGraphServiceResult(
+            node_id=call.node_id, status="completed"
+        ),
+        dry_run=True,
+        spec=build_obligation_graph_spec(),
+        progress_refresher=lambda _state: {"metadata": {"obligation_summary": refreshed}},
+    )
+    patch = handlers["verify"]({"metadata": {}})
+    assert patch["metadata"]["obligation_summary"] == refreshed

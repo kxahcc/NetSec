@@ -3,7 +3,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Annotated, Any, NotRequired, TypedDict
 
-from .graph_semantics import GraphRoutingError, build_node_patch, resolve_model_route
+from .graph_semantics import (
+    GraphRoutingError,
+    build_node_patch,
+    graph_router_for,
+    resolve_model_route,
+)
 from .graph_spec import canonical_graph_spec
 from .models import AgentGraphNode
 from .state import NetSecAgentGlobalState
@@ -11,6 +16,41 @@ from .state import NetSecAgentGlobalState
 
 class AgentFrameworkDependencyError(RuntimeError):
     """Raised when LangGraph execution is requested before dependencies are installed."""
+
+
+def _add_spec_routed_edges(graph: Any, spec: Any, router: Any, *, end_sentinel: Any) -> None:
+    """Compile every branch the spec declares, evaluated by the graph's router.
+
+    The alternative shape -- a table of route functions keyed by node name inside
+    the compiler -- is how a spec ends up describing branches that never reach the
+    running graph: the compiler only knows the names it was told about.  Here the
+    spec supplies both the branches and their targets, and the router only says
+    which declared condition holds.
+    """
+
+    sources: list[str] = []
+    for edge in spec.edges:
+        if edge.framework_target not in {"langgraph_conditional_edge", "langgraph_send"}:
+            continue
+        if edge.source not in sources:
+            sources.append(edge.source)
+
+    for source in sources:
+        mapping: dict[str, Any] = {}
+        for edge in spec.edges:
+            if edge.source != source:
+                continue
+            if edge.framework_target not in {"langgraph_conditional_edge", "langgraph_send"}:
+                continue
+            for target in tuple(edge.fanout_targets) or (edge.target,):
+                key = "END" if target == "END" else target
+                mapping[key] = end_sentinel if target == "END" else target
+
+        def route(state: Any, *, _source: str = source) -> str:
+            target = router(_source, state)
+            return "END" if target in {"", "END"} else target
+
+        graph.add_conditional_edges(source, route, mapping)
 
 
 def _last_write_wins(left: Any, right: Any) -> Any:
@@ -127,56 +167,63 @@ def compile_netsec_v2_langgraph(
             graph.add_edge(edge.source, END if edge.target == "END" else edge.target)
 
     spec_node_ids = {node.node_id for node in spec.nodes}
-    # A conditional edge the compiler cannot evaluate used to be skipped, and the
-    # compiled graph then ended early -- the spec looked complete while the running
-    # graph was missing its branches.  Refuse to build that graph instead.
-    unroutable = sorted(
-        {
-            f"{edge.source}->{edge.condition or 'END'}"
-            for edge in spec.edges
-            if edge.framework_target == "langgraph_conditional_edge"
-            and edge.source in spec_node_ids
-            and edge.source not in conditional_routes
-        }
-    )
-    if unroutable:
-        raise GraphRoutingError(
-            f"graph {spec.graph_id!r} declares conditional edges nothing can evaluate: "
-            + ", ".join(unroutable)
-            + "; register a route function for their source nodes"
+    router = graph_router_for(spec)
+    if router is not None:
+        # A graph that brings its own edge semantics: every branch it declares is
+        # compiled from the spec, evaluated by the graph's router.  Nothing is
+        # skipped, and the compiled branches are the spec's branches.
+        _add_spec_routed_edges(graph, spec, router, end_sentinel=END)
+    else:
+        # A conditional edge the compiler cannot evaluate used to be skipped, and the
+        # compiled graph then ended early -- the spec looked complete while the
+        # running graph was missing its branches.  Refuse to build that graph instead.
+        unroutable = sorted(
+            {
+                f"{edge.source}->{edge.condition or 'END'}"
+                for edge in spec.edges
+                if edge.framework_target == "langgraph_conditional_edge"
+                and edge.source in spec_node_ids
+                and edge.source not in conditional_routes
+            }
         )
-    for source, route_fn in conditional_routes.items():
-        if source not in spec_node_ids:
-            continue
-        mapping = {
-            edge.condition: (END if edge.target == "END" else edge.target)
-            for edge in spec.edges
-            if edge.source == source and edge.framework_target == "langgraph_conditional_edge"
-        }
-        graph.add_conditional_edges(source, route_fn, mapping)
+        if unroutable:
+            raise GraphRoutingError(
+                f"graph {spec.graph_id!r} declares conditional edges nothing can evaluate: "
+                + ", ".join(unroutable)
+                + "; register a route function for their source nodes"
+            )
+        for source, route_fn in conditional_routes.items():
+            if source not in spec_node_ids:
+                continue
+            mapping = {
+                edge.condition: (END if edge.target == "END" else edge.target)
+                for edge in spec.edges
+                if edge.source == source and edge.framework_target == "langgraph_conditional_edge"
+            }
+            graph.add_conditional_edges(source, route_fn, mapping)
 
-    # V2-D D1b: compile declared Send/fan-out edges. The mechanism is present
-    # and validated, but no product edge declares ``langgraph_send`` yet, so the
-    # default graph remains strictly serial.
-    send_targets_by_source: dict[str, tuple[str, ...]] = {}
-    for edge in spec.edges:
-        if edge.framework_target != "langgraph_send":
-            continue
-        targets = tuple(
-            END if target == "END" else target
-            for target in edge.fanout_targets
-        )
-        existing = send_targets_by_source.get(edge.source)
-        merged = tuple(dict.fromkeys((*(existing or ()), *targets)))
-        send_targets_by_source[edge.source] = merged
+        # V2-D D1b: compile declared Send/fan-out edges. The mechanism is present
+        # and validated, but no product edge declares ``langgraph_send`` yet, so the
+        # default graph remains strictly serial.
+        send_targets_by_source: dict[str, tuple[str, ...]] = {}
+        for edge in spec.edges:
+            if edge.framework_target != "langgraph_send":
+                continue
+            targets = tuple(
+                END if target == "END" else target
+                for target in edge.fanout_targets
+            )
+            existing = send_targets_by_source.get(edge.source)
+            merged = tuple(dict.fromkeys((*(existing or ()), *targets)))
+            send_targets_by_source[edge.source] = merged
 
-    def _send_route(targets: tuple[str, ...]):
-        def route(_state: NetSecV2GraphState) -> list[Any]:
-            return [Send(target, {}) for target in targets]
-        return route
+        def _send_route(targets: tuple[str, ...]):
+            def route(_state: NetSecV2GraphState) -> list[Any]:
+                return [Send(target, {}) for target in targets]
+            return route
 
-    for source, targets in send_targets_by_source.items():
-        graph.add_conditional_edges(source, _send_route(targets), {})
+        for source, targets in send_targets_by_source.items():
+            graph.add_conditional_edges(source, _send_route(targets), {})
 
     if checkpointer is not None:
         return graph.compile(checkpointer=checkpointer)

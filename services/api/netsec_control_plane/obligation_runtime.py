@@ -91,13 +91,39 @@ def build_obligations_for_run(
 def open_obligations(ledger: ObligationLedger) -> tuple[ObligationRecord, ...]:
     """The work still on the table, in a stable order (hypotheses first)."""
 
-    def _order(record: ObligationRecord) -> tuple[int, str, str]:
-        # A hypothesis is the model's own lead, so it goes first; within a group
-        # the order is deterministic, which is what makes two runs comparable.
-        origin_rank = 0 if record.origin == "hypothesis" else 1
-        return (origin_rank, record.key.unit_kind, record.obligation_id)
+    return tuple(sorted(ledger.open_records(), key=_order_key))
 
-    return tuple(sorted(ledger.open_records(), key=_order))
+
+def obligation_summary_from_events(events: Sequence[Any]) -> dict[str, Any]:
+    """The run's obligation reading, derived from what the run recorded.
+
+    One source, the same events the judge and the workspace projection read: the
+    judgement ledger supplies the verdicts (the obligation ledger adopts them, it
+    does not copy them), the hypothesis ledger supplies what the model proposed, and
+    the recorded observations supply the units.  The returned mapping is the
+    ledger's own summary, published unrenamed so the graph and the reports read one
+    vocabulary.
+    """
+
+    from .hypothesis_ledger import ledger_from_events as hypothesis_ledger_from_events
+    from .judgement_ledger import ledger_from_events as judgement_ledger_from_events
+
+    recorded = tuple(events)
+    judgements = judgement_ledger_from_events(recorded)
+    hypotheses = hypothesis_ledger_from_events(recorded, judgement_ledger=judgements)
+    ledger = build_obligations_for_run(
+        events=recorded,
+        judgement_ledger=judgements,
+        hypothesis_ledger=hypotheses,
+    )
+    return ledger.summarize()
+
+
+def _order_key(record: ObligationRecord) -> tuple[int, str, str]:
+    """A hypothesis is the model's own lead, so it goes first; then deterministic."""
+
+    origin_rank = 0 if record.origin == "hypothesis" else 1
+    return (origin_rank, record.key.unit_kind, record.obligation_id)
 
 
 def decide_next_batch(

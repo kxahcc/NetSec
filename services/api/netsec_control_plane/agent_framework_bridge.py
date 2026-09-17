@@ -7,7 +7,7 @@ import json
 from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-from typing import Any, Callable, Literal
+from typing import Any, Callable, Literal, Sequence
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -422,6 +422,7 @@ def build_engagement_agent_framework_state(
         metrics=metrics,
         metadata={
             "source": "control_plane_event_sourced_bridge",
+            "obligation_summary": _obligation_summary(events),
             "model_routing_enabled": bool(model_routing_enabled),
             "model_next_proposal": "",
             "mission_id": resolved_mission_id,
@@ -1047,6 +1048,10 @@ def run_engagement_agent_graph(
         node_handlers=build_service_node_handlers(
             caller,
             dry_run=handler_dry_run,
+            progress_refresher=_obligation_progress_refresher(
+                store=store,
+                engagement_id=engagement_id,
+            ),
         ),
     )
     graph_run_request = AgentGraphRunRequest(
@@ -1123,6 +1128,43 @@ def run_engagement_agent_graph(
         graph_run=graph_run,
         event=event,
     )
+
+
+def _obligation_progress_refresher(*, store: ControlPlaneStore, engagement_id: str) -> Any:
+    """Republish the run's obligation progress after every graph node.
+
+    The obligation graph decides what to work on from this reading, so it has to be
+    recomputed from what the run has recorded so far -- not carried forward from the
+    state the run started with.  The derivation lives with the obligation ledger
+    (one source); this only publishes its summary under the metadata key the graph
+    reads.
+    """
+
+    def refresh(_state: Any) -> dict[str, Any]:
+        from .obligation_runtime import obligation_summary_from_events
+
+        events = store.list_events(engagement_id)
+        summary = obligation_summary_from_events(events)
+        return {"metadata": {"obligation_summary": summary}}
+
+    return refresh
+
+
+def _obligation_summary(events: Sequence[Any]) -> dict[str, Any]:
+    """The obligation reading a graph run starts from.
+
+    Derived from the same events everything else reads.  An empty mapping means "no
+    reading", which the obligation graph reports out loud instead of treating as
+    "nothing to do" -- a run that closes on a missing reading looks finished while
+    nothing was worked.
+    """
+
+    try:
+        from .obligation_runtime import obligation_summary_from_events
+
+        return obligation_summary_from_events(events)
+    except Exception:  # noqa: BLE001 - the graph names the missing reading itself
+        return {}
 
 
 def _engagement_graph_service_caller(
