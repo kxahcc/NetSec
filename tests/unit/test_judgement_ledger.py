@@ -443,6 +443,10 @@ def test_channel_terminal_state_follows_the_ledger() -> None:
                         "status": "needs_evidence",
                         "category": "sqli",
                         "missing": ["baseline_pair"],
+                        # F62: the row states why it is not accepted; without this
+                        # the ledger (correctly) also marks it ``reason_unstated``,
+                        # which this test is not about.
+                        "reason": "the readback was captured but the 404 baseline pair is missing",
                     }
                 ],
             ),
