@@ -661,6 +661,18 @@ def build_engagement_report(
     metrics["auth_attempt_count"] = _auth_state["auth_attempts"]
     metrics["auth_session_established_count"] = _auth_state["auth_sessions_established"]
     metrics["auth_session_unavailable_reason"] = _auth_state["auth_unavailable_reason"]
+    # F84: hypotheses are durable objects with a lifecycle; the report carries
+    # how many were proposed, how many are still open, and how they ended.
+    from .hypothesis_ledger import (
+        ledger_from_events as _hypothesis_ledger_from_events,
+        summarize as _summarize_hypotheses,
+    )
+
+    _hypothesis_summary = _summarize_hypotheses(
+        _hypothesis_ledger_from_events(events, judgement_ledger=_ledger)
+    )
+    for _key, _value in _hypothesis_summary.items():
+        metrics[_key] = _value
     # Skill usage from recorded tool calls (Wave 6): the console already counts
     # searches/loads; the report now also carries *which* skills and whether the
     # absence of any call is explained.

@@ -1,0 +1,204 @@
+"""Hypotheses as first-class, durable objects (F84, 2026-09-17).
+
+Until now a hypothesis lived inside one node's turn metadata and, at most, was
+copied into the Stage-2 handoff (``host_run.handoff.hypotheses``).  Nothing kept
+its lifecycle: what was proposed, what evidence would settle it, whether anyone
+ever tested it, how it ended.  A run could therefore have "two to four competing
+hypotheses alive" and no way to say what became of them.
+
+This module projects a hypothesis ledger from the **recorded facts only** -- the
+model's ``agent_hypotheses`` declarations plus the judgement ledger -- so it adds
+no new event and cannot disagree with the judge:
+
+* ``proposed``  -- declared, no matching judgement yet;
+* ``testing``   -- a judgement names the same class on the same target, but is
+                   not terminal;
+* ``confirmed`` -- a matching judgement became an accepted finding;
+* ``refuted``   -- a matching judgement was refuted (with its reason).
+
+The identity is the hypothesis id when the producer wrote one; otherwise it is
+derived from (target binding, class, claim text) so the same thought re-stated
+in a later turn stays one row instead of spawning duplicates.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from .class_vocabulary import normalize_class_token, is_surface_category
+
+
+def _body(payload: Any) -> Mapping[str, Any]:
+    if not isinstance(payload, Mapping):
+        return {}
+    nested = payload.get("payload")
+    return nested if isinstance(nested, Mapping) else payload
+
+
+def _iter_hypotheses(events: Iterable[Any]) -> Iterable[Mapping[str, Any]]:
+    for event in events or ():
+        body = _body(getattr(event, "payload", None))
+        metadata = body.get("metadata") if isinstance(body.get("metadata"), Mapping) else {}
+        for container in (body, metadata):
+            for item in container.get("agent_hypotheses") or ():
+                if isinstance(item, Mapping):
+                    yield item
+
+
+def _first_text(item: Mapping[str, Any], keys: Sequence[str]) -> str:
+    for key in keys:
+        value = str(item.get(key) or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _class_of(item: Mapping[str, Any]) -> str:
+    for key in ("class", "category", "vulnerability_class", "claim_code"):
+        token = normalize_class_token(item.get(key))
+        if token and not is_surface_category(token):
+            return token
+    return ""
+
+
+@dataclass(frozen=True)
+class HypothesisRecord:
+    hypothesis_id: str
+    claim: str
+    target_binding: str
+    claim_class: str
+    evidence_criteria: tuple[str, ...] = ()
+    evidence_refs: tuple[str, ...] = ()
+    status: str = "proposed"
+    reason: str = ""
+    origin: str = ""
+    matched_claim_id: str = ""
+
+    @property
+    def open(self) -> bool:
+        return self.status in {"proposed", "testing"}
+
+
+@dataclass
+class HypothesisLedger:
+    records: dict[str, HypothesisRecord] = field(default_factory=dict)
+
+
+def hypothesis_id_for(item: Mapping[str, Any]) -> str:
+    declared = _first_text(item, ("hypothesis_id", "id", "claim_id"))
+    if declared:
+        return declared
+    material = "|".join(
+        (
+            _first_text(item, ("target_binding", "target", "url", "endpoint")),
+            _class_of(item),
+            _first_text(item, ("claim", "statement", "summary"))[:200],
+        )
+    )
+    return f"hypothesis:derived:{abs(hash(material)):x}"
+
+
+def _targets_match(left: str, right: str) -> bool:
+    left = str(left or "").strip().lower()
+    right = str(right or "").strip().lower()
+    if not left or not right:
+        return False
+    return left == right or left in right or right in left
+
+
+def ledger_from_events(
+    events: Sequence[Any],
+    *,
+    judgement_ledger: Any = None,
+) -> HypothesisLedger:
+    """Project the hypothesis ledger from recorded facts (no new events)."""
+
+    ledger = HypothesisLedger()
+    for item in _iter_hypotheses(events):
+        hypothesis_id = hypothesis_id_for(item)
+        if hypothesis_id in ledger.records:
+            continue
+        criteria = tuple(
+            str(entry).strip()
+            for entry in (
+                item.get("evidence_criteria")
+                or item.get("criteria")
+                or (item.get("why") if isinstance(item.get("why"), (list, tuple)) else ())
+                or ()
+            )
+            if str(entry).strip()
+        )
+        refs = tuple(
+            str(entry).strip()
+            for entry in (item.get("evidence_refs") or item.get("evidence_ref_ids") or ())
+            if str(entry).strip()
+        )
+        ledger.records[hypothesis_id] = HypothesisRecord(
+            hypothesis_id=hypothesis_id,
+            claim=_first_text(item, ("claim", "statement", "summary")),
+            target_binding=_first_text(item, ("target_binding", "target", "url", "endpoint")),
+            claim_class=_class_of(item),
+            evidence_criteria=criteria,
+            evidence_refs=refs,
+            origin=str(item.get("origin") or ""),
+        )
+    if judgement_ledger is None:
+        return ledger
+    # Close what the judge already decided: a hypothesis ends the way the
+    # judgement for the same class on the same target ends.
+    for claim_id, record in (getattr(judgement_ledger, "records", {}) or {}).items():
+        claim_class = str(getattr(record, "claim_class", "") or "")
+        target = str(getattr(record, "target", "") or "")
+        status = str(getattr(record, "status", "") or "")
+        if not claim_class or not target:
+            continue
+        for hypothesis_id, hypothesis in ledger.records.items():
+            if hypothesis.claim_class != claim_class:
+                continue
+            if not _targets_match(hypothesis.target_binding, target):
+                continue
+            if status == "accepted":
+                new_status, reason = "confirmed", "judgement accepted"
+            elif status == "refuted":
+                new_status, reason = "refuted", str(getattr(record, "reason", "") or "refuted")
+            else:
+                new_status, reason = "testing", status
+            rank = {"proposed": 0, "testing": 1, "confirmed": 2, "refuted": 2}
+            if rank.get(new_status, 0) < rank.get(hypothesis.status, 0):
+                continue
+            ledger.records[hypothesis_id] = HypothesisRecord(
+                **{
+                    **hypothesis.__dict__,
+                    "status": new_status,
+                    "reason": reason,
+                    "matched_claim_id": claim_id,
+                }
+            )
+    return ledger
+
+
+def summarize(ledger: HypothesisLedger) -> dict[str, Any]:
+    records = tuple(ledger.records.values())
+    counts = {"proposed": 0, "testing": 0, "confirmed": 0, "refuted": 0}
+    for record in records:
+        counts[record.status] = counts.get(record.status, 0) + 1
+    open_count = counts["proposed"] + counts["testing"]
+    return {
+        "hypothesis_count": len(records),
+        "hypotheses_open_count": open_count,
+        "hypotheses_proposed_count": counts["proposed"],
+        "hypotheses_testing_count": counts["testing"],
+        "hypotheses_confirmed_count": counts["confirmed"],
+        "hypotheses_refuted_count": counts["refuted"],
+        "hypotheses_without_evidence_criteria_count": sum(
+            1 for record in records if not record.evidence_criteria
+        ),
+        "hypotheses_never_tested_count": counts["proposed"],
+        "hypotheses_closed_ratio": (
+            round((counts["confirmed"] + counts["refuted"]) / len(records), 4)
+            if records
+            else 0.0
+        ),
+    }

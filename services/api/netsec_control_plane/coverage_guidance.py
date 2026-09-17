@@ -22,6 +22,24 @@ from .evidence_standard import EVIDENCE_SHAPE_QUESTIONS as _SHAPE_QUESTIONS
 from .evidence_standard import EVIDENCE_SHAPE_VOCABULARY as _SHAPE_VOCABULARY
 
 
+def open_hypothesis_records(events: list[Any] | tuple[Any, ...]) -> tuple[Any, ...]:
+    """The run's unanswered hypotheses, newest identity per claim (F84).
+
+    Projected here rather than stored: the hypothesis ledger is derived from the
+    same recorded facts the guidance already reads, so there is exactly one
+    source and no second event to keep in sync.
+    """
+
+    from .hypothesis_ledger import ledger_from_events
+    from .judgement_ledger import ledger_from_events as judgement_ledger_from_events
+
+    ledger = ledger_from_events(
+        tuple(events or ()),
+        judgement_ledger=judgement_ledger_from_events(tuple(events or ())),
+    )
+    return tuple(record for record in ledger.records.values() if record.open)
+
+
 def claim_source_kinds() -> tuple[str, ...]:
     """The canonical source kinds (F6); kept behind a call so imports stay plain."""
 
@@ -219,6 +237,22 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
             "收窄必须写出观察事实（如无回显/无 sink/认证态一致），否则视为未判读。"
         ),
         "input_point_count": len(input_points),
+        # F84: the run's own unanswered hypotheses are the most specific work
+        # orders there are -- each already names what evidence would settle it.
+        # They are projected from the recorded facts (no new events), so the
+        # guidance and the ledger cannot disagree.
+        "open_hypotheses": [
+            {
+                "hypothesis_id": record.hypothesis_id,
+                "claim": record.claim[:240],
+                "target": record.target_binding[:240],
+                "class": record.claim_class,
+                "evidence_criteria": list(record.evidence_criteria[:4]),
+                "status": record.status,
+            }
+            for record in open_hypothesis_records(events)[:12]
+        ],
+        "open_hypothesis_count": len(open_hypothesis_records(events)),
         "note": (
             "work_orders 只列「要证明什么 + 可用来源」：单元来自本 run 已记录的输入点，"
             "形状由你给出（证据形状词汇在 evidence_shape 里）；平台不指定路径/载荷。"

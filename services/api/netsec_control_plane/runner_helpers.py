@@ -3222,6 +3222,16 @@ def _initial_messages_parts(
                     "字段 endpoint/method/location/name（逐字回显）/classes/basis/narrowed/reason。"
                     "缺这个字段＝本轮契约未完成，会被自动重试。"
                 )
+            # F84: the run's own open hypotheses are the most specific work still
+            # on the table -- each already names the evidence that would settle
+            # it -- so they are surfaced instead of living only in the ledger.
+            if isinstance(coverage_gaps, dict) and coverage_gaps.get("open_hypothesis_count"):
+                import json as _json
+
+                guidance_lines.append(
+                    "**未闭合假设**（你自己提出的、还没有证据结论的问题；请优先用证据关闭或收窄它们）："
+                    + _json.dumps(coverage_gaps.get("open_hypotheses") or [], ensure_ascii=False)[:1600]
+                )
             # Skill contract (review 06 §4.1): the model states what it was
             # required/recommended/loaded/rejected for this turn.  The platform
             # deliberately does not pick skills on the model's behalf.
