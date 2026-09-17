@@ -361,6 +361,10 @@ from .skill_selection import (
     render_skill_recommendations,
     select_node_skills,
 )
+from .obligation_workspace import (
+    build_obligation_workspace,
+    render_obligation_workspace,
+)
 
 __all__ = [
     '_ACCEPTED_EVIDENCE_JUDGEMENT_STATUSES',
@@ -2598,7 +2602,7 @@ def _skill_resource_summary(skill_name: str, resource: Mapping[str, Any]) -> Ski
 MAX_OBLIGATION_CLASSES_FOR_SKILLS = 8
 
 
-def _open_obligation_classes(events: Iterable[AgentEvent]) -> tuple[str, ...]:
+def _open_obligation_classes(workspace: Mapping[str, Any] | None) -> tuple[str, ...]:
     """The vulnerability classes the run's obligation ledger currently has open (C12).
 
     Read from the one obligation source (the same ledger the supervisor decides from), so
@@ -2607,15 +2611,11 @@ def _open_obligation_classes(events: Iterable[AgentEvent]) -> tuple[str, ...]:
     methodology recommendation, not a finding.
     """
 
-    try:
-        from .obligation_runtime import obligation_ledger_from_events
-
-        ledger = obligation_ledger_from_events(tuple(events))
-    except Exception:  # noqa: BLE001 - a selection must still work without a ledger
+    if not isinstance(workspace, Mapping) or not workspace.get("available"):
         return ()
     classes: list[str] = []
-    for record in ledger.open_records():
-        claim_class = str(getattr(getattr(record, "key", None), "claim_class", "") or "").strip()
+    for row in workspace.get("open") or ():
+        claim_class = str((row or {}).get("class") or "").strip() if isinstance(row, Mapping) else ""
         if claim_class and claim_class not in classes:
             classes.append(claim_class)
         if len(classes) >= MAX_OBLIGATION_CLASSES_FOR_SKILLS:
@@ -4554,6 +4554,9 @@ def _build_agent_context_response_impl(
     # Skills, instead of the model having to find them from a flat catalog
     # preview every time (and instead of an orchestrator table that has to be
     # edited for every new Skill).
+    # One derivation of the obligation ledger per context build: the workbench the
+    # prompt carries and the classes the Skill selection keys on are the same reading.
+    obligation_workspace = build_obligation_workspace(scoped_events)
     skill_selection = select_node_skills(
         skills=(
             skill
@@ -4570,7 +4573,7 @@ def _build_agent_context_response_impl(
             # Per-obligation, on demand (C12): the classes the run's own ledger is
             # working right now.  Read from the one obligation source rather than
             # re-derived here, bounded, and only the classes (never target details).
-            obligation_classes=_open_obligation_classes(events),
+            obligation_classes=_open_obligation_classes(obligation_workspace),
         ),
     )
     safety_policy = _build_agent_safety_policy(
@@ -4661,6 +4664,7 @@ def _build_agent_context_response_impl(
         context_plan=context_plan,
         mcp_servers_path=mcp_servers_path,
         skill_selection=skill_selection,
+        obligation_workspace=obligation_workspace,
     )
     _scope = engagement.scope_snapshot
     _intake_goal = str(intake_history.latest_plan.normalized_goal or "") if intake_history.latest_plan else ""
@@ -6539,6 +6543,7 @@ def _build_agent_prompt_brief(
     context_plan: AgentContextPackPlan | None = None,
     mcp_servers_path: str = "configs/runtime.defaults.yaml",
     skill_selection: Any = None,
+    obligation_workspace: Mapping[str, Any] | None = None,
 ) -> AgentPromptBrief:
     language_instruction = response_language_instruction(request.response_language)
     language_label = response_language_label(request.response_language)
@@ -6740,6 +6745,16 @@ def _build_agent_prompt_brief(
         task_prompt_parts.append(f"Latest Web surface URLs: {', '.join(assessment.web_surface.urls[:4])}.")
     if host_run is not None:
         task_prompt_parts.append(f"Host run {host_run.run_id} is {host_run.status.value} with risk mode {host_run.handoff.risk_mode.value}.")
+    if obligation_workspace:
+        # The middle two layers of the prompt (C18): the ledger digest and the obligation
+        # under work, folded into lines a reader can check against the ledger itself.
+        # This block is volatile by construction -- it changes as the ledger changes -- and
+        # it must never reach the stable prefix, which the segment contract enforces.
+        rendered = render_obligation_workspace(
+            obligation_workspace, language=str(request.response_language or "en-US")
+        )
+        if rendered:
+            task_prompt_parts.append(rendered)
     task_prompt_parts.append(
         "Use evidence-backed reasoning, keep citations attached, change tactics when stalled, preserve alternate hypotheses, "
         "and stop only for scope drift, evidence impossibility, missing local capability, or the selected risk-mode gate."

@@ -54,6 +54,7 @@ from .report_authorship import CONTENT_FIELDS, summarize_report_field_authorship
 from .tool_discovery_usage import summarize_tool_discovery_usage
 from .capability_attribution import summarize_capability_attribution
 from .intel_obligations import summarize_intel_obligations
+from .context_growth import summarize_context_growth
 from .tool_failure_repair import summarize_tool_failures
 from .artifact_reads import summarize_artifact_reads
 from .judgement_ledger import (
@@ -833,6 +834,14 @@ def build_engagement_report(
     metrics["intel_lookup_without_target"] = ", ".join(
         _intel["intel_lookup_without_target"][:5]
     )
+    # C20: the shape of the context curve.  A prompt that grows with the run is the
+    # "summary sitting in the chain" failure; folding keeps first and last in a band.
+    _growth = summarize_context_growth(events)
+    metrics["context_model_call_count"] = _growth["context_model_call_count"]
+    metrics["context_prompt_tokens_first"] = _growth["context_prompt_tokens_first"]
+    metrics["context_prompt_tokens_last"] = _growth["context_prompt_tokens_last"]
+    metrics["context_prompt_tokens_median"] = _growth["context_prompt_tokens_median"]
+    metrics["context_last_over_first"] = _growth["context_last_over_first"]
     # F28: whether the model's resource reads actually resolved, and in which uri
     # form -- "the reads all worked" and "the reads all missed" were the same
     # number before this row existed.
