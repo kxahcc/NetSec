@@ -59,6 +59,31 @@ Tool layers are intentionally separate:
 4. External MCP servers are user-managed runtime integrations. `tools/list` is a read-only catalog; approval applies to the complete server, so all current and newly discovered tools inherit the same trust decision.
 5. Skills are context packages, not Kali binaries or MCP tools. Knowledge retrieval is a platform service and its output remains distinct from target observations.
 
+## Retention and disk (F59)
+
+The control plane runs a retention pass at startup and then at most every six
+hours.  It walks `artifacts/` and `runtime/backups/` and reports what is older
+than the policy TTLs (`RetentionPolicy`: **artifacts 30 days, backups 14 days**).
+
+**It does not delete anything unless `NETSEC_AUTO_RETENTION` is set** (`1`, `true`
+or `yes`) in the control plane's environment — by default every pass is a
+**dry run**.  That is deliberate (deleting evidence is destructive), but it was
+undocumented and invisible: the only record was a line in
+`runtime/state/governance-audit.jsonl`, so "is disk being managed, and what would
+be deleted?" could not be answered from the console or the readings.
+
+Two things now make the decision legible:
+
+1. `docs/v2/tools/acceptance_pack.py` prints the last retention record
+   (`dry_run`, `ran_at`, `removed_count`, `removed_bytes`, the TTLs) at the end of
+   its run.
+2. This section names the switch, so turning it on is a normal, reviewable change
+   rather than a hidden one.
+
+Enabling it deletes files older than the TTLs on the next pass; it is **not**
+enabled by any shipped script, and turning it on is an operator decision (see the
+ledger's F60).
+
 ## Maintenance rules
 
 Add a runtime default only when a named consumer reads it. Web-editable values belong in one of the runtime stores above and must have a typed API document, connection check, persistence test, and restart/reindex semantics where applicable. Provider, database, and remote-service secrets are represented by `*_env` references. The loopback-only bundled Metasploit RPC service keeps a documented local bootstrap credential so a single-user Kali deployment works without extra shell setup; `MSF_RPC_PASS` always takes precedence and must replace it for shared or non-local deployments.
