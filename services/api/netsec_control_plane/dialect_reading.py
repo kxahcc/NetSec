@@ -58,7 +58,21 @@ def _iter_rows(events: Iterable[Any]) -> Iterable[Mapping[str, Any]]:
 def summarize_dialect(events: Iterable[Any]) -> dict[str, Any]:
     """Normalisation and illegality readings over the recorded judgement rows."""
 
+    events = tuple(events or ())
     rows = list(_iter_rows(events))
+    # F79 (r22): the ledger resolves a row's class from the *declaration* of the
+    # same claim id when the verdict does not restate it ("identity is one space;
+    # the class travels with it").  This reading counted those rows as
+    # ``missing``, so r22 reported "class normalization 0.0 / missing 94" while
+    # the ledger itself found only 7 rows whose class nobody had declared -- the
+    # reading disagreed with the product it measures.  A row whose class is
+    # inherited is normalised (alias), not missing.
+    try:
+        from .judgement_ledger import _declared_classes_across_events
+
+        declared_classes = _declared_classes_across_events(events)
+    except Exception:  # noqa: BLE001 - the reading must survive on its own
+        declared_classes = {}
     per_field: dict[str, dict[str, int]] = {
         field: {"canonical": 0, "alias": 0, "missing": 0} for field, _canonical, _keys in FIELD_KEYS
     }
@@ -76,6 +90,23 @@ def summarize_dialect(events: Iterable[Any]) -> dict[str, Any]:
                     carrier = key
                     break
             if not carrier:
+                if field == "class":
+                    claim_id = ""
+                    for key in ("claim_id", "channel_id", "channel", "finding_id", "work_order_id", "ref"):
+                        value = row.get(key)
+                        if value not in (None, "", [], {}):
+                            claim_id = str(value).strip()
+                            break
+                    inherited = str(
+                        ((declared_classes.get(claim_id) or {}) if claim_id else {}).get("category")
+                        or ""
+                    ).strip()
+                    if inherited:
+                        per_field[field]["alias"] += 1
+                        used_aliases["declared_by_registration"] = (
+                            used_aliases.get("declared_by_registration", 0) + 1
+                        )
+                        continue
                 per_field[field]["missing"] += 1
                 if field in {"id", "status"}:
                     illegal = True

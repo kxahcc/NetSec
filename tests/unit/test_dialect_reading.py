@@ -99,3 +99,41 @@ def test_an_empty_stream_is_a_visible_zero() -> None:
     assert summary["dialect_rows_seen"] == 0
     assert summary["dialect_rows_illegal"] == 0
     assert summary["dialect_readable"] == "no judgement rows recorded"
+
+
+def test_a_class_inherited_from_the_registration_is_not_missing() -> None:
+    """F79 (r22 2026-09-17): the ledger resolves a verdict's class from the
+    registration of the same claim id, while this reading counted those rows as
+    "missing class" -- r22 read "normalization 0.0 / missing 94" although the
+    ledger itself found only seven rows nobody had classified."""
+
+    from types import SimpleNamespace
+
+    registration = SimpleNamespace(
+        event_type="agent_runtime.host_stage_tool_loop_progress",
+        payload={
+            "work_orders": [
+                {"id": "chan-1", "url": "http://h/item?id=1", "category": "sqli"}
+            ]
+        },
+    )
+    verdict = SimpleNamespace(
+        event_type="agent_runtime.tool_loop_turn_recorded",
+        payload={
+            "metadata": {
+                "channel_verdicts": [
+                    {
+                        "channel": "chan-1",
+                        "verdict": "confirmed",
+                        "evidence_ref": "ev_1",
+                    }
+                ]
+            }
+        },
+    )
+
+    summary = summarize_dialect((registration, verdict))
+
+    assert summary["dialect_by_field"]["class"]["missing"] == 0
+    assert summary["dialect_by_field"]["class"]["alias"] == 1
+    assert summary["dialect_normalization_rate"]["class"] == 1.0
