@@ -2914,6 +2914,36 @@ def test_control_plane_api_forks_product_conversation_with_isolated_graph_and_co
     }
     assert next(item for item in product_conversations if item["conversation_id"] == fork_conversation_id)["is_branch"] is True
 
+    # F82 (2026-09-17): a *second* fork from the same checkpoint must be a
+    # sibling, not a child of the first branch -- the two must not share
+    # identity, and neither may claim the other's context.
+    sibling = client.post(
+        f"/conversations/{source_conversation_id}:fork",
+        json={"actor_id": "operator", "reason": "branch a second strategy"},
+    )
+    assert sibling.status_code == 200
+    sibling_payload = sibling.json()
+    sibling_conversation_id = sibling_payload["session"]["conversation_id"]
+    assert sibling_conversation_id not in {source_conversation_id, fork_conversation_id}
+    assert sibling_payload["session"]["graph_run_id"] not in {
+        source["graph_run_id"],
+        fork_payload["session"]["graph_run_id"],
+    }
+    branches = [
+        item
+        for item in client.get("/agent-conversations").json()["conversations"]
+        if item["engagement_id"] == engagement_id
+    ]
+    assert {item["conversation_id"] for item in branches} == {
+        source_conversation_id,
+        fork_conversation_id,
+        sibling_conversation_id,
+    }
+    assert all(
+        item["is_branch"] is (item["conversation_id"] != source_conversation_id)
+        for item in branches
+    )
+
     source_only_action = AgentActionCandidate(
         action_id="agent-action-source-conversation-only",
         engagement_id=engagement_id,
