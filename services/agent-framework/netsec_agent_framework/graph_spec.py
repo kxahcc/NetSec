@@ -1,7 +1,33 @@
 from __future__ import annotations
 
+import os
+
 from .models import AgentFrameworkMigrationPlan, AgentGraphEdge, AgentGraphNode, AgentGraphSpec
 from .state import default_checkpoint_policy, default_human_interrupts, default_state_lanes
+
+#: Temporary selector for the orchestration switch.  The default keeps today's
+#: graph; ``obligation`` builds the five-role graph, whose handlers present the
+#: legacy node ids through ``obligation_role_dispatch`` so the existing dispatch
+#: branches serve them.  The deletion step removes this selector together with
+#: the legacy spec.
+GRAPH_SELECTOR_ENV = "NETSEC_AGENT_GRAPH"
+LEGACY_GRAPH = "legacy"
+OBLIGATION_GRAPH = "obligation"
+
+
+def canonical_graph_spec() -> AgentGraphSpec:
+    """The graph the runtime should build: one switch point, explicit values only.
+
+    An unknown value falls back to the legacy graph rather than guessing, so a
+    typo cannot silently change which orchestration is running.
+    """
+
+    from .obligation_graph_spec import build_obligation_graph_spec
+
+    selector = str(os.environ.get(GRAPH_SELECTOR_ENV) or LEGACY_GRAPH).strip().lower()
+    if selector == OBLIGATION_GRAPH:
+        return build_obligation_graph_spec()
+    return build_netsec_v2_graph_spec()
 
 
 def build_netsec_v2_graph_spec() -> AgentGraphSpec:

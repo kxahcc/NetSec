@@ -101,6 +101,10 @@ def build_obligation_graph_spec() -> AgentGraphSpec:
                 "global_state_schema": "netsec.agent_global_state/1",
                 # The names the nodes read that arrive from outside the graph.
                 "external_state_inputs": {
+                    "engagement_id": "runtime",
+                    "scope_snapshot_id": "runtime",
+                    # The fan-out hands one obligation to each proof invocation.
+                    "current_obligation_id": "runtime",
                     "obligation_ledger": "runtime",
                     "budget": "runtime",
                 },
