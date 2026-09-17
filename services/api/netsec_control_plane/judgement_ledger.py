@@ -471,9 +471,38 @@ class JudgementRecord(BaseModel):
 
     @property
     def accepted_finding(self) -> bool:
-        """True only for an accepted claim about a vulnerability class."""
+        """True only for an accepted, *bound* claim about a vulnerability class.
 
-        return self.accepted and self.claim_kind == CLAIM_KIND_FINDING
+        F70 (r22, 2026-09-17): a channel was recorded ``confirmed`` with
+        ``target=""`` and ``evidence_ref=""`` while the required depth was
+        ``l4_control``.  "Accepted" is the judge's word; a finding the platform
+        cannot point at (no target) or re-open (no evidence) is not something a
+        report may publish.  :attr:`accepted_finding_gap` says which half is
+        missing.
+        """
+
+        return (
+            self.accepted
+            and self.claim_kind == CLAIM_KIND_FINDING
+            and not self.accepted_finding_gap
+        )
+
+    @property
+    def accepted_finding_gap(self) -> str:
+        """Return "" when an accepted finding may be published, else the reason.
+
+        Deliberately separate from :attr:`status`: the judge's own word
+        ("accepted") stays recorded verbatim, and this answers the different
+        question "is it bound well enough to publish?".
+        """
+
+        if not self.accepted or self.claim_kind != CLAIM_KIND_FINDING:
+            return ""
+        if not any(str(ref).strip() for ref in self.evidence_refs):
+            return "accepted_without_evidence_ref"
+        if not str(self.target or "").strip():
+            return "accepted_without_target_binding"
+        return ""
 
 
 class JudgementLedger(BaseModel):
@@ -628,6 +657,7 @@ def _record_from_item(
     revision: int = 1,
     history: Sequence[Mapping[str, Any]] = (),
     declared_class: str = "",
+    declared_target: str = "",
     evidence_targets: Mapping[str, str] | None = None,
     node_id: str = "",
 ) -> JudgementRecord:
@@ -715,6 +745,11 @@ def _record_from_item(
             # target's findings cannot be matched across runs (measured 2026-09-17:
             # r7 5/5 findings had a target, r21 0/3).
             or _target_from_evidence_refs(refs, evidence_targets)
+            # F70: then the target the *registration* of this same claim id
+            # declared.  Identity is one space -- the class already travels this
+            # way, and a binding must too, or an accepted finding reads as
+            # unbound merely because the verdict did not restate it.
+            or str(declared_target or "").strip()
             or ""
         )[:400],
         evidence_refs=refs,
@@ -1128,6 +1163,14 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
                     ),
                     declared_class=str(
                         (declared_classes.get(claim_id) or {}).get("category") or ""
+                    ),
+                    # F70: the target travels with the claim id exactly like the
+                    # class does.  The registration already declared it (the
+                    # merged declaration view has carried ``target`` all along);
+                    # a verdict that only names the channel must inherit it
+                    # instead of reading as unbound.
+                    declared_target=str(
+                        (declared_classes.get(claim_id) or {}).get("target") or ""
                     ),
                 )
                 ledger.records[claim_id] = record

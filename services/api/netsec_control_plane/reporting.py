@@ -2684,6 +2684,13 @@ def _host_finding_verification(row: dict[str, Any]) -> tuple[bool, str]:
             # whose judgement is an observation is downgraded; the upstream fix
             # is for the judgement to carry the class (then it *is* a finding).
             ledger_kind = str(row.get("ledger_claim_kind") or "")
+            binding_gap = str(row.get("ledger_binding_gap") or "")
+            if binding_gap:
+                # F70: the judge accepted it, but the row cannot be pointed at
+                # (no target) or re-opened (no evidence).  Publishing it as a
+                # confirmed finding is how r22 shipped "2 confirmed" with a
+                # confirmed channel that had neither.
+                return False, binding_gap
             if ledger_kind == LEDGER_KIND_FINDING:
                 return True, ""
             return False, "observation_not_finding"
@@ -3600,6 +3607,10 @@ def _attach_ledger_records(
                 "ledger_claim_id": record.claim_id if record is not None else "",
                 "ledger_claim_kind": record.claim_kind if record is not None else "",
                 "ledger_status": record.status if record is not None else "",
+                # F70: an accepted claim may still be unbound (no target, no
+                # evidence).  The report carries the reason so the row can be
+                # downgraded with a specific one instead of reading as confirmed.
+                "ledger_binding_gap": record.accepted_finding_gap if record is not None else "",
                 "ledger_depth": record.depth if record is not None else "",
                 "ledger_missing": list(record.missing) if record is not None else [],
                 "ledger_reason": record.reason if record is not None else "",
