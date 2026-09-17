@@ -849,6 +849,42 @@ def _asm_advance_payload_from_events(events: Sequence[Any]) -> dict[str, Any]:
     return {}
 
 
+#: Statuses that mean the run-agent is no longer able to produce a claim.
+_RUN_AGENT_STOPPED_STATUSES = frozenset({"completed", "failed", "cancelled"})
+
+
+def asm_run_agent_status_from_events(events: Sequence[Any]) -> str:
+    """The newest recorded status of *the* ASM run-agent task (F49).
+
+    A ladder that stops is only meaningful if the reading can say who stopped it:
+    r21's run-agent was released ``completed`` after two claims and the view still
+    said ``in_progress`` with three gates ``pending`` and no reason, which reads
+    exactly like "still working".
+    """
+
+    status = ""
+    for event in events:
+        if str(getattr(event, "event_type", "")) not in {
+            "agent_runtime.task_created",
+            "agent_runtime.task_updated",
+            "agent_runtime.task_released",
+        }:
+            continue
+        payload = _event_payload(event)
+        task = payload.get("task") if isinstance(payload.get("task"), dict) else {}
+        update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
+        task_id = str(task.get("task_id") or payload.get("task_id") or "")
+        metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+        if not metadata:
+            metadata = update.get("metadata") if isinstance(update.get("metadata"), dict) else {}
+        if not (task_id.startswith("asm-depth-run-agent::") or metadata.get(ASM_RUN_AGENT_METADATA_FLAG)):
+            continue
+        recorded = str(task.get("status") or payload.get("status") or update.get("status") or "")
+        if recorded:
+            status = recorded
+    return status
+
+
 def _relation_ownership_evidence(events: Sequence[Any]) -> dict[str, tuple[str, ...]]:
     """asset_id -> ownership evidence refs, from recorded passive relations."""
 
@@ -1055,6 +1091,28 @@ def build_asm_depth_view(
     elif effective_plan is None:
         warnings.append("recon_plan is not recorded; re-run the graph to materialize it")
 
+    # F49: a stopped ladder has to say who stopped it.  Without this, a finished
+    # run renders as "in_progress" with every gate "not reached yet", which is
+    # indistinguishable from work in flight.
+    stall: dict[str, Any] = {}
+    if state is not None and not state.complete:
+        run_agent_status = asm_run_agent_status_from_events(events)
+        if run_agent_status in _RUN_AGENT_STOPPED_STATUSES:
+            stall = {
+                "reason_code": "run_agent_stopped_before_the_gates",
+                "node": state.node,
+                "run_agent_status": run_agent_status,
+                "claims_since_last_advance": int(advance.get("claims_since_last_advance") or 0),
+                "needs": (
+                    "another ASM run-agent claim (a new lease) or an explicit operator "
+                    "decision to close the ladder"
+                ),
+            }
+            warnings.append(
+                f"ASM depth is stalled at {state.node}: the run-agent was released "
+                f"{run_agent_status} and no further claim advanced the ladder"
+            )
+
     return {
         "schema_version": "netsec.asm_depth_view/1",
         "engagement_id": engagement_id,
@@ -1093,6 +1151,7 @@ def build_asm_depth_view(
         "exposure": exposure,
         "hypotheses": [dict(item) for item in hypotheses],
         "warnings": warnings,
+        "stall": stall,
     }
 
 

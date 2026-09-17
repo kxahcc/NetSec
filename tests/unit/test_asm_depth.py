@@ -223,6 +223,52 @@ def test_the_depth_view_reads_the_envelope_a_real_run_writes() -> None:
     assert not any("no ASM depth run-agent" in warning for warning in view["warnings"])
 
 
+def test_a_stopped_ladder_names_who_stopped_it() -> None:
+    """F49: r21's view said "in_progress" for a run whose run-agent was released."""
+
+    state = AsmDepthState(engagement_id="eng-1", intensity="direct", lanes_required=("web",))
+    state = advance_asm_depth(state, lane_results={})
+    advance = {
+        "schema_version": "netsec.asm_depth_state/1",
+        "engagement_id": "eng-1",
+        "from_node": "asset_classification",
+        "to_node": state.node,
+        "claims_since_last_advance": 3,
+        "state": state.model_dump(mode="json"),
+    }
+    released = {
+        "schema_version": "netsec.agent_runtime_task_released/1",
+        "task_id": "asm-depth-run-agent::eng-1",
+        "status": "completed",
+        "reason": "claim finished",
+    }
+    view = build_asm_depth_view(
+        engagement_id="eng-1",
+        events=(
+            _DurableEvent("asm_depth.state_advanced", advance),
+            _DurableEvent("agent_runtime.task_released", released),
+        ),
+    )
+    assert view["stall"]["reason_code"] == "run_agent_stopped_before_the_gates"
+    assert view["stall"]["node"] == state.node
+    assert view["stall"]["run_agent_status"] == "completed"
+    assert any("stalled" in warning for warning in view["warnings"])
+
+    # A run-agent that is still holding a lease is not a stall.
+    live = build_asm_depth_view(
+        engagement_id="eng-1",
+        events=(
+            _DurableEvent("asm_depth.state_advanced", advance),
+            _DurableEvent(
+                "agent_runtime.task_created",
+                {"task": {"task_id": "asm-depth-run-agent::eng-1", "status": "ready"}},
+            ),
+        ),
+    )
+    assert live["stall"] == {}
+    assert not any("stalled" in warning for warning in live["warnings"])
+
+
 def test_unresolved_gates_flags_a_silent_skip() -> None:
     state = AsmDepthState(engagement_id="eng-test", node="hypothesis_authoring")
     state = advance_asm_depth(state)  # records the hypothesis gate
