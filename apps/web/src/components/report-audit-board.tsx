@@ -16,6 +16,7 @@ import { AdvancedSection } from "./product-workspace";
 import { useI18n } from "../i18n";
 import { compact } from "../ui-format";
 import { normalizeReportMarkdown } from "./report-display";
+import { ReportReadings } from "./report-readings";
 import type { AgentEvent, EvidenceReference, ReportResponse } from "../types";
 
 type EventFeedTransport = "websocket" | "sse" | "poll";
@@ -157,6 +158,8 @@ export function ReportPanel({
           {exportNotice ? (
             <Alert type="info" showIcon className="report-export-notice" message={exportNotice} />
           ) : null}
+          {/* F56: the readings the platform publishes live here, not only in the API. */}
+          <ReportReadings metrics={report.metrics} />
           {hasContent ? (
             report.markdown ? (
               <article id="report-print-area" className="report-markdown">
