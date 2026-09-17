@@ -126,6 +126,7 @@ MISSING_INSUFFICIENT_SHAPE = "insufficient_evidence_shape"
 #: without declaring what actually carries the verdict.  Used for classes the
 #: table deliberately leaves to the model (review 02 §1.1 decision 1).
 MISSING_EVIDENCE_SHAPE_UNSTATED = "evidence_shape_unstated"
+MISSING_EVIDENCE_SHAPE_UNRECOGNIZED = "evidence_shape_unrecognized"
 #: F91: the threshold table itself could not be read.  Fail closed *and* loud --
 #: the claim stays at needs_evidence and the gap is named, so a broken table can
 #: never be mistaken for "every class meets its standard".
@@ -776,16 +777,41 @@ def _record_from_item(
             # Only findings carry a class threshold: an accepted *observation*
             # ("this interface exists") or a coverage claim is not a statement
             # about a vulnerability class, so no class standard applies to it.
-            declared_shape = shape != DEFAULT_EVIDENCE_SHAPE or any(
-                str(item.get(key) or "").strip() for key in _SHAPE_KEYS
-            )
-            standard_verdict = evaluate_evidence_standard(
-                claim_class=claim_class,
-                shapes=shapes,
-                declared_shape=declared_shape,
-                has_sensitivity_basis=_has_structured_basis(
-                    item, ("sensitivity_basis", "sensitivity", "sensitivity_reason", "basis")
+            declared_token = next(
+                (
+                    str(item.get(key) or "").strip().lower()
+                    for key in _SHAPE_KEYS
+                    if str(item.get(key) or "").strip()
                 ),
+                "",
+            )
+            declared_shape = bool(declared_token) or shape != DEFAULT_EVIDENCE_SHAPE
+            # A declared shape the vocabulary does not know is a gap, not a licence to
+            # fall back to the platform default: silently substituting ``response_bound``
+            # for "i_think_so" is how an unknown class could be accepted on evidence
+            # nobody can check (F110).
+            unrecognized_declared = bool(declared_token) and declared_token not in EVIDENCE_SHAPES
+            standard_verdict = (
+                evaluate_evidence_standard(
+                    claim_class=claim_class,
+                    shapes=("__unrecognized__",),
+                    declared_shape=True,
+                    recognized_shapes=tuple(EVIDENCE_SHAPES),
+                    has_sensitivity_basis=False,
+                )
+                if unrecognized_declared
+                else evaluate_evidence_standard(
+                    claim_class=claim_class,
+                    shapes=shapes,
+                    declared_shape=declared_shape,
+                    # The vocabulary is ours to state and the model's to choose from: an
+                    # unknown class may bring a new class name, not a new kind of evidence.
+                    recognized_shapes=tuple(EVIDENCE_SHAPES),
+                    has_sensitivity_basis=_has_structured_basis(
+                        item,
+                        ("sensitivity_basis", "sensitivity", "sensitivity_reason", "basis"),
+                    ),
+                )
             )
             if not standard_verdict.satisfied:
                 status = STATUS_NEEDS_EVIDENCE
@@ -793,6 +819,13 @@ def _record_from_item(
                     missing.append(MISSING_STANDARDS_UNAVAILABLE)
                 if standard_verdict.needs_declared_shape:
                     missing.append(MISSING_EVIDENCE_SHAPE_UNSTATED)
+                if standard_verdict.needs_shape_vocabulary:
+                    missing.append(MISSING_EVIDENCE_SHAPE_UNRECOGNIZED)
+                if unrecognized_declared and MISSING_EVIDENCE_SHAPE_UNRECOGNIZED not in missing:
+                    # Say exactly what is wrong: the row named a shape nobody can check,
+                    # which is a different repair from "the class floor needs a
+                    # different shape".
+                    missing.append(MISSING_EVIDENCE_SHAPE_UNRECOGNIZED)
                 if standard_verdict.needs_sensitivity_rationale:
                     missing.append(MISSING_SENSITIVITY_RATIONALE)
                 if (

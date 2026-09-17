@@ -33,6 +33,7 @@ from netsec_control_plane.judgement_ledger import (  # noqa: E402
     EVIDENCE_SHAPES,
     MISSING_BASELINE_PAIR,
     MISSING_EVIDENCE_SHAPE_UNSTATED,
+    MISSING_EVIDENCE_SHAPE_UNRECOGNIZED,
     MISSING_INSUFFICIENT_SHAPE,
     MISSING_SENSITIVITY_RATIONALE,
     STATUS_ACCEPTED,
@@ -179,6 +180,54 @@ def test_an_unknown_class_follows_the_declared_shape_meta_rule() -> None:
     assert record is not None
     assert record.status == STATUS_NEEDS_EVIDENCE
     assert MISSING_EVIDENCE_SHAPE_UNSTATED in record.missing
+
+
+def test_an_unknown_class_cannot_be_carried_by_a_shape_nobody_knows() -> None:
+    """The meta-rule must not be a false-positive door (F110's second half).
+
+    A new class is allowed -- the model may know one the table does not -- but the shape
+    it relies on has to be one the protocol vocabulary recognises.  Measured before this
+    test: ``evaluate(claim_class="made_up_class", shapes=["i_think_so"],
+    declared_shape=True)`` returned ``satisfied=True``.
+    """
+
+    from netsec_control_plane.evidence_standards import evaluate  # noqa: PLC0415
+    from netsec_control_plane.judgement_ledger import EVIDENCE_SHAPES  # noqa: PLC0415
+
+    invented = evaluate(
+        claim_class="made_up_class",
+        shapes=["i_think_so"],
+        declared_shape=True,
+        has_sensitivity_basis=False,
+        recognized_shapes=tuple(EVIDENCE_SHAPES),
+    )
+    assert invented.satisfied is False
+    assert invented.needs_shape_vocabulary is True
+
+    # ... while a genuinely new class with a shape we do know still passes.
+    new_class = evaluate(
+        claim_class="made_up_class",
+        shapes=["differential"],
+        declared_shape=True,
+        has_sensitivity_basis=False,
+        recognized_shapes=tuple(EVIDENCE_SHAPES),
+    )
+    assert new_class.satisfied is True
+    assert new_class.needs_shape_vocabulary is False
+
+    # And the ledger records the gap by name rather than accepting quietly.
+    invented_row = _judged(
+        {
+            "status": "accepted",
+            "evidence_shape": "i_think_so",
+            "reason": "it felt like a vulnerability",
+        },
+        channel_class="made_up_class",
+    )
+    record = invented_row.record_for_claim("wo-1")
+    assert record is not None
+    assert record.status == STATUS_NEEDS_EVIDENCE
+    assert MISSING_EVIDENCE_SHAPE_UNRECOGNIZED in record.missing
 
 
 def test_a_version_association_is_candidate_only_for_every_class() -> None:

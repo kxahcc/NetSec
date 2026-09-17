@@ -76,6 +76,9 @@ class StandardVerdict:
     #: True when the class is not in the table at all: the model supplies the
     #: threshold and the platform checks only the generic structure.
     unknown_class: bool = False
+    #: True when an unknown class declared a shape the protocol vocabulary does not
+    #: know.  "I think so" is not an evidence shape.
+    needs_shape_vocabulary: bool = False
     #: True when the table itself could not be read (see ``EvidenceStandardsError``).
     table_unavailable: bool = False
 
@@ -156,6 +159,7 @@ def evaluate(
     shapes: Iterable[Any],
     declared_shape: bool,
     has_sensitivity_basis: bool,
+    recognized_shapes: Iterable[str] | None = None,
 ) -> StandardVerdict:
     """Does this class's standard accept the recorded shapes?
 
@@ -174,10 +178,19 @@ def evaluate(
     if standard is None:
         # Unknown class: the model proposes the threshold; the platform checks
         # the generic structure (target-bound reference + a declared shape) only.
+        #
+        # "A declared shape" is not enough on its own: the shape has to be one the
+        # protocol vocabulary knows.  Measured: ``evaluate(claim_class="made_up_class",
+        # shapes=["i_think_so"], declared_shape=True)`` used to return
+        # ``satisfied=True`` -- a class nobody can check, satisfied by a shape nobody
+        # knows, which is a false positive door rather than model freedom.
+        vocabulary = {str(item).strip().lower() for item in (recognized_shapes or ()) if str(item).strip()}
+        recognized = got & vocabulary
         return StandardVerdict(
             standard=None,
-            satisfied=declared_shape,
+            satisfied=bool(declared_shape) and bool(recognized),
             needs_declared_shape=not declared_shape,
+            needs_shape_vocabulary=bool(declared_shape) and not recognized,
             unknown_class=True,
         )
     if standard.candidate_only:
