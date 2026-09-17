@@ -185,7 +185,13 @@ function ResultsReportTab({
           }) as Promise<ReportResponse>);
     load
       .then((data) => {
-        if (alive && data && data.markdown) setLatest(data as ReportResponse);
+        // F56: the readings (metrics) are worth publishing even when the
+        // narrative has not been written yet -- the panel renders the numbers and
+        // says the prose is pending, instead of showing an empty page for a run
+        // that already has ~160 recorded facts.
+        if (alive && data && (data.markdown || (data.sections || []).length || Object.keys(data.metrics || {}).length)) {
+          setLatest(data as ReportResponse);
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -259,7 +265,10 @@ function AuditReportTab({
           }) as Promise<ReportResponse>);
     load
       .then((data) => {
-        if (alive && data && data.markdown) setLatest(data as ReportResponse);
+        // Same as the results tab (F56): metrics without prose are still a report.
+        if (alive && data && (data.markdown || (data.sections || []).length || Object.keys(data.metrics || {}).length)) {
+          setLatest(data as ReportResponse);
+        }
       })
       .catch(() => undefined);
     return () => {
