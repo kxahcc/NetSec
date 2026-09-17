@@ -13,6 +13,7 @@ from .graph_semantics import build_node_patch
 from .graph_spec import build_netsec_v2_graph_spec
 from .langgraph_backend import NetSecV2GraphState, NodeHandler, langgraph_state_to_global_state
 from .models import AgentGraphNode
+from .obligation_role_dispatch import dispatch_target
 from .state import NetSecAgentGlobalState
 
 
@@ -121,16 +122,18 @@ def build_service_node_handlers(
     caller: AgentGraphServiceCaller,
     *,
     dry_run: bool = True,
+    spec: Any = None,
 ) -> dict[str, NodeHandler]:
     """Build LangGraph node handlers backed by a NetSec service caller.
 
     The caller owns platform facts and side-effect decisions. This adapter owns
     only state-shape plumbing: it preserves canonical graph semantics, merges
     service refs/metrics/blockers, and records compact service-call metadata for
-    audit and recovery views.
+    audit and recovery views.  ``spec`` lets a caller build handlers for the
+    obligation graph while the legacy graph is still the default.
     """
 
-    spec = build_netsec_v2_graph_spec()
+    spec = spec or build_netsec_v2_graph_spec()
     return {node.node_id: _service_node_handler(node, caller, dry_run=dry_run) for node in spec.nodes}
 
 
@@ -287,15 +290,20 @@ def _service_node_handler(
     dry_run: bool,
 ) -> NodeHandler:
     node_id = node.node_id
+    # An obligation role presents itself to the bridge as the legacy node that
+    # implements its behaviour (see ``obligation_role_dispatch``): the dispatch
+    # branches stay where they are, and the role vocabulary is what the spec and
+    # the ledger use.  A legacy node passes through unchanged.
+    dispatch_node_id, dispatch_service = dispatch_target(node_id, node.netsec_service)
 
     def handler(state: NetSecV2GraphState) -> dict[str, Any]:
         global_state = langgraph_state_to_global_state(state, base_state=NetSecAgentGlobalState())
         semantic_patch = _graph_patch(build_node_patch(node, global_state))
         call = AgentGraphServiceCall(
-            node_id=node_id,
+            node_id=dispatch_node_id,
             title=node.title,
             agent_role=node.agent_role,
-            netsec_service=node.netsec_service,
+            netsec_service=dispatch_service,
             dry_run=dry_run,
             state_summary=_state_summary(global_state),
         )
