@@ -55,7 +55,18 @@ export function ObligationBoard({
   });
 
   if (!enabled) {
-    return null;
+    // No engagement selected: say so.  Rendering nothing would look like a page that has
+    // no obligations, which is a different statement.
+    return (
+      <section className="obligation-board" data-testid="obligation-board">
+        <div className="obligation-board-head">
+          <Space direction="vertical" size={2}>
+            <strong>{L("obligations.title")}</strong>
+            <span className="muted">{L("obligations.noEngagement")}</span>
+          </Space>
+        </div>
+      </section>
+    );
   }
 
   const summary = data?.summary || {};
