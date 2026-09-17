@@ -489,3 +489,34 @@ def test_the_obligation_roles_are_served_before_the_legacy_dispatch(
     assert proved.status == "deferred"
     assert any(str(item).startswith("lane_not_built_for_domain") for item in proved.blockers)
     assert legacy_calls == []
+
+
+def test_a_service_result_keeps_the_metadata_it_patches_in() -> None:
+    """A reading a node records has to survive the adapter, not be overwritten by it.
+
+    Measured live: the supervisor recorded its batch and the proof recorded its lane,
+    and neither reached the run -- the adapter built the graph metadata from the state
+    alone and assigned it, dropping whatever the result had patched in.
+    """
+
+    from netsec_agent_framework.service_handlers import (  # noqa: PLC0415
+        AgentGraphServiceResult,
+        build_service_node_handlers,
+    )
+
+    handlers = build_service_node_handlers(
+        lambda call, global_state: AgentGraphServiceResult(  # noqa: ARG005
+            node_id=str(call.node_id),
+            status="completed",
+            state_patch={"metadata": {"obligation_batch": {"selected": ["ob-1"]}}},
+        ),
+        dry_run=True,
+        spec=build_obligation_graph_spec(),
+    )
+
+    patch = handlers["decide"]({"metadata": {"source": "bridge"}})
+
+    assert patch["metadata"]["obligation_batch"] == {"selected": ["ob-1"]}
+    # ... and the keys the adapter owns are still written.
+    assert patch["metadata"]["source"] == "bridge"
+    assert patch["metadata"]["last_service_handler_status"] == "completed"

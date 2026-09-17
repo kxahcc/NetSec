@@ -410,7 +410,14 @@ def _merge_service_result(
     metrics.update(service_result.metrics)
     metrics["agent_graph_service_handler_count"] = int(metrics.get("agent_graph_service_handler_count") or 0) + 1
     patch["metrics"] = metrics
+    # A service result may carry metadata of its own (the obligation batch, the lane a
+    # proof was dispatched to).  Building the framework's metadata from the state alone
+    # and then assigning it dropped every such key silently -- the reading existed in
+    # the result and never reached the run.
     metadata = dict(state.get("metadata") or {})
+    patched_metadata = patch.get("metadata")
+    if isinstance(patched_metadata, dict):
+        metadata.update(patched_metadata)
     records = list(metadata.get("service_handler_results") or [])
     records.append(_service_result_record(service_result))
     metadata["service_handler_results"] = records[-24:]
