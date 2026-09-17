@@ -53,6 +53,8 @@ from .class_vocabulary import (  # noqa: F401 - is_vulnerability_class re-export
 #: The narrowing criterion (F87) lives with the record it judges, so the ledger
 #: summary and the report cannot derive two different values for one run.
 from .applicability import narrowing_justified
+from .shape_vocabulary import EVIDENCE_SHAPE_NAMES
+from .shape_vocabulary import custom_shape_name
 #: F91: the per-class burden of proof (review 02 §3).  This module is the
 #: standard's only reader -- the guard ``test_evidence_standards_are_judge_only``
 #: fails the build if any other product module imports it.
@@ -200,18 +202,36 @@ _OBSERVATION_SHAPES = frozenset({"version_association", "response_bound"})
 #: Evidence shape -> (depth, verifier).  Nothing here mentions a target, a
 #: module or a response string: only "who initiated it, is there a comparison,
 #: is there a unique read-back".
-EVIDENCE_SHAPES: dict[str, tuple[str, str]] = {
+#: Shape -> (depth, verifier).  The *names* come from ``shape_vocabulary`` -- one list for
+#: the prompt and the judge -- and this map adds what each one requires.  ``timing`` and
+#: ``impact_readback`` were in the vocabulary the model was given but missing here, so a
+#: worker that used them was downgraded for following instructions (F114).
+_SHAPE_REQUIREMENTS: dict[str, tuple[str, str]] = {
     "readback": (DEPTH_L5, "artifact_recheck"),
     "callback": (DEPTH_L5, "canary"),
     "state_change_readback": (DEPTH_L5, "differential"),
     "browser_execution": (DEPTH_L5, "artifact_recheck"),
     "credential_accepted": (DEPTH_L5, "differential"),
+    "impact_readback": (DEPTH_L5, "artifact_recheck"),
     "cross_identity": (DEPTH_L4, "counter_identity"),
     "differential": (DEPTH_L4, "differential"),
     "unauthenticated_reachable": (DEPTH_L4, "artifact_recheck"),
+    "timing": (DEPTH_L4, "differential"),
     "response_bound": (DEPTH_L3, "artifact_recheck"),
     "version_association": (DEPTH_L3, ""),
 }
+
+#: The judge-side view of the one list.  A vocabulary name with no requirement entry (or a
+#: requirement with no vocabulary name) is a defect, and it fails here rather than at
+#: judgement time.
+_MISSING_REQUIREMENTS = sorted(set(EVIDENCE_SHAPE_NAMES) - set(_SHAPE_REQUIREMENTS))
+if _MISSING_REQUIREMENTS:  # pragma: no cover - import-time contract
+    raise RuntimeError(f"evidence shapes without a requirement: {_MISSING_REQUIREMENTS}")
+_EXTRA_REQUIREMENTS = sorted(set(_SHAPE_REQUIREMENTS) - set(EVIDENCE_SHAPE_NAMES))
+if _EXTRA_REQUIREMENTS:  # pragma: no cover - import-time contract
+    raise RuntimeError(f"shape requirements without a vocabulary name: {_EXTRA_REQUIREMENTS}")
+
+EVIDENCE_SHAPES: dict[str, tuple[str, str]] = dict(_SHAPE_REQUIREMENTS)
 
 #: Model vocabulary -> ledger status.  ``rejected``/``not_confirmed`` are *not*
 #: refutations: without a reproducible counterexample they are inconclusive.
@@ -516,6 +536,12 @@ class JudgementRecord(BaseModel):
     depth: str = DEPTH_EVIDENCE_ONLY
     verified_by: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()
+    #: F114: the row stated its own mechanism (``other:<name>``) and satisfied the
+    #: structural checks for it.  Recorded (with the name) so the reading can say how
+    #: often the vocabulary was not enough -- a shape that only a fixed list allowed
+    #: would never show up here.
+    custom_shape_used: bool = False
+    custom_shape: str = ""
     reason: str = ""
     source: str = ""
     task_id: str = ""
@@ -753,6 +779,10 @@ def _record_from_item(
         # row already falls back to the generic evidence-only floor).
         missing.append(MISSING_CLASS_UNSTATED)
     reason = str(item.get("reason") or item.get("summary") or item.get("judgement") or "").strip()
+    # Whether the class standard applied here (findings only).  Declared before the branch
+    # so the record can read its custom-shape flag without guessing.
+    standard_verdict: Any = None
+    custom_mechanism = ""
 
     if status == STATUS_ACCEPTED:
         if not refs:
@@ -790,28 +820,37 @@ def _record_from_item(
             # fall back to the platform default: silently substituting ``response_bound``
             # for "i_think_so" is how an unknown class could be accepted on evidence
             # nobody can check (F110).
-            unrecognized_declared = bool(declared_token) and declared_token not in EVIDENCE_SHAPES
-            standard_verdict = (
-                evaluate_evidence_standard(
-                    claim_class=claim_class,
-                    shapes=("__unrecognized__",),
-                    declared_shape=True,
-                    recognized_shapes=tuple(EVIDENCE_SHAPES),
-                    has_sensitivity_basis=False,
-                )
-                if unrecognized_declared
-                else evaluate_evidence_standard(
-                    claim_class=claim_class,
-                    shapes=shapes,
-                    declared_shape=declared_shape,
-                    # The vocabulary is ours to state and the model's to choose from: an
-                    # unknown class may bring a new class name, not a new kind of evidence.
-                    recognized_shapes=tuple(EVIDENCE_SHAPES),
-                    has_sensitivity_basis=_has_structured_basis(
-                        item,
-                        ("sensitivity_basis", "sensitivity", "sensitivity_reason", "basis"),
-                    ),
-                )
+            custom_mechanism = custom_shape_name(declared_token)
+            unrecognized_declared = (
+                bool(declared_token)
+                and declared_token not in EVIDENCE_SHAPES
+                and not custom_mechanism
+            )
+            # What the row *declared* is what gets judged.  ``infer_evidence_shape`` only
+            # returns shapes the judge list already knows, so a declared-but-unknown token
+            # (including the model's own ``other:<name>``) would be replaced by the
+            # platform default before anyone looked at it -- which is how a legal shape was
+            # silently downgraded and how an unknown one could pass (F110/F114).
+            declared_shapes = (
+                (declared_token,) if (unrecognized_declared or custom_mechanism) else shapes
+            )
+            standard_verdict = evaluate_evidence_standard(
+                claim_class=claim_class,
+                shapes=declared_shapes,
+                declared_shape=True if declared_shapes is not shapes else declared_shape,
+                # The vocabulary is ours to state and the model's to choose from: an
+                # unknown class may bring a new class name, not a new kind of evidence.
+                recognized_shapes=tuple(EVIDENCE_SHAPES),
+                # ``other:<name>`` is allowed when the row is structurally complete: it
+                # cites a target-bound reference and says why that mechanism proves this
+                # class.  The name itself is checked by ``shape_vocabulary``.
+                custom_shape_ok=bool(custom_mechanism)
+                and bool(refs)
+                and bool(str(item.get("reason") or item.get("summary") or "").strip()),
+                has_sensitivity_basis=_has_structured_basis(
+                    item,
+                    ("sensitivity_basis", "sensitivity", "sensitivity_reason", "basis"),
+                ),
             )
             if not standard_verdict.satisfied:
                 status = STATUS_NEEDS_EVIDENCE
@@ -893,6 +932,10 @@ def _record_from_item(
         depth=depth if status in {STATUS_ACCEPTED, STATUS_NEEDS_EVIDENCE} else DEPTH_EVIDENCE_ONLY,
         verified_by=verifiers_for_shapes(shapes) if status == STATUS_ACCEPTED else (),
         missing=tuple(dict.fromkeys(missing)),
+        # F114: how often the model had to name its own mechanism, and which one.  A
+        # reading of 0 on every class would mean the vocabulary is doing the deciding.
+        custom_shape_used=bool(standard_verdict and standard_verdict.custom_shape_used),
+        custom_shape=str(custom_mechanism or "")[:80],
         reason=reason[:1200],
         source=source,
         task_id=task_id,
@@ -1520,12 +1563,22 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
     claims_by_node: dict[str, int] = {}
     claims_without_node = 0
     missing_counter: dict[str, int] = {}
+    #: F114: how often the model stated a mechanism of its own (``other:<name>``), and
+    #: which ones.  This is the reading that shows the vocabulary is a vocabulary and not
+    #: a cage: zero on every run would mean the list is doing the deciding.
+    custom_shape_used = 0
+    custom_shape_names: dict[str, int] = {}
     registration_records = [
         record for record in ledger.records.values() if is_registration_source(record.source)
     ]
     for record in ledger.records.values():
         counts[record.status] = counts.get(record.status, 0) + 1
         kind_counts[record.claim_kind] = kind_counts.get(record.claim_kind, 0) + 1
+        if record.custom_shape_used:
+            custom_shape_used += 1
+            custom_shape_names[record.custom_shape] = (
+                custom_shape_names.get(record.custom_shape, 0) + 1
+            )
         if record.claim_class:
             # F35: only a *finding* claim counts as "this class has been claimed".
             # An observation that happens to carry a class-ish string (r21 recorded
@@ -1566,6 +1619,10 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
     return {
         "schema_version": LEDGER_SCHEMA_VERSION,
         "claim_count": len(ledger.records),
+        # F114: the escape hatch in use.  A run where every verdict uses a listed shape is
+        # not a failure -- but zero across many runs means the list is deciding.
+        "custom_shape_used_count": custom_shape_used,
+        "custom_shape_names": dict(custom_shape_names),
         # F6: per-claim source attribution.  ``claims_without_source_reason`` is
         # the one that must go to zero: a claim that used no source is fine, an
         # unexplained one is not.

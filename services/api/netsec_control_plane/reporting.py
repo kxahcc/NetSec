@@ -1389,16 +1389,15 @@ def _finding_description(finding: Any, response_language: ResponseLanguage = "en
 
 
 def _impact_for_category(category: str, response_language: ResponseLanguage = "en-US") -> str:
-    zh = response_language == "zh-CN"
-    impact = {
-        "sqli": ("Database compromise, data exfiltration or unauthorized access through injected SQL." if not zh else "数据库注入可能导致数据泄露、未授权访问或数据篡改。"),
-        "xss": ("Execution of attacker-controlled script in the victim browser session." if not zh else "攻击者代码可在用户浏览器会话中执行。"),
-        "auth": ("Credential exposure or account takeover risk." if not zh else "凭证泄露或账号被控风险。"),
-        "access control": ("Unauthorized access to protected resources or administrative surfaces." if not zh else "未授权访问保护资源或管理界面的风险。"),
-        "info disclosure": ("Sensitive information exposed to unauthenticated or low-privilege parties." if not zh else "敏感信息向未认证或低权限人员暴露。"),
-        "security misconfiguration": ("Weak security posture from missing headers, exposed backups or unsafe defaults." if not zh else "缺失安全头、披露备份或不安全默认配置等弱化防线的问题。"),
-    }
-    return impact.get(str(category or "").lower(), impact.get("security misconfiguration"))
+    """Deprecated: the impact text is the model's to write (I6.1, 2026-09-18).
+
+    The report used to describe what a finding means from a per-class table, which is the
+    platform writing the sentence only the model can write from the evidence it read.
+    Kept as a stub for the same reason as ``_cwe_for_category``: an unexpected caller
+    shows up rather than silently reintroducing a table.
+    """
+
+    return ""
 
 
 def build_deterministic_narrative(
@@ -2044,31 +2043,13 @@ def _endpoint_coverage_section(
 
 
 def _remediation_for_category(category: str, response_language: ResponseLanguage) -> str:
-    normalized = str(category or "").lower()
-    zh: dict[str, str] = {
-        "sqli": "使用参数化查询/预编译语句，验证并严格编码用户输入，数据库账号最小权限，部署 WAF 规则后复测。",
-        "xss": "对输出做上下文感知编码，启用严格 CSP，HttpOnly/Secure Cookie，输入校验，复测反射点。",
-        "rce": "禁用/隔离危险函数与命令拼接，白名单命令与参数，沙箱化执行，修复后复测命令回显。",
-        "ssrf": "服务端请求校验协议与目标白名单，禁止内网/元数据地址，代理出网并审计，修复后复测回连。",
-        "auth": "默认账号强制改密，启用 MFA 与锁定/限速，审计会话与凭据存储。",
-        "access control": "按最小权限实施服务端授权校验，避免仅前端隐藏，逐接口复测越权。",
-        "info disclosure": "移除调试/备份/配置文件，抑制版本与目录泄露，扫描公开面确认清除。",
-        "misconfiguration": "加固安全头与 Cookie 属性，关闭目录列举，统一安全基线后复测。",
-    }
-    en: dict[str, str] = {
-        "sqli": "Use parameterized queries/prepared statements, validate and encode input, apply least-privilege database accounts, deploy WAF rules and re-test.",
-        "xss": "Apply context-aware output encoding, a strict CSP, HttpOnly/Secure cookies, input validation and re-test reflection points.",
-        "rce": "Disable or isolate dangerous functions and command concatenation, whitelist commands/arguments, sandbox execution and re-test.",
-        "ssrf": "Validate protocol and target allowlists on server-side requests, block internal/metadata addresses, proxy egress and re-test callbacks.",
-        "auth": "Force credential rotation and MFA, add lockout/rate limiting, audit sessions and credential storage.",
-        "access control": "Enforce server-side authorization with least privilege instead of client-side hiding; re-test each endpoint for privilege escalation.",
-        "info disclosure": "Remove debug/backup/config files, suppress version and directory disclosure, scan public surface to confirm cleanup.",
-        "misconfiguration": "Harden security headers and cookie flags, disable directory listing, apply a security baseline and re-test.",
-    }
-    table = zh if response_language == "zh-CN" else en
-    for key, advice in table.items():
-        if key in normalized:
-            return advice
+    """Deprecated: advice about *this target* is the model's to write (I6.1).
+
+    A per-class remediation paragraph is generic advice dressed as findings text; the
+    model knows what it actually found and what would fix it here.  The report renders
+    the model's own remediation when it gave one and says it did not otherwise.
+    """
+
     return ""
 
 
@@ -2113,29 +2094,24 @@ def _risk_band_for_score(score: float) -> str:
 def _risk_level_for_finding(category: Any, severity_signal: Any) -> tuple[str, str]:
     """Risk band for a finding row plus the basis that produced it.
 
-    The model frequently emits a candidate without a severity signal, which made
-    a *candidate command injection / LFI / SQLi* row read as ``info`` in the
-    report even though its class is high severity.  A candidate stays a
-    candidate (``verified=false``); only the class baseline is filled in, and
-    the row records which basis produced the band (``severity_signal`` /
-    ``category_reference`` / ``unclassified``) so a reader can tell a measured
-    rating from a class default.
+    Two rules pull in opposite directions, and the honest answer is neither of the
+    old ones.  r8/r9 fixed "a candidate command-injection row reads as ``info``
+    because the model was quiet" by filling in a *class baseline* -- the platform
+    rating the finding.  I6.1 (2026-09-18) says the rating is the model's, stated
+    from the evidence it read and re-asked inside the run if it did not (F109), so
+    the baseline is gone.  What remains: a stated severity is published as-is
+    (``severity_signal``), and an unstated one is published *as unstated*
+    (``severity_unstated``) rather than silently downgraded to ``info`` or upgraded
+    by a table.
     """
 
-    level = str(_risk_level(str(severity_signal or "")) or "").strip().lower()
-    if level and level not in {"info", "none"}:
-        return level, "severity_signal"
-    key = _normalized_report_category(category)
-    # Alias resolution comes from the one class vocabulary, not a private copy.
-    candidates = (key, class_alias(key), *sorted(_category_family(key)))
-    for candidate in candidates:
-        if not candidate:
-            continue
-        reference = _REPORT_CVSS_REFERENCE.get(candidate)
-        if reference is None:
-            continue
-        return _risk_band_for_score(reference[0]), "category_reference"
-    return (level or "info"), "unclassified"
+    # ``_risk_level`` defaults to "info", so the raw signal has to be checked first:
+    # otherwise "the model said nothing" and "the model rated it info" are the same row.
+    if str(severity_signal or "").strip():
+        level = str(_risk_level(str(severity_signal or "")) or "").strip().lower()
+        if level and level != "none":
+            return level, "severity_signal"
+    return "unstated", "severity_unstated"
 
 
 def _report_partial_state(
@@ -2303,7 +2279,18 @@ def _summary_section(
 
 
 def _risk_rank(level: str) -> int:
-    return {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1, "none": 0}.get(level, 0)
+    # ``unstated`` ranks with ``none``: a row whose severity the model never gave is not
+    # evidence of impact, and it must not be pushed up by a platform table (I6.1).  The
+    # row says "severity unstated" so a reader can see the gap.
+    return {
+        "critical": 5,
+        "high": 4,
+        "medium": 3,
+        "low": 2,
+        "info": 1,
+        "none": 0,
+        "unstated": 0,
+    }.get(level, 0)
 
 
 def _process_stats_section(events: tuple[AgentEvent, ...]) -> ReportSection:
@@ -2422,6 +2409,9 @@ _ZH_RISK_LABELS = {
     "low": "低",
     "info": "信息",
     "none": "无",
+    # The model never stated a severity (it is asked, and re-asked, inside the run):
+    # saying so beats printing a rating the platform invented.
+    "unstated": "未声明",
 }
 
 _ZH_CATEGORY_LABELS = {
@@ -2529,24 +2519,13 @@ def _candidate_finding_row(
     }
 
 
-_REPORT_CVSS_REFERENCE: dict[str, tuple[float, str]] = {
-    "command_injection": (8.8, "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"),
-    "rce": (8.8, "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"),
-    "sqli": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"),
-    "file_upload": (8.8, "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"),
-    "upload": (8.8, "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"),
-    "path_traversal": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"),
-    "lfi": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"),
-    "xss": (6.1, "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"),
-    "csrf": (8.1, "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H"),
-    "brute_force": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"),
-    "default_credentials": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"),
-    "auth": (5.3, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"),
-    "access_control": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"),
-    "info_disclosure": (5.3, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"),
-    "security_misconfiguration": (5.3, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"),
-    "known_cve": (7.5, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"),
-}
+#: Empty on purpose (I6.1, 2026-09-18): the report used to carry a class -> CVSS
+#: vector table and *print it as the finding's rating*, which is the platform
+#: answering a question the model is better placed to answer from the evidence it
+#: read.  The model states `severity` (with a basis) and `cvss`; the platform keeps
+#: only the standard score -> band conversion below.  Left as an empty mapping so an
+#: unexpected caller shows up instead of silently reintroducing a table.
+_REPORT_CVSS_REFERENCE: dict[str, tuple[float, str]] = {}
 
 
 def _cvss_reference_for_category(category: str, risk_level: str) -> tuple[float, str]:

@@ -1,8 +1,11 @@
-"""Candidate rows must not read as "info" purely because the model was quiet.
+"""A rating the model never gave is published as *unstated*, not invented.
 
-r8/r9: a *candidate* command-injection / LFI / SQLi row (high-severity classes)
-rendered with ``risk_level="info"`` because the model emitted no severity
-signal.  The class baseline now fills in, and the row records its basis.
+r8/r9 fixed a real symptom -- a candidate command-injection row reading ``info``
+because the model was quiet -- by filling in a class baseline, i.e. the platform rating
+the finding.  I6.1 (2026-09-18) puts the rating back with the model: it states the
+severity from the evidence it read, and the judge contract re-asks inside the run when it
+did not (F109).  So the three states are distinct and all honest: a stated severity is
+published as-is, a placeholder is not a rating, and a missing one says it is missing.
 """
 
 from __future__ import annotations
@@ -10,14 +13,10 @@ from __future__ import annotations
 from netsec_control_plane.reporting import _risk_level_for_finding
 
 
-def test_missing_signal_falls_back_to_the_vulnerability_class() -> None:
-    assert _risk_level_for_finding("command_injection", "") == ("high", "category_reference")
-    assert _risk_level_for_finding("cmdi", "") == ("high", "category_reference")
-    assert _risk_level_for_finding("lfi", "") == ("high", "category_reference")
-    assert _risk_level_for_finding("sqli", "") == ("high", "category_reference")
-    assert _risk_level_for_finding("xss", "") == ("medium", "category_reference")
-    assert _risk_level_for_finding("csrf", "") == ("high", "category_reference")
-    assert _risk_level_for_finding("captcha", "") == ("info", "unclassified")
+def test_a_missing_severity_is_unstated_not_a_class_baseline() -> None:
+    for category in ("command_injection", "cmdi", "lfi", "sqli", "xss", "csrf", "captcha"):
+        assert _risk_level_for_finding(category, "") == ("unstated", "severity_unstated"), category
+        assert _risk_level_for_finding(category, "   ") == ("unstated", "severity_unstated")
 
 
 def test_explicit_signal_still_wins() -> None:
@@ -26,5 +25,6 @@ def test_explicit_signal_still_wins() -> None:
 
 
 def test_bare_info_signal_uses_the_class_baseline() -> None:
-    # The model's placeholder "info" is not a rating; the class baseline is.
-    assert _risk_level_for_finding("rce", "info") == ("high", "category_reference")
+    # ``info`` is a rating the model can mean (a low-impact finding is a finding), so it
+    # is published as stated -- the old rule overwrote it with a class baseline.
+    assert _risk_level_for_finding("rce", "info") == ("info", "severity_signal")

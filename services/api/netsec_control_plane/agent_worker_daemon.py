@@ -1059,10 +1059,12 @@ class AgentWorkerDaemon:
         as metadata (the channel's real state belongs to the ledger/coverage
         readings, not to a permanently open runtime task).
 
-        Clause tasks (evidence judge / report recovery) are preserved, and a
-        task someone is actively executing (``running``/``leased`` or holding a
-        lease) is never touched.  Cancelling makes the sweep idempotent: the
-        task is terminal on the next poll.
+        A task someone is actively executing (``running``/``leased`` or holding a
+        lease) is never touched -- that is the only thing that has to survive.
+        Closure-family tasks are closed too: on a finished engagement nothing drives
+        them (see the note at the closure branch), and leaving them open is what makes
+        a finished run look busy.  Cancelling makes the sweep idempotent: the task is
+        terminal on the next poll.
         """
 
         abandonable = {
@@ -1076,8 +1078,8 @@ class AgentWorkerDaemon:
             "waiting_worker",
         }
         cancelled = 0
-        for task in tuple(tasks)[:200]:
-            if cancelled >= 20:
+        for task in tuple(tasks)[:400]:
+            if cancelled >= 60:
                 break
             if not isinstance(task, dict):
                 continue
@@ -1093,8 +1095,16 @@ class AgentWorkerDaemon:
                 # released lease after the run was structurally finished.
                 if not (status == "running" and lease_status in {"released", "expired"}):
                     continue
-            if _is_closure_task(task):
-                continue
+            # Closure tasks (evidence judge / report writer / report recovery) used to be
+            # preserved here on the theory that they "can still run".  On an engagement
+            # whose run is already terminal nothing drives them: the pool is off and no
+            # worker will ever claim them again.  Preserving them is how r21 kept **169**
+            # open tasks (154 ready + 10 deferred + 5 blocked, all `retry.report_writer.*`)
+            # long after the run ended -- a board that looks busy and an accounting that
+            # never settles.  Their unfinished work is recorded in the judgement ledger,
+            # the coverage readings and the report/recovery state, so closing the task
+            # loses nothing.
+            closure_task = _is_closure_task(task)
             if lease_status == "active":
                 continue
             task_id = str(task.get("task_id") or "")
@@ -1112,6 +1122,12 @@ class AgentWorkerDaemon:
                 summary = (
                     "Not used on this route: the engagement reached a terminal Host run "
                     "without this Host stage node."
+                )
+            elif closure_task:
+                summary = (
+                    "Closed with the run: the engagement reached its terminal state while this "
+                    f"closure task was {status}.  The work it stood for is recorded in the "
+                    "judgement ledger, the coverage readings and the report/recovery state."
                 )
             elif blockers:
                 summary = (
@@ -1134,6 +1150,7 @@ class AgentWorkerDaemon:
                         "metadata": {
                             "superseded_by": "engagement_completed",
                             "route_excluded": route_excluded,
+                            "closure_task": closure_task,
                             # Nothing is thrown away: the blockers that made the
                             # task unattended stay readable after it is closed.
                             "preserved_status_before_supersede": status,

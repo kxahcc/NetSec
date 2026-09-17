@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from .class_vocabulary import class_alias
+from .shape_vocabulary import is_custom_shape
 
 STANDARDS_SCHEMA_VERSION = "netsec.evidence_standards/1"
 
@@ -79,6 +80,9 @@ class StandardVerdict:
     #: True when an unknown class declared a shape the protocol vocabulary does not
     #: know.  "I think so" is not an evidence shape.
     needs_shape_vocabulary: bool = False
+    #: True when the row stated its own mechanism (``other:<name>``) and satisfied the
+    #: structural checks for it.
+    custom_shape_used: bool = False
     #: True when the table itself could not be read (see ``EvidenceStandardsError``).
     table_unavailable: bool = False
 
@@ -160,6 +164,7 @@ def evaluate(
     declared_shape: bool,
     has_sensitivity_basis: bool,
     recognized_shapes: Iterable[str] | None = None,
+    custom_shape_ok: bool = False,
 ) -> StandardVerdict:
     """Does this class's standard accept the recorded shapes?
 
@@ -186,11 +191,16 @@ def evaluate(
         # knows, which is a false positive door rather than model freedom.
         vocabulary = {str(item).strip().lower() for item in (recognized_shapes or ()) if str(item).strip()}
         recognized = got & vocabulary
+        # The escape hatch is structural, not lexical: the model may name its own
+        # mechanism, and what makes it acceptable is the row (target-bound reference +
+        # a name + why it proves this class), which the caller has already checked.
+        custom = bool(custom_shape_ok) and any(is_custom_shape(shape) for shape in got)
         return StandardVerdict(
             standard=None,
-            satisfied=bool(declared_shape) and bool(recognized),
+            satisfied=bool(declared_shape) and (bool(recognized) or custom),
             needs_declared_shape=not declared_shape,
-            needs_shape_vocabulary=bool(declared_shape) and not recognized,
+            needs_shape_vocabulary=bool(declared_shape) and not recognized and not custom,
+            custom_shape_used=custom,
             unknown_class=True,
         )
     if standard.candidate_only:

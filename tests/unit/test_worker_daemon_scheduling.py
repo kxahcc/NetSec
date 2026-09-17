@@ -343,7 +343,15 @@ def test_claimable_run_agent_matches_host_run_scope() -> None:
 
 
 def test_finished_engagement_sweep_cancels_only_unclaimed_lane_tasks():
-    """已完成项目只保留收尾任务，未认领的 lane 物化任务要被幂等清理。"""
+    """A finished engagement keeps nothing that could never be driven again.
+
+    The first version of this sweep preserved closure-family tasks (evidence judge /
+    report writer) on the theory that they "can still run".  On a finished engagement
+    whose pool is off there is no driver for them at all -- measured 2026-09-18: r21 sat
+    with **169** open tasks (154 ready + 10 deferred + 5 blocked, all
+    ``retry.report_writer.*``) long after its run ended, which is what made a closed run
+    look busy.  A task with an active lease is still never touched.
+    """
     from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
         AgentWorkerDaemon,
         AgentWorkerDaemonConfig,
@@ -373,10 +381,18 @@ def test_finished_engagement_sweep_cancels_only_unclaimed_lane_tasks():
         tasks=tasks,
     )
 
-    assert cancelled == 2
+    assert cancelled == 3
     updated = {path.rsplit("/", 1)[-1] for path, _payload in client.posts}
-    assert updated == {"lane-ready:update", "lane-planned:update"}
+    assert updated == {"lane-ready:update", "lane-planned:update", "closure-judge:update"}
     assert all(payload["status"] == "cancelled" for _path, payload in client.posts)
+    closure_payload = next(
+        payload for path, payload in client.posts if path.endswith("closure-judge:update")
+    )
+    assert closure_payload["metadata"]["closure_task"] is True
+    assert "Closed with the run" in closure_payload["summary"]
+    assert not any(path.endswith("lane-running:update") for path, _ in client.posts), (
+        "a task with an active lease must never be swept"
+    )
 
 
 class _PausedPoolClient:

@@ -21,18 +21,12 @@ from __future__ import annotations
 
 from netsec_v2_contracts import resource_read_rule
 
-#: The protocol vocabulary a proof can be *stated* in.  Generic by design: it names
-#: how an effect is demonstrated, never what to send where.
-EVIDENCE_SHAPE_VOCABULARY: tuple[str, ...] = (
-    "readback",
-    "differential",
-    "callback",
-    "cross_identity",
-    "browser_execution",
-    "timing",
-    "impact_readback",
-    "other:<name it>",
-)
+from .shape_vocabulary import CUSTOM_SHAPE_PLACEHOLDER, EVIDENCE_SHAPE_NAMES
+
+#: The protocol vocabulary a proof can be *stated* in -- rendered from the one list in
+#: ``shape_vocabulary`` so the prompt and the judge cannot disagree (F114).  The escape
+#: hatch is appended here rather than listed there: it is a rule, not a shape.
+EVIDENCE_SHAPE_VOCABULARY: tuple[str, ...] = (*EVIDENCE_SHAPE_NAMES, CUSTOM_SHAPE_PLACEHOLDER)
 
 #: Asked of every proof, in order.  Answers are what the Evidence Judge looks for,
 #: whatever the class is called.

@@ -244,3 +244,69 @@ def test_a_version_association_is_candidate_only_for_every_class() -> None:
         assert record is not None, channel_class
         assert record.status == STATUS_NEEDS_EVIDENCE, channel_class
         assert MISSING_BASELINE_PAIR in record.missing, channel_class
+
+
+def test_the_prompt_vocabulary_and_the_judge_list_are_one_list() -> None:
+    """F114: two lists of the same fact is how a platform punishes the model for
+    following its instructions.
+
+    The prompt told the model it could say ``timing``, ``impact_readback`` or
+    ``other:<name it>``; the judge-side map knew neither of the first two, so those
+    verdicts were downgraded as "shape nobody can check" and the escape hatch could never
+    pass.  One list now: the same names minus the placeholder.
+    """
+
+    from netsec_control_plane.evidence_standard import EVIDENCE_SHAPE_VOCABULARY  # noqa: PLC0415
+    from netsec_control_plane.judgement_ledger import EVIDENCE_SHAPES  # noqa: PLC0415
+    from netsec_control_plane.shape_vocabulary import (  # noqa: PLC0415
+        CUSTOM_SHAPE_PLACEHOLDER,
+        EVIDENCE_SHAPE_NAMES,
+    )
+
+    assert EVIDENCE_SHAPE_VOCABULARY, "an empty vocabulary would make this guard vacuous"
+    assert set(EVIDENCE_SHAPE_VOCABULARY) - {CUSTOM_SHAPE_PLACEHOLDER} == set(EVIDENCE_SHAPES)
+    assert set(EVIDENCE_SHAPES) == set(EVIDENCE_SHAPE_NAMES)
+
+
+def test_shapes_the_model_was_told_about_are_not_rejected() -> None:
+    """``timing`` and ``other:<name>`` are legal, structural answers (F114)."""
+
+    from netsec_control_plane.judgement_ledger import summarize  # noqa: PLC0415
+
+    timed = _judged(
+        {
+            "status": "accepted",
+            "evidence_shape": "timing",
+            "reason": "the injected condition measurably changed response time",
+        },
+        channel_class="timing_side_channel",
+    )
+    record = timed.record_for_claim("wo-1")
+    assert record is not None
+    assert MISSING_EVIDENCE_SHAPE_UNRECOGNIZED not in record.missing
+    assert record.status == STATUS_ACCEPTED, "a listed shape must not be downgraded"
+
+    custom = _judged(
+        {
+            "status": "accepted",
+            "evidence_shape": "other:snmp_community_readback",
+            "reason": "the community string was read back from the device itself",
+        },
+        channel_class="snmp_weak_community",
+    )
+    custom_record = custom.record_for_claim("wo-1")
+    assert custom_record is not None
+    assert custom_record.status == STATUS_ACCEPTED
+    assert custom_record.custom_shape_used is True
+    assert custom_record.custom_shape == "snmp_community_readback"
+    assert summarize(custom)["custom_shape_used_count"] == 1
+
+    # The escape hatch is structural: a mechanism with no reason is a named gap.
+    unexplained = _judged(
+        {"status": "accepted", "evidence_shape": "other:vibes", "reason": ""},
+        channel_class="snmp_weak_community",
+    )
+    unexplained_record = unexplained.record_for_claim("wo-1")
+    assert unexplained_record is not None
+    assert unexplained_record.status == STATUS_NEEDS_EVIDENCE
+    assert MISSING_EVIDENCE_SHAPE_UNRECOGNIZED in unexplained_record.missing
