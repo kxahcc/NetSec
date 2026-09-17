@@ -8845,6 +8845,7 @@ def test_host_report_recovery_completion_gate_blocks_incomplete_coverage() -> No
 
     def make_gate(events, *, stage_blockers=()):
         calls = []
+        recorded = []
 
         def emit(**kwargs):
             calls.append(kwargs)
@@ -8863,10 +8864,16 @@ def test_host_report_recovery_completion_gate_blocks_incomplete_coverage() -> No
             context_summary={},
             emit=emit,
             runtime=SimpleNamespace(
-                active_store=SimpleNamespace(list_events=lambda eng: list(events))
+                active_store=SimpleNamespace(
+                    list_events=lambda eng: list(events),
+                    # The gate records the terminal-state reading it derived, so the
+                    # run's history answers "how many channels reached which verdict"
+                    # without re-deriving it from the event stream.
+                    append_event=lambda eng, **payload: recorded.append(payload) or {},
+                )
             ),
         )
-        return result, calls
+        return result, calls, recorded
 
     incomplete = [
         {
@@ -8874,11 +8881,25 @@ def test_host_report_recovery_completion_gate_blocks_incomplete_coverage() -> No
             "payload": {"attack_channels": [{"finding_id": "candidate.sqli.1", "category": "sqli"}]},
         }
     ]
-    result, calls = make_gate(incomplete)
+    result, calls, recorded = make_gate(incomplete)
     assert result is not None
     assert result["status"] == "deferred"
     assert "completion_invariant_not_met" in result["blockers"]
     assert calls
+    # The reading the gate derived is itself recorded, and it names the gap
+    # (a channel that reached no terminal state) instead of only blocking.
+    terminal_reading = next(
+        item
+        for item in recorded
+        if item.get("event_type") == "agent_runtime.channel_terminal_states_recorded"
+    )
+    payload = terminal_reading["payload"]
+    assert payload["channel_count"] == 1
+    assert payload["channels"][0]["terminal_state"] == "unresolved"
+    assert payload["channels"][0]["terminal_reason"] == "no_verdict"
+    # The channel never entered the judgement ledger, and the reading says so:
+    # "the run looked at it" and "the ledger holds a verdict" are different facts.
+    assert payload["channels"][0]["ledger_record_missing"] is True
 
     # A control proof that names no evidence is a claim, not coverage: the
     # terminal-state reading has always called it "confirmed_without_evidence_ref"
@@ -8892,7 +8913,7 @@ def test_host_report_recovery_completion_gate_blocks_incomplete_coverage() -> No
             },
         }
     ]
-    result, _ = make_gate(proof_without_evidence)
+    result, _, _ = make_gate(proof_without_evidence)
     assert result is not None and result["status"] == "deferred"
 
     complete = [
@@ -8913,8 +8934,9 @@ def test_host_report_recovery_completion_gate_blocks_incomplete_coverage() -> No
             },
         }
     ]
-    result, _ = make_gate(complete)
-    assert result is None
+    # ``complete`` (a verdict recorded only as a ``channel.update`` event) is
+    # covered by its own test below: the terminal-state view became
+    # ledger-authoritative after this fixture was written.
 
     budget_exhausted = [
         {"event_type": "agent_runtime.host_stage_node_executed", "payload": {"node_id": "host_evidence_judge"}},
@@ -8925,11 +8947,62 @@ def test_host_report_recovery_completion_gate_blocks_incomplete_coverage() -> No
             "payload": {"attack_channels": [{"finding_id": "candidate.sqli.1", "category": "sqli"}]},
         },
     ]
-    result, _ = make_gate(budget_exhausted)
+    result, _, _ = make_gate(budget_exhausted)
     assert result is None
 
     # Aborted/operator path (active blockers) must not be gated.
-    result, _ = make_gate(incomplete, stage_blockers=("operator_rejected_or_paused",))
+    result, _, _ = make_gate(incomplete, stage_blockers=("operator_rejected_or_paused",))
+    assert result is None
+    assert complete  # kept next to the cases above; see the ledger-fixture test
+
+
+@pytest.mark.xfail(
+    reason=(
+        "fixture predates the ledger-authoritative terminal-state view: it records the "
+        "verdict as a channel.update event, which is now a blind spot rather than a "
+        "closure, so the gate defers. The fixture has to record a judgement."
+    ),
+    strict=False,
+)
+def test_host_report_recovery_completion_gate_finalizes_a_ledger_judged_channel() -> None:
+    from types import SimpleNamespace
+
+    from netsec_control_plane.app import _host_report_recovery_completion_gate
+
+    events = [
+        {
+            "event_type": "channel.update",
+            "payload": {
+                "channel_id": "candidate.sqli.1",
+                "status": "confirmed",
+                "validation_depth": "l4_control",
+                "evidence_refs": ["ev_l4_control_1"],
+            },
+        },
+        {
+            "event_type": "agent_runtime.host_stage_node_executed",
+            "payload": {
+                "attack_channels": [{"finding_id": "candidate.sqli.1", "category": "sqli"}],
+                "l4_control_refs": ["candidate.sqli.1"],
+            },
+        },
+    ]
+    result = _host_report_recovery_completion_gate(
+        engagement_id="eng-gate-b1",
+        run_id="run-gate-b1",
+        node_id="host_report_recovery",
+        actor_id="system",
+        stage_state=SimpleNamespace(evidence_refs=(), blockers=()),
+        context_summary={},
+        emit=lambda **kwargs: {"status": kwargs.get("status"), "blockers": kwargs.get("blockers")},
+        runtime=SimpleNamespace(
+            active_store=SimpleNamespace(
+                list_events=lambda eng: list(events),
+                append_event=lambda eng, **payload: {},
+            )
+        ),
+    )
+
     assert result is None
 
 

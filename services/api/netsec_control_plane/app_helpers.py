@@ -65,6 +65,7 @@ from netsec_agent_framework import (
     HostPentestStageState,
     NetSecAgentGlobalState,
     build_agent_context_assembly_chain,
+    canonical_graph_spec,
 )
 
 from netsec_agent_framework.langchain_adapters import AgentFrameworkDependencyError as AgentFrameworkAdapterDependencyError
@@ -4922,22 +4923,41 @@ def _build_framework_context_assembly(
     except AgentFrameworkAdapterDependencyError:
         return None
 
+#: Platform phases in the vocabulary of the two-stage methodology graph.  The
+#: obligation graph names its nodes after roles instead, so it projects onto its
+#: own entrypoint until the projection layer reads the graph's cursor directly.
+_PLATFORM_PHASE_NODES = (
+    ({"scope_confirmation"}, "scope_confirmation"),
+    ({"asset_review"}, "asset_review"),
+    ({"asset_discovery", "passive_discovery"}, "web_asset_discovery"),
+    (
+        {"web_surface_assessment", "web_surface_coverage", "safe_validation"},
+        "web_surface_assessment",
+    ),
+    ({"stage1_summary"}, "stage1_summary"),
+    ({"stage2_handoff", "host_run_start"}, "target_selection"),
+    ({"host_pentest_running", "host_run_review", "host_pentest"}, "host_pentest"),
+    ({"evidence_judge"}, "evidence_judge"),
+    ({"report"}, "report_recovery"),
+)
+
+
 def _agent_framework_node_for_phase(current_phase: str) -> str:
-    phase_rules = (
-        ({"scope_confirmation"}, "scope_confirmation"),
-        ({"asset_review"}, "asset_review"),
-        ({"asset_discovery", "passive_discovery"}, "web_asset_discovery"),
-        ({"web_surface_assessment", "web_surface_coverage", "safe_validation"}, "web_surface_assessment"),
-        ({"stage1_summary"}, "stage1_summary"),
-        ({"stage2_handoff", "host_run_start"}, "target_selection"),
-        ({"host_pentest_running", "host_run_review", "host_pentest"}, "host_pentest"),
-        ({"evidence_judge"}, "evidence_judge"),
-        ({"report"}, "report_recovery"),
-    )
-    for phases, node in phase_rules:
+    """The node of the graph that is actually running, for a platform phase.
+
+    The phase comes from the event-sourced flow projection, but the cursor has to
+    name a node of the graph the runtime is about to build: a cursor naming a node
+    of some other orchestration leaves the run with no node to enter, so the graph
+    fails on its first step.  A phase the active graph does not represent is
+    projected onto that graph's entrypoint, which re-derives its own work.
+    """
+
+    spec = canonical_graph_spec()
+    node_ids = {node.node_id for node in spec.nodes}
+    for phases, node in _PLATFORM_PHASE_NODES:
         if current_phase in phases:
-            return node
-    return "operator_intake"
+            return node if node in node_ids else spec.entrypoint
+    return spec.entrypoint
 
 def _framework_web_assessment_id(assessment: WebAssessmentRecord | None) -> str:
     return web_assessment_id(assessment)

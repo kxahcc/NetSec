@@ -424,6 +424,34 @@ def _run_langgraph_runtime(
     )
 
 
+class GraphNodeRoutingError(RuntimeError):
+    """Raised when the active graph has no node the run could start from."""
+
+
+def _entrypoint_for_active_graph(cursor: str, spec: Any) -> tuple[str, tuple[str, ...]]:
+    """Where a run starts: the state cursor if this graph owns it, else the entrypoint.
+
+    The persisted state carries a node cursor so a parked run resumes where it
+    stopped.  A cursor naming a node this graph does not have came from another
+    orchestration's naming -- a projection written while a different graph was
+    active, or state recorded before an orchestration switch.  Starting at this
+    graph's entrypoint is the honest answer (the entrypoint re-derives the ledger,
+    which is idempotent), and the note records the substitution instead of
+    failing the run or pretending the two namings agree.
+    """
+
+    node_ids = {node.node_id for node in spec.nodes}
+    name = str(cursor or "").strip()
+    if name and name in node_ids:
+        return name, ()
+    if not name:
+        return spec.entrypoint, ()
+    return spec.entrypoint, (
+        f"state cursor {name!r} is not a node of graph {spec.graph_id!r}; "
+        f"starting at {spec.entrypoint!r}.",
+    )
+
+
 def _run_langgraph_execution(
     request: AgentGraphRunRequest,
     *,
@@ -434,33 +462,18 @@ def _run_langgraph_execution(
     spec = canonical_graph_spec()
     nodes_by_id = {node.node_id: node for node in spec.nodes}
     state = _prepare_state(request.initial_state, request=request)
+    entrypoint, cursor_note = _entrypoint_for_active_graph(state.current_node, spec)
     initial_hash = _state_hash(state)
     node_runs: list[AgentGraphNodeRunRecord] = []
     checkpoints: list[AgentGraphCheckpointRecord] = []
     pending_interrupts: list[AgentFrameworkHumanInterrupt] = []
     approved = set(request.approved_interrupt_ids)
-    entrypoint = state.current_node or spec.entrypoint
     status: GraphRunStatus = "completed"
 
     node = nodes_by_id.get(entrypoint)
-    if node is None:
-        state = _patch_state(
-            state,
-            blockers=(*state.blockers, f"unknown_graph_node:{entrypoint}"),
-            next_action="Fix graph spec node routing.",
-        )
-        checkpoint = _checkpoint(node_id=entrypoint, state=state)
-        return AgentGraphRunResponse(
-            run_id=_run_id(),
-            backend="langgraph",
-            status="failed",
-            dry_run=request.dry_run,
-            dependency_status=detect_agent_framework_stack(),
-            initial_state_sha256=initial_hash,
-            final_state_sha256=_state_hash(state),
-            final_state=state,
-            checkpoints=(checkpoint,),
-            notes=(f"Cannot execute unknown LangGraph entrypoint: {entrypoint}.",),
+    if node is None:  # pragma: no cover - _entrypoint_for_active_graph guarantees a node
+        raise GraphNodeRoutingError(
+            f"graph {spec.graph_id} has no node {entrypoint!r} to start from"
         )
 
     initial_interrupts = tuple(item for item in interrupts_for_node(entrypoint, state) if item.interrupt_id not in approved)
@@ -739,7 +752,7 @@ def _run_langgraph_execution(
         node_runs=tuple(node_runs),
         checkpoints=tuple(checkpoints),
         pending_interrupts=tuple(pending_interrupts),
-        notes=(),
+        notes=cursor_note,
     )
 
 
@@ -752,7 +765,7 @@ def _run_spec_dry(request: AgentGraphRunRequest) -> AgentGraphRunResponse:
     checkpoints: list[AgentGraphCheckpointRecord] = []
     pending_interrupts: list[AgentFrameworkHumanInterrupt] = []
     approved = set(request.approved_interrupt_ids)
-    node_id = state.current_node or spec.entrypoint
+    node_id, cursor_note = _entrypoint_for_active_graph(state.current_node, spec)
     status: GraphRunStatus = "completed"
 
     for _ in range(request.max_nodes):
@@ -819,7 +832,7 @@ def _run_spec_dry(request: AgentGraphRunRequest) -> AgentGraphRunResponse:
         node_runs=tuple(node_runs),
         checkpoints=tuple(checkpoints),
         pending_interrupts=tuple(pending_interrupts),
-        notes=(),
+        notes=cursor_note,
     )
 
 
