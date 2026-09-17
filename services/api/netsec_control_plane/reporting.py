@@ -51,6 +51,7 @@ from .dialect_reading import summarize_dialect
 from .model_participation import summarize_model_participation
 from .platform_limitations import summarize_platform_limitations
 from .report_authorship import CONTENT_FIELDS, summarize_report_field_authorship
+from .tool_discovery_usage import summarize_tool_discovery_usage
 from .tool_failure_repair import summarize_tool_failures
 from .artifact_reads import summarize_artifact_reads
 from .judgement_ledger import (
@@ -780,6 +781,20 @@ def build_engagement_report(
     # feedback names tool_search; this is the number that says whether the naming landed.
     metrics["capability_gap_without_search_count"] = _tool_failures[
         "capability_gap_without_search_count"
+    ]
+    # C11: the other half of the tool surface -- did the run use a tool it had to
+    # search for?  "Never searched" and "searched and used nothing" are different
+    # readings, so the search count travels with the usage count.
+    _discovery = summarize_tool_discovery_usage(events)
+    metrics["tool_discovery_search_count"] = _discovery["tool_discovery_search_count"]
+    metrics["tools_used_from_search_count"] = _discovery["tools_used_from_search_count"]
+    metrics["tools_used_from_search_distinct_count"] = _discovery[
+        "tools_used_from_search_distinct_count"
+    ]
+    metrics["tools_used_from_search"] = ", ".join(_discovery["tools_used_from_search"][:12])
+    metrics["tools_used_from_search_ratio"] = _discovery["tools_used_from_search_ratio"]
+    metrics["tool_discovery_unreadable_result_count"] = _discovery[
+        "tool_discovery_unreadable_result_count"
     ]
     # F28: whether the model's resource reads actually resolved, and in which uri
     # form -- "the reads all worked" and "the reads all missed" were the same
