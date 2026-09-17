@@ -14,6 +14,13 @@ run.  The rule that actually holds is small enough to check mechanically:
 
 The ledger is a local, gitignored document: when it is absent (CI, another
 checkout) the scan reports "not applicable" instead of failing.
+
+The same module also carries the ledger's *structural* rules, because a script
+writing the document broke them on 2026-09-17: rows were appended after the
+table had been cut by prose (F63-F69 fell out of the table), one row grew an
+extra cell, and the work log's rounds ended up out of order (45 written after
+46/47).  A rule that lives only in prose gets violated again, so these are
+checked here too.
 """
 
 from __future__ import annotations
@@ -47,9 +54,101 @@ _VERIFICATION_HINT = re.compile(
 _NEXT_STEP_HINT = re.compile(r"[A-Za-z0-9\u4e00-\u9fff]")
 _STATUSES = ("✅", "🟡", "🟠", "⚪")
 
+#: A construction-ledger row: ``| F12 | ... |`` or the ``AS`` summary row.
+_LEDGER_ROW = re.compile(r"^\|\s*(F\d+|AS)\s*\|")
+#: A work-log round header: ``## 2026-09-17 自循环推进 · 第 45 轮：...``.
+#: Level-2 only -- a ``###`` sub-heading that happens to mention a round
+#: ("第 29 轮收尾") is body text, not a second round.
+_LOG_ROUND = re.compile(r"^## .*·\s*第\s*(\d+)\s*轮")
+
 
 def _ledger_files(repo_root: Path) -> list[Path]:
     return sorted((repo_root / "docs" / "v2").glob("台账*.md"))
+
+
+def _structure_violations(path: Path, lines: list[str]) -> list[str]:
+    """Rows stay in one table, in number order, with the header's cell count."""
+    rows = [
+        (number, line)
+        for number, line in enumerate(lines, start=1)
+        if _LEDGER_ROW.match(line)
+    ]
+    if not rows:
+        return []
+
+    violations: list[str] = []
+    header_cells: int | None = None
+    for number, line in enumerate(lines, start=1):
+        if number >= rows[0][0]:
+            break
+        if line.startswith("| #"):
+            header_cells = len(line.strip().strip("|").split("|"))
+
+    seen: dict[str, int] = {}
+    previous = 0
+    summary_seen = False
+    for number, line in rows:
+        match = _LEDGER_ROW.match(line)
+        assert match is not None  # the list was built with the same pattern
+        row_id = match.group(1)
+        cells = len(line.strip().strip("|").split("|"))
+        if header_cells is not None and cells != header_cells:
+            violations.append(
+                f"{path.name}:{number} {row_id}: row has {cells} cells, "
+                f"the table header has {header_cells}"
+            )
+        if row_id in seen:
+            violations.append(
+                f"{path.name}:{number} {row_id}: duplicate row "
+                f"(first seen at line {seen[row_id]})"
+            )
+        else:
+            seen[row_id] = number
+        if row_id == "AS":
+            summary_seen = True
+            continue
+        if summary_seen:
+            violations.append(
+                f"{path.name}:{number} {row_id}: written after the AS summary row"
+            )
+        value = int(row_id[1:])
+        if value <= previous:
+            violations.append(
+                f"{path.name}:{number} {row_id}: rows are out of order "
+                f"(the previous row was F{previous})"
+            )
+        previous = value
+
+    first, last = rows[0][0], rows[-1][0]
+    for number, line in enumerate(lines, start=1):
+        if first <= number <= last and not line.startswith("|"):
+            violations.append(
+                f"{path.name}:{number}: the ledger table is cut by prose here "
+                "-- a row appended after the table is not in the table"
+            )
+            break
+    return violations
+
+
+def _log_order_violations(repo_root: Path) -> list[str]:
+    """The work log is append-only, so its round numbers must ascend."""
+    violations: list[str] = []
+    for path in sorted((repo_root / "docs" / "v2" / "日志").glob("阶段日志*.md")):
+        previous = 0
+        for number, line in enumerate(
+            path.read_text(encoding="utf-8").splitlines(), start=1
+        ):
+            match = _LOG_ROUND.match(line)
+            if not match:
+                continue
+            round_number = int(match.group(1))
+            if round_number <= previous:
+                violations.append(
+                    f"{path.name}:{number}: round {round_number} is written after "
+                    f"round {previous} (the log is append-only)"
+                )
+            previous = round_number
+    return violations
 
 
 def scan(repo_root: Path) -> tuple[bool, list[str]]:
@@ -105,4 +204,6 @@ def scan(repo_root: Path) -> tuple[bool, list[str]]:
                     violations.append(
                         f"{path.name}:{number} {row_id}: open item must carry a next step"
                     )
+        violations.extend(_structure_violations(path, lines))
+    violations.extend(_log_order_violations(repo_root))
     return True, violations
