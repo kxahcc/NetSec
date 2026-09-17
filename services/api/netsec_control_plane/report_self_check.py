@@ -389,19 +389,32 @@ def revise_report(
     response_language: str,
     report_kind: str,
     max_revisions: int = DEFAULT_MAX_REVISIONS,
+    finding_batch: Sequence[Mapping[str, Any]] | None = None,
 ) -> ReportDraft:
     """Draft -> structural self-check -> bounded revision -> drop what stays unbacked.
 
     Returns the publishable narrative, the per-finding row text the model wrote
     (F5), and a trace a caller can log: revisions, violations seen, dropped
     paragraphs, findings the model did not describe, accepted conflicts.
+
+    ``finding_batch`` (F90, 2026-09-17 external review): the row half of the ask
+    used to be truncated to the first ``MAX_FINDINGS`` rows, so on a target with
+    more findings than that the remaining rows fell back to platform-templated
+    text -- the exact "report looks assembled by the platform" shape the writer
+    exists to remove.  The caller now asks in batches of ``MAX_FINDINGS`` and
+    passes each batch here; the numbered-facts block stays identical across
+    batches, so only the (short) "findings you must describe" list changes and
+    the prompt prefix stays cacheable.
     """
 
     numbered = number_facts(facts)
     fact_ids = [item["id"] for item in numbered]
-    findings = tuple(
-        item for item in ((facts or {}).get("findings") or ()) if isinstance(item, Mapping)
-    )[:MAX_FINDINGS]
+    offered = (
+        finding_batch
+        if finding_batch is not None
+        else ((facts or {}).get("findings") or ())
+    )
+    findings = tuple(item for item in offered if isinstance(item, Mapping))[:MAX_FINDINGS]
     trace: dict[str, Any] = {
         "facts": len(numbered),
         "findings_offered": len(findings),

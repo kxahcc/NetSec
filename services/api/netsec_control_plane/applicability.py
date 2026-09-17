@@ -13,8 +13,10 @@ This module defines that record and the readings derived from it:
 * floor units the model never reviewed become ``not_attempted`` with
   ``missing=["applicability_unreviewed"]``: invisible coverage is not allowed;
 * the model may **extend** (add classes/units) or **narrow** (drop a floor
-  class), but narrowing without a stated observation ("no echo", "no sink",
-  "same response authenticated") counts as *not reviewed*;
+  class); a narrowing counts as reviewed only when it states a reason **and**
+  names the recorded observation/evidence it rested on (``basis``).  The check
+  is structural and language-independent -- F87 (2026-09-17) removed the
+  English phrase list that used to decide this by matching the model's prose;
 * readings: ``model_authored_unit_count`` / ``model_authored_unit_ratio`` /
   ``narrowed_with_reason_ratio`` / ``zero_model_units_run``.
 """
@@ -31,26 +33,32 @@ DECIDED_BY_FLOOR = "floor"
 
 MISSING_APPLICABILITY_UNREVIEWED = "applicability_unreviewed"
 MISSING_NARROWING_REASON = "narrowing_reason"
+MISSING_NARROWING_BASIS = "narrowing_basis"
 
-#: Narrowing reasons must reference an observed fact, not a feeling.  Free text
-#: is allowed, but it has to be non-empty *and* mention one of these observation
-#: shapes (case-insensitive) to count as justified.
-_OBSERVATION_REASON_HINTS = (
-    "no echo",
-    "not reflected",
-    "not printed",
-    "no sink",
-    "no output",
-    "same response",
-    "identical",
-    "static",
-    "typed",
-    "numeric only",
-    "no parameter",
-    "unreachable",
-    "authenticated only",
-    "not reachable",
-)
+
+def narrowing_justified(
+    *,
+    narrowed: Sequence[Any] = (),
+    reason: Any = "",
+    basis: Sequence[Any] = (),
+) -> bool:
+    """Structural test for a narrowing: it must cite what it rested on.
+
+    F87 (2026-09-17 external review).  The first version matched the model's
+    *prose* against a 14-phrase English list ("no echo", "static", …), so the
+    same observation written in Chinese -- or in any other wording -- was filed
+    as "never judged", and the very same ratio was computed a second way in the
+    ledger (non-empty reason only).  The platform has no business judging the
+    model's wording, and one fact may not have two readings.
+
+    A narrowing therefore counts as a judgement when the model states a reason
+    **and** names the recorded observation/evidence it read (``basis``).  Either
+    half missing is an explicit, countable gap -- not a keyword test.
+    """
+
+    if not tuple(narrowed or ()):
+        return True
+    return bool(str(reason or "").strip()) and bool(tuple(basis or ()))
 
 UnitKey = tuple[str, str, str, str]
 
@@ -82,12 +90,11 @@ class ApplicabilityRecord:
 
     @property
     def narrowing_justified(self) -> bool:
-        if not self.narrowed:
-            return True
-        text = self.reason.strip().lower()
-        if not text:
-            return False
-        return any(hint in text for hint in _OBSERVATION_REASON_HINTS)
+        return narrowing_justified(
+            narrowed=self.narrowed,
+            reason=self.reason,
+            basis=self.basis,
+        )
 
     def to_payload(self) -> dict[str, Any]:
         endpoint, method, location, name = self.unit_key
@@ -126,8 +133,13 @@ def record_from_item(item: Mapping[str, Any]) -> ApplicabilityRecord | None:
     decided_by = str(item.get("decided_by") or DECIDED_BY_MODEL).strip().lower()
     decided_by = DECIDED_BY_MODEL if decided_by == "model" else DECIDED_BY_FLOOR
     missing: list[str] = []
-    if narrowed and not reason:
-        missing.append(MISSING_NARROWING_REASON)
+    if narrowed:
+        if not reason:
+            missing.append(MISSING_NARROWING_REASON)
+        if not basis:
+            # F87: the basis is the observation reference.  A reason without a
+            # reference is prose the platform cannot check, so it is a gap.
+            missing.append(MISSING_NARROWING_BASIS)
     record = ApplicabilityRecord(
         unit_key=key,
         classes=classes,
@@ -140,6 +152,7 @@ def record_from_item(item: Mapping[str, Any]) -> ApplicabilityRecord | None:
     if narrowed and not record.narrowing_justified:
         # A narrowing without an observation is not a judgement: keep the unit
         # reviewed=false so it still counts against the model's participation.
+        # The missing codes say which half is absent (reason vs basis).
         return ApplicabilityRecord(
             unit_key=record.unit_key,
             classes=record.classes,
@@ -147,9 +160,7 @@ def record_from_item(item: Mapping[str, Any]) -> ApplicabilityRecord | None:
             decided_by=DECIDED_BY_FLOOR,
             narrowed=record.narrowed,
             reason=record.reason,
-            missing=tuple(
-                dict.fromkeys([*record.missing, MISSING_NARROWING_REASON])
-            ),
+            missing=tuple(dict.fromkeys(record.missing)),
         )
     return record
 
@@ -197,7 +208,7 @@ def build_applicability(
 
 
 def summarize_applicability(records: Sequence[ApplicabilityRecord]) -> dict[str, Any]:
-    """The four readings that say whether the model is really in the loop."""
+    """The readings that say whether the model is really in the loop."""
 
     total = len(records)
     model_authored = [record for record in records if record.reviewed]
@@ -209,9 +220,14 @@ def summarize_applicability(records: Sequence[ApplicabilityRecord]) -> dict[str,
         "model_authored_unit_count": len(model_authored),
         "model_authored_unit_ratio": round(len(model_authored) / total, 4) if total else 0.0,
         "narrowed_unit_count": len(narrowed),
+        # F87: the ratio has exactly one source (this function).  The ledger
+        # summary calls in here instead of re-deriving it from a non-empty
+        # reason string, and the gap count says how many narrowings are missing
+        # the observation reference rather than being silently forgiven.
         "narrowed_with_reason_ratio": (
             round(len(narrowed_justified) / len(narrowed), 4) if narrowed else 1.0
         ),
+        "narrowed_unjustified_count": len(narrowed) - len(narrowed_justified),
         "unreviewed_unit_count": sum(
             1 for record in records if MISSING_APPLICABILITY_UNREVIEWED in record.missing
         ),

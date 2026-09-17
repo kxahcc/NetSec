@@ -3220,6 +3220,10 @@ def _initial_messages_parts(
                 guidance_lines.append(
                     "**本轮输出契约追加字段（必填）**：`applicability_records` —— 对上列每个单元一条，"
                     "字段 endpoint/method/location/name（逐字回显）/classes/basis/narrowed/reason。"
+                    "如果你要收窄（`narrowed` 非空），必须同时给出 `reason` 与 `basis`，"
+                    "且 `basis` 里至少一条是你**实际观察到的证据/事实引用**（例如你读过的证据 id 或"
+                    "该单元在响应里的具体表现）；只有措辞、没有引用，这一条会被记成**未判读**"
+                    "（判据是结构，不看你用哪种语言写）。"
                     "缺这个字段＝本轮契约未完成，会被自动重试。"
                 )
             # F84: the run's own open hypotheses are the most specific work still

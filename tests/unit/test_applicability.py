@@ -11,6 +11,7 @@ from netsec_control_plane.applicability import (
     DECIDED_BY_FLOOR,
     DECIDED_BY_MODEL,
     MISSING_APPLICABILITY_UNREVIEWED,
+    MISSING_NARROWING_BASIS,
     MISSING_NARROWING_REASON,
     build_applicability,
     record_from_item,
@@ -68,6 +69,14 @@ def test_model_record_supersedes_the_floor_and_counts_as_authored() -> None:
 
 
 def test_narrowing_without_an_observation_is_not_a_judgement() -> None:
+    """F87 (2026-09-17 external review): the criterion is structural.
+
+    It used to be a 14-phrase English keyword list matched against the model's
+    reason text, so the same observation written in Chinese counted as "never
+    judged".  A narrowing is a judgement when it states a reason *and* names the
+    observation it read.
+    """
+
     ungrounded = record_from_item(
         {
             "endpoint": "http://h/item",
@@ -83,7 +92,8 @@ def test_narrowing_without_an_observation_is_not_a_judgement() -> None:
     assert ungrounded.decided_by == DECIDED_BY_FLOOR
     assert MISSING_NARROWING_REASON in ungrounded.missing
 
-    grounded = record_from_item(
+    # A reason with no observation reference is prose the platform cannot check.
+    prose_only = record_from_item(
         {
             "endpoint": "http://h/item",
             "method": "GET",
@@ -91,12 +101,35 @@ def test_narrowing_without_an_observation_is_not_a_judgement() -> None:
             "name": "id",
             "classes": ["sqli"],
             "narrowed": ["xss"],
-            "reason": "value is numeric only and never echoed in the response",
+            "reason": "no echo of the parameter was observed",
+            "basis": [],
         }
     )
-    assert grounded is not None
-    assert grounded.decided_by == DECIDED_BY_MODEL
-    assert grounded.narrowing_justified is True
+    assert prose_only is not None
+    assert prose_only.decided_by == DECIDED_BY_FLOOR
+    assert MISSING_NARROWING_BASIS in prose_only.missing
+
+    # Any wording in any language counts, as long as the observation is cited.
+    for reason in (
+        "value is numeric only and never echoed in the response",
+        "这个参数只被当作数字使用，响应里没有回显",
+        "sieht statisch aus: derselbe Antwortkoerper ohne und mit Nutzlast",
+    ):
+        grounded = record_from_item(
+            {
+                "endpoint": "http://h/item",
+                "method": "GET",
+                "location": "query",
+                "name": "id",
+                "classes": ["sqli"],
+                "narrowed": ["xss"],
+                "reason": reason,
+                "basis": ["ev_tool_1"],
+            }
+        )
+        assert grounded is not None, reason
+        assert grounded.decided_by == DECIDED_BY_MODEL, reason
+        assert grounded.narrowing_justified is True, reason
 
 
 def test_narrowed_with_reason_ratio_is_reported() -> None:
@@ -112,6 +145,7 @@ def test_narrowed_with_reason_ratio_is_reported() -> None:
                 "classes": ["sqli"],
                 "narrowed": ["xss"],
                 "reason": "no echo of the parameter was observed",
+                "basis": ["ev_tool_1"],
             },
             {
                 "endpoint": "http://h/upload",
@@ -121,12 +155,15 @@ def test_narrowed_with_reason_ratio_is_reported() -> None:
                 "classes": [],
                 "narrowed": ["file_upload"],
                 "reason": "because",
+                "basis": [],
             },
         ],
     )
     summary = summarize_applicability(records)
     assert summary["narrowed_unit_count"] == 2
+    # Only the narrowing that cites the observation it rested on counts.
     assert summary["narrowed_with_reason_ratio"] == 0.5
+    assert summary["narrowed_unjustified_count"] == 1
 
 
 class _TurnEvent:
@@ -183,6 +220,67 @@ def test_model_applicability_records_survive_the_write_path() -> None:
     assert summary["applicability_record_count"] == 1
     assert summary["model_authored_unit_count"] == 1
     assert summary["zero_model_units_run"] is False
+
+
+def test_the_ledger_and_the_report_read_one_ratio_from_one_predicate() -> None:
+    """F87: ``narrowed_with_reason_ratio`` used to be computed twice.
+
+    The report asked the keyword list; the ledger summary asked "is the reason
+    string non-empty".  Two surfaces, one run, two numbers.  Both now call the
+    single structural predicate, so the fixture below (one grounded narrowing,
+    one prose-only narrowing) must read 0.5 in both places.
+    """
+
+    model_records = [
+        {
+            "endpoint": "http://h/item",
+            "method": "GET",
+            "location": "query",
+            "name": "id",
+            "classes": ["sqli"],
+            "narrowed": ["xss"],
+            "reason": "说明：响应里没有回显该参数",
+            "basis": ["ev_tool_9"],
+        },
+        {
+            "endpoint": "http://h/other",
+            "method": "GET",
+            "location": "query",
+            "name": "q",
+            "classes": ["sqli"],
+            "narrowed": ["xss"],
+            "reason": "看起来不像",
+            "basis": [],
+        },
+    ]
+    units = [
+        {"endpoint": "http://h/item", "method": "GET", "location": "query", "name": "id"},
+        {"endpoint": "http://h/other", "method": "GET", "location": "query", "name": "q"},
+    ]
+    report_side = summarize_applicability(
+        build_applicability(
+            units=units,
+            floor_classes_for=_floor,
+            model_records=model_records,
+        )
+    )
+
+    ledger = ledger_from_events(
+        (
+            _TurnEvent(
+                {
+                    "task_id": "task.web.surface.eng-x",
+                    "metadata": {"applicability_records": model_records},
+                }
+            ),
+        )
+    )
+    ledger_side = summarize(ledger)
+
+    assert report_side["narrowed_unit_count"] == 2
+    assert report_side["narrowed_with_reason_ratio"] == 0.5
+    assert ledger_side["narrowed_unit_count"] == 2
+    assert ledger_side["narrowed_with_reason_ratio"] == report_side["narrowed_with_reason_ratio"]
 
 
 def test_the_platform_records_what_it_loaded_even_without_a_model_contract() -> None:

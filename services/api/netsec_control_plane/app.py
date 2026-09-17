@@ -1736,7 +1736,34 @@ def _report_result_signature(report: EngagementReportResponse) -> str:
 
 
 #: How many finding rows the report writer is asked to describe (F5).
+#: Rows handed to the report writer in one model call (F90: the ask is batched,
+#: so this is a batch size, not a ceiling on how many rows get model text).
 REPORT_WRITER_FINDING_LIMIT = 8
+#: Hard safety bound on how many rows the facts bundle carries at all (the
+#: numbered-facts block is capped at 60 by ``report_self_check``; the row list
+#: stops at the same order of magnitude so a pathological run cannot blow up the
+#: prompt).  Every row inside this bound is described by the model.
+REPORT_WRITER_FINDING_MAX = 60
+
+
+def _report_writer_batches(
+    findings: Any,
+    *,
+    batch_size: int = REPORT_WRITER_FINDING_LIMIT,
+) -> list[tuple[Any, ...]]:
+    """Split the writer's row list into batches of ``batch_size`` (F90).
+
+    Returns at least one (possibly empty) batch so a report with no findings
+    still gets its narrative written.  Pure, so the "every row is offered to the
+    model" property is testable without a provider.
+    """
+
+    rows = tuple(item for item in (findings or ()) if isinstance(item, Mapping))
+    size = max(1, int(batch_size))
+    batches = [
+        tuple(rows[index : index + size]) for index in range(0, len(rows), size)
+    ]
+    return batches or [()]
 #: Fact-bundle keys that exist for the *writer model* only.  The deterministic
 #: fallback takes the narrative facts; handing it the model-only bundle would make
 #: the fallback path fail exactly when it is needed most.
@@ -1793,7 +1820,7 @@ def _report_writer_findings(by_id: dict[str, Any]) -> list[dict[str, Any]]:
                     "status": str(item.get("status") or ""),
                 }
             )
-            if len(rows) >= REPORT_WRITER_FINDING_LIMIT:
+            if len(rows) >= REPORT_WRITER_FINDING_MAX:
                 return rows
         if rows:
             break
@@ -6087,13 +6114,59 @@ def _with_report_narrative(live_report: EngagementReportResponse, *, active_mode
             )
             return str((result.message or {}).get("content") or "")
 
-        draft = revise_report(
-            facts=facts,
-            call_model=_call_model,
-            response_language=live_report.response_language,
-            report_kind=live_report.report_kind,
-        )
-        text, narrative_trace = draft.narrative, draft.trace
+        # F90 (2026-09-17 external review): the row half used to be asked once and
+        # truncated to the first REPORT_WRITER_FINDING_LIMIT rows, so every row
+        # beyond that fell back to platform-templated text -- "the report is
+        # written by the model" only held for the first few findings.  The ask is
+        # now batched: the numbered-facts block is identical in every call (same
+        # prefix, still cacheable), and only the short "findings you must
+        # describe" list changes per batch.
+        offered_findings = tuple(facts.get("findings") or ())
+        batches = _report_writer_batches(offered_findings)
+        text = ""
+        narrative_trace: dict[str, Any] = {}
+        merged_finding_texts: dict[str, dict[str, str]] = {}
+        writer_batches: list[dict[str, Any]] = []
+        for batch_index, batch in enumerate(batches):
+            draft = revise_report(
+                facts=facts,
+                call_model=_call_model,
+                response_language=live_report.response_language,
+                report_kind=live_report.report_kind,
+                finding_batch=batch,
+            )
+            merged_finding_texts.update(draft.finding_texts)
+            writer_batches.append(
+                {
+                    "batch": batch_index,
+                    "findings_offered": len(
+                        [item for item in batch if isinstance(item, Mapping)]
+                    ),
+                    "finding_texts": len(draft.finding_texts),
+                    "conflicts_accepted": int(
+                        draft.trace.get("conflicts_accepted") or 0
+                    ),
+                }
+            )
+            if batch_index == 0:
+                text, narrative_trace = draft.narrative, dict(draft.trace)
+        offered_ids = {
+            str(item.get("finding_id") or "")
+            for item in offered_findings
+            if str(item.get("finding_id") or "")
+        }
+        missing_text_ids = sorted(offered_ids - set(merged_finding_texts))
+        finding_report = {
+            "batches": len(batches),
+            "findings_offered": len(offered_ids),
+            "finding_texts": len(merged_finding_texts),
+            "findings_without_model_text": len(missing_text_ids),
+            "conflicts_accepted": sum(
+                int(item["conflicts_accepted"]) for item in writer_batches
+            ),
+        }
+        narrative_trace["writer_batches"] = writer_batches
+        narrative_trace["findings_without_model_text"] = len(missing_text_ids)
         print(
             f"[report-narrative] self-check: {json.dumps(narrative_trace, ensure_ascii=False)}",
             flush=True,
@@ -6102,9 +6175,16 @@ def _with_report_narrative(live_report: EngagementReportResponse, *, active_mode
             raise RuntimeError("empty narrative from LLM")
         # F5: the model wrote the rows as well; merge them before the narrative so
         # the markdown render sees one consistent report.
-        report_with_text, finding_report = apply_report_finding_texts(
-            live_report, draft.finding_texts
+        report_with_text, applied = apply_report_finding_texts(
+            live_report, merged_finding_texts
         )
+        finding_report.update(applied)
+        metrics = dict(report_with_text.metrics or {})
+        metrics["report_writer_finding_batches"] = int(finding_report["batches"])
+        metrics["findings_without_model_text"] = int(
+            finding_report["findings_without_model_text"]
+        )
+        report_with_text = report_with_text.model_copy(update={"metrics": metrics})
         print(
             f"[report-narrative] finding texts: {json.dumps(finding_report, ensure_ascii=False)}",
             flush=True,

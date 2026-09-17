@@ -50,6 +50,9 @@ from .class_vocabulary import (  # noqa: F401 - is_vulnerability_class re-export
     is_vulnerability_class,
     normalize_class_token,
 )
+#: The narrowing criterion (F87) lives with the record it judges, so the ledger
+#: summary and the report cannot derive two different values for one run.
+from .applicability import narrowing_justified
 
 LEDGER_SCHEMA_VERSION = "netsec.judgement_ledger/1"
 
@@ -1374,7 +1377,15 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
     narrowed_justified = [
         record
         for record in narrowed
-        if str((record.applicability or {}).get("reason") or "").strip()
+        # F87: one fact, one reading.  This used to be "the reason string is
+        # non-empty" while the report derived the same ratio from a keyword list
+        # over the model's prose, so the two surfaces could disagree about the
+        # same run.  Both now ask the single structural predicate.
+        if narrowing_justified(
+            narrowed=(record.applicability or {}).get("narrowed") or (),
+            reason=(record.applicability or {}).get("reason") or "",
+            basis=(record.applicability or {}).get("basis") or (),
+        )
     ]
     accepted_by_class: dict[str, int] = {}
     claims_by_class: dict[str, int] = {}
