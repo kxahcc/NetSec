@@ -638,6 +638,56 @@ def selections_from_events(events: Iterable[Any]) -> dict[str, Any]:
     }
 
 
+def selection_records(events: Iterable[Any]) -> tuple[SelectionRecord, ...]:
+    """The recorded target-selection decisions, as records (read-only)."""
+
+    records: list[SelectionRecord] = []
+    for event in events or ():
+        if _event_type_of(event) != SELECTION_EVENT_TYPE:
+            continue
+        payload = _event_payload(event)
+        targets = _strings(
+            payload.get("asset_ids") or payload.get("targets") or payload.get("selected")
+        )
+        if not targets:
+            continue
+        records.append(
+            SelectionRecord.build(
+                targets=targets,
+                lanes=_strings(payload.get("lanes") or payload.get("lane") or payload.get("mode")),
+                reason=str(payload.get("reason") or ""),
+                source=str(payload.get("source") or "auto"),
+                operator_id=str(payload.get("operator_id") or ""),
+                supersedes=str(payload.get("supersedes") or ""),
+            )
+        )
+    return tuple(records)
+
+
+def existing_selection_for(
+    events: Iterable[Any],
+    *,
+    targets: Sequence[str],
+    lanes: Sequence[str] = (),
+) -> SelectionRecord | None:
+    """The decision already recorded for this exact batch, if there is one.
+
+    The write side uses it to refuse a second decision over the same batch: a
+    run decides a batch once, and a later decision may only *supersede* it.  Two
+    decisions over the same batch made a run's target list unreadable -- no
+    reader could say which one was real -- so the second write is a contract
+    violation, not a duplicate record.
+    """
+
+    wanted = SelectionRecord.build(targets=targets, lanes=lanes, reason="")
+    if not wanted.targets:
+        return None
+    for record in selection_records(events):
+        if wanted.is_duplicate_of(record):
+            return record
+    return None
+
+
 #: Hypothesis lifecycle -> obligation status.  "Refuted" only carries over when the
 #: hypothesis records evidence; otherwise it is an unresolved attempt, not a proof
 #: that the class is absent.

@@ -53,6 +53,7 @@ from netsec_web_intel_agent import (
 )
 
 from .engagements import EngagementCreateRequest, create_scope_policy_snapshot
+from .obligations import existing_selection_for
 from .store import (
     AgentEventView,
     AssetApprovalResult,
@@ -631,6 +632,12 @@ class SqlControlPlaneStore:
     ) -> TargetSelectionResult:
         if not asset_ids:
             raise ContractViolation("target selection requires at least one asset")
+        # A batch is decided once (see the in-memory store for the rationale): a
+        # second decision over the same batch is refused, not recorded twice.
+        if existing_selection_for(self.list_events(engagement_id), targets=asset_ids):
+            raise ContractViolation(
+                "target selection already decided for this batch; reuse the recorded decision"
+            )
         with self.engine.begin() as conn:
             record = self._get_engagement(conn, engagement_id)
             effective_quotas = quotas or record.scope_snapshot.quotas

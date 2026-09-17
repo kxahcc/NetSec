@@ -33,6 +33,7 @@ from netsec_web_intel_agent import (
 )
 
 from .engagements import EngagementCreateRequest, create_scope_policy_snapshot
+from .obligations import existing_selection_for
 
 
 _DEFAULT_VIEW_PAYLOAD_TYPES: frozenset[str] = frozenset(
@@ -698,6 +699,14 @@ class InMemoryControlPlaneStore:
         selected_assets = tuple(self.get_asset(engagement_id, asset_id) for asset_id in asset_ids)
         for asset in selected_assets:
             require_asset_approved(asset)
+        # A batch is decided once: the same batch must not be decided again.  A
+        # caller that needs to reuse an existing decision reads it (the stage-2
+        # hand-off builder does), so a second write here is a contract violation
+        # rather than a second record.
+        if existing_selection_for(self.list_events(engagement_id), targets=asset_ids):
+            raise ContractViolation(
+                "target selection already decided for this batch; reuse the recorded decision"
+            )
         decision = self._record_approval(
             engagement_id,
             decision_type=ApprovalDecisionType.SELECT_TARGETS,
