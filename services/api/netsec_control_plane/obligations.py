@@ -73,38 +73,34 @@ _DEFAULT_PORTS = {"http": "80", "https": "443"}
 
 
 def _canonical_endpoint(value: Any) -> str:
-    """URL-ish identity: lowercase scheme/host, drop default port, drop trailing slash.
+    """One identity for one unit: the platform's canonical endpoint form.
 
-    ``http://H/item/?id=1`` and ``http://h/item?id=1`` are the same unit; if they
-    did not collapse, one unit would become two obligations (the O1b root cause
-    was one thing written under three spellings).
+    The unit is the *endpoint*, so the payload is not part of its identity: the
+    parameter of an input point travels in the key's ``name``/``location``.  Keeping
+    the query here was measured live to break the loop -- a hypothesis about
+    ``/item`` and the judge's verdict about ``/item?id=1`` became two obligations, so
+    the verdict could never close the obligation it was about ("the work was done and
+    the ledger never noticed").
+
+    This delegates to the same canonicalizer the coverage, grounding and hypothesis
+    readers use (one fact, one form), then drops the default port, which those readers
+    keep but identity must not: ``http://h:80/x`` and ``http://h/x`` are one unit.
     """
 
-    text = str(value or "").strip()
-    if not text:
+    from netsec_v2_contracts import canonical_endpoint as platform_endpoint
+
+    canonical = platform_endpoint(str(value or ""))
+    if not canonical:
         return ""
-    scheme = ""
-    rest = text
-    if "://" in text:
-        scheme, rest = text.split("://", 1)
-        scheme = scheme.strip().lower()
-    authority, _, path_and_more = rest.partition("/")
-    authority = authority.strip().lower()
+    scheme, _, rest = canonical.partition("://")
+    authority, _, path = rest.partition("/")
     host, _, port = authority.partition(":")
-    port = port.strip()
-    if scheme and port == _DEFAULT_PORTS.get(scheme):
-        port = ""
-    authority = f"{host}:{port}" if port else host
-    path, sep, remainder = path_and_more.partition("?")
-    if path in {"", "/"}:
-        path = ""
-    else:
-        path = path.rstrip("/")
-    tail = f"?{remainder}" if sep and remainder else ""
-    prefix = f"{scheme}://" if scheme else ""
-    if not path and not tail:
-        return f"{prefix}{authority}"
-    return f"{prefix}{authority}/{path}{tail}"
+    if port and port == _DEFAULT_PORTS.get(scheme):
+        authority = host
+    prefix = f"{scheme}://{authority}" if scheme else authority
+    if not path or path == "/":
+        return prefix
+    return f"{prefix}/{path}"
 
 
 def _token(value: Any) -> str:

@@ -361,4 +361,24 @@ def test_the_same_obligation_has_the_same_id_across_runs() -> None:
     key = _key()
     assert obligation_id(key) == obligation_id(_key())
     assert obligation_id(key) == obligation_id(_key())
-    assert _run() != _run()
+    # The unit is the endpoint; the parameter travels in the key, not in the URL.  Two
+    # runs hitting the same endpoint with different *values* are the same obligation
+    # (this used to assert the opposite, which is what kept a judge's verdict about
+    # ``/sqli?id=1`` from ever closing the hypothesis about ``/sqli``).
+    assert _run() == _run()
+    # A different parameter is a different unit: the name is what distinguishes them.
+    from netsec_control_plane.obligations import ObligationKey
+
+    assert obligation_id(
+        ObligationKey.build(
+            domain="web", unit_kind="input", endpoint="http://h/item", name="id", claim_class="sqli"
+        )
+    ) != obligation_id(
+        ObligationKey.build(
+            domain="web",
+            unit_kind="input",
+            endpoint="http://h/item",
+            name="name",
+            claim_class="sqli",
+        )
+    )

@@ -180,3 +180,82 @@ def test_hypotheses_become_obligations_so_the_run_cannot_close_on_mapping_alone(
     assert "sqli" in summary["by_class"]
     assert summary["open_obligation_count"] > 0
     assert summary["obligation_terminal_rate"] < 1.0
+
+
+def test_a_verdict_closes_the_hypothesis_obligation_it_names() -> None:
+    """The two legal sources have to produce *one* identity, or the loop never closes.
+
+    A hypothesis raises "sqli on this endpoint"; the judge later accepts a finding for
+    the same endpoint and class.  If those two produced different obligation ids, the
+    run would keep an open obligation forever while the verdict sat right next to it --
+    "the work was done and the ledger never noticed".
+    """
+
+    from netsec_control_plane.obligations import ObligationKey, obligation_id  # noqa: PLC0415
+
+    endpoint = "http://h/vulnerabilities/sqli"
+    hypothesis_key = ObligationKey.build(
+        domain="web",
+        unit_kind="endpoint",
+        claim_class="sqli",
+        endpoint=endpoint,
+    )
+    verdict_key = ObligationKey.build(
+        domain="web",
+        unit_kind="endpoint",
+        claim_class="sqli",
+        endpoint=f"{endpoint}?id=1",
+    )
+    assert obligation_id(hypothesis_key) == obligation_id(verdict_key), (
+        "the hypothesis and the verdict must name the same obligation"
+    )
+
+    class _Record:
+        def __init__(self, **kw):  # noqa: ANN003
+            self.__dict__.update(kw)
+
+    class _Ledger:
+        def __init__(self, records) -> None:  # noqa: ANN001
+            self.records = records
+
+    events = [
+        _fetched(f"{endpoint}/"),
+        {
+            "event_type": HYPOTHESES_EVENT_TYPE,
+            "payload": {
+                "agent_hypotheses": [
+                    {"target": endpoint, "class": "sqli", "claim": "id may be injectable"}
+                ]
+            },
+        },
+    ]
+    ledger = obligation_ledger_from_events(events)
+    open_ids = {record.obligation_id for record in ledger.open_records()}
+    assert len(open_ids) == 1
+
+    # Now the judge accepts that same claim: one obligation, closed, with its evidence.
+    from netsec_control_plane.obligation_runtime import merge_ledgers  # noqa: PLC0415
+    from netsec_control_plane.obligations import obligations_from_judgements  # noqa: PLC0415
+
+    judged = obligations_from_judgements(
+        _Ledger(
+            {
+                "candidate:sqli-1": _Record(
+                    claim_id="candidate:sqli-1",
+                    claim_kind="finding",
+                    claim_class="sqli",
+                    target=f"{endpoint}/?id=1",
+                    status="accepted",
+                    evidence_refs=("artifacts/runs/x/evidence/000200.sqlmap.stdout.txt",),
+                    missing=(),
+                    reason="boolean differential reproduced",
+                    node_id="host_evidence_judge",
+                )
+            }
+        )
+    )
+    merged = merge_ledgers(ledger, judged)
+    record = merged.records[open_ids.pop()]
+    assert record.status == "accepted"
+    assert record.evidence_refs
+    assert merged.open_records() == (), "the verdict closed the obligation"
