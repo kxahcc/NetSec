@@ -404,6 +404,16 @@ def channel_terminal_states(
             row["ledger_record_missing"] = False
             row["ledger_status"] = record.status
             row["ledger_missing"] = list(record.missing)
+            # F70: the ledger is the source that knows the binding.  The channel
+            # registry may hold neither a target nor a ref while the record
+            # derived them (F36② / declared-target transfer), and a projection
+            # that keeps printing "" would make the ledger look unbound when it
+            # is not -- one fact, one source.
+            if not str(row.get("target") or "").strip() and str(record.target or "").strip():
+                row["target"] = record.target
+            if not str(row.get("evidence_ref") or "").strip() and record.evidence_refs:
+                row["evidence_ref"] = str(record.evidence_refs[0])
+                row["evidence_ref_count"] = len(record.evidence_refs)
             if is_registration_source(record.source):
                 # The orchestrator opened this channel; no judge has touched it.
                 # It still gets a terminal row -- "opened and never adjudicated"
@@ -422,6 +432,12 @@ def channel_terminal_states(
                 if record.accepted_finding:
                     row["terminal_state"] = CONFIRMED_TERMINAL
                     row["terminal_reason"] = ""
+                elif record.accepted and record.accepted_finding_gap:
+                    # F70: the judge said "accepted" but the claim cannot be
+                    # pointed at or re-opened.  Say exactly which half is
+                    # missing instead of filing it as an observation.
+                    row["terminal_state"] = UNRESOLVED_TERMINAL
+                    row["terminal_reason"] = record.accepted_finding_gap
                 elif record.accepted:
                     # A confirmed *observation* ("the target is reachable") does not
                     # close an attack channel: channels are class-level claims.

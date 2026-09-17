@@ -273,6 +273,9 @@ def test_report_rows_read_the_ledger_and_expose_legacy_rows() -> None:
             {
                 "claim": "marker read back",
                 "evidence_ref": "ev_judged",
+                # F70: a published finding names the target it was judged
+                # against; without it the claim is accepted but unbound.
+                "target": "http://host/vuln.php?id=1",
                 "status": "confirmed",
                 "evidence_shape": "readback",
                 "category": "command_injection",
@@ -417,6 +420,9 @@ def test_channel_terminal_state_follows_the_ledger() -> None:
                     {
                         "claim": "row read back from the parameter",
                         "evidence_ref": "ev_chan",
+                        # F70: bound findings carry the target they were judged
+                        # against; an unbound accepted claim may not confirm.
+                        "target": "http://host/vuln.php?id=1",
                         "status": "confirmed",
                         "evidence_shape": "readback",
                         "category": "sqli",
@@ -539,6 +545,11 @@ def test_a_verdict_wins_over_a_later_opening() -> None:
         (
             _registration_turn(
                 refs={"work_order_refs": ["work_order:wo-1"]},
+                # F70: a finding is only published when it is bound.  The
+                # registration declares the target, and the verdict inherits it
+                # (identity is one space) -- so this fixture carries the shape a
+                # real producer records instead of an unbound one.
+                work_orders=[{"id": "work_order:wo-1", "channel_url": "http://host/login"}],
                 judgements=[
                     {
                         "channel_id": "work_order:wo-1",
