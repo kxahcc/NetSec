@@ -52,6 +52,7 @@ from .model_participation import summarize_model_participation
 from .platform_limitations import summarize_platform_limitations
 from .report_authorship import CONTENT_FIELDS, summarize_report_field_authorship
 from .tool_discovery_usage import summarize_tool_discovery_usage
+from .capability_attribution import summarize_capability_attribution
 from .tool_failure_repair import summarize_tool_failures
 from .artifact_reads import summarize_artifact_reads
 from .judgement_ledger import (
@@ -702,6 +703,20 @@ def build_engagement_report(
     metrics["knowledge_miss_count"] = _knowledge_usage["miss_count"]
     metrics["knowledge_usage_reason"] = _knowledge_usage["reason"]
     metrics["knowledge_miss_queries"] = ", ".join(_knowledge_usage["misses"][:5])
+    # C15/C16: retrieval next to attribution.  "We loaded three Skills and read nine
+    # chunks, and no verdict cites a source" is the shape that used to be invisible.
+    _attribution = summarize_capability_attribution(events)
+    metrics["skills_loaded_and_used_ratio"] = _attribution["skills_loaded_and_used_ratio"]
+    metrics["knowledge_retrieved_and_used_ratio"] = _attribution[
+        "knowledge_retrieved_and_used_ratio"
+    ]
+    metrics["claims_citing_skill_source_count"] = _attribution[
+        "claims_citing_skill_source_count"
+    ]
+    metrics["claims_citing_knowledge_source_count"] = _attribution[
+        "claims_citing_knowledge_source_count"
+    ]
+    metrics["capability_attribution_gap"] = _attribution["capability_attribution_gap"]
     metrics["model_authored_unit_count"] = _applicability["model_authored_unit_count"]
     metrics["model_authored_unit_ratio"] = _applicability["model_authored_unit_ratio"]
     metrics["narrowed_with_reason_ratio"] = _applicability["narrowed_with_reason_ratio"]
