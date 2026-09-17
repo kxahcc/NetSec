@@ -363,6 +363,9 @@ def build_engagement_report(
 ) -> EngagementReportResponse:
     flow = flow_state.model_dump(mode="json")
     generated_at = datetime.now(timezone.utc)
+    # F72: resolved once, read by both the metrics block and the coverage-gap
+    # section ("was a login-walled surface ever entered?").
+    _auth_state = _auth_coverage_state(events, assessment)
     evidence_refs = assessment.evidence_refs if assessment else ()
     candidate_findings = assessment.candidate_findings if assessment else ()
     host_evidence_syncs = collect_host_run_evidence_sync_records(events)
@@ -505,6 +508,7 @@ def build_engagement_report(
             _coverage_gap_section(
                 input_coverage=_input_coverage,
                 class_coverage=_class_coverage,
+                auth_state=_auth_state,
                 response_language=response_language,
             ),
             _verification_consistency_section(_consistency, response_language=response_language),
@@ -648,6 +652,15 @@ def build_engagement_report(
     metrics["class_coverage_unit_count"] = _class_coverage["unit_count"]
     metrics["class_coverage_without_any_claim"] = _class_coverage["classes_without_any_claim"]
     metrics["class_coverage_with_accepted_claim"] = _class_coverage["classes_with_accepted_claim"]
+    # F72 (r22): whether a login-walled surface was entered at all.  This is not
+    # a class coverage number; it is the access precondition for every class
+    # behind the wall, so it is reported separately and it blocks the "covered"
+    # reading instead of hiding inside "unresolved".
+    metrics["auth_required_surface_uncovered"] = 1 if _auth_state["auth_required_uncovered"] else 0
+    metrics["auth_login_surface_count"] = _auth_state["login_surface_count"]
+    metrics["auth_attempt_count"] = _auth_state["auth_attempts"]
+    metrics["auth_session_established_count"] = _auth_state["auth_sessions_established"]
+    metrics["auth_session_unavailable_reason"] = _auth_state["auth_unavailable_reason"]
     # Skill usage from recorded tool calls (Wave 6): the console already counts
     # searches/loads; the report now also carries *which* skills and whether the
     # absence of any call is explained.
@@ -1794,10 +1807,56 @@ def _verification_consistency_section(
     )
 
 
+def _auth_coverage_state(
+    events: tuple[AgentEvent, ...],
+    assessment: WebAssessmentRecord | None,
+) -> dict[str, Any]:
+    """F72: was a login-walled surface ever entered? (r22: it was not.)
+
+    The readings are the producer-side events, not a re-derivation: the crawler
+    records ``web_surface.auth_session_unavailable`` when it cannot bind a
+    session, the login action records ``web_surface.auth_attempt`` and
+    ``web_surface.auth_session_established``.  A surface with login interfaces
+    and no established session is *blocked coverage*, not pending work.
+    """
+
+    attempts = 0
+    established = 0
+    unavailable_reason = ""
+    for event in events:
+        event_type = str(getattr(event, "event_type", "") or "")
+        if event_type == "web_surface.auth_attempt":
+            attempts += 1
+        elif event_type == "web_surface.auth_session_established":
+            established += 1
+        elif event_type == "web_surface.auth_session_unavailable" and not unavailable_reason:
+            payload = getattr(event, "payload", None)
+            if isinstance(payload, dict):
+                unavailable_reason = str(payload.get("reason") or "")
+    login_surfaces: tuple[str, ...] = ()
+    surface = getattr(assessment, "web_surface", None) if assessment is not None else None
+    if surface is not None:
+        login_surfaces = tuple(
+            str(item) for item in (getattr(surface, "login_interfaces", ()) or ()) if str(item)
+        )
+        if not login_surfaces:
+            login_surfaces = tuple(
+                str(item) for item in (getattr(surface, "admin_interfaces", ()) or ()) if str(item)
+            )
+    return {
+        "login_surface_count": len(login_surfaces),
+        "auth_attempts": attempts,
+        "auth_sessions_established": established,
+        "auth_unavailable_reason": unavailable_reason,
+        "auth_required_uncovered": bool(login_surfaces) and established == 0,
+    }
+
+
 def _coverage_gap_section(
     *,
     input_coverage: Mapping[str, Any],
     class_coverage: Mapping[str, Any],
+    auth_state: Mapping[str, Any] | None = None,
     response_language: ResponseLanguage = "en-US",
 ) -> ReportSection:
     """What we *could* have tested and never did (design review 03 §4.3).
@@ -1820,6 +1879,38 @@ def _coverage_gap_section(
         }
         for class_name, row in classes.items()
     ]
+    # F72 (r22): a face nobody could enter is not "untried", it is *blocked*.
+    # r22 recorded `auth_session_unavailable` while every module sat behind the
+    # login and the report still read as ordinary pending work.
+    auth = dict(auth_state or {})
+    auth_blocked = bool(auth.get("auth_required_uncovered"))
+    if auth_blocked:
+        rows.append(
+            {
+                "class": "authentication_required",
+                "units": int(auth.get("login_surface_count") or 0),
+                "claims": int(auth.get("auth_attempts") or 0),
+                "accepted_claims": 0,
+                "status": "blocked",
+                "detail": (
+                    "登录墙后的面未覆盖：没有建立会话"
+                    + (
+                        f"（{auth.get('auth_unavailable_reason')}）"
+                        if auth.get("auth_unavailable_reason")
+                        else ""
+                    )
+                    + f"；已尝试 {int(auth.get('auth_attempts') or 0)} 次，成功 0 次。"
+                    if zh
+                    else "login-walled surface not covered: no session was established"
+                    + (
+                        f" ({auth.get('auth_unavailable_reason')})"
+                        if auth.get("auth_unavailable_reason")
+                        else ""
+                    )
+                    + f"; {int(auth.get('auth_attempts') or 0)} attempt(s), 0 established."
+                ),
+            }
+        )
     untried = [row for row in rows if row["status"] == "untried"]
     rows.sort(key=lambda row: (row["claims"], -row["units"], row["class"]))
     summary = (
@@ -1839,6 +1930,16 @@ def _coverage_gap_section(
             f"{input_coverage.get('untested_count', 0)} never exercised."
         )
     )
+    if auth_blocked:
+        summary = (
+            summary
+            + (
+                " 另有 **1 个面因认证未覆盖**（登录墙后未建立会话）。"
+                if zh
+                else " Also **1 face is uncovered because of authentication** "
+                "(no session was established behind the login wall)."
+            )
+        )
     items = [
         {
             "class": row["class"],
@@ -1847,13 +1948,19 @@ def _coverage_gap_section(
             "claims": row["claims"],
             "accepted_claims": row["accepted_claims"],
             "detail": (
-                (
-                    f"有 {row['units']} 个输入单元可能承载该类，但没有任何 claim"
-                    if zh
-                    else f"{row['units']} input unit(s) could carry this class, but no claim exists"
+                # A blocked row carries its own reason (F72: which wall, how
+                # many attempts, why no session); truncating it here would hide
+                # exactly the sentence the operator needs.
+                str(row.get("detail") or "")
+                or (
+                    (
+                        f"有 {row['units']} 个输入单元可能承载该类，但没有任何 claim"
+                        if zh
+                        else f"{row['units']} input unit(s) could carry this class, but no claim exists"
+                    )
+                    if row["status"] == "untried"
+                    else ""
                 )
-                if row["status"] == "untried"
-                else ""
             ),
         }
         for row in rows[:MAX_COVERAGE_CLASS_ROWS]
