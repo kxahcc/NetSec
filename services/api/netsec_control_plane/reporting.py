@@ -55,6 +55,7 @@ from .tool_discovery_usage import summarize_tool_discovery_usage
 from .capability_attribution import summarize_capability_attribution
 from .intel_obligations import summarize_intel_obligations
 from .context_growth import summarize_context_growth
+from .subagent_binding import summarize_subagent_binding
 from .tool_failure_repair import summarize_tool_failures
 from .artifact_reads import summarize_artifact_reads
 from .judgement_ledger import (
@@ -845,6 +846,16 @@ def build_engagement_report(
     metrics["context_prompt_tokens_last"] = _growth["context_prompt_tokens_last"]
     metrics["context_prompt_tokens_median"] = _growth["context_prompt_tokens_median"]
     metrics["context_last_over_first"] = _growth["context_last_over_first"]
+    # C24/C25: were the children bound to work, and did anybody work them?  The three
+    # states are separate on purpose -- claimed / claim-missed / never offered -- because
+    # only the third is the blind spot F55 could not distinguish.
+    _subagents = summarize_subagent_binding(events)
+    metrics["subagent_obligation_bound_count"] = _subagents["subagent_obligation_bound_count"]
+    metrics["subagent_obligation_unbound_count"] = _subagents["subagent_obligation_unbound_count"]
+    metrics["subagent_obligation_terminal_count"] = _subagents["subagent_obligation_terminal_count"]
+    metrics["subagent_claim_blind_spot_count"] = _subagents["subagent_claim_blind_spot_count"]
+    metrics["subagent_never_claimed_count"] = _subagents["subagent_never_claimed_count"]
+    metrics["subagent_binding_readable"] = _subagents["subagent_binding_readable"]
     # F28: whether the model's resource reads actually resolved, and in which uri
     # form -- "the reads all worked" and "the reads all missed" were the same
     # number before this row existed.

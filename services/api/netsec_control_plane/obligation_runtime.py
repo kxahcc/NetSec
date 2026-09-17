@@ -32,6 +32,7 @@ from .obligations import (
     obligations_from_judgements,
 )
 from .recon_obligations import build_recon_obligations
+from .role_registry import role_for_domain
 
 DECIDED_BY_MODEL = "model"
 DECIDED_BY_FALLBACK = "fallback"
@@ -268,20 +269,26 @@ def close_state(ledger: ObligationLedger) -> dict[str, Any]:
 #: run's channel validation), so both enter through the Host stage -- what differs is
 #: the obligation's evidence standard, not the entry point.  A domain with no lane is
 #: a gap, never a quiet detour into another lane.
-LANE_NODES: dict[str, str] = {
-    "recon": "web_surface_assessment",
-    "web": "host_pentest",
-    "host": "host_pentest",
-}
-
-
 def prove_lane_for(domain: str) -> dict[str, Any]:
-    """Where an obligation of this domain is proved, or the gap that says where not."""
+    """Where an obligation of this domain is proved, or the gap that says where not.
+
+    The routing is the role registry's (C23): a role owns a domain and names the lane that
+    proves it.  Adding a division is adding a role, not editing the graph -- and a domain
+    with no role keeps its named gap instead of being sent through equipment that does not
+    own its evidence.
+    """
 
     key = str(domain or "").strip().lower()
-    node_id = LANE_NODES.get(key, "")
-    if node_id:
-        return {"lane": key, "node_id": node_id, "gap": "", "reason": ""}
+    role = role_for_domain(key)
+    if role is not None:
+        return {
+            "lane": role.lane,
+            "node_id": role.node_id,
+            "gap": "",
+            "reason": "",
+            "capability_surface": role.capability_surface,
+            "evidence_owner": role.evidence_owner,
+        }
     name = key or "unknown"
     return {
         "lane": "",

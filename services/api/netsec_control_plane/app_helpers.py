@@ -365,6 +365,7 @@ from .obligation_workspace import (
     build_obligation_workspace,
     render_obligation_workspace,
 )
+from .subagent_binding import bind_subagent_to_obligation
 
 __all__ = [
     '_ACCEPTED_EVIDENCE_JUDGEMENT_STATUSES',
@@ -8203,6 +8204,26 @@ def spawn_subagent_fanout(
         risk_mode=str(stage_state.risk_mode or ""),
         actor_id=actor_id,
     )
+    # C24: a validator spawned for a channel is the twin of that channel's (unit x class)
+    # obligation.  The binding is computed from the one obligation ledger, so the child's
+    # verdict is answerable against the ledger entry it was meant to move; a channel whose
+    # identity is not in the ledger says so rather than looking like a bound one.
+    channel_by_id: dict[str, Mapping[str, Any]] = {}
+    for channel in stage_state.attack_channels:
+        if not isinstance(channel, Mapping):
+            continue
+        channel_id = str(
+            channel.get("finding_id") or channel.get("channel_id") or channel.get("id") or ""
+        ).strip()
+        if channel_id:
+            channel_by_id[channel_id] = channel
+    obligation_ledger = None
+    try:
+        from .obligation_runtime import obligation_ledger_from_events
+
+        obligation_ledger = obligation_ledger_from_events(event_dicts)
+    except Exception:  # noqa: BLE001 - a binding is a reading, never a blocker
+        obligation_ledger = None
     spawned = 0
     for request in requests:
         profile_id = str(request.get("profile") or "")
@@ -8212,6 +8233,10 @@ def spawn_subagent_fanout(
         skills = tuple(str(s) for s in (request.get("skills") or ()) if str(s))
         spawn_metadata = dict(request.get("metadata") or {})
         objective = str(request.get("task") or "")
+        channel_id = str((request.get("metadata") or {}).get("subagent_parallel_channel_id") or "")
+        binding = bind_subagent_to_obligation(
+            channel_by_id.get(channel_id, {}), ledger=obligation_ledger
+        )
         result_schema: dict[str, Any] = {}
         if profile is not None:
             overrides = apply_profile_to_spawn(
@@ -8225,10 +8250,14 @@ def spawn_subagent_fanout(
             role = str(overrides.get("agent_role") or role)
             worker_kind = str(overrides.get("worker_kind") or worker_kind)
             skills = tuple(str(s) for s in (overrides.get("skills") or skills) if str(s))
-            spawn_metadata = {**spawn_metadata, **dict(overrides.get("metadata") or {})}
+            spawn_metadata = {
+                **spawn_metadata,
+                **dict(overrides.get("metadata") or {}),
+            }
             objective = str(overrides.get("task") or request.get("task") or "")
             if isinstance(overrides.get("result_schema"), dict) and overrides.get("result_schema"):
                 result_schema = overrides["result_schema"]
+        spawn_metadata = {**spawn_metadata, **binding}
         agent_id = new_agent_id("subagent")
         task = task_from_create_request(
             engagement_id=engagement_id,
