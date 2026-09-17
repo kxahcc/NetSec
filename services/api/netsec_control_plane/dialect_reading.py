@@ -106,7 +106,15 @@ def summarize_dialect(events: Iterable[Any]) -> dict[str, Any]:
                         continue
                 if field == "class":
                     claim_id = ""
-                    for key in ("claim_id", "channel_id", "channel", "finding_id", "work_order_id", "ref"):
+                    for key in (
+                        "claim_id",
+                        "channel_id",
+                        "channel",
+                        "channel_finding_id",
+                        "finding_id",
+                        "work_order_id",
+                        "ref",
+                    ):
                         value = row.get(key)
                         if value not in (None, "", [], {}):
                             claim_id = str(value).strip()
