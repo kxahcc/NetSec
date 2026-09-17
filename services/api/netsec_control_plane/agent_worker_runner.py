@@ -5516,6 +5516,48 @@ def _contract_previous_response_excerpt(normalized: dict[str, Any]) -> str:
     return " | ".join(pieces)[:_CONTRACT_PREVIOUS_EXCERPT_CHARS]
 
 
+def _judge_content_field_hints(blockers: Sequence[str]) -> str:
+    """Hand back the rows that arrived without the fields only the model can write.
+
+    A judgement row is the model's own report of what it found: the class, the CWE it
+    maps to, how severe it is and why, and what was observed.  When one of those is
+    missing, the platform hands the row back with a worked example and lets the model
+    answer again inside this run -- it does not write the field itself and it does not
+    publish "unknown" as if that were a finding (I6.1 / I6.2, F108 / F109).
+    """
+
+    def named(prefix: str) -> str:
+        return ", ".join(
+            blocker.split(prefix, 1)[1] for blocker in blockers if blocker.startswith(prefix)
+        )
+
+    clauses: list[str] = []
+    cwe_rows = named("judge_row_without_cwe:")
+    if cwe_rows:
+        clauses.append(
+            f"These accepted rows did not name a CWE: {cwe_rows}. Add `cwe` to each row -- e.g. "
+            "`CWE-89` for SQL injection, `CWE-78` for OS command injection, `CWE-98` for file "
+            "inclusion, `CWE-79` for cross-site scripting. If you genuinely cannot map it, write "
+            "`cwe: unknown` and say in the row's reason what evidence would let you map it."
+        )
+    severity_rows = named("judge_row_without_severity:")
+    if severity_rows:
+        clauses.append(
+            f"These accepted rows did not say how severe the finding is: {severity_rows}. Add "
+            "`severity` (info / low / medium / high / critical) together with either a `cvss` "
+            "vector or score and a one-line `severity_basis` naming what the impact rests on -- "
+            "what an attacker gains, with what access."
+        )
+    description_rows = named("judge_row_without_description:")
+    if description_rows:
+        clauses.append(
+            f"These accepted rows had no description: {description_rows}. Write, for each, what "
+            "was observed on this target and why it matters -- the words a reader of the report "
+            "needs -- and cite the evidence id you read it from."
+        )
+    return "\n".join(clauses)
+
+
 def _claim_source_tools(messages: Sequence[Any]) -> tuple[str, ...]:
     """Source-kind tools this claim has already reached for (F53).
 
@@ -5836,7 +5878,8 @@ def _contract_retry_plan(
                 "node_output_contract.accepted_shapes in this prompt and emit exactly those keys; "
                 "do not restate the summary instead of the contract."
             )
-        ),
+        )
+        + _judge_content_field_hints(blockers),
         "refresh_context": attempt >= 2,
         "repair_only": not needs_evidence,
         # Decision 5: the next attempt compares its failure against this one, so

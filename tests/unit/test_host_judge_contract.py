@@ -550,3 +550,110 @@ def test_the_class_gap_retry_names_the_rows() -> None:
     assert "c-1" in plan["correction"]
     assert "without a class" in plan["correction"]
     assert "vulnerability_class" in plan["correction"]
+
+
+def _judged_row(**row: object) -> dict:
+    base = {
+        "channel_id": "c-1",
+        "class": "sqli",
+        "status": "accepted",
+        "evidence": ["ev_1"],
+        "evidence_shape": "differential",
+        "reason": "the parameter changed the query result",
+        "cwe": "CWE-89",
+        "severity": "high",
+        "cvss": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "description": "The id parameter returns rows the caller should not see.",
+    }
+    base.update(row)
+    return base
+
+
+def _normalize_row(row: dict) -> dict:
+    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+
+    return _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "judged",
+            "next_action": "continue",
+            "evidence_judgements": [row],
+        },
+        message={"role": "assistant", "content": "judged"},
+        envelope={
+            "agent_role": "host_pentest",
+            "node_id": "host_evidence_judge",
+            "node_phase": "host_evidence_judge",
+            "response_language": "en-US",
+            "system_prompt": "worker",
+            "context_refs": {},
+        },
+        task={
+            "task_id": "t-judge",
+            "worker_kind": "host_pentest",
+            "metadata": {"host_stage_node": "host_evidence_judge", "input_evidence_refs": ["ev_1"]},
+        },
+    )
+
+
+def _blockers_of(normalized: dict) -> list[str]:
+    return [str(item) for item in ((normalized.get("failure_attribution") or {}).get("blockers") or [])]
+
+
+def test_an_accepted_row_must_carry_the_fields_only_the_model_can_write() -> None:
+    """I6.1 (user, 2026-09-18): the report's CWE / severity / description are written by
+    the model in the run that found the finding -- not patched by the report side later.
+
+    Measured before this change: those three had no contract lane at all, so a row could
+    reach the report with no CWE (printed as "unknown"), no severity basis and no
+    description, and the platform filled the hole itself.
+    """
+
+    assert _blockers_of(_normalize_row(_judged_row())) == []
+
+    no_cwe = _normalize_row(_judged_row(cwe=""))
+    assert "judge_row_without_cwe:c-1" in _blockers_of(no_cwe)
+    assert "name_the_cwe_of_every_accepted_row" in (
+        (no_cwe.get("metadata") or {}).get("repair_actions") or []
+    )
+
+    labelled_only = _normalize_row(_judged_row(severity="high", cvss="", impact=""))
+    assert "judge_row_without_severity:c-1" in _blockers_of(labelled_only), (
+        "a severity without a basis is a label, not a judgement"
+    )
+
+    complete = _normalize_row(
+        _judged_row(
+            cwe="CWE-89",
+            severity="high",
+            cvss="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+            description="The id parameter returns rows the caller should not see.",
+        )
+    )
+    assert _blockers_of(complete) == []
+    assert "describe_every_accepted_row" not in (
+        (complete.get("metadata") or {}).get("repair_actions") or []
+    )
+
+
+def test_the_content_field_retry_is_a_worked_example_not_a_platform_answer() -> None:
+    """The retry hands the model the shape of an answer (few-shot), never the content."""
+
+    from netsec_control_plane.agent_worker_runner import (  # noqa: PLC0415
+        _judge_content_field_hints,
+    )
+
+    hints = _judge_content_field_hints(
+        [
+            "judge_row_without_cwe:c-1",
+            "judge_row_without_severity:c-1",
+            "judge_row_without_description:c-1",
+        ]
+    )
+
+    assert "CWE-89" in hints and "CWE-78" in hints
+    assert "severity_basis" in hints and "what an attacker gains" in hints
+    assert "what was observed on this target" in hints
+    # It names the rows and asks the model to write; it never supplies the finding text.
+    assert "c-1" in hints
+    assert _judge_content_field_hints([]) == ""

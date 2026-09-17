@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from typing import Any
 from urllib.parse import quote, urlencode, urlparse
@@ -5090,6 +5090,58 @@ def _normalize_node_contract(
                         (*state.repair_actions, "name_the_evidence_shape_of_every_accepted_row")
                     )
                 )
+            # I6.1 / F108 / F109: the fields that make a row a *report* -- the CWE it maps
+            # to, how severe it is and why, and what was observed -- are the model's to
+            # write.  They used to be filled in later by the report side (hence "unknown
+            # CWE" and platform-written text); a row that omits one is handed back inside
+            # this run, with a worked example, instead of being patched downstream.
+            missing_cwe = tuple(
+                _judgement_row_label(row, index=index)
+                for index, row in accepted_rows
+                if not _row_text(row, ("cwe", "cwe_id"))
+            )
+            missing_severity = tuple(
+                _judgement_row_label(row, index=index)
+                for index, row in accepted_rows
+                if not _row_severity_stated(row)
+            )
+            missing_description = tuple(
+                _judgement_row_label(row, index=index)
+                for index, row in accepted_rows
+                if not _row_text(row, ("description", "finding_text", "details"))
+            )
+            for prefix, rows, repair in (
+                ("judge_row_without_cwe:", missing_cwe, "name_the_cwe_of_every_accepted_row"),
+                (
+                    "judge_row_without_severity:",
+                    missing_severity,
+                    "state_the_severity_and_its_basis_of_every_accepted_row",
+                ),
+                (
+                    "judge_row_without_description:",
+                    missing_description,
+                    "describe_every_accepted_row",
+                ),
+            ):
+                if not rows:
+                    continue
+                state.failure_attribution = {
+                    **state.failure_attribution,
+                    "category": (
+                        "structured_output_invalid"
+                        if not str(state.failure_attribution.get("category") or "").strip()
+                        else str(state.failure_attribution.get("category") or "")
+                    ),
+                    "blockers": _dedupe_strings(
+                        (
+                            *_strings(state.failure_attribution.get("blockers")),
+                            *(f"{prefix}{label}" for label in rows[:6]),
+                        )
+                    ),
+                }
+                state.repair_actions = list(
+                    _dedupe_strings((*state.repair_actions, repair))
+                )
 
     if node_id == "l3_safe_validation" and state.status == "completed" and structured_refs.get("l3_candidate_refs") and not evidence_ref_ids:
         state.status = "deferred"
@@ -7672,6 +7724,30 @@ def _judgement_row_class(row: Mapping[str, Any]) -> str:
         if value and value.lower() not in {"unclassified", "unknown", "n/a"}:
             return value
     return ""
+
+
+def _row_text(row: Mapping[str, Any], keys: Sequence[str]) -> str:
+    """The first non-empty, non-placeholder value among ``keys``."""
+
+    for key in keys:
+        value = str(row.get(key) or "").strip()
+        if value and value.lower() not in {"unknown", "n/a", "none", "null"}:
+            return value
+    return ""
+
+
+def _row_severity_stated(row: Mapping[str, Any]) -> bool:
+    """Whether an accepted row says how bad the finding is, and on what basis.
+
+    ``severity: high`` on its own is a label; the report needs the reason too, which is
+    why the retry asks for a CVSS vector/score or a one-line basis alongside it.
+    """
+
+    severity = _row_text(row, ("severity", "risk_level", "cvss_severity"))
+    if not severity:
+        return False
+    basis = _row_text(row, ("severity_basis", "cvss", "cvss_vector", "cvss_score", "impact"))
+    return bool(basis)
 
 
 _JUDGEMENT_ACCEPT_WORDS = frozenset(
