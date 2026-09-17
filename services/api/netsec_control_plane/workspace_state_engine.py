@@ -242,55 +242,69 @@ def check_completion(
     *,
     ledger: Any = None,
 ) -> tuple[bool, tuple[dict[str, Any], ...]]:
-    """Return (ready, blockers) against coverage-depth completion invariants.
+    """Return (ready, blockers), judged by the verdict and what it is missing.
 
-    When the judgement ledger is supplied it is authoritative: a channel whose
-    claim the ledger accepted is ready even if the legacy depth bookkeeping
-    disagrees, because the ledger is the record the report and the console both
-    read (design review 01, decision 5).
+    The judgement ledger is the authority: a channel whose claim the ledger
+    accepted with a target-bound finding is closed.  Everything else becomes a
+    blocker that names *what is missing* -- never how deep some table thinks it
+    ought to be.  Why: a class -> depth table made "we could not classify this"
+    the strictest requirement there is, and it measured bookkeeping instead of
+    evidence, so a run either never closed or closed with nothing proven.
     """
-    coverage_depth = state.coverage_depth or str(
-        definitions.get("default_coverage_depth") or "standard"
-    )
+
     blockers: list[dict[str, Any]] = []
     if not state.channels:
+        # Nothing was opened: that is an enumeration gap, not a depth demand.
         blockers.append(
             {
                 "channel_id": "coverage_empty",
                 "status": "candidate",
-                "validation_depth": VALIDATION_NONE,
-                "required_depth": required_depth_for(
-                    definitions,
-                    coverage_depth,
-                    "default",
-                ),
+                "reason": "no_channels_opened",
+                "missing": ["enumeration"],
             }
         )
     for channel in state.channels.values():
         record = _ledger_record_for_channel(ledger, channel)
-        if record is not None and record.accepted_finding:
+        if record is not None and (
+            record.accepted_finding or _is_ledger_refutation(record)
+        ):
             continue
-        required = _channel_required_depth(definitions, coverage_depth, channel)
-        if not _channel_ready(channel, required):
-            blocker: dict[str, Any] = {
-                "channel_id": channel.channel_id,
-                "status": channel.status,
-                "validation_depth": channel.validation_depth,
-                "required_depth": required,
-            }
-            if record is not None and record.accepted:
-                # A confirmed *observation* ("the target is reachable") does not
-                # close a class-level attack channel.
-                blocker["reason"] = "ledger_observation_only"
-            elif record is not None:
-                blocker["reason"] = f"ledger_{record.status}"
-                blocker["ledger_missing"] = list(record.missing)
-            elif not class_is_known(channel.category):
-                # Worth naming, but it is not what keeps the channel open: the
-                # missing verdict or evidence is.
-                blocker["reason"] = "class_unknown"
-            blockers.append(blocker)
+        blocker: dict[str, Any] = {
+            "channel_id": channel.channel_id,
+            "category": channel.category,
+            "target": channel.target,
+            "status": channel.status,
+            "reason": "",
+            "missing": [],
+        }
+        if record is None:
+            # No verdict at all: the channel is a blind spot, and says so.
+            blocker["reason"] = "no_verdict"
+            blocker["missing"] = ["verdict"]
+        elif record.accepted:
+            # A confirmed *observation* ("the target is reachable") is a fact,
+            # not a finding: the channel is still open, with its gap named.
+            blocker["status"] = record.status
+            blocker["reason"] = "ledger_observation_only"
+            blocker["missing"] = list(record.missing)
+        else:
+            blocker["status"] = record.status
+            blocker["reason"] = f"ledger_{record.status}"
+            blocker["missing"] = list(record.missing)
+        blockers.append(blocker)
     return (not blockers, tuple(blockers))
+
+
+def _is_ledger_refutation(record: Any) -> bool:
+    """A refuted claim with evidence closes its channel (a verdict, not a depth).
+
+    Only with evidence: "we tried and did not reproduce it" is ``inconclusive``
+    in the ledger, and an evidence-less refutation cannot close anything.
+    """
+
+    return str(getattr(record, "status", "") or "") == "refuted" and bool(
+        getattr(record, "evidence_refs", ()) or ()
+    )
 
 
 CONFIRMED_TERMINAL = "confirmed"

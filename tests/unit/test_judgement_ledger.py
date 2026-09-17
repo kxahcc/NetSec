@@ -465,7 +465,7 @@ def test_channel_terminal_state_follows_the_ledger() -> None:
     ready, blockers = check_completion(state, definitions, ledger=pending)
     assert ready is False
     assert blockers[0]["reason"] == "ledger_needs_evidence"
-    assert blockers[0]["ledger_missing"] == ["baseline_pair"]
+    assert blockers[0]["missing"] == ["baseline_pair"]
 
 
 # ---- openings enter the ledger too (review 01 decision 5) ------------------

@@ -19,6 +19,8 @@ from .workspace_state_engine import check_completion
 def evaluate_finalize(
     state: WorkspaceState,
     definitions: Mapping[str, Any],
+    *,
+    ledger: Any = None,
 ) -> tuple[bool, tuple[dict[str, Any], ...]]:
     """Return ``(allowed, blockers)`` for a finalize decision."""
-    return check_completion(state, definitions)
+    return check_completion(state, definitions, ledger=ledger)

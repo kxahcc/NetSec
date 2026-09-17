@@ -1,6 +1,5 @@
 from netsec_control_plane.workspace_state import (
     CONFIRMED,
-    VALIDATION_EVIDENCE_ONLY,
     VALIDATION_L4_CONTROL,
     VALIDATION_L5_IMPACT,
     Channel,
@@ -35,6 +34,33 @@ DEFS = {
 }
 
 
+class _FakeRecord:
+    """The subset of a judgement record the completion gate reads."""
+
+    def __init__(
+        self,
+        *,
+        status: str = "pending",
+        accepted: bool = False,
+        accepted_finding: bool = False,
+        evidence_refs: tuple[str, ...] = (),
+        missing: tuple[str, ...] = (),
+    ) -> None:
+        self.status = status
+        self.accepted = accepted
+        self.accepted_finding = accepted_finding
+        self.evidence_refs = evidence_refs
+        self.missing = missing
+
+
+class _FakeLedger:
+    def __init__(self, records: dict) -> None:
+        self.records = records
+
+    def record_for_claim(self, claim_id):
+        return self.records.get(str(claim_id or "").strip())
+
+
 def _state():
     return WorkspaceState(
         engagement_id="eng_1",
@@ -58,27 +84,39 @@ def test_required_depth_for():
     assert required_depth_for(DEFS, "quick", "sqli") == "evidence_only"
 
 
-def test_check_completion_requires_depth_and_terminal_status():
+def test_check_completion_needs_a_verdict_not_a_depth():
+    """The gate used to demand a class depth; it now demands a verdict.
+
+    A channel object saying ``confirmed`` with a deep ``validation_depth`` is
+    bookkeeping -- the judge's accepted, target-bound finding is the thing that
+    closes it.  Without a ledger record the channel is a blind spot and is named
+    as such (``no_verdict``), whatever the channel object claims.
+    """
+
     state = _state()
     ready, blockers = check_completion(state, DEFS)
     assert ready is False
     assert {blocker["channel_id"] for blocker in blockers} == {"sqli", "rce"}
+    assert {blocker["reason"] for blocker in blockers} == {"no_verdict"}
+    assert all(blocker["missing"] == ["verdict"] for blocker in blockers)
 
     state.channels["sqli"].status = CONFIRMED
     state.channels["sqli"].validation_depth = VALIDATION_L4_CONTROL
     state.channels["rce"].status = CONFIRMED
     state.channels["rce"].validation_depth = VALIDATION_L5_IMPACT
-    # Depth + status is not enough: a confirmation has to name the evidence it
-    # rests on.  The terminal-state reading has always refused a bare
-    # ``confirmed`` ("confirmed_without_evidence_ref"); the gate used to accept
-    # it, which is one fact with two criteria.
-    ready, blockers = check_completion(state, DEFS)
-    assert ready is False
-    assert {blocker["channel_id"] for blocker in blockers} == {"sqli", "rce"}
-
     state.channels["sqli"].evidence_refs = ["ev_sqli"]
     state.channels["rce"].evidence_refs = ["ev_rce"]
+    # Status + depth + evidence on the channel object are still not a verdict.
     ready, blockers = check_completion(state, DEFS)
+    assert ready is False and {blocker["reason"] for blocker in blockers} == {"no_verdict"}
+
+    ledger = _FakeLedger(
+        {
+            "sqli": _FakeRecord(status="accepted", accepted=True, accepted_finding=True),
+            "rce": _FakeRecord(status="accepted", accepted=True, accepted_finding=True),
+        }
+    )
+    ready, blockers = check_completion(state, DEFS, ledger=ledger)
     assert ready is True and blockers == ()
 
 
@@ -90,18 +128,42 @@ def test_check_completion_blocks_empty_attack_surface():
     assert any(blocker["channel_id"] == "coverage_empty" for blocker in blockers)
 
 
-def test_check_completion_requires_evidence_for_refuted_channel():
+def test_check_completion_closes_a_refuted_channel_only_with_a_ledger_refutation():
     from netsec_control_plane.workspace_state import Channel, WorkspaceState, REFUTED
 
     state = WorkspaceState(engagement_id="eng_refute_no_evidence")
-    state.channels["sqli"] = Channel(channel_id="sqli", category="sqli", status=REFUTED)
+    state.channels["sqli"] = Channel(
+        channel_id="sqli", category="sqli", status=REFUTED, evidence_refs=["ev:negative"]
+    )
+    # A refuted channel object without a ledger verdict is still a blind spot.
     ready, blockers = check_completion(state, DEFS)
     assert ready is False
     assert blockers[0]["channel_id"] == "sqli"
+    assert blockers[0]["reason"] == "no_verdict"
 
-    state.channels["sqli"].evidence_refs = ["ev:negative"]
-    ready, blockers = check_completion(state, DEFS)
+    # The ledger's refutation (with its evidence) is what closes it.
+    ready, blockers = check_completion(
+        state,
+        DEFS,
+        ledger=_FakeLedger(
+            {
+                "sqli": _FakeRecord(
+                    status="refuted", accepted=False, accepted_finding=False, evidence_refs=("ev:negative",)
+                )
+            }
+        ),
+    )
     assert ready is True and blockers == ()
+
+    # ...and an evidence-less refutation cannot close anything.
+    ready, blockers = check_completion(
+        state,
+        DEFS,
+        ledger=_FakeLedger(
+            {"sqli": _FakeRecord(status="refuted", accepted=False, accepted_finding=False)}
+        ),
+    )
+    assert ready is False and blockers[0]["reason"] == "ledger_refuted"
 
 
 def test_evaluate_state_returns_constrained_decision_space():
@@ -460,18 +522,14 @@ def test_recorded_channel_rows_keep_the_class() -> None:
 
 
 def test_an_unclassified_channel_is_not_held_to_a_class_specific_depth() -> None:
-    """r12/r13 (2026-09-16): every registered channel was ``unclassified`` and
-    inherited the profile default (``l4_control``) -- a demand no web-led lane
-    can satisfy, so no channel could ever close.  The class gap is a
-    *classification* gap: it must not become the strictest requirement, and it
-    must not by itself become a confirmation either.
+    """The gate no longer consults the class or the depth table at all.
 
-    Review 02 §4.2 says what an unknown class gets: the *generic* standard.  So
-    the floor is ``evidence_only`` (never the profile default), and a channel
-    that reaches a terminal state on target-bound evidence is allowed to close --
-    with the missing label still counted (``channels_without_class``) instead of
-    silently losing the finding.  Confirmation never comes from the lower floor:
-    it comes from the evidence, which is why a bare ``confirmed`` still fails.
+    Previously an ``unclassified`` channel inherited the profile default
+    (``l4_control``) -- a demand a web-led lane cannot satisfy, so nothing could
+    close.  The gate now asks one question: does the ledger hold a verdict for
+    this channel, and if not, what is missing.  A hostile depth table must not
+    change the answer, and the class gap stays a *reading*
+    (``channels_without_class``), never a requirement.
     """
 
     state = WorkspaceState(
@@ -489,42 +547,31 @@ def test_an_unclassified_channel_is_not_held_to_a_class_specific_depth() -> None
     assert terminal["terminal_state"] == "unresolved"
     assert channel_terminal_states(state, DEFS)["channels_without_class"] == 1
 
-    # The completion gate has to say the same thing, otherwise it accepts a run
-    # the report still calls unresolved.
+    # The completion gate no longer speaks about classes or depths at all: with
+    # no verdict the channel is a blind spot, and a hostile depth table changes
+    # nothing about that answer.
+    hostile = {
+        "coverage_depths": {"standard": {"default": "l5_impact"}},
+        "default_coverage_depth": "standard",
+    }
     ready, blockers = check_completion(state, DEFS)
     assert ready is False
-    assert [row["reason"] for row in blockers] == ["class_unknown"]
+    assert [row["reason"] for row in blockers] == ["no_verdict"]
+    assert check_completion(state, DEFS) == check_completion(state, hostile)
 
-    channel = state.channels["wo_unknown"]
-    channel.status = CONFIRMED
-    # A confirmation must at least reach the generic floor; the *shape* of the
-    # evidence (not the missing label) is what sets that.
-    channel.validation_depth = "none"
-    channel.evidence_refs = ("ev_1",)
-    terminal = channel_terminal_states(state, DEFS)["channels"][0]
-    assert terminal["terminal_state"] == "unresolved", (
-        "evidence without any declared depth is still below the generic floor"
+    # The verdict is what closes it -- an accepted, target-bound finding.
+    ready, blockers = check_completion(
+        state,
+        DEFS,
+        ledger=_FakeLedger(
+            {
+                "wo_unknown": _FakeRecord(
+                    status="accepted", accepted=True, accepted_finding=True
+                )
+            }
+        ),
     )
-
-    channel.validation_depth = VALIDATION_EVIDENCE_ONLY
-    channel.evidence_refs = ("ev_1",)
-    terminal = channel_terminal_states(state, DEFS)["channels"][0]
-    assert terminal["terminal_state"] == "confirmed", (
-        "the evidence decides the channel; the label gap is counted, not fatal"
-    )
-    assert terminal["terminal_reason"] == "class_unknown_generic_standard"
-    ready, blockers = check_completion(state, DEFS)
-    assert ready is True and blockers == (), (
-        "the gate and the terminal-state reading must agree"
-    )
-
-    # ...and the lower floor still cannot manufacture a verdict.
-    channel.evidence_refs = ()
-    terminal = channel_terminal_states(state, DEFS)["channels"][0]
-    assert terminal["terminal_state"] == "unresolved"
-    assert terminal["terminal_reason"] == "confirmed_without_evidence_ref"
-    ready, blockers = check_completion(state, DEFS)
-    assert ready is False
+    assert ready is True and blockers == ()
 
 
 def test_the_shipped_depth_table_does_not_escalate_an_unknown_class() -> None:
