@@ -56,6 +56,11 @@ _STATUSES = ("✅", "🟡", "🟠", "⚪")
 
 #: A construction-ledger row: ``| F12 | ... |`` or the ``AS`` summary row.
 _LEDGER_ROW = re.compile(r"^\|\s*(F\d+|AS)\s*\|")
+#: Cell separator: a pipe that is not escaped.  The ledger writes type unions
+#: as ``dict[str, int \| float]``; a naive ``split("|")`` cuts those rows into
+#: extra cells and then reports a document defect that is not there (checked
+#: 2026-09-17: L1 / O11 / R11 all looked broken and none of them were).
+_ROW_SEPARATOR = re.compile(r"(?<!\\)\|")
 #: A work-log round header: ``## 2026-09-17 自循环推进 · 第 45 轮：...``.
 #: Level-2 only -- a ``###`` sub-heading that happens to mention a round
 #: ("第 29 轮收尾") is body text, not a second round.
@@ -64,6 +69,36 @@ _LOG_ROUND = re.compile(r"^## .*·\s*第\s*(\d+)\s*轮")
 
 def _ledger_files(repo_root: Path) -> list[Path]:
     return sorted((repo_root / "docs" / "v2").glob("台账*.md"))
+
+
+def _cells(line: str) -> list[str]:
+    return [cell.strip() for cell in _ROW_SEPARATOR.split(line.strip().strip("|"))]
+
+
+def _table_shape_violations(path: Path, lines: list[str]) -> list[str]:
+    """Every table in the ledger must keep its header's column count.
+
+    Two historical defects were exactly this: a chapter-3 table squeezed three
+    non-skill rows into 3 cells, and a chapter-7 header had 3 cells while its
+    rows had 5.  A wrong count also silently shifts the evidence column that
+    the receipt rules read, so it is worth checking everywhere.
+    """
+    violations: list[str] = []
+    header_cells: int | None = None
+    for number, line in enumerate(lines, start=1):
+        if not line.startswith("|"):
+            header_cells = None
+            continue
+        cells = len(_cells(line))
+        if header_cells is None:
+            header_cells = cells
+            continue
+        if cells != header_cells:
+            violations.append(
+                f"{path.name}:{number}: row has {cells} cells but its table "
+                f"header has {header_cells}"
+            )
+    return violations
 
 
 def _structure_violations(path: Path, lines: list[str]) -> list[str]:
@@ -77,13 +112,6 @@ def _structure_violations(path: Path, lines: list[str]) -> list[str]:
         return []
 
     violations: list[str] = []
-    header_cells: int | None = None
-    for number, line in enumerate(lines, start=1):
-        if number >= rows[0][0]:
-            break
-        if line.startswith("| #"):
-            header_cells = len(line.strip().strip("|").split("|"))
-
     seen: dict[str, int] = {}
     previous = 0
     summary_seen = False
@@ -91,12 +119,6 @@ def _structure_violations(path: Path, lines: list[str]) -> list[str]:
         match = _LEDGER_ROW.match(line)
         assert match is not None  # the list was built with the same pattern
         row_id = match.group(1)
-        cells = len(line.strip().strip("|").split("|"))
-        if header_cells is not None and cells != header_cells:
-            violations.append(
-                f"{path.name}:{number} {row_id}: row has {cells} cells, "
-                f"the table header has {header_cells}"
-            )
         if row_id in seen:
             violations.append(
                 f"{path.name}:{number} {row_id}: duplicate row "
@@ -168,7 +190,7 @@ def scan(repo_root: Path) -> tuple[bool, list[str]]:
         for number, line in enumerate(lines, start=1):
             if not line.startswith("|"):
                 continue
-            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            cells = _cells(line)
             if len(cells) < 3:
                 continue
             status = next((item for item in cells if item.startswith(_STATUSES)), "")
@@ -204,6 +226,7 @@ def scan(repo_root: Path) -> tuple[bool, list[str]]:
                     violations.append(
                         f"{path.name}:{number} {row_id}: open item must carry a next step"
                     )
+        violations.extend(_table_shape_violations(path, lines))
         violations.extend(_structure_violations(path, lines))
     violations.extend(_log_order_violations(repo_root))
     return True, violations

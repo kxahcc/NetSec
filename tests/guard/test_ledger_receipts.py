@@ -123,3 +123,21 @@ def test_the_guard_flags_a_round_written_out_of_order(tmp_path: Path) -> None:
 
     assert applicable is True
     assert any("round 2 is written after round 3" in row for row in violations), violations
+
+
+def test_an_escaped_pipe_is_not_a_cell_boundary(tmp_path: Path) -> None:
+    """Type unions are written ``dict[str, int \\| float \\| bool]``.  Counting
+    those pipes as separators made three perfectly good rows (L1 / O11 / R11)
+    look like defects on 2026-09-17."""
+    _write_ledger(
+        tmp_path,
+        [
+            "| F1 | ✅ 已修（`abcdef0`） | metrics is `dict[str, int \\| float]` "
+            "| b | c | d | e |",
+        ],
+    )
+
+    applicable, violations = scan(tmp_path)
+
+    assert applicable is True
+    assert violations == [], violations
