@@ -1334,6 +1334,8 @@ def _prove_obligation_by_experiment(
         "url": str(plan.get("url") or ""),
         "rationale": str(plan.get("rationale") or ""),
         "expectation": str(plan.get("expectation") or ""),
+        "attempts": plan.get("attempts"),
+        "raw_answer": plan.get("raw_answer") or {},
     }
     if not plan.get("ok"):
         return reading

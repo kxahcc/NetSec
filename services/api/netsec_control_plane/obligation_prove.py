@@ -81,21 +81,44 @@ def plan_experiment(
     *,
     model_hook: Callable[[Mapping[str, Any]], Any] | None,
     obligation: Mapping[str, Any],
+    attempts: int = 2,
 ) -> dict[str, Any]:
-    """Ask the model for the experiment to try on this obligation."""
+    """Ask the model for the experiment, and hand back its own mistakes once.
+
+    A plan that fails validation is not a dead end: the reason goes back to the model
+    ("your answer had no target"), which is the cheapest repair there is and it is the
+    model's to make.  The loop is bounded (``attempts``), and the reading keeps the last
+    raw answer so a failure can be diagnosed instead of guessed at.
+    """
 
     if model_hook is None:
         return {"ok": False, "reason": "no_model_hook"}
-    try:
-        proposed = model_hook(dict(obligation)) or {}
-    except Exception as exc:  # noqa: BLE001 - a failed plan is a recorded reason
-        return {"ok": False, "reason": f"model_hook_failed:{type(exc).__name__}"}
-    validated = validate_plan(proposed, obligation=obligation)
-    if not validated["ok"]:
-        return validated
-    validated["planned_by"] = "model"
-    validated["raw_plan"] = json.loads(json.dumps(proposed, default=str)) if isinstance(proposed, Mapping) else {}
-    return validated
+    carried: dict[str, Any] = dict(obligation)
+    last: dict[str, Any] = {"ok": False, "reason": "no_model_hook"}
+    for attempt in range(1, max(1, int(attempts)) + 1):
+        try:
+            proposed = model_hook(dict(carried)) or {}
+        except Exception as exc:  # noqa: BLE001 - a failed plan is a recorded reason
+            return {"ok": False, "reason": f"model_hook_failed:{type(exc).__name__}", "attempts": attempt}
+        validated = validate_plan(proposed, obligation=obligation)
+        if validated["ok"]:
+            validated["planned_by"] = "model"
+            validated["attempts"] = attempt
+            validated["raw_plan"] = (
+                json.loads(json.dumps(proposed, default=str)) if isinstance(proposed, Mapping) else {}
+            )
+            return validated
+        last = dict(validated)
+        last["attempts"] = attempt
+        last["raw_answer"] = (
+            json.loads(json.dumps(proposed, default=str)) if isinstance(proposed, Mapping) else {}
+        )
+        carried = {
+            **dict(obligation),
+            "previous_answer": last["raw_answer"],
+            "validation_error": str(validated.get("reason") or ""),
+        }
+    return last
 
 
 def run_experiment(

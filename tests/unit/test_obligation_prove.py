@@ -143,3 +143,28 @@ def test_every_failure_mode_leaves_a_named_reason() -> None:
 
     # Bounded: the loop has a hard ceiling on how many experiments one obligation gets.
     assert MAX_EXPERIMENTS >= 1
+
+
+def test_a_bad_plan_is_handed_back_once_and_the_raw_answer_is_kept() -> None:
+    """The repair is the model's to make; the reading keeps what it actually said."""
+
+    seen: list[dict] = []
+
+    def confused(obligation):  # noqa: ANN001, ANN202
+        seen.append(dict(obligation))
+        if "validation_error" in obligation:
+            return {"path": "/vulnerabilities/sqli/?id=1", "method": "GET"}
+        return {"method": "GET", "note": "no target in this answer"}
+
+    recovered = plan_experiment(model_hook=confused, obligation=_obligation())
+    assert recovered["ok"] is True
+    assert recovered["attempts"] == 2
+    assert seen[-1]["validation_error"] == "plan_has_no_target"
+
+    def never_improves(obligation):  # noqa: ANN001, ANN202, ARG001
+        return {"method": "GET"}
+
+    stuck = plan_experiment(model_hook=never_improves, obligation=_obligation())
+    assert stuck["ok"] is False
+    assert stuck["reason"] == "plan_has_no_target"
+    assert stuck["raw_answer"] == {"method": "GET"}
