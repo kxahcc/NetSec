@@ -20,7 +20,9 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # (PUT /hooks, /schedules, /notifications/rules).  The count moves whenever a
 # product route is added (endpoint-coverage/report-export/subagent-fanout were
 # added after this guard was written), so it is a drift alarm, not a contract.
-_EXPECTED_ROUTE_COUNT = 413
+# F80 added the form-login action (`/engagements/{id}/web-login:attempt`): a new
+# product capability, so the drift alarm moves with it.
+_EXPECTED_ROUTE_COUNT = 414
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure
@@ -36,6 +38,8 @@ _CRITICAL_PATHS = (
     "/engagements/{engagement_id}/host-runs:prepare",
     "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
     "/action-requests/{action_request_id}:decide",
+    # F80: the only way a login wall gets a session the crawler can reuse.
+    "/engagements/{engagement_id}/web-login:attempt",
 )
 
 
