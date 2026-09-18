@@ -12407,10 +12407,10 @@ def _build_flow_state(
 
     blockers: list[str] = []
     if approved_unmeasured and not approved_assessed:
-        blockers.append(
-            f"Web surface assessment pending: {len(approved_unmeasured)} approved Web/domain asset(s) "
-            "have not been measured yet; deterministic probing continues before Stage 2"
-        )
+        # A code, not a sentence: the console owns the words, and the count it needs is already
+        # in this projection (``approved_unassessed_asset_count``).  An English sentence here
+        # travelled all the way to a Chinese screen (ledger C.53c).
+        blockers.append("web_surface_assessment_pending")
     current_phase = _current_flow_phase(
         assets=assets,
         candidate_assets=candidate_assets,
@@ -12699,29 +12699,25 @@ def _flow_recommendations(
 ) -> list[str]:
     recommendations: list[str] = []
     if not assets:
-        recommendations.append("Run passive discovery or ingest candidate assets from the authorized root scope.")
+        recommendations.append("run_passive_discovery_or_ingest_candidates")
     if candidate_assets and current_phase == "asset_discovery":
-        recommendations.append("Wait for passive discovery and ownership analysis to finish before reviewing candidate assets.")
+        recommendations.append("wait_for_passive_discovery")
     elif candidate_assets:
-        recommendations.append("Review ownership/risk flags, then approve in-scope assets or reject out-of-scope assets.")
+        recommendations.append("review_candidate_assets")
     if approved_unmeasured:
-        recommendations.append(
-            "Run Web surface probe for approved Web/domain assets that have not been measured yet."
-        )
+        recommendations.append("probe_unmeasured_assets")
     if assessment and assessment.candidate_findings:
-        recommendations.append("Review Web Security Candidates and select Skills that match the observed technologies and finding families.")
+        recommendations.append("review_web_candidates_and_choose_skills")
     if approved_assessed and not host_runs and current_phase == "stage2_handoff":
-        recommendations.append("Preview handoff, verify scope/model/commands, then prepare isolated Host Agent runs.")
+        recommendations.append("preview_handoff_and_prepare_host_runs")
     if any(is_direct_host_stage2_asset(asset) for asset in approved_assets) and not host_runs:
-        recommendations.append(
-            "Direct IP/service assets are Stage2-ready: select one and prepare a Host run without waiting for Web probing."
-        )
+        recommendations.append("prepare_direct_host_run")
     if prepared_runs:
-        recommendations.append("Keep prepared Host Missions scheduled while the shared Agent runtime activates them automatically.")
+        recommendations.append("keep_prepared_host_missions")
     if running_runs:
-        recommendations.append("Monitor Host Runs, Audit Events and Evidence Explorer for target-bound proof.")
+        recommendations.append("monitor_host_runs")
     if approved_assets and not model_configured:
-        recommendations.append("Configure the model provider key before starting real Host Agent runs.")
+        recommendations.append("configure_model_provider")
     return recommendations
 
 def _flow_steps(

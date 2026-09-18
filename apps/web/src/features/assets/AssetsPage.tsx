@@ -15,6 +15,7 @@ import { Stage1ResultDetails } from "../../components/agent-execution-details";
 import { AsmDepthPanel } from "./AsmDepthPanel";
 import { maskInternalId, workerLabel } from "../../components/agent-conversation-labels";
 import { observedLabel } from "../../product/observed-value";
+import { flowBlockerLabel } from "../../product/flow-messages";
 import { toolLabel, toolLabelList } from "../../product/tool-labels";
 import { Badge, Empty, Panel } from "../../components/ui";
 import { api } from "../../api";
@@ -1585,7 +1586,7 @@ export function AssetsPage({
           ) : null}
           {flowState?.blockers?.length ? (
             <span className="pipeline-warning">
-              {L("generated.pipelineBlocker")}: {flowState.blockers[0]}
+              {L("generated.pipelineBlocker")}: {flowBlockerLabel(flowState.blockers[0], L, flowState.metrics)}
             </span>
           ) : null}
         </div>

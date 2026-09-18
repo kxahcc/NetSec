@@ -98,6 +98,23 @@ if (fs.existsSync(panelSource)) {
   }
 }
 
+// A projection may publish a code for the console to say in words, but it must not publish the
+// sentence.  Rendering `blockers[0]` / `recommended_actions[0]` straight into JSX is how an
+// English platform sentence reached a Chinese screen (ledger C.53c).
+for (const file of walk(srcRoot)) {
+  if (!/\.(tsx|ts)$/.test(file) || localeFiles.has(file)) continue;
+  const source = fs.readFileSync(file, "utf8");
+  const relative = path.relative(process.cwd(), file);
+  if (/\{flowState\.blockers\[0\]\}|\{flowState\?\.blockers\[0\]\}/.test(source) && !/flowBlockerLabel/.test(source)) {
+    failures.push(`${relative}: renders a blocker code directly; use flowBlockerLabel from product/flow-messages`);
+  }
+  if (/flowState\?\.recommended_actions\[0\]/.test(source) && !/flowRecommendationLabel/.test(source)) {
+    failures.push(
+      `${relative}: renders a recommended-action code directly; use flowRecommendationLabel from product/flow-messages`,
+    );
+  }
+}
+
 if (failures.length) {
   console.error(`observed value check failed (${failures.length})`);
   for (const failure of failures) console.error(`- ${failure}`);
