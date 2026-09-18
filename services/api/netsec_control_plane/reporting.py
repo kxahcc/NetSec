@@ -5227,7 +5227,64 @@ def _markdown_report(report: EngagementReportResponse) -> str:
     )
     for section in report.sections:
         lines.extend(_markdown_section(section, response_language=report.response_language))
-    return "\n".join(lines).rstrip() + "\n"
+    return "\n".join(_with_evidence_index(lines, report)).rstrip() + "\n"
+
+
+#: A platform evidence id, wherever a report cites one.  Two shapes exist in the platform: the
+#: assessment's ``evidence_<producer>_...`` and a tool result's ``ev_tool_<hex>``.
+_EVIDENCE_TOKEN_RE = re.compile(r"\b(?:evidence_[a-z0-9_]+|ev_tool_[0-9a-f]+)\b")
+
+
+def _with_evidence_index(
+    lines: list[str], report: EngagementReportResponse
+) -> list[str]:
+    """Number every evidence citation once, and keep the platform reference in an appendix.
+
+    The findings section numbered its own citations while the remediation and asset sections
+    printed the raw 90-character platform id at the reader (r22: 13 + 3 occurrences).  One
+    number space for the whole document, and the platform's identifier lives in the index --
+    which is the only place a reader needs it, next to the artifact it names.
+    """
+
+    text = "\n".join(lines)
+    order = list(dict.fromkeys(_EVIDENCE_TOKEN_RE.findall(text)))
+    if not order:
+        return lines
+    number_of = {token: index + 1 for index, token in enumerate(order)}
+    zh = report.response_language == "zh-CN"
+    text = _EVIDENCE_TOKEN_RE.sub(
+        lambda match: (
+            f"证据 {number_of[match.group(0)]}" if zh else f"Evidence {number_of[match.group(0)]}"
+        ),
+        text,
+    )
+    artifact_by_id: dict[str, str] = {}
+    for section in report.sections:
+        for item in section.items:
+            ids = [str(entry) for entry in (item.get("evidence_ids") or ())]
+            uris = [str(entry) for entry in (item.get("artifact_uris") or ())]
+            if ids and len(ids) == len(uris):
+                for evidence_id, uri in zip(ids, uris):
+                    if evidence_id and uri:
+                        artifact_by_id.setdefault(evidence_id, uri)
+    headers = ["编号", "平台标识", "产物路径"] if zh else ["Reference", "Platform reference", "Artifact"]
+    rows = tuple(
+        {
+            headers[0]: f"证据 {number_of[token]}" if zh else f"Evidence {number_of[token]}",
+            headers[1]: f"`{token}`",
+            headers[2]: artifact_by_id.get(token) or "-",
+        }
+        for token in order
+    )
+    text = (
+        text.rstrip()
+        + "\n\n"
+        + ("## 证据索引" if zh else "## Evidence index")
+        + "\n\n"
+        + _markdown_table(headers, rows)
+        + "\n"
+    )
+    return text.split("\n")
 
 
 def _report_model_label(metrics: dict[str, Any]) -> str:
@@ -5245,27 +5302,13 @@ def _markdown_findings_blocks(
 ) -> list[str]:
     zh = response_language == "zh-CN"
     lines: list[str] = []
-    # Global evidence numbering shared across the whole findings section.  The
-    # report must reference "Evidence 1..N" (or "证据1..N") instead of raw
-    # internal evidence_ids so every cited entry is human-readable and can be
-    # located in the web evidence explorer by number.  Numbering follows the
-    # stable order in which evidence refs appear across the section items.
-    evidence_number_map: dict[str, int] = {}
-    for item in section.items:
-        for evidence_id in (item.get("evidence_ids") or ()):
-            key = str(evidence_id)
-            if key and key not in evidence_number_map:
-                evidence_number_map[key] = len(evidence_number_map) + 1
-
-    def _numbered_evidence(value: Any, *, zh: bool) -> str:
+    # Evidence citations stay as their ids here and are numbered by the report as a whole
+    # (`_with_evidence_index`): one numbering for findings, remediation and asset rows, so
+    # "Evidence 7" means the same evidence in every section, and the platform's own identifier
+    # appears only in the index.  Numbering per section made the same id two different numbers.
+    def _numbered_evidence(value: Any, *, zh: bool) -> str:  # noqa: ARG001 - signature kept for callers
         ids = [str(part) for part in (value or ()) if str(part).strip()]
-        numbered = [
-            (f"证据 {evidence_number_map[i]}" if zh else f"Evidence {evidence_number_map[i]}")
-            if i in evidence_number_map
-            else (f"证据 {i}" if zh else f"Evidence {i}")
-            for i in ids
-        ]
-        return "、".join(numbered) if zh else ", ".join(numbered)
+        return "、".join(ids) if zh else ", ".join(ids)
 
     for item in section.items:
         # Never publish an internal identifier as a heading: r21's report had

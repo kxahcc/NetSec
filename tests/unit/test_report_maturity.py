@@ -60,7 +60,18 @@ def test_external_mcp_no_skip_when_used_or_unapproved() -> None:
 
 
 def test_findings_markdown_uses_readable_evidence_numbers_not_raw_ids() -> None:
-    from netsec_control_plane.reporting import ReportSection, _markdown_findings_blocks
+    """A citation is a number everywhere in the document, and the id lives in the index.
+
+    Numbering moved from the findings block to the report as a whole (`_with_evidence_index`):
+    the remediation and asset sections were printing the platform's own 90-character id, and
+    two sections numbering independently meant the same id had two numbers.
+    """
+
+    from netsec_control_plane.reporting import (
+        ReportSection,
+        _markdown_findings_blocks,
+        _with_evidence_index,
+    )
 
     section = ReportSection(
         section_id="vulnerability_findings",
@@ -71,24 +82,27 @@ def test_findings_markdown_uses_readable_evidence_numbers_not_raw_ids() -> None:
                 "title": "SQL Injection",
                 "category": "sqli",
                 "risk_level": "high",
-                "evidence_ids": ["evt_internal_a", "evt_internal_b"],
+                "evidence_ids": ["evidence_web_surface_run1_httpx_a1", "ev_tool_7e80bf40ebe8f6771029d476"],
                 "verified": True,
             },
             {
                 "title": "Reflected XSS",
                 "category": "xss",
                 "risk_level": "medium",
-                "evidence_ids": ["evt_internal_b"],
+                "evidence_ids": ["ev_tool_7e80bf40ebe8f6771029d476"],
                 "verified": False,
             },
         ),
     )
     lines = _markdown_findings_blocks(section, response_language="zh-CN")
-    text = "\n".join(lines)
+    report = SimpleNamespace(response_language="zh-CN", sections=(section,))
+    text = "\n".join(_with_evidence_index(lines, report))
+
     assert "证据 1、证据 2" in text
     assert "证据 2" in text
-    assert "evt_internal_a" not in text
-    assert "evt_internal_b" not in text
+    body, _, index = text.partition("## 证据索引")
+    assert "evidence_web_surface_run1_httpx_a1" not in body and "ev_tool_7e80bf40ebe8f6771029d476" not in body
+    assert "evidence_web_surface_run1_httpx_a1" in index and "ev_tool_7e80bf40ebe8f6771029d476" in index
 
 
 def test_readable_results_dossier_hands_the_writer_the_rows_own_rating() -> None:

@@ -72,6 +72,24 @@ def test_no_report_table_header_is_a_field_name() -> None:
     assert [header for header in headers if "_" in header] == []
 
 
+def test_evidence_is_cited_by_number_and_the_index_keeps_the_platform_reference() -> None:
+    """One number space: a 90-character platform id belongs in the appendix, not in a sentence."""
+
+    client = _client()
+    eng_id = "eng-report-export-evidence"
+    _seed(client, eng_id)
+    text = client.get(f"/engagements/{eng_id}/report.md").text
+    body, _, index = text.partition("## Evidence index")
+
+    assert [match.group(0) for match in re.finditer(r"evidence_[a-z0-9_]+", body)] == [], (
+        "a raw evidence id is still cited in the body"
+    )
+    # Nothing to cite in an empty engagement: the index appears only when the report cites
+    # something, and then it names the platform id it numbered.
+    if index:
+        assert "Platform reference" in index
+
+
 def test_csv_export_is_a_valid_file_with_no_confirmed_findings() -> None:
     client = _client()
     eng_id = "eng-report-export-csv"
