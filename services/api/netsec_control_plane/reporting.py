@@ -23,6 +23,7 @@ from agent.core.common import dedupe_strings
 from .conformance import ConformanceReportResponse
 from .host_evidence import (
     HostRunEvidenceSyncRecord,
+    collect_evidence_refs,
     collect_host_evidence_refs,
     collect_host_run_evidence_sync_records,
     merge_evidence_refs,
@@ -195,6 +196,11 @@ class EngagementReportResponse(BaseModel):
     metrics: dict[str, int | float | bool | str]
     sections: tuple[ReportSection, ...]
     markdown: str
+    #: Evidence id -> the number the reader sees.  Published once so the report writer (which
+    #: is handed this map as ``evidence_number_map`` in its dossier), the web evidence browser
+    #: and the rendered document cannot number the same evidence differently.  Left empty on
+    #: records written before this field existed; the renderer then falls back to its own order.
+    evidence_number_map: dict[str, int] = Field(default_factory=dict)
 
 
 def _dedupe_strings(values: Any) -> list[str]:
@@ -374,6 +380,18 @@ def build_engagement_report(
     # section ("was a login-walled surface ever entered?").
     _auth_state = _auth_coverage_state(events, assessment)
     evidence_refs = assessment.evidence_refs if assessment else ()
+    # One numbering for the whole platform.  The report writer is handed this map (the dossier's
+    # ``evidence_number_map``), the web evidence browser numbers the same list, and the rendered
+    # report has to consume it too.  Numbering the report independently made "Evidence 3" mean one
+    # entry in the prose the writer wrote and a different one in this document's own index --
+    # measured 2026-09-19 on r22: the report's "Evidence 1..4" were web-explorer entries
+    # 24 / 17 / (absent) / 18.
+    evidence_number_map = {
+        str(ref.evidence_id): index + 1
+        for index, ref in enumerate(
+            collect_evidence_refs(assessment_refs=evidence_refs, host_events=events)
+        )
+    }
     candidate_findings = assessment.candidate_findings if assessment else ()
     host_evidence_syncs = collect_host_run_evidence_sync_records(events)
     host_evidence_refs = collect_host_evidence_refs(events)
@@ -1060,6 +1078,7 @@ def build_engagement_report(
         markdown_sha256="",
         metrics=metrics,
         sections=sections,
+        evidence_number_map=evidence_number_map,
         markdown="",
         **_report_partial_state(host_runs, events),
     )
@@ -5229,13 +5248,27 @@ def _markdown_report(report: EngagementReportResponse) -> str:
         ]
     )
     for section in report.sections:
-        lines.extend(_markdown_section(section, response_language=report.response_language))
+        lines.extend(
+            _markdown_section(
+                section,
+                response_language=report.response_language,
+                evidence_number_map=getattr(report, "evidence_number_map", None),
+            )
+        )
     return "\n".join(_with_evidence_index(lines, report)).rstrip() + "\n"
 
 
 #: A platform evidence id, wherever a report cites one.  Two shapes exist in the platform: the
-#: assessment's ``evidence_<producer>_...`` and a tool result's ``ev_tool_<hex>``.
-_EVIDENCE_TOKEN_RE = re.compile(r"\b(?:evidence_[a-z0-9_]+|ev_tool_[0-9a-f]+)\b")
+#: assessment's ``evidence_<producer>_<digest>...`` and a tool result's ``ev_tool_<hex>``.
+#:
+#: The digest is what makes a token an id.  ``evidence_[a-z0-9_]+`` also matches the platform's
+#: own vocabulary -- ``evidence_ref_count``, ``evidence_judge``, ``evidence_synced`` -- and
+#: substituting those turned column headers into "Evidence 1" and listed them in the index as if
+#: they were evidence (measured 2026-09-19: the r22 audit report renamed its own
+#: ``evidence_ref_count`` column and published a three-row index of nothing).
+_EVIDENCE_TOKEN_RE = re.compile(
+    r"\b(?:evidence_[a-z0-9_]*[0-9a-f]{16,}[a-z0-9_]*|ev_tool_[0-9a-f]{8,})\b"
+)
 
 
 def _evidence_numbering(section: ReportSection) -> dict[str, int]:
@@ -5266,12 +5299,11 @@ def _with_evidence_index(
     """
 
     text = "\n".join(lines)
-    # The findings section already numbered its own citations in the order the writer saw them;
-    # reusing that map is what keeps the writer's own "Evidence 3" pointing at the same entry.
-    number_of: dict[str, int] = {}
-    for section in report.sections:
-        if getattr(section, "section_id", "") == "vulnerability_findings":
-            number_of.update(_evidence_numbering(section))
+    # The number space is the platform's, and it travels with the report: the writer was handed
+    # this map and the web evidence browser shows it, so the document reuses it instead of
+    # inventing a second order.  Only a record written before the field existed falls back to
+    # numbering the sections' own citations.
+    number_of: dict[str, int] = dict(getattr(report, "evidence_number_map", None) or {})
     if not number_of:
         for section in report.sections:
             number_of.update(_evidence_numbering(section))
@@ -5331,20 +5363,21 @@ def _markdown_findings_blocks(
     section: ReportSection,
     *,
     response_language: ResponseLanguage = "en-US",
+    evidence_number_map: Mapping[str, int] | None = None,
 ) -> list[str]:
     zh = response_language == "zh-CN"
     lines: list[str] = []
-    # The findings section owns the number space: it numbers the evidence ids 1..N in the order
-    # they appear here, which is the order the report writer saw them in, so the "Evidence 3" it
-    # wrote in prose points at the same entry.  Every other section reuses *this* map
-    # (`_with_evidence_index`), and the platform's own identifier lives only in the index.
-    evidence_number_map = _evidence_numbering(section)
+    # The number space is the platform's, not this section's.  Numbering the section's own
+    # citations here is what let "Evidence 3" in the writer's prose mean a different entry in
+    # this document's own index; the map now arrives with the report (see
+    # ``build_engagement_report``), and the platform's own identifier lives only in the index.
+    number_of = dict(evidence_number_map or {}) or _evidence_numbering(section)
 
     def _numbered_evidence(value: Any, *, zh: bool) -> str:
         ids = [str(part) for part in (value or ()) if str(part).strip()]
         numbered = [
-            (f"证据 {evidence_number_map[i]}" if zh else f"Evidence {evidence_number_map[i]}")
-            if i in evidence_number_map
+            (f"证据 {number_of[i]}" if zh else f"Evidence {number_of[i]}")
+            if i in number_of
             else i
             for i in ids
         ]
@@ -5473,7 +5506,12 @@ def _markdown_findings_blocks(
     return lines
 
 
-def _markdown_section(section: ReportSection, *, response_language: ResponseLanguage = "en-US") -> list[str]:
+def _markdown_section(
+    section: ReportSection,
+    *,
+    response_language: ResponseLanguage = "en-US",
+    evidence_number_map: Mapping[str, int] | None = None,
+) -> list[str]:
     lines = [
         f"## {section.title}",
         "",
@@ -5484,7 +5522,11 @@ def _markdown_section(section: ReportSection, *, response_language: ResponseLang
         lines.extend(["暂无记录。", ""] if response_language == "zh-CN" else ["No items recorded.", ""])
         return lines
     if section.section_id == "vulnerability_findings":
-        return _markdown_findings_blocks(section, response_language=response_language)
+        return _markdown_findings_blocks(
+            section,
+            response_language=response_language,
+            evidence_number_map=evidence_number_map,
+        )
     if section.section_id == "summary" and response_language == "zh-CN" and section.items:
         row = section.items[0]
         lines.extend([

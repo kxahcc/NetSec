@@ -12362,18 +12362,11 @@ def _report_writer_dossier(
     # (/engagements/{id}/evidence). The report references "Evidence 1..N"
     # by these numbers so every cited entry is directly indexable in the
     # web evidence explorer.
-    try:
-        assessment = runtime.active_store.get_web_assessment(engagement_id)
-        global_refs = collect_evidence_refs(
-            assessment_refs=assessment.evidence_refs if assessment else (),
-            host_events=runtime.active_store.list_events(engagement_id),
-        )
-        evidence_number_map = {
-            str(ref.evidence_id): index + 1
-            for index, ref in enumerate(global_refs)
-        }
-    except Exception:  # noqa: BLE001 - numbering is best-effort
-        evidence_number_map = {}
+    #
+    # The report already computes it (``build_engagement_report``), and the document is
+    # rendered from that same map.  Recomputing it here made a second copy that could drift
+    # from the rendered one; the writer and the document now share one number space.
+    evidence_number_map = dict(results.evidence_number_map)
 
     def _audit_items(section_id: str) -> list[dict[str, Any]]:
         section = next((s for s in audit.sections if s.section_id == section_id), None)
