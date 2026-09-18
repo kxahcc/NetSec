@@ -382,9 +382,6 @@ export function phaseLabel(value: string | null | undefined, L: (keyOrZh: string
     stage2_handoff: L("generated.hostHandoff"),
     host_handoff: L("generated.hostHandoff"),
     host_pentest: L("generated.hostPentest"),
-    attack_correlator: L("generated.asmCorrelationEyebrow"),
-    report_writer: L("settings.role.report_writer.label"),
-    stage1_asm: L("generated.stage1Asm"),
     host_pentest_direct_review: L("generated.hostPentestStart"),
     host_run_start: L("generated.hostRunStart"),
     host_pentest_running: L("generated.hostPentestRunning"),
@@ -457,12 +454,17 @@ export function workerLabel(value: string | null | undefined, L: (keyOrZh: strin
     safe_validation: L("generated.safeValidation"),
     host_handoff: L("generated.hostHandoff"),
     host_pentest: L("generated.hostPentest"),
-    knowledge_retriever: "Knowledge",
-    skill_loader: "Skill loader",
-    skill_distiller: "Skill Distiller",
+    // The kinds a run actually reports.  Anything missing here used to fall through to the raw
+    // id, which is how "attack_correlator" and "report_writer" reached the analytics table.
+    attack_correlator: L("generated.asmCorrelationEyebrow"),
+    stage1_asm: L("generated.stage1Asm"),
+    report_writer: L("settings.role.report_writer.label"),
+    knowledge_retriever: L("settings.role.knowledge.label"),
+    skill_loader: L("settings.role.skill_distiller.label"),
+    skill_distiller: L("settings.role.skill_distiller.label"),
     skill_reviewer: L("generated.skillReviewer"),
-    evidence_judge: "Evidence Judge",
-    supervisor: "Supervisor",
+    evidence_judge: L("settings.role.evidence_judge.label"),
+    supervisor: L("settings.role.supervisor.label"),
   };
   return labels[value || ""] || cleanText(value || "-");
 }
