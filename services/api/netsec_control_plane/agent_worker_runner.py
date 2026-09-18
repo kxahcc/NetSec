@@ -6040,6 +6040,15 @@ def _contract_retry_plan(
             )
             if classless_rows
             else (
+                "Your previous response used these lookup tools but attributed no conclusion to "
+                f"them: {source_tools_list}. For each conclusion they informed, name the tool and "
+                "the evidence id you actually opened (for example `source_tools` / "
+                "`evidence_refs` on the row); if a lookup did not change your conclusion, say so "
+                "on the row instead of leaving it silent. Do not re-issue conclusions that already "
+                "carry their sources."
+            )
+            if source_tools_used
+            else (
                 f"Your previous response was rejected: {missing_hint}. Re-read "
                 "node_output_contract.accepted_shapes in this prompt and emit exactly those keys; "
                 "do not restate the summary instead of the contract."
