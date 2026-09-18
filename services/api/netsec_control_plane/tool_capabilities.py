@@ -1921,6 +1921,12 @@ def _tool_group_for_registry_tool(tool_id: str, category: str) -> str:
            (("credential_candidate_query", "credential_planning"), "credential_planning"),
         (("credential", "hydra"), "credential_attack"),
         (("local_kali", "bash", "shell", "custom_probe"), "custom_probe"),
+        (("skill_memory", "skill_search", "skill_load", "skill_unload", "skill_suggest"), "skill_lookup"),
+        # The skills family carries ``category: skill_memory``, which is *not* the name the
+        # safety policy allows (``skill_lookup``).  Without this rule the group fell through
+        # to the raw category, no policy allowed it, and all four skill tools were dropped
+        # from every bucket -- while the worker prompt still says "you must call skill_load".
+        # 139 skills were in the library and none of them was reachable by name.
         # Reading back what this run already did is a read of the platform's own record
         # (like a knowledge lookup), not a probe against the target.  Without a rule it
         # fell through to its category -- a group no role is allowed to use -- so the tool
