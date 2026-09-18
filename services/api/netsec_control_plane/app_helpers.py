@@ -43,7 +43,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI, Query
 
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 
 from fastapi.staticfiles import StaticFiles
 
@@ -794,6 +794,46 @@ def _mount_operator_console(app: FastAPI) -> None:
             "NetSec Agent Web 构建产物不存在。请在 apps/web 执行 `npm ci && npm run build`，然后重启控制面。",
             status_code=503,
         )
+
+
+#: The console's own entry paths.  The app is mounted under ``/app``, so a bookmarked or
+#: refreshed ``/host`` used to answer 404 while ``/app/host`` served the page.  These are
+#: the paths the sidebar navigates to; the list is explicit on purpose, because a blanket
+#: catch-all would answer a mistyped *API* path with the console's HTML.
+CONSOLE_ENTRY_PATHS: frozenset[str] = frozenset(
+    {
+        "agent",
+        "scope",
+        "tasks",
+        "assets",
+        "host",
+        "deeptest",
+        "reports",
+        "knowledge",
+        "skills",
+        "settings",
+    }
+)
+
+
+def _mount_console_entry_redirects(app: FastAPI) -> None:
+    """Send the console's own paths to the mount that serves it.
+
+    Registered last, after every API route, so a real endpoint can never be shadowed: this
+    only runs for a path nothing else claimed, and only one whose first segment is a console
+    page.  Anything else still 404s as JSON.
+    """
+
+    if not _react_console_index().exists():
+        return
+
+    @app.get("/{entry:path}", include_in_schema=False)
+    def console_entry(entry: str) -> RedirectResponse:
+        head = entry.split("/", 1)[0].strip("/")
+        if head in CONSOLE_ENTRY_PATHS:
+            rest = entry.lstrip("/")
+            return RedirectResponse(f"/app/{rest}" if rest else "/app/", status_code=307)
+        raise StarletteHTTPException(status_code=404, detail="Not Found")
 
 _ARTIFACT_PREVIEW_MEDIA = {
     ".png": "image/png",

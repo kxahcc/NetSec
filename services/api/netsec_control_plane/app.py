@@ -501,6 +501,7 @@ from .app_helpers import (
     _mission_conversation_id,
     _mission_knowledge_selection,
     _mission_projection_cache_lock,
+    _mount_console_entry_redirects,
     _mount_operator_console,
     _normalize_evidence_judgements,
     _operator_intake_plan_from_event,
@@ -23511,6 +23512,10 @@ def create_app(
         model_stream_store=model_stream_store,
         prepare_host_runs=prepare_host_runs,
     )
+    # Registered last on purpose: the console's own entry paths (`/host`, `/reports`, …)
+    # have to reach the mount that serves it, and nothing registered here may shadow an
+    # API route that was added earlier.
+    _mount_console_entry_redirects(app)
     return app
 
 
