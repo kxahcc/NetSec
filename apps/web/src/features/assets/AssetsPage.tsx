@@ -1107,6 +1107,45 @@ export function AssetsPage({
   const workerFailures = (lastWebProbe?.run.worker_reports || [])
     .filter((worker) => ["failed", "blocked", "deferred"].includes(worker.status))
     .map((worker) => ({ ...worker }));
+  const [recommendations, setRecommendations] = useState<Stage1RecommendationItem[]>([]);
+  // One source for the level this screen shows.  The mapping agent's own priority wins when it
+  // recorded one; everything else falls back to the platform's rule *and says so* (C.46).  The
+  // badge, the filter, the sort, the bucket counts and the detail panel all read this, so the
+  // list cannot disagree with its own column.
+  const modelPriorityByAsset = new Map(
+    recommendations.filter((item) => item.source === "model").map((item) => [item.asset_id, item]),
+  );
+  const attentionLevelOf = (asset: Asset): AttentionLevel => {
+    const decided = modelPriorityByAsset.get(asset.asset_id);
+    return (decided?.attention_level as AttentionLevel) || attentionLevel(assetAttentionScore(asset));
+  };
+  // Sorting compares one number per row: the model's level when it decided, the rule's score
+  // otherwise.  Reading the rule score for a row the model decided would put the column and the
+  // sort order in different orders.
+  const attentionRankOf = (asset: Asset): number => {
+    const decided = modelPriorityByAsset.get(asset.asset_id);
+    if (!decided) return assetAttentionScore(asset);
+    return decided.attention_level === "high" ? 4 : decided.attention_level === "mid" ? 2 : 0;
+  };
+  useEffect(() => {
+    if (!engagementId) {
+      setRecommendations([]);
+      return;
+    }
+    let cancelled = false;
+    (api.stage1Recommendations(engagementId) as Promise<{ recommendations?: Stage1RecommendationItem[] }>)
+      .then((payload) => {
+        if (!cancelled && payload && Array.isArray(payload.recommendations)) {
+          setRecommendations(payload.recommendations);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRecommendations([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [engagementId, assets.length, webAssessment?.web_surface?.service_observations?.length]);
   const riskBuckets = { low: 0, mid: 0, high: 0 };
   const riskFlagCounts: Record<string, number> = {};
   let firstPartyCount = 0;
@@ -1140,7 +1179,7 @@ export function AssetsPage({
   }
   const typeCounts: Record<string, number> = {};
   for (const asset of assets) {
-    riskBuckets[attentionLevel(assetAttentionScore(asset))] += 1;
+    riskBuckets[attentionLevelOf(asset)] += 1;
     for (const flag of asset.risk_flags || []) {
       riskFlagCounts[flag] = (riskFlagCounts[flag] || 0) + 1;
     }
@@ -1152,7 +1191,7 @@ export function AssetsPage({
   const scoredAssets = assets
     .map((asset) => ({
       asset,
-      score: assetAttentionScore(asset),
+      score: attentionRankOf(asset),
       live: liveCountByAsset.get(asset.asset_id) || 0,
     }))
     .sort((a, b) => b.score - a.score || b.live - a.live || a.asset.value.localeCompare(b.asset.value));
@@ -1196,7 +1235,7 @@ export function AssetsPage({
   };
   const filteredAssets = assets
     .filter((asset) => {
-      if (attentionFilter !== "all" && attentionLevel(assetAttentionScore(asset)) !== attentionFilter) {
+      if (attentionFilter !== "all" && attentionLevelOf(asset) !== attentionFilter) {
         return false;
       }
       if (statusFilter !== "all" && effectiveAssetStatus(asset) !== statusFilter) {
@@ -1229,7 +1268,7 @@ export function AssetsPage({
             : assetSortKey === "status"
               ? compareNumber(statusRank[effectiveAssetStatus(left)] ?? 99, statusRank[effectiveAssetStatus(right)] ?? 99, assetSortDirection)
               : assetSortKey === "attention"
-                ? compareNumber(assetAttentionScore(left), assetAttentionScore(right), assetSortDirection)
+                ? compareNumber(attentionRankOf(left), attentionRankOf(right), assetSortDirection)
                 : assetSortKey === "coverage"
                   ? compareNumber(coverageRank[left.web_coverage || "uncovered"] ?? 99, coverageRank[right.web_coverage || "uncovered"] ?? 99, assetSortDirection)
                   : assetSortKey === "ownership"
@@ -1253,35 +1292,6 @@ export function AssetsPage({
     }
     setAssetPage(1);
   };
-  const [recommendations, setRecommendations] = useState<Stage1RecommendationItem[]>([]);
-  // The model's own priority, when it recorded one.  Everything else on this page that shows a
-  // priority falls back to the platform's rules *and says so* (C.46).
-  const modelPriorityByAsset = new Map(
-    recommendations.filter((item) => item.source === "model").map((item) => [item.asset_id, item]),
-  );
-  useEffect(() => {
-    if (!engagementId) {
-      setRecommendations([]);
-      return;
-    }
-    let cancelled = false;
-    (api.stage1Recommendations(engagementId) as Promise<{ recommendations?: Stage1RecommendationItem[] }>)
-      .then((payload) => {
-        if (!cancelled && payload && Array.isArray(payload.recommendations)) {
-          setRecommendations(payload.recommendations);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setRecommendations([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [engagementId, assets.length, webAssessment?.web_surface?.service_observations?.length]);
-
-
-
-
   const [graphHops, setGraphHops] = useState(2);
   const [graphExpanding, setGraphExpanding] = useState(false);
   const [graphExpand, setGraphExpand] = useState<{ nodes: GraphExpandNode[]; edges: GraphExpandEdge[] } | null>(null);
@@ -2048,8 +2058,8 @@ export function AssetsPage({
             <tbody>
               {visibleAssets.map((asset) => {
                 const expanded = expandedAssetIds.includes(asset.asset_id);
-                const attentionScore = assetAttentionScore(asset);
-                const attention = attentionLevel(attentionScore);
+                const attentionScore = attentionRankOf(asset);
+                const attention = attentionLevelOf(asset);
                 const displayStatus = effectiveAssetStatus(asset);
                 return (
                   <Fragment key={asset.asset_id}>
@@ -2137,7 +2147,7 @@ export function AssetsPage({
                             asset={asset}
                             assetGraph={assetGraph}
                             webAssessment={webAssessment}
-                            riskScore={assetAttentionScore(asset)}
+                            riskScore={attentionRankOf(asset)}
                             liveCount={liveCountByAsset.get(asset.asset_id) || 0}
                             L={L}
                           />
