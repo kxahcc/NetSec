@@ -1109,7 +1109,14 @@ def test_control_plane_api_action_request_rejects_scope_expansion_then_retries(
     # The authoritative graph must actually have advanced past intake.  (The
     # background passive-discovery bootstrap is disabled above, so asserting its
     # completion event here would only test thread scheduling.)
-    assert graph_execution["graph_run"]["status"] in {"interrupted", "completed"}, graph_execution["graph_run"]
+    assert graph_execution["graph_run"]["status"] in {"interrupted", "completed"}, (
+        graph_execution["graph_run"]["status"],
+        (graph_execution["graph_run"].get("final_state") or {}).get("blockers"),
+        [
+            (item.get("interrupt_id"), item.get("node_id"))
+            for item in (graph_execution["graph_run"].get("pending_interrupts") or [])
+        ],
+    )
     conversation = next(
         item
         for item in client.get("/agent-conversations").json()["conversations"]
@@ -10530,7 +10537,19 @@ def test_control_plane_api_open_mode_auto_approves_human_gates(
         return
     # The authoritative graph must have advanced past intake (the background
     # passive-discovery bootstrap is disabled above).
-    assert graph_execution["graph_run"]["status"] in {"interrupted", "completed"}, graph_execution["graph_run"]
+    status = str(graph_execution["graph_run"]["status"])
+    blockers = list(
+        (graph_execution["graph_run"].get("final_state") or {}).get("blockers") or ()
+    )
+    if status == "blocked":
+        # Discovery is disabled for this fixture, so enumeration finds nothing at all.
+        # Since C65 that is a *named* terminal outcome (`obligation_ledger_empty_after_
+        # enumeration`) rather than a run that cycles until its node budget runs out --
+        # i.e. the graph advanced and said why it could not close.  Anything else blocked
+        # here would mean it advanced for a reason nobody named.
+        assert "obligation_ledger_empty_after_enumeration" in blockers, (status, blockers)
+    else:
+        assert status in {"interrupted", "completed"}, (status, blockers)
     continued = client.post(
         "/engagements/eng-openmode-gates-1/agent-framework/graph:run",
         json={"max_nodes": 12, "actor_id": "recorded_worker", "reason": "continue after discovery"},
@@ -10544,7 +10563,12 @@ def test_control_plane_api_open_mode_auto_approves_human_gates(
     assert approvals
     assert approvals[0].payload["decision"] == "approve"
     assert approvals[0].payload["reason"] == "open_mode autonomous gate approval"
-    assert approvals[0].payload["node_id"] == "asset_review"
+    # The gate rides the node that can act on it: asset approval belongs where a unit first
+    # becomes work, which on the obligation graph is `enumerate` (C47).  The declaration
+    # still carries the node name the gate was written for, so the *fired* gate is named by
+    # its own id -- that is what has to be unique.
+    assert approvals[0].payload["interrupt_ids"] == ["approve_assets"]
+    assert approvals[0].payload["node_id"] == "enumerate"
 
     # The asset gate is passed: a follow-up graph run is no longer parked at
     # the same approve_assets interrupt.

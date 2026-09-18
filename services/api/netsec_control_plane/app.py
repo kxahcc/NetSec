@@ -483,7 +483,8 @@ from .app_helpers import (
     _host_stage_workbench_exploit_channels,
     _l3_ref_to_attack_channel,
     _langgraph_checkpoint_uri,
-    _latest_event_of_type,
+   _latest_event_of_type,
+   _latest_graph_run_status,
     _latest_event_of_types,
     _latest_intake_is_direct_host,
     _latest_operator_intake_event,
@@ -8593,10 +8594,22 @@ def _runtime_worker_pool_status(engagement_id: str, *, active_model_config_store
         # finished run read as a stalled one (r9/r10 acceptance runs): the pool
         # is idle, not blocked, and the run is not waiting on an executor.
         desired_state = "running"
-        next_action = (
-            "Nothing to claim: 0 open task(s) and 0 lease, so the run is not waiting on a "
-            "worker. The pool disables itself once the run reaches a terminal state."
-        )
+        graph_status = _latest_graph_run_status(events)
+        if graph_status == "completed":
+            # C69: the daemon settles a finished run once per process, so a pool that was
+            # re-enabled *after* that settle is never picked up again.  Saying so is the
+            # difference between "the console is lying" and "the console is telling you it
+            # is your turn".
+            next_action = (
+                "Nothing to claim, and this run has reached its terminal state (the graph "
+                "closed): nothing here will advance it. Stop the pool -- a run that is "
+                "re-enabled after it settled is the operator's to stop."
+            )
+        else:
+            next_action = (
+                "Nothing to claim: 0 open task(s) and 0 lease, so the run is not waiting on a "
+                "worker. The pool disables itself once the run reaches a terminal state."
+            )
     else:
         desired_state = "running"
         next_action = (
