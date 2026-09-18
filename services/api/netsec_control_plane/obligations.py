@@ -12,7 +12,7 @@ This module is the identity layer for that, and nothing else:
   must reach a terminal state, and a terminal state always has a ground.
 * ``SelectionRecord`` -- the selection layer's decision (a *set* of targets),
   with duplicate-decision detection.
-* ``obligation_ids_from_hypothesis`` -- a hypothesis is a legal *source* of
+* ``obligations_from_hypotheses`` -- a hypothesis ledger is a legal *source* of
   obligations, never a replacement for them.
 
 Terminal-state discipline is enforced on write: ``accepted`` without an evidence
@@ -478,39 +478,6 @@ class SelectionRecord:
             "operator_id": self.operator_id,
             "supersedes": self.supersedes,
         }
-
-
-def obligation_ids_from_hypothesis(hypothesis: Mapping[str, Any]) -> dict[str, ObligationKey]:
-    """Hypothesis -> obligations (C48): a legal source, never a replacement.
-
-    A hypothesis may name several classes; every (unit x class) becomes one
-    obligation.  A hypothesis with no class or no target produces nothing --
-    ungrounded obligations are exactly what the ledger must not invent.
-    """
-
-    target = str(
-        hypothesis.get("target") or hypothesis.get("url") or hypothesis.get("endpoint") or ""
-    ).strip()
-    if not target:
-        return {}
-    classes = _strings(
-        hypothesis.get("classes")
-        or hypothesis.get("class")
-        or hypothesis.get("vulnerability_class")
-    )
-    if not classes:
-        return {}
-    is_url = "://" in target
-    keys: dict[str, ObligationKey] = {}
-    for claim_class in classes:
-        key = ObligationKey.build(
-            domain=str(hypothesis.get("domain") or ("web" if is_url else "host")),
-            unit_kind=str(hypothesis.get("unit_kind") or ("endpoint" if is_url else "service")),
-            claim_class=claim_class,
-            endpoint=target,
-        )
-        keys[obligation_id(key)] = key
-    return keys
 
 
 def obligations_from_judgements(

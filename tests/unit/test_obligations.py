@@ -29,7 +29,7 @@ from netsec_control_plane.obligations import (  # noqa: E402
     ObligationKey,
     ObligationLedger,
     SelectionRecord,
-    obligation_ids_from_hypothesis,
+    obligations_from_hypotheses,
 )
 
 
@@ -171,28 +171,43 @@ def test_a_selection_record_carries_a_set_of_targets_and_flags_duplicates() -> N
 
 
 def test_a_hypothesis_becomes_an_obligation_and_must_reach_a_terminal_state() -> None:
-    """C48：假设是义务的合法来源（origin=hypothesis），且该义务必须闭环。"""
+    """C48：假设是义务的合法来源（origin=hypothesis），且该义务必须闭环。
 
-    ids = obligation_ids_from_hypothesis(
-        {
-            "hypothesis_id": "hyp-1",
-            "target": "http://h/security.php",
-            "classes": ["access_control"],
-            "rationale": "低权限用户可能能直接访问该页",
-        }
-    )
-    assert len(ids) == 1
-    obligation_id, key = next(iter(ids.items()))
-    assert key.domain == "web" and key.claim_class == "access_control"
+    Read through the adapter the run actually uses: ``obligations_from_hypotheses`` is
+    what ``obligation_ledger_from_events`` calls.  The first version of this test drove a
+    second, unwired "hypothesis payload -> keys" helper, so it kept a dangling
+    implementation alive and proved nothing about the live path.
+    """
 
-    ledger = ObligationLedger.from_items(
-        [{"key": key, "origin": "hypothesis", "hypothesis_id": "hyp-1"}]
+    class _Hypothesis:
+        def __init__(self, **kw) -> None:
+            self.__dict__.update(kw)
+
+    class _HypothesisLedger:
+        def __init__(self, records) -> None:  # noqa: ANN001
+            self.records = records
+
+    ledger = obligations_from_hypotheses(
+        _HypothesisLedger(
+            {
+                "hyp-1": _Hypothesis(
+                    hypothesis_id="hyp-1",
+                    claim="low-privilege user may reach the admin page",
+                    target_binding="http://h/security.php",
+                    claim_class="access_control",
+                    status="proposed",
+                    reason="",
+                )
+            }
+        )
     )
-    record = ledger.record_for(key)
-    assert record is not None
+
+    record = next(iter(ledger.records.values()))
     assert record.origin == "hypothesis" and record.hypothesis_id == "hyp-1"
+    assert record.key.domain == "web" and record.key.claim_class == "access_control"
     assert record.status == STATUS_PENDING, "假设派生的义务同样必须有终态"
-    assert obligation_id in ledger.records
+    # Pending means open: the run may not close while this obligation has no ground.
+    assert record in ledger.open_records()
 
 
 def test_the_obligation_ledger_reads_the_existing_verdicts_instead_of_a_second_store() -> None:
@@ -285,8 +300,6 @@ def test_selections_are_read_from_recorded_events_and_duplicates_are_flagged() -
 
 def test_hypotheses_become_obligations_with_their_lifecycle() -> None:
     """假设台账 → 义务：先提议的是 pending；被证实的要带证据才算确认。"""
-
-    from netsec_control_plane.obligations import obligations_from_hypotheses
 
     class _Hypothesis:
         def __init__(self, **kw):
