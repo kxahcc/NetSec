@@ -62,6 +62,18 @@ if (!/L\(READING_LABEL_KEYS\[/.test(component)) {
 if (!/readings\.raw/.test(component)) {
   failures.push("the raw group is gone: metrics outside the curated groups must stay reachable");
 }
+// The raw tail is ~160 readings.  As a list it was a wall nobody could scan (the user's
+// words: "重灾区"), so the rule is now that it is a table with paging, and it stays that
+// way: a regression to a <ul> dump is the exact defect this file exists for.
+if (!/<Table/.test(component)) {
+  failures.push("the raw readings must render as a table");
+}
+if (!/showSizeChanger/.test(component) || !/pageSize/.test(component)) {
+  failures.push("the raw readings table must be paged");
+}
+if (/className="report-readings-raw"/.test(component)) {
+  failures.push("the raw readings went back to a list; it must stay a paged table");
+}
 // The raw group is *supposed* to show the literal key (inside <code>); the rule
 // is that the curated label cell never does.
 if (!/report-readings-label">\{L\(READING_LABEL_KEYS\[key\]\)\}/.test(component)) {

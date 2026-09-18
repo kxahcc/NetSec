@@ -1741,6 +1741,28 @@ h3 {
   overflow-wrap: anywhere;
 }
 
+/* The raw tail is a table now: a metric name the reader can scan, the technical key
+   underneath it for support and the export, and the value in its own column. */
+.report-readings-raw-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 0.5rem;
+}
+
+.report-readings-raw-toolbar .ant-input-search {
+  max-width: 320px;
+}
+
+.report-readings-raw-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.report-readings-raw-metric code {
+  font-size: 0.76rem;
+}
+
 .report-markdown {
   max-height: 72vh;
   padding: 1rem;

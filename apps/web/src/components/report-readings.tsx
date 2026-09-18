@@ -13,6 +13,10 @@
  *  - a label never renders the raw metric key;
  *  - unknown keys are never dropped -- they go to the collapsed raw group.
  */
+import { useMemo, useState } from "react";
+import { Input, Table } from "antd";
+import type { ColumnsType } from "antd/es/table";
+
 import { AdvancedSection } from "./product-workspace";
 import { useI18n } from "../i18n";
 
@@ -191,6 +195,18 @@ function formatValue(value: MetricValue, L: (key: string) => string): string {
   return text.length > 160 ? `${text.slice(0, 160)}…` : text;
 }
 
+/**
+ * A metric key as a person reads it: `artifact_read_by_form` -> `artifact read by form`.
+ *
+ * The raw tail is technical by nature -- these are the readings nobody wrote a curated
+ * label for -- so the key stays visible (that is what support and the export use), but it
+ * is shown as a name rather than as a database column, and the value next to it is a
+ * sentence instead of JSON.
+ */
+function humanizeKey(key: string): string {
+  return key.replace(/[_-]+/g, " ").trim();
+}
+
 export function ReportReadings({
   metrics,
   source = "live",
@@ -203,6 +219,7 @@ export function ReportReadings({
   source?: "live" | "report";
 }) {
   const { L } = useI18n();
+  const [rawQuery, setRawQuery] = useState("");
 
   /** The source line, in the operator's language, without inventing a timestamp. */
   const sourceLabel = source === "live" ? L("readings.source.live") : L("readings.source.report");
@@ -211,6 +228,30 @@ export function ReportReadings({
   const rawKeys = Object.keys(values)
     .filter((key) => !curated.has(key))
     .sort();
+  const needle = rawQuery.trim().toLowerCase();
+  const rawRows = (needle ? rawKeys.filter((key) => key.toLowerCase().includes(needle)) : rawKeys).map(
+    (key) => ({ key, value: formatValue(values[key], L) }),
+  );
+  const rawColumns: ColumnsType<{ key: string; value: string }> = [
+    {
+      title: L("readings.raw.columnMetric"),
+      dataIndex: "key",
+      key: "key",
+      width: "46%",
+      render: (key: string) => (
+        <span className="report-readings-raw-metric">
+          <span>{humanizeKey(key)}</span>
+          <code>{key}</code>
+        </span>
+      ),
+    },
+    {
+      title: L("readings.raw.columnValue"),
+      dataIndex: "value",
+      key: "value",
+      render: (value: string) => <span className="report-readings-value">{value}</span>,
+    },
+  ];
 
   return (
     <section className="report-readings" data-testid="report-readings">
@@ -238,14 +279,29 @@ export function ReportReadings({
       </div>
       {rawKeys.length ? (
         <AdvancedSection title={L("readings.raw", { count: rawKeys.length })} description={L("readings.rawHint")}>
-          <ul className="report-readings-raw">
-            {rawKeys.map((key) => (
-              <li key={key}>
-                <code>{key}</code>
-                <span>{formatValue(values[key], L)}</span>
-              </li>
-            ))}
-          </ul>
+          {/* The tail is ~160 readings.  As one list it was a wall nobody could scan; as a
+              searchable table with paging it answers "what is this number" without the
+              reader scrolling through every other number first. */}
+          <div className="report-readings-raw-toolbar">
+            <Input.Search
+              allowClear
+              value={rawQuery}
+              onChange={(event) => setRawQuery(event.target.value)}
+              placeholder={L("readings.raw.search")}
+            />
+          </div>
+          <Table
+            size="small"
+            rowKey="key"
+            columns={rawColumns}
+            dataSource={rawRows}
+            pagination={{
+              pageSize: 20,
+              showSizeChanger: true,
+              showTotal: (count) => L("readings.raw.total", { count }),
+            }}
+            locale={{ emptyText: L("readings.raw.noMatch") }}
+          />
         </AdvancedSection>
       ) : null}
     </section>

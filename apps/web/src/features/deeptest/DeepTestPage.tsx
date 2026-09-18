@@ -811,13 +811,18 @@ export function DeepTestPage({
         )}
       </Panel>
 
-      <Panel title={L("generated.deepTestGraph")} eyebrow={L("deepTest.eyebrow.graph")} span="span-4">
+      <Panel title={L("generated.deepTestGraph")} eyebrow={L("deepTest.eyebrow.graph")} span="span-8">
         <p className="muted">{L("generated.deepTestGraphHint")}</p>
         <div className="muted">
           {L("generated.deepTestGraphSummary", { nodes: nodes.length, edges: edges.length })}
         </div>
         {nodes.length === 0 ? (
           <Empty>{L("generated.deepTestNoGraph")}</Empty>
+        ) : edges.length === 0 ? (
+          // A graph whose nodes have no relations is a cloud of dots: it shows that
+          // something exists and nothing about how anything connects, which is worse than
+          // saying so.  The channel list above is the honest picture of that run.
+          <Empty>{L("deepTest.graph.noRelations")}</Empty>
         ) : (
           <div className="deeptest-graph-shell">
             <ChannelGraph nodes={nodes} edges={edges} />
@@ -1108,13 +1113,37 @@ function capitalize(value: string): string {
   return value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
 }
 
+/**
+ * A node label short enough to read under a dot.
+ *
+ * Channel nodes are labelled with full URLs (`http://host:port/path/file.php`); printed
+ * under every dot they overlap into noise.  The short form keeps the identifying tail
+ * (host and last path segment) and the full value stays available as the node's tooltip.
+ */
+function shortNodeLabel(label: string): string {
+  const raw = String(label || "").trim();
+  if (!raw) return "";
+  const withoutScheme = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+  const [host, ...rest] = withoutScheme.split("/");
+  const tail = rest.filter(Boolean).slice(-1)[0] || "";
+  const short = tail ? `${host}/…/${tail}` : host;
+  return short.length > 42 ? `${short.slice(0, 39)}…` : short;
+}
+
 function ChannelGraph({ nodes, edges }: { nodes: GraphNode[]; edges: GraphEdge[] }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const graphRef = useRef<cytoscape.Core | null>(null);
   const elements = useMemo(
     () => [
       ...nodes.map((node) => ({
-        data: { id: node.id, label: node.label || node.id, kind: node.kind || "" },
+        data: {
+          id: node.id,
+          // A full URL under every dot is unreadable at any zoom that fits the graph; the
+          // short form names the node and the full value stays in the node's tooltip.
+          label: shortNodeLabel(node.label || node.id),
+          full: node.label || node.id,
+          kind: node.kind || "",
+        },
       })),
       ...edges.map((edge, index) => ({
         data: {
