@@ -10817,3 +10817,56 @@ def test_mcp_argument_normalization_strips_unknown_keys_and_aliases() -> None:
     assert err3.startswith("missing required arguments: cveId")
     assert "correct example" in err3
     assert normalized3 == {}
+
+
+def test_the_obligation_reading_can_be_scoped_to_one_mission() -> None:
+    """One engagement, two lanes: "what does *this* mission still owe" is its own question.
+
+    The completion gate reads the mission's own ledger (2026-09-18); this pins the same
+    scope in the reading the console uses, so the gate and the console cannot disagree
+    about what a mission still owes.  The engagement-wide reading stays available: "what
+    is left here at all" is a real question, just a different one.
+    """
+
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    client.post(
+        "/engagements",
+        json={"engagement_id": "eng-obligation-scope-1", "root_domains": ["example.test"]},
+    )
+    store.append_event(
+        "eng-obligation-scope-1",
+        event_type="agent_runtime.tool_call_completed",
+        actor="test",
+        mission_id="mission-a",
+        payload={"tool_id": "curl_http_probe", "arguments_preview": {"url": "http://example.test/a"}},
+    )
+    store.append_event(
+        "eng-obligation-scope-1",
+        event_type="agent_runtime.tool_call_completed",
+        actor="test",
+        mission_id="mission-b",
+        payload={
+            "tool_id": "curl_http_probe",
+            "arguments_preview": {"url": "http://example.test/b"},
+            "metadata": {"artifact_refs": ["artifacts/runs/b.stdout.txt"]},
+        },
+    )
+
+    def _summary(mission_id: str = "") -> dict:
+        response = client.get(
+            "/engagements/eng-obligation-scope-1/obligations",
+            params={"mission_id": mission_id},
+        )
+        assert response.status_code == 200
+        return response.json()["summary"]
+
+    wide = _summary()
+    first = _summary("mission-a")
+    second = _summary("mission-b")
+
+    assert wide["obligation_total"] == 2 and wide["open_obligation_count"] == 1
+    # Only the unit this mission's own request saw, and it was never fetched.
+    assert first["obligation_total"] == 1 and first["open_obligation_count"] == 1
+    # The sibling's unit is out of this reading, and its request carried an artifact.
+    assert second["obligation_total"] == 1 and second["open_obligation_count"] == 0

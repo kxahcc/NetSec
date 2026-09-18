@@ -1034,19 +1034,28 @@ def register_engagement_misc_routes(
         )
         return SecretScanResponse(matches=matches, count=len(matches))
     @app.get("/engagements/{engagement_id}/obligations")
-    def engagement_obligations(engagement_id: str) -> dict[str, Any]:
+    def engagement_obligations(engagement_id: str, mission_id: str = "") -> dict[str, Any]:
         """The obligation ledger as a read-only projection (C26/C52).
 
         Derived from the same recorded events every other reader uses; the console never
         gets a second notion of what the run is working on.
+
+        ``mission_id`` narrows the reading to one mission's own work -- the same scope the
+        completion gate uses -- so the console and the gate cannot disagree about what
+        "this mission still owes" means.  Empty keeps the engagement-wide reading: both
+        lanes of a two-stage flow write into one engagement, and "what is left to do here
+        at all" is a real question too, just a different one.
         """
 
         active_store.get_engagement(engagement_id)
-        events = tuple(active_store.list_recent_events(engagement_id, limit=5000))
-        from .obligation_runtime import obligation_ledger_from_events
+        from .obligation_runtime import events_of_mission, obligation_ledger_from_events
         from .obligation_projection import obligation_projection
         from .recon_ratings import minimal_profile_from_assessment, summarize_recon_deliverable
 
+        events = events_of_mission(
+            tuple(active_store.list_recent_events(engagement_id, limit=5000)),
+            mission_id,
+        )
         ledger = obligation_ledger_from_events(events)
         scope = active_store.get_engagement(engagement_id).scope_snapshot
         return obligation_projection(
