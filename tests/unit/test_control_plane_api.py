@@ -5925,6 +5925,27 @@ def test_control_plane_health_exposes_daemon_observability_fields() -> None:
     assert "claimed_task_ids" in daemon_status.json()
 
 
+def test_control_plane_health_reports_the_out_of_band_listeners() -> None:
+    """A listener that failed to bind must be visible from /health.
+
+    A restarted control plane hit "Address already in use" while the previous process was
+    still shutting down, disabled the HTTP and LDAP callback listeners for its whole life,
+    and still answered /health with status "ok".
+    """
+
+    client = TestClient(create_app())
+    payload = client.get("/health").json()
+    assert "interactions" in payload, "health must report the out-of-band listeners"
+    interactions = payload["interactions"]
+    for field in ("http_enabled", "ldap_enabled", "dns_enabled", "errors"):
+        assert field in interactions, field
+    assert isinstance(interactions["errors"], list)
+    # The same facts are what /interactions:status answers with.
+    status = client.get("/interactions:status").json()
+    assert interactions["http_enabled"] == bool(status["enabled"])
+    assert interactions["ldap_enabled"] == bool(status["ldap_enabled"])
+
+
     client = TestClient(create_app())
     client.post(
         "/engagements",

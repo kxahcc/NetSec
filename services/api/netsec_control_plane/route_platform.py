@@ -72,6 +72,26 @@ from .app_models import (
 
 
 
+def _interaction_enabled(server: Any) -> bool:
+    """Whether an out-of-band listener is actually accepting connections."""
+
+    if server is None:
+        return False
+    try:
+        return bool(server.snapshot().get("enabled"))
+    except Exception:  # noqa: BLE001 - health must answer even when a listener is broken
+        return False
+
+
+def _interaction_error(server: Any) -> str:
+    if server is None:
+        return ""
+    try:
+        return str(server.snapshot().get("error") or "")
+    except Exception:  # noqa: BLE001 - see above
+        return ""
+
+
 def register_platform_routes(
     app: Any,
     *,
@@ -215,6 +235,24 @@ def register_platform_routes(
             "websocket_supported": _websocket_transport_supported(),
             "sse_supported": True,
             "agent_worker_mode": active_settings.agent_worker_mode,
+            # The out-of-band listeners are a capability, and a capability that failed to bind
+            # used to be invisible: /health said "ok" while /interactions:status said
+            # "Address already in use", so a restarted control plane could spend a whole run
+            # without SSRF / blind-XSS / JNDI callbacks and nothing said so.
+            "interactions": {
+                "http_enabled": _interaction_enabled(interaction_server),
+                "ldap_enabled": _interaction_enabled(ldap_interaction_server),
+                "dns_enabled": _interaction_enabled(dns_interaction_server),
+                "errors": [
+                    str(error)
+                    for error in (
+                        _interaction_error(interaction_server),
+                        _interaction_error(ldap_interaction_server),
+                        _interaction_error(dns_interaction_server),
+                    )
+                    if error
+                ],
+            },
             "agent_worker": {
                 "mode": active_settings.agent_worker_mode,
                 "status": daemon_snapshot.get("status"),

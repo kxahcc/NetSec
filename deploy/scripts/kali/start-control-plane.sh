@@ -56,8 +56,26 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   export NETSEC_CHECKOUT_HEAD="$(git rev-parse --short HEAD)"
 fi
 PIDS=$(pgrep -f 'netsec_control_plan[e]' || true)
-if [ -n "$PIDS" ]; then kill $PIDS; fi
-sleep 2
+if [ -n "$PIDS" ]; then
+  kill $PIDS 2>/dev/null || true
+  # Wait for the port, not just for the signal.  Uvicorn shuts down gracefully and can take
+  # longer than a fixed sleep ("Cancel 1 running task(s), timeout graceful shutdown exceeded");
+  # starting the new process while the old one still holds 19090/1389 makes its out-of-band
+  # listeners fail to bind, and then it silently runs the whole session without them.
+  for _ in $(seq 1 30); do
+    pgrep -f 'netsec_control_plan[e]' >/dev/null 2>&1 || break
+    sleep 1
+  done
+  if pgrep -f 'netsec_control_plan[e]' >/dev/null 2>&1; then
+    echo "old control plane still running after 30s; forcing it down" >&2
+    kill -9 $(pgrep -f 'netsec_control_plan[e]') 2>/dev/null || true
+    sleep 2
+  fi
+fi
+for _ in $(seq 1 10); do
+  ss -ltn 2>/dev/null | grep -qE ':(19090|1389)\b' || break
+  sleep 1
+done
 source .venv/bin/activate
 BIND_HOST="${NETSEC_CALLBACK_BIND_HOST:-0.0.0.0}"
 PUBLIC_URL="${NETSEC_CALLBACK_PUBLIC_URL:-http://192.168.78.129:19090}"
@@ -70,5 +88,9 @@ nohup python -m netsec_control_plane --host 127.0.0.1 --port 8000 \
 echo $! > /tmp/netsec-control.pid
 sleep 22
 curl -fsS -m 5 http://127.0.0.1:8000/health | head -c 100
+echo
+# A capability that failed to bind is a fact the deploy has to state, not something the
+# operator discovers when a blind-XSS confirmation never arrives.
+curl -fsS -m 5 http://127.0.0.1:8000/interactions:status || true
 echo
 echo "pid: $(cat /tmp/netsec-control.pid)"
