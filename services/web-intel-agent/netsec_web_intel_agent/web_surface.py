@@ -694,8 +694,6 @@ class WebSurfaceProbeWorker:
                 result,
                 run_id=run_id,
                 asset=asset,
-                evidence_hint=(artifact.artifact_uri if artifact else None),
-                artifact_hash=(artifact.artifact_hash if artifact else None),
             )
             parsed = _materialize_screenshot_hints(
                 parsed,
@@ -1328,19 +1326,11 @@ def parse_web_surface_command_result(
     *,
     run_id: str,
     asset: Asset,
-    evidence_hint: str | None = None,
-    artifact_hash: str | None = None,
 ) -> ParsedWebSurfaceResult:
     if result.command.tool_name == "httpx":
         return parse_httpx_jsonl(result.stdout)
     if result.command.tool_name == "nuclei_safe":
-        return parse_nuclei_jsonl(
-            result.stdout,
-            run_id=run_id,
-            asset=asset,
-            evidence_hint=evidence_hint or result.command.evidence_hint,
-            artifact_hash=artifact_hash,
-        )
+        return parse_nuclei_jsonl(result.stdout, run_id=run_id, asset=asset)
     if result.command.tool_name == "wafw00f":
         return parse_wafw00f_output(result.stdout)
     if result.command.tool_name == "cdncheck":
@@ -1535,9 +1525,19 @@ def parse_nuclei_jsonl(
     *,
     run_id: str,
     asset: Asset,
-    evidence_hint: str | None,
-    artifact_hash: str | None = None,
 ) -> ParsedWebSurfaceResult:
+    """Turn a nuclei run into candidate findings -- and cite nothing.
+
+    The finding describes what the tool reported; the *evidence* for the command is the
+    record the caller wrote (``_evidence_ref(run_id, asset, command, result, artifact=...)``,
+    attached afterwards by ``_attach_command_evidence_to_parsed_result``).  This parser used
+    to invent its own reference -- ``f"evidence_{run_id}_{asset.asset_id}_nuclei"``, with no
+    digest and a hard-coded producer name -- so every nuclei finding carried a second,
+    unresolvable identity, and the report published it as evidence the platform does not have
+    (measured 2026-09-19: every results report cited ``…_<asset>_nuclei`` while the recorded
+    evidence was ``…_nuclei_safe_<digest>``).
+    """
+
     findings: list[CandidateFinding] = []
     warnings: list[str] = []
     for _, document in _iter_jsonl(stdout, "nuclei", warnings):
@@ -1549,7 +1549,6 @@ def parse_nuclei_jsonl(
         tags = _nuclei_tags(info.get("tags"))
         category = _web_finding_family(template_id=template_id, title=title, tags=tags)
         severity = _coerce_str(info.get("severity")) or "unknown"
-        evidence_id = f"evidence_{run_id}_{asset.asset_id}_nuclei"
         matched_at = _coerce_str(document.get("matched-at")) or _coerce_str(document.get("host")) or asset.value
         finding_digest = hashlib.sha256(
             "\x00".join((run_id, asset.asset_id, template_id, matched_at, category)).encode("utf-8")
@@ -1561,16 +1560,6 @@ def parse_nuclei_jsonl(
                 category=category,
                 severity_signal=severity,
                 stage_cap="l3_candidate",
-                evidence_refs=(
-                    EvidenceReference(
-                        evidence_id=evidence_id,
-                        stage=EvidenceStage.WEB_ASSET,
-                        target_binding=_target_binding(asset),
-                        artifact_uri=evidence_hint or f"web-surface://{run_id}/{asset.asset_id}/nuclei",
-                        artifact_hash=artifact_hash,
-                        evidence_type=EvidenceType.RAW_OUTPUT,
-                    ),
-                ),
             )
         )
     return ParsedWebSurfaceResult(candidate_findings=tuple(_dedupe_candidate_findings(findings)), warnings=tuple(warnings))

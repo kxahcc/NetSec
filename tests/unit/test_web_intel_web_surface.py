@@ -8,7 +8,16 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
 
-from netsec_v2_contracts import Asset, AssetStatus, AssetType, ContractViolation  # noqa: E402
+from netsec_v2_contracts import (  # noqa: E402
+    Asset,
+    AssetStatus,
+    AssetType,
+    ContractViolation,
+    EvidenceReference,
+    EvidenceStage,
+    EvidenceType,
+    TargetBinding,
+)
 from netsec_web_intel_agent import (  # noqa: E402
     NucleiSafeTemplatePolicy,
     WebSurfaceToolExecutionPolicy,
@@ -566,12 +575,39 @@ def test_nuclei_jsonl_parser_creates_l3_candidate_findings() -> None:
         '{"template-id":"exposed-panel","info":{"name":"Exposed admin panel","severity":"medium"}}\n',
         run_id="web_surface_test",
         asset=approved_asset(),
-        evidence_hint="web-surface://test/nuclei",
     )
 
     assert parsed.candidate_findings[0].category == "exposed-panel"
     assert parsed.candidate_findings[0].severity_signal == "medium"
-    assert parsed.candidate_findings[0].evidence_refs[0].artifact_uri == "web-surface://test/nuclei"
+    # The parser describes the finding; it does not mint evidence.  It used to invent
+    # ``evidence_<run>_<asset>_nuclei`` (no digest, hard-coded producer), which every
+    # results report then cited as evidence the platform does not have.
+    assert parsed.candidate_findings[0].evidence_refs == ()
+
+
+def test_a_nuclei_finding_cites_the_recorded_command_evidence_and_nothing_else() -> None:
+    """The binding step attaches the one reference the platform actually recorded."""
+
+    from netsec_web_intel_agent.web_surface import _attach_command_evidence_to_parsed_result
+
+    parsed = parse_nuclei_jsonl(
+        '{"template-id":"exposed-panel","info":{"name":"Exposed admin panel","severity":"medium"}}\n',
+        run_id="web_surface_test",
+        asset=approved_asset(),
+    )
+    recorded = EvidenceReference(
+        evidence_id="evidence_web_surface_test_asset_url_1_nuclei_safe_fa473a3b34ee",
+        stage=EvidenceStage.WEB_ASSET,
+        target_binding=TargetBinding(url="http://app.example.test/"),
+        artifact_uri="runtime/evidence/web-surface/nuclei-safe.jsonl",
+        artifact_hash="sha256:" + "0" * 64,
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+
+    bound = _attach_command_evidence_to_parsed_result(parsed, recorded)
+
+    refs = bound.candidate_findings[0].evidence_refs
+    assert [ref.evidence_id for ref in refs] == [recorded.evidence_id]
 
 
 def test_nuclei_jsonl_parser_normalizes_common_web_families() -> None:
@@ -583,10 +619,9 @@ def test_nuclei_jsonl_parser_normalizes_common_web_families() -> None:
                 '{"template-id":"s3-bucket-exposure","info":{"name":"S3 Bucket Exposure","severity":"medium","tags":["cloud","exposure"]}}',
             ]
         ),
-        run_id="web_surface_test",
-        asset=approved_asset(),
-        evidence_hint="web-surface://test/nuclei",
-    )
+            run_id="web_surface_test",
+            asset=approved_asset(),
+        )
 
     assert {finding.category for finding in parsed.candidate_findings} == {
         "cloud-exposure",
