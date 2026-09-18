@@ -244,3 +244,56 @@ def test_experiments_are_matched_to_the_obligation_they_were_run_for() -> None:
         "netsec://obligation-experiment/a/1"
     ]
     assert matched[0]["plan"]["method"] == "POST"
+
+
+def test_a_second_attempt_is_handed_the_first_verdict_and_why_it_did_not_settle() -> None:
+    """s17 (2026-09-18): 20 of 51 verdicts were the platform closing a spent obligation.
+
+    Each attempt was asked blind, so the same question came back with the same answer and
+    the retry cap did the deciding.  A retry that carries the previous verdict and the
+    named gap is a second look instead of a resubmission.
+    """
+
+    from netsec_control_plane.agent_framework_bridge import (
+        _previous_verdict_for_obligation,
+    )
+
+    record = next(iter(_obligation_ledger().records.values()))
+    events = [
+        {
+            "event_type": "agent_runtime.evidence_judgement_recorded",
+            "payload": {
+                "evidence_judgements": [
+                    {
+                        "claim_id": record.obligation_id,
+                        "class": "command_execution",
+                        "status": "inconclusive",
+                        "reason": "the response is the login form, not the unit's answer",
+                        "missing": ["authenticated_variant"],
+                        "evidence_refs": [EVIDENCE_REF],
+                    }
+                ]
+            },
+            "created_at": "2026-09-18T00:00:00Z",
+        }
+    ]
+
+    previous = _previous_verdict_for_obligation(events, record.obligation_id)
+    assert previous["status"] == "inconclusive"
+    assert previous["missing"] == ["authenticated_variant"]
+    assert "login form" in previous["reason"]
+    # The ids are matched through the same reader that counts the attempts, so a verdict
+    # written before the identity spelling was fixed is still found.
+    doubled = [
+        {
+            "event_type": "agent_runtime.evidence_judgement_recorded",
+            "payload": {
+                "evidence_judgements": [
+                    {"claim_id": f"obligation:{record.obligation_id}", "status": "refuted"}
+                ]
+            },
+            "created_at": "2026-09-18T00:00:00Z",
+        }
+    ]
+    assert _previous_verdict_for_obligation(doubled, record.obligation_id)["status"] == "refuted"
+    assert _previous_verdict_for_obligation([], record.obligation_id) == {}

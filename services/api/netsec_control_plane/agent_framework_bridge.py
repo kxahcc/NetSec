@@ -1527,13 +1527,43 @@ def _verdict_attempts_by_obligation(events: Sequence[Any]) -> dict[str, int]:
         for row in rows:
             if not isinstance(row, Mapping):
                 continue
-            claim_id = str(row.get("claim_id") or "")
-            if not claim_id.startswith("obligation:"):
-                continue
-            obligation_id = _obligation_id_from_claim_id(claim_id)
+            obligation_id = _obligation_id_from_claim_id(str(row.get("claim_id") or ""))
             if obligation_id:
                 counts[obligation_id] = counts.get(obligation_id, 0) + 1
     return counts
+
+
+def _previous_verdict_for_obligation(
+    events: Sequence[Any], obligation_id: str
+) -> dict[str, Any]:
+    """The last verdict this obligation already received ({} when there is none).
+
+    A retry that asks the same question gets the same answer.  Measured on the s17
+    controlled run: 20 of 51 verdicts were the platform closing an obligation that had
+    spent all three attempts, because each attempt was asked blind -- the model was never
+    shown its own previous verdict or why it had not settled anything.  This is what the
+    next attempt is handed instead.
+    """
+
+    latest: dict[str, Any] = {}
+    for event in events:
+        if _obligation_event_type(event) != "agent_runtime.evidence_judgement_recorded":
+            continue
+        rows = _obligation_event_payload(event).get("evidence_judgements")
+        if not isinstance(rows, (list, tuple)):
+            continue
+        for row in rows:
+            if not isinstance(row, Mapping):
+                continue
+            if _obligation_id_from_claim_id(str(row.get("claim_id") or "")) != obligation_id:
+                continue
+            latest = {
+                "status": str(row.get("status") or ""),
+                "reason": str(row.get("reason") or ""),
+                "missing": _string_list(row.get("missing")),
+                "evidence_refs": _string_list(row.get("evidence_refs")),
+            }
+    return latest
 
 
 def _string_list(value: Any) -> list[str]:
@@ -1566,8 +1596,12 @@ def _verdict_from_model(
             "status": "",
             "reason": "no_verdict_model_configured",
         }
+    # An obligation record or its payload -- the caller may have added the previous
+    # verdict to the mapping, so both shapes are accepted rather than one being normalised
+    # away at the call site.
+    payload = record.to_payload() if hasattr(record, "to_payload") else dict(record)
     try:
-        answer = hook(record.to_payload(), experiments)
+        answer = hook(payload, experiments)
     except Exception as exc:  # noqa: BLE001 - a failed call is a named reason, not a verdict
         return {
             "decided_by": "platform",
@@ -1738,7 +1772,27 @@ def _verify_one_obligation(
     experiments = _experiments_for_obligation(
         events, str(record.obligation_id)
     )
-    verdict = _verdict_from_model(verdict_hook, record, experiments)
+    # A retry that asks the same question gets the same answer: the model is handed its
+    # own previous verdict and why the obligation is still open, so attempt 2 and 3 are a
+    # second look instead of a resubmission (s17: 20 of 51 verdicts were the platform
+    # closing obligations that had spent all three attempts).
+    previous = _previous_verdict_for_obligation(events, str(record.obligation_id))
+    ask = record.to_payload()
+    if previous:
+        ask = {
+            **ask,
+            "previous_answer": previous,
+            "validation_error": (
+                f"the previous verdict was {previous.get('status') or 'blank'} and the "
+                f"obligation is still open"
+                + (
+                    f" because {', '.join(previous.get('missing') or ())}"
+                    if previous.get("missing")
+                    else ""
+                )
+            ),
+        }
+    verdict = _verdict_from_model(verdict_hook, ask, experiments)
     if exhausted:
         verdict = {
             "decided_by": "platform",
