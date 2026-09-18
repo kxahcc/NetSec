@@ -1188,6 +1188,18 @@ function ChannelGraph({ nodes, edges }: { nodes: GraphNode[]; edges: GraphEdge[]
         { selector: 'node[kind = "channel"]', style: { "background-color": "#1677ff" } },
         { selector: 'node[kind = "chain"]', style: { "background-color": "#722ed1", shape: "round-rectangle" } },
         { selector: 'node[kind = "agent"]', style: { "background-color": "#13a8a8" } },
+        // A shared-target hub: a group the run recorded, drawn as one labelled node so the
+        // channels that belong to it read as a star instead of a clique.
+        {
+          selector: 'node[kind = "group"]',
+          style: {
+            "background-color": "#8c8c8c",
+            shape: "diamond",
+            width: 22,
+            height: 22,
+            "font-weight": "bold",
+          },
+        },
         {
           selector: "edge",
           style: {
@@ -1200,6 +1212,7 @@ function ChannelGraph({ nodes, edges }: { nodes: GraphNode[]; edges: GraphEdge[]
           },
         },
         { selector: 'edge[kind = "evidence_link"]', style: { "line-style": "dashed" } },
+        { selector: 'edge[kind = "same_target"]', style: { "line-color": "#cbd5e1" } },
         { selector: ":selected", style: { "border-color": "#111827", "border-width": 3, "line-color": "#111827" } },
       ],
       layout: {

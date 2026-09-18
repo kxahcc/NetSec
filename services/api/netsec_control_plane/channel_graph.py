@@ -22,11 +22,21 @@ def build_channel_graph(
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, Any]] = []
     channel_evidence: dict[str, set[str]] = {}
+    # Which channels the platform already recorded as belonging together (same target host).
+    # This is the relation the run states most often (37 channels in one group on
+    # ``eng_accept_20260915_dvwa_full_r11``) and the projection used to ignore it: the only
+    # edge rule was "channel shares evidence with a chain", which needs a chain.  Measured
+    # 2026-09-19 across every engagement on the box: **edges = 0 everywhere**, while the
+    # correlation groups were populated -- so the dashboard could never draw anything.
+    channels_by_group: dict[str, list[str]] = {}
     for entry in channel_entries:
         channel_id = str(getattr(entry, "channel_id", "") or "")
         if not channel_id:
             continue
         difficulty = getattr(entry, "difficulty", None)
+        group = str(getattr(entry, "correlation_group", "") or "").strip()
+        if group:
+            channels_by_group.setdefault(group, []).append(channel_id)
         nodes.append(
             {
                 "id": channel_id,
@@ -37,7 +47,7 @@ def build_channel_graph(
                 "verdict": str(getattr(entry, "verdict", "") or "unresolved"),
                 "attempt_count": len(getattr(entry, "attempts", ()) or ()),
                 "dominant_failure_mode": str(getattr(entry, "dominant_failure_mode", "") or ""),
-                "correlation_group": str(getattr(entry, "correlation_group", "") or ""),
+                "correlation_group": group,
                 "tractability": (
                     getattr(difficulty, "tractability", "unknown") if difficulty is not None else "unknown"
                 ),
@@ -45,6 +55,24 @@ def build_channel_graph(
             }
         )
         channel_evidence[channel_id] = set(getattr(entry, "evidence_ref_ids", ()) or ())
+    # A group with one member states no relationship, so it gets no hub.  Members are attached
+    # to a hub rather than to each other: a clique of 27 channels is the hairball this panel
+    # was already criticised for, while one hub per shared target shows the same fact readably.
+    for group, members in channels_by_group.items():
+        if len(members) < 2:
+            continue
+        hub_id = f"group:{group}"
+        nodes.append(
+            {
+                "id": hub_id,
+                "kind": "group",
+                "label": group,
+                "status": "group",
+                "member_count": len(members),
+            }
+        )
+        for channel_id in members:
+            edges.append({"source": channel_id, "target": hub_id, "kind": "same_target"})
     for chain in attack_chains:
         chain_id = str(getattr(chain, "chain_id", "") or "")
         if not chain_id:
