@@ -524,6 +524,7 @@ def build_engagement_report(
                 host_validation_findings,
                 response_language=response_language,
                 auth_gated_paths=_auth_gated_url_paths(assessment, events),
+                experiments=_executed_experiment_index(events),
             ),
             _judgement_section(engagement.scope_snapshot, events),
             _runtime_dispatch_decision_section(dispatch_decisions),
@@ -2580,11 +2581,26 @@ def _candidate_finding_row(
     finding: Any,
     response_language: ResponseLanguage,
     host_validation_findings: tuple[dict[str, Any], ...],
+    experiments: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     category = str(getattr(finding, "category", "") or "")
     risk_level, risk_basis = _risk_level_for_finding(
         category, getattr(finding, "severity_signal", "") or ""
     )
+    # What ran beats what somebody would run: the proof loop's own experiment is the
+    # reproduction; the mapping table's command is a suggestion, and it is labelled as one.
+    plan = getattr(finding, "validation_plan", None) or {}
+    executed = (experiments or {}).get(
+        _normalized_report_url(str(getattr(finding, "url", "") or ""))
+    )
+    if executed:
+        test_source = "executed"
+        test_tool = "obligation_experiment"
+        test_command = f"{executed.get('method') or 'GET'} {executed.get('url') or ''}".strip()
+    else:
+        test_source = "candidate_template" if plan else ""
+        test_tool = str(plan.get("tool") or "")
+        test_command = ""
     return {
         "finding_id": getattr(finding, "finding_id", "") or "",
         "title": str(getattr(finding, "title", "") or ""),
@@ -2601,9 +2617,14 @@ def _candidate_finding_row(
         "description": _finding_description(finding, response_language),
         "impact": _model_text(finding, "impact"),
         "poc": _finding_poc_from_host_validation(finding, host_validation_findings),
-        "repro": str((getattr(finding, "validation_plan", None) or {}).get("command") or ""),
-        "test_tool": str((getattr(finding, "validation_plan", None) or {}).get("tool") or ""),
-        "test_command": str((getattr(finding, "validation_plan", None) or {}).get("command") or ""),
+        "repro": test_command,
+        "test_tool": test_tool,
+        "test_command": test_command,
+        # A reader must be able to tell the two apart; the front end labels `test_source`.
+        "test_source": test_source,
+        "test_suggestion": str(plan.get("command") or ""),
+        "test_suggestion_tool": str(plan.get("tool") or ""),
+        "test_evidence_ref": str(executed.get("evidence_ref") or "") if executed else "",
         "remediation": _model_text(finding, "remediation"),
         "evidence_ids": [ref.evidence_id for ref in (getattr(finding, "evidence_refs", None) or ())],
         "artifact_uris": [ref.artifact_uri for ref in (getattr(finding, "evidence_refs", None) or ()) if ref.artifact_uri],
@@ -2613,6 +2634,50 @@ def _candidate_finding_row(
 
 
 _LOOKS_NUMERIC = re.compile(r"^\d{1,2}(?:\.\d+)?$")
+
+
+#: The experiment the proof loop actually ran, recorded with its plan and its answer.
+_EXPERIMENT_EVENT_TYPE = "agent_runtime.obligation_experiment"
+
+
+def _executed_experiment_index(events: Iterable[Any]) -> dict[str, dict[str, Any]]:
+    """Normalised target -> the experiment this run actually executed for it.
+
+    The report printed the *candidate* command template as the reproduction step, so a reader
+    could not tell "this is what ran" from "this is what somebody would run".  What ran is
+    recorded (``agent_runtime.obligation_experiment``: the plan plus the answer it produced),
+    so the report cites that, and the template stays where it belongs -- a labelled
+    suggestion, not a reproduction.
+    """
+
+    index: dict[str, dict[str, Any]] = {}
+    for event in events or ():
+        event_type = str(
+            getattr(event, "event_type", "")
+            or (event.get("event_type") if isinstance(event, Mapping) else "")
+            or ""
+        )
+        if event_type != _EXPERIMENT_EVENT_TYPE:
+            continue
+        payload = (
+            getattr(event, "payload", None) if not isinstance(event, Mapping) else event.get("payload")
+        )
+        if not isinstance(payload, Mapping):
+            continue
+        plan = payload.get("plan") if isinstance(payload.get("plan"), Mapping) else {}
+        observation = payload.get("observation") if isinstance(payload.get("observation"), Mapping) else {}
+        url = str(plan.get("url") or payload.get("unit") or "").strip()
+        key = _normalized_report_url(url)
+        if not key:
+            continue
+        index[key] = {
+            "method": str(plan.get("method") or "").strip().upper(),
+            "url": url,
+            "status": observation.get("status"),
+            "evidence_ref": str(payload.get("evidence_ref") or ""),
+            "claim_class": str(payload.get("claim_class") or ""),
+        }
+    return index
 
 
 def _stated_cvss(row: Mapping[str, Any]) -> tuple[float | None, str]:
@@ -3266,6 +3331,7 @@ def _vulnerability_findings_section(
     host_validation_findings: tuple[dict[str, Any], ...],
     response_language: ResponseLanguage = "en-US",
     auth_gated_paths: frozenset[str] = frozenset(),
+    experiments: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> ReportSection:
     zh = response_language == "zh-CN"
     # A finding's identity is (category family, normalised target, channel) --
@@ -3350,7 +3416,9 @@ def _vulnerability_findings_section(
                 path = normalized
             if path in auth_gated_paths:
                 continue
-        row = _candidate_finding_row(finding, response_language, host_validation_findings)
+        row = _candidate_finding_row(
+            finding, response_language, host_validation_findings, experiments
+        )
         row = _deterministic_observation_verdict(row)
         instance_key = _finding_instance_key(
             url=url,
