@@ -4375,8 +4375,6 @@ def _derive_blockers(
     # selected those Web/domain assets for Stage 2 handoff.
     if missing_assessment and selected_assets:
         blockers.append("approved_assets_missing_web_assessment_coverage")
-    if selected_target_ids and not host_runs:
-        blockers.append("host_runs_not_prepared_for_selected_targets")
     return tuple(blockers)
 
 
@@ -4389,8 +4387,6 @@ def _next_action(
     if blockers:
         if "approved_assets_missing_web_assessment_coverage" in blockers:
             return "Probe approved Web/domain assets missing latest Web assessment coverage, or choose explicit IP/service targets for direct Host review."
-        if "host_runs_not_prepared_for_selected_targets" in blockers:
-            return "Prepare isolated Host Pentest runs from the selected targets."
     node_actions = {
         "operator_intake": "Plan or commit an operator intake request, then discover candidate assets.",
         "scope_confirmation": "Confirm the immutable root scope, risk mode and quotas.",

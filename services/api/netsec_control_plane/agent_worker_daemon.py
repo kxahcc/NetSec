@@ -2699,11 +2699,22 @@ def _rows_latest_activity(rows: list[dict[str, Any]]) -> float:
 
 
 def _row_structurally_finished(row: dict[str, Any]) -> bool:
-    """True when the engagement row shows every Host run terminal.
+    """True when the engagement row shows nothing left for the daemon to advance.
 
     A structurally finished project must never be auto-advanced, auto-retried
     or re-probed by the daemon.  Operator actions (continue/fork/retry from the
     Web) prepare a new Host run first, which makes the row non-finished again.
+
+    Two shapes are terminal, and both matter:
+
+    * every Host run reached a terminal state (the disposal-lane shape), and
+    * the graph reached its own terminal role and the close gate let it (the shape a run
+      takes when its obligations were proved without the lane at all).
+
+    The second was missing, so a run with no Host runs could never be structurally
+    finished: measured on the 2026-09-18 stage-boundary run, ``graph_run=completed`` with
+    the report written and ``open=0`` on the ledger, while the pool kept advancing
+    generations until it was stopped by hand (C68).
     """
     phase = str(row.get("current_phase") or "").strip()
     metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
@@ -2711,9 +2722,13 @@ def _row_structurally_finished(row: dict[str, Any]) -> bool:
     running = safe_int(metrics.get("running_host_run_count"), default=0)
     prepared = safe_int(metrics.get("prepared_host_run_count"), default=0)
     completed = safe_int(metrics.get("completed_host_run_count"), default=0)
+    if running:
+        return False
+    if str(metrics.get("latest_graph_run_status") or "").strip() == "completed":
+        return True
     if host_run_count <= 0:
         return False
-    return phase == "host_run_review" and running == 0 and prepared == 0 and completed == host_run_count
+    return phase == "host_run_review" and prepared == 0 and completed == host_run_count
 
 
 def _runtime_tasks_cleanly_terminal(tasks: Any) -> bool:

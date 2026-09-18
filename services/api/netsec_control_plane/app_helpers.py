@@ -12217,6 +12217,24 @@ def _store_flow_state_cache(engagement_id: str, signature: str, result: FlowStat
             for key in list(_flow_state_cache)[:32]:
                 _flow_state_cache.pop(key, None)
 
+def _latest_graph_run_status(events: tuple[AgentEvent, ...]) -> str:
+    """The status of the last graph generation this engagement recorded ("" if none).
+
+    The daemon's job is to stop advancing a run that has nothing left to advance, and the
+    graph's own terminal role is the one place that knows.  Read from the stream the
+    engagement list already loads, so the daemon gets the answer without a second source.
+    """
+
+    for event in reversed(tuple(events or ())):
+        if getattr(event, "event_type", "") != "agent_framework.graph_run":
+            continue
+        payload = getattr(event, "payload", None)
+        status = str((payload or {}).get("status") or "").strip()
+        if status:
+            return status
+    return ""
+
+
 def _build_flow_state(
     engagement_id: str,
     *,
@@ -12396,6 +12414,10 @@ def _build_flow_state(
             # mistaken for the other.
             "evidence_accepted_leveled_count": _evidence_lifecycle.get("accepted_leveled", 0),
             "host_run_count": len(host_runs),
+            # The graph's own last word, straight from the event stream: a run can be
+            # terminal without ever entering the disposal lane, and the daemon reads this
+            # to stop advancing a run that has nothing left to advance (C68).
+            "latest_graph_run_status": _latest_graph_run_status(events),
             "prepared_host_run_count": len(prepared_runs),
             "running_host_run_count": len(running_runs),
             "paused_host_run_count": len(paused_runs),
