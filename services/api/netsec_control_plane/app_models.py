@@ -1406,6 +1406,13 @@ class AsmDepthViewResponse(BaseModel):
     # engagement (the asset page rendered "读取测绘深度失败").  The Web panel
     # reads `depth_status` directly, so the field is part of the contract.
     depth_status: str = "pending"
+    # The same drift happened again with these two: ``build_asm_depth_view`` has
+    # published them since F49/F51 (a stalled ladder must say who stopped it, and a
+    # re-dispatched ladder is a fact, not something to infer from task history), and
+    # the strict model refused them, so every ``GET /asm-depth`` answered 500.
+    # A reading the builder publishes belongs in the contract that carries it.
+    redispatch_count: int = Field(default=0, ge=0)
+    stall: dict[str, Any] = Field(default_factory=dict)
     gates_without_evidence: tuple[str, ...] = Field(default_factory=tuple)
     endpoint_coverage: dict[str, Any] = Field(default_factory=dict)
     intensity: str = ""

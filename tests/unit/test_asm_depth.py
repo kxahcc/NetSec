@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from netsec_control_plane.asm_depth import (
     ASM_DEPTH_GATES,
-    ASM_LANES,
     ASM_MAX_RUN_AGENTS,
     ASM_STAGE_NODES,
     AssetObservation,
@@ -25,6 +24,27 @@ def test_asm_run_agent_count_is_capped_at_eight() -> None:
     assert asm_run_agent_count(3) == 3
     assert asm_run_agent_count(8) == ASM_MAX_RUN_AGENTS
     assert asm_run_agent_count(64) == ASM_MAX_RUN_AGENTS
+
+
+def test_the_depth_view_the_builder_publishes_fits_the_contract_that_carries_it() -> None:
+    """The read model and its response model must agree on the key set.
+
+    Twice now the builder grew a key the `extra="forbid"` response model did not
+    declare (`depth_status`, then `redispatch_count` / `stall`), and because the route
+    validates the model on the way out, `GET /engagements/{id}/asm-depth` answered 500
+    for *every* engagement while the asset page showed "读取测绘深度失败"。 A key set
+    check finds that class of drift in the build rather than in a live run.
+    """
+
+    from netsec_control_plane.app_models import AsmDepthViewResponse
+
+    view = build_asm_depth_view(engagement_id="eng-depth-contract", events=())
+    published = set(view)
+    declared = set(AsmDepthViewResponse.model_fields)
+
+    assert published <= declared, f"builder publishes keys the response model refuses: {sorted(published - declared)}"
+    # Non-vacuity: the check is only meaningful because the builder does publish keys.
+    assert published
 
 
 def test_single_url_stays_direct_and_skips_asn_expansion() -> None:
