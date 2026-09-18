@@ -63,7 +63,7 @@ from .tool_capabilities import (
     stable_tool_catalog_enabled,
 )
 from .worker_pool_runner import UrlLibJsonHttpClient
-from .runner_tool_mixins import _TestIdentityToolMixin, _AgentGraphToolMixin, _InteractionToolMixin, _AttackChainToolMixin, _KnowledgeToolMixin, _ToolInspectionMixin, _OnlineSearchMixin, _WebTrafficToolMixin, _BrowserSessionToolMixin, _PocToolMixin, _CveToolMixin, _GovernanceToolMixin, _SpaSnapshotToolMixin, _ZapToolMixin, _ApiContractToolMixin, _SelfBuiltToolMixin, _ExternalMcpToolMixin
+from .runner_tool_mixins import _Stage1PrioritisationToolMixin, _TestIdentityToolMixin, _AgentGraphToolMixin, _InteractionToolMixin, _AttackChainToolMixin, _KnowledgeToolMixin, _ToolInspectionMixin, _OnlineSearchMixin, _WebTrafficToolMixin, _BrowserSessionToolMixin, _PocToolMixin, _CveToolMixin, _GovernanceToolMixin, _SpaSnapshotToolMixin, _ZapToolMixin, _ApiContractToolMixin, _SelfBuiltToolMixin, _ExternalMcpToolMixin
 from .runner_helpers import (
     AGENT_GRAPH_TOOL_IDS,
     API_CONTRACT_TOOL_IDS,
@@ -3694,6 +3694,7 @@ def _replay_approved_tool_actions(
 
 class _TaskToolRuntime(
     _TestIdentityToolMixin,
+    _Stage1PrioritisationToolMixin,
     _AgentGraphToolMixin,
     _InteractionToolMixin,
     _AttackChainToolMixin,
@@ -4114,6 +4115,8 @@ class _TaskToolRuntime(
             return self._call_test_identity_read(arguments)
         if tool_id == "test_identity_register":
             return self._call_test_identity_register(arguments)
+        if tool_id == "stage1_prioritisation":
+            return self._call_stage1_prioritisation(arguments)
         if tool_id in {"tool_search", "tool_detail"}:
             catalog_result = self._inspect_control_plane_tools(tool_id, arguments)
             if catalog_result is not None:

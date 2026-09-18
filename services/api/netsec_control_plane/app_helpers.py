@@ -1267,6 +1267,9 @@ def _build_stage1_recommendations(
     store: ControlPlaneStore,
     engagement_id: str,
 ) -> Stage1RecommendationResponse:
+    from .stage1_prioritisation import latest_prioritisation
+
+    decided = latest_prioritisation(store.list_events(engagement_id))
     assets = tuple(
         asset
         for asset in store.list_assets(engagement_id)
@@ -1307,11 +1310,16 @@ def _build_stage1_recommendations(
             value=row[3].value,
             asset_type=row[3].asset_type.value,
             attention_score=row[0],
-            attention_level="high" if row[0] >= 4 else "mid" if row[0] >= 2 else "low",
+            attention_level=(
+                str(decided[row[3].asset_id].priority)  # model judgement wins
+                if row[3].asset_id in decided
+                else "high" if row[0] >= 4 else "mid" if row[0] >= 2 else "low"
+            ),
             live_service_count=row[1],
             reasons=tuple(
                 reason
                 for reason in (
+                    *((decided[row[3].asset_id].reason,) if row[3].asset_id in decided else ()),
                     *(
                         f"risk_flag:{flag}"
                         for flag in sorted(row[3].risk_flags)[:3]
@@ -1320,6 +1328,11 @@ def _build_stage1_recommendations(
                     *sorted(row[4]),
                 )
                 if reason
+            ),
+            source="model" if row[3].asset_id in decided else "rule-fallback",
+            reason=(decided[row[3].asset_id].reason if row[3].asset_id in decided else ""),
+            evidence_ref_count=(
+                len(decided[row[3].asset_id].evidence_refs) if row[3].asset_id in decided else 0
             ),
         )
         for row in rows[:10]
@@ -1666,6 +1679,10 @@ def _build_stage1_correlations(
         )
 
     candidate_paths: list[Stage1CandidatePath] = []
+    from .stage1_prioritisation import latest_prioritisation
+
+    # The agent may name a unit by asset id, finding id or URL; one lookup table serves all three.
+    decided_by_unit = latest_prioritisation(store.list_events(engagement_id))
     if assessment is not None:
         for finding in assessment.candidate_findings:
             if not (finding.url and finding.channel_type):
@@ -1677,6 +1694,11 @@ def _build_stage1_correlations(
                 continue
             asset = by_id[asset_id]
             plan = finding.validation_plan or {}
+            decided = (
+                decided_by_unit.get(finding.finding_id)
+                or decided_by_unit.get(str(finding.url or ""))
+                or decided_by_unit.get(asset_id)
+            )
             candidate_paths.append(
                 Stage1CandidatePath(
                     path_id=f"path:{finding.finding_id}",
@@ -1687,9 +1709,18 @@ def _build_stage1_correlations(
                     finding_id=finding.finding_id,
                     finding_title=finding.title,
                     url=finding.url,
-                    validation_tool=str(plan.get("tool") or ""),
-                    gate=str(plan.get("gate") or ""),
+                    # How to validate a finding is a strategy decision: when the mapping agent
+                    # recorded its own plan, that is what the console shows; otherwise the
+                    # platform's fixed mapping answers and the reading says so.
+                    validation_tool=(
+                        "、".join(decided.validation_tools)
+                        if decided is not None and decided.validation_tools
+                        else str(plan.get("tool") or "")
+                    ),
+                    gate=(decided.validation_gate if decided is not None and decided.validation_gate else str(plan.get("gate") or "")),
                     attention_score=_asset_attention_score(asset),
+                    source="model" if decided is not None else "rule-fallback",
+                    validation_rationale=(decided.validation_rationale if decided is not None else ""),
                 )
             )
     return Stage1CorrelationResponse(

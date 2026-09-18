@@ -686,6 +686,10 @@ def _required_tool_ids(agent_role: str, current_phase: str, worker_kind: str = "
                 "naabu_top_ports",
                 "whatweb_fingerprint",
                 "test_identity_read",
+                # Recording the agent's own priority for what it mapped: without it on the
+                # surface the console can only ever publish the platform's rule ordering, which
+                # is exactly the state C.46 exists to end.
+                "stage1_prioritisation",
             )
         if current_phase in {"web_attack_channel_review", "web_existence_validation", "web_access_validation"}:
             return (

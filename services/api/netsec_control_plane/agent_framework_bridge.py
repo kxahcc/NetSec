@@ -2522,7 +2522,11 @@ def _task_specs_for_graph_node(
                     objective=(
                         "Read the deterministic Web surface seed, then adaptively probe/verify approved Web assets: "
                         "diagnose tool failures, choose safe per-target parameters, discover candidate endpoints/channels, "
-                        "and emit asset confidence plus template-out findings grounded in evidence refs."
+                        "and emit asset confidence plus template-out findings grounded in evidence refs. "
+                        "Then record your own priority for what you found with stage1_prioritisation: for each unit "
+                        "worth testing, say high/medium/low, why, which evidence ids support that, and how you would "
+                        "validate it. The console publishes your priority as the model decision; if you do not record "
+                        "one, it can only publish the platform's rule ordering and will label it as such."
                     ),
                     target_asset_ids=llm_web_target_ids,
                     status="ready",

@@ -84,6 +84,10 @@ type Stage1RecommendationItem = {
   attention_level: string;
   live_service_count: number;
   reasons: string[];
+  /** "model" = the mapping agent decided this priority; "rule-fallback" = the platform's rules. */
+  source?: string;
+  reason?: string;
+  evidence_ref_count?: number;
 };
 
 type Stage1ClusterItem = {
@@ -107,6 +111,8 @@ type Stage1PathItem = {
   validation_tool: string;
   gate: string;
   attention_score: number;
+  source?: string;
+  validation_rationale?: string;
 };
 
 type TestIdentityRow = {
@@ -1247,6 +1253,11 @@ export function AssetsPage({
     setAssetPage(1);
   };
   const [recommendations, setRecommendations] = useState<Stage1RecommendationItem[]>([]);
+  // The model's own priority, when it recorded one.  Everything else on this page that shows a
+  // priority falls back to the platform's rules *and says so* (C.46).
+  const modelPriorityByAsset = new Map(
+    recommendations.filter((item) => item.source === "model").map((item) => [item.asset_id, item]),
+  );
   useEffect(() => {
     if (!engagementId) {
       setRecommendations([]);
@@ -2067,11 +2078,24 @@ export function AssetsPage({
                         <Badge tone={assetStatusTone(displayStatus)}>{assetStatusLabel(displayStatus, L)}</Badge>
                       </td>
                       <td>
-                        <Tooltip title={L("generated.attentionScoreHint", { value1: attentionScore })}>
-                          <Badge tone={attentionTone(attention === "high" ? 4 : attention === "mid" ? 2 : 0)}>
-                            {attention === "high" ? L("generated.riskHigh") : attention === "mid" ? L("generated.riskMedium") : L("generated.riskLow")}
-                          </Badge>
-                        </Tooltip>
+                        {(() => {
+                          const decided = modelPriorityByAsset.get(asset.asset_id);
+                          const level = decided ? decided.attention_level : attention;
+                          return (
+                            <Tooltip
+                              title={
+                                decided
+                                  ? L("generated.attentionFromModel", { value1: decided.reason || "" })
+                                  : L("generated.attentionFromRules", { value1: attentionScore })
+                              }
+                            >
+                              <Badge tone={attentionTone(level === "high" ? 4 : level === "mid" ? 2 : 0)}>
+                                {level === "high" ? L("generated.riskHigh") : level === "mid" ? L("generated.riskMedium") : L("generated.riskLow")}
+                                {decided ? null : <span className="muted"> · {L("generated.ruleTag")}</span>}
+                              </Badge>
+                            </Tooltip>
+                          );
+                        })()}
                       </td>
                       <td>
                         <Badge tone={coverageTone(asset.web_coverage)}>
@@ -2178,13 +2202,17 @@ export function AssetsPage({
                 ) : null}
                 {recommendation.reasons.length ? (
                   <span className="recommendation-reasons">
-                    {L("generated.recommendationReasonPrefix")}
-                    {recommendation.reasons
-                      .slice(0, 4)
-                      .map((reason) => recommendationReasonLabel(reason, L))
-                      .join(" · ")}
+                    {recommendation.source === "model" && recommendation.reason
+                      ? L("generated.attentionFromModel", { value1: recommendation.reason })
+                      : `${L("generated.recommendationReasonPrefix")}${recommendation.reasons
+                          .slice(0, 4)
+                          .map((reason) => recommendationReasonLabel(reason, L))
+                          .join(" · ")}`}
                   </span>
                 ) : null}
+                <Badge tone={recommendation.source === "model" ? "ok" : "neutral"}>
+                  {recommendation.source === "model" ? L("generated.sourceModel") : L("generated.sourceRules")}
+                </Badge>
               </span>
             ))}
             <Button
@@ -2390,6 +2418,11 @@ export function AssetsPage({
                               <Badge tone="neutral">{pathGateLabel(path.gate, L)}</Badge>
                             </Tooltip>
                           ) : null}
+                          {/* How to validate is a strategy decision, so the reader must be able to
+                              tell the model's plan from the platform's fixed mapping (C.46). */}
+                          <Badge tone={path.source === "model" ? "ok" : "neutral"}>
+                            {path.source === "model" ? L("generated.sourceModel") : L("generated.sourceRules")}
+                          </Badge>
                           <span className="muted">{compact(path.url, 72)}</span>
                         </li>
                       ))}

@@ -1641,6 +1641,49 @@ tools:
     output_parser: credential_candidate_parser
     notes: Internal planning tool. Returns bounded anonymous/default/configured credential references and budgets; it never exposes secret values or executes target authentication.
 
+  - id: stage1_prioritisation
+    binary: internal
+    category: test_identity
+    phases: [web_enumeration, vulnerability_hypothesis, validation, report]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 30
+    input_schema:
+      items:
+        type: array
+        items:
+          type: object
+          properties:
+            unit:
+              type: string
+              description: asset id, finding id or URL this priority is about
+            priority:
+              type: string
+              description: high, medium or low
+            reason:
+              type: string
+              description: one operator-readable sentence saying why, resting on the evidence below
+            evidence_refs:
+              type: array
+              items:
+                type: string
+              description: evidence ids that support the reason; an unsupported priority is refused
+            validation:
+              type: object
+              properties:
+                tools:
+                  type: array
+                  items:
+                    type: string
+                gate:
+                  type: string
+                rationale:
+                  type: string
+          required: [unit, priority, reason, evidence_refs]
+      reason: required_text
+    output_parser: generic_command_summary
+    notes: Record this agent own priority for the mapping surface - which unit to test first, why, on which evidence, and how it would validate the finding. The platform refuses an item whose reason says nothing, whose evidence id does not exist, whose tool is not installed, or whose gate is outside the allowed set, and returns those reasons so the agent can correct them. A reading with no recorded priority is published as the platform rule ordering, labelled as such.
+
   - id: test_identity_read
     binary: internal
     category: test_identity

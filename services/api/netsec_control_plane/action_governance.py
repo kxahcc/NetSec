@@ -228,6 +228,7 @@ _READ_TOOLS = frozenset(
         "interaction_poll",
         "online_search",
         "test_identity_read",
+        "stage1_prioritisation",
         "agent_view_graph",
         "browser_session_list",
         "poc_contract_list",

@@ -403,6 +403,12 @@ class Stage1Recommendation(BaseModel):
     attention_level: Literal["low", "mid", "high"]
     live_service_count: int = Field(default=0, ge=0)
     reasons: tuple[str, ...] = Field(default_factory=tuple)
+    #: Who decided this priority: the mapping agent ("model") or the platform's rules
+    #: ("rule-fallback").  A rule answer must be labelled as such (C.46).
+    source: Literal["model", "rule-fallback"] = "rule-fallback"
+    #: The model's own sentence, when it gave one.
+    reason: str = ""
+    evidence_ref_count: int = Field(default=0, ge=0)
 
 class Stage1RecommendationResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -435,6 +441,8 @@ class Stage1CandidatePath(BaseModel):
     validation_tool: str = Field(default="")
     gate: str = Field(default="")
     attention_score: int = Field(default=0, ge=0)
+    source: Literal["model", "rule-fallback"] = "rule-fallback"
+    validation_rationale: str = ""
 
 class Stage1AttackPathView(BaseModel):
     model_config = ConfigDict(extra="forbid")

@@ -54,6 +54,91 @@ def _tool_index_row(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+class _Stage1PrioritisationToolMixin:
+    """The mapping agent records its own priority (C.46).
+
+    The platform used to answer "test this first" with a weight table.  This tool is how the
+    model says it instead: a priority, a reason, the evidence that reason rests on, and how it
+    would validate the finding.  Refusals come back as observations, not exceptions, so the
+    agent can correct an item and try again -- that is the loop, not a one-shot.
+    """
+
+    def _call_stage1_prioritisation(self, arguments: dict[str, Any]) -> Any:
+        items = arguments.get("items")
+        if not isinstance(items, list) or not items:
+            return self._synthetic_result(
+                tool_id="stage1_prioritisation",
+                status="invalid_arguments",
+                summary=_localized(
+                    self.envelope,
+                    "stage1_prioritisation 需要 items（每条含 unit/priority/reason/evidence_refs）。",
+                    "stage1_prioritisation needs items (each with unit/priority/reason/evidence_refs).",
+                ),
+                stdout={"error": "items_required"},
+                stderr="items_required",
+                command=("control-plane", "stage1/prioritisation:record"),
+                request_arguments=arguments,
+            )
+        try:
+            payload = self.client.post_json(
+                f"/engagements/{quote(self.config.engagement_id, safe='')}/stage1/prioritisation:record",
+                {
+                    "actor_id": self.config.actor_id,
+                    "items": items,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - surface as an observation.
+            return self._synthetic_result(
+                tool_id="stage1_prioritisation",
+                status="failed",
+                summary=_localized(
+                    self.envelope,
+                    f"记录测绘优先级失败：{type(exc).__name__}: {_safe_worker_error_message(exc)}",
+                    f"recording the mapping priority failed: {type(exc).__name__}: {_safe_worker_error_message(exc)}",
+                ),
+                stdout={"error": _safe_worker_error_message(exc)},
+                stderr=str(exc),
+                command=("control-plane", "stage1/prioritisation:record"),
+                request_arguments=arguments,
+            )
+        accepted = int(payload.get("accepted") or 0)
+        rejected = payload.get("rejected") if isinstance(payload.get("rejected"), list) else []
+        if rejected:
+            # The refusals are the useful part: each one names the item and why it was not
+            # accepted, so the agent can fix the reason / evidence id / tool / gate.
+            detail = "；".join(
+                f"{str(row.get('unit') or '(no unit)')}: {str(row.get('reason') or '')}"
+                for row in rejected[:5]
+                if isinstance(row, dict)
+            )
+            return self._synthetic_result(
+                tool_id="stage1_prioritisation",
+                status="partial" if accepted else "invalid_arguments",
+                summary=_localized(
+                    self.envelope,
+                    f"记录了 {accepted} 条优先级，{len(rejected)} 条被拒：{detail}",
+                    f"recorded {accepted} priorit(ies); {len(rejected)} refused: {detail}",
+                ),
+                stdout={"accepted": accepted, "rejected": rejected},
+                stderr="",
+                command=("control-plane", "stage1/prioritisation:record"),
+                request_arguments=arguments,
+            )
+        return self._synthetic_result(
+            tool_id="stage1_prioritisation",
+            status="success",
+            summary=_localized(
+                self.envelope,
+                f"已记录 {accepted} 条测绘优先级（控制台会按模型判定显示）。",
+                f"Recorded {accepted} mapping priorit(ies); the console shows them as model decisions.",
+            ),
+            stdout={"accepted": accepted, "rejected": []},
+            stderr="",
+            command=("control-plane", "stage1/prioritisation:record"),
+            request_arguments=arguments,
+        )
+
+
 class _TestIdentityToolMixin:
     def _call_test_identity_read(self, arguments: dict[str, Any]) -> Any:
         identity_id = str(arguments.get("identity_id") or "").strip()
