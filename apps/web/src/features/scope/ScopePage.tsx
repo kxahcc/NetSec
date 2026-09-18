@@ -451,6 +451,9 @@ export function ScopePage({
             )}
           </Panel>
           <Panel title={L("generated.runtimeQuotas")} eyebrow={L("generated.activeProbingLimits")} span="span-5">
+            {/* The panel is a set of per-activity ceilings, not one "active probing" number:
+                each row caps how much of that kind of work this project may do. */}
+            <p className="muted">{L("scope.quotaHint")}</p>
             <Form layout="vertical" component="div" className="settings-antd-form">
               <div className="quota-grid antd-form-grid">
                 {quotaKeys.map((key) => (
