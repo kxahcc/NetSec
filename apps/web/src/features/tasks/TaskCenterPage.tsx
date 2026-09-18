@@ -294,24 +294,43 @@ export function TaskCenterPage({
 
   function handleDeleteProject(engagement: EngagementSummary) {
     Modal.confirm({
-      title: L("scope.deleteProject"),
+      title: L("generated.deleteProjectConfirmTitle"),
       content: `${engagement.engagement_id} (${projectDisplayTitle(engagement)})`,
       okButtonProps: { danger: true },
       okText: L("generated.delete"),
       cancelText: L("generated.cancel.68f563da"),
-      onOk: () => {
-        const queryKey = ["netsec", "engagements"] as const;
-        queryClient.setQueryData<{ engagements?: EngagementSummary[] }>(queryKey, (current) => ({
-          engagements: (current?.engagements || []).filter((item) => item.engagement_id !== engagement.engagement_id),
-        }));
-        void api.deleteEngagement(engagement.engagement_id)
-          .catch(() => message.error(L("generated.deleteConversationFailed")))
-          .finally(() => {
-            void queryClient.invalidateQueries({ queryKey: ["netsec", "engagements"] });
-            onRefresh();
-          });
-      },
+      onOk: () => handleDeleteProjectConfirmed(engagement),
     });
+  }
+
+  function handleCancelProject(engagement: EngagementSummary) {
+    // Cancelling is the broadest stop this console offers: it pauses every conversation of
+    // the project and holds them until the project is restored, so it asks first -- the same
+    // courtesy deleting and archiving already give.
+    Modal.confirm({
+      title: L("generated.cancelProjectConfirmTitle"),
+      content: L("generated.cancelProjectConfirmBody"),
+      okText: L("generated.cancelProject"),
+      cancelText: L("generated.cancel.68f563da"),
+      onOk: () =>
+        runAction(
+          () => onControlProjectLifecycle(engagement.engagement_id, "cancel"),
+          L("generated.cancelProjectFailed"),
+        ),
+    });
+  }
+
+  function handleDeleteProjectConfirmed(engagement: EngagementSummary) {
+    const queryKey = ["netsec", "engagements"] as const;
+    queryClient.setQueryData<{ engagements?: EngagementSummary[] }>(queryKey, (current) => ({
+      engagements: (current?.engagements || []).filter((item) => item.engagement_id !== engagement.engagement_id),
+    }));
+    void api.deleteEngagement(engagement.engagement_id)
+      .catch(() => message.error(L("generated.deleteConversationFailed")))
+      .finally(() => {
+        void queryClient.invalidateQueries({ queryKey: ["netsec", "engagements"] });
+        onRefresh();
+      });
   }
 
   return (
@@ -454,12 +473,7 @@ export function TaskCenterPage({
                       ) : (
                         <Button
                           icon={<PauseOutlined />}
-                          onClick={() =>
-                            runAction(
-                              () => onControlProjectLifecycle(activeProject.engagement_id, "cancel"),
-                              L("generated.cancelProjectFailed"),
-                            )
-                          }
+                          onClick={() => handleCancelProject(activeProject)}
                         >
                           {L("generated.cancelProject")}
                         </Button>
