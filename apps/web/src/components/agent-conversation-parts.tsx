@@ -75,13 +75,15 @@ export function humanizeRepairAction(value: string, L: PartLocalizer): string {
   if (dictMatch?.groups) {
     const key = dictMatch.groups.key;
     const body = dictMatch.groups.body.replace(/['"]?\s*,\s*['"]?[a-z_]+['"]?\s*:\s*/gi, " · ").replace(/['"]+$/g, "");
-    const label = REPAIR_VERBS[key] ? L(`conv.repairVerb.${key}`) : key.replace(/_/g, " ");
+    // An unmapped verb is machine vocabulary: print the body, never the token.  (A mapped verb
+    // whose copy is missing is a build failure -- see scripts/check-conversation-copy.mjs.)
+    const label = REPAIR_VERBS[key] ? L(`conv.repairVerb.${key}`) : "";
     return `${label}：${trimTail(body, 120)}`;
   }
   const verbMatch = /^(?<verb>[a-z_]+):(?<body>.+)$/i.exec(text);
   if (verbMatch?.groups) {
     const verb = verbMatch.groups.verb;
-    const label = REPAIR_VERBS[verb] ? L(`conv.repairVerb.${verb}`) : verb.replace(/_/g, " ");
+    const label = REPAIR_VERBS[verb] ? L(`conv.repairVerb.${verb}`) : "";
     return `${label}：${trimTail(verbMatch.groups.body.replace(/_/g, " "), 120)}`;
   }
   return trimTail(text, 140);

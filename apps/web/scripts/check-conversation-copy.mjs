@@ -48,6 +48,31 @@ if (!whitelistBlock) {
 }
 
 // User-facing body sanitising must exist and stay wired into the turn builder.
+// Every repair verb the conversation can label needs copy in both languages.  The label is
+// built by interpolation (`conv.repairVerb.${verb}`), so a missing key is not caught by the
+// i18n scan -- it renders as the key itself (measured 2026-09-19: `conv.repairVerb.action：…`
+// reached the screen).
+const generatedPath = path.join(webRoot, "src", "locales", "generated.ts");
+const generatedSource = fs.readFileSync(generatedPath, "utf8");
+const partsSource = fs.readFileSync(
+  path.join(webRoot, "src", "components", "agent-conversation-parts.tsx"),
+  "utf8",
+);
+const repairVerbs = [
+  ...new Set(
+    [...(partsSource.match(/const REPAIR_VERBS[\s\S]*?\n\};/)?.[0] || "").matchAll(/^\s{2}([a-z_]+):/gm)].map(
+      (match) => match[1],
+    ),
+  ),
+];
+if (!repairVerbs.length) failures.push("agent-conversation-parts.tsx: no repair verbs found; this check would pass vacuously");
+for (const verb of repairVerbs) {
+  const occurrences = generatedSource.split(`"conv.repairVerb.${verb}"`).length - 1;
+  if (occurrences < 2) {
+    failures.push(`generated.ts: conv.repairVerb.${verb} needs copy in both locales (found ${occurrences})`);
+  }
+}
+
 if (!/function sanitizeConversationText/.test(turnsSource)) {
   failures.push("agent-conversation-turns.tsx: sanitizeConversationText() missing");
 }
