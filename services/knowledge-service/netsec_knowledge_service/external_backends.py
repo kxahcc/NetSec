@@ -748,7 +748,12 @@ class Neo4jKnowledgeGraph:
                     "MATCH path = (start)-[rel:ASSET_RELATION|ASSET_HOSTS_SERVICE|ASSET_HAS_FINDING"
                     f"|ASSET_IN_PATH|RELATES_TO*1..{hop_limit}]-(other) "
                     "UNWIND relationships(path) AS relationship "
-                    "RETURN DISTINCT relationship",
+                    # The endpoint nodes have to be returned explicitly: a node reached through
+                    # `relationship.start_node` is a stub with no properties, so every endpoint
+                    # label came back empty (and, before the display fallback was hardened, as a
+                    # raw Neo4j element id).
+                    "RETURN DISTINCT relationship, "
+                    "startNode(relationship) AS from_node, endNode(relationship) AS to_node",
                     engagement_id=engagement_id,
                     asset_ids=list(asset_ids),
                 )
@@ -757,8 +762,10 @@ class Neo4jKnowledgeGraph:
                 for record in edge_result:
                     relationship = record["relationship"]
                     edge_type = str(relationship.type)
-                    start = _node_id_value(relationship.start_node)
-                    end = _node_id_value(relationship.end_node)
+                    from_node = record["from_node"]
+                    to_node = record["to_node"]
+                    start = _node_id_value(from_node)
+                    end = _node_id_value(to_node)
                     key = (edge_type, start, end)
                     if key in seen_edges:
                         continue
@@ -767,11 +774,11 @@ class Neo4jKnowledgeGraph:
                         {
                             "type": edge_type,
                             "start": start,
-                            "start_label": str(list(relationship.start_node.labels)[0] if relationship.start_node.labels else ""),
-                            "start_value": _node_display_value(relationship.start_node),
+                            "start_label": str(list(from_node.labels)[0] if from_node.labels else ""),
+                            "start_value": _node_display_value(from_node),
                             "end": end,
-                            "end_label": str(list(relationship.end_node.labels)[0] if relationship.end_node.labels else ""),
-                            "end_value": _node_display_value(relationship.end_node),
+                            "end_label": str(list(to_node.labels)[0] if to_node.labels else ""),
+                            "end_value": _node_display_value(to_node),
                         }
                     )
         finally:
