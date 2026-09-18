@@ -62,7 +62,10 @@ def register_engagement_lifecycle_routes(
             paused.append(session_id)
         return tuple(paused)
 
-    @app.post("/engagements/{engagement_id}:cancel", include_in_schema=False)
+    # The action sits under a sub-path on purpose: a bare `/engagements/{id}:cancel` is
+    # matched by `GET /engagements/{engagement_id}` first (the id greedily swallows
+    # `:cancel`), so the request never reaches this handler.
+    @app.post("/engagements/{engagement_id}/lifecycle:cancel", include_in_schema=False)
     def cancel_engagement(
         engagement_id: str,
         request: EngagementLifecycleRequest,
@@ -96,7 +99,7 @@ def register_engagement_lifecycle_routes(
             "lifecycle": lifecycle_reading(active_store.list_events(engagement_id)),
         }
 
-    @app.post("/engagements/{engagement_id}:restore", include_in_schema=False)
+    @app.post("/engagements/{engagement_id}/lifecycle:restore", include_in_schema=False)
     def restore_engagement(
         engagement_id: str,
         request: EngagementLifecycleRequest,

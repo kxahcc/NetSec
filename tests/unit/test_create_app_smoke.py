@@ -50,8 +50,8 @@ _CRITICAL_PATHS = (
     # The disposal view's one source: the recorded obligation ledger.
     "/engagements/{engagement_id}/obligations",
     # The project-level stop and its way back.
-    "/engagements/{engagement_id}:cancel",
-    "/engagements/{engagement_id}:restore",
+    "/engagements/{engagement_id}/lifecycle:cancel",
+    "/engagements/{engagement_id}/lifecycle:restore",
 )
 
 
