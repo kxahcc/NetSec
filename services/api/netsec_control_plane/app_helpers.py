@@ -1496,13 +1496,38 @@ def _build_stage1_correlations(
     assessment = store.get_web_assessment(engagement_id)
     observations = assessment.web_surface.service_observations if assessment is not None else ()
     web_asset_by_host = {
-        asset.value.lower(): asset.asset_id
+        str(asset.value or "").strip().lower(): asset.asset_id
         for asset in assets
         if asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
     }
+    # A URL asset's value is "http://host:port/", but every caller looks it up by *host* (from an
+    # observation or a finding URL), so the plain value map never matched a URL-typed asset --
+    # and a single-URL engagement is exactly the case where the correlation section then looked
+    # empty no matter how many findings the run produced.  Index the parsed host and the
+    # host:port as well.
+    web_asset_by_endpoint: dict[tuple[str, str], str] = {}
+    for asset in assets:
+        if asset.asset_type not in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}:
+            continue
+        raw = str(asset.value or "").strip().lower()
+        if not raw:
+            continue
+        parsed = urlparse(raw if "://" in raw else f"http://{raw}")
+        host = str(parsed.hostname or "").lower()
+        if not host:
+            continue
+        port = str(parsed.port or (443 if parsed.scheme == "https" else 80))
+        web_asset_by_host.setdefault(host, asset.asset_id)
+        web_asset_by_endpoint.setdefault((host, port), asset.asset_id)
 
-    def asset_id_for_host(host: str) -> str | None:
+    def asset_id_for_host(host: str, port: int | str | None = None) -> str | None:
         normalized = str(host or "").lower()
+        if not normalized:
+            return None
+        if port is not None and str(port):
+            matched = web_asset_by_endpoint.get((normalized, str(port)))
+            if matched:
+                return matched
         return web_asset_by_host.get(normalized)
 
     resolved_ip: dict[str, str] = {}
@@ -1553,7 +1578,7 @@ def _build_stage1_correlations(
 
     tech_groups: dict[str, list[str]] = {}
     for observation in observations:
-        asset_id = asset_id_for_host(observation.host)
+        asset_id = asset_id_for_host(observation.host, observation.port)
         if asset_id is None:
             continue
         for technology in observation.technologies:
@@ -1610,7 +1635,7 @@ def _build_stage1_correlations(
         "upload": [],
     }
     for observation in observations:
-        asset_id = asset_id_for_host(observation.host)
+        asset_id = asset_id_for_host(observation.host, observation.port)
         if asset_id is None:
             continue
         lowered_url = str(observation.url or "").lower()
@@ -1642,8 +1667,9 @@ def _build_stage1_correlations(
         for finding in assessment.candidate_findings:
             if not (finding.url and finding.channel_type):
                 continue
-            host = str(finding.url.split("://")[-1].split("/")[0].split(":")[0]).lower()
-            asset_id = web_asset_by_host.get(host)
+            parsed_finding_url = urlparse(str(finding.url))
+            host = str(parsed_finding_url.hostname or "").lower()
+            asset_id = asset_id_for_host(host, parsed_finding_url.port)
             if asset_id is None:
                 continue
             asset = by_id[asset_id]
