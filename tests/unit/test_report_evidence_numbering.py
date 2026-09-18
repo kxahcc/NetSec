@@ -188,6 +188,26 @@ def test_a_mission_view_must_be_handed_the_engagement_map() -> None:
     assert handed.evidence_number_map == whole
 
 
+def test_a_citation_the_platform_does_not_know_is_not_vouched_for() -> None:
+    """The index lists evidence; an id the map does not know is not evidence.
+
+    Such a token used to be given a fresh number and published as an index row, so the index
+    vouched for a citation nobody can resolve (measured 2026-09-19: every results report cited
+    ``…_nuclei``, an id the nuclei parser invented until ``3fee2d48``).
+    """
+
+    unresolved = "evidence_web_surface_aaaa1111bbbb2222cccc3333_asset_url_1_nuclei"
+    lines = ["A row cites an id nobody recorded.", "", f"Raw: {unresolved}"]
+    report = _report(number_map={REAL_ID: 17})
+
+    rendered = "\n".join(reporting._with_evidence_index(list(lines), report))
+
+    body, _, index = rendered.partition("## Evidence index")
+    assert unresolved in body, "the body keeps what the row actually cited"
+    assert unresolved not in index, "the index must not vouch for it"
+    assert "Evidence 18" not in rendered, rendered
+
+
 def test_a_report_builds_when_the_flow_carries_no_metrics() -> None:
     """``channel_level_*`` defaults to the counts, never to ``None``.
 

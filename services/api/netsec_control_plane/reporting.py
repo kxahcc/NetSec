@@ -5347,18 +5347,20 @@ def _with_evidence_index(
     if not number_of:
         for section in report.sections:
             number_of.update(_evidence_numbering(section))
-    remaining = [
-        token for token in dict.fromkeys(_EVIDENCE_TOKEN_RE.findall(text)) if token not in number_of
-    ]
-    if not number_of and not remaining:
+    # Only the platform's own evidence is numbered, and only it is listed.  An id-shaped token
+    # the map does not know is not evidence -- it is a citation nobody can resolve -- so it stays
+    # as it was written in the body and never enters the index.  (Measured 2026-09-19: every
+    # results report cited ``…_nuclei``, an id the nuclei parser invented before `3fee2d48`; it
+    # was given a fresh number and published as an index row, i.e. the index vouched for it.)
+    if not number_of:
         return lines
-    for offset, token in enumerate(remaining, start=len(number_of) + 1):
-        number_of[token] = offset
     zh = report.response_language == "zh-CN"
     order = list(number_of)
     text = _EVIDENCE_TOKEN_RE.sub(
         lambda match: (
-            f"证据 {number_of[match.group(0)]}" if zh else f"Evidence {number_of[match.group(0)]}"
+            (f"证据 {number_of[match.group(0)]}" if zh else f"Evidence {number_of[match.group(0)]}")
+            if match.group(0) in number_of
+            else match.group(0)
         ),
         text,
     )
