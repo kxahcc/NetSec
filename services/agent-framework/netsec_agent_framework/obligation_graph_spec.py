@@ -308,16 +308,33 @@ def _obligations_remain_open(state: Any) -> bool:
     return total > 0 and open_count > 0
 
 
+def _enumeration_recorded(state: Any) -> bool:
+    """True once `enumerate` has actually run (C65).
+
+    ``enumerate`` writes this marker through every node handler, so both the compiled
+    graph and the deterministic walk see it.  It is the difference between "no obligations
+    because nothing has looked yet" and "no obligations because looking found nothing" --
+    the first is a reason to look, the second is a terminal fact.
+    """
+
+    marker = _state_metadata(state).get("obligation_enumeration")
+    return bool(isinstance(marker, Mapping) and marker.get("recorded"))
+
+
 def _all_obligations_terminal(state: Any) -> bool:
     total, open_count = obligation_progress(state)
-    # A ledger with nothing in it is not a closed run: the denominator is zero, so
-    # every rate derived from it is vacuous.  That case has its own condition below.
-    return total > 0 and open_count == 0
+    if total > 0 and open_count == 0:
+        return True
+    # A ledger with nothing in it is not a closed run *before* anything looked: the
+    # denominator is zero, so every rate derived from it is vacuous.  After enumeration it
+    # is a terminal fact, and the run ends with the gap named (the close gate says which)
+    # instead of cycling until the caller's node budget runs out.
+    return total == 0 and _enumeration_recorded(state)
 
 
 def _obligations_empty_needs_enumeration(state: Any) -> bool:
     total, _ = obligation_progress(state)
-    return total == 0
+    return total == 0 and not _enumeration_recorded(state)
 
 
 #: Condition name -> evaluation.  The spec declares the names; this table says what

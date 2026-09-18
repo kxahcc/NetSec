@@ -13,6 +13,7 @@ from .graph_semantics import build_node_patch
 from .graph_spec import canonical_graph_spec
 from .langgraph_backend import NetSecV2GraphState, NodeHandler, langgraph_state_to_global_state
 from .models import AgentGraphNode
+from .obligation_graph_spec import ENUMERATE
 from .obligation_role_dispatch import dispatch_target
 from .state import NetSecAgentGlobalState
 
@@ -343,6 +344,19 @@ def _service_node_handler(
         )
         visited = [*state.get("visited_nodes", []), node_id]
         patch["visited_nodes"] = visited
+        if node_id == ENUMERATE:
+            # C65: "nothing enumerated yet" and "enumerated and found nothing" are
+            # different facts, and the graph has to tell them apart to stop looking.
+            # Without this marker an empty ledger sends `decide` back to `enumerate`
+            # forever, bounded only by the caller's node budget -- a run that ends on a
+            # timeout instead of on a reason.
+            patch["metadata"] = {
+                **(patch.get("metadata") or {}),
+                "obligation_enumeration": {
+                    "recorded": True,
+                    "enumerate_visits": visited.count(ENUMERATE),
+                },
+            }
         if progress_refresher is not None:
             patch = _apply_progress_refresh(
                 patch,

@@ -8275,16 +8275,14 @@ def test_engagement_graph_production_handlers_hold_host_evidence_and_skill_tasks
     # gate, which is the guarantee this architecture adds -- a mapping result cannot move
     # into disposal without the operator's choice.  (Handler ids are the dispatch seam's
     # vocabulary; C63 collapses it into the graph's roles.)
-    assert handled_nodes == {"web_surface_assessment"}
-    # C65 reproduction: this fixture records a web assessment but no *observation* the
-    # obligation ledger can derive a unit from, so the ledger stays empty -- and an empty
-    # ledger is not "nothing to decide", it means nothing has been enumerated yet, so the
-    # graph goes back to `enumerate`.  With nothing to enumerate it cycles until the node
-    # budget runs out and the run ends `blocked`.  That is the honest reading today; the
-    # fix (a named stall instead of a budget timeout) is C65.
+    assert handled_nodes == {"web_surface_assessment", "report_recovery"}
     node_sequence = [item["node_id"] for item in graph_run["node_runs"]]
-    assert node_sequence[:3] == ["enumerate", "decide", "enumerate"]
+    # C65: an empty ledger *after* enumeration is a terminal fact, not a reason to look
+    # again -- so this generation ends at `close` and says why, instead of cycling
+    # `enumerate -> decide -> enumerate` until the node budget runs out.
+    assert node_sequence == ["enumerate", "decide", "close"]
     assert graph_run["status"] == "blocked"
+    assert "obligation_ledger_empty_after_enumeration" in graph_run["final_state"]["blockers"]
 
 
 def test_host_evidence_lifecycle_keeps_judge_and_skill_inputs_bound_to_one_run() -> None:

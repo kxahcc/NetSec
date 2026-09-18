@@ -63,8 +63,34 @@ def compare_spec_to_compiled(spec: AgentGraphSpec, compiled: Any) -> tuple[str, 
         issues.append(f"node set mismatch: spec-only={sorted(spec_nodes - compiled_nodes)} compiled-only={sorted(compiled_nodes - spec_nodes)}")
     if spec_plain != compiled_plain:
         issues.append(f"plain edge mismatch: spec-only={sorted(spec_plain - compiled_plain)} compiled-only={sorted(compiled_plain - spec_plain)}")
-    if spec_conditional != compiled_conditional:
-        issues.append(f"conditional edge mismatch: spec-only={sorted(spec_conditional - compiled_conditional)} compiled-only={sorted(compiled_conditional - spec_conditional)}")
+    from .graph_semantics import graph_router_for  # noqa: PLC0415 - graph_semantics imports this module
+
+    if graph_router_for(spec) is None:
+        # This graph is compiled *from its condition names*: each one is looked up in the
+        # compiler's route table, so a renamed condition is a different branch and the
+        # names have to match.
+        if spec_conditional != compiled_conditional:
+            issues.append(f"conditional edge mismatch: spec-only={sorted(spec_conditional - compiled_conditional)} compiled-only={sorted(compiled_conditional - spec_conditional)}")
+        return tuple(issues)
+
+    # A router-driven graph the compiler reaches through one route function.  LangGraph
+    # then records its branches as (source, target) pairs without the spec's condition
+    # names, and a ``Send`` fan-out arrives as a conditional edge as well -- so comparing
+    # *names* here would report every branch as missing, and a comparison loosened to
+    # ignore them would pass a graph whose branches were replaced.  What is compared is
+    # the transitions the graph can actually make.
+    expected = {(source, target) for source, target, _ in spec_conditional} | {
+        (edge.source, "__end__" if target == "END" else target)
+        for edge in spec.edges
+        if edge.framework_target == "langgraph_send"
+        for target in (tuple(edge.fanout_targets) or (edge.target,))
+    }
+    actual = {(source, target) for source, target, _ in compiled_conditional}
+    if expected != actual:
+        issues.append(
+            "conditional transition mismatch: spec-only="
+            f"{sorted(expected - actual)} compiled-only={sorted(actual - expected)}"
+        )
     return tuple(issues)
 
 

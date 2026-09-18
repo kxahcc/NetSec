@@ -1293,6 +1293,17 @@ def _with_obligation_close_gate(
         if gate.get("ready"):
             return result
         blockers = tuple(result.blockers or ()) + ("obligation_ledger_not_closed",)
+        # C65: an empty ledger *after* enumeration is a terminal fact with a name, not a
+        # run that keeps looking until its node budget runs out.  The name says which of
+        # the two empty-ledger cases this is, so the operator can act on it.
+        marker = (getattr(global_state, "metadata", None) or {}).get("obligation_enumeration")
+        empty_after_enumeration = bool(
+            gate.get("obligations_empty")
+            and isinstance(marker, Mapping)
+            and marker.get("recorded")
+        )
+        if empty_after_enumeration:
+            blockers = (*blockers, "obligation_ledger_empty_after_enumeration")
         state_patch = dict(getattr(result, "state_patch", None) or {})
         state_patch["metadata"] = {
             **(state_patch.get("metadata") or {}),
@@ -1301,6 +1312,7 @@ def _with_obligation_close_gate(
                 "gaps": list(gate.get("gaps") or ())[:20],
                 "summary": gate.get("summary") or {},
                 "obligations_empty": bool(gate.get("obligations_empty")),
+                "empty_after_enumeration": empty_after_enumeration,
             },
         }
         return result.model_copy(

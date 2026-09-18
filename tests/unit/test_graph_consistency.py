@@ -65,19 +65,16 @@ def test_a_dead_declaration_and_an_unknown_source_kind_are_reported():
     assert any("telepathy" in issue for issue in issues), issues
 
 def test_global_spec_matches_compiled_graph():
-    """The compiled graph reaches exactly the nodes and transitions the spec declares.
+    """The compiled graph is the spec's graph -- branches included.
 
     The obligation graph routes every branch through one router function, so LangGraph
     records its conditional edges as ``(source, target)`` pairs without the spec's
-    condition labels.  Comparing the *labels* (which is how the methodology graph was
-    checked, one edge per condition) is C64; what this pins is that the compiled graph
-    cannot gain or lose a transition the spec does not declare.
+    condition labels, and a ``Send`` fan-out arrives as a conditional edge as well.
+    ``compare_spec_to_compiled`` now reads both shapes (C64, 2026-09-18); before that it
+    compared names only, which for this graph meant the check passed while comparing
+    nothing.
     """
 
-    from netsec_agent_framework.graph_consistency import (
-        compiled_graph_outline,
-        spec_graph_outline,
-    )
     from netsec_agent_framework.graph_consistency import compare_spec_to_compiled
     from netsec_agent_framework.langgraph_backend import compile_netsec_v2_langgraph, build_netsec_dry_run_node_handlers
     try:
@@ -87,27 +84,27 @@ def test_global_spec_matches_compiled_graph():
             return
         raise
     spec = canonical_graph_spec()
-    spec_nodes, spec_plain, spec_conditional = spec_graph_outline(spec)
-    compiled_nodes, compiled_plain, compiled_conditional = compiled_graph_outline(compiled)
 
-    assert spec_nodes == compiled_nodes
-    assert spec_plain == compiled_plain
-    # LangGraph records a ``Send`` fan-out as a conditional edge, so the spec's send
-    # edges have to be read as conditional too -- the one thing the shared checker does
-    # not do yet (C64).
-    expected_conditional = {(source, target) for source, target, _ in spec_conditional}
-    expected_conditional |= {
-        (edge.source, target)
+    assert compare_spec_to_compiled(spec, compiled) == ()
+
+    # Non-vacuity: a spec that lost a branch has to be caught.  Dropping the
+    # ``decide -> close`` transition is enough -- without it a run whose obligations are
+    # all terminal could not close.
+    from netsec_agent_framework.models import AgentGraphSpec
+
+    branch = next(
+        edge
         for edge in spec.edges
-        if edge.framework_target == "langgraph_send"
-        for target in (tuple(edge.fanout_targets) or (edge.target,))
-    }
-    assert expected_conditional == {
-        (source, target) for source, target, _ in compiled_conditional
-    }
-    # And the shared checker still says exactly which comparison it cannot make here, so
-    # a graph that loses an edge is still caught by it.
-    assert compare_spec_to_compiled(spec, compiled), "C64: condition labels are uncompared"
+        if edge.source == "decide" and edge.target == "close"
+    )
+    trimmed = AgentGraphSpec(
+        **{
+            **spec.model_dump(mode="python"),
+            "edges": tuple(edge for edge in spec.edges if edge is not branch),
+        }
+    )
+    issues = compare_spec_to_compiled(trimmed, compiled)
+    assert any("conditional transition mismatch" in issue for issue in issues), issues
 
 
 def test_host_spec_matches_compiled_graph():
