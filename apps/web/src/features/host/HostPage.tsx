@@ -2,8 +2,14 @@ import { FileTextOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icon
 import { Button, Space } from "antd";
 
 import { ObligationBoard } from "../../components/obligation-board";
+import { HostRunEvidencePanel } from "../../components/host-run-evidence";
+import { HostRunRecoveryPanel } from "../../components/host-run-recovery";
 import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
 import { WorkspaceOverview } from "../../components/product-workspace";
+import type { ComponentProps } from "react";
+
+type RunRecoveryPanelProps = ComponentProps<typeof HostRunRecoveryPanel>;
+type HostRunEvidencePanelProps = ComponentProps<typeof HostRunEvidencePanel>;
 
 export function HostPage({
   L,
@@ -18,6 +24,8 @@ export function HostPage({
   onOpenSettings,
   onOpenReports,
   onRefresh,
+  hostEvidenceProps,
+  runRecoveryProps,
   selectedMissionId,
   onSelectMission,
   onSelectEngagement,
@@ -35,6 +43,8 @@ export function HostPage({
   onOpenSettings: () => void;
   onOpenReports: () => void;
   onRefresh: () => void;
+  hostEvidenceProps: HostRunEvidencePanelProps;
+  runRecoveryProps: RunRecoveryPanelProps;
   selectedMissionId: string;
   onSelectMission: (mission: { mission_id: string; mission_type: string; title: string; engagement_id?: string; primary_conversation_id?: string }) => void;
   onSelectEngagement: (engagementId: string) => void;
@@ -82,6 +92,8 @@ export function HostPage({
           standard (progressive disclosure, ids behind tooltips, sentences for empty
           states) is the one this page has to meet. */}
       <ObligationBoard engagementId={engagementId} onOpenCockpit={onOpenCockpit} />
+      <HostRunEvidencePanel {...hostEvidenceProps} />
+      <HostRunRecoveryPanel {...runRecoveryProps} />
     </>
   );
 }

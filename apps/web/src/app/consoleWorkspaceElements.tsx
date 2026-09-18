@@ -546,6 +546,36 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
             }
           }, L("generated.refreshHostFailed"))
         }
+        hostEvidenceProps={{
+          selectedHostRun: ctx.selectedHostRun,
+          artifacts: ctx.selectedHostEvidenceArtifacts,
+          artifactCounts: ctx.selectedHostEvidenceArtifactCounts,
+          hostEvidenceSyncs: ctx.hostEvidenceSyncs,
+          selectedSyncId: ctx.selectedHostEvidenceSyncId,
+          setSelectedSyncId: ctx.setSelectedHostEvidenceSyncId,
+          selectedSyncDetail: ctx.selectedHostEvidenceSyncDetail,
+          syncHostRunEvidence: ctx.syncHostRunEvidence,
+          runAction,
+        }}
+        runRecoveryProps={{
+          hostRunRecovery: ctx.hostRunRecovery,
+          hostRunTargetLabel,
+          tokenText,
+          llmBudgetTone,
+          llmRouteLabel,
+          latestRecapHeadline,
+          memoryNames,
+          recoveryCheckpointInput: ctx.recoveryCheckpointInput,
+          setRecoveryCheckpointInput: ctx.setRecoveryCheckpointInput,
+          prepareResumeHostRun: ctx.prepareResumeHostRun,
+          syncHostRunEvidence: ctx.syncHostRunEvidence,
+          selectedHostRun: ctx.selectedHostRun,
+          selectedHostRunId: ctx.selectedHostRunId,
+          cancelHostRun: ctx.cancelHostRun,
+          TERMINAL_HOST_RUN_STATUSES,
+          recoveryNotice: ctx.recoveryNotice,
+          runAction,
+        }}
       />
     ),
     reports: (
