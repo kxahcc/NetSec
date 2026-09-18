@@ -168,3 +168,70 @@ def test_an_observation_row_does_not_owe_a_class() -> None:
     assert summary["dialect_by_field"]["class"]["missing"] == 0
     assert summary["dialect_by_field"]["class"]["not_applicable"] == 1
     assert "class:alias=0/missing=0/n_a=1" in summary["dialect_readable"]
+
+
+def _row(rows: list[dict]) -> tuple:
+    from types import SimpleNamespace
+
+    return (
+        SimpleNamespace(
+            event_type="agent_runtime.tool_loop_turn_recorded",
+            payload={"metadata": {"evidence_judgements": rows}},
+        ),
+    )
+
+
+def test_an_observation_row_does_not_owe_a_verdict_either() -> None:
+    """F116 (2026-09-18): the mirror of F79, for the status field.
+
+    The controlled run's ``dialect`` read ``rows=121 illegal=36``, and 18 of those 36
+    were rows shaped like ``{"claim": "Target HTTP service and login wall exist and are
+    reachable", "shape": "response_bound", "claim_kind": "observation", ...}`` -- every
+    one an observation.  "The login wall exists" has no verdict *by design*, so
+    counting it as unreadable made the reading say the model could not speak the
+    contract when the row was exactly what the contract asks observations to be.
+    """
+
+    summary = summarize_dialect(
+        _row(
+            [
+                {
+                    "claim": "Target HTTP service and login wall exist and are reachable",
+                    "shape": "response_bound",
+                    "confidence": "high",
+                    "evidence_refs": ["ev_tool_1"],
+                    "information_source": "observation",
+                    "claim_kind": "observation",
+                }
+            ]
+        )
+    )
+
+    assert summary["dialect_by_field"]["status"]["not_applicable"] == 1
+    assert summary["dialect_by_field"]["status"]["missing"] == 0
+    assert summary["dialect_rows_illegal"] == 0
+
+
+def test_a_finding_that_forgot_its_verdict_is_still_illegal() -> None:
+    """The exception is the observation, not the missing word.
+
+    ``information_source`` is defaulted to ``observation`` on every row by the
+    normaliser, so keying the exception on it would legalise any row at all.  A row
+    that claims a vulnerability class and states no verdict is still unreadable.
+    """
+
+    summary = summarize_dialect(
+        _row(
+            [
+                {
+                    "claim": "The id parameter looks injectable",
+                    "category": "sqli",
+                    "evidence_refs": ["ev_tool_1"],
+                    "information_source": "observation",
+                }
+            ]
+        )
+    )
+
+    assert summary["dialect_by_field"]["status"]["missing"] == 1
+    assert summary["dialect_rows_illegal"] == 1

@@ -4886,33 +4886,23 @@ def _normalize_worker_kind_contract(
         )
         missing_refs = tuple(ref for ref in expected_refs if ref not in returned_refs)
         if state.status == "completed" and missing_refs:
-            # Evidence Judge must never block the flow over missing per-ref
-            # judgements: the safe default is "not promoted".  Auto-fill
-            # un-judged refs with needs_evidence and continue; explicit
-            # judgements for the rest are still honored.
-            auto_judgements = tuple(
-                {
-                    "evidence_id": ref,
-                    "status": "needs_evidence",
-                    "verdict": "needs_evidence",
-                    "information_source": "observation",
-                    "level": "needs_evidence",
-                    "reason": "auto: no explicit judgement provided; evidence stays un-promoted",
-                    "confidence": 0.0,
-                }
-                for ref in missing_refs
-            )
-            state.evidence_judgements = (*state.evidence_judgements, *auto_judgements)
-            state.metadata["judge_auto_filled_refs"] = list(missing_refs)
+            # Un-judged evidence stays un-promoted -- but the platform does not write
+            # the verdict for the model.  It used to append a fabricated
+            # ``needs_evidence`` row per un-judged ref, which reported a decision
+            # nobody made and was the only supplier of the ``judgement_auto_filled``
+            # count (measured 2026-09-18: nine such rows per run).  The gap is named
+            # instead, and the absence of a verdict already means "not promoted", so
+            # no gate is weakened by dropping the rows.
+            state.metadata["judge_unjudged_refs"] = list(missing_refs)
             state.summary = _localized(
                 envelope,
-                f"Evidence Judge 对 {len(expected_refs)} 条输入证据中的 {len(missing_refs)} 条未显式判定，已按 needs_evidence 安全默认补齐（不升级任何证据）。",
-                f"Evidence Judge left {len(missing_refs)} of {len(expected_refs)} input evidence refs un-judged; auto-filled as needs_evidence (no promotion).",
+                f"Evidence Judge 对 {len(expected_refs)} 条输入证据中的 {len(missing_refs)} 条没有给判定；这些证据保持未升级（平台不代写判定）。",
+                f"Evidence Judge gave no verdict for {len(missing_refs)} of {len(expected_refs)} input evidence refs; they stay un-promoted (the platform does not write the verdict).",
             )
             state.next_action = _localized(
                 envelope,
-                "后续在证据更充分时可重新提交显式判定。",
-                "Explicit judgements can be re-submitted later when evidence is stronger.",
+                "请模型对这些证据补一次显式判定（必要时先读取证据），再决定是否升级。",
+                "Ask the model for an explicit verdict on those refs (reading the evidence first), then decide promotion.",
             )
             state.repair_actions = list(
                 _dedupe_strings((*state.repair_actions, "judge_remaining_refs_explicitly_if_more_evidence"))

@@ -2294,14 +2294,21 @@ def test_evidence_judge_requires_one_structured_judgement_per_input_ref() -> Non
         },
     )
 
-    # Missing per-ref judgements are safe-defaulted to needs_evidence instead
-    # of deferring the flow: un-judged evidence stays un-promoted.
+    # Missing per-ref judgements do not defer the flow -- un-judged evidence stays
+    # un-promoted -- but the platform no longer writes the verdict itself.  It used to
+    # append a fabricated needs_evidence row per un-judged ref, which reported a
+    # decision nobody made (measured 2026-09-18: nine such rows per run, and they were
+    # the only supplier of the "judgement_auto_filled" count).
     assert normalized["status"] == "completed"
     assert normalized["blocker"] == ""
-    assert normalized["metadata"]["judge_auto_filled_refs"] == ["ev-input-2"]
+    assert normalized["metadata"]["judge_unjudged_refs"] == ["ev-input-2"]
     assert normalized["repair_actions"] == ("judge_remaining_refs_explicitly_if_more_evidence",)
-    assert any(
-        judgement.get("evidence_id") == "ev-input-2" and judgement.get("verdict") == "needs_evidence"
+    assert not any(
+        str(judgement.get("reason") or "").startswith("auto:")
+        for judgement in normalized["evidence_judgements"]
+    ), "the platform must not write a verdict the model did not give"
+    assert not any(
+        judgement.get("evidence_id") == "ev-input-2"
         for judgement in normalized["evidence_judgements"]
     )
 

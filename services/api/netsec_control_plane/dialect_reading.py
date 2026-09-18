@@ -34,6 +34,17 @@ FIELD_KEYS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 )
 
 
+def _declares_observation(row: Mapping[str, Any]) -> bool:
+    """True when the row says what it is: a fact, not a verdict.
+
+    Only ``claim_kind``/``kind`` counts.  ``information_source`` must not be read here:
+    the normaliser defaults it to ``observation`` on *every* row, so keying on it would
+    legalise a finding that simply forgot to state its verdict (F116).
+    """
+
+    return str(row.get("claim_kind") or row.get("kind") or "").strip().lower() == "observation"
+
+
 def _iter_rows(events: Iterable[Any]) -> Iterable[Mapping[str, Any]]:
     """Every judgement-ish row the ledger would try to read."""
 
@@ -129,6 +140,15 @@ def summarize_dialect(events: Iterable[Any]) -> dict[str, Any]:
                             used_aliases.get("declared_by_registration", 0) + 1
                         )
                         continue
+                if field == "status" and _declares_observation(row):
+                    # F116 (2026-09-18): the mirror of F79.  A row that declares itself
+                    # an observation states a fact ("the login wall exists and answers"),
+                    # so it has no verdict by design.  Counting those as unreadable made
+                    # the reading say the model could not speak the contract -- measured
+                    # on the controlled run, 18 of 36 illegal rows were exactly this,
+                    # and every one was an observation row.
+                    per_field[field]["not_applicable"] += 1
+                    continue
                 per_field[field]["missing"] += 1
                 if field in {"id", "status"}:
                     illegal = True
