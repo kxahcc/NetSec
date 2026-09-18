@@ -1056,6 +1056,18 @@ export const api = {
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/test-identities`),
   engagementAnalytics: (engagementId: string, stage = "all") =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/analytics?stage=${encodeURIComponent(stage)}`),
+  // The project-level stop and its way back: cancelling pauses every conversation of the
+  // project and blocks resuming until it is restored.
+  cancelEngagementLifecycle: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/lifecycle:cancel`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  restoreEngagementLifecycle: (engagementId: string, body: unknown) =>
+    requestJson(`/engagements/${encodeURIComponent(engagementId)}/lifecycle:restore`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   engagementSpans: (engagementId: string, runId = "", executionId = "") =>
     requestJson(
       `/engagements/${encodeURIComponent(engagementId)}/spans${

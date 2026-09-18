@@ -425,6 +425,8 @@ export interface EngagementSummary extends EngagementResponse {
   current_phase: string;
   ready_for_handoff: boolean;
   metrics: Record<string, string | number | boolean>;
+  /** The project's own lifecycle decision (cancelled projects cannot be resumed). */
+  cancelled?: boolean;
 }
 
 export interface OperatorIntakeTarget {

@@ -1,4 +1,5 @@
 import type { AppWorkspaceRouteElements } from "./routes";
+import { api } from "../api";
 import type { WorkspaceId } from "../product/workspaces";
 import type { Locale } from "../i18n";
 import { conversationRecordProductTitle } from "../product/mission-presentation";
@@ -400,6 +401,25 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
           }
           return ctx.controlSelectedRuntimeSession(action, "", "", session.session_id);
         }}
+        onControlProjectLifecycle={(engagementId, action) =>
+          ctx.currentEngagementId && engagementId === ctx.currentEngagementId
+            ? runAction(
+                async () => {
+                  await (action === "cancel"
+                    ? api.cancelEngagementLifecycle(engagementId, {
+                        actor_id: "operator",
+                        reason: "cancelled from the task centre",
+                      })
+                    : api.restoreEngagementLifecycle(engagementId, {
+                        actor_id: "operator",
+                        reason: "restored from the task centre",
+                      }));
+                  await ctx.refreshEngagement(engagementId);
+                },
+                L("generated.cancelProjectFailed"),
+              )
+            : Promise.resolve()
+        }
         runAction={runAction}
         shortStatusLabel={ctx.shortStatusLabel}
         sessionCockpitProps={{

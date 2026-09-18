@@ -79,6 +79,11 @@ interface TaskCenterPageProps {
     mission: Mission,
     action: "pause" | "continue",
   ) => Promise<unknown> | unknown;
+  /** Cancel or restore the whole project (its conversations stop and stay stopped). */
+  onControlProjectLifecycle: (
+    engagementId: string,
+    action: "cancel" | "restore",
+  ) => Promise<unknown> | unknown;
   runAction: RunAction;
   shortStatusLabel: (status?: string) => string;
   sessionCockpitProps: SessionCockpitCardProps;
@@ -116,6 +121,7 @@ export function TaskCenterPage({
   onContinueSession,
   onForkSession,
   onControlMissionSession,
+  onControlProjectLifecycle,
   runAction,
   shortStatusLabel,
   sessionCockpitProps,
@@ -425,6 +431,34 @@ export function TaskCenterPage({
                       <Button danger icon={<DeleteOutlined />} onClick={() => handleDeleteProject(activeProject)}>
                         {L("scope.deleteProject")}
                       </Button>
+                      {/* The project-level stop and its way back.  Cancelling pauses every
+                          conversation of the project and blocks resuming until restore --
+                          a different level from a conversation's own pause. */}
+                      {activeProject.cancelled ? (
+                        <Button
+                          icon={<PlayCircleOutlined />}
+                          onClick={() =>
+                            runAction(
+                              () => onControlProjectLifecycle(activeProject.engagement_id, "restore"),
+                              L("generated.restoreProjectFailed"),
+                            )
+                          }
+                        >
+                          {L("generated.restoreProject")}
+                        </Button>
+                      ) : (
+                        <Button
+                          icon={<PauseOutlined />}
+                          onClick={() =>
+                            runAction(
+                              () => onControlProjectLifecycle(activeProject.engagement_id, "cancel"),
+                              L("generated.cancelProjectFailed"),
+                            )
+                          }
+                        >
+                          {L("generated.cancelProject")}
+                        </Button>
+                      )}
                     </Space>
                   </Flex>
                 </Card>
