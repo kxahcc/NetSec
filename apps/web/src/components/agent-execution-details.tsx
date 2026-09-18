@@ -131,7 +131,13 @@ export function ToolTurnDetails({ turn, L }: { turn: AgentToolLoopTurnRecord; L:
         <Space wrap>
           <Typography.Text strong>{compact(toolName(envelope.tool_id ? envelope : call), 56)}</Typography.Text>
           <Tag color={statusColor(status)}>{statusLabel(status, L)}</Tag>
-          {summaryLine ? <Typography.Text type="secondary" ellipsis style={{ maxWidth: 340 }}>{summaryLine}</Typography.Text> : null}
+          {/* A collapsed tool item shows one line by design; the title carries what the line
+              cut off, so reading further does not require expanding it first. */}
+          {summaryLine ? (
+            <Typography.Text type="secondary" ellipsis style={{ maxWidth: 340 }} title={summaryLine}>
+              {summaryLine}
+            </Typography.Text>
+          ) : null}
         </Space>
       ),
       children: (
