@@ -2379,7 +2379,9 @@ export function AssetsPage({
             ) : null}
           </>
         ) : (
-          <Empty>{L("generated.noCorrelationDataYet")}</Empty>
+                  <Empty>
+                    {L("generated.noCorrelationDataYetDetail", { value1: String(approvedCount) })}
+                  </Empty>
         )}
       </AdvancedSection>
 
