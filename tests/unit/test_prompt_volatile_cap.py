@@ -324,8 +324,10 @@ def test_a_tasks_inputs_are_not_part_of_its_output_contract() -> None:
     contract = _node_output_contract(envelope=envelope, task=task)
     split, inputs = _split_contract_inputs(contract)
 
-    # What the run measured, reproduced: inputs in the contract push it over budget.
-    assert _dynamic_block_size(contract) > _VOLATILE_NON_CONTRACT_BUDGET_CHARS - 4_000
+    # The shape of what the run measured: the inputs are the bulk of it, and the contract
+    # the trimmer may not touch is what carries them (C56; C61 then took the guidance out,
+    # so the contract before this split is ~11k rather than the measured 16.5k).
+    assert _dynamic_block_size(contract) > 10_000
     assert sorted(inputs) == ["input_evidence_records", "input_evidence_refs"]
     assert _dynamic_block_size(split) < _VOLATILE_NON_CONTRACT_BUDGET_CHARS
     assert _dynamic_block_size(inputs) > 4_000
@@ -360,3 +362,87 @@ def test_the_assembled_payload_publishes_inputs_beside_the_contract() -> None:
     assert payload["input_evidence_refs"] == whole["input_evidence_refs"]
     assert payload["input_evidence_records"] == whole["input_evidence_records"]
     assert task["metadata"]["input_evidence_refs"][0] in payload["input_evidence_refs"]
+
+
+def test_guidance_is_not_part_of_the_output_contract() -> None:
+    """C61 (2026-09-18): the contract described how to work as well as what to emit.
+
+    ``tool_selection_hints`` was 5,376 characters of advice sitting inside the one block
+    the trimmer may not touch, so the contract read as if forty per cent of it were the
+    output and none of that advice could ever be summarised.  On a judge task with a real
+    surface batch the contract is now 6,727 characters instead of 16,454.
+    """
+
+    from netsec_control_plane.runner_helpers import (
+        TOOL_SELECTION_HINTS,
+        _node_output_contract,
+    )
+
+    envelope, task = _judge_task_with_records()
+    contract = _node_output_contract(envelope=envelope, task=task)
+
+    assert "tool_selection_hints" not in contract
+    assert _dynamic_block_size(_split_contract_inputs(contract)[0]) < 8_000, (
+        "the contract still carries guidance: 16,454 characters was the measured size "
+        "before C61"
+    )
+    # The guidance itself is unchanged -- it moved, it was not deleted.
+    assert TOOL_SELECTION_HINTS["batch_independent_probes"]
+    assert len(TOOL_SELECTION_HINTS) == 9
+
+
+def test_the_model_still_receives_the_guidance() -> None:
+    from netsec_control_plane.runner_helpers import (
+        TOOL_SELECTION_HINTS,
+        _initial_messages_user_payload,
+    )
+
+    envelope, task = _judge_task_with_records()
+    payload = _initial_messages_user_payload(
+        envelope,
+        task,
+        (),
+        (),
+        None,
+        ("status", "summary"),
+        "evidence_judge",
+        False,
+        False,
+    )
+
+    assert payload["tool_selection_hints"] == TOOL_SELECTION_HINTS
+
+
+def test_the_guidance_is_summarised_before_the_tasks_own_inputs() -> None:
+    """Order matters: the advice about the work is not worth more than the work.
+
+    The trimmer reduces the largest value first, and a task's inputs are usually larger
+    than the advice about them -- so without a rank it would summarise *the inputs* to
+    keep the advice, which is exactly backwards.
+    """
+
+    from netsec_control_plane.runner_helpers import (
+        _DYNAMIC_KEY_MAX_CHARS,
+        _TRIMMABLE_FIRST_KEYS,
+    )
+
+    assert "tool_selection_hints" in _TRIMMABLE_FIRST_KEYS
+
+    dynamic = {
+        # Both stay under the per-key cap (4,000 chars), so what decides is the rank and
+        # not the per-value pass -- which is the claim under test.
+        "tool_selection_hints": {f"hint_{index}": "h" * 380 for index in range(8)},
+        "input_evidence_records": [{"evidence_id": f"ev_{i}", "summary": "s" * 250} for i in range(12)],
+    }
+    inputs_chars = _dynamic_block_size(dynamic["input_evidence_records"])
+    hints_chars = _dynamic_block_size(dynamic["tool_selection_hints"])
+    assert hints_chars < _DYNAMIC_KEY_MAX_CHARS and inputs_chars < _DYNAMIC_KEY_MAX_CHARS
+    assert hints_chars < inputs_chars, "size alone would summarise the inputs, not the hints"
+    trimmed, omitted = trim_oversized_dynamic_block(
+        dynamic, budget_chars=inputs_chars + 200, task_label="rank-test"
+    )
+
+    assert "tool_selection_hints" in omitted, "the guidance must be the first thing to go"
+    assert trimmed["input_evidence_records"] == dynamic["input_evidence_records"], (
+        "the task's own inputs must survive while the advice is summarised"
+    )

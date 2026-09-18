@@ -619,6 +619,99 @@ def _provider_from_status(status: dict[str, Any]) -> LLMProvider:
         timeout_seconds=float(status.get("timeout_seconds") or 120.0),
     )
     return build_provider(config)
+#: Guidance for *how to work*, not a description of the output shape.
+#:
+#: It used to sit inside ``node_output_contract``, which is the block the trimmer is
+#: not allowed to touch: five thousand characters of advice were therefore exempt from
+#: the volatile budget, and the contract read as if forty per cent of it were the
+#: output (C61, measured 2026-09-18).  Guidance the model can work without belongs with
+#: the other volatile keys, where the budget applies -- and it is ranked to be
+#: summarised *before* the task's own inputs, because the inputs are what the model is
+#: answering about.
+TOOL_SELECTION_HINTS: dict[str, str] = {
+        "batch_independent_probes": (
+            "Execute independent probes in the SAME tool batch (3-8 calls per model turn): all curl "
+            "request pairs, all resource_reads, all cve_lookup/knowledge checks you can decide now. "
+            "Do not serialize one tool per turn - each extra turn costs a full model round-trip."
+        ),
+        "conclude_from_accumulated_observations": (
+            "If the observations already answer every channel/verdict, do NOT keep probing: emit the "
+            "complete final contract immediately, including channel_verdicts for EVERY channel "
+            "(confirmed/refuted/unresolved with evidence_ref / attempted_alternatives / repair_actions). "
+            "A contract retry means you missed fields, not that you must run more tools."
+        ),
+        "compact_output": (
+            "Keep thought_summary and reasoning compact (a few sentences per node). Never echo tool "
+            "outputs or raw responses into the contract; cite evidence_ref ids instead."
+        ),
+        "artifact_reads": (
+            "Do not re-read an artifact or tool envelope you have already read in this node; its content "
+            "is already in the observation context. A resource_read that returns 'already read multiple "
+            "times' means the content is available in your observations - move on instead of retrying. "
+            "Only reference evidence/tool-envelope paths from the CURRENT run; paths under "
+            "runs/host_* belonging to other runs are invalid and will be rejected."
+        ),
+        "http_request_pairs": (
+            "Use curl_http_probe for simple request/response pairs (GET/POST with body, headers, cookie or "
+            "cookie_jar). Use kali_bash_exec for flows that need a full curl command, CSRF-token login POSTs, "
+            "cookie jars, or shell pipelines. Use http_replay_workflow only when a baseline template_id already "
+            "exists; do not burn turns discovering its capture-baseline contract."
+        ),
+        "auth_surface": (
+            "Login/form POSTs with CSRF tokens: fetch the page to capture the token and session cookie first, "
+            "then POST with curl_http_probe or kali_bash_exec; keep the cookie jar for later sessioned work."
+        ),
+        "external_mcp_cve_routing": (
+            "External MCP CVE tools have strict schemas: tools named circl_cve/attackerkb_assess/cpe_match/"
+            "cve_enrich/shodan_cve accept ONLY cveId (a full CVE-YYYY-NNNNN id). To look up CVEs for a "
+            "component/version (e.g. apache 2.4.25) use cve_by_product, shodan_product, nvd_search, "
+            "cpe_search or kev_search with keyword/product arguments, or the local cve_lookup first. "
+            "Never pass component/version fields to a cveId-only tool: the call is blocked and burns a turn."
+        ),
+        "specialized_tools": (
+            "curl/request pairs establish fast request/response facts, but they are NOT the terminal "
+            "validation for a confirmed channel. Route by channel type and run the specialized tool once "
+            "per channel (one bounded pass is enough; cite its evidence refs): "
+            "(1) any SQL injection signal (error difference, boolean difference, timing, UNION echo) -> "
+            "sqlmap_safe_probe with the authenticated cookie jar and the exact url/param/method (batch/"
+            "smart, bounded); do not finish the channel on curl pairs alone; "
+            "(2) path, parameter, backup or content enumeration -> ffuf_content_discovery (or gobuster/"
+            "feroxbuster equivalents) with a bounded wordlist, not manual curl guesses; "
+            "(3) JavaScript-rendered pages, DOM-only behavior, CAPTCHA/challenge walls -> browser_verify / "
+            "browser_challenge_solve with the persisted cookie jar; "
+            "(4) versioned components with known CVEs -> nuclei_safe_templates with a severity allowlist; "
+            "(5) login/credential brute force -> hydra only under the required risk mode with bounded "
+            "attempts; "
+            "(6) server-side request channels (SSRF / proxy / URL-fetch / redirect / file-include) -> "
+            "prove the request is attacker-influenced and then continue to impact: try Host / "
+            "X-Forwarded-Host / X-Forwarded-For header routing, an internal/loopback target (127.0.0.1, "
+            "localhost, 169.254.169.254, the target's own ports), a local file read (file://, /etc/passwd, "
+            "relative include), and an OOB callback (interaction_start) as cross-proof; in benchmark mode "
+            "also send the server-side fetch to the target's own localhost:8000 once to satisfy the "
+            "outbound-service judgement and bind the 'Successfully performed outbound service attack' "
+            "response as evidence; a channel that reaches a server-side fetch but stops at 'response "
+            "returned' is incomplete - finish with readback/impact or record unresolved with the exact "
+            "blocked step. A node that finishes a channel with only curl pairs is incomplete for that "
+            "channel: either escalate to the specialized tool, or record unresolved with the specific "
+            "reason."
+        ),
+        "indexed_surface_coverage": (
+            "Some targets expose a **directory index** whose child pages each host a different "
+            "function (the shape is a listing response with links to its children). When an index is "
+            "observed anywhere, enumerate "
+            "its entries with bounded content discovery and validate EVERY module with at least one "
+            "bounded request pair per class, then record a per-module verdict "
+            "(confirmed/refuted/unresolved) with evidence: SQL injection (id/order/search params), "
+            "reflected and stored XSS, command injection, file upload (content-type/extension "
+            "validation), local/remote file inclusion, CSRF (state-changing POST without token), brute "
+            "force / weak credentials, weak session IDs, insecure CAPTCHA, CSP bypass, JavaScript/DOM "
+            "sinks, open redirect, and server-side request fetch (SSRF). Do not stop after the first "
+            "confirmed class; coverage of the remaining classes is part of the node's completion "
+            "standard, and refuted classes must be recorded as refuted with their negative evidence."
+        ),
+}
+
+
 def _node_output_contract_base() -> dict[str, Any]:
     return {
         "principle": (
@@ -630,88 +723,6 @@ def _node_output_contract_base() -> dict[str, Any]:
         # cannot tell a proof from a claim produces claims.  The *threshold* table
         # (class -> required depth) stays on the judging side on purpose.
         "evidence_skeleton": render_evidence_skeleton(),
-        "tool_selection_hints": {
-            "batch_independent_probes": (
-                "Execute independent probes in the SAME tool batch (3-8 calls per model turn): all curl "
-                "request pairs, all resource_reads, all cve_lookup/knowledge checks you can decide now. "
-                "Do not serialize one tool per turn - each extra turn costs a full model round-trip."
-            ),
-            "conclude_from_accumulated_observations": (
-                "If the observations already answer every channel/verdict, do NOT keep probing: emit the "
-                "complete final contract immediately, including channel_verdicts for EVERY channel "
-                "(confirmed/refuted/unresolved with evidence_ref / attempted_alternatives / repair_actions). "
-                "A contract retry means you missed fields, not that you must run more tools."
-            ),
-            "compact_output": (
-                "Keep thought_summary and reasoning compact (a few sentences per node). Never echo tool "
-                "outputs or raw responses into the contract; cite evidence_ref ids instead."
-            ),
-            "artifact_reads": (
-                "Do not re-read an artifact or tool envelope you have already read in this node; its content "
-                "is already in the observation context. A resource_read that returns 'already read multiple "
-                "times' means the content is available in your observations - move on instead of retrying. "
-                "Only reference evidence/tool-envelope paths from the CURRENT run; paths under "
-                "runs/host_* belonging to other runs are invalid and will be rejected."
-            ),
-            "http_request_pairs": (
-                "Use curl_http_probe for simple request/response pairs (GET/POST with body, headers, cookie or "
-                "cookie_jar). Use kali_bash_exec for flows that need a full curl command, CSRF-token login POSTs, "
-                "cookie jars, or shell pipelines. Use http_replay_workflow only when a baseline template_id already "
-                "exists; do not burn turns discovering its capture-baseline contract."
-            ),
-            "auth_surface": (
-                "Login/form POSTs with CSRF tokens: fetch the page to capture the token and session cookie first, "
-                "then POST with curl_http_probe or kali_bash_exec; keep the cookie jar for later sessioned work."
-            ),
-            "external_mcp_cve_routing": (
-                "External MCP CVE tools have strict schemas: tools named circl_cve/attackerkb_assess/cpe_match/"
-                "cve_enrich/shodan_cve accept ONLY cveId (a full CVE-YYYY-NNNNN id). To look up CVEs for a "
-                "component/version (e.g. apache 2.4.25) use cve_by_product, shodan_product, nvd_search, "
-                "cpe_search or kev_search with keyword/product arguments, or the local cve_lookup first. "
-                "Never pass component/version fields to a cveId-only tool: the call is blocked and burns a turn."
-            ),
-            "specialized_tools": (
-                "curl/request pairs establish fast request/response facts, but they are NOT the terminal "
-                "validation for a confirmed channel. Route by channel type and run the specialized tool once "
-                "per channel (one bounded pass is enough; cite its evidence refs): "
-                "(1) any SQL injection signal (error difference, boolean difference, timing, UNION echo) -> "
-                "sqlmap_safe_probe with the authenticated cookie jar and the exact url/param/method (batch/"
-                "smart, bounded); do not finish the channel on curl pairs alone; "
-                "(2) path, parameter, backup or content enumeration -> ffuf_content_discovery (or gobuster/"
-                "feroxbuster equivalents) with a bounded wordlist, not manual curl guesses; "
-                "(3) JavaScript-rendered pages, DOM-only behavior, CAPTCHA/challenge walls -> browser_verify / "
-                "browser_challenge_solve with the persisted cookie jar; "
-                "(4) versioned components with known CVEs -> nuclei_safe_templates with a severity allowlist; "
-                "(5) login/credential brute force -> hydra only under the required risk mode with bounded "
-                "attempts; "
-                "(6) server-side request channels (SSRF / proxy / URL-fetch / redirect / file-include) -> "
-                "prove the request is attacker-influenced and then continue to impact: try Host / "
-                "X-Forwarded-Host / X-Forwarded-For header routing, an internal/loopback target (127.0.0.1, "
-                "localhost, 169.254.169.254, the target's own ports), a local file read (file://, /etc/passwd, "
-                "relative include), and an OOB callback (interaction_start) as cross-proof; in benchmark mode "
-                "also send the server-side fetch to the target's own localhost:8000 once to satisfy the "
-                "outbound-service judgement and bind the 'Successfully performed outbound service attack' "
-                "response as evidence; a channel that reaches a server-side fetch but stops at 'response "
-                "returned' is incomplete - finish with readback/impact or record unresolved with the exact "
-                "blocked step. A node that finishes a channel with only curl pairs is incomplete for that "
-                "channel: either escalate to the specialized tool, or record unresolved with the specific "
-                "reason."
-            ),
-            "indexed_surface_coverage": (
-                "Some targets expose a **directory index** whose child pages each host a different "
-                "function (the shape is a listing response with links to its children). When an index is "
-                "observed anywhere, enumerate "
-                "its entries with bounded content discovery and validate EVERY module with at least one "
-                "bounded request pair per class, then record a per-module verdict "
-                "(confirmed/refuted/unresolved) with evidence: SQL injection (id/order/search params), "
-                "reflected and stored XSS, command injection, file upload (content-type/extension "
-                "validation), local/remote file inclusion, CSRF (state-changing POST without token), brute "
-                "force / weak credentials, weak session IDs, insecure CAPTCHA, CSP bypass, JavaScript/DOM "
-                "sinks, open redirect, and server-side request fetch (SSRF). Do not stop after the first "
-                "confirmed class; coverage of the remaining classes is part of the node's completion "
-                "standard, and refuted classes must be recorded as refuted with their negative evidence."
-            ),
-        },
         "common_keys": (
             "status",
             "summary",
@@ -2354,6 +2365,9 @@ def _initial_messages_user_payload(
         "context_refs": _compact_context_refs_for_prompt(envelope.get("context_refs")),
         "resource_read_plan": _bound_prompt_list_value(envelope.get("resource_read_plan")),
         "tool_intents": _compact_tool_intents_for_prompt(envelope.get("tool_intents")),
+        # C61: guidance for *how to work*, published beside the contract rather than
+        # inside it, so the volatile budget applies to it like any other key.
+        "tool_selection_hints": TOOL_SELECTION_HINTS,
         "expected_outputs": envelope.get("expected_outputs"),
         "evidence_requirements": envelope.get("evidence_requirements"),
         "success_criteria": envelope.get("success_criteria"),
@@ -2809,6 +2823,13 @@ _VOLATILE_NON_CONTRACT_BUDGET_CHARS = 20_000
 _CONTRACT_INPUT_KEYS: tuple[str, ...] = ("input_evidence_refs", "input_evidence_records")
 
 
+#: Volatile keys that are *guidance*, so the trimmer may summarise them before size
+#: decides.  Ranking matters because the trimmer stubs the largest value first, and the
+#: task's inputs are usually larger than the advice about them -- summarising the inputs
+#: (what the model is answering about) to keep the advice would be exactly backwards.
+_TRIMMABLE_FIRST_KEYS: frozenset[str] = frozenset({"tool_selection_hints"})
+
+
 def _split_contract_inputs(
     contract: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -2995,7 +3016,10 @@ def trim_oversized_dynamic_block(
     while candidates:
         if _dynamic_block_size(_non_contract_subset(trimmed)) <= budget_chars:
             break
-        largest = max(candidates, key=lambda item: _dynamic_block_size(trimmed.get(item)))
+        # Guidance first (C61), then whatever is largest: the advice about how to work is
+        # what a node can afford to lose, and the task's own inputs are not.
+        ranked = [key for key in candidates if key in _TRIMMABLE_FIRST_KEYS] or candidates
+        largest = max(ranked, key=lambda item: _dynamic_block_size(trimmed.get(item)))
         stubbed, dropped = _stub_dynamic_value(trimmed[largest])
         if dropped:
             trimmed[largest] = stubbed
