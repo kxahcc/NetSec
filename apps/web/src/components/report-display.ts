@@ -73,7 +73,10 @@ function headerize(value: string, L: ReportLocalizer): string {
  * wrapped twice.
  */
 const _CODE_OR_TEXT = /(```[\s\S]*?```|`[^`]*`)/g;
-const _EVIDENCE_CITATION = /(?<!\[)\b(Evidence|证据)\s+(\d+)\b/g;
+// `\b` is a word boundary over ASCII word characters, so it never fires before 证据 -- the
+// Chinese citation was left as plain text while the English one became a link.  Anchor on
+// "not a word character and not an opening bracket" instead.
+const _EVIDENCE_CITATION = /(?<![\w[])(Evidence|证据)\s+(\d+)\b/g;
 
 export function linkEvidenceCitations(markdown: string): string {
   return String(markdown || "")
