@@ -71,6 +71,35 @@ function runtimeModelLabel(value: string | null | undefined, L: (keyOrZh: string
   return label && label !== key ? label : normalized.replace(/[_-]+/g, " ");
 }
 
+/**
+ * Which step a transcript entry happened in.
+ *
+ * Measured on a real run: the recovery payload stamps `step_index` on checkpoint summaries
+ * but leaves it null on all twelve transcript entries, so the panel printed "step not
+ * recorded" beside events that plainly belong to a known step.  The checkpoints carry both
+ * a step and a time, so the entry's own timestamp places it on that timeline -- the number
+ * comes from the payload, it is not invented.
+ */
+function stepAtEntry(
+  entry: { step_index?: number | null; timestamp?: string },
+  checkpoints: Array<{ step_index?: number; created_at?: string }>,
+): number | null {
+  if (typeof entry.step_index === "number") return entry.step_index;
+  const at = Date.parse(String(entry.timestamp || ""));
+  if (Number.isNaN(at)) return null;
+  let step: number | null = null;
+  let latest = Number.NEGATIVE_INFINITY;
+  for (const checkpoint of checkpoints || []) {
+    const when = Date.parse(String(checkpoint.created_at || ""));
+    if (Number.isNaN(when) || when > at) continue;
+    if (when >= latest) {
+      latest = when;
+      if (typeof checkpoint.step_index === "number") step = checkpoint.step_index;
+    }
+  }
+  return step;
+}
+
 export function HostRunRecoveryPanel(props: HostRunRecoveryPanelProps) {
   const { locale, L } = useI18n();
   const {
@@ -331,7 +360,11 @@ export function HostRunRecoveryPanel(props: HostRunRecoveryPanelProps) {
                     hostRunRecovery.transcript_tail.slice(-6).reverse().map((entry: any) => (
                       <p key={`${entry.timestamp}-${entry.event_type}`}>
                         <strong>{hostEventLabel(entry.event_type, L)}</strong> {hostPhaseLabel(entry.phase, L)} ·{" "}
-                        {hostStepLabel(entry.step_index, entry.phase, L)}
+                        {hostStepLabel(
+                          stepAtEntry(entry, hostRunRecovery.checkpoint_summaries),
+                          entry.phase,
+                          L,
+                        )}
                       <span>{compact(entry.summary, 132)}</span>
                     </p>
                   ))

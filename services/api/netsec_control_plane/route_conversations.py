@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import Query
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from netsec_v2_contracts import (
     ContractViolation,
 )
@@ -84,7 +85,12 @@ def register_conversations_routes(
         actor_id: str = Query(default="operator", min_length=1, max_length=120),
         reason: str = Query(default="archive conversation from Web UI", max_length=800),
     ) -> dict[str, object]:
-        engagement_id, conversation, projection = locate_conversation(conversation_id)
+        try:
+            engagement_id, conversation, projection = locate_conversation(conversation_id)
+        except ValueError as exc:
+            # An unknown conversation is "not found", not a server defect: answering 500
+            # made the console's fork button look broken for a stale id.
+            raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
         graph_run = next(
             (
                 item
