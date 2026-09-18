@@ -1625,9 +1625,10 @@ export function AssetsPage({
         <div className="stage-primary-action">
           <span className="muted">{L("generated.letTheSupervisorContinueFromStateEvidenceKnowledgeSkillsAndToolObservations")}</span>
         </div>
-        {/* The headline above names the next action ("审批选中资产") and used to point at buttons that
-            live inside a collapsed section, so the operator read an instruction and saw no control.
-            The selection-dependent actions sit here; the rest stay collapsed. */}
+        {/* The headline above names the next action ("审批选中资产" / "探测选中的资产") and used to
+            point at buttons that live inside a collapsed section, so the operator read an
+            instruction and saw no control.  The actions that act on the current selection sit
+            here; the project-level reruns stay in the collapsed section. */}
         {selectedAssetIds.length ? (
           <Space wrap className="stage-selection-actions">
             <Button
@@ -1645,13 +1646,27 @@ export function AssetsPage({
             <Button onClick={() => runAction(rejectSelectedAssets, L("generated.rejectAssetsFailed"))}>
               {L("generated.rejectSelected")}
             </Button>
+            <Button
+              disabled={!selectedAllApproved}
+              onClick={() => runAction(runWebSurfaceProbe, L("generated.webSurfaceProbeFailed"))}
+            >
+              {L("generated.runWebProbeAgain")}
+            </Button>
+          </Space>
+        ) : null}
+        {!selectedAssetIds.length && handoffTargetsWithoutRun.length ? (
+          <Space wrap className="stage-selection-actions">
+            <Button
+              type="primary"
+              onClick={() => runAction(() => prepareHostRuns(handoffTargetsWithoutRun), L("generated.createHostPentestFailed"))}
+            >
+              {L("generated.previewHostHandoff")}
+            </Button>
           </Space>
         ) : null}
         <AdvancedSection title={L("generated.otherStage1Actions")} className="compact-advanced">
           <Space wrap>
             <Button onClick={() => runAction(runPassiveDiscovery, L("generated.passiveDiscoveryFailed"))}>{L("generated.runDiscoveryAgain")}</Button>
-            <Button disabled={!selectedAllApproved} onClick={() => runAction(runWebSurfaceProbe, L("generated.webSurfaceProbeFailed"))}>{L("generated.runWebProbeAgain")}</Button>
-            <Button disabled={!handoffTargetsWithoutRun.length} onClick={() => runAction(() => prepareHostRuns(handoffTargetsWithoutRun), L("generated.createHostPentestFailed"))}>{L("generated.previewHostHandoff")}</Button>
             {selectedHostRuns.length ? <Button onClick={onOpenHost}>{L("generated.openHostPentest")}</Button> : null}
           </Space>
         </AdvancedSection>
