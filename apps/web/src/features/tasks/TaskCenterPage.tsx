@@ -551,9 +551,11 @@ export function TaskCenterPage({
                                   const pausable = ["running", "waiting_user"].includes(status);
                                   // A cancelled project pauses every conversation and holds them
                                   // there: the operator restores the project first.  Leaving this
-                                  // button live would only produce a rejected request.
-                                  const resumable = status === "paused" && !activeProject.cancelled;
-                                  const blockedByProjectCancel = status === "paused" && Boolean(activeProject.cancelled);
+                                  // button live would only produce a rejected request, so it keeps
+                                  // the action it would perform ("resume") and explains why it
+                                  // cannot run right now.
+                                  const resumable = status === "paused";
+                                  const blockedByProjectCancel = resumable && Boolean(activeProject.cancelled);
                                   return (
                                     <Tooltip title={blockedByProjectCancel ? L("generated.projectCancelledResumeBlocked") : undefined}>
                                       <Button

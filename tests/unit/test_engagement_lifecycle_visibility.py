@@ -1,0 +1,85 @@
+"""A project's cancel/restore decision is visible on the next read.
+
+The console shows the project state from the engagement list, which is served from a
+short-lived view cache, and from a bounded recent-event window.  Both were ways for the
+display to lag a decision the operator had just made: the button said "restore" while the
+badge still said "cancelled", or the badge went back to "running" once a busy project
+pushed the decision out of the window.  These tests pin the decision to the next read.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_control_plane import InMemoryControlPlaneStore, create_app  # noqa: E402
+
+
+def _cancelled(client: TestClient, engagement_id: str) -> bool:
+    response = client.get("/engagements")
+    assert response.status_code == 200
+    summaries = [
+        item for item in response.json()["engagements"] if item["engagement_id"] == engagement_id
+    ]
+    assert summaries, "the project disappeared from the catalog"
+    return bool(summaries[0]["cancelled"])
+
+
+def test_a_decision_does_not_wait_for_the_view_cache_to_expire() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    engagement_id = "eng-lifecycle-cache-1"
+    assert (
+        client.post(
+            "/engagements",
+            json={"engagement_id": engagement_id, "root_domains": ["example.test"]},
+        ).status_code
+        == 200
+    )
+    # Warm the list cache: without an explicit invalidation the next read is the cached
+    # projection, which is exactly how the console came to show the previous state.
+    assert _cancelled(client, engagement_id) is False
+
+    for action, expected in (("cancel", True), ("restore", False), ("cancel", True)):
+        response = client.post(
+            f"/engagements/{engagement_id}/lifecycle:{action}",
+            json={"actor_id": "operator", "reason": "test"},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["lifecycle"]["cancelled"] is expected
+        assert _cancelled(client, engagement_id) is expected
+
+
+def test_a_late_busy_project_still_reports_its_decision() -> None:
+    """200 unrelated events must not hide a decision the project is still living under."""
+
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    engagement_id = "eng-lifecycle-window-1"
+    assert (
+        client.post(
+            "/engagements",
+            json={"engagement_id": engagement_id, "root_domains": ["example.test"]},
+        ).status_code
+        == 200
+    )
+    response = client.post(
+        f"/engagements/{engagement_id}/lifecycle:cancel",
+        json={"actor_id": "operator", "reason": "test"},
+    )
+    assert response.status_code == 200, response.text
+    for index in range(240):
+        store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_heartbeat",
+            actor="worker",
+            payload={"schema_version": "netsec.test/1", "index": index},
+        )
+
+    assert _cancelled(client, engagement_id) is True

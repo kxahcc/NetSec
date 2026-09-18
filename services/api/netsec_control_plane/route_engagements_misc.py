@@ -530,6 +530,9 @@ def register_engagement_misc_routes(
                 host_runs=active_store.list_host_runs(record.engagement_id),
                 model_provider=model_provider,
                 events=active_store.list_recent_events(record.engagement_id, limit=200),  # summary-only window
+                lifecycle_events=active_store.list_recent_events(
+                    record.engagement_id, limit=40, event_type_prefix="engagement."
+                ),
                 usage_ledger=active_store.list_model_usage(record.engagement_id),
             )
 

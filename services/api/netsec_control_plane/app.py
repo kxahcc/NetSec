@@ -22024,6 +22024,7 @@ def create_app(
         runtime_session_by_id=_runtime_session_by_id,
         runtime_session_tasks=_runtime_session_tasks,
         pause_session_core=pause_session_core,
+        invalidate_engagements_view=engagements_view_cache.invalidate,
     )
 
     if enable_background_services:

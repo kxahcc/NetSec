@@ -5295,6 +5295,7 @@ def _engagement_summary(
     model_provider: ModelProviderStatus | None,
     events: tuple[AgentEvent, ...] = (),
     usage_ledger: tuple[ModelUsageRecord, ...] = (),
+    lifecycle_events: tuple[AgentEvent, ...] | None = None,
 ) -> EngagementSummary:
     flow_state = _build_flow_state(
         record.engagement_id,
@@ -5330,7 +5331,14 @@ def _engagement_summary(
         # the console shows "cancelled" and swaps its button to restore on this, and a
         # project-level state must not be inferred from whether its conversations happen to
         # be cancelled.
-        cancelled=engagement_cancelled(events),
+        #
+        # It is read from the project's own decision events, not from the general recent
+        # window: the window exists to bound the cost of the flow state, and a busy project
+        # can push a decision out of it, which would show a cancelled project as live again
+        # while the server still refuses to resume it.
+        cancelled=engagement_cancelled(
+            events if lifecycle_events is None else lifecycle_events
+        ),
     )
 
 def _active_quotas_for_engagement(store: ControlPlaneStore, engagement_id: str) -> LayeredQuotas:

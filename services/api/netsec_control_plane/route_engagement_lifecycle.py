@@ -9,6 +9,7 @@ rather than a restore quietly spending budget again.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -36,6 +37,7 @@ def register_engagement_lifecycle_routes(
     runtime_session_by_id: Any,
     runtime_session_tasks: Any,
     pause_session_core: Any,
+    invalidate_engagements_view: Callable[[], None],
 ) -> None:
     def _pause_every_session(engagement_id: str, *, actor_id: str, reason: str) -> tuple[str, ...]:
         """Stop every conversation of the project, and say which ones were stopped."""
@@ -90,6 +92,10 @@ def register_engagement_lifecycle_routes(
                     "paused_session_ids": list(paused),
                 },
             )
+            # The project list is served from a short-lived view cache; a decision about the
+            # whole project is exactly the kind of change that must not wait for it to
+            # expire, or the console shows the old state next to the new button.
+            invalidate_engagements_view()
         # Cancelling an already-cancelled project is not an error: the answer says so and
         # names what is true now, instead of failing and leaving the caller guessing.
         return {
@@ -117,6 +123,7 @@ def register_engagement_lifecycle_routes(
                     "reason": request.reason,
                 },
             )
+            invalidate_engagements_view()
         return {
             "engagement_id": engagement_id,
             "was_cancelled": was_cancelled,
