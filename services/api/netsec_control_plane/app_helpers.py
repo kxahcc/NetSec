@@ -1352,7 +1352,7 @@ def _validation_plan_for_finding(finding: CandidateFinding) -> dict[str, Any] | 
             **base,
             "tool": "curl_http_probe/manual",
             "command": f"curl -sS -X {method} '{url}' --data-urlencode '{param}=<script>alert(1)</script>'",
-            "notes": "反射/存储/DOM 验证，人工复核上下文与绕过；可再用 browser_verify 做浏览器侧确认。",
+            "notes": "反射、存储或 DOM 验证，人工复核上下文与绕过；可再用浏览器验证工具做浏览器侧确认。",
         }
     if channel in {"command_injection", "ssti", "path_traversal", "xxe"} or category in {
         "command_injection",
@@ -1364,14 +1364,14 @@ def _validation_plan_for_finding(finding: CandidateFinding) -> dict[str, Any] | 
             **base,
             "tool": "curl_http_probe/manual",
             "command": f"curl -sS -X {method} '{url}' --data-urlencode '{param}=<payload>'",
-            "notes": "手工构造最小验证 payload，人工确认回显/时序/带外。",
+            "notes": "手工构造最小验证请求，人工确认回显、时序或带外结果。",
         }
     if channel in {"ssrf", "open_redirect"} or category in {"ssrf", "open_redirect"}:
         return {
             **base,
             "tool": "curl_http_probe",
             "command": f"curl -sS -i '{url}'",
-            "notes": "用带外/本机回连地址确认 SSRF 或重定向目标；开放重定向可再用 browser_verify 确认浏览器侧跳转。",
+            "notes": "用带外或本机回连地址确认 SSRF 与重定向目标；开放重定向可再用浏览器验证工具确认浏览器侧跳转。",
         }
     if channel in {"webshell", "command_execution"} or category in {"webshell", "command_execution"}:
         return {

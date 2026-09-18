@@ -1355,7 +1355,7 @@ def _executive_summary(
             f"以及 {open_action_count} 个等待修复、重试、审批或恢复的 Agent 动作。{suffix}"
         )
     return (
-        f"Current phase is {flow.get('current_phase', 'unknown')}. "
+        f"Current phase is {_en_flow_phase(str(flow.get('current_phase') or 'unknown'))}. "
         f"The engagement contains {len(assets)} asset(s), {approved_count} approved asset(s), "
         f"{url_count} observed Web URL(s), {finding_count} non-destructive Web candidate finding(s), "
         f"{len(host_runs)} Host Agent run record(s), {len(host_evidence_syncs)} synced host evidence package(s), "
@@ -1379,6 +1379,32 @@ def _zh_flow_phase(value: str) -> str:
         "host_pentest_failed": "Host 深测失败",
         "host_run_review": "Host 运行复核",
         "report": "报告汇总",
+    }
+    return labels.get(normalized, value.replace("_", " "))
+
+
+def _en_flow_phase(value: str) -> str:
+    """The same phase, in the words the English report reads.
+
+    The English branch used to interpolate the internal phase code, so a client report opened
+    with "Current phase is web_surface_assessment" -- a state-machine node name.
+    """
+
+    normalized = value.strip().lower()
+    labels = {
+        "engagement_created": "engagement created",
+        "asset_discovery": "asset discovery",
+        "scope_confirmation": "scope confirmation",
+        "web_surface_assessment": "Web attack surface assessment",
+        "target_selection": "target selection",
+        "handoff_ready": "ready for Host handoff",
+        "host_pentest_prepared": "Host deep test prepared",
+        "host_run_start": "Host run starting",
+        "host_pentest_running": "Host deep test running",
+        "host_pentest_completed": "Host deep test completed",
+        "host_pentest_failed": "Host deep test failed",
+        "host_run_review": "Host run review",
+        "report": "reporting",
     }
     return labels.get(normalized, value.replace("_", " "))
 
