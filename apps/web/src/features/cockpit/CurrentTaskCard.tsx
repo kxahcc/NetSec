@@ -81,8 +81,21 @@ export function CurrentTaskCard({
   const handoffAssetIds = flowState?.current_phase === "stage2_handoff" && flowState.ready_for_handoff
     ? flowState.handoff_ready_asset_ids || []
     : [];
+  // A finished run has no next step.  The chain below used to answer "what next" from the
+  // engagement's last recorded action and from `recommended_actions[0]`, neither of which
+  // knows the run is over, so a completed task still showed an instruction to follow --
+  // the sync anomaly the reviewer hit.  Something that still needs the operator
+  // (`attentionSummary`) keeps its place; everything else ends.
+  const finished = ["completed", "cancelled", "failed"].includes(String(status || "").toLowerCase());
   const nextAction = modelConfigured
-    ? attentionSummary || flowNextAction || (cockpit?.focus_task?.task?.phase === phase ? cockpit?.next_action : "") || focusTask?.next_action || flowState?.recommended_actions[0] || ""
+    ? attentionSummary ||
+      (finished
+        ? ""
+        : flowNextAction ||
+          (cockpit?.focus_task?.task?.phase === phase ? cockpit?.next_action : "") ||
+          focusTask?.next_action ||
+          flowState?.recommended_actions[0] ||
+          "")
     : L("settings.action.providerRouteMissing");
   const evidenceCount = cockpit?.evidence_count || focusTask?.evidence_refs?.length || 0;
   const activeStageIndex = journeyStageIndex(phase, true, true);
@@ -114,7 +127,16 @@ export function CurrentTaskCard({
           </div>
           <div className="current-next-action">
             <small>{L("generated.next")}</small>
-            <p>{compact(nextAction ? nextActionLabel(nextAction, L) : L("generated.waitingForTheAgentToProposeTheNextStep"), 120)}</p>
+            <p>
+              {compact(
+                nextAction
+                  ? nextActionLabel(nextAction, L)
+                  : finished
+                    ? L("generated.runFinishedNothingToDo")
+                    : L("generated.waitingForTheAgentToProposeTheNextStep"),
+                120,
+              )}
+            </p>
             {handoffAssetIds.length && !waitingCount && onPrepareHandoff ? (
               <Button
                 type="primary"
