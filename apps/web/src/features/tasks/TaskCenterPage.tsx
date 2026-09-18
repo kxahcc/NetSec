@@ -5,6 +5,7 @@ import {
   EditOutlined,
   FileTextOutlined,
   FolderOpenOutlined,
+  InboxOutlined,
   MessageOutlined,
   PauseOutlined,
   PlayCircleOutlined,
@@ -267,10 +268,14 @@ export function TaskCenterPage({
   function handleArchiveMission(mission: Mission) {
     if (!mission.primary_conversation_id) return;
     Modal.confirm({
-      title: L("generated.deleteConversation"),
-      content: L("generated.deleteMissionConfirm", { value1: missionProductTitle(mission, L) }),
-      okButtonProps: { danger: true },
-      okText: L("generated.delete"),
+      // The action was always an archive -- it calls the archive endpoint and the
+      // conversation is restorable from Settings.  It was labelled "delete" with a danger
+      // style, which told the reader the wrong thing about what would happen.
+      title: L("generated.archiveConversation"),
+      content: L("generated.archiveConversationConfirm", {
+        value1: missionProductTitle(mission, L),
+      }),
+      okText: L("generated.archiveConversation"),
       cancelText: L("generated.cancel.68f563da"),
       onOk: async () => {
         await api.archiveConversation(mission.primary_conversation_id);
@@ -513,8 +518,8 @@ export function TaskCenterPage({
                                     </Button>
                                   );
                                 })()}
-                                <Button danger icon={<DeleteOutlined />} onClick={() => handleArchiveMission(mission)}>
-                                  {L("generated.deleteConversation")}
+                                <Button icon={<InboxOutlined />} onClick={() => handleArchiveMission(mission)}>
+                                  {L("generated.archiveConversation")}
                                 </Button>
                               </Space>
                             </Flex>
