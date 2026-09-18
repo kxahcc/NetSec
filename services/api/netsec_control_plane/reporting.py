@@ -2596,7 +2596,9 @@ def _candidate_finding_row(
     )
     if executed:
         test_source = "executed"
-        test_tool = "obligation_experiment"
+        # No tool name: what ran is the request itself.  "obligation_experiment" is the
+        # platform's own machinery, not a tool an operator can ask for.
+        test_tool = ""
         test_command = f"{executed.get('method') or 'GET'} {executed.get('url') or ''}".strip()
     else:
         test_source = "candidate_template" if plan else ""
@@ -5403,8 +5405,14 @@ def _markdown_findings_blocks(
             description = str(item.get("description") or "").strip()
             if description and description != str(item.get("impact") or "").strip():
                 lines.append(f"- 说明：{description}")
+            # A reproduction is what ran; a suggestion is a template nobody has run yet, and
+            # the two must not read the same (C.62c).  Rows that did run carry `repro`; a
+            # candidate carries `test_suggestion`, labelled as a suggestion.
             if item.get("repro"):
-                lines.append(f"- 复现步骤：`{item.get('repro')}`")
+                label = "复现步骤（已执行）" if item.get("test_source") == "executed" else "复现步骤"
+                lines.append(f"- {label}：`{item.get('repro')}`")
+            elif item.get("test_suggestion"):
+                lines.append(f"- 复现建议（未执行）：`{item.get('test_suggestion')}`")
             if item.get("poc"):
                 lines.append(f"- PoC：`{item.get('poc')}`")
             if item.get("test_tool") or item.get("test_command"):
@@ -5443,7 +5451,14 @@ def _markdown_findings_blocks(
             if description and description != str(item.get("impact") or "").strip():
                 lines.append(f"- Details: {description}")
             if item.get("repro"):
-                lines.append(f"- Reproduction: `{item.get('repro')}`")
+                label = (
+                    "Reproduction (executed)"
+                    if item.get("test_source") == "executed"
+                    else "Reproduction"
+                )
+                lines.append(f"- {label}: `{item.get('repro')}`")
+            elif item.get("test_suggestion"):
+                lines.append(f"- Suggested reproduction (not executed): `{item.get('test_suggestion')}`")
             if item.get("poc"):
                 lines.append(f"- PoC: `{item.get('poc')}`")
             if item.get("test_tool") or item.get("test_command"):

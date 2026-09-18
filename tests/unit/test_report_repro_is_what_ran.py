@@ -86,3 +86,39 @@ def test_the_index_matches_the_target_however_it_is_spelled() -> None:
     row = _candidate_finding_row(_finding(), "en-US", (), index)
 
     assert row["test_source"] == "executed"
+
+
+def test_the_rendered_report_says_whether_it_ran() -> None:
+    """The reader sees the difference, not just the row: executed vs a suggestion nobody ran."""
+
+    from netsec_control_plane.reporting import ReportSection, _markdown_findings_blocks
+
+    section = ReportSection(
+        section_id="vulnerability_findings",
+        title="Findings",
+        summary="",
+        items=(
+            {
+                "title": "Ran it",
+                "category": "sqli",
+                "repro": "GET http://dvwa.local/vulnerabilities/sqli/?id=1",
+                "test_source": "executed",
+                "verified": True,
+            },
+            {
+                "title": "Only suggested",
+                "category": "sqli",
+                "test_suggestion": "sqlmap -u http://dvwa.local/vulnerabilities/sqli/?id=1",
+                "test_source": "candidate_template",
+                "verified": False,
+            },
+        ),
+    )
+
+    text = "\n".join(_markdown_findings_blocks(section, response_language="en-US"))
+
+    assert "Reproduction (executed): `GET http://dvwa.local/vulnerabilities/sqli/?id=1`" in text
+    assert (
+        "Suggested reproduction (not executed): "
+        "`sqlmap -u http://dvwa.local/vulnerabilities/sqli/?id=1`" in text
+    )
