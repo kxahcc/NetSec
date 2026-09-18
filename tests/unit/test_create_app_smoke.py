@@ -32,7 +32,11 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # The fourth is the mapping agent's own prioritisation write
 # (`/engagements/{id}/stage1/prioritisation:record`, C.46) -- moved here deliberately, so the
 # alarm keeps its meaning instead of being read as "the count is whatever it is now".
-_EXPECTED_ROUTE_COUNT = 419
+# The fifth is the run-history read the compressed transcript can be asked back for
+# (`/engagements/{id}/agent-history`, added with `run_history_search`).  It was not moved
+# with it: the alarm was red on HEAD from that commit on, and stayed unseen for the same
+# reason as the third one -- only related subsets were run.
+_EXPECTED_ROUTE_COUNT = 420
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure
