@@ -1078,10 +1078,17 @@ def claimable_task_from_snapshot(
         allowed_statuses.add("waiting_user")
     requested_assets = set(request.target_asset_ids)
     paused_session_ids = {session.session_id for session in snapshot.sessions if session.status == "paused"}
+    # An archived session is one the operator put away.  Its work must not be claimed while it
+    # is archived: the pool would otherwise start a turn for a conversation the console no
+    # longer shows.  Only ``paused`` was checked before, so archiving a *running* session left
+    # its tasks claimable (measured 2026-09-19: archiving a forked branch left
+    # ``fork.supervisor.supervisor.e39ff737f1`` ``ready`` with no lease; it happened to be
+    # paused too, which is why the gap had not shown -- see C.75).
+    archived_session_ids = {str(item) for item in (snapshot.archived_session_ids or ())}
     task_by_id = {task.task_id: task for task in snapshot.tasks}
     skipped: list[str] = []
     for task in sorted(snapshot.tasks, key=lambda item: (-item.priority, item.created_at, item.task_id)):
-        if task.session_id in paused_session_ids:
+        if task.session_id in paused_session_ids or task.session_id in archived_session_ids:
             skipped.append(task.task_id)
             continue
         if _task_is_projection_only(task):
