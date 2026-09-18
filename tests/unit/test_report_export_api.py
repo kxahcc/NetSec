@@ -10,6 +10,7 @@ was confirmed yet, and the filename/level is stated in the response headers.
 from __future__ import annotations
 
 import sys
+import re
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -47,6 +48,28 @@ def test_markdown_export_works_before_finalization() -> None:
     assert response.headers["content-type"].startswith("text/markdown")
     assert "attachment; filename=" in response.headers["content-disposition"]
     assert response.headers["x-netsec-report-lifecycle"]
+
+
+def test_no_report_table_header_is_a_field_name() -> None:
+    """A header is read by the operator: `snapshot_id` is the platform's schema, not a word.
+
+    Measured on r22's report.md: 28 distinct snake_case headers (`snapshot_id`,
+    `exposure_signals`, `credential_ref_count`, ...).  The label map in `reporting` turns a
+    field into words, and this guard fails if any table header keeps an underscore.
+    """
+
+    client = _client()
+    eng_id = "eng-report-export-headers"
+    _seed(client, eng_id)
+    lines = client.get(f"/engagements/{eng_id}/report.md").text.splitlines()
+    divider = re.compile(r"^\|[\s\-:|]+\|$")
+    headers: list[str] = []
+    for previous, line in zip(lines, lines[1:]):
+        if previous.startswith("|") and divider.match(line):
+            headers.extend(cell.strip() for cell in previous.strip("|").split("|"))
+
+    assert headers, "the report must render at least one table"
+    assert [header for header in headers if "_" in header] == []
 
 
 def test_csv_export_is_a_valid_file_with_no_confirmed_findings() -> None:

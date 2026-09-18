@@ -5417,8 +5417,74 @@ def _section_keys(items: tuple[dict[str, Any], ...]) -> list[str]:
     return keys[:8]
 
 
+#: Field name -> the words a reader sees.  The report's appendix used to print its own field
+#: names as table headers (`snapshot_id`, `exposure_signals`, ...); a reader got the platform's
+#: schema instead of a document.  One map, and a guard that no header keeps an underscore.
+_FIELD_LABELS: dict[str, str] = {
+    "snapshot_id": "Authorization snapshot",
+    "allowed_roots": "Authorized targets",
+    "risk_mode": "Risk mode",
+    "denied_patterns": "Denied patterns",
+    "quotas": "Quotas",
+    "credential_ref_count": "Credential references",
+    "credential_refs": "Credential references",
+    "created_at": "Created",
+    "scope_note": "Scope note",
+    "asset_id": "Asset reference",
+    "asset_type": "Asset type",
+    "value": "Target",
+    "status": "Status",
+    "ownership": "Ownership",
+    "ownership_confidence": "Ownership confidence",
+    "web_coverage": "Web coverage",
+    "risk_flags": "Risk flags",
+    "sources": "Sources",
+    "source_count": "Source count",
+    "assessed_asset_ids": "Assessed assets",
+    "urls": "URLs",
+    "observed_paths": "Observed paths",
+    "api_endpoints": "API endpoints",
+    "admin_interfaces": "Admin interfaces",
+    "login_interfaces": "Login interfaces",
+    "upload_endpoints": "Upload endpoints",
+    "exposure_signals": "Exposure signals",
+    "technologies": "Technologies",
+    "services": "Services",
+    "ports": "Ports",
+    "evidence_ids": "Evidence references",
+    "next_step": "Next step",
+    "verdict": "Verdict",
+    "category": "Category",
+    "target": "Target",
+    "parameter": "Parameter",
+    "method": "Method",
+    "channel": "Channel",
+    "class": "Class",
+    "reason": "Reason",
+    "missing": "Missing",
+    "accepted_claims": "Accepted claims",
+    "confirmed_finding_count": "Confirmed findings",
+    "candidate_finding_count": "Candidate findings",
+    "channel_level_confirmed_count": "Confirmed channels",
+    "channel_level_candidate_count": "Candidate channels",
+    "highest_risk_level": "Highest risk",
+    "highest_candidate_risk_level": "Highest candidate risk",
+    "stage1_asm_completed": "Stage 1 mapping complete",
+    "stage2_host_started": "Stage 2 host started",
+    "mission_id": "Mission reference",
+    "mission_type": "Mission type",
+    "report_status": "Report status",
+    "report_id": "Report reference",
+    "report_revision": "Revision",
+}
+
+
 def _markdown_table(headers: list[str], rows: tuple[dict[str, Any], ...]) -> str:
-    header = "| " + " | ".join(_md_cell(item) for item in headers) + " |"
+    # A table header is read by the operator, so a field name never becomes one: the report's
+    # appendix printed `snapshot_id | allowed_roots | risk_mode | ... | scope_note` at the
+    # reader (measured on r22's report.md: 28 distinct snake_case headers).  The label map is
+    # the one place that turns a field into words.
+    header = "| " + " | ".join(_md_cell(_FIELD_LABELS.get(item, item)) for item in headers) + " |"
     divider = "| " + " | ".join("---" for _ in headers) + " |"
     body = [
         "| " + " | ".join(_md_cell(row.get(header_name, "-")) for header_name in headers) + " |"
