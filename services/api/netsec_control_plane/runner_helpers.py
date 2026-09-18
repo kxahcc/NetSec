@@ -1848,6 +1848,19 @@ def _node_output_contract_node_variant(
 
 
 def _node_output_contract(*, envelope: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
+    """The output shape this node must emit -- and only that.
+
+    A contract describes the *output*.  A task's own inputs used to be embedded in it
+    (``input_evidence_refs`` / ``input_evidence_records``, filled from the task), which
+    made the contract grow with the input: on the 2026-09-18 controlled run a judge task
+    pushed ``node_output_contract`` to 16,613 characters against the 20,000-character
+    volatile budget, so the trimmer could only warn -- the *exempt* block, not the
+    volatile one, was over budget, and the reading blamed the contract for a size the
+    inputs had caused.  Inputs are published beside the contract instead
+    (``_split_contract_inputs``); they are ordinary volatile keys and the budget
+    applies to them like anything else.
+    """
+
     node_id = _agent_node_id(envelope, task)
     worker_kind = str(task.get("worker_kind") or "")
     base = _node_output_contract_base()
@@ -2315,6 +2328,11 @@ def _initial_messages_user_payload(
     tool_catalog_refreshed: bool,
     contract_context_refresh: bool,
 ) -> dict[str, Any]:
+    # The task's own inputs are not part of the output shape, so they leave the
+    # contract (see ``_split_contract_inputs``) and are published beside it.
+    node_output_contract, contract_inputs = _split_contract_inputs(
+        _node_output_contract(envelope=envelope, task=task)
+    )
     user = {
         "task_id": task.get("task_id"),
         "worker_kind": task.get("worker_kind"),
@@ -2341,7 +2359,8 @@ def _initial_messages_user_payload(
         "success_criteria": envelope.get("success_criteria"),
         "failure_categories": envelope.get("failure_categories"),
         "tool_loop_policy": envelope.get("tool_loop_policy"),
-        "node_output_contract": _node_output_contract(envelope=envelope, task=task),
+        "node_output_contract": node_output_contract,
+        **contract_inputs,
         # F14: an in-context contract correction when the previous claim was
         # rejected for a missing/incorrect shape ("" when there was none).
         "contract_correction": _contract_correction_block(task),
@@ -2783,6 +2802,27 @@ _DYNAMIC_LIST_KEEP_ITEMS = 8
 _VOLATILE_NON_CONTRACT_BUDGET_CHARS = 20_000
 
 #: What a non-contract value is replaced with once the block is over budget.
+#: Keys that are inputs to the work, not part of the output shape (F117).  They used
+#: to live inside ``node_output_contract``, which is exempt from the volatile budget,
+#: so a judge task carrying evidence made the *exempt* block exceed the budget and the
+#: only honest reading the trimmer had was a warning.
+_CONTRACT_INPUT_KEYS: tuple[str, ...] = ("input_evidence_refs", "input_evidence_records")
+
+
+def _split_contract_inputs(
+    contract: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The contract without its input keys, and those inputs on their own."""
+
+    inputs = {key: contract[key] for key in _CONTRACT_INPUT_KEYS if key in contract}
+    if not inputs:
+        return contract, {}
+    return (
+        {key: value for key, value in contract.items() if key not in inputs},
+        inputs,
+    )
+
+
 #: Small enough that the remaining keys still fit, big enough to keep the shape
 #: and the "read the rest from the resource" pointer.
 _DYNAMIC_STUB_STRING_CHARS = 400

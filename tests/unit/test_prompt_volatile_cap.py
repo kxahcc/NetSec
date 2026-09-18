@@ -11,6 +11,8 @@ from netsec_control_plane.runner_helpers import (
     _VOLATILE_NON_CONTRACT_BUDGET_CHARS,
     _dynamic_block_size,
     _initial_messages,
+    _node_output_contract,
+    _split_contract_inputs,
     trim_oversized_dynamic_block,
 )
 
@@ -257,3 +259,104 @@ def test_contract_keys_do_not_pay_for_the_budget_and_are_flagged(capsys) -> None
     non_contract = {"lane_a": trimmed["lane_a"], "lane_b": trimmed["lane_b"]}
     assert _dynamic_block_size(non_contract) <= _VOLATILE_NON_CONTRACT_BUDGET_CHARS
     assert "contract keys alone exceed the volatile budget" in capsys.readouterr().out
+
+
+def _judge_task_with_records() -> tuple[dict, dict]:
+    """A judge task whose evidence records are as heavy as a real surface batch."""
+
+    records = [
+        {
+            "evidence_id": (
+                "evidence_web_surface_aa8afa004319496784021dce4ebb9721_"
+                f"asset_url_14a7685ad64a9cf7091f_{tool}_a6b8b0d008b9"
+            ),
+            "tool_id": tool,
+            "summary": "s" * 180,
+            "target_binding": "http://10.0.0.1:8080/",
+            "artifact_uri": (
+                "artifacts/runs/aw-web_surface-596978b3e445cdc1/evidence/"
+                f"000336.20260918T000223660117Z.{tool}.stdout.txt"
+            ),
+            "shape": "response_bound",
+            "level": "observation",
+        }
+        for tool in (
+            "httpx",
+            "wafw00f",
+            "cdncheck",
+            "naabu",
+            "nmap",
+            "katana",
+            "nuclei_safe",
+            "nuclei",
+            "httpx2",
+            "curl",
+            "dig",
+            "whatweb",
+        )
+    ]
+    envelope = {
+        "response_language": "en-US",
+        "node_id": "evidence_judge",
+        "node_phase": "disposal",
+        "input_evidence_records": records,
+    }
+    task = {
+        "worker_kind": "evidence_judge",
+        "task_id": "t1",
+        "metadata": {"input_evidence_refs": [row["evidence_id"] for row in records]},
+        "evidence_refs": [row["evidence_id"] for row in records],
+    }
+    return envelope, task
+
+
+def test_a_tasks_inputs_are_not_part_of_its_output_contract() -> None:
+    """F117 (2026-09-18): the exempt block, not the volatile one, was over budget.
+
+    The controlled run logged ``contract keys alone exceed the volatile budget ...
+    chars=21191 budget=20000 top: node_output_contract=16613``.  The contract was not
+    bloated: the task's own evidence records were inside it.  An output contract
+    describes the output, so the inputs are published beside it and the budget applies
+    to them like any other volatile key.
+    """
+
+    envelope, task = _judge_task_with_records()
+    contract = _node_output_contract(envelope=envelope, task=task)
+    split, inputs = _split_contract_inputs(contract)
+
+    # What the run measured, reproduced: inputs in the contract push it over budget.
+    assert _dynamic_block_size(contract) > _VOLATILE_NON_CONTRACT_BUDGET_CHARS - 4_000
+    assert sorted(inputs) == ["input_evidence_records", "input_evidence_refs"]
+    assert _dynamic_block_size(split) < _VOLATILE_NON_CONTRACT_BUDGET_CHARS
+    assert _dynamic_block_size(inputs) > 4_000
+    # The split is a move, not a rewrite: every other key is untouched.
+    assert {key: value for key, value in contract.items() if key not in inputs} == split
+
+
+def test_the_assembled_payload_publishes_inputs_beside_the_contract() -> None:
+    """The model still sees the inputs -- under their own name, not the contract's."""
+
+    from netsec_control_plane.runner_helpers import _initial_messages_user_payload
+
+    envelope, task = _judge_task_with_records()
+    payload = _initial_messages_user_payload(
+        envelope,
+        task,
+        (),
+        (),
+        None,
+        ("status", "summary"),
+        "evidence_judge",
+        False,
+        False,
+    )
+
+    contract = payload["node_output_contract"]
+    assert "input_evidence_records" not in contract
+    assert "input_evidence_refs" not in contract
+    # Same values the contract carried -- the split moves them, it does not rewrite
+    # them, and the norm the platform applies to records is its own (unchanged).
+    whole = _node_output_contract(envelope=envelope, task=task)
+    assert payload["input_evidence_refs"] == whole["input_evidence_refs"]
+    assert payload["input_evidence_records"] == whole["input_evidence_records"]
+    assert task["metadata"]["input_evidence_refs"][0] in payload["input_evidence_refs"]
