@@ -20,6 +20,7 @@ import type { ColumnsType } from "antd/es/table";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import { netsecQueryKeys } from "../product/query-keys";
+import { Panel } from "./ui";
 import {
   OBLIGATION_ORIGIN_ORDER,
   OBLIGATION_STATUS_ORDER,
@@ -80,14 +81,11 @@ export function ObligationBoard({
     // No engagement selected: say so.  Rendering nothing would look like a page that has
     // no obligations, which is a different statement.
     return (
-      <section className="obligation-board" data-testid="obligation-board">
-        <div className="obligation-board-head">
-          <Space direction="vertical" size={2}>
-            <strong>{L("obligations.title")}</strong>
-            <span className="muted">{L("obligations.noEngagement")}</span>
-          </Space>
+      <Panel title={L("obligations.title")} eyebrow={L("obligations.eyebrow")} span="span-12">
+        <div className="obligation-board" data-testid="obligation-board">
+          <span className="muted">{L("obligations.noEngagement")}</span>
         </div>
-      </section>
+      </Panel>
     );
   }
 
@@ -212,12 +210,10 @@ export function ObligationBoard({
   ];
 
   return (
-    <section className="obligation-board" data-testid="obligation-board">
+    <Panel title={L("obligations.title")} eyebrow={L("obligations.eyebrow")} span="span-12">
+      <div className="obligation-board" data-testid="obligation-board">
       <div className="obligation-board-head">
-        <Space direction="vertical" size={2}>
-          <strong>{L("obligations.title")}</strong>
-          <span className="muted">{L("obligations.hint")}</span>
-        </Space>
+        <span className="muted">{L("obligations.hint")}</span>
         <Space wrap>
           {onOpenCockpit ? <Button onClick={onOpenCockpit}>{L("obligations.openCockpit")}</Button> : null}
           <Button onClick={() => void refetch()}>{L("obligations.refresh")}</Button>
@@ -305,6 +301,7 @@ export function ObligationBoard({
           </dl>
         </div>
       ) : null}
-    </section>
+      </div>
+    </Panel>
   );
 }

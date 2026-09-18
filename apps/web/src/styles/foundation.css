@@ -1602,13 +1602,7 @@ h3 {
 }
 
 .obligation-board {
-  grid-column: span 12;
   min-width: 0;
-  margin: 0.4rem 0 0.9rem;
-  padding: 0.85rem 1rem;
-  border: 1px solid rgba(214, 224, 230, 0.76);
-  border-radius: 18px;
-  background: #f8fafb;
 }
 
 .obligation-board-head {
