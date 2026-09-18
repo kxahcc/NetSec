@@ -195,6 +195,10 @@ def test_close_state_mirrors_the_completion_gate() -> None:
         "ready": True,
         "gap_count": 0,
         "gaps": [],
+        # A reading, not part of "ready": a terminal obligation that ended without an
+        # acceptance is still terminal (the four states are all terminal), and the report's
+        # coverage-gap section is where "not proved" belongs.
+        "unproved_count": 0,
         # An empty ledger is a gap, so the reading has to say whether the ledger had a
         # denominator at all: "nothing enumerated" is not "everything closed".
         "obligations_empty": False,
@@ -206,6 +210,61 @@ def test_close_state_mirrors_the_completion_gate() -> None:
     assert empty["ready"] is False
     assert empty["obligations_empty"] is True
     assert empty["gaps"][0]["missing"] == ["obligations_empty"]
+
+
+def test_a_terminal_obligation_without_an_acceptance_still_lets_the_run_close() -> None:
+    """Measured on the 2026-09-18 stage-boundary run: this is the difference between a
+    run that can deliver a report and one that can never close.
+
+    The gate used the *report's* gap reading ("not-terminal plus terminal-with-missing"),
+    so a run could close only if every obligation was accepted.  A run whose model
+    honestly recorded ``inconclusive``/``not_attempted`` -- with the missing list that is
+    the reason it ended that way -- therefore never closed, wrote no report, and left the
+    pool advancing generations that had nowhere to go.
+    """
+
+    honest = ObligationLedger.from_items(
+        [
+            {
+                "key": _key("sqli", "http://h/a?id=1"),
+                "status": "accepted",
+                "evidence_refs": ["ev_1"],
+            },
+            {
+                "key": _key("command_execution", "http://h/exec"),
+                "status": "not_attempted",
+                "missing": ["any recorded observation on this unit"],
+                "reason": "nothing has been tried on this unit yet",
+            },
+            {
+                "key": _key("xss", "http://h/x"),
+                "status": "inconclusive",
+                "missing": ["authenticated_variant"],
+                "reason": "the observations do not settle it",
+            },
+        ]
+    )
+
+    state = close_state(honest)
+
+    assert state["ready"] is True
+    assert state["gap_count"] == 0
+    assert state["gaps"] == []
+    assert state["unproved_count"] == 2, "the two unproved ones are a reading, not a block"
+    assert state["summary"]["open_obligation_count"] == 0
+
+    # And an obligation with no terminal state at all still blocks the close.
+    still_working = ObligationLedger.from_items(
+        [
+            {"key": _key("sqli", "http://h/a?id=1"), "status": "accepted", "evidence_refs": ["ev_1"]},
+            {"key": _key("ssrf", "http://h/fetch")},
+        ]
+    )
+    blocked = close_state(still_working)
+    assert blocked["ready"] is False
+    assert blocked["gap_count"] == 1
+    assert blocked["gaps"][0]["class"] == "ssrf"
+    assert blocked["gaps"][0]["missing"] == ["verdict"]
 
 
 def _key(claim_class: str, endpoint: str) -> ObligationKey:

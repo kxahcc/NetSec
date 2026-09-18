@@ -229,8 +229,19 @@ def close_state(ledger: ObligationLedger) -> dict[str, Any]:
     """Whether the run may close, and what is still missing if it may not.
 
     This is the same question the completion gate asks (the ledger is the single
-    source), expressed for the graph's ``close`` role: ready means every
-    obligation reached a terminal state, and the gaps name the rest.
+    source), expressed for the graph's ``close`` role: ready means every obligation
+    reached a terminal state, and the gaps name the ones that did not.
+
+    **Two questions, two readings** (found on the 2026-09-18 stage-boundary run): "may
+    this run close?" is ``open == 0`` -- the four terminal states are all terminal, and a
+    terminal state always carries the reason it ended that way.  "What did this run not
+    prove?" is ``ledger.gaps()``, which is *wider*: it also lists obligations that ended
+    terminally with nothing accepted, and that is what the report's coverage-gap section
+    reads.  Using the wider reading as the gate made a run closable only if *every*
+    obligation was accepted -- measured live: the ledger read ``open_obligation_count=0``
+    (65 obligations, 53 accepted, 6 not_attempted, 6 inconclusive) while this gate
+    reported ``gap_count=12``, so the run could never close, no report was written, and
+    the worker pool kept advancing generations that had nowhere to go.
 
     An *empty* ledger is not a closed run: nothing was enumerated, so the coverage
     denominator is zero and every rate derived from it is vacuous.  A probe run of
@@ -238,11 +249,26 @@ def close_state(ledger: ObligationLedger) -> dict[str, Any]:
     ``obligation_terminal_rate=1.0``, ``node_runs=enumerate,decide,close``) while the
     engagement was still producing its surface -- a clean-looking completion that
     had worked on nothing.
+
+    ``unproved_count`` travels with the answer as a *reading*: how many terminal
+    obligations ended without an acceptance.  It is not part of "ready".
     """
 
     summary = ledger.summarize()
     total = int(summary.get("obligation_total") or 0)
-    gaps = list(ledger.gaps())
+    open_records = ledger.open_records()
+    gaps = [
+        {
+            "obligation_id": record.obligation_id,
+            "status": record.status,
+            "domain": record.key.domain,
+            "class": record.key.claim_class,
+            "unit": record.key.unit_id,
+            "missing": list(record.missing),
+            "reason": record.reason,
+        }
+        for record in open_records
+    ]
     if total == 0:
         gaps = [
             {
@@ -255,9 +281,10 @@ def close_state(ledger: ObligationLedger) -> dict[str, Any]:
             }
         ]
     return {
-        "ready": bool(total) and not gaps,
+        "ready": bool(total) and not open_records,
         "gap_count": len(gaps),
         "gaps": gaps,
+        "unproved_count": len(ledger.gaps()),
         "obligations_empty": total == 0,
         "summary": summary,
     }
