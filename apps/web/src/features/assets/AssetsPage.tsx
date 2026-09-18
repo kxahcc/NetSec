@@ -1994,82 +1994,7 @@ export function AssetsPage({
       </Panel>
 
 
-      <AdvancedSection
-        className="asset-collapsible-panel span-12"
-        defaultOpen
-        title={L("generated.graphExplorer")}
-        meta={graphExpand ? L("generated.graphMeta", { nodes: graphExpand.nodes.length, edges: graphExpand.edges.length }) : L("generated.graphMetaIdle")}
-        description={L("generated.neo4jEyebrow")}
-      >
-        <Space wrap style={{ marginBottom: 12 }}>
-          <span className="muted">{L("generated.graphExpandHint")}</span>
-          <span className="muted">{L("generated.graphMaxHops")}:</span>
-          <Select
-            style={{ width: 100 }}
-            value={graphHops}
-            onChange={(value) => setGraphHops(value)}
-            options={[1, 2, 3].map((hops) => ({ value: hops, label: String(hops) }))}
-          />
-          <Button type="primary" loading={graphExpanding} onClick={() => runAction(runGraphExpand, L("generated.graphExpandFailed"))}>
-            {L("generated.graphExpandAction")}
-          </Button>
-        </Space>
-        {graphExpandError ? (
-          <Alert
-            type="warning"
-            showIcon
-            message={graphExpandError.includes("not enabled") ? L("generated.graphNeo4jDisabled") : L("generated.graphExpandError")}
-            description={graphExpandError}
-          />
-        ) : null}
-        {graphExpand ? (
-          <div className="graph-explorer-result">
-            <Space wrap style={{ marginBottom: 10 }}>
-              <Badge tone="neutral">{L("generated.graphExpansionNodes", { value1: graphExpand.nodes.length })}</Badge>
-              <Badge tone="neutral">{L("generated.graphExpansionEdges", { value1: graphExpand.edges.length })}</Badge>
-            </Space>
-            <div className="graph-node-groups">
-              {Object.entries(groupGraphNodes(graphExpand.nodes, L)).map(([label, items]) => (
-                <div className="graph-node-group" key={label}>
-                  <strong>
-                    {graphNodeLabel(label, L)} ({items.length})
-                  </strong>
-                  <div className="cluster-grid">
-                    {items.slice(0, 12).map((item, index) => (
-                      <span className="cluster-chip" key={index}>{graphNodeValue(item)}</span>
-                    ))}
-                    {items.length > 12 ? <span className="muted">+{items.length - 12}</span> : null}
-                  </div>
-                </div>
-              ))}
-            </div>
-            {graphExpand.edges.length ? (
-              <div className="graph-edge-list">
-                <strong>{L("generated.graphEdges")}</strong>
-                <ul className="path-list">
-                  {graphExpand.edges.slice(0, 30).map((edge, index) => (
-                    <li key={index}>
-                      <span className="analysis-tag">{graphRelationLabel(edge.type, L)}</span>
-                      <span className="muted">
-                        {graphEdgeEndpointValue(edge.start, edge.start_value, graphExpand.nodes)} →{" "}
-                        {graphEdgeEndpointValue(edge.end, edge.end_value, graphExpand.nodes)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-          </div>
-        ) : graphExpandError ? null : (
-          <Empty>{L("generated.graphExpandNotRun")}</Empty>
-        )}
-      </AdvancedSection>
 
-      {/* Stage 1's deliverable, read from the same projection the disposal view uses
-          (C45): what the mapping phase produced.  It sits *after* the asset inventory
-          because it summarises that inventory -- at the top of the page it answered a
-          question the reader had not been shown the material for yet. */}
-      {engagementId ? <ReconBoard engagementId={engagementId} /> : null}
 
       <Panel title={L("generated.stage1Recommendations")} eyebrow={L("generated.stage2GuidanceEyebrow")} span="span-12">
         {recommendations.length ? (
@@ -2077,21 +2002,33 @@ export function AssetsPage({
             {recommendations.map((recommendation) => (
               <span className="recommendation-chip" key={recommendation.asset_id}>
                 <strong>{compact(recommendation.value, 44)}</strong>
-                <Badge tone={attentionTone(recommendation.attention_score)}>
-                  {recommendation.attention_score >= 4
-                    ? L("generated.riskHigh")
-                    : recommendation.attention_score >= 2
-                      ? L("generated.riskMedium")
-                      : L("generated.riskLow")}
-                  {" · "}
-                  {recommendation.attention_score}
-                </Badge>
+                {/* The level and the score used to sit next to each other as "低关注 · 1", with a
+                    second "存活 × 2" that read like another score; the chip now says what each
+                    number counts. */}
+                <Tooltip title={L("generated.attentionScoreHint", { value1: recommendation.attention_score })}>
+                  <Badge tone={attentionTone(recommendation.attention_score)}>
+                    {L("generated.attention")}：
+                    {recommendation.attention_score >= 4
+                      ? L("generated.riskHigh")
+                      : recommendation.attention_score >= 2
+                        ? L("generated.riskMedium")
+                        : L("generated.riskLow")}
+                  </Badge>
+                </Tooltip>
                 {recommendation.live_service_count ? (
-                  <Badge tone="ok">{L("generated.alive")} × {recommendation.live_service_count}</Badge>
+                  <Badge tone="ok">
+                    {L("generated.liveServicesCount", { value1: recommendation.live_service_count })}
+                  </Badge>
                 ) : null}
-                <span className="recommendation-reasons">
-                  {recommendation.reasons.slice(0, 4).map((reason) => recommendationReasonLabel(reason, L)).join(" · ")}
-                </span>
+                {recommendation.reasons.length ? (
+                  <span className="recommendation-reasons">
+                    {L("generated.recommendationReasonPrefix")}
+                    {recommendation.reasons
+                      .slice(0, 4)
+                      .map((reason) => recommendationReasonLabel(reason, L))
+                      .join(" · ")}
+                  </span>
+                ) : null}
               </span>
             ))}
             <Button
@@ -2107,10 +2044,6 @@ export function AssetsPage({
       </Panel>
 
 
-      {/* Mapping depth sits directly under the graph + actions so "what did we
-          map, how deep, and what is still open" is answered where the operator
-          is already looking; its own sections stay collapsed. */}
-      <AsmDepthPanel L={L} view={asmDepth} loading={asmDepthLoading} error={asmDepthError} />
 
       <AdvancedSection
         className="asset-collapsible-panel span-12"
@@ -2387,6 +2320,17 @@ export function AssetsPage({
         )}
       </AdvancedSection>
 
+      {/* Stage 1's deliverable, read from the same projection the disposal view uses
+          (C45): what the mapping phase produced.  It sits *after* the asset inventory
+          because it summarises that inventory -- at the top of the page it answered a
+          question the reader had not been shown the material for yet. */}
+      {engagementId ? <ReconBoard engagementId={engagementId} /> : null}
+
+      {/* Mapping depth sits directly under the graph + actions so "what did we
+          map, how deep, and what is still open" is answered where the operator
+          is already looking; its own sections stay collapsed. */}
+      <AsmDepthPanel L={L} view={asmDepth} loading={asmDepthLoading} error={asmDepthError} />
+
       <AdvancedSection
         className="asset-collapsible-panel span-12"
         defaultOpen
@@ -2586,6 +2530,79 @@ export function AssetsPage({
           <Empty>{L("generated.noAnalyticsYet")}</Empty>
         )}
       </AdvancedSection>
+      {/* Graph exploration is an operator's own tool, not a stage result: it
+          reads Neo4j by hand and answers no question on its own, so it stays closed
+          until the operator asks for it. */}
+      <AdvancedSection
+        className="asset-collapsible-panel span-12"
+        title={L("generated.graphExplorer")}
+        meta={graphExpand ? L("generated.graphMeta", { nodes: graphExpand.nodes.length, edges: graphExpand.edges.length }) : L("generated.graphMetaIdle")}
+        description={L("generated.neo4jEyebrow")}
+      >
+        <Space wrap style={{ marginBottom: 12 }}>
+          <span className="muted">{L("generated.graphExpandHint")}</span>
+          <span className="muted">{L("generated.graphMaxHops")}:</span>
+          <Select
+            style={{ width: 100 }}
+            value={graphHops}
+            onChange={(value) => setGraphHops(value)}
+            options={[1, 2, 3].map((hops) => ({ value: hops, label: String(hops) }))}
+          />
+          <Button type="primary" loading={graphExpanding} onClick={() => runAction(runGraphExpand, L("generated.graphExpandFailed"))}>
+            {L("generated.graphExpandAction")}
+          </Button>
+        </Space>
+        {graphExpandError ? (
+          <Alert
+            type="warning"
+            showIcon
+            message={graphExpandError.includes("not enabled") ? L("generated.graphNeo4jDisabled") : L("generated.graphExpandError")}
+            description={graphExpandError}
+          />
+        ) : null}
+        {graphExpand ? (
+          <div className="graph-explorer-result">
+            <Space wrap style={{ marginBottom: 10 }}>
+              <Badge tone="neutral">{L("generated.graphExpansionNodes", { value1: graphExpand.nodes.length })}</Badge>
+              <Badge tone="neutral">{L("generated.graphExpansionEdges", { value1: graphExpand.edges.length })}</Badge>
+            </Space>
+            <div className="graph-node-groups">
+              {Object.entries(groupGraphNodes(graphExpand.nodes, L)).map(([label, items]) => (
+                <div className="graph-node-group" key={label}>
+                  <strong>
+                    {graphNodeLabel(label, L)} ({items.length})
+                  </strong>
+                  <div className="cluster-grid">
+                    {items.slice(0, 12).map((item, index) => (
+                      <span className="cluster-chip" key={index}>{graphNodeValue(item)}</span>
+                    ))}
+                    {items.length > 12 ? <span className="muted">+{items.length - 12}</span> : null}
+                  </div>
+                </div>
+              ))}
+            </div>
+            {graphExpand.edges.length ? (
+              <div className="graph-edge-list">
+                <strong>{L("generated.graphEdges")}</strong>
+                <ul className="path-list">
+                  {graphExpand.edges.slice(0, 30).map((edge, index) => (
+                    <li key={index}>
+                      <span className="analysis-tag">{graphRelationLabel(edge.type, L)}</span>
+                      <span className="muted">
+                        {graphEdgeEndpointValue(edge.start, edge.start_value, graphExpand.nodes)} →{" "}
+                        {graphEdgeEndpointValue(edge.end, edge.end_value, graphExpand.nodes)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </div>
+        ) : graphExpandError ? null : (
+          <Empty>{L("generated.graphExpandNotRun")}</Empty>
+        )}
+      </AdvancedSection>
+
     </>
   );
 }
