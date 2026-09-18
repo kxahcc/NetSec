@@ -451,3 +451,105 @@ def test_a_request_action_is_still_the_default_when_the_word_is_absent() -> None
         {"path": "/vulnerabilities/sqli/", "method": "GET"}, obligation=_obligation()
     )
     assert read["ok"] is True and read["action"] == "request"
+
+
+def test_the_model_may_consult_a_corpus_before_it_chooses_a_request() -> None:
+    """Skills and knowledge are equipment on the obligation: ask, read, then act."""
+
+    turns: list[dict] = []
+    consulted: list[dict] = []
+
+    def model(carried):  # noqa: ANN001, ANN202
+        turns.append(dict(carried))
+        if len(turns) == 1:
+            return {"action": "consult", "kind": "skill", "query": "sqli"}
+        return {"action": "request", "path": "/vulnerabilities/sqli/?id=1'", "method": "GET"}
+
+    def fake_consult(action):  # noqa: ANN001, ANN202
+        consulted.append(dict(action))
+        return {
+            "kind": "skill",
+            "query": "sqli",
+            "hits": [
+                {"id": "wstg-inpv-05", "title": "SQL injection", "summary": "quote the parameter"}
+            ],
+            "hit_count": 1,
+            "miss": "",
+        }
+
+    reading = run_prove_loop(
+        model_hook=model,
+        obligation=_obligation(),
+        http_fn=_run_ok,
+        consult_runner=fake_consult,
+    )
+
+    assert reading["ok"] is True and reading["turns"] == 2
+    assert consulted == [{"ok": True, "reason": "", "action": "consult", "kind": "skill", "query": "sqli"}]
+    entry = reading["transcript"][0]
+    assert entry["action"] == "consult"
+    assert entry["hit_count"] == 1
+    assert entry["hits"][0]["id"] == "wstg-inpv-05"
+    # The second turn is handed what the library said -- that is what makes it a loop.
+    assert turns[1]["transcript"][0]["hits"][0]["id"] == "wstg-inpv-05"
+
+
+def test_a_consultation_that_finds_nothing_is_handed_back_as_a_miss() -> None:
+    turns: list[dict] = []
+
+    def model(carried):  # noqa: ANN001, ANN202
+        turns.append(dict(carried))
+        if len(turns) == 1:
+            return {"action": "consult", "kind": "knowledge", "query": "nonexistent technology"}
+        return {"action": "conclude", "reason": "the library had nothing", "missing": ["a source"]}
+
+    reading = run_prove_loop(
+        model_hook=model,
+        obligation=_obligation(),
+        http_fn=_run_ok,
+        consult_runner=lambda action: {
+            "kind": "knowledge",
+            "query": action["query"],
+            "hits": [],
+            "hit_count": 0,
+            "miss": "no_match",
+        },
+    )
+
+    assert reading["ok"] is False
+    assert reading["transcript"][0]["miss"] == "no_match"
+    assert turns[1]["transcript"][0]["miss"] == "no_match"
+
+
+def test_a_consultation_with_no_corpus_is_named_rather_than_silent() -> None:
+    reading = run_prove_loop(
+        model_hook=lambda carried: (
+            {"action": "consult", "kind": "skill", "query": "sqli"}
+            if not carried.get("transcript")
+            else {"action": "conclude", "reason": "no library here", "missing": ["a library"]}
+        ),
+        obligation=_obligation(),
+        http_fn=_run_ok,
+    )
+
+    assert reading["transcript"][0]["reason"] == "no_corpus_available"
+
+
+def test_the_consult_action_is_validated_by_name() -> None:
+    good = validate_action(
+        {"action": "consult", "kind": "knowledge", "query": "  sql   injection "},
+        obligation=_obligation(),
+    )
+    assert good["ok"] is True and good["action"] == "consult"
+    assert good["query"] == "sql injection"
+
+    assert (
+        validate_action({"action": "consult", "kind": "intel", "query": "x"}, obligation=_obligation())[
+            "reason"
+        ]
+        == "consult_unknown_corpus:intel"
+    )
+    assert (
+        validate_action({"action": "consult", "kind": "skill"}, obligation=_obligation())["reason"]
+        == "consult_without_a_query"
+    )

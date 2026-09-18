@@ -13988,7 +13988,11 @@ def _build_llm_obligation_experiment_from_model_config(
         if not unit or not claim_class:
             return {}
         schema_hint = {
-            "action": "request | login | conclude",
+            "action": "request | login | consult | conclude",
+            "consult": {
+                "kind": "skill | knowledge",
+                "query": "what you want the run's own library searched for",
+            },
             "request": {
                 "path": "/path?param=value",
                 "method": "GET | POST",
@@ -14052,7 +14056,12 @@ def obligation_experiment_prompt(
 
     parts = [
         "You are proving one obligation of an authorized penetration test.",
-        "Answer with one action: `request`, `login`, or `conclude`.",
+        "Answer with one action: `request`, `login`, `consult`, or `conclude`.",
+        "- `consult`: search this run's own library -- `skill` (methodology, drafted "
+        "experience) or `knowledge` (documents the engagement loaded) -- when knowing what "
+        "it already holds would change what you try. The rows come back to you and nothing "
+        "else happens; a search with no match says so, so you can tell 'nothing there' "
+        "from 'did not look'.",
         "- `request`: run one bounded HTTP request that would decide whether this class is "
         "present on this unit. The request must stay on the same origin as the unit. "
         "Prefer a request whose answer is *evidence*, not a guess: a value read back, a "

@@ -918,6 +918,8 @@ def run_engagement_agent_graph(
         Callable[[Mapping[str, Any], Sequence[Mapping[str, Any]]], Any] | None
     ) = None,
     browser_session_store: Any = None,
+    skill_registry: Any = None,
+    knowledge_registry: Any = None,
 ) -> EngagementAgentGraphRunResponse:
     """Run one graph generation for an engagement."""
     if request.handler_mode == "production_plan":
@@ -959,6 +961,8 @@ def run_engagement_agent_graph(
             experiment_hook=obligation_experiment_fn,
             verdict_hook=obligation_verdict_fn,
             session_store=browser_session_store,
+            skill_registry=skill_registry,
+            knowledge_registry=knowledge_registry,
             handoff_fn=host_handoff_fn,
             actor=request.actor_id,
             reason=request.reason,
@@ -1199,6 +1203,8 @@ def _prove_obligation_by_experiment(
     obligation: Mapping[str, Any],
     model_hook: Callable[[Mapping[str, Any]], Any] | None,
     session_store: Any = None,
+    skill_registry: Any = None,
+    knowledge_registry: Any = None,
     actor: str,
 ) -> dict[str, Any]:
     """Work one obligation as a bounded loop of model-chosen actions.
@@ -1214,6 +1220,7 @@ def _prove_obligation_by_experiment(
     there is one, and the reading says which session produced the answer either way.
     """
 
+    from .obligation_consult import consult, consultation_reading
     from .obligation_prove import record_experiment, run_prove_loop
     from .web_login_service import run_form_login
 
@@ -1256,12 +1263,38 @@ def _prove_obligation_by_experiment(
             session_store=session_store,
         )
 
+    def _consult_runner(action: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Read the run's own corpora for this obligation, and record that it did.
+
+        The reading is attributed to the obligation, so "what did this proof look up"
+        is one fact in the run's history rather than a background read nobody can
+        trace -- and a miss is recorded as loudly as a hit.
+        """
+
+        reading = consult(
+            kind=str(action.get("kind") or ""),
+            query=str(action.get("query") or ""),
+            skill_registry=skill_registry,
+            knowledge_registry=knowledge_registry,
+        )
+        store.append_event(
+            engagement_id,
+            event_type="agent_runtime.obligation_consultation",
+            actor=actor,
+            payload=consultation_reading(
+                reading,
+                obligation_id=str(obligation.get("obligation_id") or obligation.get("id") or ""),
+            ),
+        )
+        return reading
+
     loop = run_prove_loop(
         model_hook=model_hook,
         obligation=obligation,
         session=session,
         session_refresh=_session_refresh,
         login_runner=_login_runner,
+        consult_runner=_consult_runner,
     )
     plan = loop.get("plan") or {}
     observation = loop.get("observation") or {}
@@ -1796,6 +1829,8 @@ def _with_obligation_roles(
     experiment_hook: Callable[[Mapping[str, Any]], Any] | None = None,
     verdict_hook: Callable[[Mapping[str, Any], Sequence[Mapping[str, Any]]], Any] | None = None,
     session_store: Any = None,
+    skill_registry: Any = None,
+    knowledge_registry: Any = None,
     handoff_fn: Callable[[tuple[str, ...], str, str], tuple[str, ...]] | None = None,
     actor: str = "agent_worker",
     reason: str = "",
@@ -1928,6 +1963,8 @@ def _with_obligation_roles(
                 obligation=record.to_payload(),
                 model_hook=experiment_hook,
                 session_store=session_store,
+                skill_registry=skill_registry,
+                knowledge_registry=knowledge_registry,
                 actor=actor,
             )
             lane_patch["metadata"]["obligation_experiment"] = experiment

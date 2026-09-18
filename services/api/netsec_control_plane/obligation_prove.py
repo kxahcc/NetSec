@@ -29,6 +29,8 @@ import json
 import re
 from typing import Any, Callable, Mapping, Sequence
 
+from .obligation_consult import CONSULT_KINDS, CONSULT_QUERY_CHARS
+
 #: How many actions one obligation may take before the loop gives up and says what it is
 #: missing.  Bounded so "prove" cannot become an unbounded search -- the loop lets the
 #: model react to what it saw, and this is the ceiling that keeps that honest.
@@ -208,10 +210,13 @@ def _credential_candidates(raw: Mapping[str, Any]) -> list[dict[str, str]]:
     return pairs[:MAX_LOGIN_CANDIDATES]
 
 
-#: The three actions a proof may take.  Named so the loop, the prompt and the reading all
-#: say the same word for the same thing.
-PROVE_ACTIONS = ("request", "login", "conclude")
+#: The actions a proof may take.  Named so the loop, the prompt and the reading all say
+#: the same word for the same thing.  ``consult`` is how the model reaches the run's own
+#: skills and knowledge *before* it chooses a request -- the equipment hangs on the
+#: obligation (I3), and what it read is part of the obligation's history.
+PROVE_ACTIONS = ("request", "login", "consult", "conclude")
 _CONCLUDE_WORDS = frozenset({"conclude", "stop", "give_up", "done"})
+_CONSULT_WORDS = frozenset({"consult", "lookup", "read"})
 
 
 def validate_action(answer: Any, *, obligation: Mapping[str, Any]) -> dict[str, Any]:
@@ -233,6 +238,23 @@ def validate_action(answer: Any, *, obligation: Mapping[str, Any]) -> dict[str, 
         if not origin:
             return {"ok": False, "reason": "obligation_has_no_origin"}
         return _validated_login(answer, origin=origin)
+    if action in _CONSULT_WORDS:
+        # What the run already knows is equipment like any other: the model asks, the
+        # platform reads the corpora it already has, and either way the answer is the
+        # model's to use.  No corpus knowledge is hard-coded here.
+        kind = str(answer.get("kind") or answer.get("corpus") or "").strip().lower()
+        query = " ".join(str(answer.get("query") or answer.get("q") or "").split())
+        if kind not in CONSULT_KINDS:
+            return {"ok": False, "reason": f"consult_unknown_corpus:{kind or 'empty'}"}
+        if not query:
+            return {"ok": False, "reason": "consult_without_a_query"}
+        return {
+            "ok": True,
+            "reason": "",
+            "action": "consult",
+            "kind": kind,
+            "query": query[:CONSULT_QUERY_CHARS],
+        }
     if action in _CONCLUDE_WORDS:
         reason = str(answer.get("reason") or answer.get("why") or "").strip()[:600]
         if not reason:
@@ -416,6 +438,7 @@ def run_prove_loop(
     session_refresh: Callable[[], Mapping[str, Any] | None] | None = None,
     http_fn: Callable[..., Any] | None = None,
     login_runner: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
+    consult_runner: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
     max_actions: int = MAX_EXPERIMENTS,
 ) -> dict[str, Any]:
     """Work one obligation as a bounded loop of model-chosen actions.
@@ -506,6 +529,44 @@ def run_prove_loop(
             )
             if session_refresh is not None:
                 current_session = dict(session_refresh() or {})
+            continue
+        if action["action"] == "consult":
+            if consult_runner is None:
+                transcript.append(
+                    {
+                        "turn": turn,
+                        "action": "consult",
+                        "kind": str(action.get("kind") or ""),
+                        "query": str(action.get("query") or ""),
+                        "outcome": "unavailable",
+                        "reason": "no_corpus_available",
+                    }
+                )
+                continue
+            reading = dict(consult_runner(action) or {})
+            transcript.append(
+                {
+                    "turn": turn,
+                    "action": "consult",
+                    "kind": str(reading.get("kind") or action.get("kind") or ""),
+                    "query": str(reading.get("query") or action.get("query") or ""),
+                    # The rows the model asked for, bounded: enough to inform the next
+                    # action, not the whole library pasted into the transcript.
+                    "hits": [
+                        {
+                            "id": str(row.get("id") or ""),
+                            "title": str(row.get("title") or ""),
+                            "summary": str(row.get("summary") or ""),
+                        }
+                        for row in (reading.get("hits") or ())
+                        if isinstance(row, Mapping)
+                    ],
+                    "hit_count": int(reading.get("hit_count") or 0),
+                    # A miss is a reading too: "we looked and there was nothing" must not
+                    # look like "nobody looked".
+                    "miss": str(reading.get("miss") or ""),
+                }
+            )
             continue
         # A request: run it.  A request that could not run leaves its reason in the
         # transcript and the model gets the next move; a request that ran is evidence.

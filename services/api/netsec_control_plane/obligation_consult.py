@@ -1,0 +1,145 @@
+"""Consulting the run's own corpora while proving one obligation.
+
+Skills and knowledge are equipment that hangs on an obligation (I3): the proof's model may
+say "before I pick a request, show me what this run already knows about this class and
+this unit", and the answer belongs to that obligation's history rather than to a
+background read nobody can trace back.
+
+The corpora are the platform's existing registries.  This module only reads them, so "what
+is in the skill library" keeps one answer, and no second search implementation can drift
+away from the first.
+
+A miss is a reading, not silence.  "We looked and the corpus had nothing" and "nobody
+looked" must not look the same in the run's own history, so every consultation returns
+either hits or a named reason it has none.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+#: The corpora a proof may consult on demand.  Named here so the action validator, the
+#: prompt and the reading all spell them the same way.
+CONSULT_KINDS = ("skill", "knowledge")
+
+#: How many rows one consultation may bring back.  The point is to inform the next action,
+#: not to paste a library into the prompt.
+MAX_CONSULT_HITS = 5
+
+#: How much of the model's query is kept in the reading.
+CONSULT_QUERY_CHARS = 200
+
+
+def consult(
+    *,
+    kind: str,
+    query: str,
+    skill_registry: Any = None,
+    knowledge_registry: Any = None,
+    limit: int = MAX_CONSULT_HITS,
+) -> dict[str, Any]:
+    """Search one corpus for one query, or say why nothing came back."""
+
+    normalized_kind = str(kind or "").strip().lower()
+    text = " ".join(str(query or "").split())[:CONSULT_QUERY_CHARS]
+    reading: dict[str, Any] = {
+        "kind": normalized_kind,
+        "query": text,
+        "hits": [],
+        "hit_count": 0,
+        "miss": "",
+    }
+    if normalized_kind not in CONSULT_KINDS:
+        reading["miss"] = f"unknown_corpus:{normalized_kind or 'empty'}"
+        return reading
+    if not text:
+        reading["miss"] = "empty_query"
+        return reading
+    if normalized_kind == "skill":
+        if skill_registry is None:
+            reading["miss"] = "corpus_absent:skill"
+            return reading
+        reading["hits"] = _skill_hits(skill_registry, text, limit=limit)
+    else:
+        if knowledge_registry is None:
+            reading["miss"] = "corpus_absent:knowledge"
+            return reading
+        reading["hits"] = _knowledge_hits(knowledge_registry, text, limit=limit)
+    reading["hit_count"] = len(reading["hits"])
+    if not reading["hits"]:
+        reading["miss"] = "no_match"
+    return reading
+
+
+def _skill_hits(registry: Any, query: str, *, limit: int) -> list[dict[str, Any]]:
+    """Catalog rows for one query: name, title, what it is for, and why it ranked."""
+
+    try:
+        # Experience drafted by earlier runs is part of what this run knows, so it is
+        # searched too; the approval gate decides what may be *published*, not what a
+        # proof may read.
+        ranked = registry.search(query, max_results=max(1, int(limit)), include_experience=True)
+    except Exception:  # noqa: BLE001 - a failed search is a named miss
+        return []
+    hits: list[dict[str, Any]] = []
+    for entry in ranked:
+        skill, score, reasons = entry
+        hits.append(
+            {
+                "id": str(getattr(skill, "name", "") or ""),
+                "title": str(getattr(skill, "title", "") or getattr(skill, "name", "") or ""),
+                "summary": str(getattr(skill, "summary", "") or "")[:240],
+                "score": int(score or 0),
+                "why": ",".join(str(reason) for reason in (reasons or ()))[:120],
+            }
+        )
+        if len(hits) >= max(1, int(limit)):
+            break
+    return hits
+
+
+def _knowledge_hits(registry: Any, query: str, *, limit: int) -> list[dict[str, Any]]:
+    """Chunk rows for one query, with the citation a claim can point back at."""
+
+    from netsec_knowledge_service import KnowledgeQuery  # noqa: PLC0415
+
+    try:
+        response = registry.search(
+            KnowledgeQuery(query=query, max_results=max(1, int(limit)), from_agent=True)
+        )
+    except Exception:  # noqa: BLE001 - a failed search is a named miss
+        return []
+    hits: list[dict[str, Any]] = []
+    for hit in tuple(getattr(response, "hits", ()) or ())[: max(1, int(limit))]:
+        source = getattr(hit, "source", None)
+        chunk = getattr(hit, "chunk", None)
+        citation = getattr(hit, "citation", None)
+        hits.append(
+            {
+                "id": str(getattr(citation, "citation_id", "") or getattr(chunk, "chunk_id", "") or ""),
+                "source_id": str(getattr(source, "source_id", "") or ""),
+                "title": str(getattr(chunk, "title", "") or getattr(source, "title", "") or ""),
+                "summary": str(getattr(chunk, "text", "") or "")[:240],
+                "score": int(getattr(hit, "score", 0) or 0),
+            }
+        )
+    return hits
+
+
+def consultation_reading(reading: Mapping[str, Any], *, obligation_id: str) -> dict[str, Any]:
+    """The recorded event payload for one consultation (attribution: I3)."""
+
+    return {
+        "schema_version": "netsec.obligation_consultation/1",
+        "obligation_id": str(obligation_id or ""),
+        "kind": str(reading.get("kind") or ""),
+        "query": str(reading.get("query") or ""),
+        "hit_count": int(reading.get("hit_count") or 0),
+        "hit_ids": [
+            str(row.get("id") or "")
+            for row in (reading.get("hits") or ())
+            if isinstance(row, Mapping)
+        ],
+        "miss": str(reading.get("miss") or ""),
+    }

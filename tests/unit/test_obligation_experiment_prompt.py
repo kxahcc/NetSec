@@ -96,6 +96,7 @@ def test_the_prompt_offers_the_three_actions_and_hands_back_the_transcript() -> 
     )
 
     assert "`request`" in prompt and "`login`" in prompt and "`conclude`" in prompt
+    assert "`consult`" in prompt
     assert "already tried" in prompt
     assert "login_form_still_served" in prompt
     assert "you decide whether to try more" in prompt

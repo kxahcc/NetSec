@@ -14409,6 +14409,12 @@ def _execute_engagement_agent_graph(
         # C57: an obligation experiment binds the same recorded browser session the
         # deterministic Web probe binds, and says which session produced its answer.
         browser_session_store=getattr(runtime, "active_browser_session_store", None),
+        # Equipment that hangs on the obligation: the proof's model may consult the run's
+        # own skill and knowledge corpora before it chooses a request, and what it read is
+        # recorded against the obligation.  The registries are the platform's existing
+        # ones, so "what is in the library" keeps one answer.
+        skill_registry=getattr(runtime, "active_skill_registry", None),
+        knowledge_registry=getattr(runtime, "active_knowledge_registry", None),
     )
     try:
         # Coverage-driven safety net: every graph pass re-checks approved
