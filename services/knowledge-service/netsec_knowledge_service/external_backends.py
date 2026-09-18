@@ -708,7 +708,6 @@ class Neo4jKnowledgeGraph:
             "service_count": len(services),
             "finding_count": len(findings),
             "attack_path_count": len(attack_paths),
-            "engagement_id": engagement_id,
         }
 
     def expand_asset_graph(
