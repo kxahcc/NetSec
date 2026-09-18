@@ -16,7 +16,9 @@ function shortLabel(value: string, maxLength = 30): string {
  */
 export function humanServiceLabel(value: string): string {
   const raw = String(value || "").trim();
-  const match = /^([a-z][a-z0-9+.-]*):\/\/(.+)$/i.exec(raw);
+  // The scheme can carry the port the port scan guessed ("tcp/5432://host:port"), so the
+  // pattern has to allow a slash before the separator.
+  const match = /^([a-z][a-z0-9+./-]*):\/\/(.+)$/i.exec(raw);
   if (!match) return raw;
   const [, scheme, endpoint] = match;
   if (/^https?$/i.test(scheme)) return endpoint;
@@ -101,9 +103,12 @@ function graphBand(node: AssetGraphNode): GraphBand {
   return "other";
 }
 
-const GRID_COLUMNS = 8;
-const GRID_X_START = 72;
-const GRID_X_STEP = 138;
+// The grid has to fit the 1000-wide viewBox: with 8 columns of 138px the last column started at
+// x=1038 and was clipped, and a 208px-wide service box in a 138px column overlapped its
+// neighbour -- both visible in the last screenshot pass of the asset page.
+const GRID_COLUMNS = 5;
+const GRID_X_START = 100;
+const GRID_X_STEP = 200;
 const GRID_Y_STEP = 54;
 const ROOT_Y = 76;
 
@@ -155,10 +160,12 @@ function layoutGraph(graph: AssetGraphResponse): {
   }
 
   const roots = graph.nodes.filter((node) => graphBand(node) === "root");
+  // Keep the whole row inside the viewBox whatever the number of roots.
+  const rootStep = roots.length > 1 ? Math.min(240, 820 / (roots.length - 1)) : 0;
   roots.forEach((node, index) => {
     const positioned: AssetGraphLayoutNode = {
       ...node,
-      x: Math.round(500 + (index - (roots.length - 1) / 2) * 240),
+      x: Math.round(500 + (index - (roots.length - 1) / 2) * rootStep),
       y: ROOT_Y,
       anchor: "center",
       kind: "asset",
@@ -260,11 +267,11 @@ function GraphNodePill({
     const serviceLabel = humanServiceLabel(node.label);
     return (
       <g className={className} transform={`translate(${node.x}, ${node.y})`} onClick={onClick} onPointerDown={onPointerDown}>
-        <rect x={-104} y={-24} width={208} height={48} rx={16}>
+        <rect x={-86} y={-24} width={172} height={48} rx={16}>
           <title>{title}</title>
         </rect>
         <text className="graph-label" textAnchor="middle" y={-2}>
-          {shortLabel(serviceLabel, 28)}
+          {shortLabel(serviceLabel, 22)}
         </text>
         <text className="graph-meta" textAnchor="middle" y={16}>
           {L("generated.webService")}
@@ -276,11 +283,11 @@ function GraphNodePill({
   if (node.kind === "external") {
     return (
       <g className={className} transform={`translate(${node.x}, ${node.y})`} onPointerDown={onPointerDown}>
-        <rect x={-102} y={-20} width={204} height={40} rx={14}>
+        <rect x={-88} y={-20} width={176} height={40} rx={14}>
           <title>{title}</title>
         </rect>
         <text className="graph-label graph-label-center" textAnchor="middle" y={5}>
-          {shortLabel(node.label, 30)}
+          {shortLabel(node.label, 26)}
         </text>
       </g>
     );
@@ -293,7 +300,7 @@ function GraphNodePill({
       </circle>
       {riskClass ? <circle className={riskClass} cx={26} cy={-26} r={6} /> : null}
       <text className="graph-label graph-label-center" textAnchor="middle" y={4}>
-        {shortLabel(node.label, 24)}
+        {shortLabel(node.label, 20)}
       </text>
       {node.status && (
         <text className="graph-meta graph-node-status" textAnchor="middle" y={52}>

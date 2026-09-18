@@ -1521,7 +1521,9 @@ export function AssetsPage({
         actions={<Button onClick={onRefresh}>{t("common.refresh")}</Button>}
       />
 
-      {notice ? <div className="panel span-12 operation-feedback-banner" role="status">{notice}</div> : null}
+      {/* The idle status ("就绪。") used to fill a whole card-sized row above the task switcher.
+          It is one line of status, so it reads as one line. */}
+      {notice ? <p className="operation-feedback-banner span-12" role="status">{notice}</p> : null}
 
       <TaskScopeSwitcher
         selectedMissionId={selectedMissionId}

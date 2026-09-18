@@ -73,7 +73,9 @@ export function ReconBoard({ engagementId }: { engagementId: string }) {
       <div className="recon-board-summary">
         <span>{L("recon.entryShape")} <strong>{entryShapeLabel(number("entry_shape"), L)}</strong></span>
         <span>{L("recon.depth")} <strong>{entryShapeDepthLabel(number("mapping_depth"), L)}</strong></span>
-        <span>{L("recon.assets")} <strong>{number("asset_count")}</strong></span>
+        {/* "资产 0" used to sit next to a page header that said "2 资产": this number counts units
+            of kind *asset* in the mapping ledger, not the project's assets.  The header owns the
+            asset count; this row only states what the mapping enumerated. */}
         <span>{L("recon.endpoints")} <strong>{number("endpoint_discovered")}</strong></span>
         <span>{L("recon.inputs")} <strong>{number("input_discovered")}</strong></span>
         <span>{L("recon.fingerprints")} <strong>{number("fingerprint_count")}</strong></span>

@@ -1200,11 +1200,13 @@
 }
 
 .operation-feedback-banner {
-  padding: 0.75rem 0.9rem;
-  border-color: rgba(37, 99, 235, 0.2);
-  background: #f6f9ff;
+  margin: 0 0 0.5rem;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid rgba(37, 99, 235, 0.16);
+  border-radius: 8px;
+  background: #f8faff;
   color: #29425f;
-  font-size: 0.88rem;
+  font-size: 0.84rem;
 }
 
 .host-run-failure {

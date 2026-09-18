@@ -135,6 +135,13 @@ export function AsmDepthPanel({
     const translated = L(key);
     return translated === key ? L("asmDepth.severity.unknown") : translated;
   };
+  // Confidence arrives as a plain word ("low"/"medium"/"high"); it used to be printed as-is, so a
+  // Chinese panel read "置信度: low".
+  const confidenceLabel = (value: string) => {
+    const key = `asmDepth.confidence.${String(value || "").toLowerCase() || "unknown"}`;
+    const translated = L(key);
+    return translated === key ? String(value || "-") : translated;
+  };
 
   if (error) {
     return (
@@ -233,7 +240,9 @@ export function AsmDepthPanel({
           title={L("asmDepth.lanes")}
           meta={L("asmDepth.laneSummary", {
             lanes: view.lanes.length,
-            assets: view.lanes.reduce((total, lane) => total + lane.asset_ids.length, 0),
+            // Distinct assets: summing per-lane references read "覆盖 3 个资产" on a project with
+            // two, because one asset sat in two lanes.
+            assets: new Set(view.lanes.flatMap((lane) => lane.asset_ids)).size,
             noResponse: view.no_response_asset_ids.length,
           })}
           description={L("asmDepth.lanesHint")}
@@ -420,7 +429,7 @@ export function AsmDepthPanel({
                       {row.version ? ` ${row.version}` : ""}
                     </span>
                     <Badge tone={severityTone(row.severity)}>
-                      {L("asmDepth.cveConfidence")}: {row.confidence || "-"}
+                      {L("asmDepth.cveConfidence")}: {confidenceLabel(row.confidence)}
                     </Badge>
                   </li>
                 ))}
