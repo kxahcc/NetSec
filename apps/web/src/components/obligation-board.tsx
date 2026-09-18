@@ -201,6 +201,8 @@ export function ObligationBoard({
     {
       title: "",
       key: "detail",
+      fixed: "right",
+      width: 88,
       render: (_value, row) => (
         <Button size="small" onClick={() => setSelected(row)}>
           {L("obligations.detail.open")}
@@ -269,6 +271,10 @@ export function ObligationBoard({
         loading={isLoading}
         columns={columns}
         dataSource={rows}
+        // The table is wider than a laptop viewport once the gap text is in it: without a
+        // scroll container the last two columns (Evidence, the detail button) fell off the
+        // right edge with no way to reach them.
+        scroll={{ x: 1080 }}
         pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (count) => `${count}` }}
         locale={{ emptyText: <Empty description={L("obligations.empty")} /> }}
       />
