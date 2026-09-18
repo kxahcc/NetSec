@@ -1480,10 +1480,6 @@ export function AssetsPage({
 
       {notice ? <div className="panel span-12 operation-feedback-banner" role="status">{notice}</div> : null}
 
-      {/* Stage 1's deliverable, read from the same projection the disposal view uses
-          (C45): the mapping phase shows what it produced, not just that it ran. */}
-      {engagementId ? <ReconBoard engagementId={engagementId} /> : null}
-
       <TaskScopeSwitcher
         selectedMissionId={selectedMissionId}
         onSelectMission={onSelectMission}
@@ -2064,6 +2060,11 @@ export function AssetsPage({
         )}
       </AdvancedSection>
 
+      {/* Stage 1's deliverable, read from the same projection the disposal view uses
+          (C45): what the mapping phase produced.  It sits *after* the asset inventory
+          because it summarises that inventory -- at the top of the page it answered a
+          question the reader had not been shown the material for yet. */}
+      {engagementId ? <ReconBoard engagementId={engagementId} /> : null}
 
       <Panel title={L("generated.stage1Recommendations")} eyebrow={L("generated.stage2GuidanceEyebrow")} span="span-12">
         {recommendations.length ? (

@@ -1569,6 +1569,10 @@ h3 {
 /* The obligation view (C26/C52): same card language as the readings panel, because it is
    the same kind of surface -- a projection of the run's own records, read by an operator. */
 .recon-board {
+  /* The page is a 12-column grid; without a span these boards fell into one narrow
+     column and wrapped a sentence per word while the rest of the row stayed empty. */
+  grid-column: span 12;
+  min-width: 0;
   margin: 0.4rem 0 0.9rem;
   padding: 0.85rem 1rem;
   border: 1px solid rgba(214, 224, 230, 0.76);
@@ -1598,6 +1602,8 @@ h3 {
 }
 
 .obligation-board {
+  grid-column: span 12;
+  min-width: 0;
   margin: 0.4rem 0 0.9rem;
   padding: 0.85rem 1rem;
   border: 1px solid rgba(214, 224, 230, 0.76);
