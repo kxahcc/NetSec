@@ -507,7 +507,7 @@ export function AsmDepthPanel({
                           ? `${L("asmDepth.hypothesisTarget")}: ${binding}`
                           : L("asmDepth.hypothesisUnbound")}
                         {hypothesis.suggested_probes?.length
-                          ? ` · ${L("asmDepth.hypothesisProbes")}: ${hypothesis.suggested_probes.join(", ")}`
+                          ? ` · ${L("asmDepth.hypothesisProbes")}: ${toolLabelList(hypothesis.suggested_probes, L)}`
                           : ""}
                       </div>
                       {criteriaText ? (

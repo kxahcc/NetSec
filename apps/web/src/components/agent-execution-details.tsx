@@ -8,6 +8,7 @@ import { compact, runtimeTaskTone } from "../ui-format";
 import {
   cleanText,
   failureCategoryLabel,
+  maskInternalId,
   statusLabel,
   toolCommand,
   toolInputSummary,
@@ -45,6 +46,8 @@ type Stage1ResultDetailsProps = {
   workerFailures?: Record<string, unknown>[];
   blockers?: string[];
   L: Localizer;
+  /** Names an asset id for the reader; without it the ids are shown masked. */
+  assetLabel?: (assetId: string) => string;
   onOpenReports?: () => void;
   onDeepTestFinding?: (findingId: string) => void;
 };
@@ -253,6 +256,7 @@ export function Stage1ResultDetails({
   workerFailures = [],
   blockers = [],
   L,
+  assetLabel,
   onOpenReports,
   onDeepTestFinding,
 }: Stage1ResultDetailsProps) {
@@ -391,7 +395,10 @@ export function Stage1ResultDetails({
         }
         description={
           unassessed.length
-            ? `${L("conversation.stage1.unassessedAssets")}: ${unassessed.slice(0, 20).join(", ")}${
+            ? `${L("conversation.stage1.unassessedAssets")}: ${unassessed
+                .slice(0, 20)
+                .map((assetId) => (assetLabel ? assetLabel(assetId) : maskInternalId(assetId)))
+                .join(", ")}${ 
                 unassessed.length > 20 ? L("ui.moreItems", { count: unassessed.length }) : ""
               }`
             : statusLabel(status, L)

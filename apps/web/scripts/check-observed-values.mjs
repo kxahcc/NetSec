@@ -50,6 +50,15 @@ for (const file of walk(srcRoot)) {
   if (/none[ _]observed/i.test(source)) {
     failures.push(`${relative}: spells out "none observed"; import it from product/observed-value`);
   }
+  // A sentence the platform composed for itself is not this screen's copy: the coverage summary
+  // field shipped "live 1 / no_response 0 / waf_blocked 0" straight onto a Chinese page.  Type
+  // declarations are where the field is allowed to exist.
+  const isTypes = relative.startsWith(path.join("src", "types"));
+  if (!isTypes && /web_coverage_summary/.test(source)) {
+    failures.push(
+      `${relative}: renders web_coverage_summary; read the counts from flow_state.web_coverage instead`,
+    );
+  }
 }
 
 // Every reason code the mapping module can emit needs copy in both languages, and the panel

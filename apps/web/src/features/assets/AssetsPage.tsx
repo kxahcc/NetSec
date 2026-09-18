@@ -13,7 +13,7 @@ import { ReconBoard } from "../../components/recon-board";
 import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
 import { Stage1ResultDetails } from "../../components/agent-execution-details";
 import { AsmDepthPanel } from "./AsmDepthPanel";
-import { workerLabel } from "../../components/agent-conversation-labels";
+import { maskInternalId, workerLabel } from "../../components/agent-conversation-labels";
 import { observedLabel } from "../../product/observed-value";
 import { toolLabel, toolLabelList } from "../../product/tool-labels";
 import { Badge, Empty, Panel } from "../../components/ui";
@@ -1455,16 +1455,17 @@ export function AssetsPage({
       coverageCounts[status as keyof typeof coverageCounts] += 1;
     }
   }
-  const coverageSummary = String(
-    flowState?.web_coverage_summary ||
-      L("generated.coverageSummary", {
-        live: coverageCounts.live,
-        no_response: coverageCounts.no_response,
-        waf_blocked: coverageCounts.waf_blocked,
-        uncovered: coverageCounts.uncovered,
-        probing: coverageCounts.probing,
-      }),
-  );
+  // The flow state also carries a ready-made coverage sentence, composed by the platform in
+  // English shorthand ("live 1 / no_response 0 / ...").  It was rendered as the whole line on a
+  // Chinese screen; the counts are the fact and the sentence is this screen's job.
+  const coverageCountsFromApi = flowState?.web_coverage || {};
+  const coverageSummary = L("generated.coverageSummary", {
+    live: coverageCountsFromApi.live ?? coverageCounts.live,
+    no_response: coverageCountsFromApi.no_response ?? coverageCounts.no_response,
+    waf_blocked: coverageCountsFromApi.waf_blocked ?? coverageCounts.waf_blocked,
+    uncovered: coverageCountsFromApi.uncovered ?? coverageCounts.uncovered,
+    probing: coverageCountsFromApi.probing ?? coverageCounts.probing,
+  });
   const discoveryWarnings = flowState?.discovery_warnings || [];
 
   return (
@@ -2342,6 +2343,10 @@ export function AssetsPage({
           <Stage1ResultDetails
             status={flowState?.ready_for_handoff ? "handoff_ready" : "running"}
             coverage={stage1Coverage}
+            assetLabel={(assetId) => {
+              const match = assets.find((asset) => asset.asset_id === assetId);
+              return match?.value || maskInternalId(assetId);
+            }}
             webSurface={webAssessment?.web_surface ? { ...webAssessment.web_surface } : {}}
             candidateFindings={(webAssessment?.candidate_findings || []).map((finding) => ({ ...finding }))}
             toolFailures={(lastWebProbe?.run.command_failures || []).map((failure) => ({

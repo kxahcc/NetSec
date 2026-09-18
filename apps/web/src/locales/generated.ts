@@ -5347,7 +5347,7 @@ export const GENERATED_EN: Record<string, string> = {
   "generated.surfaceEyebrow": "Surface",
   "generated.testIdentitiesEyebrow": "Test Identities",
   "generated.analyticsEyebrow": "Analytics",
-  "generated.coverageSummary": "live {live} / no_response {no_response} / waf_blocked {waf_blocked} / uncovered {uncovered} / probing {probing}",
+  "generated.coverageSummary": "Live {live} / no response {no_response} / WAF blocked {waf_blocked} / not covered {uncovered} / probing {probing}",
   "generated.wafCdn": "WAF/CDN",
   "generated.testIdentityKindLogin": "Login",
   "generated.testIdentityKindSession": "Session",
