@@ -90,3 +90,37 @@ def test_the_guard_covers_what_graph_consumers_are_made_of() -> None:
         "no product file mentions canonical_graph_spec -- the scan is looking in the "
         "wrong place"
     )
+
+
+#: The *global* compiler's legacy conditional-routing seam (C63, 2026-09-18).  It was keyed
+#: on the methodology graph's node names and reachable only for a spec that brings no
+#: router -- which the product graph always does -- so it compiled nothing the product ran.
+#: Scoped to the global compiler on purpose: the host lane's own subgraph keeps its route
+#: table, and a guard that flagged that would be flagging live code.
+_LEGACY_ROUTES = re.compile(
+    r"\bconditional_routes\b|\b_route_after_scope\b|\b_route_after_evidence_judge\b"
+)
+_GLOBAL_COMPILER = (
+    REPO_ROOT / "services" / "agent-framework" / "netsec_agent_framework" / "langgraph_backend.py"
+)
+
+
+def _legacy_route_hits(path: Path) -> bool:
+    return bool(_LEGACY_ROUTES.search(path.read_text(encoding="utf-8", errors="ignore")))
+
+
+def test_the_global_compiler_has_no_legacy_route_table() -> None:
+    assert not _legacy_route_hits(_GLOBAL_COMPILER), (
+        "the global compiler's legacy route table came back; a graph's routes are its "
+        "edges, evaluated by the graph's own router"
+    )
+
+
+def test_the_route_guard_is_not_vacuous(tmp_path: Path) -> None:
+    planted = tmp_path / "compiler.py"
+    planted.write_text(
+        "conditional_routes = {'target_selection': _route_after_target_selection}\n",
+        encoding="utf-8",
+    )
+    assert _legacy_route_hits(planted)
+    assert not _legacy_route_hits(_GLOBAL_COMPILER)

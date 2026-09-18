@@ -261,27 +261,6 @@ def test_model_routing_gate_accepts_legal_and_falls_back_illegal():
     ) == "operator_approved"
 
 
-def test_top_level_model_routing_gate():
-    from netsec_agent_framework.langgraph_backend import _route_after_scope, _route_after_evidence_judge
-
-    # Default off: deterministic.
-    assert _route_after_scope({"scope_snapshot_id": "s"}) == "scope_confirmed"
-
-    # On + legal proposal: accepted.
-    assert _route_after_scope(
-        {"scope_snapshot_id": "s", "model_routing_enabled": True, "model_next_proposal": "supervisor_direct_host"}
-    ) == "supervisor_direct_host"
-
-    # On + illegal proposal: fall back to deterministic.
-    assert _route_after_scope(
-        {"scope_snapshot_id": "s", "model_routing_enabled": True, "model_next_proposal": "bogus"}
-    ) == "scope_confirmed"
-
-    assert _route_after_evidence_judge(
-        {"model_routing_enabled": True, "model_next_proposal": "evidence_accepted"}
-    ) == "evidence_accepted"
-
-
 def test_global_langgraph_state_reads_and_writes_model_routing_fields():
     from netsec_agent_framework.langgraph_backend import (
         global_state_to_langgraph_state,

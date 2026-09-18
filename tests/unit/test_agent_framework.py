@@ -45,7 +45,6 @@ from netsec_agent_framework.host_stage_graph import (  # noqa: E402
 )
 from netsec_agent_framework.langgraph_backend import (  # noqa: E402
     AgentFrameworkDependencyError,
-    _route_after_discovery,
     build_netsec_dry_run_node_handlers,
     compile_netsec_v2_langgraph,
     global_state_to_langgraph_state,
@@ -212,21 +211,6 @@ def test_execution_envelope_timeout_does_not_repeat_full_context_assembly() -> N
         )
 
     assert client.post_count == 0
-
-
-@pytest.mark.parametrize("status", ["deferred", "failed", "blocked"])
-def test_stage1_graph_does_not_advance_past_incomplete_worker_generation(status: str) -> None:
-    state = {
-        "metadata": {
-            "last_service_handler_node": "web_asset_discovery",
-            "last_service_handler_status": status,
-            "service_handler_results": [
-                {"audit_payload": {"handler_mode": "production_plan"}},
-            ],
-        },
-    }
-
-    assert _route_after_discovery(state) == "service_handler_pending"
 
 
 def test_stage1_service_status_completes_with_deterministic_results_on_terminal_workers() -> None:

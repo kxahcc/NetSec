@@ -104,44 +104,24 @@ def test_every_host_route_parks_before_it_decides() -> None:
     assert not without_guard, f"Host routes that do not check the waiting state first: {without_guard}"
 
 
-def test_the_global_routing_table_is_the_deleted_graphs_table() -> None:
-    """The methodology graph's routing table is now dead code, and is named as such.
+def test_the_global_compiler_has_no_routing_table() -> None:
+    """C63 (2026-09-18): the compiler's routing table and its routers are deleted.
 
-    C63 (2026-09-18): the ``conditional_routes`` table below and the routers it names
-    belong to the deleted 16-node methodology graph.  Nothing on the live path reaches
-    them -- the obligation graph routes through its own router -- so this asserts what is
-    true until they are deleted, instead of comparing the table against the live graph's
-    decision points as the previous version did (against a graph that no longer exists).
+    They belonged to the 16-node methodology graph and were reachable only for a spec
+    that brings no router -- which the product graph always does -- so they compiled
+    nothing the product ran.  A graph's routes are its edges, evaluated by the graph's own
+    router; what is still pinned here is that the *model-routable* set names nodes the live
+    graph has (the node-level model-route machinery itself is settled separately).
     """
 
     from netsec_agent_framework.graph_spec import canonical_graph_spec
     from netsec_agent_framework.graph_semantics import MODEL_ROUTABLE_NODES
 
-    tree = ast.parse(GLOBAL_GRAPH.read_text(encoding="utf-8-sig"))
-    routes: dict[str, str] = {}
-    for node in tree.body:
-        if not isinstance(node, ast.FunctionDef):
-            continue
-        for child in ast.walk(node):
-            if not isinstance(child, ast.Assign) or not isinstance(child.value, ast.Dict):
-                continue
-            if not any(
-                isinstance(target, ast.Name) and target.id == "conditional_routes"
-                for target in child.targets
-            ):
-                continue
-            for key, value in zip(child.value.keys, child.value.values):
-                if isinstance(key, ast.Constant) and isinstance(value, ast.Name):
-                    routes[str(key.value)] = value.id
-    assert routes, "the routing table is gone"
+    assert "conditional_routes" not in GLOBAL_GRAPH.read_text(encoding="utf-8-sig")
 
     live_nodes = {node.node_id for node in canonical_graph_spec().nodes}
     assert live_nodes == {"enumerate", "decide", "prove", "verify", "close"}, (
         "the live graph's vocabulary changed; this file's assumptions are stale"
-    )
-    assert not (set(routes) & live_nodes), (
-        "the deleted graph's routing table now names a live node: the two graphs are "
-        "being mixed, which is what C63 has to settle"
     )
     assert not (set(MODEL_ROUTABLE_NODES) - live_nodes), (
         "the model-routable set names a node the live graph does not have"
