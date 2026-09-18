@@ -2948,6 +2948,9 @@ function sourceTypeLabel(value: string | undefined, L: (keyOrZh: string, params?
     operator_natural_language: "generated.operatorInput",
     operator_scope: "generated.technologySourceTargetSeed",
     target_seed: "generated.technologySourceTargetSeed",
+    // The passive-discovery connector that seeds from the scope the operator gave.  Its
+    // internal name reached the page as "scope_seed(1) · 自然语言输入(1)".
+    scope_seed: "generated.technologySourceTargetSeed",
     passive: "generated.passive",
     certificate_transparency: "generated.certificateTransparency",
     dns: "generated.dns",
@@ -3009,6 +3012,8 @@ function riskFlagLabel(value: string | null | undefined, L: (keyOrZh: string, pa
     cdn: "generated.cdn",
     shared_ip: "generated.sharedIp",
     third_party: "generated.thirdParty.26ff7896",
+    // Set by the intake planner when the target URL carries a path; shown raw before this.
+    url_path_hint: "generated.urlPathHint",
   };
   const label = labels[normalized];
   return label ? L(label) : value || "-";
