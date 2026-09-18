@@ -152,3 +152,64 @@ def test_a_recorded_priority_is_what_the_console_reads() -> None:
     assert item.reason == sentence
     assert item.attention_level == "high"
     assert item.evidence_ref_count == 1
+
+
+def test_the_record_route_refuses_an_unsupported_item_and_keeps_the_supported_one() -> None:
+    """The route is the model's door in: it must accept what is backed and refuse what is not."""
+
+    store, engagement_id, asset_id = _engagement_with_a_live_asset()
+    client = TestClient(create_app(store=store))
+    # An observation carries the evidence id the supported item will cite.
+    observation = store.list_recent_events(engagement_id, limit=10)
+    evidence_ids = {
+        str(getattr(ref, "evidence_id", ""))
+        for event in observation
+        for ref in (getattr(event, "evidence_refs", ()) or ())
+        if getattr(ref, "evidence_id", "")
+    }
+    # The live-assessment path above records no evidence refs in this fixture, so cite one by
+    # recording an event that carries it -- that is exactly where the platform looks.
+    from netsec_v2_contracts.models import EvidenceReference, EvidenceStage, EvidenceType, TargetBinding
+
+    ref = EvidenceReference(
+        evidence_id="ev-prioritisation-1",
+        stage=EvidenceStage.WEB_ASSET,
+        target_binding=TargetBinding(url="http://192.168.78.1:9100/"),
+        artifact_uri="artifact://prioritisation/1",
+        evidence_type=EvidenceType.READBACK,
+    )
+    store.append_event(
+        engagement_id,
+        event_type="web_surface.assessed",
+        actor="web_asset_agent",
+        payload={"schema_version": "netsec.test/1"},
+        evidence_refs=(ref,),
+    )
+    response = client.post(
+        f"/engagements/{engagement_id}/stage1/prioritisation:record",
+        json={
+            "actor_id": "web_asset_agent",
+            "items": [
+                {
+                    "unit": asset_id,
+                    "priority": "high",
+                    "reason": "登录页与上传点同源，先测它一次能带出多条链。",
+                    "evidence_refs": ["ev-prioritisation-1"],
+                },
+                {
+                    "unit": "asset-nothing-backs-this",
+                    "priority": "high",
+                    "reason": "",  # nothing to read: refused
+                    "evidence_refs": ["ev-prioritisation-1"],
+                },
+            ],
+        },
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["accepted"] == 1
+    assert len(payload["rejected"]) == 1
+    assert payload["rejected"][0]["unit"] == "asset-nothing-backs-this"
+    reading = _build_stage1_recommendations(store, engagement_id)
+    item = next(entry for entry in reading.recommendations if entry.asset_id == asset_id)
+    assert item.source == "model"
