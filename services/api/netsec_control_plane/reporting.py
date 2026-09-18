@@ -535,7 +535,7 @@ def build_engagement_report(
     )
     if report_kind == "audit":
         sections = _localize_sections((
-            _process_timeline_section(events),
+            _process_timeline_section(events, response_language=response_language),
             _process_stats_section(events),
             _host_run_section(host_runs, events=events, host_syncs_by_run=host_syncs_by_run),
             _host_tool_runtime_section(host_runs, events=events),
@@ -3591,7 +3591,19 @@ def _vulnerability_findings_section(
     )
 
 
-def _process_timeline_section(events: tuple[AgentEvent, ...]) -> ReportSection:
+def _process_timeline_section(
+    events: tuple[AgentEvent, ...],
+    *,
+    response_language: ResponseLanguage = "en-US",
+) -> ReportSection:
+    """The audit report's stage timeline.
+
+    The row keys used to be Chinese literals ("推进次数" / "状态分布" …), so an **English**
+    audit report carried Chinese table headers and a Chinese status distribution -- the label
+    map cannot help with a key that is already a word (measured 2026-09-19).
+    """
+
+    zh = response_language == "zh-CN"
     rows: list[dict[str, Any]] = []
     for event in events:
         if event.event_type not in {"agent_runtime.host_stage_run_completed", "agent_runtime.host_stage_tool_loop_progress"}:
@@ -3608,22 +3620,38 @@ def _process_timeline_section(events: tuple[AgentEvent, ...]) -> ReportSection:
     if not rows:
         return ReportSection(
             section_id="process_timeline",
-            title="执行时间线" if False else "Process timeline",
-            summary="No stage timeline events recorded yet.",
+            title="执行时间线" if zh else "Process timeline",
+            summary=(
+                "尚未记录到阶段时间线事件。"
+                if zh
+                else "No stage timeline events recorded yet."
+            ),
         )
-    status_zh = {
-        "waiting_worker": "等待执行",
-        "running": "执行中",
-        "completed": "完成",
-        "repairing": "修复中",
-        "deferred": "延迟",
-        "blocked": "受阻",
-        "failed": "失败",
-    }
+    status_labels = (
+        {
+            "waiting_worker": "等待执行",
+            "running": "执行中",
+            "completed": "完成",
+            "repairing": "修复中",
+            "deferred": "延迟",
+            "blocked": "受阻",
+            "failed": "失败",
+        }
+        if zh
+        else {
+            "waiting_worker": "waiting",
+            "running": "running",
+            "completed": "completed",
+            "repairing": "repairing",
+            "deferred": "deferred",
+            "blocked": "blocked",
+            "failed": "failed",
+        }
+    )
     grouped: dict[str, dict[str, Any]] = {}
     order: list[str] = []
     for row in rows:
-        node = str(row.get("node") or "未知阶段")
+        node = str(row.get("node") or ("未知阶段" if zh else "Unknown stage"))
         if node not in grouped:
             order.append(node)
             grouped[node] = {"node": node, "count": 0, "statuses": {}, "first": row["observed_at"], "last": row["observed_at"]}
@@ -3638,7 +3666,10 @@ def _process_timeline_section(events: tuple[AgentEvent, ...]) -> ReportSection:
     out: list[dict[str, Any]] = []
     for node in order:
         item = grouped[node]
-        statuses = "；".join(f"{status_zh.get(k, k)}×{v}" for k, v in sorted(item["statuses"].items()))
+        statuses = ("；" if zh else "; ").join(
+            f"{status_labels.get(k, k)}×{v}" if zh else f"{status_labels.get(k, k)} x{v}"
+            for k, v in sorted(item["statuses"].items())
+        )
         duration_s = 0
         try:
             from datetime import datetime
@@ -3649,17 +3680,25 @@ def _process_timeline_section(events: tuple[AgentEvent, ...]) -> ReportSection:
             pass
         out.append(
             {
-                "阶段": node,
-                "推进次数": item["count"],
-                "状态分布": statuses,
-                "起止": f"{item['first'][11:19]} → {item['last'][11:19]}",
-                "耗时": f"{duration_s // 60} 分 {duration_s % 60} 秒",
+                "stage": node,
+                "count": item["count"],
+                "statuses": statuses,
+                "window": f"{item['first'][11:19]} → {item['last'][11:19]}",
+                "duration": (
+                    f"{duration_s // 60} 分 {duration_s % 60} 秒"
+                    if zh
+                    else f"{duration_s // 60}m {duration_s % 60}s"
+                ),
             }
         )
     return ReportSection(
         section_id="process_timeline",
-        title="执行时间线",
-        summary="Host 各阶段推进次数、状态分布与耗时（按节点汇总）。",
+        title="执行时间线" if zh else "Process timeline",
+        summary=(
+            "Host 各阶段推进次数、状态分布与耗时（按节点汇总）。"
+            if zh
+            else "Host stages with advance count, status distribution and duration (grouped by node)."
+        ),
         items=_bounded_items(tuple(out)),
     )
 
@@ -5727,6 +5766,44 @@ _FIELD_LABELS: dict[str, str] = {
     "recommendation": "Recommendation",
     "sample": "Sample",
     "units": "Units",
+    # The audit report's own columns.  Measured 2026-09-19: 31 of them were still field names
+    # (`llm_total_tokens`, `cached_prompt_tokens`, `snapshot_ok`, `sync_id`, …) in both
+    # languages, because the C.70/C.76 guard only ever rendered the *results* report.
+    "actor": "Actor",
+    "artifact_count": "Artifacts",
+    "available": "Available",
+    "cached_prompt_tokens": "Cached prompt tokens",
+    "checkpoint_count": "Checkpoints",
+    "completed_calls": "Completed calls",
+    "event_id": "Event reference",
+    "event_type": "Event",
+    "evidence_ref_count": "Evidence references",
+    "execution_requested": "Execution requested",
+    "failed_calls": "Failed calls",
+    "llm_budget_remaining_tokens": "Budget remaining",
+    "llm_budget_status": "Budget status",
+    "llm_last_route": "Last model route",
+    "llm_total_tokens": "Total tokens",
+    "manifest_hash": "Manifest hash",
+    "mode": "Mode",
+    "model_call_count": "Model calls",
+    "path": "Path",
+    "phase": "Phase",
+    "raw_artifact_count": "Raw artifacts",
+    "run_id": "Run reference",
+    "runtime_model": "Model",
+    "snapshot_ok": "Snapshot ok",
+    "snapshot_path": "Snapshot path",
+    "stage": "Stage",
+    "support_artifact_count": "Support artifacts",
+    "sync_id": "Sync reference",
+    "tool_call_count": "Tool calls",
+    "total_tokens": "Total tokens",
+    "uncached_prompt_tokens": "Uncached prompt tokens",
+    "count": "Advances",
+    "statuses": "Status distribution",
+    "window": "Start/End",
+    "duration": "Duration",
 }
 
 #: The same table in the report's language.  A Chinese report used to carry English headers --
@@ -5802,6 +5879,41 @@ _FIELD_LABELS_ZH: dict[str, str] = {
     "recommendation": "建议",
     "sample": "样本",
     "units": "单位",
+    "actor": "操作者",
+    "artifact_count": "工件数",
+    "available": "可用",
+    "cached_prompt_tokens": "命中缓存的提示词 token",
+    "checkpoint_count": "检查点数",
+    "completed_calls": "成功调用",
+    "event_id": "事件引用",
+    "event_type": "事件",
+    "evidence_ref_count": "证据引用数",
+    "execution_requested": "已请求执行",
+    "failed_calls": "失败调用",
+    "llm_budget_remaining_tokens": "预算剩余 token",
+    "llm_budget_status": "预算状态",
+    "llm_last_route": "最近模型路线",
+    "llm_total_tokens": "总 token",
+    "manifest_hash": "清单摘要",
+    "mode": "模式",
+    "model_call_count": "模型调用",
+    "path": "路径",
+    "phase": "阶段",
+    "raw_artifact_count": "原始工件数",
+    "run_id": "运行引用",
+    "runtime_model": "模型",
+    "snapshot_ok": "快照是否正常",
+    "snapshot_path": "快照路径",
+    "stage": "阶段",
+    "support_artifact_count": "支撑工件数",
+    "sync_id": "同步引用",
+    "tool_call_count": "工具调用",
+    "total_tokens": "总 token",
+    "uncached_prompt_tokens": "未命中缓存的提示词 token",
+    "count": "推进次数",
+    "statuses": "状态分布",
+    "window": "起止",
+    "duration": "耗时",
 }
 
 #: Every word a table header may be.  The guard that used to say "no underscore" was narrower

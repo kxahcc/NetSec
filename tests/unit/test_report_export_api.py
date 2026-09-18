@@ -77,19 +77,28 @@ def test_no_report_table_header_is_a_field_name() -> None:
                 found.extend(cell.strip() for cell in previous.strip("|").split("|"))
         return found
 
-    for language in ("en-US", "zh-CN"):
-        headers = _headers(
-            client.get(f"/engagements/{eng_id}/report.md?language={language}").text
-        )
-        assert headers, f"the report must render at least one table ({language})"
-        unknown = sorted({header for header in headers if header not in REPORT_HEADER_WORDS})
-        assert unknown == [], (language, unknown)
+    # Both documents, not just the results report: the audit report kept 31 field-name headers
+    # (`llm_total_tokens`, `cached_prompt_tokens`, `snapshot_ok`, …) because this guard only ever
+    # rendered the results one (measured 2026-09-19).
+    for kind in ("results", "audit"):
+        for language in ("en-US", "zh-CN"):
+            headers = _headers(
+                client.get(
+                    f"/engagements/{eng_id}/report.md?language={language}&kind={kind}"
+                ).text
+            )
+            assert headers, f"the report must render at least one table ({kind}/{language})"
+            unknown = sorted({header for header in headers if header not in REPORT_HEADER_WORDS})
+            assert unknown == [], (kind, language, unknown)
 
     # A Chinese report must not carry the English label map (measured 2026-09-19: it did).
     english_only = sorted(set(_FIELD_LABELS.values()) - set(_FIELD_LABELS_ZH.values()))
     assert english_only, "the two maps must differ, or this check is vacuous"
-    zh_headers = _headers(client.get(f"/engagements/{eng_id}/report.md?language=zh-CN").text)
-    assert [header for header in zh_headers if header in english_only] == []
+    for kind in ("results", "audit"):
+        zh_headers = _headers(
+            client.get(f"/engagements/{eng_id}/report.md?language=zh-CN&kind={kind}").text
+        )
+        assert [header for header in zh_headers if header in english_only] == [], kind
 
 
 def test_evidence_is_cited_by_number_and_the_index_keeps_the_platform_reference() -> None:
