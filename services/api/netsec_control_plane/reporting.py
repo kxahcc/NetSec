@@ -551,6 +551,7 @@ def build_engagement_report(
             _scope_section(
                 engagement.scope_snapshot,
                 scope_note=_scope_note_for(report_level, response_language),
+                response_language=response_language,
             ),
             _asset_section(assets),
             _web_surface_section(assessment),
@@ -1637,13 +1638,65 @@ def build_deterministic_narrative(
     return " ".join(lines)
 
 
-def _scope_section(scope: ScopePolicySnapshot, *, scope_note: str = "") -> ReportSection:
+#: The scope block's own *values*, in words.  The header map fixed the table's headers (C.70);
+#: the values still printed the platform's tokens -- `risk_mode: open_mode` and
+#: `quotas: passive_candidates=10000, dns_verification=500…` reached the reader in **both**
+#: languages (measured 2026-09-19).  One map, two readers: the report renderer below and the
+#: dossier shaper in ``app.py`` (``_readable_scope``), which used to keep a Chinese-only copy.
+RISK_MODE_LABELS: dict[str, dict[str, str]] = {
+    "en-US": {
+        "open_mode": "Open mode",
+        "safe_mode": "Safe mode",
+        "manual_review": "Manual review",
+    },
+    "zh-CN": {
+        "open_mode": "完全放开模式",
+        "safe_mode": "安全模式",
+        "manual_review": "人工复核",
+    },
+}
+
+QUOTA_LABELS: dict[str, dict[str, str]] = {
+    "en-US": {
+        "passive_candidates": "Passive candidate assets",
+        "dns_verification": "DNS verifications",
+        "http_probe": "HTTP probes",
+        "port_scan": "Port scans",
+        "deep_test_targets": "Deep-test targets",
+        "auto_approve_candidates": "Auto-approve candidates",
+    },
+    "zh-CN": {
+        "passive_candidates": "被动候选资产上限",
+        "dns_verification": "DNS 验证上限",
+        "http_probe": "HTTP 探测上限",
+        "port_scan": "端口扫描上限",
+        "deep_test_targets": "深测目标上限",
+        "auto_approve_candidates": "候选自动批准",
+    },
+}
+
+
+def _scope_section(
+    scope: ScopePolicySnapshot,
+    *,
+    scope_note: str = "",
+    response_language: str = "en-US",
+) -> ReportSection:
+    zh = response_language == "zh-CN"
+    risk_labels = RISK_MODE_LABELS["zh-CN" if zh else "en-US"]
+    quota_labels = QUOTA_LABELS["zh-CN" if zh else "en-US"]
+    separator = "：" if zh else ": "
     item: dict[str, Any] = {
         "snapshot_id": scope.snapshot_id,
         "allowed_roots": list(scope.allowed_roots),
-        "risk_mode": scope.risk_mode.value,
+        "risk_mode": risk_labels.get(scope.risk_mode.value, scope.risk_mode.value),
         "denied_patterns": list(scope.denied_patterns),
-        "quotas": scope.quotas.model_dump(mode="json"),
+        # A dict is rendered cell-by-cell as ``key=value``, which is how the raw quota field
+        # names reached the reader; a list of labelled pairs reads as facts instead.
+        "quotas": [
+            f"{quota_labels.get(key, key)}{separator}{value}"
+            for key, value in sorted(scope.quotas.model_dump(mode="json").items())
+        ],
         "credential_ref_count": len(scope.credential_refs),
         "created_at": scope.created_at.isoformat(),
     }

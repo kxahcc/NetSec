@@ -292,6 +292,8 @@ from .evidence_learning import (
 from .report_self_check import revise_report
 from .status_digest import build_status_digest
 from .reporting import (
+    QUOTA_LABELS,
+    RISK_MODE_LABELS,
     EngagementReportResponse,
     apply_report_narrative,
     apply_report_finding_texts,
@@ -7028,19 +7030,10 @@ def _readable_scope(scope: Any) -> dict[str, Any]:
     if not isinstance(scope, dict):
         return {}
     quotas = scope.get("quotas") if isinstance(scope.get("quotas"), dict) else {}
-    quota_labels = {
-        "passive_candidates": "被动候选资产上限",
-        "dns_verification": "DNS 验证上限",
-        "http_probe": "HTTP 探测上限",
-        "port_scan": "端口扫描上限",
-        "deep_test_targets": "深测目标上限",
-        "auto_approve_candidates": "候选自动批准",
-    }
-    risk_modes = {
-        "safe_mode": "安全模式",
-        "manual_review": "人工复核",
-        "open_mode": "完全放开模式",
-    }
+    # One vocabulary, two readers: the renderer (``reporting._scope_section``) and this dossier
+    # shaper used to keep separate copies of the same labels.
+    quota_labels = QUOTA_LABELS["zh-CN"]
+    risk_modes = RISK_MODE_LABELS["zh-CN"]
     return {
         "项目名": str(scope.get("title") or ""),
         "授权根": list(scope.get("allowed_roots") or ()),
