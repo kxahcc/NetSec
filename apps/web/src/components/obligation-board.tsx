@@ -14,12 +14,21 @@
  */
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Badge, Button, Empty, Space, Table, Tag } from "antd";
+import { Alert, Badge, Button, Empty, Input, Space, Table, Tag, Tooltip } from "antd";
 import type { ColumnsType } from "antd/es/table";
 
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import { netsecQueryKeys } from "../product/query-keys";
+import {
+  OBLIGATION_ORIGIN_ORDER,
+  OBLIGATION_STATUS_ORDER,
+  classLabel,
+  obligationOriginLabel,
+  obligationStatusLabel,
+  orderedTokens,
+  unitKindLabel,
+} from "../product/run-vocabulary";
 import type { ObligationRow } from "../types";
 
 /**
@@ -58,6 +67,7 @@ export function ObligationBoard({
 }) {
   const { L } = useI18n();
   const [selected, setSelected] = useState<ObligationRow | null>(null);
+  const [query, setQuery] = useState("");
   const enabled = Boolean(engagementId);
   const { data, error, isLoading, refetch } = useQuery({
     queryKey: netsecQueryKeys.engagement.obligations(engagementId || "none"),
@@ -87,7 +97,35 @@ export function ObligationBoard({
   const terminalRate = Number(summary.obligation_terminal_rate || 0);
   const byStatus = (summary.terminal_by_status as Record<string, number>) || {};
   const byOrigin = (summary.by_origin as Record<string, number>) || {};
-  const rows = data?.obligations || [];
+  const allRows = data?.obligations || [];
+  // The summary reads as words, not as the ledger's own dictionary: `{"accepted":53}`
+  // printed next to a count looks like a verdict the platform made, and it is the same
+  // fact the header already states.
+  const statusSummary = orderedTokens(byStatus, OBLIGATION_STATUS_ORDER);
+  const originSummary = orderedTokens(byOrigin, OBLIGATION_ORIGIN_ORDER);
+  const needle = query.trim().toLowerCase();
+  const rows = needle
+    ? allRows.filter((row) =>
+        [
+          row.unit_id,
+          row.unit_kind,
+          row.name,
+          row.class,
+          classLabel(L, row.class),
+          obligationStatusLabel(L, row.status),
+          (row.missing || []).join(" "),
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(needle),
+      )
+    : allRows;
+
+  /** One filter control per column, built from the values this run actually has. */
+  const filterOptions = (values: readonly string[], label: (value: string) => string) =>
+    values.map((value) => ({ text: label(value), value }));
+  const presentStatuses = [...new Set(allRows.map((row) => String(row.status || "")))].filter(Boolean);
+  const presentOrigins = [...new Set(allRows.map((row) => String(row.origin || "")))].filter(Boolean);
 
   const columns: ColumnsType<ObligationRow> = [
     {
@@ -98,7 +136,7 @@ export function ObligationBoard({
         <Space direction="vertical" size={0}>
           <span>{row.unit_id || "-"}</span>
           <span className="muted">
-            {row.unit_kind}
+            {unitKindLabel(L, row.unit_kind)}
             {row.name ? ` · ${row.name}` : ""}
           </span>
         </Space>
@@ -108,16 +146,23 @@ export function ObligationBoard({
       title: L("obligations.column.class"),
       dataIndex: "class",
       key: "class",
-      render: (value: string) => <Tag>{value || L("obligations.unclassified")}</Tag>,
+      filters: filterOptions(
+        [...new Set(allRows.map((row) => String(row.class || "")))].filter(Boolean),
+        (value) => classLabel(L, value),
+      ),
+      onFilter: (value, row) => String(row.class || "") === String(value),
+      render: (value: string) => <Tag>{classLabel(L, value)}</Tag>,
     },
     {
       title: L("obligations.column.status"),
       dataIndex: "status",
       key: "status",
+      filters: filterOptions(presentStatuses, (value) => obligationStatusLabel(L, value)),
+      onFilter: (value, row) => String(row.status || "") === String(value),
       render: (value: string, row) => (
         <Badge
           status={statusTone(value, row.terminal) === "success" ? "success" : "warning"}
-          text={`${value || "-"}${isOpen(row) ? ` · ${L("obligations.open")}` : ""}`}
+          text={`${obligationStatusLabel(L, value)}${isOpen(row) ? ` · ${L("obligations.open")}` : ""}`}
         />
       ),
     },
@@ -125,19 +170,35 @@ export function ObligationBoard({
       title: L("obligations.column.origin"),
       dataIndex: "origin",
       key: "origin",
-      render: (value: string) => <Tag>{value || "-"}</Tag>,
+      filters: filterOptions(presentOrigins, (value) => obligationOriginLabel(L, value)),
+      onFilter: (value, row) => String(row.origin || "") === String(value),
+      render: (value: string) => <Tag>{obligationOriginLabel(L, value)}</Tag>,
     },
     {
       title: L("obligations.column.gap"),
       dataIndex: "missing",
       key: "missing",
-      render: (value: string[]) =>
-        value && value.length ? value.join(", ") : <span className="muted">-</span>,
+      render: (value: string[]) => {
+        if (!value || !value.length) return <span className="muted">-</span>;
+        const [first, ...rest] = value;
+        return (
+          <Space direction="vertical" size={0}>
+            <Tooltip title={first}>
+              <span className="obligation-gap-line">{first}</span>
+            </Tooltip>
+            {rest.length ? (
+              <span className="muted">{L("obligations.gap.more", { count: rest.length })}</span>
+            ) : null}
+          </Space>
+        );
+      },
     },
     {
       title: L("obligations.column.evidence"),
       dataIndex: "evidence_ref_count",
       key: "evidence_ref_count",
+      sorter: (a, b) => Number(a.evidence_ref_count || 0) - Number(b.evidence_ref_count || 0),
+      width: 88,
     },
     {
       title: "",
@@ -181,12 +242,30 @@ export function ObligationBoard({
           {L("obligations.summary.terminalRate")}{" "}
           <strong>{`${Math.round(terminalRate * 100)}%`}</strong>
         </span>
-        <span className="muted">
-          {L("obligations.summary.byStatus")} {Object.keys(byStatus).length ? JSON.stringify(byStatus) : "-"}
+        <span className="muted obligation-board-breakdown">
+          {L("obligations.summary.byStatus")}
+          {statusSummary.length
+            ? statusSummary.map(([token, count]) => (
+                <Tag key={`status-${token}`}>{`${obligationStatusLabel(L, token)} ${count}`}</Tag>
+              ))
+            : " -"}
         </span>
-        <span className="muted">
-          {L("obligations.summary.byOrigin")} {Object.keys(byOrigin).length ? JSON.stringify(byOrigin) : "-"}
+        <span className="muted obligation-board-breakdown">
+          {L("obligations.summary.byOrigin")}
+          {originSummary.length
+            ? originSummary.map(([token, count]) => (
+                <Tag key={`origin-${token}`}>{`${obligationOriginLabel(L, token)} ${count}`}</Tag>
+              ))
+            : " -"}
         </span>
+      </div>
+      <div className="obligation-board-toolbar">
+        <Input.Search
+          allowClear
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={L("obligations.filter.search")}
+        />
       </div>
       <Table<ObligationRow>
         size="small"
@@ -194,15 +273,17 @@ export function ObligationBoard({
         loading={isLoading}
         columns={columns}
         dataSource={rows}
-        pagination={{ pageSize: 20, hideOnSinglePage: true }}
+        pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (count) => `${count}` }}
         locale={{ emptyText: <Empty description={L("obligations.empty")} /> }}
       />
       {selected ? (
         <div className="obligation-detail" data-testid="obligation-detail">
           <div className="obligation-board-head">
             <Space direction="vertical" size={2}>
-              <strong>{`${selected.unit_id} × ${selected.class}`}</strong>
-              <span className="muted">{selected.obligation_id}</span>
+              <strong>{`${selected.unit_id} × ${classLabel(L, selected.class)}`}</strong>
+              <span className="muted">
+                {`${L("obligations.detail.technicalId")}: ${selected.obligation_id}`}
+              </span>
             </Space>
             <Button size="small" onClick={() => setSelected(null)}>
               {L("obligations.detail.close")}
@@ -210,9 +291,9 @@ export function ObligationBoard({
           </div>
           <dl>
             <dt>{L("obligations.detail.status")}</dt>
-            <dd>{selected.status}</dd>
+            <dd>{obligationStatusLabel(L, selected.status)}</dd>
             <dt>{L("obligations.detail.origin")}</dt>
-            <dd>{selected.origin || "-"}</dd>
+            <dd>{selected.origin ? obligationOriginLabel(L, selected.origin) : "-"}</dd>
             <dt>{L("obligations.detail.createdFrom")}</dt>
             <dd>{selected.created_from || "-"}</dd>
             <dt>{L("obligations.detail.gap")}</dt>

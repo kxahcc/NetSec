@@ -8,7 +8,8 @@
     "check:conversation": "node scripts/check-conversation-copy.mjs",
     "check:stage-labels": "node scripts/check-stage-labels.mjs",
     "check:reading-labels": "node scripts/check-reading-labels.mjs",
-    "build": "npm run check:i18n && npm run check:conversation && npm run check:stage-labels && npm run check:reading-labels && vite build",
+    "check:run-vocabulary": "node scripts/check-run-vocabulary.mjs",
+    "build": "npm run check:i18n && npm run check:conversation && npm run check:stage-labels && npm run check:reading-labels && npm run check:run-vocabulary && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

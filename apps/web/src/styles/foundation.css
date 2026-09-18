@@ -1627,6 +1627,36 @@ h3 {
   font-size: 0.88rem;
 }
 
+/* The two breakdowns are chips, not a printed dictionary: each value carries its own
+   label and reads as one phrase. */
+.obligation-board-breakdown {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  align-items: center;
+}
+
+.obligation-board-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 0.5rem;
+}
+
+.obligation-board-toolbar .ant-input-search {
+  max-width: 320px;
+}
+
+/* A gap is a sentence the model wrote; clipping it to one line keeps the table
+   readable and the full text stays one hover away. */
+.obligation-gap-line {
+  display: inline-block;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
 .obligation-detail {
   margin-top: 0.8rem;
   padding: 0.7rem 0.9rem;
