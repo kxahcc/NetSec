@@ -56,3 +56,19 @@ export function toolLabelList(toolIds: readonly string[] | null | undefined, L: 
     .filter(Boolean)
     .join("、");
 }
+
+/**
+ * Prose written by the model often names a tool by its id ("可再用 browser_verify 做浏览器侧确认").
+ * That is the writer's vocabulary, not the reader's, so the known ids inside a sentence are
+ * replaced with their names. Unknown ids are left alone rather than guessed at.
+ */
+export function replaceToolIds(text: unknown, L: Localizer): string {
+  const raw = String(text ?? "");
+  if (!raw) return raw;
+  let result = raw;
+  for (const id of Object.keys(TOOL_NAME_KEYS)) {
+    if (!result.includes(id)) continue;
+    result = result.split(id).join(toolLabel(id, L));
+  }
+  return result;
+}

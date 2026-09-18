@@ -4,7 +4,7 @@ import { Input, Pagination, Segmented, Tooltip } from "antd";
 import { AdvancedSection } from "../../components/product-workspace";
 import { Badge, Empty, Panel } from "../../components/ui";
 import { maskInternalId } from "../../components/agent-conversation-labels";
-import { toolLabelList } from "../../product/tool-labels";
+import { replaceToolIds, toolLabelList } from "../../product/tool-labels";
 import { gateTone, ownershipTone, severityTone } from "../../badge-tones";
 import type { AsmDepthViewResponse } from "../../types";
 
@@ -493,10 +493,12 @@ export function AsmDepthPanel({
                       })
                     : hypothesis.claim;
                   const criteriaCode = hypothesis.criteria_code || "";
+                  // Criteria come from the model, so a tool id inside the sentence is the
+                  // writer's vocabulary; the display text names the tools instead.
                   const criteriaText = hypothesis.evidence_criteria?.length
                     ? localizedOr(
                         `asmDepth.criteria.${criteriaCode}`,
-                        hypothesis.evidence_criteria.join("; "),
+                        replaceToolIds(hypothesis.evidence_criteria.join("；"), L),
                       )
                     : "";
                   return (
