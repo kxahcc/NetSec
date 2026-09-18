@@ -335,6 +335,10 @@ class EngagementSummary(BaseModel):
     ready_for_handoff: bool
     metrics: dict[str, int | float | bool | str] = Field(default_factory=dict)
     demo_mode: bool = False
+    #: The project-level decision, derived from its events.  The console shows "cancelled"
+    #: and offers restore on this -- a project-level state must not be inferred from whether
+    #: its conversations happen to be cancelled.
+    cancelled: bool = False
 
 class EngagementListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")

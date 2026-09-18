@@ -71,6 +71,7 @@ from netsec_agent_framework import (
 from netsec_agent_framework.langchain_adapters import AgentFrameworkDependencyError as AgentFrameworkAdapterDependencyError
 
 from netsec_skill_service import NetSecSkill, SkillRegistry, SkillStatus
+from .engagement_lifecycle import engagement_cancelled
 
 from netsec_skill_service.registry import reset_skill_user_overlay, set_skill_user_overlay
 
@@ -5325,6 +5326,11 @@ def _engagement_summary(
         ready_for_handoff=flow_state.ready_for_handoff,
         metrics=flow_state.metrics,
         demo_mode=record.demo_mode,
+        # The project-level decision, derived from the events this summary already reads:
+        # the console shows "cancelled" and swaps its button to restore on this, and a
+        # project-level state must not be inferred from whether its conversations happen to
+        # be cancelled.
+        cancelled=engagement_cancelled(events),
     )
 
 def _active_quotas_for_engagement(store: ControlPlaneStore, engagement_id: str) -> LayeredQuotas:
