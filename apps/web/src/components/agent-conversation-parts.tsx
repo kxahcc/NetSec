@@ -62,6 +62,10 @@ const REPAIR_VERBS: Record<string, [string, string]> = {
   repair: ["修复", "Repair"],
   retry: ["重试", "Retry"],
   escalate: ["升级处理", "Escalated"],
+  // The run writes `action:<what to do next>` too; without this it fell through to the raw
+  // machine verb, so the list read `action：In validation nodes, run the …` on a Chinese page
+  // (measured 2026-09-19: 14 such lines on one session's tool details).
+  action: ["动作", "Action"],
 };
 
 export function humanizeRepairAction(value: string, L: PartLocalizer): string {
@@ -515,12 +519,18 @@ export function EvidenceJudgeList({
 }
 
 export function RepairActionList({ items, L }: { items: string[]; L: PartLocalizer }) {
-  const rows = items.map((item) => humanizeRepairAction(item, L)).filter(Boolean);
+  // `humanizeRepairAction` trims the tail for the list; the title keeps the whole action so a
+  // reader does not have to guess what the line cut off.
+  const rows = items
+    .map((item) => ({ text: humanizeRepairAction(item, L), full: rawText(item).trim() }))
+    .filter((row) => Boolean(row.text));
   if (!rows.length) return null;
   return (
     <ul className="conv-repair-list">
       {rows.slice(0, 8).map((row, index) => (
-        <li key={`${row}-${index}`}>{row}</li>
+        <li key={`${row.text}-${index}`} title={row.full}>
+          {row.text}
+        </li>
       ))}
     </ul>
   );
