@@ -1343,6 +1343,83 @@ def _build_stage1_recommendations(
         generated_at=datetime.now(timezone.utc),
     )
 
+#: Which tools *could* validate a class, as candidates for the Agent -- never a decision.
+#:
+#: One table for two readers: the channel work orders handed to the model (ids plus one short
+#: reason, so it still chooses and still has to justify the choice in the tool call), and the
+#: published suggestion (`_validation_plan_for_finding`, which takes its tool from here).  The
+#: platform used to answer "which tool for this class" inside a fixed mapping table and publish
+#: that answer as the plan; the model got no say and no candidate list at all.
+_CLASS_VALIDATION_CANDIDATES: dict[str, tuple[str, ...]] = {
+    "sqli": ("sqlmap_safe_probe", "curl_http_probe"),
+    "xss": ("dalfox_xss_scan", "browser_verify", "curl_http_probe"),
+    "command_injection": ("curl_http_probe", "kali_bash_exec"),
+    "webshell": ("webshell_probe", "kali_bash_exec"),
+    "command_execution": ("kali_bash_exec", "webshell_probe"),
+    "ssti": ("curl_http_probe", "kali_bash_exec"),
+    "path_traversal": ("curl_http_probe",),
+    "xxe": ("curl_http_probe",),
+    "ssrf": ("curl_http_probe", "interaction_start"),
+    "open_redirect": ("curl_http_probe", "browser_verify"),
+    "lfi": ("curl_http_probe",),
+    "brute_force": ("hydra_configured_credential_check", "hydra_wordlist_brute"),
+    "auth": ("web_login_form", "hydra_configured_credential_check"),
+    "credential": (
+        "credential_candidate_query",
+        "hydra_configured_credential_check",
+        "web_login_form",
+    ),
+    "file_upload": ("curl_http_probe", "browser_verify"),
+    "known_cve": ("nuclei_safe_templates", "nuclei_fingerprint"),
+    "subdomain_takeover": ("nuclei_safe_templates",),
+    "content_discovery": (
+        "ffuf_content_discovery",
+        "gobuster_content_discovery",
+        "feroxbuster_content_discovery",
+    ),
+    "security_misconfiguration": ("curl_http_probe", "whatweb_fingerprint"),
+    "access_control": ("curl_http_probe", "browser_verify"),
+    "info_disclosure": ("curl_http_probe", "secret_scan_run"),
+}
+
+#: One short, English reason per class -- what a candidate tool can actually show, in the
+#: model's terms.  It is input, so it says what the instrument measures, not what to conclude.
+_CLASS_VALIDATION_WHY: dict[str, str] = {
+    "sqli": "compares error, boolean and timing deltas on the same parameter",
+    "xss": "submits a marker payload and reads it back in the response or the browser",
+    "command_injection": "sends a marker command and reads its own output back",
+    "webshell": "confirms a write/read pair with a unique marker",
+    "command_execution": "confirms command output through a unique marker",
+    "ssti": "sends an expression and reads the evaluated result back",
+    "path_traversal": "requests a known file by path and reads its bytes back",
+    "xxe": "parses external entities and reads the resolved content or a callback",
+    "ssrf": "uses a callback or readback address and watches for the fetch",
+    "open_redirect": "sends an off-site target and reads the Location it returns",
+    "lfi": "requests a file through the include parameter and reads content back",
+    "brute_force": "tries a bounded credential set and reads which pair was accepted",
+    "auth": "establishes a session through the page's own form and records it",
+    "credential": "looks up operator-approved candidate credentials before any attempt",
+    "file_upload": "uploads a bounded marker file and reads it back or triggers it",
+    "known_cve": "matches the fingerprinted version against the template set",
+    "subdomain_takeover": "checks whether the dangling CNAME can be claimed",
+    "content_discovery": "enumerates paths with a bounded wordlist and reads the answers",
+    "security_misconfiguration": "reads headers, defaults and exposed files back",
+    "access_control": "compares what two identities can reach for the same object",
+    "info_disclosure": "reads the exposed bytes back and says why they are not public",
+}
+
+
+def _validation_candidates_for_class(class_token: str) -> tuple[dict[str, str], ...]:
+    """The candidate tools for one class, as the Agent's input (ids plus a reason)."""
+
+    token = str(class_token or "").strip().lower()
+    ids = _CLASS_VALIDATION_CANDIDATES.get(token, ())
+    if not ids:
+        return ()
+    why = _CLASS_VALIDATION_WHY.get(token, "the class's own effect can be read back from this unit")
+    return tuple({"tool_id": tool_id, "why": why} for tool_id in ids)
+
+
 def _validation_plan_for_finding(finding: CandidateFinding) -> dict[str, Any] | None:
     """Map a Stage 1 channel/category to a deterministic Stage 2 validation plan."""
 
@@ -8081,6 +8158,12 @@ def _host_stage_attack_channels(
             "param": finding.param,
             "method": finding.method,
             "source": "stage1_handoff",
+            # The instruments that could decide this class -- the model's input, not its
+            # answer.  The platform used to keep this mapping to itself and publish only the
+            # conclusion it derived from it.
+            "candidate_tools": list(
+                _validation_candidates_for_class(finding.channel_type or finding.category)
+            ),
         }
         for finding in host_run.handoff.hypotheses
         if finding.channel_type or finding.url
@@ -8127,6 +8210,9 @@ def _host_stage_attack_channels(
                 "method": str(order.get("method") or "GET"),
                 "validation_strategy": str(order.get("validation_strategy") or ""),
                 "source": "l2_work_order",
+                # Which instruments could decide this class.  Input, not a decision: the
+                # model still picks one and has to give a reason with the call.
+                "candidate_tools": list(_validation_candidates_for_class(category)),
             }
         )
     # Include every L3 candidate discovered during the run (module-level
