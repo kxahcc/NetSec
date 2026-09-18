@@ -68,6 +68,13 @@ export function graphRelationLabel(value: string | null | undefined, L: (keyOrZh
     belongs_to_asn: "generated.belongsToAsn",
     belongs_to_domain: "generated.belongsToDomain",
     certificate_names: "generated.certificateNames",
+    // The Neo4j mirror names the same relations in the upper case it stores them in; they are
+    // the relationships the relationship-expansion panel lists, so they get the same words.
+    asset_relation: "generated.relationAsset",
+    asset_hosts_service: "generated.hostsWebService",
+    asset_has_finding: "generated.relationFinding",
+    asset_in_path: "generated.relationPath",
+    relates_to: "generated.relationKnowledge",
   };
   const label = labels[normalized];
   return label ? L(label) : String(value || L("generated.relation")).replace(/_/g, " ");

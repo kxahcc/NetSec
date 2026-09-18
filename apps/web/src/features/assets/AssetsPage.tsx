@@ -1726,8 +1726,8 @@ export function AssetsPage({
                     <li key={index}>
                       <span className="analysis-tag">{graphRelationLabel(edge.type, L)}</span>
                       <span className="muted">
-                        {graphEdgeEndpointValue(edge.start, edge.start_value, graphExpand.nodes)} →{" "}
-                        {graphEdgeEndpointValue(edge.end, edge.end_value, graphExpand.nodes)}
+                        {graphEdgeEndpointValue(edge.start, edge.start_value, graphExpand.nodes, L)} →{" "}
+                        {graphEdgeEndpointValue(edge.end, edge.end_value, graphExpand.nodes, L)}
                       </span>
                     </li>
                   ))}
@@ -2902,6 +2902,7 @@ function graphEdgeEndpointValue(
   endpointId: string,
   endpointValue: string | undefined,
   nodes: GraphExpandNode[],
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
 ): string {
   // Prefer the backend-provided readable value unless it is still a raw Neo4j
   // element id (4:<uuid>:<number>), which happens when a node has no readable
@@ -2923,7 +2924,13 @@ function graphEdgeEndpointValue(
       props.url === endpointId
     );
   });
-  return match ? graphNodeValue(match) : endpointValue || endpointId;
+  const resolved = match ? graphNodeValue(match) : endpointValue || "";
+  // Never show a Neo4j element id, and never leave the line empty: a node the mirror holds
+  // without a readable property reads as "unnamed node" instead of an internal id.
+  if (!resolved || /^\d+:[0-9a-f-]+:\d+$/i.test(resolved)) {
+    return L("generated.graphNodeUnnamed");
+  }
+  return resolved;
 }
 
 function stageActionTitle(
