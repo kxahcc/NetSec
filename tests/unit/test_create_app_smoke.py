@@ -26,7 +26,10 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # when the disposal view became the ledger, and the alarm was left behind: this
 # test was red on HEAD from that commit on, unseen because only related subsets
 # were run.  Moving an alarm is a deliberate act, which is the whole point of it.
-_EXPECTED_ROUTE_COUNT = 415
+# Three product routes have been added since the last move, and one of them was missed at
+# the time (the console's entry redirect, added with the deep-link fix), which is exactly
+# what this alarm is for: cancelling and restoring a project are two, the redirect is one.
+_EXPECTED_ROUTE_COUNT = 418
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure
@@ -46,6 +49,9 @@ _CRITICAL_PATHS = (
     "/engagements/{engagement_id}/web-login:attempt",
     # The disposal view's one source: the recorded obligation ledger.
     "/engagements/{engagement_id}/obligations",
+    # The project-level stop and its way back.
+    "/engagements/{engagement_id}:cancel",
+    "/engagements/{engagement_id}:restore",
 )
 
 

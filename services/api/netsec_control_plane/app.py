@@ -658,6 +658,8 @@ from .route_workers import register_workers_routes
 from .route_regression import register_regression_routes
 from .route_agent_conversations import register_agent_conversations_routes
 from .route_engagements_runtime import register_engagement_agent_runtime_routes
+from .route_engagements_runtime import pause_session_core
+from .route_engagement_lifecycle import register_engagement_lifecycle_routes
 from .route_engagements_hosts import _category_fanout_profile, register_engagement_host_routes
 from .route_engagements_agent_graph import register_engagement_agent_graph_routes
 from .route_engagements_agent_actions import register_engagement_agent_actions_routes
@@ -22009,6 +22011,19 @@ def create_app(
     app.state.host_run_scheduler = active_host_scheduler
     app.state.agent_worker_daemon = agent_worker_daemon
     _mount_operator_console(app)
+    # Cancelling or restoring a project: the decision is an event, and cancelling also stops
+    # every conversation of that project (one reusable pause rule, not a second copy).
+    register_engagement_lifecycle_routes(
+        app,
+        active_store=active_store,
+        current_engagement_agent_runtime=partial(
+            current_engagement_agent_runtime,
+            active_model_config_store=active_model_config_store,
+        ),
+        runtime_session_by_id=_runtime_session_by_id,
+        runtime_session_tasks=_runtime_session_tasks,
+        pause_session_core=pause_session_core,
+    )
 
     if enable_background_services:
         # Warm the expensive read projections a console page needs, so no
