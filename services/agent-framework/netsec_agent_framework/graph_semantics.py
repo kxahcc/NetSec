@@ -5,56 +5,6 @@ from typing import Any
 from .models import AgentGraphNode, AgentGraphSpec
 from .state import AgentFrameworkHumanInterrupt, NetSecAgentGlobalState, default_human_interrupts
 
-
-#: The only global nodes where the model is asked to choose the next step.  One
-#: list, shared by the wiring that asks the model and the reading that counts what
-#: happened (F15): two copies of this set is how "the model was wired to a node
-#: nobody asks" stayed invisible.
-def _declared_decision_points() -> frozenset[str]:
-    """Decision points = conditional branches that offer a real choice.
-
-    Derived from the graph spec, never hand-listed (F77, r22 2026-09-17): the
-    previous hard-coded pair (``scope_confirmation`` / ``evidence_judge``) had
-    drifted away from the live path, so every node that actually branches
-    reported ``not_a_decision_point`` -- the model was consulted sixteen times
-    in that run and never once had a choice to make, while the reading said it
-    had never been consulted at all.
-
-    A branch point is a node whose conditional edges offer **at least two**
-    legal continuations; nodes with a single conditional edge only restate a
-    deterministic outcome, and the two bookkeeping conditions excluded here
-    (``service_handler_pending`` / ``host_pentest_terminal``) are not routing
-    choices either.
-    """
-
-    from .graph_spec import canonical_graph_spec
-
-    conditions: dict[str, set[str]] = {}
-    for edge in canonical_graph_spec().edges:
-        if str(getattr(edge, "framework_target", "") or "") != "langgraph_conditional_edge":
-            continue
-        source = str(getattr(edge, "source", "") or "").strip()
-        condition = str(getattr(edge, "condition", "") or "").strip()
-        if not source or not condition:
-            continue
-        if condition in {"service_handler_pending", "host_pentest_terminal"}:
-            continue
-        conditions.setdefault(source, set()).add(condition)
-    return frozenset(
-        node for node, legal in conditions.items() if len(legal) >= 2
-    ) - FACT_DECIDED_BRANCHES
-
-
-#: Branch points whose alternatives follow from a *recorded fact* rather than a
-#: judgment.  ``target_selection`` routes on ``selected_target_ids``: the run
-#: already recorded which targets exist, so letting the model choose the other
-#: branch would let it contradict the record.  A new branch point lands in this
-#: list only by an explicit decision -- never by silently widening the set.
-FACT_DECIDED_BRANCHES: frozenset[str] = frozenset({"target_selection"})
-
-
-MODEL_ROUTABLE_NODES: frozenset[str] = _declared_decision_points()
-
 #: Every outcome a decision point can produce, with the reading name it maps to.
 MODEL_ROUTE_OUTCOMES: tuple[str, ...] = (
     "present",           # a legal proposal was applied

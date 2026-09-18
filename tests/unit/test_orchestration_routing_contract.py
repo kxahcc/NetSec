@@ -110,12 +110,12 @@ def test_the_global_compiler_has_no_routing_table() -> None:
     They belonged to the 16-node methodology graph and were reachable only for a spec
     that brings no router -- which the product graph always does -- so they compiled
     nothing the product ran.  A graph's routes are its edges, evaluated by the graph's own
-    router; what is still pinned here is that the *model-routable* set names nodes the live
-    graph has (the node-level model-route machinery itself is settled separately).
+    router -- and the node-level model routing that asked the model to *choose* one of
+    those edges is gone with it (the reading of who decides is now per role; see
+    ``test_model_participation_reading``).
     """
 
     from netsec_agent_framework.graph_spec import canonical_graph_spec
-    from netsec_agent_framework.graph_semantics import MODEL_ROUTABLE_NODES
 
     assert "conditional_routes" not in GLOBAL_GRAPH.read_text(encoding="utf-8-sig")
 
@@ -123,58 +123,29 @@ def test_the_global_compiler_has_no_routing_table() -> None:
     assert live_nodes == {"enumerate", "decide", "prove", "verify", "close"}, (
         "the live graph's vocabulary changed; this file's assumptions are stale"
     )
-    assert not (set(MODEL_ROUTABLE_NODES) - live_nodes), (
-        "the model-routable set names a node the live graph does not have"
-    )
 
 
 
-def test_the_global_allow_list_names_only_true_branch_points() -> None:
-    """The top-level graph curates its branch points; the Host graph does the
-    same by only calling the router from three transitions. Both allow-lists are
-    pinned here so neither can widen silently."""
+def test_the_bridge_has_no_model_route_wiring() -> None:
+    """C63 (2026-09-18): the node-level model route is deleted, not merely unused.
 
-    # The list now lives in the framework's graph semantics -- one home for the
-    # router and for every reader of it (the participation reading imports the
-    # same name).  This test used to regex a literal in the *bridge*; when the
-    # list moved it went red rather than guarding, so it now pins the shape that
-    # actually matters: the framework owns the set, and the bridge aliases it
-    # instead of keeping a second copy that can drift.
-    # F77 (2026-09-17): the allow-list is now *derived* from the graph spec --
-    # a decision point is a conditional node with at least two legal
-    # continuations.  The old literal ({"scope_confirmation", "evidence_judge"})
-    # had drifted from the live path: every node that actually branched reported
-    # `not_a_decision_point`, so the model was consulted sixteen times in one run
-    # and never once had a choice to make.  Pinning a literal again would let the
-    # same drift return; this asserts the derivation instead.
-    from netsec_agent_framework.graph_spec import canonical_graph_spec
-    from netsec_agent_framework.graph_semantics import (
-        FACT_DECIDED_BRANCHES,
-        MODEL_ROUTABLE_NODES,
-    )
-
-    spec = canonical_graph_spec()
-    conditions: dict[str, set[str]] = {}
-    for edge in spec.edges:
-        if str(getattr(edge, "framework_target", "") or "") != "langgraph_conditional_edge":
-            continue
-        source = str(getattr(edge, "source", "") or "").strip()
-        condition = str(getattr(edge, "condition", "") or "").strip()
-        if not source or not condition or condition in {"service_handler_pending", "host_pentest_terminal"}:
-            continue
-        conditions.setdefault(source, set()).add(condition)
-    expected = {node for node, legal in conditions.items() if len(legal) >= 2} - set(
-        FACT_DECIDED_BRANCHES
-    )
-
-    assert set(MODEL_ROUTABLE_NODES) == expected, (
-        f"global model-routable nodes drifted: {sorted(MODEL_ROUTABLE_NODES)} != {sorted(expected)}"
-    )
+    The bridge used to ask the model to choose the next node at every visit and record
+    the outcome in the service result's audit payload; the reading that counted those
+    outcomes named "decision points" derived from the *shape* of the graph's branches.
+    With one graph whose branches belong to the ledger, that wiring never fires -- so the
+    reading was describing a mechanism nobody ran.
+    """
 
     bridge = BRIDGE.read_text(encoding="utf-8-sig")
-    assert re.search(
-        r"_GLOBAL_MODEL_ROUTABLE_NODES\s*=\s*MODEL_ROUTABLE_NODES\b", bridge
-    ), "the bridge must alias the framework's allow-list rather than restate it"
-    assert not re.search(r"_GLOBAL_MODEL_ROUTABLE_NODES\s*=\s*frozenset", bridge), (
-        "a second literal copy of the allow-list is how the two drift apart"
+
+    for name in (
+        "_top_level_model_route_conditions",
+        "_GLOBAL_MODEL_ROUTABLE_NODES",
+        "resolve_global_model_route",
+        "_global_model_route_patch",
+        "model_route_decision",
+    ):
+        assert name not in bridge, f"the node-level model route came back: {name}"
+    assert not re.search(r"model_route_fn", bridge), (
+        "the proposer chain came back; the model's decisions live in the roles now"
     )

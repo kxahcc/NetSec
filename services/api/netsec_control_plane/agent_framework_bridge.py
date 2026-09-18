@@ -22,7 +22,6 @@ from netsec_agent_framework import (
     AgentGraphRuntimeConfig,
     AgentGraphServiceCall,
     AgentGraphServiceResult,
-    MODEL_ROUTABLE_NODES,
     NetSecGraphExecutionRuntime,
     NetSecAgentGlobalState,
     canonical_graph_spec,
@@ -81,137 +80,6 @@ _COVERAGE_DECIDING_WORKER_KINDS = frozenset({"web_surface", "safe_validation", "
 # and is resolved by the worker against the role profile's primary/fallback
 # routes (or an explicit provider/model override).
 _NODE_MODEL_HINTS = dict(load_model_hints()["node_model_hints"])
-
-
-def _top_level_model_route_conditions() -> dict[str, tuple[str, ...]]:
-    """Single-source legal condition set for global semi-autonomous routing.
-
-    This derives the exact condition strings from the canonical graph spec
-    instead of duplicating them beside the LangGraph route functions. Only
-    conditional edges are eligible for model routing; direct edges stay
-    deterministic by design.
-    """
-    spec = canonical_graph_spec()
-    result: dict[str, tuple[str, ...]] = {}
-    for edge in spec.edges:
-        if edge.framework_target != "langgraph_conditional_edge":
-            continue
-        source = str(edge.source or "").strip()
-        condition = str(edge.condition or "").strip()
-        if not source or not condition:
-            continue
-        if condition in {"service_handler_pending", "host_pentest_terminal"}:
-            continue
-        result.setdefault(source, []).append(condition)
-    return {node: tuple(conditions) for node, conditions in result.items() if conditions}
-
-
-_TOP_LEVEL_MODEL_ROUTE_CONDITIONS = _top_level_model_route_conditions()
-# F15: one list, shared with the reading (graph_semantics) so the wiring and the
-# counter cannot disagree about which nodes are decision points.
-_GLOBAL_MODEL_ROUTABLE_NODES = MODEL_ROUTABLE_NODES
-
-
-def resolve_global_model_route(
-    node_id: str,
-    global_state: NetSecAgentGlobalState,
-    *,
-    model_routing_enabled: bool,
-    legal_conditions: tuple[str, ...],
-    proposal_fn: Callable[[str, dict[str, Any], tuple[str, ...]], str] | None,
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Ask the model to route, and say exactly what happened (F15/F16).
-
-    Returns ``(state_patch, decision)``.  Only a legal proposal at a declared
-    decision point becomes a patch; everything else leaves the deterministic route
-    alone -- but it now *says which of those cases it was*, because six different
-    situations used to look identical from outside ("the patch is empty"):
-
-    * the feature is off (``routing_disabled``),
-    * this node is not a branch point (``not_a_decision_point``),
-    * the model was asked and said nothing (``absent``),
-    * the model proposed something outside the legal set (``illegal``),
-    * asking raised (``error``),
-    * the proposal was legal and was applied (``present``).
-
-    The decision also carries the legal set and, on a rejection, the previous
-    rejection so the next ask can show the model what it got wrong (F16).
-    """
-
-    decision: dict[str, Any] = {
-        "node_id": str(node_id or ""),
-        "outcome": "not_a_decision_point",
-        "proposed": "",
-        "legal": list(legal_conditions or ()),
-        "reason": "",
-    }
-    if str(node_id or "") not in _GLOBAL_MODEL_ROUTABLE_NODES:
-        return {}, decision
-    if not model_routing_enabled:
-        decision["outcome"] = "routing_disabled"
-        decision["reason"] = "model routing is off for this engagement"
-        return {}, decision
-    if proposal_fn is None or not legal_conditions:
-        decision["outcome"] = "routing_disabled"
-        decision["reason"] = "no router is configured for this decision point"
-        return {}, decision
-    payload = {
-        "current_phase": global_state.current_phase,
-        "blockers": list(global_state.blockers),
-        "next_action": global_state.next_action,
-        "approved_asset_count": len(global_state.approved_asset_ids),
-        "web_assessment_id": global_state.web_assessment_id,
-        "selected_target_count": len(global_state.selected_target_ids),
-        "host_run_count": len(global_state.host_run_ids),
-        "evidence_ref_count": len(global_state.evidence_refs),
-    }
-    # F16: show the model the last thing it got wrong at this decision point.
-    # The state's ``metrics`` lane is scalar-only (contract), so the rejection
-    # travels in ``metadata`` -- which the backend merges key-wise.
-    previous_rejection = (global_state.metadata or {}).get("model_route_last_rejection")
-    if isinstance(previous_rejection, dict) and previous_rejection:
-        payload["previous_rejection"] = dict(previous_rejection)
-    try:
-        proposal = str(proposal_fn(decision["node_id"], payload, tuple(legal_conditions)) or "").strip()
-    except Exception as exc:  # noqa: BLE001 - the deterministic route still wins
-        decision["outcome"] = "error"
-        decision["reason"] = f"{type(exc).__name__}: {exc}"[:200]
-        return {}, decision
-    decision["proposed"] = proposal
-    if not proposal:
-        decision["outcome"] = "absent"
-        decision["reason"] = "the model proposed nothing for this decision point"
-        return {}, decision
-    if proposal not in legal_conditions:
-        decision["outcome"] = "illegal"
-        decision["reason"] = "the proposal is not one of the legal transitions"
-        return {}, decision
-    decision["outcome"] = "present"
-    decision["reason"] = "legal transition accepted"
-    return {"model_next_proposal": proposal}, decision
-
-
-def _global_model_route_patch(
-    node_id: str,
-    global_state: NetSecAgentGlobalState,
-    model_route_fn: Callable[[str, dict[str, Any], tuple[str, ...]], str] | None,
-) -> dict[str, Any]:
-    """The state patch for a global semi-autonomous route, if any (F15).
-
-    Kept as the patch-only view of :func:`resolve_global_model_route` for callers
-    that only need the patch; the live wiring uses the full function so the
-    *outcome* is recorded too.  A missing/illegal/empty proposal leaves the patch
-    empty so the LangGraph route falls back to its deterministic decision.
-    """
-
-    patch, _decision = resolve_global_model_route(
-        node_id,
-        global_state,
-        model_routing_enabled=bool(global_state.metadata.get("model_routing_enabled")),
-        legal_conditions=_TOP_LEVEL_MODEL_ROUTE_CONDITIONS.get(str(node_id or ""), ()),
-        proposal_fn=model_route_fn,
-    )
-    return patch
 
 
 class EngagementAgentFrameworkStateResponse(BaseModel):
@@ -1043,7 +911,6 @@ def run_engagement_agent_graph(
     web_surface_bootstrap: Callable[[], None] | None = None,
     host_handoff_fn: Callable[[tuple[str, ...], str, str], tuple[str, ...]] | None = None,
     model_routing_enabled: bool = False,
-    model_route_fn: Callable[[str, dict[str, Any], tuple[str, ...]], str] | None = None,
     obligation_selector_fn: Callable[[Sequence[Any]], Any] | None = None,
     hypothesis_proposer_fn: Callable[[Mapping[str, Any]], Any] | None = None,
     obligation_experiment_fn: Callable[[Mapping[str, Any]], Any] | None = None,
@@ -1077,7 +944,6 @@ def run_engagement_agent_graph(
             passive_discovery_bootstrap=passive_discovery_bootstrap,
             web_surface_bootstrap=web_surface_bootstrap,
             host_handoff_fn=host_handoff_fn,
-            model_route_fn=model_route_fn,
         )
         caller = _with_obligation_close_gate(
             caller,
@@ -2278,7 +2144,6 @@ def _engagement_graph_production_service_caller(
     passive_discovery_bootstrap: Callable[[], None] | None = None,
     web_surface_bootstrap: Callable[[], None] | None = None,
     host_handoff_fn: Callable[[tuple[str, ...], str, str], tuple[str, ...]] | None = None,
-    model_route_fn: Callable[[str, dict[str, Any], tuple[str, ...]], str] | None = None,
 ):
     """Return a LangGraph production-plan caller that materializes Runtime tasks.
 
@@ -2498,44 +2363,7 @@ def _engagement_graph_production_service_caller(
             },
         )
 
-    # F15/F16: the model-routing decision is recorded for **every** node, and only
-    # the declared decision points can act on it.  Before this, the single call site
-    # sat inside the ``stage1_summary`` branch, which is not a decision point -- so
-    # even with model routing enabled the proposal was never applied, and every
-    # outcome (off / not asked / said nothing / illegal / raised) looked identical
-    # from outside ("the patch is empty").
-    def caller_with_routing(
-        call: AgentGraphServiceCall, global_state: NetSecAgentGlobalState
-    ) -> AgentGraphServiceResult:
-        result = caller(call, global_state)
-        patch, decision = resolve_global_model_route(
-            str(call.node_id or ""),
-            global_state,
-            model_routing_enabled=bool(global_state.metadata.get("model_routing_enabled")),
-            legal_conditions=_TOP_LEVEL_MODEL_ROUTE_CONDITIONS.get(str(call.node_id or ""), ()),
-            proposal_fn=model_route_fn,
-        )
-        if patch:
-            result.state_patch = {**dict(result.state_patch or {}), **patch}
-        result.audit_payload = {**dict(result.audit_payload or {}), "model_route_decision": decision}
-        if decision["outcome"] in {"illegal", "absent", "error"}:
-            # F16: the next ask at this node shows the model what it got wrong.
-            result.state_patch = {
-                **dict(result.state_patch or {}),
-                "metadata": {
-                    **dict((result.state_patch or {}).get("metadata") or {}),
-                    "model_route_last_rejection": {
-                        "node_id": decision["node_id"],
-                        "outcome": decision["outcome"],
-                        "proposed": decision["proposed"],
-                        "legal": list(decision["legal"]),
-                        "reason": decision["reason"],
-                    },
-                },
-            }
-        return result
-
-    return caller_with_routing
+    return caller
 
 
 def _task_specs_for_graph_node(

@@ -1,20 +1,25 @@
-"""How much of the routing did the model actually do (F15), and did it recover (F16).
+"""Did the model decide, or did the platform fill in?  Measured per role (I1).
 
-Model participation was wired point by point and every failure mode looked the same
-from outside: the patch was empty.  Measured 2026-09-17, that hid a real defect --
-the only call site sat inside a node that is **not** a decision point, so the
-proposal was never applied even with routing enabled.
+This reading used to be about *node-level routing*: at the methodology graph's conditional
+branches the model was asked to propose the next node, and every outcome (off / not asked /
+said nothing / illegal / raised) was counted per node.  That machinery is gone (C63,
+2026-09-18) -- the obligation graph's branches belong to the ledger -- so the reading was
+derived from a branch *shape* that no longer decides anything.
 
-The wiring now records a decision per node visit (``resolve_global_model_route``
-puts it in the service result's audit payload).  This module turns those records
-into the readings the design asked for:
+The question the invariant asks (I1: the decisions are the model's) is answerable from what
+the roles actually record.  Each role carries one model hook, and each hook's answer says
+who made the decision:
 
-* per outcome: ``present`` / ``absent`` / ``illegal`` / ``error`` /
-  ``routing_disabled`` / ``not_a_decision_point``;
-* per decision point, and the alarms that matter: a decision point that never got
-  to see a proposal (``absent``) or got one it could not use (``illegal``);
-* whether the model **recovered** after a rejection: the next ask at that node
-  produced a legal proposal (``model_proposal_recovered_count``).
+* ``enumerate`` -- the model raises hypotheses (``obligation_hypotheses``);
+* ``decide``    -- the model picks the batch (``obligation_batch.decided_by``);
+* ``prove``     -- the model plans the experiment (``plan.planned_by``);
+* ``verify``    -- the model returns the verdict (``decided_by`` on the judgement row).
+
+``platform`` is not automatically a defect: a fallback with a recorded reason is the
+platform doing its job (no model configured, the model answered nothing usable).  What is
+a defect is a role that *never* gets to decide while the reading looks healthy -- so the
+alarms name the roles where the model contributed nothing, with the reason the platform
+recorded.
 """
 
 from __future__ import annotations
@@ -22,125 +27,144 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from netsec_agent_framework.graph_semantics import MODEL_ROUTABLE_NODES, MODEL_ROUTE_OUTCOMES
+#: The roles in the order a reader thinks about them, and the ones that carry a model hook.
+ROLE_ORDER: tuple[str, ...] = ("enumerate", "decide", "prove", "verify")
 
-#: Outcomes that mean "this decision point did not get a usable proposal".
-_NEEDS_ATTENTION = ("absent", "illegal", "error")
-
-
-#: Report snapshots embed the same run state, so the decisions inside them are
-#: copies of decisions another event already carries.  Counting them made the
-#: reading look like the model was asked three times as often as it was.
-_SNAPSHOT_EVENT_PREFIXES = ("report.",)
+_EXPERIMENT_EVENT = "agent_runtime.obligation_experiment"
+_JUDGEMENT_EVENT = "agent_runtime.evidence_judgement_recorded"
 
 
-def _audit_decisions(body: Any) -> list[Mapping[str, Any]]:
-    if not isinstance(body, Mapping):
-        return []
-    audit = body.get("audit_payload")
-    if isinstance(audit, Mapping) and isinstance(audit.get("model_route_decision"), Mapping):
-        return [audit["model_route_decision"]]
-    return []
+def _payload(event: Any) -> Mapping[str, Any]:
+    payload = getattr(event, "payload", None)
+    return payload if isinstance(payload, Mapping) else {}
 
 
-def _decisions_of(event: Any) -> list[Mapping[str, Any]]:
-    """Every routing decision carried by one event, wherever it is recorded.
+def _final_state_metadata(events: Iterable[Any]) -> Mapping[str, Any]:
+    """The last graph run's final state metadata: where the roles record their readings.
 
-    F77 (r22, 2026-09-17): the router records one decision per conditional node
-    visit inside the service result's audit payload, which the durable event
-    reaches as ``payload.final_state.metadata.service_handler_results[*]
-    .audit_payload.model_route_decision``.  The first version only looked at a
-    top-level ``audit_payload`` and therefore reported ``decisions=0`` for a run
-    that recorded sixteen -- a reading that told the operator the model was
-    never consulted, which was false.
+    The roles answer with a state patch, and the durable event that carries a graph
+    generation carries the resulting state.  Reading the *last* one is deliberate: the
+    reading is about where the run ended up, and earlier generations' patches are the same
+    facts one step earlier.
     """
 
-    payload = getattr(event, "payload", None)
-    if not isinstance(payload, Mapping):
-        return []
-    if str(getattr(event, "event_type", "") or "").startswith(_SNAPSHOT_EVENT_PREFIXES):
-        return []
-    found: list[Mapping[str, Any]] = []
-    nested = payload.get("payload")
-    for body in (payload, nested):
-        found.extend(_audit_decisions(body))
-    final_state = payload.get("final_state")
-    metadata = final_state.get("metadata") if isinstance(final_state, Mapping) else None
-    for container in (payload, final_state, metadata, payload.get("metadata")):
-        if not isinstance(container, Mapping):
-            continue
-        results = container.get("service_handler_results")
-        if not isinstance(results, (list, tuple)):
-            continue
-        for result in results:
-            found.extend(_audit_decisions(result))
-    return found
-
-
-def collect_model_route_decisions(events: Iterable[Any]) -> list[dict[str, Any]]:
-    """Every recorded routing decision, in order."""
-
-    rows: list[dict[str, Any]] = []
+    latest: Mapping[str, Any] = {}
     for event in events or ():
-        event_id = str(getattr(event, "event_id", "") or "")
-        seen: set[str] = set()
-        for decision in _decisions_of(event):
-            node_id = str(decision.get("node_id") or "")
-            key = f"{event_id}:{node_id}:{decision.get('outcome')}"
-            if key in seen:
-                continue
-            seen.add(key)
-            rows.append(dict(decision))
-    return rows
+        final_state = _payload(event).get("final_state")
+        metadata = final_state.get("metadata") if isinstance(final_state, Mapping) else None
+        if isinstance(metadata, Mapping):
+            latest = metadata
+    return latest
+
+
+def _actor(value: Any, *, model_tokens: tuple[str, ...] = ("model",)) -> str:
+    """``model`` or ``platform`` from whatever a hook recorded as its author."""
+
+    text = str(value or "").strip().lower()
+    return "model" if text and any(token in text for token in model_tokens) else "platform"
+
+
+def collect_role_decisions(events: Iterable[Any]) -> dict[str, dict[str, int]]:
+    """Per role: how many decisions the model made and how many the platform took."""
+
+    recorded = tuple(events or ())
+    counts: dict[str, dict[str, int]] = {
+        role: {"model": 0, "platform": 0} for role in ROLE_ORDER
+    }
+
+    metadata = _final_state_metadata(recorded)
+    batch = metadata.get("obligation_batch")
+    if isinstance(batch, Mapping) and batch:
+        counts["decide"][_actor(batch.get("decided_by"))] += 1
+    hypotheses = metadata.get("obligation_hypotheses")
+    if isinstance(hypotheses, Mapping) and hypotheses:
+        # A proposer that was never configured and a proposer that answered are different
+        # facts; only the second one is the model participating.
+        authored = int(hypotheses.get("recorded") or 0) > 0
+        counts["enumerate"]["model" if authored else "platform"] += 1
+
+    for event in recorded:
+        payload = _payload(event)
+        event_type = str(getattr(event, "event_type", "") or "")
+        if event_type == _EXPERIMENT_EVENT:
+            plan = payload.get("plan")
+            counts["prove"][_actor((plan or {}).get("planned_by") if isinstance(plan, Mapping) else "")] += 1
+        elif event_type == _JUDGEMENT_EVENT:
+            rows = payload.get("evidence_judgements")
+            if isinstance(rows, (list, tuple)):
+                for row in rows:
+                    if isinstance(row, Mapping) and str(row.get("claim_id") or "").startswith("obligation:"):
+                        counts["verify"][_actor(row.get("decided_by"))] += 1
+    return counts
+
+
+def _recovered_after_platform(counts_by_obligation: Mapping[str, tuple[str, ...]]) -> int:
+    """Obligations the model came back to and settled after the platform recorded a gap.
+
+    This is the payoff of the bounded retry (C62): the first attempt said "nobody decided"
+    and a later one was the model's.  Counted per obligation, so a retry at another
+    obligation does not look like recovery.
+    """
+
+    recovered = 0
+    for authors in counts_by_obligation.values():
+        saw_platform = False
+        for author in authors:
+            if author == "platform":
+                saw_platform = True
+            elif saw_platform:
+                recovered += 1
+                break
+    return recovered
 
 
 def summarize_model_participation(events: Iterable[Any]) -> dict[str, Any]:
-    """The F15/F16 readings over one engagement's recorded decisions."""
+    """The readings the report publishes: who decided, per role, and what was left over."""
 
-    rows = collect_model_route_decisions(events)
-    outcomes: dict[str, int] = {name: 0 for name in MODEL_ROUTE_OUTCOMES}
-    by_node: dict[str, dict[str, int]] = {}
-    alarms: list[str] = []
-    recovered = 0
-    # "Recovered" is per decision point: a rejection, then a legal proposal at the
-    # same node later in the stream.  Decisions at other nodes in between do not
-    # reset it -- the model's next attempt at that branch point is what counts.
-    pending_rejection: dict[str, str] = {}
-    for row in rows:
-        outcome = str(row.get("outcome") or "not_a_decision_point")
-        node = str(row.get("node_id") or "")
-        outcomes[outcome] = outcomes.get(outcome, 0) + 1
-        counts = by_node.setdefault(node, {name: 0 for name in MODEL_ROUTE_OUTCOMES})
-        counts[outcome] = counts.get(outcome, 0) + 1
-        if outcome in _NEEDS_ATTENTION:
-            pending_rejection[node] = outcome
-            if node in MODEL_ROUTABLE_NODES:
-                alarms.append(
-                    f"{node}: model proposal {outcome}"
-                    + (f" ({row.get('reason')})" if row.get("reason") else "")
-                )
-            continue
-        if outcome == "present" and node in pending_rejection:
-            recovered += 1
-            pending_rejection.pop(node, None)
-    decision_points = {
-        node: by_node.get(node, {name: 0 for name in MODEL_ROUTE_OUTCOMES})
-        for node in sorted(MODEL_ROUTABLE_NODES)
+    recorded = tuple(events or ())
+    by_role = collect_role_decisions(recorded)
+    outcomes = {
+        "model": sum(counts["model"] for counts in by_role.values()),
+        "platform": sum(counts["platform"] for counts in by_role.values()),
     }
+
+    authors_by_obligation: dict[str, list[str]] = {}
+    for event in recorded:
+        if str(getattr(event, "event_type", "") or "") != _JUDGEMENT_EVENT:
+            continue
+        rows = _payload(event).get("evidence_judgements")
+        if not isinstance(rows, (list, tuple)):
+            continue
+        for row in rows:
+            if not isinstance(row, Mapping):
+                continue
+            claim_id = str(row.get("claim_id") or "")
+            if not claim_id.startswith("obligation:"):
+                continue
+            authors_by_obligation.setdefault(claim_id, []).append(_actor(row.get("decided_by")))
+
+    alarms = [
+        f"{role}: the model decided nothing ({counts['platform']} platform decision(s))"
+        for role, counts in by_role.items()
+        if counts["model"] == 0 and counts["platform"] > 0
+    ]
+    quiet = [role for role, counts in by_role.items() if not counts["model"] and not counts["platform"]]
     return {
-        "model_route_decision_count": len(rows),
+        "model_route_decision_count": sum(outcomes.values()),
         "model_route_outcomes": outcomes,
-        "model_route_by_node": dict(sorted(by_node.items())),
-        "model_route_decision_points": decision_points,
-        "model_proposal_present_count": outcomes.get("present", 0),
-        "model_proposal_absent_count": outcomes.get("absent", 0),
-        "model_proposal_illegal_count": outcomes.get("illegal", 0),
-        "model_proposal_error_count": outcomes.get("error", 0),
-        "model_proposal_recovered_count": recovered,
+        "model_route_decision_points": by_role,
+        "model_participation_by_role": by_role,
+        "model_proposal_present_count": outcomes["model"],
+        "model_proposal_absent_count": outcomes["platform"],
+        "model_proposal_illegal_count": 0,
+        "model_proposal_error_count": 0,
+        "model_proposal_recovered_count": _recovered_after_platform(
+            {key: tuple(value) for key, value in authors_by_obligation.items()}
+        ),
         "model_route_alarms": alarms,
+        "model_participation_roles_without_a_decision": quiet,
         "readable": (
-            f"decisions={len(rows)} present={outcomes.get('present', 0)} "
-            f"absent={outcomes.get('absent', 0)} illegal={outcomes.get('illegal', 0)} "
-            f"recovered={recovered}"
+            f"decisions={sum(outcomes.values())} model={outcomes['model']} "
+            f"platform={outcomes['platform']}"
         ),
     }

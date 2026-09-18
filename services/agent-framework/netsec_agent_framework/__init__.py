@@ -5,7 +5,7 @@ from .graph_spec import (
     build_netsec_v2_migration_plan,
     canonical_graph_spec,
 )
-from .graph_semantics import MODEL_ROUTABLE_NODES, MODEL_ROUTE_OUTCOMES
+from .graph_semantics import MODEL_ROUTE_OUTCOMES
 from .host_stage_graph import (
     HostPentestLangGraphState,
     HostPentestStageState,
@@ -99,7 +99,6 @@ __all__ = [
     "AgentGraphRunResponse",
     "DurableCheckpointerUnavailable",
     "LangGraphCheckpointerRegistry",
-    "MODEL_ROUTABLE_NODES",
     "MODEL_ROUTE_OUTCOMES",
     "NetSecGraphExecutionRuntime",
     "AgentGraphServiceCall",
