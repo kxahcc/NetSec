@@ -85,6 +85,14 @@ def _is_comment(line: str) -> bool:
     return line.strip().startswith(COMMENT_PREFIXES)
 
 
+#: A shape has to appear as its own token, not inside a longer identifier.  The plain
+#: substring scan flagged the *tool* id `dalfox_xss_scan` for containing `xss_s` -- a real
+#: tool name is not one target's knowledge, and a guard that fails on it gets switched off
+#: instead of read.  Word-boundary matching keeps the planted cases (`["sqli_blind","xss_r"]`)
+#: firing while leaving identifiers alone.
+_TOKEN_RE = {token: re.compile(rf"(?<![a-z0-9_]){re.escape(token)}(?![a-z0-9_])") for token in TOKENS}
+
+
 def scan(root: Path) -> tuple[list[Record], list[Record], list[Record]]:
     fails: list[Record] = []
     warns: list[Record] = []
@@ -107,7 +115,7 @@ def scan(root: Path) -> tuple[list[Record], list[Record], list[Record]]:
                 continue
             for number, line in enumerate(text.splitlines(), start=1):
                 lowered = line.casefold()
-                hit = next((token for token in TOKENS if token in lowered), "")
+                hit = next((token for token in TOKENS if _TOKEN_RE[token].search(lowered)), "")
                 if not hit and IP_RE.search(line):
                     hit = "192.168.78.x"
                 if not hit:
