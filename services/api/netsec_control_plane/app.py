@@ -22018,6 +22018,7 @@ def create_app(
         active_store=active_store,
         current_engagement_agent_runtime=partial(
             current_engagement_agent_runtime,
+            active_store=active_store,
             active_model_config_store=active_model_config_store,
         ),
         runtime_session_by_id=_runtime_session_by_id,
