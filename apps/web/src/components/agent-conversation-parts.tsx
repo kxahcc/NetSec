@@ -5,6 +5,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { statusLabel } from "./agent-conversation-labels";
+import { toolLabel } from "../product/tool-labels";
 
 export type PartLocalizer = (key: string, params?: Record<string, string | number | boolean>) => string;
 
@@ -208,27 +209,9 @@ function ToolHeader({
 /** Human names for the tools operators actually see.  Unknown ids degrade to a
  *  spaced-out id rather than printing snake_case or a missing i18n key. */
 export function toolDisplayName(toolId: string, L: PartLocalizer): string {
-  const names: Record<string, string> = {
-    curl_http_probe: L("conv.toolName.curl_http_probe"),
-    httpx_probe: L("conv.toolName.httpx_probe"),
-    ffuf_content_discovery: L("conv.toolName.ffuf_content_discovery"),
-    whatweb_fingerprint: L("conv.toolName.whatweb_fingerprint"),
-    nuclei_safe: L("conv.toolName.nuclei_safe"),
-    katana: L("conv.toolName.katana"),
-    wafw00f: L("conv.toolName.wafw00f"),
-    cdncheck: L("conv.toolName.cdncheck"),
-    knowledge_search: L("conv.toolName.knowledge_search"),
-    knowledge_get_document_metadata: L("conv.toolName.knowledge_get_document_metadata"),
-    skill_search: L("conv.toolName.skill_search"),
-    resource_read: L("conv.toolName.resource_read"),
-    interaction_start: L("conv.toolName.interaction_start"),
-    kali_bash_exec: L("conv.toolName.kali_bash_exec"),
-    browser_verify: L("conv.toolName.browser_verify"),
-    cve_lookup: L("conv.toolName.cve_lookup"),
-    sqlmap: L("conv.toolName.sqlmap"),
-  };
-  const key = clean(toolId);
-  return names[key] || key.replace(/[_-]+/g, " ");
+  // One map for every screen (see product/tool-labels.ts): the conversation stream, the asset
+  // page's validation column and the mapping depth panel all read the same names.
+  return toolLabel(clean(toolId), L);
 }
 
 /** Host stage node ids → operator-facing step names. */

@@ -17,6 +17,7 @@ import { useI18n } from "../i18n";
 import { compact } from "../ui-format";
 import { normalizeReportMarkdown } from "./report-display";
 import { ReportReadings } from "./report-readings";
+import { observedText, replaceNothingObserved } from "../product/observed-value";
 import type { AgentEvent, EvidenceReference, ReportResponse } from "../types";
 
 type EventFeedTransport = "websocket" | "sse" | "poll";
@@ -489,20 +490,25 @@ function localizedValue(value: unknown, L: (keyOrZh: string, params?: Record<str
     likely_owned: "generated.likelyOwned", confirmed: "generated.confirmed", shared: "generated.shared", third_party: "generated.thirdParty", unknown: "generated.unknown.6c20186d",
     root_domain: "generated.rootDomain", subdomain: "generated.subdomain", service: "generated.service.fe2e55f3", url: "generated.url", ip: "generated.ip", cidr: "generated.cidr", asn: "generated.asn",
     high: "generated.high.757273e6", medium: "generated.medium.7bdc925e", low: "generated.low.4690849d", critical: "generated.critical", info: "report.value.info",
-    "none observed": "report.value.noneObserved", none_observed: "report.value.noneObserved",
     "service validation": "report.value.serviceValidation", service_validation: "report.value.serviceValidation",
     "stage2 handoff": "report.value.stage2Handoff", stage2_handoff: "report.value.stage2Handoff",
   };
-  return labels[normalized] ? L(labels[normalized]) : String(value ?? "—").replace(/_/g, " ");
+  if (labels[normalized]) return L(labels[normalized]);
+  const raw = String(value ?? "").trim();
+  if (!raw) return "—";
+  // The spellings a writer uses for "nothing here" used to be printed as-is next to translated
+  // copy; the shared list decides what counts as "nothing was observed".
+  const observed = observedText(raw);
+  if (!observed) return L("report.value.noneObserved");
+  return observed.replace(/_/g, " ");
 }
 
 function localizedNarrative(
   value: unknown,
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
 ): string {
-  return String(value ?? "")
+  return replaceNothingObserved(String(value ?? ""), L, "report.value.noneObserved")
     .replace(/stage2 handoff/gi, L("report.value.stage2Handoff"))
-    .replace(/none observed/gi, L("report.value.noneObserved"))
     .replace(/service validation/gi, L("report.value.serviceValidation"));
 }
 

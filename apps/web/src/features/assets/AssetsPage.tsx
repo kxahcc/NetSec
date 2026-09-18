@@ -14,6 +14,8 @@ import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
 import { Stage1ResultDetails } from "../../components/agent-execution-details";
 import { AsmDepthPanel } from "./AsmDepthPanel";
 import { workerLabel } from "../../components/agent-conversation-labels";
+import { observedLabel } from "../../product/observed-value";
+import { toolLabel, toolLabelList } from "../../product/tool-labels";
 import { Badge, Empty, Panel } from "../../components/ui";
 import { api } from "../../api";
 import {
@@ -998,9 +1000,9 @@ export function AssetsPage({
   const latestProbeAllFailed = Boolean(
     latestProbeCommandCount && latestProbeFailureCount >= latestProbeCommandCount,
   );
-  const wafCdnSummary = `${L("generated.waf")}: ${webAssessment?.web_surface?.waf || L("generated.technologyNotDetected")} · ${
+  const wafCdnSummary = `${L("generated.waf")}: ${observedLabel(webAssessment?.web_surface?.waf, L)} · ${
     L("generated.cdn")
-  }: ${webAssessment?.web_surface?.cdn || L("generated.technologyNotDetected")}`;
+  }: ${observedLabel(webAssessment?.web_surface?.cdn, L)}`;
   const discoverySourceSummary = (() => {
     const counts: Record<string, number> = {};
     for (const asset of assets) {
@@ -1504,7 +1506,7 @@ export function AssetsPage({
           description={L("generated.webSurfaceProbeFailureSummary", {
             value1: latestProbeCommandCount - latestProbeFailureCount,
             value2: latestProbeFailureCount,
-            value3: latestProbeFailedTools.join(", ") || "-",
+            value3: toolLabelList(latestProbeFailedTools, L) || "-",
           })}
         />
       ) : null}
@@ -2684,11 +2686,9 @@ function AssetMappingDetails({
             {" · "}
             {ownershipLabel(asset.ownership_confidence, L)}
           </p>
-          {waf || cdn ? (
-            <p>
-              WAF: {waf || "-"} · CDN: {cdn || "-"}
-            </p>
-          ) : null}
+          <p>
+            {L("generated.waf")}: {observedLabel(waf, L)} · {L("generated.cdn")}: {observedLabel(cdn, L)}
+          </p>
         </div>
       </div>
     </div>
@@ -2738,21 +2738,7 @@ function validationToolLabel(
   value: string | null | undefined,
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
 ): string {
-  const normalized = String(value || "").trim().toLowerCase();
-  const labels: Record<string, string> = {
-    curl_http_probe: "generated.toolLabelCurlHttpProbe",
-    httpx: "generated.toolLabelHttpx",
-    httpx_probe: "generated.toolLabelHttpx",
-    nmap: "generated.toolLabelNmap",
-    nuclei: "generated.toolLabelNuclei",
-    dirsearch: "generated.toolLabelDirsearch",
-    dalfox: "generated.toolLabelDalfox",
-    resource_read: "generated.toolLabelResourceRead",
-    knowledge_search: "generated.toolLabelKnowledgeSearch",
-    skill_load: "generated.toolLabelSkillLoad",
-    evidence_judge: "generated.toolLabelEvidenceJudge",
-  };
-  return labels[normalized] ? L(labels[normalized]) : readableInternalLabel(normalized || "-");
+  return toolLabel(value, L) || readableInternalLabel("-");
 }
 
 function pathGateLabel(

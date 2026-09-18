@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
-import { Input, Pagination, Segmented } from "antd";
+import { Input, Pagination, Segmented, Tooltip } from "antd";
 
 import { AdvancedSection } from "../../components/product-workspace";
 import { Badge, Empty, Panel } from "../../components/ui";
 import { maskInternalId } from "../../components/agent-conversation-labels";
+import { toolLabelList } from "../../product/tool-labels";
 import { gateTone, ownershipTone, severityTone } from "../../badge-tones";
 import type { AsmDepthViewResponse } from "../../types";
 
@@ -115,6 +116,17 @@ export function AsmDepthPanel({
     const translated = L(key);
     return translated === key ? fallback : translated;
   };
+  // A reason the platform wrote for itself must never be printed to the operator: it arrives
+  // in English, in the voice of the run's own bookkeeping ("the run ended before this rung: the
+  // ASM run-agent was released completed...").  A code with no copy yet reads as the neutral
+  // line below, and the guard `check:observed-values` fails the build until it has copy.
+  const reasonLabel = (reasonCode: string, kind: "reason" | "channelReason") => {
+    const code = String(reasonCode || "");
+    const key = `asmDepth.${kind}.${code}`;
+    const translated = L(key);
+    if (translated !== key) return translated;
+    return L(`asmDepth.${kind}.unknown`);
+  };
   const phaseLabel = view?.node
     ? localizedOr(PHASE_KEYS[view.node] || "", view.node)
     : L("asmDepth.phase.unknown");
@@ -208,9 +220,7 @@ export function AsmDepthPanel({
                   </span>
                 ) : null}
                 {gate.status !== "evidence" && gate.reason ? (
-                  <div className="muted">
-                    {localizedOr(`asmDepth.reason.${gate.reason_code || ""}`, gate.reason)}
-                  </div>
+                  <div className="muted">{reasonLabel(gate.reason_code || "", "reason")}</div>
                 ) : null}
               </li>
             ))}
@@ -249,9 +259,7 @@ export function AsmDepthPanel({
               {view.channels_skipped.slice(0, 8).map((row) => (
                 <li key={row.channel}>
                   <span>{localizedOr(`asmDepth.channel.${row.channel}`, row.channel)}</span>
-                  <div className="muted">
-                    {localizedOr(`asmDepth.channelReason.${row.reason_code || ""}`, row.reason)}
-                  </div>
+                  <div className="muted">{reasonLabel(row.reason_code || "", "channelReason")}</div>
                 </li>
               ))}
             </ul>
@@ -278,7 +286,12 @@ export function AsmDepthPanel({
                     {endpointCoverage.probed_count}/{endpointCoverage.discovered_count}
                   </span>
                   {endpointCoverage.probe_tools?.length ? (
-                    <span className="muted"> · {endpointCoverage.probe_tools.join(", ")}</span>
+                    <Tooltip title={toolLabelList(endpointCoverage.probe_tools, L)}>
+                      <span className="muted">
+                        {" "}
+                        · {L("asmDepth.endpointToolsUsed", { count: endpointCoverage.probe_tools.length })}
+                      </span>
+                    </Tooltip>
                   ) : null}
                 </li>
                 <li>

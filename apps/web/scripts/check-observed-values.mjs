@@ -1,0 +1,106 @@
+// Two rules about values the platform did not author:
+//
+// 1. "Nothing was observed" arrives spelled however the writer chose ("None", "none observed",
+//    "n/a").  Every screen must decide that in one place, or the screen says "WAF: None" in a
+//    Chinese interface and the `|| fallback` next to it never fires.
+// 2. A reason the platform wrote for itself is not operator copy.  The mapping depth panel used
+//    to print the run's own English sentence ("the run ended before this rung: the ASM run-agent
+//    was released completed and no further claim advanced the ladder") whenever a reason code
+//    had no translation yet, and the mapping module has codes that never had one.
+import fs from "node:fs";
+import path from "node:path";
+
+const srcRoot = path.resolve(process.cwd(), "src");
+const repoRoot = path.resolve(process.cwd(), "..", "..");
+const shared = path.join(srcRoot, "product", "observed-value.ts");
+const failures = [];
+
+if (!fs.existsSync(shared)) {
+  failures.push("src/product/observed-value.ts is missing: nothing-observed has no single list");
+} else {
+  const source = fs.readFileSync(shared, "utf8");
+  for (const name of ["observedText", "observedLabel", "replaceNothingObserved"]) {
+    if (!new RegExp(`export function ${name}\\(`).test(source)) {
+      failures.push(`src/product/observed-value.ts: ${name} is not exported`);
+    }
+  }
+}
+
+const producers = [
+  path.join(srcRoot, "components", "report-audit-board.tsx"),
+  path.join(srcRoot, "features", "assets", "AssetsPage.tsx"),
+];
+for (const file of producers) {
+  const source = fs.readFileSync(file, "utf8");
+  const relative = path.relative(process.cwd(), file);
+  if (!/from "\.\.\/(\.\.\/)?product\/observed-value"/.test(source)) {
+    failures.push(`${relative}: does not use the shared nothing-observed rule`);
+  }
+}
+
+const localeFiles = new Set([path.join(srcRoot, "i18n.tsx")]);
+for (const entry of fs.readdirSync(path.join(srcRoot, "locales"))) {
+  localeFiles.add(path.join(srcRoot, "locales", entry));
+}
+
+for (const file of walk(srcRoot)) {
+  if (!/\.(ts|tsx)$/.test(file) || file === shared || localeFiles.has(file)) continue;
+  const source = fs.readFileSync(file, "utf8");
+  const relative = path.relative(process.cwd(), file);
+  if (/none[ _]observed/i.test(source)) {
+    failures.push(`${relative}: spells out "none observed"; import it from product/observed-value`);
+  }
+}
+
+// Every reason code the mapping module can emit needs copy in both languages, and the panel
+// must never fall back to the platform's own sentence.
+const asmDepthSource = path.join(repoRoot, "services", "api", "netsec_control_plane", "asm_depth.py");
+const localeSource = path.join(srcRoot, "locales", "asmDepth.ts");
+const panelSource = path.join(srcRoot, "features", "assets", "AsmDepthPanel.tsx");
+
+if (fs.existsSync(asmDepthSource) && fs.existsSync(localeSource)) {
+  const emitted = new Set();
+  for (const match of fs.readFileSync(asmDepthSource, "utf8").matchAll(/reason_code(?:=|":\s*)"([a-z0-9_]+)"/g)) {
+    emitted.add(match[1]);
+  }
+  if (!emitted.size) {
+    failures.push("asm_depth.py: no reason codes found; this guard would pass vacuously");
+  }
+  const locales = fs.readFileSync(localeSource, "utf8");
+  const zh = locales.slice(locales.indexOf("ASM_DEPTH_ZH"), locales.indexOf("ASM_DEPTH_EN"));
+  const en = locales.slice(locales.indexOf("ASM_DEPTH_EN"));
+  for (const code of emitted) {
+    // Gate reasons and channel reasons share the code vocabulary; a code needs copy in one of them.
+    const known = (source) =>
+      source.includes(`"asmDepth.reason.${code}"`) || source.includes(`"asmDepth.channelReason.${code}"`);
+    if (!known(zh)) failures.push(`asmDepth.ts: no Chinese copy for reason code ${code}`);
+    if (!known(en)) failures.push(`asmDepth.ts: no English copy for reason code ${code}`);
+  }
+}
+
+if (fs.existsSync(panelSource)) {
+  const panel = fs.readFileSync(panelSource, "utf8");
+  // The presence check (`gate.reason ? ...`) is fine; what must never happen is handing the
+  // platform's own sentence to the screen as the value to display.
+  if (/localizedOr\([^)]*\.reason\b/.test(panel) || /\{\s*(gate|row)\.reason\s*\}/.test(panel)) {
+    failures.push(
+      "AsmDepthPanel.tsx: falls back to the platform's own sentence; use the reason code and localised copy",
+    );
+  }
+}
+
+if (failures.length) {
+  console.error(`observed value check failed (${failures.length})`);
+  for (const failure of failures) console.error(`- ${failure}`);
+  process.exit(1);
+}
+
+console.log("observed value check passed: one nothing-observed list, no raw platform prose in the UI.");
+
+function* walk(root) {
+  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+    const file = path.join(root, entry.name);
+    if (entry.isDirectory()) yield* walk(file);
+    else yield file;
+  }
+}
