@@ -62,6 +62,7 @@ from .operator_intake import (
 from .evidence_diff import (
     verify_evidence_judgements_independently,
 )
+from .engagement_lifecycle import engagement_cancelled
 from .payload_generator import (
     auto_learn_payload_candidates,
 )
@@ -419,6 +420,14 @@ def register_engagement_agent_runtime_routes(
         session_id: str,
         request: AgentRuntimeSessionControlRequest,
     ) -> AgentRuntimeSessionMutationResponse:
+        # A cancelled project is not resumable: that is what "cancelled" means, and without
+        # this check the word is decoration -- any conversation could be continued straight
+        # back into work.  Restoring the project is the only way back in.
+        if engagement_cancelled(active_store.list_events(engagement_id)):
+            raise ContractViolation(
+                "engagement_cancelled: this project is cancelled; restore it before "
+                "continuing any of its conversations"
+            )
         snapshot = current_engagement_agent_runtime(engagement_id)
         session = _runtime_session_by_id(snapshot, session_id)
         tasks = _runtime_session_tasks(snapshot, session, include_child_tasks=request.include_child_tasks)
