@@ -582,27 +582,49 @@ class Neo4jKnowledgeGraph:
                             ],
                         )
                     if relations:
-                        tx.run(
-                            "UNWIND $rows AS row "
-                            "MERGE (n1:NetsecAsset {asset_key: row.from_key}) "
-                            "SET n1.engagement_id=row.engagement_id "
-                            "MERGE (n2:NetsecAsset {asset_key: row.to_key}) "
-                            "SET n2.engagement_id=row.engagement_id "
-                            "MERGE (n1)-[r:ASSET_RELATION {relation_key: row.relation_key}]->(n2) "
-                            "SET r.engagement_id=row.engagement_id, r.relation_type=row.relation_type, "
-                            "r.confidence=row.confidence",
-                            rows=[
+                        # Endpoints come from four namespaces (assets, services, findings, paths).
+                        # Merging every endpoint as NetsecAsset invented a skeleton node -- with
+                        # no readable property at all -- for each service/finding target, which is
+                        # what the relationship expansion then showed as bare nodes.  Dispatch on
+                        # the namespace, link the node that exists, and skip ids we hold no row
+                        # for rather than inventing one.
+                        endpoint_kinds: dict[str, tuple[str, str]] = {}
+                        for item in assets:
+                            endpoint_kinds[f"{engagement_id}:{item['asset_id']}"] = ("NetsecAsset", "asset_key")
+                        for item in services:
+                            endpoint_kinds[f"{engagement_id}:{item['service_id']}"] = ("NetsecService", "service_key")
+                        for item in findings:
+                            endpoint_kinds[f"{engagement_id}:{item['finding_id']}"] = ("NetsecFinding", "finding_key")
+                        for item in attack_paths:
+                            endpoint_kinds[f"{engagement_id}:{item['path_id']}"] = ("NetsecAttackPath", "path_key")
+                        grouped_relations: dict[tuple[tuple[str, str], tuple[str, str]], list[dict[str, Any]]] = {}
+                        for relation in relations:
+                            from_key = f"{engagement_id}:{relation['from_asset_id']}"
+                            to_key = f"{engagement_id}:{relation['to_asset_id']}"
+                            left = endpoint_kinds.get(from_key)
+                            right = endpoint_kinds.get(to_key)
+                            if left is None or right is None:
+                                continue
+                            grouped_relations.setdefault((left, right), []).append(
                                 {
-                                    "from_key": f"{engagement_id}:{relation['from_asset_id']}",
-                                    "to_key": f"{engagement_id}:{relation['to_asset_id']}",
+                                    "from_key": from_key,
+                                    "to_key": to_key,
                                     "relation_key": f"{engagement_id}:{relation['relation_id']}",
                                     "engagement_id": engagement_id,
                                     "relation_type": relation.get("relation_type"),
                                     "confidence": float(relation.get("confidence") or 0.0),
                                 }
-                                for relation in relations
-                            ],
-                        )
+                            )
+                        for ((left_label, left_key), (right_label, right_key)), rows in grouped_relations.items():
+                            tx.run(
+                                "UNWIND $rows AS row "
+                                f"MATCH (n1:{left_label} {{{left_key}: row.from_key}}) "
+                                f"MATCH (n2:{right_label} {{{right_key}: row.to_key}}) "
+                                "MERGE (n1)-[r:ASSET_RELATION {relation_key: row.relation_key}]->(n2) "
+                                "SET r.engagement_id=row.engagement_id, r.relation_type=row.relation_type, "
+                                "r.confidence=row.confidence",
+                                rows=rows,
+                            )
                     if services:
                         tx.run(
                             "UNWIND $rows AS row "
@@ -824,4 +846,13 @@ def _node_display_value(node: Any) -> str:
     port = props.get("port")
     if host and port:
         return f"{host}:{port}"
-    return _node_id_value(node)
+    if host:
+        return str(host)
+    # A node that carries only its key is still readable ("<engagement>:url:…#<id>"); a raw
+    # Neo4j element id ("4:uuid:123") is not, so it is never returned here -- the console shows
+    # its own placeholder for an empty value instead of an internal id.
+    for key in ("asset_key", "service_key", "finding_key", "path_key", "chunk_key"):
+        value = props.get(key)
+        if value:
+            return str(value)
+    return ""
