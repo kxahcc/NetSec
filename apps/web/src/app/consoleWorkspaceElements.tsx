@@ -402,24 +402,30 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
           }
           return ctx.controlSelectedRuntimeSession(action, "", "", session.session_id);
         }}
+        // The project the operator is looking at is not always the project the console has
+        // selected (the task center filters the catalog by project), so acting on the
+        // action's own argument is the only correct behaviour: the earlier "only if it is
+        // the current engagement" guard turned the button into a silent no-op for every
+        // other row. The refresh reloads the project catalog, which is where the badge and
+        // this button's label come from.
         onControlProjectLifecycle={(engagementId, action) =>
-          ctx.currentEngagementId && engagementId === ctx.currentEngagementId
-            ? runAction(
-                async () => {
-                  await (action === "cancel"
-                    ? api.cancelEngagementLifecycle(engagementId, {
-                        actor_id: "operator",
-                        reason: "cancelled from the task centre",
-                      })
-                    : api.restoreEngagementLifecycle(engagementId, {
-                        actor_id: "operator",
-                        reason: "restored from the task centre",
-                      }));
-                  await ctx.refreshEngagement(engagementId);
-                },
-                L("generated.cancelProjectFailed"),
-              )
-            : Promise.resolve()
+          runAction(
+            async () => {
+              await (action === "cancel"
+                ? api.cancelEngagementLifecycle(engagementId, {
+                    actor_id: "operator",
+                    reason: "cancelled from the task centre",
+                  })
+                : api.restoreEngagementLifecycle(engagementId, {
+                    actor_id: "operator",
+                    reason: "restored from the task centre",
+                  }));
+              await ctx.refreshEngagement(engagementId);
+            },
+            action === "cancel"
+              ? L("generated.cancelProjectFailed")
+              : L("generated.restoreProjectFailed"),
+          )
         }
         runAction={runAction}
         shortStatusLabel={ctx.shortStatusLabel}
