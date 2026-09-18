@@ -251,12 +251,29 @@ export function HostRunRecoveryPanel(props: HostRunRecoveryPanelProps) {
                 <Space className="host-recovery-actions" wrap>
                   <label className="host-recovery-checkpoint-field">
                     <span>{L("host.recovery.checkpointInputLabel")}</span>
-                    <Input
-                      value={recoveryCheckpointInput}
-                      onChange={(event) => setRecoveryCheckpointInput(event.target.value)}
-                      placeholder={L("generated.latestOrCheckpoint0001")}
-                      aria-label={L("runtime.graph.checkpointShort")}
-                    />
+                    {hostRunRecovery.checkpoint_summaries.length ? (
+                      // The list is the run's own checkpoints, so the reader picks one
+                      // instead of typing an id they would have to find elsewhere.  An
+                      // empty run says so rather than offering a dead text box.
+                      <Select
+                        value={recoveryCheckpointInput || undefined}
+                        onChange={setRecoveryCheckpointInput}
+                        placeholder={L("host.recovery.checkpointPick")}
+                        aria-label={L("runtime.graph.checkpointShort")}
+                        showSearch
+                        optionFilterProp="label"
+                        options={hostRunRecovery.checkpoint_summaries.map((checkpoint) => ({
+                          value: checkpoint.checkpoint_id,
+                          label: `${compact(checkpoint.checkpoint_id, 20)} · ${hostStepLabel(
+                            checkpoint.step_index,
+                            checkpoint.phase,
+                            L,
+                          )}${checkpoint.is_latest ? ` · ${L("generated.latest")}` : ""}`,
+                        }))}
+                      />
+                    ) : (
+                      <span className="muted">{L("host.recovery.noCheckpoints")}</span>
+                    )}
                   </label>
                   <Button type="primary" onClick={() => runAction(prepareResumeHostRun, L("generated.resumeMissionFailed"))}>
                     {L("generated.resumeFromCheckpoint")}
