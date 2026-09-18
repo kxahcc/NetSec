@@ -259,25 +259,20 @@ def next_node(node_id: str, state: NetSecAgentGlobalState) -> str:
 
     spec = canonical_graph_spec()
     router = graph_router_for(spec)
-    if router is not None:
-        return router(node_id, state)
-    node_ids = {node.node_id for node in spec.nodes}
-    if node_id not in node_ids:
+    if router is None:
+        # One graph, and its routes are the edges it declares.  The methodology table that
+        # used to answer here was deleted with the methodology graph (2026-09-18): a
+        # fallback router is a second source of routes, and the graph that needed it is
+        # gone.
         raise GraphRoutingError(
-            f"node {node_id!r} is not part of graph {spec.graph_id!r}"
+            f"graph {spec.graph_id!r} declares no router, so its routes cannot be "
+            "evaluated; declare one in graph_router_for"
         )
-    target = _methodology_next_node(node_id, state)
-    if target not in node_ids:
-        raise GraphRoutingError(
-            f"the routing table sends {node_id!r} to {target!r}, which graph "
-            f"{spec.graph_id!r} does not have; a graph's edges have to be the only "
-            "source of its routes"
-        )
-    return target
+    return router(node_id, state)
 
 
 def graph_router_for(spec: AgentGraphSpec) -> Any | None:
-    """The edge semantics a graph brings, or ``None`` for the methodology graph.
+    """The edge semantics a graph brings.
 
     A graph's routes are the edges it declares; evaluating their conditions needs
     the graph's own vocabulary (what "all obligations are terminal" means is not a
@@ -293,62 +288,71 @@ def graph_router_for(spec: AgentGraphSpec) -> Any | None:
     return route_obligation_graph
 
 
-def _methodology_next_node(node_id: str, state: NetSecAgentGlobalState) -> str:
-    if node_id == "operator_intake":
-        return "scope_confirmation"
-    if node_id == "scope_confirmation":
-        if not state.scope_snapshot_id:
-            return "report_recovery"
-        if _supervisor_prefers_direct_host(state) and _has_target_selection_basis(state):
-            return "target_selection"
-        return "web_asset_discovery"
-    if node_id == "web_asset_discovery":
-        if _supervisor_prefers_direct_host(state) and _has_target_selection_basis(state):
-            return "target_selection"
-        return "asset_review"
-    if node_id == "asset_review":
-        return "asm_depth_assessment"
-    if node_id == "asm_depth_assessment":
-        return "web_surface_assessment"
-    if node_id == "web_surface_assessment":
-        return "stage1_summary"
-    if node_id == "stage1_summary":
-        return "target_selection" if _stage1_completion_status(state) == "handoff_ready" else "report_recovery"
-    if node_id == "target_selection":
-        return "host_pentest" if (state.host_run_ids or state.selected_target_ids) else "report_recovery"
-    if node_id == "host_pentest":
-        return "evidence_judge"
-    if node_id == "evidence_judge":
-        if any("repair_host" in item for item in state.blockers):
-            return "host_pentest"
-        # Distillation is about what the run learned, so it must be reachable
-        # whenever the run produced evidence.  Gating on the top-level
-        # ``state.evidence_refs`` alone skipped it for Host-led runs, whose
-        # accepted evidence lives on the Host run: those runs finished with no
-        # skill draft and no recorded reason why.
-        if state.evidence_refs or state.host_run_ids:
-            return "skill_distiller"
-        return "report_recovery"
-    if node_id == "skill_distiller":
-        return "report_recovery"
-    return "report_recovery"
+#: Which role of the graph the product runs carries each declared gate.
+#:
+#: The gates themselves are declared once (``state.default_human_interrupts``); this says
+#: where they *fire*.  Declarations still name the methodology graph's nodes, and until
+#: that vocabulary is collapsed (the deletion wave) this table is the one place that maps
+#: them onto the live graph.  It exists because keying the *firing* rule on nodes nothing
+#: runs made every operator gate silently unfireable -- measured 2026-09-18, four runtime
+#: tests that expected an ``interrupted`` run got a ``blocked`` one (C47).
+#:
+#: Why these roles:
+#:
+#: * ``enumerate`` -- nothing is turned into work before the operator has confirmed the
+#:   scope and approved the assets.  Mapping is where a unit first becomes something the
+#:   run would probe, so that is where "is this authorized?" has to be answered; leaving
+#:   it outside the graph would let a run with an unconfirmed scope enumerate.
+#: * ``decide`` -- the selection layer, where the operator may override the chosen targets
+#:   before the run moves from mapping into disposal (objective item 1);
+#: * ``prove`` -- the disposal lane, where a high-risk action needs approval before it is
+#:   attempted on an obligation (objective item 4).
+ROLE_CARRYING_GATE: dict[str, str] = {
+    "confirm_scope": "enumerate",
+    "approve_assets": "enumerate",
+    "select_stage2_targets": "decide",
+    "approve_high_risk_host_action": "prove",
+}
+
+#: Gates the *shell* owns, not the graph.  Distillation happens after ``close``, and the
+#: approval it needs is already the rule that only approved Skills are readable -- so this
+#: one stays a console gate.  Saying so here is what keeps "no node fires it" from being
+#: rediscovered as a bug.
+SHELL_OWNED_GATES: frozenset[str] = frozenset({"publish_skill"})
 
 
 def interrupts_for_node(node_id: str, state: NetSecAgentGlobalState) -> tuple[AgentFrameworkHumanInterrupt, ...]:
+    """The human gates that fire on one node of the graph the product runs.
+
+    A gate fires only on the live node that carries it, so there is exactly one spelling
+    per gate: a run parks as ``interrupted`` where an operator decision is owed, and a
+    gate keyed on a node no graph runs can no longer look present while firing nothing.
+    """
+
     interrupts = {item.interrupt_id: item for item in default_human_interrupts()}
     needed: list[str] = []
-    if node_id == "scope_confirmation":
-        if not state.scope_snapshot_id:
-            needed.append("confirm_scope")
-    elif node_id == "asset_review":
-        if state.candidate_asset_ids:
-            needed.append("approve_assets")
-    elif node_id == "target_selection" and _has_target_selection_basis(state) and not state.selected_target_ids:
-        needed.append("select_stage2_targets")
-    elif node_id == "host_pentest" and bool(state.metadata.get("requires_high_risk_gate")):
-        needed.append("approve_high_risk_host_action")
-    elif node_id == "skill_distiller" and any(ref.startswith("draft:") for ref in state.skill_refs):
-        needed.append("publish_skill")
+    node_id = str(node_id or "")
+    for interrupt_id, carrier in ROLE_CARRYING_GATE.items():
+        if carrier != node_id:
+            continue
+        if interrupt_id == "select_stage2_targets":
+            # The selection layer owes a decision when there is something to select and
+            # the operator has not recorded one.  This reads the *record*, never the
+            # model: asking here would let the run contradict the operator's choice.
+            if _has_target_selection_basis(state) and not state.selected_target_ids:
+                needed.append(interrupt_id)
+        elif interrupt_id == "confirm_scope":
+            # Scope is what makes any probe authorized, so the gate sits before the first
+            # post-intake action rather than after it.
+            if not state.scope_snapshot_id:
+                needed.append(interrupt_id)
+        elif interrupt_id == "approve_assets":
+            if state.candidate_asset_ids and not state.approved_asset_ids:
+                needed.append(interrupt_id)
+        elif interrupt_id == "approve_high_risk_host_action" and bool(
+            state.metadata.get("requires_high_risk_gate")
+        ):
+            needed.append(interrupt_id)
     return tuple(interrupts[item] for item in needed if item in interrupts)
 
 
@@ -356,29 +360,14 @@ def append_unique(values: tuple[str, ...], item: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys([*values, item]))
 
 
-def _supervisor_prefers_direct_host(state: NetSecAgentGlobalState) -> bool:
-    """Return true when the structured Supervisor route chose direct Host review.
+def _has_target_selection_basis(state: NetSecAgentGlobalState) -> bool:
+    """True when the mapping layer produced something the operator could select.
 
-    This is intentionally a decision-read helper rather than a product rule:
-    the LLM/route metadata decides the preferred path. Deterministic state is
-    only used as offline fallback and to keep graph dry-runs recoverable before
-    a real model provider is configured.
+    The selection gate's condition, and nothing else: it reads recorded facts (an
+    assessment, a previous selection, a prepared host run, or the ranked target set),
+    never the model's opinion about which path to take.
     """
 
-    return _metadata_start_phase(state) == "host_pentest_direct_review"
-
-
-def _metadata_start_phase(state: NetSecAgentGlobalState) -> str:
-    metadata = state.metadata if isinstance(state.metadata, dict) else {}
-    route = metadata.get("operator_intake_route")
-    if isinstance(route, dict):
-        value = str(route.get("recommended_start_phase") or "").strip()
-        if value:
-            return value
-    return str(metadata.get("operator_intake_start_phase") or metadata.get("start_phase_hint") or "").strip()
-
-
-def _has_target_selection_basis(state: NetSecAgentGlobalState) -> bool:
     if state.web_assessment_id or state.selected_target_ids or state.host_run_ids:
         return True
     metadata = state.metadata if isinstance(state.metadata, dict) else {}
@@ -386,12 +375,3 @@ def _has_target_selection_basis(state: NetSecAgentGlobalState) -> bool:
     if isinstance(ready_ids, (list, tuple, set)) and any(str(item).strip() for item in ready_ids):
         return True
     return False
-
-
-def _stage1_completion_status(state: NetSecAgentGlobalState) -> str:
-    value = str(state.metrics.get("stage1_completion_status") or "").strip()
-    if value:
-        return value
-    if state.blockers:
-        return "blocked"
-    return "handoff_ready" if _has_target_selection_basis(state) else "completed_without_handoff"

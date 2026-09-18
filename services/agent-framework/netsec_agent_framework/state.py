@@ -81,8 +81,13 @@ class NetSecAgentGlobalState(BaseModel):
     graph_thread_id: str = ""
     branch_id: str = ""
     parent_branch_id: str = ""
-    current_node: str = "operator_intake"
-    current_phase: str = "intake"
+    #: Empty means "no cursor": the runtime starts at the active graph's entrypoint.
+    #: The default used to be the 16-node methodology graph's first node, so every fresh
+    #: run carried a cursor naming a node the graph did not have -- which the runtime
+    #: reported as a *substitution* on every start (measured 2026-09-18, while moving the
+    #: gates onto the live roles).
+    current_node: str = ""
+    current_phase: str = ""
     autonomy_mode: str = "bounded_exploration"
     operator_intent: str = ""
     scope_snapshot_id: str = ""

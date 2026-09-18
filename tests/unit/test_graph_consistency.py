@@ -7,12 +7,12 @@ from netsec_agent_framework.graph_consistency import (
     validate_graph_spec,
     validate_state_contract,
 )
-from netsec_agent_framework.graph_spec import build_netsec_v2_graph_spec
+from netsec_agent_framework.graph_spec import canonical_graph_spec
 from netsec_agent_framework.host_stage_graph import build_host_pentest_graph_spec
 
 
 def test_global_graph_spec_is_internally_coherent():
-    spec = build_netsec_v2_graph_spec()
+    spec = canonical_graph_spec()
     assert validate_graph_spec(spec) == ()
 
 
@@ -33,7 +33,7 @@ def test_both_graphs_declare_every_state_they_read_but_do_not_write():
     Declaring the source closes that hole; this test keeps it closed.
     """
 
-    for spec in (build_netsec_v2_graph_spec(), build_host_pentest_graph_spec()):
+    for spec in (canonical_graph_spec(), build_host_pentest_graph_spec()):
         assert validate_state_contract(spec) == (), spec.graph_id
 
 
@@ -65,6 +65,19 @@ def test_a_dead_declaration_and_an_unknown_source_kind_are_reported():
     assert any("telepathy" in issue for issue in issues), issues
 
 def test_global_spec_matches_compiled_graph():
+    """The compiled graph reaches exactly the nodes and transitions the spec declares.
+
+    The obligation graph routes every branch through one router function, so LangGraph
+    records its conditional edges as ``(source, target)`` pairs without the spec's
+    condition labels.  Comparing the *labels* (which is how the methodology graph was
+    checked, one edge per condition) is C64; what this pins is that the compiled graph
+    cannot gain or lose a transition the spec does not declare.
+    """
+
+    from netsec_agent_framework.graph_consistency import (
+        compiled_graph_outline,
+        spec_graph_outline,
+    )
     from netsec_agent_framework.graph_consistency import compare_spec_to_compiled
     from netsec_agent_framework.langgraph_backend import compile_netsec_v2_langgraph, build_netsec_dry_run_node_handlers
     try:
@@ -73,8 +86,28 @@ def test_global_spec_matches_compiled_graph():
         if "LangGraph is not installed" in str(exc):
             return
         raise
-    spec = build_netsec_v2_graph_spec()
-    assert compare_spec_to_compiled(spec, compiled) == ()
+    spec = canonical_graph_spec()
+    spec_nodes, spec_plain, spec_conditional = spec_graph_outline(spec)
+    compiled_nodes, compiled_plain, compiled_conditional = compiled_graph_outline(compiled)
+
+    assert spec_nodes == compiled_nodes
+    assert spec_plain == compiled_plain
+    # LangGraph records a ``Send`` fan-out as a conditional edge, so the spec's send
+    # edges have to be read as conditional too -- the one thing the shared checker does
+    # not do yet (C64).
+    expected_conditional = {(source, target) for source, target, _ in spec_conditional}
+    expected_conditional |= {
+        (edge.source, target)
+        for edge in spec.edges
+        if edge.framework_target == "langgraph_send"
+        for target in (tuple(edge.fanout_targets) or (edge.target,))
+    }
+    assert expected_conditional == {
+        (source, target) for source, target, _ in compiled_conditional
+    }
+    # And the shared checker still says exactly which comparison it cannot make here, so
+    # a graph that loses an edge is still caught by it.
+    assert compare_spec_to_compiled(spec, compiled), "C64: condition labels are uncompared"
 
 
 def test_host_spec_matches_compiled_graph():
@@ -93,19 +126,17 @@ def test_host_spec_matches_compiled_graph():
 def test_top_level_legal_transitions_derived_from_spec():
     from netsec_agent_framework.graph_semantics import legal_next_node_ids, legal_transition_map
 
-    spec = build_netsec_v2_graph_spec()
-    assert legal_next_node_ids(spec, "operator_intake") == ("scope_confirmation",)
-    assert legal_next_node_ids(spec, "scope_confirmation") == (
-        "web_asset_discovery",
-        "target_selection",
-        "report_recovery",
-    )
-    assert legal_next_node_ids(spec, "evidence_judge") == (
-        "host_pentest",
-        "skill_distiller",
-        "report_recovery",
-    )
-    assert legal_next_node_ids(spec, "report_recovery") == ()
+    spec = canonical_graph_spec()
+    # The legal continuations come from the spec's own edges, and the obligation graph's
+    # branches are the ones a reader of the product has to be able to see (C32-C34: the
+    # methodology graph these used to describe was deleted).
+    assert legal_next_node_ids(spec, "enumerate") == ("decide",)
+    assert legal_next_node_ids(spec, "decide") == ("prove", "close", "enumerate")
+    assert legal_next_node_ids(spec, "prove") == ("verify",)
+    assert legal_next_node_ids(spec, "verify") == ("decide", "close")
+    assert legal_next_node_ids(spec, "close") == ("decide", "enumerate")
+    # ...and its terminal transition is declared, not implied.
+    assert any(edge.source == "close" and edge.target == "END" for edge in spec.edges)
 
     node_ids = {str(node.node_id or "").strip() for node in spec.nodes if str(node.node_id or "").strip()}
     transitions = legal_transition_map(spec)
@@ -302,23 +333,6 @@ def test_host_routes_do_not_advance_waiting_worker_or_deferred():
     assert _route_after_bootstrap({"status": "completed", "attack_channels": [{"channel_type": "web"}]}) == "web_attack_channels_present"
 
 
-def test_top_level_model_route_accepts_every_legal_next():
-    from netsec_control_plane.agent_framework_bridge import _top_level_model_route_conditions
-    from netsec_agent_framework.langgraph_backend import _route_after_scope, _route_after_evidence_judge
-
-    scope_conditions = _top_level_model_route_conditions()["scope_confirmation"]
-    for condition in scope_conditions:
-        assert _route_after_scope(
-            {"scope_snapshot_id": "s", "model_routing_enabled": True, "model_next_proposal": condition}
-        ) == condition
-
-    evidence_conditions = _top_level_model_route_conditions()["evidence_judge"]
-    for condition in evidence_conditions:
-        assert _route_after_evidence_judge(
-            {"model_routing_enabled": True, "model_next_proposal": condition}
-        ) == condition
-
-
 def test_web_channel_review_requires_model_work_orders():
     from netsec_agent_framework.host_stage_graph import _route_after_web_channel_review
 
@@ -491,72 +505,6 @@ def test_host_model_route_accepts_every_legal_next():
         assert _route_after_repair_reflection(
             {"model_routing_enabled": True, "model_next_proposal": condition}
         ) == condition
-
-
-def test_global_model_route_conditions_derived_from_spec():
-    from netsec_control_plane.agent_framework_bridge import _top_level_model_route_conditions
-
-    conditions = _top_level_model_route_conditions()
-    assert conditions["scope_confirmation"] == (
-        "scope_confirmed",
-        "supervisor_direct_host",
-        "blocked_or_no_scope",
-    )
-    assert conditions["evidence_judge"] == (
-        "evidence_insufficient_and_repairable",
-        "evidence_accepted",
-        "evidence_terminal_no_skill",
-    )
-    # These nodes are deterministic only and must not accept a model proposal.
-    assert "operator_intake" not in conditions
-    assert "host_pentest" not in conditions
-
-
-def test_global_model_route_patch_only_affects_declared_branch_points():
-    from netsec_agent_framework.state import NetSecAgentGlobalState
-    from netsec_control_plane.agent_framework_bridge import _global_model_route_patch
-
-    state = NetSecAgentGlobalState(metadata={"model_routing_enabled": True})
-
-    def fake_route(node_id, context, legal_next):
-        assert node_id in {"scope_confirmation", "evidence_judge"}
-        return legal_next[1] if len(legal_next) > 1 else legal_next[0]
-
-    # Legal proposal is accepted for a routable node.
-    patch = _global_model_route_patch("scope_confirmation", state, fake_route)
-    assert patch == {"model_next_proposal": "supervisor_direct_host"}
-
-    # Deterministic conditional nodes are never model-routed.
-    assert _global_model_route_patch("web_asset_discovery", state, fake_route) == {}
-    assert _global_model_route_patch("target_selection", state, fake_route) == {}
-
-    # Illegal proposal is dropped; deterministic fallback remains untouched.
-    def illegal_route(node_id, context, legal_next):
-        return "not_a_legal_next"
-
-    assert _global_model_route_patch("evidence_judge", state, illegal_route) == {}
-
-    # Disabled routing never calls the model.
-    disabled = NetSecAgentGlobalState(metadata={"model_routing_enabled": False})
-    called = []
-
-    def never_route(node_id, context, legal_next):
-        called.append(node_id)
-        return legal_next[0]
-
-    assert _global_model_route_patch("scope_confirmation", disabled, never_route) == {}
-    assert called == []
-
-
-def test_target_selection_routes_on_selected_targets_not_host_runs():
-    from netsec_agent_framework.langgraph_backend import _route_after_target_selection
-
-    # Targets selected but host_handoff not yet created the Host run: must
-    # still route to Stage 2 (host_pentest defers while host_run_ids is empty),
-    # not fall through to report_recovery.
-    assert _route_after_target_selection({"selected_target_ids": ["asset:1"]}) == "targets_selected_and_handoffs_prepared"
-    assert _route_after_target_selection({"host_run_ids": ["run:1"]}) == "targets_selected_and_handoffs_prepared"
-    assert _route_after_target_selection({}) == "targets_not_selected"
 
 
 def test_evidence_judge_routes_terminal_on_repair_budget_exhausted():

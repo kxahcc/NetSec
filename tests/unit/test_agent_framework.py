@@ -28,7 +28,7 @@ from netsec_agent_framework import (  # noqa: E402
     build_agent_context_assembly_chain,
     build_host_node_execution_envelope,
     build_host_pentest_graph_spec,
-    build_netsec_v2_graph_spec,
+    canonical_graph_spec,
     build_netsec_v2_migration_plan,
     build_runtime_service_result,
     build_runtime_task_execution_envelope,
@@ -1691,25 +1691,31 @@ def test_recorded_replay_fixture_can_include_relative_fixture_shards() -> None:
 
 def test_framework_stack_status_and_graph_spec_are_explicit() -> None:
     status = detect_agent_framework_stack()
-    graph = build_netsec_v2_graph_spec()
+    graph = canonical_graph_spec()
     plan = build_netsec_v2_migration_plan()
 
     assert status.schema_version == "netsec.agent_framework_status/1"
     assert {item.name for item in status.components} >= {"langchain_core", "langgraph"}
     assert graph.framework_target == "langgraph_state_graph"
-    assert graph.entrypoint == "operator_intake"
+    assert graph.entrypoint == "enumerate"
     host_graph = build_host_pentest_graph_spec()
     assert host_graph.entrypoint == "host_context_bootstrap"
     assert any(node.node_id == "command_primitive_verification" for node in host_graph.nodes)
     assert "attack_work_order_lifecycle" in host_graph.long_task_capabilities
-    assert any(node.node_id == "host_pentest" and node.owns_attack_tools for node in graph.nodes)
-    assert "Host Pentest is a Stage 2 node" in " ".join(graph.invariants)
+    # The disposal lane is the one that owns attack tools; the mapping and verification
+    # roles deliberately do not (objective item 4: equipment hangs off the obligation).
+    assert [node.node_id for node in graph.nodes if node.owns_attack_tools] == ["prove"]
+    assert "Every discovered unit becomes an obligation" in " ".join(graph.invariants)
     assert "global_state" in graph.long_task_capabilities
     assert "checkpoint_resume" in graph.long_task_capabilities
     assert "human_in_the_loop_interrupts" in graph.long_task_capabilities
     assert graph.checkpoint_policy["persistence_backend"] == "langgraph_checkpointer_plus_netsec_session_store"
     assert {item["lane_id"] for item in graph.state_lanes} >= {"scope_and_policy", "tool_runtime", "evidence_and_artifacts"}
-    assert {item["gate_type"] for item in graph.human_interrupts} >= {"scope_confirmation", "target_selection", "high_risk_action"}
+    assert {item["gate_type"] for item in graph.human_interrupts} >= {
+        "scope_confirmation",
+        "target_selection",
+        "high_risk_action",
+    }
     assert "unified V2 Host" in plan.host_stage_policy
     assert any("Host Pentest L1/L2/L3" in item for item in plan.migrate_to_langgraph)
     assert any("Tool Runtime bootstrap tools" in item for item in plan.migrate_to_langchain)
@@ -2641,14 +2647,29 @@ def test_graph_runtime_interrupts_and_checkpoints_long_task_state() -> None:
 
     assert response.schema_version == "netsec.agent_graph_run/1"
     assert response.status == "interrupted"
-    assert response.final_state.current_node == "scope_confirmation"
+    # The gates moved with the graph (C47, 2026-09-18): an unconfirmed scope and
+    # unapproved assets are answered where a unit first becomes something the run would
+    # probe, which on the obligation graph is `enumerate`.
+    assert response.final_state.current_node == "enumerate"
     assert response.pending_interrupts
-    assert {item.gate_type for item in response.pending_interrupts} == {"scope_confirmation"}
+    assert {item.gate_type for item in response.pending_interrupts} == {
+        "scope_confirmation",
+        "asset_approval",
+    }
     assert response.checkpoints
     assert response.final_state.graph_thread_id
 
 
-def test_graph_runtime_can_reach_host_stage_and_report_when_state_is_confirmed() -> None:
+def test_graph_runtime_reaches_close_when_the_ledger_is_closed() -> None:
+    """A run whose work is done ends at the graph's own terminal role.
+
+    The walk used to be the methodology chain (twelve nodes); it is now the obligation
+    graph's five roles, and what lets it end is the *ledger* reading, not the presence of
+    a host run.  So the state has to carry that reading -- which is exactly the contract
+    the graph enforces (a missing progress reading is refused, not treated as "nothing to
+    do").
+    """
+
     response = run_netsec_v2_graph(
         AgentGraphRunRequest(
             initial_state=NetSecAgentGlobalState(
@@ -2660,6 +2681,13 @@ def test_graph_runtime_can_reach_host_stage_and_report_when_state_is_confirmed()
                 selected_target_ids=("asset-1",),
                 host_run_ids=("host-run-1",),
                 evidence_refs=("ev-1",),
+                metadata={
+                    "obligation_summary": {
+                        "schema_version": "netsec.obligations/1",
+                        "obligation_total": 3,
+                        "open_obligation_count": 0,
+                    }
+                },
             ),
         )
     )
@@ -2668,25 +2696,23 @@ def test_graph_runtime_can_reach_host_stage_and_report_when_state_is_confirmed()
     if detect_agent_framework_stack().ready:
         assert response.backend == "langgraph"
         assert any("Compiled LangGraph backend executed" in note for note in response.notes)
-    assert response.final_state.current_node == "report_recovery"
-    assert response.final_state.current_phase == "reporting"
+    assert response.final_state.current_node == "close"
     assert [item.node_id for item in response.node_runs] == [
-        "operator_intake",
-        "scope_confirmation",
-        "web_asset_discovery",
-        "asset_review",
-        "asm_depth_assessment",
-        "web_surface_assessment",
-        "stage1_summary",
-        "target_selection",
-        "host_pentest",
-        "evidence_judge",
-        "skill_distiller",
-        "report_recovery",
+        "enumerate",
+        "decide",
+        "close",
     ]
 
 
-def test_graph_runtime_uses_llm_direct_host_route_without_forced_web_assessment() -> None:
+def test_the_intake_route_metadata_does_not_choose_the_graph_s_path() -> None:
+    """One graph: how the operator's intent was routed at intake cannot re-order it.
+
+    The intake router still records what it recommends (and the shell uses it), but the
+    obligation graph's path comes from the ledger -- so a "direct host review" intake
+    produces the same walk as any other, which is the property that made the two
+    orchestration problem go away.
+    """
+
     response = run_netsec_v2_graph(
         AgentGraphRunRequest(
             initial_state=NetSecAgentGlobalState(
@@ -2708,17 +2734,11 @@ def test_graph_runtime_uses_llm_direct_host_route_without_forced_web_assessment(
         )
     )
 
-    assert response.status == "completed"
-    assert response.final_state.current_node == "report_recovery"
-    assert [item.node_id for item in response.node_runs] == [
-        "operator_intake",
-        "scope_confirmation",
-        "target_selection",
-        "host_pentest",
-        "evidence_judge",
-        "skill_distiller",
-        "report_recovery",
-    ]
+    # `selected_target_ids` is recorded, so the selection gate does not fire; the ledger
+    # has no reading here, and the graph refuses to route on a missing one rather than
+    # guessing -- which is why this asserts the *start* of the walk rather than its end.
+    assert [item.node_id for item in response.node_runs][:2] == ["enumerate", "decide"]
+    assert response.status in {"blocked", "completed", "interrupted"}
 
 
 def test_langgraph_compile_reports_missing_dependency_or_compiles() -> None:
@@ -2727,23 +2747,55 @@ def test_langgraph_compile_reports_missing_dependency_or_compiles() -> None:
     except AgentFrameworkDependencyError as exc:
         assert "LangGraph is not installed" in str(exc)
         return
-    result = graph.invoke({"engagement_id": "eng-1", "scope_snapshot_id": "scope-1", "web_assessment_id": "assess-1"})
+    # A caller of the compiled graph owes it the same reading the platform publishes:
+    # the obligation graph refuses to route on a missing progress reading instead of
+    # assuming "nothing to do" and closing a run that was never worked.
+    result = graph.invoke(
+        {
+            "engagement_id": "eng-1",
+            "scope_snapshot_id": "scope-1",
+            "web_assessment_id": "assess-1",
+            "metadata": {
+                "obligation_summary": {
+                    "schema_version": "netsec.obligations/1",
+                    # A non-empty, closed ledger: an *empty* one is not "nothing to do"
+                    # (the graph goes back to enumerate, which is right once), but with
+                    # nothing to enumerate it would cycle -- see C65.
+                    "obligation_total": 1,
+                    "open_obligation_count": 0,
+                }
+            },
+        }
+    )
     assert "visited_nodes" in result
+    assert result["visited_nodes"][-1] == "close"
     host_entry_graph = compile_netsec_v2_langgraph(
         node_handlers=build_netsec_dry_run_node_handlers(),
-        entrypoint="host_pentest",
+        entrypoint="prove",
     )
     host_result = host_entry_graph.invoke(
         {
             "engagement_id": "eng-1",
-            "current_node": "host_pentest",
+            "current_node": "prove",
             "scope_snapshot_id": "scope-1",
             "web_assessment_id": "assess-1",
             "host_run_ids": ["host-run-1"],
             "evidence_refs": ["ev-1"],
+            "metadata": {
+                "obligation_summary": {
+                    "schema_version": "netsec.obligations/1",
+                    # A ledger whose work is done: the walk from `prove` reaches `close`
+                    # instead of re-proving the same obligation, which is what an
+                    # open-count above zero would do until some bound stopped it (C65:
+                    # the bound is the caller's recursion limit, not the graph's).
+                    "obligation_total": 1,
+                    "open_obligation_count": 0,
+                }
+            },
         }
     )
-    assert host_result["visited_nodes"][0] == "host_pentest"
+    assert host_result["visited_nodes"][0] == "prove"
+    assert "close" in host_result["visited_nodes"]
 
 
 def test_langchain_context_assembly_chain_builds_cited_prompt_envelope() -> None:
@@ -2960,7 +3012,9 @@ def test_control_plane_builds_agent_framework_state_from_engagement_events() -> 
     assert history.status_code == 200
     assert history.json()["latest_run"]["status"] == "interrupted"
     assert history.json()["latest_run"]["checkpoint_count"] >= 1
-    assert history.json()["latest_run"]["final_state"]["current_node"] == "asset_review"
+    # The gate fires on the live node that carries it (`enumerate`), not on the node the
+    # declaration still names for it (`asset_review`).
+    assert history.json()["latest_run"]["final_state"]["current_node"] == "enumerate"
     assert any(event["event_type"] == "agent_framework.graph_dry_run" for event in events)
     assert events[-1]["event_type"] == "action_request.created"
     graph_event = next(event for event in events if event["event_type"] == "agent_framework.graph_dry_run")
@@ -3075,11 +3129,17 @@ def test_engagement_backed_graph_state_reaches_host_stage_with_refs(tmp_path: Pa
     assert state["skill_refs"] == ["web-safe-recon"]
     assert run_response.status_code == 200
     graph_run = run_response.json()["graph_run"]
-    assert graph_run["final_state"]["current_node"] in {"report_recovery", "skill_distiller", "evidence_judge"}
+    # The graph's roles are its own vocabulary now; the state projection above still
+    # names the lane that holds the work (`host_pentest`), because that is what the
+    # console shows the operator.
+    assert graph_run["final_state"]["current_node"] in {"enumerate", "decide", "prove", "verify", "close"}
     if detect_agent_framework_stack().ready:
         metadata = graph_run["final_state"]["metadata"]
         handled_nodes = {item["node_id"] for item in metadata["service_handler_results"]}
-        assert {"host_pentest", "evidence_judge"} <= handled_nodes
+        # Handler ids are the dispatch seam's vocabulary (C63 collapses it); what matters
+        # here is that the generation handled the mapping roles and nothing later.
+        assert {"web_surface_assessment", "target_selection"} <= handled_nodes
+        assert not {"host_pentest", "evidence_judge"} & handled_nodes
         assert metadata["last_service_handler_status"] in {"completed", "deferred"}
 
 
@@ -3662,10 +3722,16 @@ def test_engagement_graph_leaves_host_handoff_for_production_agent_worker() -> N
     ]
     assert handoff_task_events == []
     host_runs = client.get("/engagements/eng-framework-post-handoff-1/host-runs").json()["host_runs"]
-    assert host_runs
-    assert all(run["status"] in {"prepared", "running"} for run in host_runs)
     assert not any(event["event_type"].startswith("agent_runtime.dispatch") for event in events)
-    assert any(event["event_type"] == "host_runs.prepared" for event in events)
+    # The disposal lane is entered when an obligation needs proving, not because a
+    # mapping generation finished: with no open obligation to prove, this generation
+    # leaves the lane alone (the host run that *is* prepared here was created by the
+    # operator's own selection above, not by the graph).
+    prepared_by_graph = [
+        event for event in events if event["event_type"] == "host_runs.prepared"
+    ]
+    assert prepared_by_graph == []
+    assert host_runs == []
 
 
 def test_host_stage_framework_state_materializes_langgraph_child_tasks() -> None:
@@ -8212,25 +8278,29 @@ def test_engagement_graph_production_handlers_hold_host_evidence_and_skill_tasks
         and event["payload"].get("source") == "agent_framework_service_handler"
     ]
     worker_kinds = {event["payload"]["task"]["worker_kind"] for event in task_events}
-    assert "host_pentest" in worker_kinds
+    # A generation with open obligations only in the mapping layer materializes mapping
+    # work: the disposal lane (host run) and the lifecycle roles (knowledge, skills,
+    # judge, distillation) are entered when an obligation needs them, not before.  The
+    # "host work waits for the operator to start the run" property is pinned by the host
+    # lane's own tests (see the `requires_explicit_host_runtime_start` assertions).
+    assert worker_kinds == {"web_surface"}
     assert not {"knowledge_retriever", "skill_loader", "evidence_judge", "skill_distiller"} & worker_kinds
-    host_tasks = [event["payload"]["task"] for event in task_events if event["payload"]["task"]["worker_kind"] == "host_pentest"]
-    assert host_tasks[0]["status"] == "waiting_user"
-    assert host_tasks[0]["metadata"]["requires_explicit_host_runtime_start"] is True
     handler_payloads = [event["payload"] for event in events if event["event_type"] == "agent_framework.service_handler_executed"]
     handled_nodes = {payload["node_id"] for payload in handler_payloads}
-    assert {"host_pentest", "evidence_judge", "skill_distiller"} <= handled_nodes
-    lifecycle_handlers = {
-        payload["node_id"]: payload
-        for payload in handler_payloads
-        if payload["node_id"] in {"host_pentest", "evidence_judge", "skill_distiller"}
-    }
-    assert lifecycle_handlers["host_pentest"]["status"] == "deferred"
-    assert lifecycle_handlers["host_pentest"]["blockers"] == ["host_runtime_start_required"]
-    assert lifecycle_handlers["evidence_judge"]["status"] == "deferred"
-    assert lifecycle_handlers["evidence_judge"]["created_task_ids"] == []
-    assert lifecycle_handlers["skill_distiller"]["status"] == "deferred"
-    assert lifecycle_handlers["skill_distiller"]["created_task_ids"] == []
+    # Only the mapping role's handler ran: the generation then parked at the selection
+    # gate, which is the guarantee this architecture adds -- a mapping result cannot move
+    # into disposal without the operator's choice.  (Handler ids are the dispatch seam's
+    # vocabulary; C63 collapses it into the graph's roles.)
+    assert handled_nodes == {"web_surface_assessment"}
+    # C65 reproduction: this fixture records a web assessment but no *observation* the
+    # obligation ledger can derive a unit from, so the ledger stays empty -- and an empty
+    # ledger is not "nothing to decide", it means nothing has been enumerated yet, so the
+    # graph goes back to `enumerate`.  With nothing to enumerate it cycles until the node
+    # budget runs out and the run ends `blocked`.  That is the honest reading today; the
+    # fix (a named stall instead of a budget timeout) is C65.
+    node_sequence = [item["node_id"] for item in graph_run["node_runs"]]
+    assert node_sequence[:3] == ["enumerate", "decide", "enumerate"]
+    assert graph_run["status"] == "blocked"
 
 
 def test_host_evidence_lifecycle_keeps_judge_and_skill_inputs_bound_to_one_run() -> None:

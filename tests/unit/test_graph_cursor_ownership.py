@@ -25,10 +25,7 @@ for candidate in (ROOT / "services" / "api", ROOT / "services" / "agent-framewor
 import pytest  # noqa: E402
 
 from netsec_agent_framework import AgentGraphRunRequest, NetSecAgentGlobalState  # noqa: E402
-from netsec_agent_framework.graph_spec import (  # noqa: E402
-    build_netsec_v2_graph_spec,
-    canonical_graph_spec,
-)
+from netsec_agent_framework.graph_spec import canonical_graph_spec  # noqa: E402
 from netsec_agent_framework.graph_semantics import GraphRoutingError, next_node  # noqa: E402
 from netsec_agent_framework.langgraph_backend import compile_netsec_v2_langgraph  # noqa: E402
 from netsec_agent_framework.obligation_graph_spec import (  # noqa: E402
@@ -50,12 +47,9 @@ def test_a_cursor_of_another_graph_starts_at_the_entrypoint() -> None:
 
 
 def test_a_cursor_the_graph_owns_is_honoured() -> None:
-    # The methodology graph keeps resuming exactly where it parked: an empty or
-    # own-naming cursor is not a substitution, so no note is recorded.
-    legacy = build_netsec_v2_graph_spec()
-    assert _entrypoint_for_active_graph("host_pentest", legacy) == ("host_pentest", ())
-    assert _entrypoint_for_active_graph("", legacy) == ("operator_intake", ())
-
+    # A cursor that names a node of the active graph keeps resuming exactly where it
+    # parked: an empty or own-naming cursor is not a substitution, so no note is
+    # recorded.  (The cursor that names the *other* graph's node is the case above.)
     obligation = build_obligation_graph_spec()
     assert _entrypoint_for_active_graph("prove", obligation) == ("prove", ())
     assert _entrypoint_for_active_graph("", obligation) == ("enumerate", ())
@@ -64,7 +58,6 @@ def test_a_cursor_the_graph_owns_is_honoured() -> None:
 def test_the_cursor_of_another_graph_is_replaced_and_recorded(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("NETSEC_AGENT_GRAPH", "obligation")
 
     response = _run_spec_dry(
         AgentGraphRunRequest(
@@ -90,7 +83,6 @@ def test_the_obligation_graph_walks_through_its_own_roles(
 ) -> None:
     """The walk follows the obligation graph's edges, not the methodology chain."""
 
-    monkeypatch.setenv("NETSEC_AGENT_GRAPH", "obligation")
 
     response = _run_spec_dry(
         AgentGraphRunRequest(
@@ -99,6 +91,9 @@ def test_the_obligation_graph_walks_through_its_own_roles(
                 operator_intent="walk the obligation graph",
                 current_node="host_pentest",
                 current_phase="host_pentest_running",
+                # An authorized run: the scope/asset gates sit on `enumerate` (C47), so a
+                # test about *routing* has to start from a run that is allowed to work.
+                scope_snapshot_id="scope-cursor-2",
                 metadata={
                     "obligation_summary": {
                         "obligation_total": 2,
@@ -171,7 +166,6 @@ def test_an_empty_ledger_is_not_a_closed_run() -> None:
 def test_the_close_gate_refuses_a_completion_the_ledger_does_not_support(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("NETSEC_AGENT_GRAPH", "obligation")
 
     from netsec_agent_framework.service_handlers import AgentGraphServiceResult  # noqa: PLC0415
     from netsec_control_plane.agent_framework_bridge import (  # noqa: PLC0415
@@ -204,17 +198,19 @@ def test_the_close_gate_refuses_a_completion_the_ledger_does_not_support(
     )
 
 
-def test_the_projection_only_names_a_node_of_the_active_graph(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_the_projection_only_names_a_node_of_the_active_graph() -> None:
+    """The platform's phase vocabulary is not the graph's node vocabulary.
+
+    The cursor has to name a node of the graph the runtime is about to build.  With the
+    methodology graph deleted (C32-C34, 2026-09-18) its phases are no longer nodes of
+    anything: they are projected onto this graph's entrypoint, which re-derives the work
+    from the ledger, instead of naming a node this graph does not have.
+    """
+
     from netsec_control_plane.app_helpers import _agent_framework_node_for_phase
 
-    monkeypatch.delenv("NETSEC_AGENT_GRAPH", raising=False)
-    assert _agent_framework_node_for_phase("host_pentest_running") == "host_pentest"
-    assert _agent_framework_node_for_phase("asset_discovery") == "web_asset_discovery"
-
-    monkeypatch.setenv("NETSEC_AGENT_GRAPH", "obligation")
-    node_ids = {node.node_id for node in canonical_graph_spec().nodes}
+    spec = canonical_graph_spec()
+    node_ids = {node.node_id for node in spec.nodes}
     for phase in (
         "asset_discovery",
         "web_surface_assessment",
@@ -225,19 +221,21 @@ def test_the_projection_only_names_a_node_of_the_active_graph(
         "a_phase_the_table_never_heard_of",
     ):
         assert _agent_framework_node_for_phase(phase) in node_ids
+    assert _agent_framework_node_for_phase("host_pentest_running") == spec.entrypoint
+    assert _agent_framework_node_for_phase("asset_discovery") == spec.entrypoint
 
 
-def test_routing_never_leaves_the_active_graph(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_routing_never_leaves_the_active_graph() -> None:
     state = NetSecAgentGlobalState(engagement_id="eng-route-1", scope_snapshot_id="scope-1")
 
-    # The methodology graph: its own nodes route to its own nodes, unchanged.
-    monkeypatch.delenv("NETSEC_AGENT_GRAPH", raising=False)
-    assert next_node("host_pentest", state) == "evidence_judge"
+    # A node of the deleted methodology graph is not a node of this one, and the router
+    # says so rather than inventing a target for it.
+    with pytest.raises(GraphRoutingError) as excinfo:
+        next_node("host_pentest", state)
+    assert "netsec-v2-obligation-graph" in str(excinfo.value)
 
-    # The obligation graph does not inherit the methodology graph's table: without a
-    # published progress reading it says so, instead of inventing a node that belongs
-    # to the other orchestration (or closing because it assumes "nothing to do").
-    monkeypatch.setenv("NETSEC_AGENT_GRAPH", "obligation")
+    # And without a published progress reading the obligation graph refuses to route
+    # instead of assuming "nothing to do" and closing a run that has not been worked.
     with pytest.raises(GraphRoutingError) as excinfo:
         next_node("enumerate", state)
     assert "obligation_summary" in str(excinfo.value)
@@ -290,10 +288,8 @@ def test_the_compiler_builds_the_branches_the_spec_declares(
 ) -> None:
     # A graph that brings its own router compiles; a graph whose conditional edges
     # nothing can evaluate is refused by name (that check lives in the compiler).
-    monkeypatch.setenv("NETSEC_AGENT_GRAPH", "obligation")
     assert compile_netsec_v2_langgraph(spec=canonical_graph_spec()) is not None
 
-    monkeypatch.delenv("NETSEC_AGENT_GRAPH", raising=False)
     assert compile_netsec_v2_langgraph(spec=canonical_graph_spec()) is not None
 
 
@@ -347,13 +343,15 @@ def test_the_obligation_graph_lifecycle_follows_the_ledger(
 
     from netsec_agent_framework import run_netsec_v2_graph  # noqa: PLC0415
 
-    monkeypatch.setenv("NETSEC_AGENT_GRAPH", "obligation")
 
     def run(*, total: int, open_count: int):  # noqa: ANN202
         response = run_netsec_v2_graph(
             AgentGraphRunRequest(
                 initial_state=NetSecAgentGlobalState(
                     engagement_id="eng-lifecycle-1",
+                    # Authorized (see above): these cases are about the ledger's effect on
+                    # routing, not about the gates the run has to pass first.
+                    scope_snapshot_id="scope-lifecycle-1",
                     metadata={
                         "obligation_summary": {
                             "obligation_total": total,
@@ -509,7 +507,6 @@ def test_the_obligation_roles_are_served_before_the_legacy_dispatch(
         legacy_calls.append(str(call.node_id))
         return AgentGraphServiceResult(node_id=str(call.node_id), status="completed")
 
-    monkeypatch.setenv("NETSEC_AGENT_GRAPH", "obligation")
     guarded = _with_obligation_roles(
         _legacy_caller,
         store=_Store(),

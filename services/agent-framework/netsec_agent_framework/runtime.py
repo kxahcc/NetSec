@@ -13,6 +13,7 @@ from .dependencies import detect_agent_framework_stack
 from .checkpoints import DurableCheckpointerUnavailable, durable_checkpointer
 from .graph_semantics import GraphRoutingError, build_node_patch, interrupts_for_node, next_node
 from .graph_spec import canonical_graph_spec
+from .models import AgentGraphSpec
 from .langgraph_backend import (
     AgentFrameworkDependencyError,
     build_netsec_dry_run_node_handlers,
@@ -490,6 +491,34 @@ def _entrypoint_for_active_graph(cursor: str, spec: Any) -> tuple[str, tuple[str
     )
 
 
+def _with_obligation_progress(
+    state: NetSecAgentGlobalState, spec: AgentGraphSpec
+) -> NetSecAgentGlobalState:
+    """Publish the obligation reading a spec's router needs, when nobody has.
+
+    The obligation graph refuses to route on a missing reading, on purpose: a run that
+    closes because "nothing was enumerated" is indistinguishable from one that never
+    looked.  A caller that hands in a bare state -- the deterministic spec walk, a unit
+    fixture -- has no ledger to derive from, and the true reading is then "nothing has
+    been enumerated yet", which routes to ``enumerate`` and re-derives its own work.
+    The provenance says which of the two published it, so a reader can tell a real
+    ledger reading from a run that has none.
+    """
+
+    if spec.graph_id != "netsec-v2-obligation-graph":
+        return state
+    metadata = dict(state.metadata or {})
+    if isinstance(metadata.get("obligation_summary"), Mapping):
+        return state
+    metadata["obligation_summary"] = {
+        "schema_version": "netsec.obligations/1",
+        "obligation_total": 0,
+        "open_obligation_count": 0,
+    }
+    metadata["obligation_summary_source"] = {"publisher": "run_without_a_ledger", "events": 0}
+    return state.model_copy(update={"metadata": metadata})
+
+
 def _run_langgraph_execution(
     request: AgentGraphRunRequest,
     *,
@@ -499,7 +528,7 @@ def _run_langgraph_execution(
 ) -> AgentGraphRunResponse:
     spec = canonical_graph_spec()
     nodes_by_id = {node.node_id: node for node in spec.nodes}
-    state = _prepare_state(request.initial_state, request=request)
+    state = _with_obligation_progress(_prepare_state(request.initial_state, request=request), spec)
     entrypoint, cursor_note = _entrypoint_for_active_graph(state.current_node, spec)
     initial_hash = _state_hash(state)
     node_runs: list[AgentGraphNodeRunRecord] = []
@@ -706,8 +735,14 @@ def _run_langgraph_execution(
         if node_id == "__interrupt__":
             current_interrupts = _interrupt_models_from_stream(patch)
             pending_interrupts.extend(current_interrupts)
+            # The run's position is a node of the graph that is running: the cursor if it
+            # names one, otherwise where the run started.  A declaration may still name
+            # the vocabulary of a graph this product no longer runs, and a position that
+            # names a node no graph has is how a parked run's console read something
+            # nobody could act on (found 2026-09-18 while moving the gates onto the live
+            # roles, C47).
             interrupted_node_id = (
-                current_interrupts[0].node_id if current_interrupts else state.current_node or entrypoint
+                state.current_node if state.current_node in nodes_by_id else entrypoint
             )
             state = _graph_snapshot_state(graph, stream_config, fallback=state)
             state = _patch_state(

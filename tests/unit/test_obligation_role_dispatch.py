@@ -1,9 +1,12 @@
-"""S2 step 2: a role node is served by the legacy node that implements it.
+"""Which platform handler serves each role of the obligation graph.
 
-The bridge dispatches by ``node_id``; swapping the graph in one move would leave
-every branch dead and the five roles unserved.  This seam makes the switch
-incremental: the role presents the legacy node id to the bridge, so the existing
-(tested) branches serve the obligation graph.
+The graph's five roles are not five new handlers: each is served by the platform
+handler that already implements that behaviour.  Until 2026-09-18 this table was also
+the *seam* between two graphs -- a role presented the legacy node id so the old
+dispatch branches kept working while both graphs existed.  With the methodology graph
+deleted the seam is gone; the table stays because "which handler implements this role"
+is a fact worth naming in one place, and the graph's own vocabulary stays the role
+names.
 """
 
 from __future__ import annotations
@@ -15,7 +18,6 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 
-from netsec_agent_framework.graph_spec import build_netsec_v2_graph_spec  # noqa: E402
 from netsec_agent_framework.obligation_graph_spec import (  # noqa: E402
     OBLIGATION_GRAPH_NODES,
 )
@@ -26,14 +28,13 @@ from netsec_agent_framework.obligation_role_dispatch import (  # noqa: E402
 )
 
 
-def test_every_role_has_a_legacy_node_and_that_node_exists() -> None:
-    legacy_nodes = {node.node_id for node in build_netsec_v2_graph_spec().nodes}
-
+def test_every_role_has_a_handler_and_the_table_is_total() -> None:
     assert set(LEGACY_NODE_FOR_ROLE) == set(OBLIGATION_GRAPH_NODES), (
         "the mapping is a total function over the graph's roles"
     )
-    missing = {role: node for role, node in LEGACY_NODE_FOR_ROLE.items() if node not in legacy_nodes}
-    assert missing == {}, f"roles mapped to nodes the legacy graph does not have: {missing}"
+    assert all(str(node).strip() for node in LEGACY_NODE_FOR_ROLE.values()), (
+        "a role with no handler would be served by nobody"
+    )
 
 
 def test_a_role_dispatches_to_its_legacy_node_and_service() -> None:

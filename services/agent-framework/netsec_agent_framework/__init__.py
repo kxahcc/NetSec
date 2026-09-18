@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from .dependencies import detect_agent_framework_stack
 from .graph_spec import (
-    build_netsec_v2_graph_spec,
     build_netsec_v2_migration_plan,
     canonical_graph_spec,
 )
@@ -124,7 +123,6 @@ __all__ = [
     "AgentFrameworkHumanInterrupt",
     "AgentFrameworkStateLane",
     "NetSecAgentGlobalState",
-    "build_netsec_v2_graph_spec",
     "canonical_graph_spec",
     "build_host_pentest_graph_spec",
     "build_netsec_v2_migration_plan",
