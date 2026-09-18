@@ -2,6 +2,7 @@ import { Button, Card, Col, Row, Statistic, Tag, Tooltip } from "antd";
 
 import { Badge } from "../../components/ui";
 import { useI18n } from "../../i18n";
+import { modelRouteLabel } from "../../product/model-route";
 import type { AgentRuntimeSessionCockpitResponse } from "../../types";
 
 export function ContextConnectorsCard({ cockpit, modelConfigured, onOpenWorkspace }: {
@@ -16,7 +17,7 @@ export function ContextConnectorsCard({ cockpit, modelConfigured, onOpenWorkspac
   const loadedSkillCount = cockpit?.context_connectors?.loaded_skill_ref_count || 0;
   const sections = new Set(cockpit?.context_connectors?.context_sections || []);
   const modelRoute = modelConfigured
-    ? cockpit?.context_connectors?.model_route || "-"
+    ? modelRouteLabel(cockpit?.context_connectors?.model_route) || cockpit?.context_connectors?.model_route || "-"
     : t("generated.notConfigured");
   const sectionItems = [
     { key: "current_task", label: t("cockpit.context.currentTask") },

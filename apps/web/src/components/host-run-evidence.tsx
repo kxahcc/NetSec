@@ -17,6 +17,8 @@ import { useI18n } from "../i18n";
 import { AdvancedSection } from "./product-workspace";
 import { compact } from "../ui-format";
 import { usePaging } from "../product/table-paging";
+import { artifactKindLabel } from "../product/artifact-kinds";
+import { toolLabel } from "../product/tool-labels";
 import { Panel } from "./ui";
 import type { HostEvidenceArtifactSummary, HostRunEvidenceSyncRecord, HostRunRecord } from "../types";
 
@@ -65,14 +67,14 @@ export function HostRunEvidencePanel({
       dataIndex: "kind",
       key: "kind",
       width: 140,
-      render: (value: string) => <Tag>{value || "-"}</Tag>,
+      render: (value: string) => <Tag>{artifactKindLabel(value, L)}</Tag>,
     },
     {
       title: L("hostEvidence.column.tool"),
       dataIndex: "tool_id",
       key: "tool_id",
       width: 160,
-      render: (value: string) => String(value || "-"),
+      render: (value: string) => toolLabel(value, L) || "-",
     },
     {
       title: L("hostEvidence.column.artifact"),
@@ -160,7 +162,7 @@ export function HostRunEvidencePanel({
         {kinds.length ? (
           <span className="muted host-evidence-kinds">
             {kinds.map(([kind, count]) => (
-              <Tag key={kind}>{`${kind} ${count}`}</Tag>
+              <Tag key={kind}>{`${artifactKindLabel(kind, L)} ${count}`}</Tag>
             ))}
           </span>
         ) : null}

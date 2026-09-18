@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { Badge } from "../../components/ui";
 import { cleanText } from "../../components/agent-conversation-utils";
+import { phaseLabel as phaseDisplayLabel, targetTypeLabel } from "../../components/agent-conversation-labels";
 import { compact } from "../../ui-format";
 import type { AgentRuntimeSession, OperatorIntakePlan } from "../../types";
 import type { Localizer } from "./cockpitTypes";
@@ -33,11 +34,20 @@ function modeLabel(value: string | null | undefined, L: Localizer) {
   return label ? L(label) : cleanText(normalized);
 }
 
-function routeLabel(plan: OperatorIntakePlan | null): string {
-  if (!plan) return "auto";
-  const start = plan.start_phase || plan.intake_route?.recommended_start_phase || "auto";
+/**
+ * The entry the planner picked, in words.
+ *
+ * This line used to read "web_surface_assessment · url": the phase code and the target-type
+ * token straight from the plan.  Both have names — the phase is the same one the pipeline strip
+ * shows, and the target type is the one the scope form uses.
+ */
+function routeLabel(plan: OperatorIntakePlan | null, L: Localizer): string {
+  if (!plan) return L("generated.routeAuto");
+  const start = plan.start_phase || plan.intake_route?.recommended_start_phase || "";
   const targetType = plan.intake_route?.target_hints?.[0]?.target_type;
-  return targetType ? `${start} · ${targetType}` : start;
+  const startLabel = start ? phaseDisplayLabel(start, L) : L("generated.routeAuto");
+  const targetLabel = targetType ? targetTypeLabel(targetType, L) : "";
+  return targetLabel ? `${startLabel} · ${targetLabel}` : startLabel;
 }
 
 export function AgentComposer({
@@ -131,7 +141,7 @@ export function AgentComposer({
                 Skills · {modeLabel(plan?.runtime_config?.skill_loading_default, L)}
               </Button>
               <Button className="composer-chip ant-composer-chip" type="text" onClick={() => onOpenWorkspace("cockpit")}>
-                {L("generated.route")} · {routeLabel(plan)}
+                {L("generated.route")} · {routeLabel(plan, L)}
               </Button>
               <span>{compact(cleanText(notice) || L("generated.planFirstThenConfirmTaskCreation"), 72)}</span>
               {agentRunning ? <Typography.Text type="secondary">{L("cockpit.composer.safePauseHint")}</Typography.Text> : null}

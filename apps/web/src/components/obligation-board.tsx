@@ -26,6 +26,7 @@ import {
   OBLIGATION_ORIGIN_ORDER,
   OBLIGATION_STATUS_ORDER,
   classLabel,
+  gapLabel,
   obligationOriginLabel,
   obligationStatusLabel,
   orderedTokens,
@@ -183,8 +184,8 @@ export function ObligationBoard({
         const [first, ...rest] = value;
         return (
           <Space direction="vertical" size={0}>
-            <Tooltip title={first}>
-              <span className="obligation-gap-line">{first}</span>
+            <Tooltip title={gapLabel(L, first)}>
+              <span className="obligation-gap-line">{gapLabel(L, first)}</span>
             </Tooltip>
             {rest.length ? (
               <span className="muted">{L("obligations.gap.more", { count: rest.length })}</span>
@@ -302,7 +303,7 @@ export function ObligationBoard({
             <dt>{L("obligations.detail.createdFrom")}</dt>
             <dd>{selected.created_from || "-"}</dd>
             <dt>{L("obligations.detail.gap")}</dt>
-            <dd>{selected.missing?.length ? selected.missing.join(", ") : "-"}</dd>
+            <dd>{selected.missing?.length ? selected.missing.map((gap) => gapLabel(L, gap)).join("、") : "-"}</dd>
             <dt>{L("obligations.detail.reason")}</dt>
             <dd>{selected.reason || "-"}</dd>
             <dt>{L("obligations.detail.evidence")}</dt>

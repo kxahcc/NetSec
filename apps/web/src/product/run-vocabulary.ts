@@ -119,6 +119,27 @@ export function classLabel(L: Localizer, token: string): string {
   return raw.replace(/[_-]+/g, " ");
 }
 
+/**
+ * Why an obligation has no evidence yet.
+ *
+ * The mapping layer records codes like `observation_not_recorded`; the board printed the code.
+ * The phrases live here with the rest of the ledger vocabulary.
+ */
+const GAP_LABELS: Record<string, string> = {
+  observation_not_recorded: "obligations.gap.observationNotRecorded",
+  evidence_missing: "obligations.gap.evidenceMissing",
+  not_attempted: "obligations.gap.notAttempted",
+  blocked: "obligations.gap.blocked",
+};
+
+export function gapLabel(L: Localizer, token: string): string {
+  const raw = String(token || "").trim();
+  if (!raw) return "";
+  const key = GAP_LABELS[raw.toLowerCase()];
+  if (key) return L(key);
+  return raw.replace(/[_-]+/g, " ");
+}
+
 /** The statuses in the order an operator reads them. */
 export const OBLIGATION_STATUS_ORDER: readonly string[] = [
   "accepted",
