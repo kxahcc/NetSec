@@ -546,32 +546,37 @@ function SortableAssetHeader({
   activeSortKey,
   direction,
   onChange,
+  hint,
 }: {
   label: string;
   sortKey: AssetSortKey;
   activeSortKey: AssetSortKey;
   direction: SortDirection;
   onChange: (sortKey: AssetSortKey) => void;
+  /** What this column means, for the columns whose name alone reads like a verdict. */
+  hint?: string;
 }) {
   const active = sortKey === activeSortKey;
   return (
-    <Button
-      type="text"
-      size="small"
-      className="asset-sort-button"
-      onClick={() => onChange(sortKey)}
-      icon={
-        active
-          ? direction === "asc"
-            ? <ArrowUpOutlined />
-            : <ArrowDownOutlined />
-          : <SortAscendingOutlined />
-      }
-      aria-label={label}
-      title={label}
-    >
-      {label}
-    </Button>
+    <Tooltip title={hint}>
+      <Button
+        type="text"
+        size="small"
+        className="asset-sort-button"
+        onClick={() => onChange(sortKey)}
+        icon={
+          active
+            ? direction === "asc"
+              ? <ArrowUpOutlined />
+              : <ArrowDownOutlined />
+            : <SortAscendingOutlined />
+        }
+        aria-label={label}
+        title={hint || label}
+      >
+        {label}
+      </Button>
+    </Tooltip>
   );
 }
 
@@ -1884,6 +1889,7 @@ export function AssetsPage({
                     activeSortKey={assetSortKey}
                     direction={assetSortDirection}
                     onChange={handleAssetSort}
+                    hint={L("generated.attentionColumnHint")}
                   />
                 </th>
                 <th>
@@ -1951,11 +1957,11 @@ export function AssetsPage({
                         <Badge tone={assetStatusTone(displayStatus)}>{assetStatusLabel(displayStatus, L)}</Badge>
                       </td>
                       <td>
-                        <Badge tone={attentionTone(attention === "high" ? 4 : attention === "mid" ? 2 : 0)}>
-                          {attention === "high" ? L("generated.riskHigh") : attention === "mid" ? L("generated.riskMedium") : L("generated.riskLow")}
-                          {" · "}
-                          {attentionScore}
-                        </Badge>
+                        <Tooltip title={L("generated.attentionScoreHint", { value1: attentionScore })}>
+                          <Badge tone={attentionTone(attention === "high" ? 4 : attention === "mid" ? 2 : 0)}>
+                            {attention === "high" ? L("generated.riskHigh") : attention === "mid" ? L("generated.riskMedium") : L("generated.riskLow")}
+                          </Badge>
+                        </Tooltip>
                       </td>
                       <td>
                         <Badge tone={coverageTone(asset.web_coverage)}>
