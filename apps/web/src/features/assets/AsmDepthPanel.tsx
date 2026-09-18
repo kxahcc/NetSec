@@ -5,6 +5,7 @@ import { AdvancedSection } from "../../components/product-workspace";
 import { Badge, Empty, Panel } from "../../components/ui";
 import { maskInternalId } from "../../components/agent-conversation-labels";
 import { replaceToolIds, toolLabelList } from "../../product/tool-labels";
+import { ASM_CRITERIA_CODES, ASM_CRITERIA_FALLBACK } from "../../product/asm-criteria";
 import { gateTone, ownershipTone, severityTone } from "../../badge-tones";
 import type { AsmDepthViewResponse } from "../../types";
 
@@ -120,8 +121,15 @@ export function AsmDepthPanel({
   // sentence per class and this page printed it verbatim whenever no code had copy yet, so
   // an English screen could carry the platform's own note (C.62d).  A code without copy now
   // reads as the generic bounded-probe line, which is true for any class.
-  const criteriaLabel = (criteriaCode: string) =>
-    localizedOr(`asmDepth.criteria.${criteriaCode || ""}`, L("asmDepth.criteria.bounded_probe"));
+  const criteriaLabel = (criteriaCode: string) => {
+    const code = String(criteriaCode || "").trim();
+    // Only a code the vocabulary declares may borrow its own sentence; anything else reads as
+    // the generic line, so an unlisted code cannot silently inherit copy written for another.
+    if (ASM_CRITERIA_CODES.includes(code)) {
+      return localizedOr(`asmDepth.criteria.${code}`, L(`asmDepth.criteria.${ASM_CRITERIA_FALLBACK}`));
+    }
+    return L(`asmDepth.criteria.${ASM_CRITERIA_FALLBACK}`);
+  };
   // A reason the platform wrote for itself must never be printed to the operator: it arrives
   // in English, in the voice of the run's own bookkeeping ("the run ended before this rung: the
   // ASM run-agent was released completed...").  A code with no copy yet reads as the neutral

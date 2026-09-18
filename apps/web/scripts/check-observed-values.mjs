@@ -87,6 +87,33 @@ if (fs.existsSync(asmDepthSource) && fs.existsSync(localeSource)) {
   }
 }
 
+// Every criteria code the panel can label needs copy in both languages.  `criteria_code` is
+// the channel type the mapping module classified the unit as, and the panel's copy table only
+// had the one code it met first: measured 2026-09-19, 12 distinct codes across 19 engagements
+// and copy for one -- the other 11 read as "bounded probe" whatever they actually were.
+const criteriaSource = path.join(srcRoot, "product", "asm-criteria.ts");
+if (fs.existsSync(criteriaSource) && fs.existsSync(localeSource)) {
+  const list = fs.readFileSync(criteriaSource, "utf8");
+  const declared = [...list.matchAll(/^\s*"([a-z0-9_]+)",\s*$/gm)].map((match) => match[1]);
+  if (!declared.length) {
+    failures.push("asm-criteria.ts: no criteria codes declared; this check would pass vacuously");
+  }
+  const criteriaLocales = fs.readFileSync(localeSource, "utf8");
+  const zhCriteria = criteriaLocales.slice(
+    criteriaLocales.indexOf("ASM_DEPTH_ZH"),
+    criteriaLocales.indexOf("ASM_DEPTH_EN"),
+  );
+  const enCriteria = criteriaLocales.slice(criteriaLocales.indexOf("ASM_DEPTH_EN"));
+  for (const code of declared) {
+    if (!zhCriteria.includes(`"asmDepth.criteria.${code}"`)) {
+      failures.push(`asmDepth.ts: no Chinese criterion copy for ${code}`);
+    }
+    if (!enCriteria.includes(`"asmDepth.criteria.${code}"`)) {
+      failures.push(`asmDepth.ts: no English criterion copy for ${code}`);
+    }
+  }
+}
+
 if (fs.existsSync(panelSource)) {
   const panel = fs.readFileSync(panelSource, "utf8");
   // The presence check (`gate.reason ? ...`) is fine; what must never happen is handing the
