@@ -10234,6 +10234,91 @@ def _judge_feedback_guidance_lines(
         *rows,
     ]
 
+#: What the model has to write, per reason a judging row was refused for.
+#:
+#: The codes are the platform's own (the ledger's ``MISSING_VOCABULARY``, the replay's
+#: outcomes, the self-review codes) -- this table adds the *instruction*, not a new
+#: vocabulary.  A refusal used to reach the model as a level-only token
+#: (``host_evidence_needs_evidence``), which says something is wrong and nothing about
+#: what to write: r22 left 8 rows refused for a missing counterexample and 5 for an
+#: unstated class with no instruction attached to either (ledger C.63b).
+_JUDGE_MISSING_REPAIRS: dict[str, str] = {
+    "counterexample": (
+        "state the counterexample that would have appeared if the class were present and say "
+        "that it did not, then re-issue the row"
+    ),
+    "class_unstated": "name the class this row judges -- a verdict without one is not a verdict",
+    "reason_unstated": "give the one sentence that grounds the verdict in the evidence you opened",
+    "self_review_missing": (
+        "add self_review.counter_hypothesis: what else could explain exactly these bytes, and "
+        "whether you ruled it out"
+    ),
+    "counter_hypothesis_unresolved": "go get the observation that rules the alternative out, or leave the row unresolved",
+    "insufficient_evidence_shape": (
+        "name the evidence shape the verdict rests on (readback / differential / callback / "
+        "cross_identity / browser_execution / state_change_readback)"
+    ),
+    "evidence_shape_unstated": "name the evidence shape the verdict rests on",
+    "evidence_shape_unrecognized": (
+        "use one of the platform's shapes, or an other:<mechanism> name that says what carries the verdict"
+    ),
+    "sensitivity_rationale": "for an exposure or access claim, say why this content is not meant to be public",
+    "target_bound_ref": "cite evidence bound to this target (its own unit or URL), not to another host",
+    "baseline_pair": "record the negative baseline next to the hit so the difference is the evidence",
+    "authenticated_variant": "get the authenticated variant of this request -- the wall is the gate answering, not the unit",
+    "raw_artifact": "point the verdict at the recorded artifact (the raw output), not at a summary",
+    "record_missing": (
+        "cite the evidence id or artifact uri exactly as the platform recorded it, and open it "
+        "with resource_read in this task first"
+    ),
+    "record_hash_missing": "cite the evidence id whose artifact the platform hashed, not a derived reference",
+    "record_integrity_failed": "the artifact changed since it was recorded: re-run the probe and judge the fresh artifact",
+    "artifact_not_read": "open the evidence with resource_read in this task before citing it",
+    "platform_judgement": "decide this row yourself -- the platform will not author a verdict for you",
+}
+
+
+def _judge_missing_reasons(missing: str) -> tuple[str, ...]:
+    """The reason codes inside a decision's ``missing`` text, in the order given.
+
+    The decision reader joins a row's ``missing`` into one line, so the codes arrive as
+    ``"counterexample; class_unstated"``.  Only codes the platform itself defines count:
+    free prose about what is missing stays prose, and is never turned into a token.
+    """
+
+    from .evidence_replay import (  # noqa: PLC0415 - kept local: reader used by two callers
+        ARTIFACT_NOT_READ,
+        RECORD_HASH_MISSING,
+        RECORD_INTEGRITY_FAILED,
+        RECORD_MISSING,
+    )
+    from . import judgement_ledger as _ledger  # noqa: PLC0415
+    from .judgement_self_review import (  # noqa: PLC0415
+        COUNTER_HYPOTHESIS_UNRESOLVED,
+        SELF_REVIEW_MISSING,
+    )
+
+    # Every ``MISSING_*`` the ledger defines counts, not only the tuple it publishes as the
+    # evidence-standard vocabulary: ``class_unstated`` / ``reason_unstated`` /
+    # ``platform_judgement`` are countable gaps that were added after that tuple and are
+    # exactly the ones r22 needed instructions for.
+    known = {
+        value
+        for name, value in vars(_ledger).items()
+        if name.startswith("MISSING_") and isinstance(value, str)
+    }
+    known |= {
+        SELF_REVIEW_MISSING,
+        COUNTER_HYPOTHESIS_UNRESOLVED,
+        RECORD_MISSING,
+        RECORD_HASH_MISSING,
+        RECORD_INTEGRITY_FAILED,
+        ARTIFACT_NOT_READ,
+    }
+    parts = [part.strip() for part in str(missing or "").split(";")]
+    return tuple(dict.fromkeys(part for part in parts if part and part in known))
+
+
 def _host_stage_evidence_judge_feedback(judgements: tuple[dict[str, Any], ...]) -> dict[str, Any]:
     blockers: list[str] = []
     repair_actions: list[str] = []
@@ -10273,6 +10358,18 @@ def _host_stage_evidence_judge_feedback(judgements: tuple[dict[str, Any], ...]) 
         elif status in {"rejected", "invalid", "unbound", "stale", "superseded"}:
             blockers.append(_host_stage_judge_blocker_for_level(level, suffix=status))
             repair_actions.append("downgrade_or_discard_unbound_evidence_claim")
+    # C.63b: the reason a row was refused is the model's next instruction.  The level-only
+    # tokens above stay (the repair router reads them), and each distinct reason adds one
+    # token plus the sentence that says what to write.
+    for reason in _dedupe_preserve_order(
+        entry
+        for decision in decisions
+        for entry in _judge_missing_reasons(str(decision.get("missing") or ""))
+    ):
+        blockers.append(f"judge_missing:{reason}")
+        repair = _JUDGE_MISSING_REPAIRS.get(reason)
+        if repair:
+            repair_actions.append(repair)
     blockers_tuple = _dedupe_preserve_order(blockers)
     repair_tuple = _dedupe_preserve_order(repair_actions)
     if not blockers_tuple and not repair_tuple and not decisions:

@@ -2942,6 +2942,124 @@ _DOWNGRADE_REASON_LABELS: dict[str, tuple[str, str]] = {
         "台账判定为已确认的观测（攻击面事实），不是漏洞发现",
         "the ledger confirms this as an attack-surface observation, not a vulnerability finding",
     ),
+    # C.63b: the reasons that actually occur on a run (r22 counted 8 rows refused for a
+    # counterexample and 5 for an unstated class) had no label at all, so the report printed
+    # the platform's own code (`record_missing`, `class_unstated`) at the operator.  Every
+    # code the ledger, the replay and the self-review gate can write belongs here.
+    "record_missing": (
+        "判定引用的证据记录在平台侧找不到（记录缺失，不是发现被推翻）",
+        "the evidence record the verdict cites is not in the platform's record (our record is "
+        "missing; the finding itself was not refuted)",
+    ),
+    "record_hash_missing": (
+        "引用的证据记录没有摘要，无法校验完整性",
+        "the cited evidence record carries no digest, so its integrity cannot be checked",
+    ),
+    "record_integrity_failed": (
+        "证据的字节与记录时不一致（产物被改动）",
+        "the artifact's bytes no longer match what was recorded",
+    ),
+    "artifact_not_read": (
+        "该判定引用了本次任务没有打开过的证据",
+        "the verdict cites evidence this task never opened",
+    ),
+    "counterexample": (
+        "证伪缺少反例：没有说明“如果该类存在，本应出现什么、而它没有出现”",
+        "a refutation without the counterexample: what would have appeared if the class were "
+        "present, and did not",
+    ),
+    "class_unstated": (
+        "判定没有指明漏洞类别",
+        "the verdict names no vulnerability class",
+    ),
+    "reason_unstated": (
+        "判定没有给出依据",
+        "the verdict states no reason",
+    ),
+    "self_review_missing": (
+        "确认缺少反假设自审（同一批字节还能怎么解释、是否已排除）",
+        "an acceptance without the counter-hypothesis it ruled out",
+    ),
+    "counter_hypothesis_unresolved": (
+        "反假设没有被排除，只能算未决",
+        "the counter-hypothesis was not ruled out, so the claim stays unresolved",
+    ),
+    "insufficient_evidence_shape": (
+        "证据形状达不到该类别的证明标准",
+        "the evidence shape does not meet the class's burden of proof",
+    ),
+    "evidence_shape_unstated": (
+        "判定没有说明它依据的证据形状",
+        "the verdict does not name the evidence shape it rests on",
+    ),
+    "evidence_shape_unrecognized": (
+        "证据形状不在平台可识别的集合里",
+        "the evidence shape is not one the platform recognises",
+    ),
+    "sensitivity_rationale": (
+        "暴露/访问类判定没有说明为何该内容不应公开",
+        "an exposure or access claim without the basis for why the content is not public",
+    ),
+    "target_bound_ref": (
+        "证据没有绑定到该目标",
+        "the evidence is not bound to this target",
+    ),
+    "baseline_pair": (
+        "缺少对照基线（命中旁边没有可比的负样本）",
+        "no negative baseline recorded next to the hit",
+    ),
+    "authenticated_variant": (
+        "缺少通过认证后的对照请求",
+        "the authenticated variant of the request is missing",
+    ),
+    "raw_artifact": (
+        "缺少原始产物（只有摘要不足以复核）",
+        "the raw artifact is missing, so a summary alone cannot be replayed",
+    ),
+    "platform_judgement": (
+        "该行由平台记入，不是模型判定",
+        "the row was recorded by the platform, not decided by the model",
+    ),
+    "standards_table_unavailable": (
+        "证据标准表不可读（平台侧问题，判定被保守留为候选）",
+        "the evidence-standard table could not be read (a platform fault; the claim stays a candidate)",
+    ),
+    "write_forbidden": (
+        "该类别不允许写入判定",
+        "this class does not permit a written verdict",
+    ),
+    "authorization": (
+        "缺少授权（范围外或需要人工放行）",
+        "authorisation is missing (out of scope, or a human gate is required)",
+    ),
+    "budget": (
+        "预算用尽，未能取得证据",
+        "the budget ran out before evidence could be obtained",
+    ),
+    "no_capability": (
+        "当前没有能取得该证据的能力",
+        "the deployment has no capability that could obtain this evidence",
+    ),
+    "input_point": (
+        "缺少可注入/可控的输入点",
+        "no injectable or controllable input point was found",
+    ),
+    "state_change_readback": (
+        "缺少状态变化回读（写操作没有可核对的读回）",
+        "no state-change readback: the write has nothing to read back",
+    ),
+    "counter_identity": (
+        "缺少对照身份（未验证另一个身份是否也能看到同样内容）",
+        "no counter-identity: whether a different identity sees the same content was not checked",
+    ),
+    "canary_registration": (
+        "缺少带外信标注册（回连没有被平台记录）",
+        "no canary registration: the callback was not recorded by the platform",
+    ),
+    "identity_pair": (
+        "缺少身份对照对（两个身份的差异才是证据）",
+        "no identity pair: the difference between two identities is what the claim rests on",
+    ),
 }
 
 
