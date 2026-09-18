@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 from collections import deque
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -239,6 +240,55 @@ def _record_claim_miss(
     )
 
 
+def pause_session_core(
+    *,
+    active_store: Any,
+    current_engagement_agent_runtime: Any,
+    runtime_session_by_id: Any,
+    runtime_session_tasks: Any,
+    engagement_id: str,
+    session_id: str,
+    actor_id: str,
+    reason: str,
+    metadata: Mapping[str, Any] | None = None,
+    include_child_tasks: bool = False,
+) -> tuple[AgentEvent, tuple[str, ...]]:
+    """Record one session as paused.
+
+    The event *is* the state here, so this is the whole rule.  It is a function rather than
+    part of the route because the project-level cancel has to stop every session of a
+    project, and a second copy of "which tasks count as affected" is how two readings of the
+    same fact start to disagree.
+    """
+
+    snapshot = current_engagement_agent_runtime(engagement_id)
+    session = runtime_session_by_id(snapshot, session_id)
+    tasks = runtime_session_tasks(snapshot, session, include_child_tasks=include_child_tasks)
+    affected = tuple(
+        task.task_id
+        for task in tasks
+        if task.status not in {"completed", "cancelled", "failed"}
+    )
+    event = active_store.append_event(
+        engagement_id,
+        event_type="agent_runtime.session_paused",
+        actor=actor_id,
+        run_id=session.host_run_id,
+        mission_id=session.mission_id,
+        conversation_id=session.conversation_id or session.session_id,
+        graph_run_id=session.graph_run_id,
+        payload={
+            "schema_version": "netsec.agent_runtime_session_control/1",
+            "session_id": session.session_id,
+            "root_task_id": session.root_task_id,
+            "affected_task_ids": list(affected),
+            "reason": reason,
+            "metadata": dict(metadata or {}),
+        },
+    )
+    return event, affected
+
+
 def register_engagement_agent_runtime_routes(
     app: Any,
     *,
@@ -367,45 +417,30 @@ def register_engagement_agent_runtime_routes(
         session_id: str,
         request: AgentRuntimeSessionControlRequest,
     ) -> AgentRuntimeSessionMutationResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        session = _runtime_session_by_id(snapshot, session_id)
-        tasks = _runtime_session_tasks(snapshot, session, include_child_tasks=request.include_child_tasks)
-        events: list[AgentEvent] = []
-        affected = [
-            task.task_id
-            for task in tasks
-            if task.status not in {"completed", "cancelled", "failed"}
-        ]
-        events.append(
-            active_store.append_event(
-                engagement_id,
-                event_type="agent_runtime.session_paused",
-                actor=request.actor_id,
-                run_id=session.host_run_id,
-                mission_id=session.mission_id,
-                conversation_id=session.conversation_id or session.session_id,
-                graph_run_id=session.graph_run_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_session_control/1",
-                    "session_id": session.session_id,
-                    "root_task_id": session.root_task_id,
-                    "affected_task_ids": affected,
-                    "reason": request.reason,
-                    "metadata": request.metadata,
-                },
-            )
+        event, affected = pause_session_core(
+            active_store=active_store,
+            current_engagement_agent_runtime=current_engagement_agent_runtime,
+            runtime_session_by_id=_runtime_session_by_id,
+            runtime_session_tasks=_runtime_session_tasks,
+            engagement_id=engagement_id,
+            session_id=session_id,
+            actor_id=request.actor_id,
+            reason=request.reason,
+            metadata=request.metadata,
+            include_child_tasks=request.include_child_tasks,
         )
+        events: list[AgentEvent] = [event]
         worker_pool_status = _apply_session_worker_pool_control(
             engagement_id,
             control=request.worker_pool_control,
             actor_id=request.actor_id,
-            reason=request.reason or f"operator paused session {session.session_id}",
+            reason=request.reason or f"operator paused session {session_id}",
             events=events,
         )
         updated_snapshot = current_engagement_agent_runtime(engagement_id)
         return AgentRuntimeSessionMutationResponse(
             engagement_id=engagement_id,
-            session=_runtime_session_by_id(updated_snapshot, session.session_id),
+            session=_runtime_session_by_id(updated_snapshot, session_id),
             affected_task_ids=tuple(affected),
             events=tuple(events),
             worker_pool_status=worker_pool_status,
