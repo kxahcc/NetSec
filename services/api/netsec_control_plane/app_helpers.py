@@ -14287,8 +14287,13 @@ def obligation_experiment_prompt(
         "each pair answered, stops on a lockout answer, and hands all of that back to you "
         "-- so you decide whether to try more, try something else, or stop. The platform "
         "never invents a credential and keeps no password list of its own.",
-        "- `conclude`: stop and say why the unit cannot be settled with what you can do, "
-        "and what is missing.",
+        "- `conclude`: say why this unit cannot be settled with what you can do here, and "
+        "what is missing. Concluding is not giving up: the platform then hands this unit to "
+        "the host lane, where the full tool set (a recorded authenticated session, content "
+        "discovery, specialised validators for the class) and a longer budget are available, "
+        "and what that lane finds is recorded as evidence for this same unit and class. Say "
+        "what you would need -- a session, a different instrument, more time -- because that "
+        "is what the lane is given.",
         "Return strict JSON only, without markdown.",
         "",
         f"unit: {unit}",

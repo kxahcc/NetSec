@@ -38,6 +38,26 @@ def test_the_repair_prompt_carries_the_mistake_and_the_reason() -> None:
     assert "same origin" in prompt or "own origin" in prompt
 
 
+def test_the_model_is_told_what_concluding_actually_does() -> None:
+    """The escape hatch has to be visible, or the model will not use it.
+
+    Proving one obligation in this loop allows one bounded HTTP request, a credential
+    attempt, a consultation or a conclusion; the specialised validators (and the recorded
+    session) live in the host lane the platform enters when the experiment cannot be run.
+    A model that reads "conclude: stop and say why" as *giving up* keeps sending requests
+    that cannot settle the class -- measured on r22: 46 of 88 tool calls were the plain HTTP
+    probe, while sqlmap/nuclei/browser verification were never used at all.
+    """
+
+    prompt = obligation_experiment_prompt(unit="http://h/item", claim_class="sqli")
+
+    assert "Concluding is not giving up" in prompt
+    assert "host lane" in prompt
+    # The lane's value is named in the model's own terms: session, instrument, budget.
+    for word in ("session", "instrument"):
+        assert word in prompt
+
+
 def test_an_unauthenticated_experiment_is_told_which_answer_is_the_gate() -> None:
     """C57: the platform knows whether it holds a session, so it says so.
 
