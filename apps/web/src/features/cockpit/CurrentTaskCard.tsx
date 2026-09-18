@@ -14,7 +14,6 @@ import type {
 } from "../../types";
 import type { Localizer } from "./cockpitTypes";
 import { getSessionDisplayStatus, hasLiveTaskExecution } from "./session-control-capabilities";
-import { flowRecommendationLabel } from "../../product/flow-messages";
 
 export function CurrentTaskCard({
   L,
@@ -89,18 +88,17 @@ export function CurrentTaskCard({
   // (`attentionSummary`) keeps its place; everything else ends.
   const finished = ["completed", "cancelled", "failed"].includes(String(status || "").toLowerCase());
   const nextAction = modelConfigured
-    ? attentionSummary ||
-      (finished
-        ? ""
-        : flowNextAction ||
-          (cockpit?.focus_task?.task?.phase === phase ? cockpit?.next_action : "") ||
-          focusTask?.next_action ||
-          // The projection publishes a code, not a sentence: a platform sentence here used to
-          // land on a Chinese screen as "下一步" (C.53c).
-          (flowState?.recommended_actions?.length
-            ? flowRecommendationLabel(flowState.recommended_actions[0], L)
-            : "") ||
-          "")
+    ? nextActionLabel(
+        attentionSummary ||
+          (finished
+            ? ""
+            : flowNextAction ||
+              (cockpit?.focus_task?.task?.phase === phase ? cockpit?.next_action : "") ||
+              focusTask?.next_action ||
+              (flowState?.recommended_actions?.length ? flowState.recommended_actions[0] : "") ||
+              ""),
+        L,
+      )
     : L("settings.action.providerRouteMissing");
   const evidenceCount = cockpit?.evidence_count || focusTask?.evidence_refs?.length || 0;
   const activeStageIndex = journeyStageIndex(phase, true, true);

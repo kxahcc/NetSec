@@ -32,6 +32,9 @@ const RECOMMENDATION_KEYS: Record<string, string> = {
   configure_model_provider: "flow.next.configureModelProvider",
 };
 
+/** The recommendation codes, for the shared next-action vocabulary (`nextActionLabel`). */
+export const FLOW_RECOMMENDATION_KEYS = RECOMMENDATION_KEYS;
+
 export type FlowMetrics = Record<string, string | number | boolean> | undefined;
 
 export function flowBlockerLabel(code: string, L: Localizer, metrics?: FlowMetrics): string {

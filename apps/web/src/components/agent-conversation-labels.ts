@@ -1,4 +1,5 @@
 import type { ConversationTurnView } from "./agent-conversation-turns";
+import { FLOW_RECOMMENDATION_KEYS } from "../product/flow-messages";
 
 export function numberField(payload: Record<string, unknown>, ...keys: string[]): number {
   for (const key of keys) {
@@ -593,6 +594,11 @@ export function nextActionLabel(value: string, L: (keyOrZh: string, params?: Rec
     "web-surface:probe": L("generated.runWebSafeProbe"),
     "handoffs:preview": L("generated.previewHostHandoff"),
     "host-runs:prepare": L("generated.prepareHostRun"),
+    // The flow projection publishes recommendation codes; their words live in
+    // product/flow-messages.ts, and this map is where every next-action renderer reads them.
+    ...Object.fromEntries(
+      Object.entries(FLOW_RECOMMENDATION_KEYS).map(([code, key]) => [code, L(key)]),
+    ),
   };
   if (labels[value]) return labels[value];
   const normalized = cleanText(value).toLowerCase();
