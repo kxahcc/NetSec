@@ -3046,6 +3046,9 @@ function sourceTypeLabel(value: string | undefined, L: (keyOrZh: string, params?
     dns: "generated.dns",
     whois: "generated.whois",
     manual: "generated.manual.f3581aa6",
+    // The console itself writes this when the operator adds a candidate by hand; it reached the
+    // source column as the raw token "operator_manual".
+    operator_manual: "generated.manual.f3581aa6",
     web_probe: "generated.webProbe",
     nuclei: "generated.nucleiSafeTemplate",
   };

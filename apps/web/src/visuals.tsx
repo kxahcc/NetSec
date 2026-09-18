@@ -263,15 +263,17 @@ function GraphNodePill({
   if (node.kind === "service") {
     // The service node's label is the platform's identity string ("jetdirect://192.168.78.1:9100"),
     // where the scheme is a *guess* the port scan made; the operator reads "host:port · service"
-    // and keeps the guessed protocol visible as an attribute rather than as the node's name.
+    // in the tooltip, and the node itself only carries the endpoint -- with the guessed protocol
+    // appended the label was truncated inside the box ("192.168.78.1:9100 · j…").
     const serviceLabel = humanServiceLabel(node.label);
+    const endpointOnly = serviceLabel.split(" · ")[0];
     return (
       <g className={className} transform={`translate(${node.x}, ${node.y})`} onClick={onClick} onPointerDown={onPointerDown}>
         <rect x={-86} y={-24} width={172} height={48} rx={16}>
           <title>{title}</title>
         </rect>
         <text className="graph-label" textAnchor="middle" y={-2}>
-          {shortLabel(serviceLabel, 22)}
+          {shortLabel(endpointOnly, 22)}
         </text>
         <text className="graph-meta" textAnchor="middle" y={16}>
           {L("generated.webService")}

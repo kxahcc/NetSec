@@ -260,7 +260,8 @@ export function AsmDepthPanel({
           </ul>
           {view.channels_required.length ? (
             <p className="muted">
-              {L("asmDepth.channelsExecuted")}: {view.channels_required.length}
+              {L("asmDepth.channelsExecuted")}:{" "}
+              {L("asmDepth.channelCount", { count: view.channels_required.length })}
             </p>
           ) : null}
           {view.channels_skipped.length ? (
