@@ -196,7 +196,8 @@ export function ObligationBoard({
       dataIndex: "evidence_ref_count",
       key: "evidence_ref_count",
       sorter: (a, b) => Number(a.evidence_ref_count || 0) - Number(b.evidence_ref_count || 0),
-      width: 88,
+      width: 116,
+      align: "right",
     },
     {
       title: "",

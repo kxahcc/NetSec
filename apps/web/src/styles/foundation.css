@@ -1763,6 +1763,59 @@ h3 {
   font-size: 0.76rem;
 }
 
+/* Evidence summary: label + count pairs need their own gap, and the kinds chips wrap. */
+.host-evidence-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.2rem;
+  align-items: center;
+  margin-bottom: 0.6rem;
+  font-size: 0.88rem;
+}
+
+.host-evidence-kinds {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  align-items: center;
+}
+
+.host-evidence-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 0.5rem;
+}
+
+.host-evidence-toolbar .ant-input-search {
+  max-width: 340px;
+}
+
+.host-evidence-detail {
+  margin-top: 0.7rem;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid rgba(214, 224, 230, 0.9);
+  border-radius: 14px;
+  background: #ffffff;
+}
+
+.host-evidence-detail dl {
+  display: grid;
+  grid-template-columns: minmax(120px, max-content) 1fr;
+  gap: 0.25rem 0.9rem;
+  margin: 0.4rem 0 0;
+}
+
+.host-evidence-detail dt {
+  color: var(--muted, #6b7c85);
+  font-size: 0.82rem;
+}
+
+.host-evidence-detail dd {
+  margin: 0;
+  word-break: break-word;
+  font-size: 0.88rem;
+}
+
 .report-markdown {
   max-height: 72vh;
   padding: 1rem;
