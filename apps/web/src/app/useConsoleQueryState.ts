@@ -89,12 +89,15 @@ export function useConsoleQueryState({
   const isScope = activeWorkspace === "scope";
   const needsToolAvailability = isSettings || isAssets;
   const needsKnowledgeCatalog = isSettings || isKnowledge;
-  // Invariant: every workspace that renders TaskScopeSwitcher or resolves a
-  // selected mission (mission_type) must be able to read the mission catalog.
-  // Runtime, DeepTest, Assets, Host and Reports all consume selectedMissionId;
-  // if one is missed, that page silently falls back to project-wide data.
+  // Invariant: every workspace that renders TaskScopeSwitcher, resolves a
+  // selected mission (mission_type), or reports a project's task state must be
+  // able to read the mission catalog.  Runtime, DeepTest, Assets, Host and
+  // Reports consume selectedMissionId; if one is missed, that page silently
+  // falls back to project-wide data.  The scope page lists projects with the
+  // same task state the task center shows, and without the catalog every
+  // project there read as "not started".
   const taskWorkspaces = isRuntime || isDeepTest || isAssets || isHost || isReports;
-  const needsGlobalMissionCatalog = taskWorkspaces;
+  const needsGlobalMissionCatalog = taskWorkspaces || isScope;
   const needsMissionDetail = isCockpit || taskWorkspaces;
   const needsConversationState = isCockpit || isAssets || isHost || isReports;
   const needsTaskCatalog = isCockpit || taskWorkspaces;

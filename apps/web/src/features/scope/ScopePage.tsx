@@ -55,6 +55,7 @@ export function ScopePage({
   setEngagementForm,
   engagements,
   missions,
+  missionsLoaded = true,
   riskModes,
   riskModeLabel,
   quotaState,
@@ -83,6 +84,8 @@ export function ScopePage({
   engagements: EngagementSummary[];
   /** Every project's conversations, so this page reports the same task state as the task center. */
   missions: Mission[];
+  /** False until the conversation catalog has answered: "not started" is a reading, not a default. */
+  missionsLoaded: boolean;
   riskModes: string[];
   riskModeLabel: (mode?: string | null) => string;
   quotaState: QuotaStateResponse | null;
@@ -430,6 +433,9 @@ export function ScopePage({
                             uses. It is read-only here on purpose: every state change lives in
                             one place, and this panel only points at it. */}
                         {(() => {
+                          if (!missionsLoaded) {
+                            return <Badge tone="neutral">—</Badge>;
+                          }
                           const status = projectStatus(
                             missions.filter((mission) => mission.engagement_id === engagement.engagement_id),
                             engagement,

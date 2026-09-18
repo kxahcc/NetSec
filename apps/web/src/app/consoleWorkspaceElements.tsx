@@ -325,6 +325,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         setEngagementForm={ctx.setEngagementForm}
         engagements={ctx.engagements}
         missions={ctx.missions}
+        missionsLoaded={ctx.missionsLoaded}
         riskModes={RISK_MODES}
         riskModeLabel={ctx.riskModeLabel}
         quotaState={ctx.quotaState}
