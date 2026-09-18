@@ -55,21 +55,41 @@ def test_no_report_table_header_is_a_field_name() -> None:
 
     Measured on r22's report.md: 28 distinct snake_case headers (`snapshot_id`,
     `exposure_signals`, `credential_ref_count`, ...).  The label map in `reporting` turns a
-    field into words, and this guard fails if any table header keeps an underscore.
+    field into words.  The rule is "every header is a word the label map produces", not "no
+    underscore": measuring the rendered report again on 2026-09-19 found **14 headers that are
+    field names without an underscore** (`title`, `type`, `cdn`, `waf`, `claims`, `metric`,
+    `observation`, `priority`, `recommendation`, `sample`, `units`, `detail`, `driver`,
+    `endpoint`) which the underscore rule could not see.
     """
+
+    from netsec_control_plane.reporting import REPORT_HEADER_WORDS, _FIELD_LABELS, _FIELD_LABELS_ZH
 
     client = _client()
     eng_id = "eng-report-export-headers"
     _seed(client, eng_id)
-    lines = client.get(f"/engagements/{eng_id}/report.md").text.splitlines()
     divider = re.compile(r"^\|[\s\-:|]+\|$")
-    headers: list[str] = []
-    for previous, line in zip(lines, lines[1:]):
-        if previous.startswith("|") and divider.match(line):
-            headers.extend(cell.strip() for cell in previous.strip("|").split("|"))
 
-    assert headers, "the report must render at least one table"
-    assert [header for header in headers if "_" in header] == []
+    def _headers(markdown: str) -> list[str]:
+        lines = markdown.splitlines()
+        found: list[str] = []
+        for previous, line in zip(lines, lines[1:]):
+            if previous.startswith("|") and divider.match(line):
+                found.extend(cell.strip() for cell in previous.strip("|").split("|"))
+        return found
+
+    for language in ("en-US", "zh-CN"):
+        headers = _headers(
+            client.get(f"/engagements/{eng_id}/report.md?language={language}").text
+        )
+        assert headers, f"the report must render at least one table ({language})"
+        unknown = sorted({header for header in headers if header not in REPORT_HEADER_WORDS})
+        assert unknown == [], (language, unknown)
+
+    # A Chinese report must not carry the English label map (measured 2026-09-19: it did).
+    english_only = sorted(set(_FIELD_LABELS.values()) - set(_FIELD_LABELS_ZH.values()))
+    assert english_only, "the two maps must differ, or this check is vacuous"
+    zh_headers = _headers(client.get(f"/engagements/{eng_id}/report.md?language=zh-CN").text)
+    assert [header for header in zh_headers if header in english_only] == []
 
 
 def test_evidence_is_cited_by_number_and_the_index_keeps_the_platform_reference() -> None:

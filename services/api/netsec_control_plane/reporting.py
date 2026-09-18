@@ -5440,7 +5440,7 @@ def _with_evidence_index(
         + "\n\n"
         + ("## 证据索引" if zh else "## Evidence index")
         + "\n\n"
-        + _markdown_table(headers, rows)
+        + _markdown_table(headers, rows, language=report.response_language)
         + "\n"
     )
     return text.split("\n")
@@ -5634,7 +5634,7 @@ def _markdown_section(
         ])
         return lines
     keys = _section_keys(section.items)
-    lines.append(_markdown_table(keys, section.items))
+    lines.append(_markdown_table(keys, section.items, language=response_language))
     lines.append("")
     return lines
 
@@ -5709,15 +5709,125 @@ _FIELD_LABELS: dict[str, str] = {
     "report_status": "Report status",
     "report_id": "Report reference",
     "report_revision": "Revision",
+    # The rest of the keys the sections actually carry.  They are single words, so the guard
+    # that failed on an underscore could not see them: `title` / `type` / `cdn` / `waf` /
+    # `claims` / `metric` … were still printed as headers in **both** languages (measured
+    # 2026-09-19: 14 such headers on r22's live report).
+    "title": "Title",
+    "type": "Type",
+    "cdn": "CDN",
+    "waf": "WAF",
+    "claims": "Claims",
+    "detail": "Detail",
+    "driver": "Driver",
+    "endpoint": "Endpoint",
+    "metric": "Metric",
+    "observation": "Observation",
+    "priority": "Priority",
+    "recommendation": "Recommendation",
+    "sample": "Sample",
+    "units": "Units",
 }
 
+#: The same table in the report's language.  A Chinese report used to carry English headers --
+#: the map was English-only, so `Authorization snapshot | Authorized targets | Risk mode …`
+#: sat above a Chinese narrative (measured 2026-09-19).
+_FIELD_LABELS_ZH: dict[str, str] = {
+    "snapshot_id": "授权快照",
+    "allowed_roots": "授权目标",
+    "risk_mode": "风险模式",
+    "denied_patterns": "排除模式",
+    "quotas": "配额",
+    "credential_ref_count": "凭据条数",
+    "credential_refs": "凭据条数",
+    "created_at": "创建时间",
+    "scope_note": "范围说明",
+    "asset_id": "资产引用",
+    "asset_type": "资产类型",
+    "value": "目标",
+    "status": "状态",
+    "ownership": "归属",
+    "ownership_confidence": "归属置信度",
+    "web_coverage": "Web 覆盖",
+    "risk_flags": "风险标记",
+    "sources": "来源",
+    "source_count": "来源条数",
+    "assessed_asset_ids": "已评估资产",
+    "urls": "URL",
+    "observed_paths": "观测到的路径",
+    "api_endpoints": "接口端点",
+    "admin_interfaces": "管理入口",
+    "login_interfaces": "登录入口",
+    "upload_endpoints": "上传端点",
+    "exposure_signals": "暴露信号",
+    "technologies": "技术栈",
+    "services": "服务",
+    "ports": "端口",
+    "evidence_ids": "证据引用",
+    "next_step": "下一步",
+    "verdict": "判定",
+    "category": "类别",
+    "target": "目标",
+    "parameter": "参数",
+    "method": "方法",
+    "channel": "渠道",
+    "class": "类别",
+    "reason": "理由",
+    "missing": "缺口",
+    "accepted_claims": "已接受结论",
+    "confirmed_finding_count": "确认发现",
+    "candidate_finding_count": "候选发现",
+    "channel_level_confirmed_count": "确认渠道",
+    "channel_level_candidate_count": "候选渠道",
+    "highest_risk_level": "最高风险",
+    "highest_candidate_risk_level": "候选最高风险",
+    "stage1_asm_completed": "测绘阶段已完成",
+    "stage2_host_started": "主机阶段已启动",
+    "mission_id": "任务引用",
+    "mission_type": "任务类型",
+    "report_status": "报告状态",
+    "report_id": "报告引用",
+    "report_revision": "版本",
+    "title": "标题",
+    "type": "类型",
+    "cdn": "CDN",
+    "waf": "WAF",
+    "claims": "结论条数",
+    "detail": "细节",
+    "driver": "驱动方",
+    "endpoint": "端点",
+    "metric": "指标",
+    "observation": "观测",
+    "priority": "优先级",
+    "recommendation": "建议",
+    "sample": "样本",
+    "units": "单位",
+}
 
-def _markdown_table(headers: list[str], rows: tuple[dict[str, Any], ...]) -> str:
+#: Every word a table header may be.  The guard that used to say "no underscore" was narrower
+#: than its own intent -- a header that is a field name without an underscore passed it.
+#: Headers the evidence index writes itself -- already words, not field names.
+_EVIDENCE_INDEX_HEADERS = ("Reference", "Platform reference", "Artifact", "编号", "平台标识", "产物路径")
+
+#: Every word a table header may be.  The guard that used to say "no underscore" was narrower
+#: than its own intent -- a header that is a field name without an underscore passed it.
+REPORT_HEADER_WORDS: frozenset[str] = frozenset(
+    (*_FIELD_LABELS.values(), *_FIELD_LABELS_ZH.values(), *_EVIDENCE_INDEX_HEADERS)
+)
+
+
+def _markdown_table(
+    headers: list[str],
+    rows: tuple[dict[str, Any], ...],
+    *,
+    language: str = "en-US",
+) -> str:
     # A table header is read by the operator, so a field name never becomes one: the report's
     # appendix printed `snapshot_id | allowed_roots | risk_mode | ... | scope_note` at the
     # reader (measured on r22's report.md: 28 distinct snake_case headers).  The label map is
     # the one place that turns a field into words.
-    header = "| " + " | ".join(_md_cell(_FIELD_LABELS.get(item, item)) for item in headers) + " |"
+    labels = _FIELD_LABELS_ZH if language == "zh-CN" else _FIELD_LABELS
+    header = "| " + " | ".join(_md_cell(labels.get(item, item)) for item in headers) + " |"
     divider = "| " + " | ".join("---" for _ in headers) + " |"
     body = [
         "| " + " | ".join(_md_cell(row.get(header_name, "-")) for header_name in headers) + " |"
