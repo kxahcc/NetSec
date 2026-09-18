@@ -63,6 +63,40 @@ function headerize(value: string, L: ReportLocalizer): string {
   return value;
 }
 
+/**
+ * Turn the report's own evidence citations into links the console can follow.
+ *
+ * The numbers in the document and the numbers in the evidence browser are the same space
+ * (the backend publishes one `evidence_number_map`), so "Evidence 3" can be opened rather
+ * than retyped.  Code spans and fenced blocks are left alone -- an id quoted inside
+ * backticks is a value, not a citation -- and a citation already inside a link is not
+ * wrapped twice.
+ */
+const _CODE_OR_TEXT = /(```[\s\S]*?```|`[^`]*`)/g;
+const _EVIDENCE_CITATION = /(?<!\[)\b(Evidence|证据)\s+(\d+)\b/g;
+
+export function linkEvidenceCitations(markdown: string): string {
+  return String(markdown || "")
+    .split(_CODE_OR_TEXT)
+    .map((segment, index) =>
+      index % 2 === 1
+        ? segment
+        : segment.replace(
+            _EVIDENCE_CITATION,
+            (match, label: string, number: string) => `[${label} ${number}](#evidence-${number})`,
+          ),
+    )
+    .join("");
+}
+
+/** The citation number behind an in-document evidence link, or null for any other href. */
+export function evidenceCitationNumber(href: string | undefined): number | null {
+  const match = /^#evidence-(\d+)$/.exec(String(href || ""));
+  if (!match) return null;
+  const number = Number(match[1]);
+  return Number.isFinite(number) && number > 0 ? number : null;
+}
+
 export function normalizeReportMarkdown(markdown: string, L: ReportLocalizer): string {
   const source = String(markdown || "");
   if (!source) return "";

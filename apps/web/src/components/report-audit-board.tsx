@@ -7,7 +7,7 @@ import {
   FileMarkdownOutlined,
   FilePdfOutlined,
 } from "@ant-design/icons";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { api, downloadFile } from "../api";
 
@@ -15,7 +15,11 @@ import { Badge, Empty, Panel } from "./ui";
 import { AdvancedSection } from "./product-workspace";
 import { useI18n } from "../i18n";
 import { compact } from "../ui-format";
-import { normalizeReportMarkdown } from "./report-display";
+import {
+  evidenceCitationNumber,
+  linkEvidenceCitations,
+  normalizeReportMarkdown,
+} from "./report-display";
 import { ReportReadings } from "./report-readings";
 import { observedText, replaceNothingObserved } from "../product/observed-value";
 import type { AgentEvent, EvidenceReference, ReportResponse } from "../types";
@@ -29,6 +33,7 @@ export function ReportPanel({
   group = "report",
   exportScope,
   readingsMetrics,
+  onOpenEvidence,
 }: {
   report: ReportResponse | null;
   responseLanguage: string;
@@ -40,6 +45,9 @@ export function ReportPanel({
   // F57: the caller may hand over the *live* reading set; without it the panel
   // falls back to the report snapshot and says so.
   readingsMetrics?: Record<string, string | number | boolean> | null;
+  // A citation in the document ("Evidence 3") is a reference to an entry the evidence
+  // browser can show; the caller decides where that browser lives.
+  onOpenEvidence?: (number: number) => void;
 }) {
   const { locale, t, L } = useI18n();
   const [exportError, setExportError] = useState("");
@@ -173,8 +181,30 @@ export function ReportPanel({
           {hasContent ? (
             report.markdown ? (
               <article id="report-print-area" className="report-markdown">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                  {normalizeReportMarkdown(report.markdown, L)}
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  components={{
+                    a: ({ href, children }) => {
+                      const number = onOpenEvidence ? evidenceCitationNumber(href) : null;
+                      if (number === null || !onOpenEvidence) {
+                        return <a href={href}>{children}</a>;
+                      }
+                      return (
+                        <a
+                          href={href}
+                          className="report-evidence-link"
+                          onClick={(event) => {
+                            event.preventDefault();
+                            onOpenEvidence(number);
+                          }}
+                        >
+                          {children}
+                        </a>
+                      );
+                    },
+                  }}
+                >
+                  {linkEvidenceCitations(normalizeReportMarkdown(report.markdown, L))}
                 </ReactMarkdown>
               </article>
             ) : (
@@ -690,17 +720,28 @@ export function AuditEventsPanel({
   );
 }
 
+/** One order for the explorer list, shared by the list and by "jump to this citation". */
+function compareEvidenceRefs(left: EvidenceReference, right: EvidenceReference): number {
+  return (
+    Number(right.confidence || 0) - Number(left.confidence || 0) ||
+    String(right.observed_at || "").localeCompare(String(left.observed_at || ""))
+  );
+}
+
 export function EvidenceExplorerPanel({
   evidenceRefs,
   allEvidenceRefs,
   engagementId,
   events = [],
   evidenceIndex = {},
+  focusNumber = null,
 }: {
   evidenceRefs: EvidenceReference[];
   allEvidenceRefs?: EvidenceReference[];
   engagementId: string;
   events?: AgentEvent[];
+  // A citation the operator just clicked in the report ("Evidence 3"): show that entry.
+  focusNumber?: number | null;
   evidenceIndex?: Record<
     string,
     {
@@ -720,6 +761,7 @@ export function EvidenceExplorerPanel({
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   const [detail, setDetail] = useState<EvidenceReference | null>(null);
+  const [focusedId, setFocusedId] = useState("");
   const [content, setContent] = useState<{ busy: boolean; text: string; error: string }>({ busy: false, text: "", error: "" });
   const pageSize = 8;
   const stages = Array.from(new Set(evidenceRefs.map((ref) => String(ref.stage || "unknown")))).sort();
@@ -792,11 +834,32 @@ export function EvidenceExplorerPanel({
     return true;
   });
   const sorted = [...filtered].sort(
-    (left, right) =>
-      Number(right.confidence || 0) - Number(left.confidence || 0) ||
-      String(right.observed_at || "").localeCompare(String(left.observed_at || "")),
+    (left, right) => compareEvidenceRefs(left, right),
   );
   const paged = sorted.slice((page - 1) * pageSize, page * pageSize);
+  // Following a citation means showing the entry it names: clear whatever filter would hide
+  // it, land on its page, and mark it so the reader can see which one the report meant.
+  useEffect(() => {
+    if (!focusNumber) return;
+    const targetId = Array.from(evidenceNumber.entries())
+      .find(([, number]) => number === focusNumber)?.[0];
+    if (!targetId) return;
+    setStageFilter("all");
+    setTypeFilter("all");
+    setToolFilter("all");
+    setQuery("");
+    setFocusedId(targetId);
+    const ordered = [...evidenceRefs].sort((left, right) => compareEvidenceRefs(left, right));
+    const position = ordered.findIndex((ref) => ref.evidence_id === targetId);
+    setPage(position >= 0 ? Math.floor(position / pageSize) + 1 : 1);
+  }, [focusNumber, evidenceRefs, evidenceNumber]);
+  useEffect(() => {
+    if (!focusedId) return;
+    const node = Array.from(document.querySelectorAll<HTMLElement>(".evidence-ref-card")).find(
+      (element) => element.dataset.evidenceId === focusedId,
+    );
+    node?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [focusedId, page]);
   const openDetail = (ref: EvidenceReference) => {
     setDetail(ref);
     setContent({ busy: true, text: "", error: "" });
@@ -889,7 +952,11 @@ export function EvidenceExplorerPanel({
       </Space>
       <div className="evidence-explorer-list">
         {paged.map((ref) => (
-          <article className="evidence-ref-card" key={ref.evidence_id}>
+          <article
+            className={`evidence-ref-card${focusedId === ref.evidence_id ? " evidence-ref-card-focused" : ""}`}
+            data-evidence-id={ref.evidence_id}
+            key={ref.evidence_id}
+          >
             <div className="evidence-ref-header">
               <div>
                 <strong>

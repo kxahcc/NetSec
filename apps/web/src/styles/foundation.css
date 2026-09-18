@@ -1985,6 +1985,23 @@ h3 {
     rgba(255, 255, 255, 0.9);
 }
 
+/* The entry a report citation pointed at: the same card, marked so the reader sees which. */
+.evidence-ref-card-focused {
+  border-color: rgba(37, 99, 235, 0.75);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18);
+}
+
+/* A citation the reader can follow ("Evidence 3"). */
+.report-evidence-link {
+  color: #2563eb;
+  text-decoration: underline dotted;
+  cursor: pointer;
+}
+
+.report-evidence-link:hover {
+  text-decoration: underline solid;
+}
+
 .evidence-ref-card strong {
   display: block;
   margin-bottom: 0.22rem;

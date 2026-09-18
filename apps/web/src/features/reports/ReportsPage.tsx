@@ -69,6 +69,15 @@ export function ReportsPage({
   useEffect(() => setSelectedLifecycleReport(null), [reportScope, selectedMissionId, selectedConversationId]);
   const selectLifecycleReport = useCallback((report: ReportResponse | null) => setSelectedLifecycleReport(report), []);
   const liveReport = reportProps.report;
+  // A citation in the document is a reference to an entry the evidence browser shows (both
+  // number from the map the backend publishes), so following one switches to that tab and
+  // points the browser at the entry instead of asking the reader to find it by hand.
+  const [activeTab, setActiveTab] = useState("report");
+  const [focusEvidenceNumber, setFocusEvidenceNumber] = useState<number | null>(null);
+  const openEvidence = useCallback((number: number) => {
+    setFocusEvidenceNumber(number);
+    setActiveTab("audit");
+  }, []);
   return (
     <>
       <WorkspaceOverview
@@ -112,6 +121,8 @@ export function ReportsPage({
       <Tabs
         className="report-view-tabs span-12"
         destroyOnHidden
+        activeKey={activeTab}
+        onChange={setActiveTab}
         items={[
           {
             key: "report",
@@ -123,6 +134,7 @@ export function ReportsPage({
                 conversationId={selectedConversationId}
                 reportScope={reportScope}
                 responseLanguage={responseLanguage}
+                onOpenEvidence={openEvidence}
               />
             ),
           },
@@ -139,6 +151,8 @@ export function ReportsPage({
                 evidenceRefs={evidenceRefs}
                 allEvidenceRefs={allEvidenceRefs}
                 auditEventsProps={auditEventsProps}
+                focusEvidenceNumber={focusEvidenceNumber}
+                onOpenEvidence={openEvidence}
               />
             ),
           },
@@ -154,12 +168,14 @@ function ResultsReportTab({
   conversationId,
   reportScope,
   responseLanguage,
+  onOpenEvidence,
 }: {
   engagementId: string;
   missionId: string;
   conversationId: string;
   reportScope: "mission" | "engagement";
   responseLanguage: string;
+  onOpenEvidence?: (number: number) => void;
 }) {
   const effectiveScope: "mission" | "engagement" = reportScope === "engagement" || !missionId ? "engagement" : "mission";
   const [latest, setLatest] = useState<ReportResponse | null>(null);
@@ -231,6 +247,7 @@ function ResultsReportTab({
       />
       <ReportPanel
         {...({ report, responseLanguage, readingsMetrics: liveMetrics } as ReportPanelProps)}
+        onOpenEvidence={onOpenEvidence}
         report={report}
         group="report"
         exportScope={{ kind: effectiveScope, id: effectiveScope === "mission" ? missionId : engagementId }}
@@ -249,6 +266,8 @@ function AuditReportTab({
   evidenceRefs,
   allEvidenceRefs,
   auditEventsProps,
+  focusEvidenceNumber,
+  onOpenEvidence,
 }: {
   engagementId: string;
   missionId: string;
@@ -258,6 +277,8 @@ function AuditReportTab({
   evidenceRefs: EvidenceReference[];
   allEvidenceRefs?: EvidenceReference[];
   auditEventsProps: AuditEventsPanelProps;
+  focusEvidenceNumber?: number | null;
+  onOpenEvidence?: (number: number) => void;
 }) {
   const effectiveScope: "mission" | "engagement" = reportScope === "engagement" || !missionId ? "engagement" : "mission";
   const [latest, setLatest] = useState<ReportResponse | null>(null);
@@ -328,6 +349,7 @@ function AuditReportTab({
         {...({ report, responseLanguage } as ReportPanelProps)}
         report={report}
         group="audit"
+        onOpenEvidence={onOpenEvidence}
         exportScope={{ kind: effectiveScope, id: effectiveScope === "mission" ? missionId : engagementId }}
       />
       <div className="report-audit-side">
@@ -335,6 +357,7 @@ function AuditReportTab({
           evidenceRefs={evidenceRefs}
           allEvidenceRefs={allEvidenceRefs}
           engagementId={engagementId}
+          focusNumber={focusEvidenceNumber ?? null}
           events={auditEventsQuery.data?.events || []}
           evidenceIndex={evidenceIndexQuery.data?.entries || {}}
         />
