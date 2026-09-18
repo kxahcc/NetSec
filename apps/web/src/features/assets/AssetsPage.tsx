@@ -48,6 +48,32 @@ type AssetFormState = {
   riskFlag: string;
 };
 
+/** The asset types the contract accepts (`AssetType` in the shared models). */
+const MANUAL_ASSET_TYPES = [
+  "url",
+  "root_domain",
+  "subdomain",
+  "ip",
+  "cidr",
+  "asn",
+  "service",
+  "certificate",
+] as const;
+
+/** The risk flags the platform understands, in the order an operator would think of them. */
+const MANUAL_RISK_FLAGS = [
+  "critical",
+  "high",
+  "medium",
+  "low",
+  "exposed_admin",
+  "exposed_api",
+  "waf",
+  "cdn",
+  "shared_ip",
+  "third_party",
+] as const;
+
 type RunAction = (action: () => Promise<unknown> | unknown, label?: string) => void;
 
 type Stage1RecommendationItem = {
@@ -1610,13 +1636,26 @@ export function AssetsPage({
           <Form layout="vertical" component="div" className="settings-antd-form">
             <div className="form-grid two-col antd-form-grid">
               <Form.Item label={L("generated.type.169e5ba6")}>
-                <Input value={assetForm.assetType} onChange={(event) => setAssetForm({ ...assetForm, assetType: event.target.value })} />
+                {/* The operator had to type the type and the risk flag by hand, with no way to
+                    know which words the platform accepts. */}
+                <Select
+                  value={assetForm.assetType}
+                  onChange={(value) => setAssetForm({ ...assetForm, assetType: value })}
+                  placeholder={L("generated.type.169e5ba6")}
+                  options={MANUAL_ASSET_TYPES.map((value) => ({ value, label: assetTypeLabel(value, L) }))}
+                />
               </Form.Item>
               <Form.Item label={L("generated.value")}>
                 <Input value={assetForm.value} onChange={(event) => setAssetForm({ ...assetForm, value: event.target.value })} />
               </Form.Item>
               <Form.Item className="span-field" label={L("generated.riskFlag")}>
-                <Input value={assetForm.riskFlag} onChange={(event) => setAssetForm({ ...assetForm, riskFlag: event.target.value })} />
+                <Select
+                  value={assetForm.riskFlag}
+                  onChange={(value) => setAssetForm({ ...assetForm, riskFlag: value })}
+                  allowClear
+                  placeholder={L("generated.riskFlagHint")}
+                  options={MANUAL_RISK_FLAGS.map((value) => ({ value, label: riskFlagLabel(value, L) }))}
+                />
               </Form.Item>
             </div>
             <Button type="primary" onClick={() => runAction(ingestCandidateAsset, L("generated.ingestAssetFailed"))}>{L("generated.addCandidate")}</Button>
@@ -2950,6 +2989,7 @@ function assetTypeLabel(value: string, L: (keyOrZh: string, params?: Record<stri
     asn: "generated.asn",
     url: "generated.url",
     service: "generated.service.09ce509d",
+    certificate: "generated.certificate",
   };
   const label = labels[normalized];
   return label ? L(label) : value.replace(/_/g, " ");
