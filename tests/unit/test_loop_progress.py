@@ -136,3 +136,125 @@ def test_a_new_failure_shape_keeps_the_loop_going_past_the_old_cap() -> None:
     assert plan is not None
     assert plan["attempt"] == 4
     assert plan["contract_failure_signature"] == "missing_evidence_ref"
+
+
+def test_a_turn_that_only_repeats_itself_and_learns_nothing_is_a_stall() -> None:
+    """C58: ``failed_call_attempts`` catches a call that keeps failing.
+
+    Measured 2026-09-18 on the controlled run, the other half was invisible: the surface
+    task called the same HTTP probe three turns running and then fell back to meta-tools
+    for four more, returning no evidence the task had not already seen.  Every call
+    *succeeded*, so nothing was marked -- and because ``loop_iteration_count`` is counted
+    from turns that follow a *failure signal*, the run read ``failed_turn_count=1`` with
+    ``loop_iteration_count=0``: the model was never handed anything to reflect on.
+    """
+
+    from netsec_control_plane.agent_worker_runner import (
+        _turn_repeated_without_new_evidence,
+    )
+
+    answered = [{"requested_tool_id": "curl_http_probe", "prior_successes": 1}]
+    fresh = [{"requested_tool_id": "curl_http_probe", "prior_successes": 0}]
+
+    # Same call again, and the task has already seen everything it returned.
+    assert _turn_repeated_without_new_evidence(
+        answered, turn_evidence_ids={"ev_1"}, evidence_ids_seen={"ev_1"}
+    )
+    # A fresh call is a new question, even with no new evidence.
+    assert not _turn_repeated_without_new_evidence(
+        fresh, turn_evidence_ids={"ev_1"}, evidence_ids_seen={"ev_1"}
+    )
+    # New evidence from an answered call is still progress.
+    assert not _turn_repeated_without_new_evidence(
+        answered, turn_evidence_ids={"ev_2"}, evidence_ids_seen={"ev_1"}
+    )
+    # A turn with no calls at all is the model answering, not stalling.
+    assert not _turn_repeated_without_new_evidence(
+        [], turn_evidence_ids=set(), evidence_ids_seen={"ev_1"}
+    )
+
+
+def test_a_stall_is_named_no_progress_and_gets_the_bounded_re_ask() -> None:
+    """The attribution the reading counts, and the correction that unblocks it."""
+
+    from netsec_control_plane.agent_worker_runner import (
+        _contract_retry_plan,
+        _note_repeated_call_without_new_evidence,
+    )
+
+    cfg = type("Cfg", (), {"max_total_turns_per_task": 120})()
+    normalized = {
+        "status": "completed",
+        "summary": "nothing new",
+        "failure_attribution": {},
+        "repair_actions": (),
+    }
+    normalized = _note_repeated_call_without_new_evidence(
+        normalized, ("curl_http_probe", "whatweb_fingerprint")
+    )
+    assert normalized["failure_attribution"]["category"] == "no_progress"
+    assert normalized["failure_attribution"]["blockers"] == [
+        "repeated_call_without_new_evidence:curl_http_probe",
+        "repeated_call_without_new_evidence:whatweb_fingerprint",
+    ]
+
+    plan = _contract_retry_plan(
+        normalized,
+        {},
+        envelope={"node_id": "web_surface_assessment", "response_language": "en-US"},
+        turn_index=3,
+        config=cfg,
+    )
+    assert plan is not None, "a stall is model-recoverable: the model gets told"
+    assert "curl_http_probe" in plan["correction"]
+    assert "Change the tool, the parameters, or the hypothesis" in plan["correction"]
+    assert plan["contract_failure_signature"] == (
+        "repeated_call_without_new_evidence:curl_http_probe"
+        "|repeated_call_without_new_evidence:whatweb_fingerprint"
+    )
+
+
+def test_a_specific_failure_is_not_overwritten_by_the_stall_note() -> None:
+    """"You missed a required field" is more useful than "you stalled"."""
+
+    from netsec_control_plane.agent_worker_runner import (
+        _note_repeated_call_without_new_evidence,
+    )
+
+    normalized = {
+        "status": "deferred",
+        "summary": "missing field",
+        "failure_attribution": {
+            "category": "structured_output_invalid",
+            "blockers": ["missing_asset_discoveries"],
+        },
+        "repair_actions": (),
+    }
+    kept = _note_repeated_call_without_new_evidence(normalized, ("curl_http_probe",))
+
+    assert kept["failure_attribution"]["category"] == "structured_output_invalid"
+    assert kept["failure_attribution"]["blockers"] == ["missing_asset_discoveries"]
+
+
+def test_a_non_recoverable_failure_is_not_re_asked() -> None:
+    """Only a shape problem or a stall is worth another turn."""
+
+    from netsec_control_plane.agent_worker_runner import _contract_retry_plan
+
+    cfg = type("Cfg", (), {"max_total_turns_per_task": 120})()
+    plan = _contract_retry_plan(
+        {
+            "status": "failed",
+            "summary": "no network",
+            "failure_attribution": {
+                "category": "target_unreachable",
+                "blockers": ["connect_timeout"],
+            },
+            "repair_actions": (),
+        },
+        {},
+        envelope={"node_id": "web_surface_assessment", "response_language": "en-US"},
+        turn_index=3,
+        config=cfg,
+    )
+    assert plan is None

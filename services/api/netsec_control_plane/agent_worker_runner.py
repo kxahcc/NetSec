@@ -10,7 +10,7 @@ import traceback
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1565,6 +1565,16 @@ def _run_claimed_task_impl(
     final_blocker = ""
     last_turn_index = 0
     failed_call_attempts: dict[str, int] = {}
+    # C58: the other half of "no progress".  ``failed_call_attempts`` catches a call
+    # that keeps *failing*; this catches a call that keeps *succeeding* and returning
+    # nothing new.  Measured 2026-09-18 on the controlled run: the surface task called
+    # the same HTTP probe three turns running and then fell back to meta-tools for four
+    # more, and no reading marked the turn -- ``failed_turn_count=1`` while
+    # ``loop_iteration_count=0``, because the model was never told anything was wrong.
+    successful_call_attempts: dict[str, int] = {}
+    evidence_ids_seen: set[str] = set()
+    identical_success_turns = 0
+    repeated_tool_ids: set[str] = set()
     pending_reflection: dict[str, Any] | None = None
     # Serialized prompt the next call's prefix is measured against (see
     # _prompt_prefix_diagnostics).  A run-agent claim starts from the previous
@@ -2652,6 +2662,14 @@ def _run_claimed_task_impl(
                 normalized,
                 envelope=envelope,
             )
+            # C58: two consecutive turns that only repeated already-answered calls and
+            # returned no new evidence are a stall.  Naming it here is what makes the
+            # bounded retry lane below hand the repetition back to the model instead of
+            # letting the loop spend the rest of the turn budget on itself.
+            if identical_success_turns >= _IDENTICAL_SUCCESS_TURNS_BEFORE_NO_PROGRESS:
+                normalized = _note_repeated_call_without_new_evidence(
+                    normalized, tuple(sorted(repeated_tool_ids))
+                )
             contract_retry = _contract_retry_plan(
                 normalized,
                 task_metadata,
@@ -2915,6 +2933,7 @@ def _run_claimed_task_impl(
         envelopes: list[dict[str, Any]] = []
         tool_messages: list[dict[str, Any]] = []
         failed_batch_calls: list[dict[str, Any]] = []
+        turn_evidence_ids: set[str] = set()
         trace.stage = "tool_execution"
         prepared_calls: list[dict[str, Any]] = []
         # --- Phase 5/5: execute tool batch + summarize progress ---
@@ -2939,6 +2958,7 @@ def _run_claimed_task_impl(
                     "effective_arguments": effective_arguments,
                     "tool_fingerprint": tool_fingerprint,
                     "prior_failures": prior_failures,
+                    "prior_successes": successful_call_attempts.get(tool_fingerprint, 0),
                     "suppress_repeated_failure": suppress_repeated_failure,
                     "started_at": tool_started,
                     "suppress_reason": (
@@ -3040,11 +3060,15 @@ def _run_claimed_task_impl(
                 )
             else:
                 failed_call_attempts.pop(tool_fingerprint, None)
+                successful_call_attempts[tool_fingerprint] = (
+                    successful_call_attempts.get(tool_fingerprint, 0) + 1
+                )
             tool_records.append(call_record)
             if envelope_payload:
                 envelopes.append(envelope_payload)
                 for evidence_id, located in artifact_index_from_envelopes([envelope_payload]).items():
                     evidence_artifacts.setdefault(evidence_id, located)
+                    turn_evidence_ids.add(str(evidence_id))
             # F10: remember what this task actually opened (a read is only a read
             # if the runtime returned bytes -- suppressed repeats never did).
             for read_uri in read_uris_from_tool_records((call_record,)):
@@ -3054,6 +3078,26 @@ def _run_claimed_task_impl(
                     envelopes=envelopes,
                 )
             tool_messages.append(tool_message)
+        # C58: judge the turn itself, not only its individual calls.  A turn whose every
+        # call had already succeeded, and which produced no evidence id the task had not
+        # already seen, changed nothing -- that is the loop's real stall, and the
+        # attribution is what makes the reflexion lane engage.
+        repeated_calls = [
+            item for item in prepared_calls if int(item.get("prior_successes") or 0) >= 1
+        ]
+        if _turn_repeated_without_new_evidence(
+            prepared_calls,
+            turn_evidence_ids=turn_evidence_ids,
+            evidence_ids_seen=evidence_ids_seen,
+        ):
+            identical_success_turns += 1
+            repeated_tool_ids |= {
+                str(item["requested_tool_id"]) for item in repeated_calls
+            }
+        else:
+            identical_success_turns = 0
+            repeated_tool_ids = set()
+        evidence_ids_seen |= turn_evidence_ids
         if first_failure is not None:
             item, exc = first_failure
             _post_tool_call_event(
@@ -5698,6 +5742,57 @@ def _note_rows_without_self_review(
     return normalized
 
 
+def _turn_repeated_without_new_evidence(
+    prepared_calls: Sequence[Mapping[str, Any]],
+    *,
+    turn_evidence_ids: AbstractSet[str],
+    evidence_ids_seen: AbstractSet[str],
+) -> bool:
+    """True when a turn changed nothing: only already-answered calls, no new evidence.
+
+    Both halves matter.  Every call having succeeded before means the turn added no new
+    *question*; no evidence id outside what the task already saw means it added no new
+    *answer*.  A turn with either property alone is legitimate -- asking the same tool
+    with different parameters is a new question, and a fresh call that returns nothing
+    is an honest negative.
+    """
+
+    if not prepared_calls:
+        return False
+    if any(int(item.get("prior_successes") or 0) < 1 for item in prepared_calls):
+        return False
+    return not (set(turn_evidence_ids) - set(evidence_ids_seen))
+
+
+def _note_repeated_call_without_new_evidence(
+    normalized: dict[str, Any],
+    tool_ids: tuple[str, ...],
+) -> dict[str, Any]:
+    """Route a turn that repeated itself, and learned nothing, through the retry (C58).
+
+    ``failed_call_attempts`` already stops a call that keeps *failing*.  The other half
+    of no progress is a call that keeps *succeeding* and returns nothing new: the
+    controlled run called the same HTTP probe three turns running and then fell back to
+    meta-tools for four more, and no reading marked the turn, so the model was never
+    told it was spinning (``loop_iteration_count=0`` against ``failed_turn_count=1``).
+
+    The category is ``no_progress`` -- the platform's own name for this, not a shape
+    problem -- and a turn that already failed for a specific reason keeps that reason:
+    "you missed a required field" is more useful than "you stalled".
+    """
+
+    existing = normalized.get("failure_attribution")
+    attribution = dict(existing) if isinstance(existing, dict) else {}
+    if str(attribution.get("category") or "").strip():
+        return normalized
+    attribution["category"] = "no_progress"
+    attribution["blockers"] = [
+        f"repeated_call_without_new_evidence:{tool_id}" for tool_id in tool_ids
+    ]
+    normalized["failure_attribution"] = attribution
+    return normalized
+
+
 def _note_unread_citations(
     normalized: dict[str, Any],
     unread: tuple[str, ...],
@@ -5725,6 +5820,21 @@ def _note_unread_citations(
     return normalized
 
 
+#: Failure categories a bounded re-ask can actually fix: the model already holds the
+#: missing piece (a shape), or the resubmission is about what it just did (it repeated
+#: itself).  Anything else -- a missing dependency, an unreachable target -- is not a
+#: thing to retry, and retrying it would only spend budget.
+_MODEL_RECOVERABLE_FAILURE_CATEGORIES = frozenset(
+    {"structured_output_invalid", "no_progress"}
+)
+
+#: How many consecutive turns may repeat only already-answered calls, with no new
+#: evidence, before the stall is named.  Two: the third identical successful call is
+#: the one the run measured, and it is also the point where "try something else" is
+#: cheaper than another observation that cannot differ.
+_IDENTICAL_SUCCESS_TURNS_BEFORE_NO_PROGRESS = 2
+
+
 def _contract_retry_plan(
     normalized: dict[str, Any],
     task_metadata: dict[str, Any],
@@ -5746,7 +5856,7 @@ def _contract_retry_plan(
     """
 
     failure_attribution = normalized.get("failure_attribution") or {}
-    if str(failure_attribution.get("category") or "") != "structured_output_invalid":
+    if str(failure_attribution.get("category") or "") not in _MODEL_RECOVERABLE_FAILURE_CATEGORIES:
         return None
     previous_attempts = safe_int(task_metadata.get("contract_failure_count"), default=0)
     total_turns_consumed = safe_int(task_metadata.get("total_turns_consumed"), default=0) + max(1, turn_index)
@@ -5827,6 +5937,16 @@ def _contract_retry_plan(
         if blocker.startswith("source_attribution_missing:")
     ]
     source_tools_list = ", ".join(source_tools_used)
+    # C58: the model repeated an identical call that had already returned, and got no
+    # new evidence from it.  Decision 5's loop continues while the model fails
+    # *differently*; this names the case where it did not change anything at all, so the
+    # correction can tell it to change tool, parameters or hypothesis.
+    repeated_tools = [
+        blocker.split("repeated_call_without_new_evidence:", 1)[1]
+        for blocker in blockers
+        if blocker.startswith("repeated_call_without_new_evidence:")
+    ]
+    repeated_list = ", ".join(repeated_tools)
     previous_excerpt = _contract_previous_response_excerpt(normalized)
     # A retry that needs NEW target-facing observations (missing channel
     # verdicts, evidence refs, coverage) must allow tool calls: repair-only
@@ -5865,6 +5985,14 @@ def _contract_retry_plan(
         "missing_contract_hint": missing_hint,
         "previous_response_excerpt": previous_excerpt,
         "correction": (
+            (
+                "This turn repeated calls that had already run and returned nothing new: "
+                f"{repeated_list}. Change the tool, the parameters, or the hypothesis -- or "
+                "state what you concluded and stop. An identical call repeated again is "
+                "suppressed."
+            )
+            if repeated_tools
+            else (
             (
                 "This claim already reached for sources: "
                 f"{source_tools_list}. Declare `source_usage` per claim -- which conclusion leaned on "
@@ -5912,6 +6040,7 @@ def _contract_retry_plan(
                 f"Your previous response was rejected: {missing_hint}. Re-read "
                 "node_output_contract.accepted_shapes in this prompt and emit exactly those keys; "
                 "do not restate the summary instead of the contract."
+            )
             )
         )
         + _judge_content_field_hints(blockers),
