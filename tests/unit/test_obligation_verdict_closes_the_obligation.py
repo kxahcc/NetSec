@@ -343,3 +343,99 @@ def test_a_verdict_is_not_recorded_while_the_obligations_lane_is_still_running()
     assert reading["recorded"] == 0
     assert reading["reason"] == "proof_in_flight"
     assert store.events == [], "the lane's obligation must stay open"
+
+
+def _exhausted_attempts(store: _Store, obligation_id: str) -> None:
+    """Three verdicts for one obligation: the next verify call is its close-out."""
+
+    for _ in range(3):
+        store.append_event(
+            "eng",
+            event_type="agent_runtime.evidence_judgement_recorded",
+            actor="test",
+            payload={
+                "evidence_judgements": [
+                    {
+                        "claim_id": obligation_id,
+                        "status": "inconclusive",
+                        "reason": "the login page answered, not the unit",
+                        "missing": ["authenticated_variant"],
+                    }
+                ]
+            },
+        )
+
+
+def test_the_close_out_answer_is_the_verdict_when_it_is_usable() -> None:
+    """The last attempt is a close-out, and the model's answer is not thrown away.
+
+    Measured while auditing the verify role (2026-09-18): ``_verify_one_obligation``
+    asked the model one final time with its own previous answers in hand and then
+    overwrote the answer unconditionally with the platform's ``inconclusive``.  The
+    ledger read "the platform decided" for work the model had just decided, and the
+    call was paid for and dropped.
+    """
+
+    from types import SimpleNamespace
+
+    from netsec_control_plane.agent_framework_bridge import _verify_one_obligation
+
+    store = _Store()
+    ledger = _obligation_ledger()
+    record = next(iter(ledger.records.values()))
+    _exhausted_attempts(store, record.obligation_id)
+    seen: list[dict[str, object]] = []
+
+    def hook(obligation, experiments):  # noqa: ANN001, ANN202, ARG001
+        seen.append(dict(obligation))
+        return {
+            "status": "not_attempted",
+            "reason": "every attempt read the login gate; the unit itself was never fetched",
+            "missing": ["fetch_not_recorded"],
+        }
+
+    reading = _verify_one_obligation(
+        store=store,
+        engagement_id="eng",
+        ledger=ledger,
+        global_state=SimpleNamespace(metadata={}),
+        verdict_hook=hook,
+        actor="test",
+    )
+
+    assert reading["status"] == "not_attempted"
+    assert reading["decided_by"] == "model"
+    assert seen and seen[0]["close_out"] is True
+    assert "no further attempt" in str(seen[0]["close_out_reason"])
+    written = store.events[-1]["payload"]["evidence_judgements"][0]
+    assert written["status"] == "not_attempted"
+    assert written["decided_by"] == "model"
+    assert written["missing"] == ["fetch_not_recorded"]
+
+
+def test_a_close_out_without_a_usable_answer_is_the_platforms_named_gap() -> None:
+    """No answer at all still closes the obligation -- as a gap with a name."""
+
+    from types import SimpleNamespace
+
+    from netsec_control_plane.agent_framework_bridge import _verify_one_obligation
+
+    store = _Store()
+    ledger = _obligation_ledger()
+    record = next(iter(ledger.records.values()))
+    _exhausted_attempts(store, record.obligation_id)
+
+    reading = _verify_one_obligation(
+        store=store,
+        engagement_id="eng",
+        ledger=ledger,
+        global_state=SimpleNamespace(metadata={}),
+        verdict_hook=lambda _obligation, _experiments: {},
+        actor="test",
+    )
+
+    assert reading["status"] == "inconclusive"
+    assert reading["decided_by"] == "platform"
+    written = store.events[-1]["payload"]["evidence_judgements"][0]
+    assert written["missing"] == ["verdict_retry_budget_exhausted"]
+    assert "close-out answer carried no usable status" in written["reason"]

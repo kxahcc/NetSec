@@ -142,6 +142,33 @@ def obligation_ledger_from_events(events: Sequence[Any]) -> ObligationLedger:
     )
 
 
+def events_of_mission(events: Sequence[Any], mission_id: str) -> tuple[Any, ...]:
+    """The events whose obligations one mission owns: its own, plus the engagement's.
+
+    Both lanes of a two-stage engagement write into the same event log, so an unscoped
+    ledger lets one mission's open work decide another mission's completion -- and lets
+    a *finished* mission's coverage reading move when its sibling lane records
+    something new.  Measured on r22 (2026-09-18): a completed Recon mission and five
+    open recon obligations inside one reading, in the same engagement.
+
+    An owner-less event (no ``mission_id``) is an engagement-level fact -- scope,
+    approvals, the candidate list -- and belongs to every mission that reads the log.
+    """
+
+    wanted = str(mission_id or "").strip()
+    if not wanted:
+        return tuple(events or ())
+    scoped: list[Any] = []
+    for event in events or ():
+        if isinstance(event, Mapping):
+            owner = str(event.get("mission_id") or "").strip()
+        else:
+            owner = str(getattr(event, "mission_id", "") or "").strip()
+        if not owner or owner == wanted:
+            scoped.append(event)
+    return tuple(scoped)
+
+
 def _order_key(record: ObligationRecord) -> tuple[int, str, str]:
     """A hypothesis is the model's own lead, so it goes first; then deterministic."""
 

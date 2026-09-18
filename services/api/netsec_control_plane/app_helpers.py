@@ -14383,6 +14383,7 @@ def _build_llm_obligation_verdict_from_model_config(
             experiments=experiments,
             previous_answer=obligation.get("previous_answer"),
             validation_error=str(obligation.get("validation_error") or ""),
+            close_out_reason=str(obligation.get("close_out_reason") or ""),
         )
         try:
             payload = base_router(prompt, schema_hint) or {}
@@ -14400,6 +14401,7 @@ def obligation_verdict_prompt(
     experiments: Sequence[Mapping[str, Any]] = (),
     previous_answer: Any = None,
     validation_error: str = "",
+    close_out_reason: str = "",
 ) -> str:
     """The prompt for one verdict, carrying the answers the experiments produced.
 
@@ -14449,11 +14451,22 @@ def obligation_verdict_prompt(
         parts.extend(
             [
                 "",
-                "Your previous answer was not usable.",
-                f"reason: {validation_error or 'unusable'}",
+                "This obligation is still open after your previous answer.",
+                f"why: {validation_error or 'unusable'}",
                 "previous_answer: "
                 + json.dumps(previous_answer, ensure_ascii=False, sort_keys=True, default=str),
                 "Answer again, with a status from the allowed set and a reason in words.",
+            ]
+        )
+    if close_out_reason:
+        parts.extend(
+            [
+                "",
+                f"This is the last attempt on this obligation: {close_out_reason}.",
+                "Name the terminal state it should end on (accepted / refuted / inconclusive /",
+                "not_attempted), a reason in words for the operator, and what is still missing",
+                "when the status is not accepted. There will be no further attempt, so an",
+                "honest, named gap is the right answer when the observations do not settle it.",
             ]
         )
     return "\n".join(parts) + "\n"

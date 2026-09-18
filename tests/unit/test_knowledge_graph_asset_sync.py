@@ -182,13 +182,32 @@ def test_expand_asset_graph_uses_variable_length_cypher(monkeypatch: pytest.Monk
                 return self
             return asset_id_map[key]
 
+    class _FakeEdgeRecord:
+        """One row of the edge query: the relationship plus both endpoint nodes.
+
+        The query returns ``from_node``/``to_node`` explicitly -- a node reached through
+        ``relationship.start_node`` is a stub with no properties, which is how every
+        endpoint label came back empty -- so the fixture mirrors that RETURN instead of
+        handing back the bare relationship.
+        """
+
+        def __init__(self) -> None:
+            self.relationship = _FakeRel()
+            self.from_node = self.relationship.start_node
+            self.to_node = self.relationship.end_node
+
+        def __getitem__(self, key: str):  # noqa: ANN202 - mirrors a Neo4j record
+            if key in {"relationship", "from_node", "to_node"}:
+                return getattr(self, key)
+            raise KeyError(key)
+
     class _ExpandingSession(_FakeSession):
         def run(self, query: str, **params: object) -> list:
             if "expandConfig" in query or "apoc" in query:
                 raise AssertionError("APOC must not be required")
             self.queries.append((query, params))
             if "relationships(path)" in query:
-                return [_FakeRel()]
+                return [_FakeEdgeRecord()]
             return [_FakeRecord()]
 
     driver.session_ = _ExpandingSession()

@@ -1126,18 +1126,40 @@ def _obligation_summary(events: Sequence[Any]) -> dict[str, Any]:
         return {}
 
 
-def _obligation_close_gate(*, store: ControlPlaneStore, engagement_id: str) -> dict[str, Any]:
+def _state_mission_id(state: Any) -> str:
+    """The mission a node handler is running for, from either state shape."""
+
+    value = getattr(state, "mission_id", None)
+    if value is None and isinstance(state, Mapping):
+        value = state.get("mission_id")
+    return str(value or "").strip()
+
+
+def _obligation_close_gate(
+    *, store: ControlPlaneStore, engagement_id: str, mission_id: str = ""
+) -> dict[str, Any]:
     """Whether the run's obligation ledger lets the graph close, and what is missing.
 
     Read only, from the run's own events.  The obligation graph's terminal role is
     the report/recovery node, so under that graph this is the completion gate: a run
     may not report completion while an obligation is open, nor while nothing has
     been enumerated at all.
+
+    **The ledger is read for the mission that is asking** (2026-09-18).  One engagement
+    holds both lanes of the two-stage flow, so an engagement-wide ledger made one
+    mission's completion depend on work another lane had not started yet -- and let a
+    finished mission's reading move when its sibling recorded something new.  Events
+    with no owner are the engagement's own facts and stay in the reading.
     """
 
-    from .obligation_runtime import close_state, obligation_ledger_from_events
+    from .obligation_runtime import (
+        close_state,
+        events_of_mission,
+        obligation_ledger_from_events,
+    )
 
-    return close_state(obligation_ledger_from_events(store.list_events(engagement_id)))
+    events = events_of_mission(store.list_events(engagement_id), mission_id)
+    return close_state(obligation_ledger_from_events(events))
 
 
 def _with_obligation_close_gate(
@@ -1159,7 +1181,10 @@ def _with_obligation_close_gate(
             return result
         if canonical_graph_spec().graph_id != "netsec-v2-obligation-graph":
             return result
-        gate = _obligation_close_gate(store=store, engagement_id=engagement_id)
+        mission_id = _state_mission_id(global_state)
+        gate = _obligation_close_gate(
+            store=store, engagement_id=engagement_id, mission_id=mission_id
+        )
         if gate.get("ready"):
             return result
         blockers = tuple(result.blockers or ()) + ("obligation_ledger_not_closed",)
@@ -1178,6 +1203,7 @@ def _with_obligation_close_gate(
         state_patch["metadata"] = {
             **(state_patch.get("metadata") or {}),
             "obligation_close_gate": {
+                "mission_id": mission_id,
                 "gap_count": gate.get("gap_count", 0),
                 "gaps": list(gate.get("gaps") or ())[:20],
                 "summary": gate.get("summary") or {},
@@ -1760,14 +1786,32 @@ def _verify_one_obligation(
                 )
             ),
         }
-    verdict = _verdict_from_model(verdict_hook, ask, experiments)
     if exhausted:
+        # The last attempt is asked as a close-out: the model is told there is no
+        # further attempt, so "here is what the run could not settle, and this is what
+        # it is missing" is a legal answer instead of a way to keep the question open.
+        ask = {
+            **ask,
+            "close_out": True,
+            "close_out_reason": (
+                f"this obligation has used its {_MAX_VERDICT_ATTEMPTS_PER_OBLIGATION} "
+                "verdict attempts without settling; there will be no further attempt"
+            ),
+        }
+    verdict = _verdict_from_model(verdict_hook, ask, experiments)
+    if exhausted and not verdict.get("status"):
+        # A usable close-out answer *is* the verdict.  Only an unusable one (no answer,
+        # or a status outside the four) falls back to the platform's named gap.  Measured
+        # while auditing the role (2026-09-18): the close-out answer was computed and then
+        # overwritten unconditionally, so obligations read "the platform decided" for work
+        # the model had just decided -- and the model call was paid for and dropped.
         verdict = {
             "decided_by": "platform",
             "status": "inconclusive",
             "reason": (
                 f"this obligation used its {_MAX_VERDICT_ATTEMPTS_PER_OBLIGATION} verdict "
-                "attempts without settling; the remaining gap is recorded as the terminal state"
+                "attempts without settling, and the close-out answer carried no usable "
+                f"status ({verdict.get('reason') or 'no answer'})"
             ),
             "missing": ["verdict_retry_budget_exhausted"],
             "evidence_refs": list(verdict.get("evidence_refs") or ()),

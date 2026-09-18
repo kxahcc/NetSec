@@ -8193,7 +8193,12 @@ def test_control_plane_api_reports_flow_state_next_actions_and_stage_gates() -> 
     assert empty.status_code == 200
     assert empty.json()["current_phase"] == "asset_discovery"
     assert empty.json()["metrics"]["asset_count"] == 0
-    assert "Run passive discovery" in empty.json()["recommended_actions"][0]
+    # The platform publishes codes and the console owns the words (C.53c): this used to
+    # assert the English sentence the backend happened to write, which then travelled
+    # straight onto a Chinese screen.  The codes below are the contract now, and the
+    # console's vocabulary for them is pinned at the end of this test.
+    assert empty.json()["recommended_actions"][0] == "run_passive_discovery_or_ingest_candidates"
+    assert empty.json()["blockers"] == []
 
     ingested = client.post(
         "/engagements/eng-flow-state-api-1/assets:ingest",
@@ -8222,7 +8227,15 @@ def test_control_plane_api_reports_flow_state_next_actions_and_stage_gates() -> 
     assert approved.json()["metrics"]["approved_unassessed_asset_count"] == 1
     assert approved.json()["handoff_ready_asset_ids"] == []
     assert len(approved.json()["web_coverage_missing_asset_ids"]) == 1
-    assert any("Web surface assessment" in blocker for blocker in approved.json()["blockers"])
+    assert "web_surface_assessment_pending" in approved.json()["blockers"]
+    assert approved.json()["recommended_actions"][0] == "probe_unmeasured_assets"
+    # A code the console cannot read is a machine string on the operator's screen, so the
+    # two languages are checked together rather than one at a time.
+    console_vocabulary = (
+        Path(__file__).resolve().parents[2] / "apps" / "web" / "src" / "product" / "flow-messages.ts"
+    ).read_text(encoding="utf-8")
+    for code in ("run_passive_discovery_or_ingest_candidates", "probe_unmeasured_assets", "web_surface_assessment_pending"):
+        assert code in console_vocabulary, code
 
     client.post(
         "/engagements/eng-flow-state-api-1/web-surface:probe",

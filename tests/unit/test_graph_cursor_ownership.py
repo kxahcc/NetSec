@@ -666,3 +666,72 @@ def test_entering_a_disposal_lane_happens_once() -> None:
         handoff_fn=broken_handoff,
     )
     assert failure == "host_lane_handoff_failed:RuntimeError"
+
+
+def test_the_close_gate_reads_only_the_mission_that_is_asking() -> None:
+    """One engagement holds both lanes; a mission's completion is about its own work.
+
+    Measured on r22 (2026-09-18): a *completed* Recon mission and five open recon
+    obligations inside one reading, in the same engagement -- because the gate read the
+    engagement-wide ledger.  Under the two-stage flow that means one lane's unstarted
+    work decides whether the other lane may close.
+    """
+
+    from netsec_agent_framework.service_handlers import AgentGraphServiceResult  # noqa: PLC0415
+    from netsec_control_plane.agent_framework_bridge import (  # noqa: PLC0415
+        _with_obligation_close_gate,
+    )
+
+    def observation(url: str, mission_id: str, *, artifact: str = "") -> dict:
+        payload: dict = {"tool_id": "curl_http_probe", "arguments_preview": {"url": url}}
+        if artifact:
+            payload["metadata"] = {"artifact_refs": [artifact]}
+        return {
+            "event_type": "agent_runtime.tool_call_completed",
+            "payload": payload,
+            "mission_id": mission_id,
+            "created_at": "2026-09-18T00:00:00Z",
+        }
+
+    events = [
+        observation(
+            "http://dvwa.local/vulnerabilities/xss_r",
+            "mission-host",
+            artifact="artifacts/runs/aw/xss_r.stdout.txt",
+        ),
+        observation("http://dvwa.local/vulnerabilities/sqli", "mission-recon"),
+    ]
+
+    class _Store:
+        def list_events(self, engagement_id: str):  # noqa: ANN202, ARG002
+            return list(events)
+
+    class _Call:
+        node_id = "report_recovery"
+
+    def _caller(_call, _state):  # noqa: ANN001, ANN202, ARG001
+        return AgentGraphServiceResult(node_id="report_recovery", status="completed")
+
+    def _gate_for(mission_id: str):
+        guarded = _with_obligation_close_gate(_caller, store=_Store(), engagement_id="eng")
+        return guarded(
+            _Call(),
+            NetSecAgentGlobalState(engagement_id="eng", mission_id=mission_id),
+        )
+
+    host = _gate_for("mission-host")
+    recon = _gate_for("mission-recon")
+
+    assert host.status == "completed", host.blockers
+    assert recon.status == "deferred"
+    assert "obligation_ledger_not_closed" in recon.blockers
+    scope = recon.state_patch["metadata"]["obligation_close_gate"]
+    assert scope["mission_id"] == "mission-recon"
+    assert scope["summary"]["obligation_total"] == 1
+    assert scope["summary"]["open_obligation_count"] == 1
+    # The reading the gate used to take (the whole engagement) is a different question:
+    # it sees both lanes' work, so the host mission could not close under it.
+    wide = _gate_for("")
+    assert wide.status == "deferred"
+    wide_scope = wide.state_patch["metadata"]["obligation_close_gate"]
+    assert wide_scope["summary"]["obligation_total"] == 2

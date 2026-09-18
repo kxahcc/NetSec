@@ -29,7 +29,10 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # Three product routes have been added since the last move, and one of them was missed at
 # the time (the console's entry redirect, added with the deep-link fix), which is exactly
 # what this alarm is for: cancelling and restoring a project are two, the redirect is one.
-_EXPECTED_ROUTE_COUNT = 418
+# The fourth is the mapping agent's own prioritisation write
+# (`/engagements/{id}/stage1/prioritisation:record`, C.46) -- moved here deliberately, so the
+# alarm keeps its meaning instead of being read as "the count is whatever it is now".
+_EXPECTED_ROUTE_COUNT = 419
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure
