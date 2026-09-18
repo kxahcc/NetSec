@@ -12953,21 +12953,10 @@ def _build_asset_graph(
         for item in graph_relations
         if getattr(item, "from_asset_id", None) and getattr(item, "to_asset_id", None)
     ):
-        source_id = _resolve(relation.from_asset_id)
-        target_id = _resolve(relation.to_asset_id)
-        for node_id in (source_id, target_id):
+        for node_id in (_resolve(relation.from_asset_id), _resolve(relation.to_asset_id)):
             if not any(node.node_id == node_id for node in nodes_by_key.values()):
                 nodes_by_key[f"external:{node_id}"] = _external_ref_node(node_id)
-        edges.append(
-            AssetGraphEdge(
-                edge_id=relation.relation_id,
-                source_id=source_id,
-                target_id=target_id,
-                relation_type=relation.relation_type.value,
-                confidence=relation.confidence,
-                evidence_ids=tuple(ref.evidence_id for ref in relation.evidence_refs),
-            )
-        )
+    edges = _graph_edges_from_relations(graph_relations, _resolve)
 
     return AssetGraphResponse(
         engagement_id=engagement_id,
@@ -13165,6 +13154,49 @@ def _passive_discovery_relations_from_events(events: Iterable[AgentEvent]) -> tu
 def _dedupe_asset_relations(relations: Iterable[AssetRelation]) -> list[AssetRelation]:
     by_id = {relation.relation_id: relation for relation in relations}
     return [by_id[key] for key in sorted(by_id)]
+
+def _graph_edges_from_relations(
+    relations: Iterable[AssetRelation],
+    resolve: Any,
+) -> tuple[AssetGraphEdge, ...]:
+    """One drawn line per real relation.
+
+    Two defects made the asset graph unreadable on a real run: a relation whose source and
+    target resolve to the same node (an observation that carried the asset's own id) drew a
+    loop onto itself, and the same pair could arrive from more than one relation id, drawing
+    the same line twice.  Neither says anything about the surface, so the projection merges
+    them: self-loops are dropped, and duplicate pairs keep one line with the union of their
+    evidence and the higher confidence.  The stored relations are untouched -- this is the
+    read model the operator sees.
+    """
+
+    merged: dict[tuple[str, str, str], AssetGraphEdge] = {}
+    for relation in relations:
+        source_id = resolve(relation.from_asset_id)
+        target_id = resolve(relation.to_asset_id)
+        if not source_id or not target_id or source_id == target_id:
+            continue
+        relation_type = relation.relation_type.value
+        key = (source_id, target_id, relation_type)
+        evidence = tuple(ref.evidence_id for ref in relation.evidence_refs)
+        existing = merged.get(key)
+        if existing is None:
+            merged[key] = AssetGraphEdge(
+                edge_id=relation.relation_id,
+                source_id=source_id,
+                target_id=target_id,
+                relation_type=relation_type,
+                confidence=relation.confidence,
+                evidence_ids=evidence,
+            )
+            continue
+        merged[key] = existing.model_copy(
+            update={
+                "evidence_ids": tuple(dict.fromkeys([*existing.evidence_ids, *evidence])),
+                "confidence": max(existing.confidence, relation.confidence),
+            }
+        )
+    return tuple(merged.values())
 
 def _attack_chain_assignments(
     selected_assets: tuple[Asset, ...],
