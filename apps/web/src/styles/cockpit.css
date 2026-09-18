@@ -1209,6 +1209,13 @@
   font-size: 0.84rem;
 }
 
+.stage-selection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.5rem 0 0.2rem;
+}
+
 .host-run-failure {
   display: grid;
   gap: 0.28rem;
