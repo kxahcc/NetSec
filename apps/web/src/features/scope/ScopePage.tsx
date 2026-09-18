@@ -125,7 +125,72 @@ export function ScopePage({
   const [createLabProfileName, setCreateLabProfileName] = useState("");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
+  const [templateLoadedFrom, setTemplateLoadedFrom] = useState("");
   const { responseLanguage } = useI18n();
+
+  /**
+   * Load an existing project's authorization as the starting point for a new one.
+   *
+   * "使用此项目" used to only switch the console's current project, so an operator who wanted
+   * to run the same scope twice (or with one field changed) had to retype every field -- even
+   * though the platform created the project from exactly this form and stores the scope it was
+   * created with.  The immutable scope snapshot is the source: targets, risk mode, benchmark
+   * flag, proof channels, denied patterns, notes and objectives; the RoE record, when the
+   * project has one, adds the method/permission limits.
+   */
+  async function handleUseProjectSettings(engagement: EngagementSummary) {
+    const snapshot = engagement.scope_snapshot;
+    const urls: string[] = [];
+    const domains: string[] = [];
+    const cidrs: string[] = [];
+    const asns: string[] = [];
+    for (const root of snapshot?.allowed_roots || []) {
+      const value = String(root || "").trim();
+      if (!value) continue;
+      if (/^https?:\/\//i.test(value)) urls.push(value);
+      else if (/^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/.test(value)) cidrs.push(value);
+      else if (/^as\d+$/i.test(value)) asns.push(value.toUpperCase());
+      else domains.push(value);
+    }
+    setProjectName(stripProjectPrefix(snapshot?.title || projectDisplayTitle(engagement)));
+    setTargetUrls(urls.join("\n"));
+    setEngagementForm({
+      ...engagementForm,
+      // A new project needs its own id: keeping the source id would collide on create.
+      engagementId: "",
+      rootDomains: domains.join("\n"),
+      cidrs: cidrs.join("\n"),
+      asns: asns.join("\n"),
+      riskMode: snapshot?.risk_mode || engagementForm.riskMode,
+    });
+    setBenchmarkMode(Boolean(snapshot?.benchmark_mode));
+    setProofChannels((snapshot?.proof_channels || []).join("\n"));
+    setCreateRoeDenied((snapshot?.denied_patterns || []).join("\n"));
+    setCreateRoeNotes(snapshot?.roe_notes || "");
+    setCreateObjectives(snapshot?.objectives || "");
+    try {
+      const roe = (await api.getRoe(engagement.engagement_id)) as {
+        roe?: {
+          allowed_methods?: string[];
+          destructive_max_score?: number;
+          allow_authenticated?: boolean;
+          allow_canary?: boolean;
+          allow_oob?: boolean;
+        } | null;
+      };
+      if (roe?.roe) {
+        if (roe.roe.allowed_methods?.length) setCreateRoeMethods([...roe.roe.allowed_methods]);
+        if (typeof roe.roe.destructive_max_score === "number") setCreateRoeDestructive(roe.roe.destructive_max_score);
+        if (typeof roe.roe.allow_authenticated === "boolean") setCreateRoeAuth(roe.roe.allow_authenticated);
+        if (typeof roe.roe.allow_canary === "boolean") setCreateRoeCanary(roe.roe.allow_canary);
+        if (typeof roe.roe.allow_oob === "boolean") setCreateRoeOob(roe.roe.allow_oob);
+      }
+    } catch {
+      // No RoE record (projects created without one): the snapshot's fields already loaded.
+    }
+    setCreateError("");
+    setTemplateLoadedFrom(projectDisplayTitle(engagement));
+  }
 
   async function handleCreate() {
     setCreateError("");
@@ -398,6 +463,14 @@ export function ScopePage({
               </div>
             </Form>
             {createError && <Alert type="error" showIcon message={createError} style={{ marginBottom: 12 }} />}
+            {templateLoadedFrom ? (
+              <Alert
+                type="info"
+                showIcon
+                style={{ marginBottom: 12 }}
+                message={L("scope.templateLoaded", { value1: templateLoadedFrom })}
+              />
+            ) : null}
             <Space className="button-row" wrap>
               <Button type="primary" icon={<PlusOutlined />} loading={creating} onClick={() => runAction(handleCreate, L("error.createEngagement"))}>
                 {L("scope.createAndStart")}
@@ -453,8 +526,17 @@ export function ScopePage({
                         </Typography.Text>
                       </Space>
                       <Space className="mission-card-actions" wrap>
-                        <Button type="primary" icon={<CheckCircleOutlined />} onClick={() => runAction(() => selectExistingEngagement(engagement.engagement_id), L("generated.loadEngagementFailed"))}>
-                          {L("scope.selectThis")}
+                        <Tooltip title={L("scope.useThisProjectHint")}>
+                          <Button
+                            type="primary"
+                            icon={<CheckCircleOutlined />}
+                            onClick={() => runAction(() => handleUseProjectSettings(engagement), L("generated.loadEngagementFailed"))}
+                          >
+                            {L("scope.selectThis")}
+                          </Button>
+                        </Tooltip>
+                        <Button onClick={() => runAction(() => selectExistingEngagement(engagement.engagement_id), L("generated.loadEngagementFailed"))}>
+                          {L("scope.switchToProject")}
                         </Button>
                         <Button icon={<FolderOpenOutlined />} onClick={() => onOpenTasks(engagement.engagement_id)}>
                           {L("scope.openInTaskCenter")}

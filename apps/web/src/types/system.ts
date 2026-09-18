@@ -378,6 +378,9 @@ export interface ScopeSnapshotSummary {
   quotas: LayeredQuotas;
   proof_channels?: string[];
   benchmark_mode?: boolean;
+  /** Free-text instructions carried with the project; the console loads them as a template. */
+  roe_notes?: string;
+  objectives?: string;
   created_at: string;
 }
 

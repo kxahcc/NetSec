@@ -1667,6 +1667,79 @@ export function AssetsPage({
           </Form>
         </AdvancedSection>
       </Panel>
+      {/* The deep view of the same subject as the asset graph: relations as the Neo4j
+          mirror holds them, expanded by hops.  It answers what the graph above cannot --
+          what else is *indirectly* related -- and produces no findings of its own. */}
+      <AdvancedSection
+        className="asset-collapsible-panel span-12"
+        title={L("generated.graphExplorer")}
+        meta={graphExpand ? L("generated.graphMeta", { nodes: graphExpand.nodes.length, edges: graphExpand.edges.length }) : L("generated.graphMetaIdle")}
+        description={L("generated.graphExplorerHint")}
+      >
+        <Space wrap style={{ marginBottom: 12 }}>
+          <span className="muted">{L("generated.graphExpandHint")}</span>
+          <span className="muted">{L("generated.graphMaxHops")}:</span>
+          <Select
+            style={{ width: 100 }}
+            value={graphHops}
+            onChange={(value) => setGraphHops(value)}
+            options={[1, 2, 3].map((hops) => ({ value: hops, label: String(hops) }))}
+          />
+          <Button type="primary" loading={graphExpanding} onClick={() => runAction(runGraphExpand, L("generated.graphExpandFailed"))}>
+            {L("generated.graphExpandAction")}
+          </Button>
+        </Space>
+        {graphExpandError ? (
+          <Alert
+            type="warning"
+            showIcon
+            message={graphExpandError.includes("not enabled") ? L("generated.graphNeo4jDisabled") : L("generated.graphExpandError")}
+            description={graphExpandError}
+          />
+        ) : null}
+        {graphExpand ? (
+          <div className="graph-explorer-result">
+            <Space wrap style={{ marginBottom: 10 }}>
+              <Badge tone="neutral">{L("generated.graphExpansionNodes", { value1: graphExpand.nodes.length })}</Badge>
+              <Badge tone="neutral">{L("generated.graphExpansionEdges", { value1: graphExpand.edges.length })}</Badge>
+            </Space>
+            <div className="graph-node-groups">
+              {Object.entries(groupGraphNodes(graphExpand.nodes, L)).map(([label, items]) => (
+                <div className="graph-node-group" key={label}>
+                  <strong>
+                    {graphNodeLabel(label, L)} ({items.length})
+                  </strong>
+                  <div className="cluster-grid">
+                    {items.slice(0, 12).map((item, index) => (
+                      <span className="cluster-chip" key={index}>{graphNodeValue(item)}</span>
+                    ))}
+                    {items.length > 12 ? <span className="muted">+{items.length - 12}</span> : null}
+                  </div>
+                </div>
+              ))}
+            </div>
+            {graphExpand.edges.length ? (
+              <div className="graph-edge-list">
+                <strong>{L("generated.graphEdges")}</strong>
+                <ul className="path-list">
+                  {graphExpand.edges.slice(0, 30).map((edge, index) => (
+                    <li key={index}>
+                      <span className="analysis-tag">{graphRelationLabel(edge.type, L)}</span>
+                      <span className="muted">
+                        {graphEdgeEndpointValue(edge.start, edge.start_value, graphExpand.nodes)} →{" "}
+                        {graphEdgeEndpointValue(edge.end, edge.end_value, graphExpand.nodes)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </div>
+        ) : graphExpandError ? null : (
+          <Empty>{L("generated.graphExpandNotRun")}</Empty>
+        )}
+      </AdvancedSection>
+
       {/* Inventory is the operator's working list: it stays visible next to the
           graph/recommendation flow instead of hiding behind a collapse. */}
       <Panel title={L("generated.assets.476cac07")} eyebrow={L("generated.inventoryEyebrow")} span="span-12">
@@ -2578,78 +2651,6 @@ export function AssetsPage({
           </Space>
         ) : (
           <Empty>{L("generated.noAnalyticsYet")}</Empty>
-        )}
-      </AdvancedSection>
-      {/* Graph exploration is an operator's own tool, not a stage result: it
-          reads Neo4j by hand and answers no question on its own, so it stays closed
-          until the operator asks for it. */}
-      <AdvancedSection
-        className="asset-collapsible-panel span-12"
-        title={L("generated.graphExplorer")}
-        meta={graphExpand ? L("generated.graphMeta", { nodes: graphExpand.nodes.length, edges: graphExpand.edges.length }) : L("generated.graphMetaIdle")}
-        description={L("generated.neo4jEyebrow")}
-      >
-        <Space wrap style={{ marginBottom: 12 }}>
-          <span className="muted">{L("generated.graphExpandHint")}</span>
-          <span className="muted">{L("generated.graphMaxHops")}:</span>
-          <Select
-            style={{ width: 100 }}
-            value={graphHops}
-            onChange={(value) => setGraphHops(value)}
-            options={[1, 2, 3].map((hops) => ({ value: hops, label: String(hops) }))}
-          />
-          <Button type="primary" loading={graphExpanding} onClick={() => runAction(runGraphExpand, L("generated.graphExpandFailed"))}>
-            {L("generated.graphExpandAction")}
-          </Button>
-        </Space>
-        {graphExpandError ? (
-          <Alert
-            type="warning"
-            showIcon
-            message={graphExpandError.includes("not enabled") ? L("generated.graphNeo4jDisabled") : L("generated.graphExpandError")}
-            description={graphExpandError}
-          />
-        ) : null}
-        {graphExpand ? (
-          <div className="graph-explorer-result">
-            <Space wrap style={{ marginBottom: 10 }}>
-              <Badge tone="neutral">{L("generated.graphExpansionNodes", { value1: graphExpand.nodes.length })}</Badge>
-              <Badge tone="neutral">{L("generated.graphExpansionEdges", { value1: graphExpand.edges.length })}</Badge>
-            </Space>
-            <div className="graph-node-groups">
-              {Object.entries(groupGraphNodes(graphExpand.nodes, L)).map(([label, items]) => (
-                <div className="graph-node-group" key={label}>
-                  <strong>
-                    {graphNodeLabel(label, L)} ({items.length})
-                  </strong>
-                  <div className="cluster-grid">
-                    {items.slice(0, 12).map((item, index) => (
-                      <span className="cluster-chip" key={index}>{graphNodeValue(item)}</span>
-                    ))}
-                    {items.length > 12 ? <span className="muted">+{items.length - 12}</span> : null}
-                  </div>
-                </div>
-              ))}
-            </div>
-            {graphExpand.edges.length ? (
-              <div className="graph-edge-list">
-                <strong>{L("generated.graphEdges")}</strong>
-                <ul className="path-list">
-                  {graphExpand.edges.slice(0, 30).map((edge, index) => (
-                    <li key={index}>
-                      <span className="analysis-tag">{graphRelationLabel(edge.type, L)}</span>
-                      <span className="muted">
-                        {graphEdgeEndpointValue(edge.start, edge.start_value, graphExpand.nodes)} →{" "}
-                        {graphEdgeEndpointValue(edge.end, edge.end_value, graphExpand.nodes)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-          </div>
-        ) : graphExpandError ? null : (
-          <Empty>{L("generated.graphExpandNotRun")}</Empty>
         )}
       </AdvancedSection>
 
