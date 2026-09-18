@@ -183,3 +183,96 @@ def test_a_bad_plan_is_handed_back_once_and_the_raw_answer_is_kept() -> None:
     assert stuck["ok"] is False
     assert stuck["reason"] == "plan_has_no_target"
     assert stuck["raw_answer"] == {"method": "GET"}
+
+
+def test_an_experiment_says_which_session_produced_its_answer() -> None:
+    """C57: a login page read back through the gate is the gate's behaviour.
+
+    Measured 2026-09-18: an experiment on ``/vulnerabilities/exec/`` recorded the
+    1523-byte DVWA login page with ``ok: true`` and no indication that nobody was
+    logged in, so "the class is not there" and "we never reached the unit" looked
+    identical.  The observation now carries the session that produced it.
+    """
+
+    plan = plan_experiment(
+        model_hook=lambda obligation: {
+            "path": "/vulnerabilities/exec/",
+            "method": "POST",
+            "expectation": "the marker is echoed back",
+        },
+        obligation={
+            "obligation_id": "obligation:web:endpoint:http://h/vulnerabilities/exec::::command_execution",
+            "unit_id": "http://h/vulnerabilities/exec",
+            "class": "command_execution",
+        },
+    )
+    assert plan["ok"] is True
+
+    jars: list[object] = []
+
+    def fake_http(url, **kwargs):  # noqa: ANN001, ANN202, ARG001
+        jars.append(kwargs.get("cookie_jar"))
+        return 200, {}, [], "<title>Login :: DVWA</title>"
+
+    anonymous = run_experiment(
+        plan,
+        http_fn=fake_http,
+        session={
+            "cookies": (),
+            "session_id": "",
+            "origin": "http://h",
+            "reason": "no recorded browser session with cookies matches this target",
+        },
+    )
+    assert anonymous["session_state"] == "unauthenticated"
+    assert "no recorded browser session" in anonymous["session_reason"]
+    assert jars[-1] is None, "without a session the request must not invent one"
+
+    authenticated = run_experiment(
+        plan,
+        http_fn=fake_http,
+        session={
+            "cookies": (("PHPSESSID", "abc123"), ("security", "low")),
+            "session_id": "bs-1",
+            "origin": "http://h",
+            "reason": "",
+        },
+    )
+    assert authenticated["session_state"] == "authenticated"
+    assert authenticated["session_id"] == "bs-1"
+    sent = jars[-1]
+    assert sent is not None, "the recorded session must reach the request"
+    assert {cookie.name: cookie.value for cookie in sent} == {
+        "PHPSESSID": "abc123",
+        "security": "low",
+    }
+
+
+def test_the_recorded_experiment_carries_the_session_it_ran_with() -> None:
+    class _RecordingStore:
+        def __init__(self) -> None:
+            self.events: list[dict] = []
+
+        def append_event(self, engagement_id, *, event_type, actor, payload, **kwargs):  # noqa: ANN001, ANN202, ARG002
+            self.events.append({"event_type": event_type, "payload": payload, "actor": actor})
+
+    plan = plan_experiment(
+        model_hook=lambda obligation: {"path": "/login.php", "method": "GET"},
+        obligation=_obligation(),
+    )
+    observation = run_experiment(
+        plan,
+        http_fn=lambda url, **kwargs: (200, {}, [], "ok"),  # noqa: ARG005
+        session={"cookies": (), "session_id": "", "reason": "no session"},
+    )
+    store = _RecordingStore()
+    record_experiment(
+        store=store,
+        engagement_id="eng-session-1",
+        obligation=_obligation(),
+        plan=plan,
+        observation=observation,
+    )
+    recorded = store.events[0]["payload"]["observation"]
+    assert recorded["session_state"] == "unauthenticated"
+    assert recorded["session_reason"] == "no session"

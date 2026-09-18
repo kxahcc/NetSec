@@ -14399,6 +14399,9 @@ def _execute_engagement_agent_graph(
         obligation_verdict_fn=_build_llm_obligation_verdict_from_model_config(
             runtime.active_model_config_store
         ),
+        # C57: an obligation experiment binds the same recorded browser session the
+        # deterministic Web probe binds, and says which session produced its answer.
+        browser_session_store=getattr(runtime, "active_browser_session_store", None),
     )
     try:
         # Coverage-driven safety net: every graph pass re-checks approved

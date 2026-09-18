@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 #: How many experiments one obligation may run before the loop gives up and says what it
 #: is missing.  Bounded so "prove" cannot become an unbounded search.
@@ -152,6 +152,7 @@ def run_experiment(
     *,
     http_fn: Callable[..., Any] | None = None,
     timeout: float = 15.0,
+    session: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run the planned request and keep the raw answer.
 
@@ -159,12 +160,23 @@ def run_experiment(
     (``capability_probe_executor._http_request`` by default), so tests can drive the
     loop without a network and production uses the same executor the deterministic
     probes already use.
+
+    ``session`` is the platform's recorded browser session for the plan's origin (the
+    same one the deterministic Web probe binds).  The answer carries back whether it
+    ran authenticated, because an answer read through a login gate is the gate's
+    behaviour, not the unit's: measured 2026-09-18, an experiment whose planned URL sat
+    behind a login gate recorded the gate's own login page with ``ok: true``.
     """
 
     if not plan.get("ok"):
         return {"ok": False, "reason": plan.get("reason") or "plan_not_runnable"}
     if http_fn is None:
         from .capability_probe_executor import _http_request as http_fn  # noqa: PLC0415
+    session = session or {}
+    cookies = tuple(session.get("cookies") or ())
+    session_id = str(session.get("session_id") or "")
+    session_reason = str(session.get("reason") or "")
+    session_state = "authenticated" if session_id else "unauthenticated"
     data = plan.get("data") or None
     try:
         status, _headers, _cookies, body = http_fn(
@@ -172,6 +184,7 @@ def run_experiment(
             data=data or None,
             method=str(plan["method"]),
             timeout=timeout,
+            cookie_jar=_cookie_jar(cookies) if cookies else None,
         )
     except Exception as exc:  # noqa: BLE001 - a failed experiment is an observation too
         return {
@@ -179,6 +192,8 @@ def run_experiment(
             "reason": f"request_failed:{type(exc).__name__}",
             "url": str(plan.get("url") or ""),
             "method": str(plan.get("method") or ""),
+            "session_state": session_state,
+            "session_reason": session_reason,
         }
     text = str(body or "")
     return {
@@ -190,7 +205,40 @@ def run_experiment(
         "body_chars": len(text),
         "observation": text[:OBSERVATION_CHARS],
         "truncated": len(text) > OBSERVATION_CHARS,
+        "session_state": session_state,
+        "session_id": session_id,
+        "session_reason": session_reason,
     }
+
+
+def _cookie_jar(cookies: Sequence[tuple[str, str]]) -> Any:
+    """A cookie jar carrying the recorded session's cookies into one request."""
+
+    import http.cookiejar  # noqa: PLC0415 - only needed when a session exists
+
+    jar = http.cookiejar.CookieJar()
+    for name, value in cookies:
+        jar.set_cookie(
+            http.cookiejar.Cookie(
+                version=0,
+                name=str(name),
+                value=str(value),
+                port=None,
+                port_specified=False,
+                domain="",
+                domain_specified=False,
+                domain_initial_dot=False,
+                path="/",
+                path_specified=True,
+                secure=False,
+                expires=None,
+                discard=True,
+                comment=None,
+                comment_url=None,
+                rest={},
+            )
+        )
+    return jar
 
 
 def record_experiment(
@@ -238,6 +286,12 @@ def record_experiment(
                 "body_chars": observation.get("body_chars"),
                 "truncated": bool(observation.get("truncated")),
                 "excerpt": str(observation.get("observation") or "")[:OBSERVATION_CHARS],
+                # C57: which session produced this answer.  An answer read through the
+                # login gate is the gate's behaviour, and saying so structurally keeps
+                # "we saw the login page" from being read as "we saw the target".
+                "session_state": str(observation.get("session_state") or ""),
+                "session_id": str(observation.get("session_id") or ""),
+                "session_reason": str(observation.get("session_reason") or ""),
             },
             "evidence_refs": [evidence_ref],
         },

@@ -17,7 +17,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contr
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
-from netsec_control_plane.app_helpers import web_probe_session_binding  # noqa: E402
+from netsec_control_plane.app_helpers import (  # noqa: E402
+    session_binding_for_origin,
+    web_probe_session_binding,
+)
 from netsec_v2_contracts import Asset, AssetStatus, AssetType  # noqa: E402
 
 
@@ -88,3 +91,37 @@ def test_non_url_assets_report_that_no_session_applies() -> None:
     )
     assert binding["cookies"] == ()
     assert binding["reason"] == "no URL asset in this probe batch"
+
+
+def test_one_origin_resolves_through_the_same_helper_the_batch_uses() -> None:
+    """C57: an obligation experiment and the deterministic probe must not disagree.
+
+    The experiment binds the session for the single origin it is about to request; if
+    that were a second lookup, one caller could crawl with cookies while the other read
+    the login page back as the unit's own behaviour.
+    """
+
+    store = _store((_session("http://app.test:8080/login.php", cookies={"PHPSESSID": "abc"}),))
+
+    direct = session_binding_for_origin("eng-1", "http://app.test:8080", browser_session_store=store)
+    batched = web_probe_session_binding(
+        "eng-1", (_asset(AssetType.URL, "http://app.test:8080/"),), browser_session_store=store
+    )
+
+    assert direct == batched
+    assert direct["session_id"] == "browser_deadbeef"
+    assert direct["cookies"] == (("PHPSESSID", "abc"),)
+
+
+def test_a_missing_store_is_reported_by_name_for_one_origin() -> None:
+    binding = session_binding_for_origin(
+        "eng-1", "http://app.test:8080", browser_session_store=None
+    )
+    assert binding["session_id"] == ""
+    assert binding["reason"] == "browser session store is unavailable"
+    assert binding["origin"] == "http://app.test:8080"
+
+    unmatched = session_binding_for_origin(
+        "eng-1", "http://app.test:8080", browser_session_store=_store(())
+    )
+    assert unmatched["reason"] == "no recorded browser session with cookies matches this target"

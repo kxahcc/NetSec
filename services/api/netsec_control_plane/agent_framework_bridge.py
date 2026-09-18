@@ -1050,6 +1050,7 @@ def run_engagement_agent_graph(
     obligation_verdict_fn: (
         Callable[[Mapping[str, Any], Sequence[Mapping[str, Any]]], Any] | None
     ) = None,
+    browser_session_store: Any = None,
 ) -> EngagementAgentGraphRunResponse:
     """Run one graph generation for an engagement."""
     if request.handler_mode == "production_plan":
@@ -1091,6 +1092,7 @@ def run_engagement_agent_graph(
             hypothesis_hook=hypothesis_proposer_fn,
             experiment_hook=obligation_experiment_fn,
             verdict_hook=obligation_verdict_fn,
+            session_store=browser_session_store,
             handoff_fn=host_handoff_fn,
             actor=request.actor_id,
             reason=request.reason,
@@ -1318,6 +1320,7 @@ def _prove_obligation_by_experiment(
     engagement_id: str,
     obligation: Mapping[str, Any],
     model_hook: Callable[[Mapping[str, Any]], Any] | None,
+    session_store: Any = None,
     actor: str,
 ) -> dict[str, Any]:
     """One bounded experiment for one obligation, planned by the model.
@@ -1325,11 +1328,23 @@ def _prove_obligation_by_experiment(
     The reading always says what happened: what was planned (or why planning failed),
     what came back, and the evidence reference the judge can cite.  A plan that cannot
     be run leaves that reason behind instead of an empty result.
+
+    The request runs with the platform's recorded session for the unit's origin when
+    there is one, and the reading says which session produced the answer either way.
     """
 
     from .obligation_prove import plan_experiment, record_experiment, run_experiment
 
-    plan = plan_experiment(model_hook=model_hook, obligation=obligation)
+    session = _session_for_obligation_unit(
+        store=store,
+        engagement_id=engagement_id,
+        obligation=obligation,
+        session_store=session_store,
+    )
+    plan = plan_experiment(
+        model_hook=model_hook,
+        obligation={**dict(obligation), "session_state": _session_state_line(session)},
+    )
     reading: dict[str, Any] = {
         "obligation_id": str(obligation.get("obligation_id") or ""),
         "planned": bool(plan.get("ok")),
@@ -1340,10 +1355,12 @@ def _prove_obligation_by_experiment(
         "expectation": str(plan.get("expectation") or ""),
         "attempts": plan.get("attempts"),
         "raw_answer": plan.get("raw_answer") or {},
+        "session_state": str(session.get("session_state") or ""),
+        "session_reason": str(session.get("reason") or ""),
     }
     if not plan.get("ok"):
         return reading
-    observation = run_experiment(plan)
+    observation = run_experiment(plan, session=session)
     reading.update(
         {
             "executed": bool(observation.get("ok")),
@@ -1366,6 +1383,54 @@ def _prove_obligation_by_experiment(
 
 #: The four terminal states a verdict may take -- the obligation ledger's own names.
 _VERDICT_STATUSES = ("accepted", "refuted", "inconclusive", "not_attempted")
+
+
+def _session_state_line(session: Mapping[str, Any]) -> str:
+    """The one line the model is told about the session its experiment will use."""
+
+    state = str(session.get("session_state") or "")
+    if not state:
+        return ""
+    reason = str(session.get("reason") or "")
+    return f"{state} ({reason})" if reason else state
+
+
+def _session_for_obligation_unit(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    obligation: Mapping[str, Any],
+    session_store: Any,
+) -> dict[str, Any]:
+    """The recorded session for the obligation's unit origin, or the reason there is none.
+
+    Same resolver the deterministic Web probe uses, so the two cannot disagree about
+    whether an origin is authenticated.  An experiment run without a session is not a
+    failure: it is an unauthenticated observation, and the reading says so.
+    """
+
+    from netsec_v2_contracts.endpoints import endpoint_origin  # noqa: PLC0415
+
+    from .obligation_prove import obligation_unit  # noqa: PLC0415
+
+    unit = obligation_unit(obligation)
+    origin = endpoint_origin(unit) if unit else ""
+    if not origin:
+        return {
+            "cookies": (),
+            "headers": (),
+            "session_id": "",
+            "origin": "",
+            "reason": "the unit is not a URL, so no browser session applies",
+            "session_state": "not_applicable",
+        }
+    from .app_helpers import session_binding_for_origin  # noqa: PLC0415
+
+    binding = session_binding_for_origin(
+        engagement_id, origin, browser_session_store=session_store
+    )
+    binding["session_state"] = "authenticated" if binding.get("session_id") else "unauthenticated"
+    return binding
 
 #: How many verdict attempts one obligation may collect before the platform records the
 #: gap as its terminal state.  This is a *backstop*, not a fixed number of retries: the
@@ -1741,6 +1806,7 @@ def _with_obligation_roles(
     hypothesis_hook: Callable[[Mapping[str, Any]], Any] | None = None,
     experiment_hook: Callable[[Mapping[str, Any]], Any] | None = None,
     verdict_hook: Callable[[Mapping[str, Any], Sequence[Mapping[str, Any]]], Any] | None = None,
+    session_store: Any = None,
     handoff_fn: Callable[[tuple[str, ...], str, str], tuple[str, ...]] | None = None,
     actor: str = "agent_worker",
     reason: str = "",
@@ -1872,6 +1938,7 @@ def _with_obligation_roles(
                 engagement_id=engagement_id,
                 obligation=record.to_payload(),
                 model_hook=experiment_hook,
+                session_store=session_store,
                 actor=actor,
             )
             lane_patch["metadata"]["obligation_experiment"] = experiment

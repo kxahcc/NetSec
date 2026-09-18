@@ -2369,6 +2369,77 @@ def _missing_web_retry_tools(profile: WebSurfaceProbeProfile) -> tuple[str, ...]
     return tuple(sorted(binary for binary in required if not availability.get(binary, False)))
 
 
+def session_binding_for_origin(
+    engagement_id: str,
+    origin: str,
+    *,
+    browser_session_store: Any,
+) -> dict[str, Any]:
+    """The recorded browser session that matches one origin, or why there is none.
+
+    One resolver for both callers: the deterministic Web surface probe binds a
+    session for a *batch* of assets, and an obligation experiment binds one for the
+    single unit it is about to request.  Two lookups would be two answers to "is this
+    origin authenticated", and a login-wall target is exactly where the two would
+    disagree -- one crawling with cookies while the other reads the login page back
+    as if it were the target's own behaviour.  Measured 2026-09-18: an experiment
+    whose planned URL sat behind a login gate recorded the gate's own login page (1523
+    bytes) with ``ok: true``, so "the class is absent" and "we never reached the unit"
+    were indistinguishable in the reading.
+
+    ``cookies``/``headers`` are ``(name, value)`` tuples so the result stays hashable.
+    """
+
+    origin = str(origin or "").strip()
+    if not origin:
+        return {
+            "cookies": (),
+            "headers": (),
+            "session_id": "",
+            "origin": "",
+            "reason": "no origin to bind a session to",
+        }
+    if browser_session_store is None:
+        return {
+            "cookies": (),
+            "headers": (),
+            "session_id": "",
+            "origin": origin,
+            "reason": "browser session store is unavailable",
+        }
+    try:
+        sessions = browser_session_store.list(engagement_id)
+    except Exception as exc:  # noqa: BLE001 - session lookup must not fail the probe
+        return {
+            "cookies": (),
+            "headers": (),
+            "session_id": "",
+            "origin": origin,
+            "reason": f"browser session lookup failed: {exc}",
+        }
+    for session in sessions:
+        session_origin = endpoint_origin(str(getattr(session, "target", "") or ""))
+        cookies = dict(getattr(session, "cookies", {}) or {})
+        if session_origin and session_origin == origin and cookies:
+            return {
+                "cookies": tuple((str(name), str(value)) for name, value in cookies.items()),
+                "headers": tuple(
+                    (str(name), str(value))
+                    for name, value in (getattr(session, "headers", {}) or {}).items()
+                ),
+                "session_id": str(getattr(session, "session_id", "") or ""),
+                "origin": origin,
+                "reason": "",
+            }
+    return {
+        "cookies": (),
+        "headers": (),
+        "session_id": "",
+        "origin": origin,
+        "reason": "no recorded browser session with cookies matches this target",
+    }
+
+
 def web_probe_session_binding(
     engagement_id: str,
     assets: Sequence[Asset],
@@ -2403,44 +2474,25 @@ def web_probe_session_binding(
             "origin": "",
             "reason": "no URL asset in this probe batch",
         }
-    if browser_session_store is None:
-        return {
-            "cookies": (),
-            "headers": (),
-            "session_id": "",
-            "origin": "",
-            "reason": "browser session store is unavailable",
-        }
-    try:
-        sessions = browser_session_store.list(engagement_id)
-    except Exception as exc:  # noqa: BLE001 - session lookup must not fail the probe
-        return {
-            "cookies": (),
-            "headers": (),
-            "session_id": "",
-            "origin": "",
-            "reason": f"browser session lookup failed: {exc}",
-        }
-    for session in sessions:
-        origin = endpoint_origin(str(getattr(session, "target", "") or ""))
-        cookies = dict(getattr(session, "cookies", {}) or {})
-        if origin and origin in url_origins and cookies:
-            return {
-                "cookies": tuple((str(name), str(value)) for name, value in cookies.items()),
-                "headers": tuple(
-                    (str(name), str(value))
-                    for name, value in (getattr(session, "headers", {}) or {}).items()
-                ),
-                "session_id": str(getattr(session, "session_id", "") or ""),
-                "origin": origin,
-                "reason": "",
-            }
+    unmatched = "no recorded browser session with cookies matches this target"
+    reason = unmatched
+    for origin in sorted(url_origins):
+        binding = session_binding_for_origin(
+            engagement_id, origin, browser_session_store=browser_session_store
+        )
+        if binding["session_id"]:
+            return binding
+        if binding["reason"] and binding["reason"] != unmatched:
+            # A store that is missing or erroring is a different fact from "no
+            # session matches", and the caller records it by name.
+            reason = str(binding["reason"])
+            break
     return {
         "cookies": (),
         "headers": (),
         "session_id": "",
         "origin": sorted(url_origins)[0],
-        "reason": "no recorded browser session with cookies matches this target",
+        "reason": reason,
     }
 
 def _commands_for_tool_readiness(profile: WebSurfaceProbeProfile) -> tuple[WebSurfaceProbeCommand, ...]:
@@ -13968,6 +14020,7 @@ def _build_llm_obligation_experiment_from_model_config(
         prompt = obligation_experiment_prompt(
             unit=unit,
             claim_class=claim_class,
+            session_state=str(obligation.get("session_state") or ""),
             previous_answer=obligation.get("previous_answer"),
             validation_error=str(obligation.get("validation_error") or ""),
         )
@@ -13984,6 +14037,7 @@ def obligation_experiment_prompt(
     *,
     unit: str,
     claim_class: str,
+    session_state: str = "",
     previous_answer: Any = None,
     validation_error: str = "",
 ) -> str:
@@ -14006,6 +14060,18 @@ def obligation_experiment_prompt(
         f"unit: {unit}",
         f"class: {claim_class}",
     ]
+    if session_state:
+        # The platform knows whether it holds a session for this origin; saying so is
+        # what stops a login page from being read as the unit's own answer.  The model
+        # still chooses the request -- it just cannot mistake the gate for the target.
+        parts.append(f"session: {session_state}")
+        if session_state.startswith("unauthenticated"):
+            parts.append(
+                "No session is available for this origin: a login page, a redirect to "
+                "login, or a 401 returned here is the gate answering, not the unit's own "
+                "behaviour. If the class can only be reached behind the gate, say so in "
+                "the expectation instead of planning a request that reads the gate back."
+            )
     if previous_answer is not None or validation_error:
         parts.extend(
             [
