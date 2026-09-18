@@ -438,13 +438,43 @@ function modelCallSummary(event: AgentEvent, L: Localizer): string {
   return [route, summary || error, metrics].filter(Boolean).join(" · ") || eventTypeLabel(event.event_type, L);
 }
 
+/**
+ * A tool's own output is often a JSON document, and printed raw it reads as noise in the
+ * status line.  Measured on a real run, the latest tool summary began
+ * `{ "type": "skill_search_result", "results": [ { "kind": "agent_skill_catalog_entry_v2"`,
+ * which is the "garbled latest tool" an operator reported.  Known shapes become one
+ * sentence; an unknown one shows its most readable field, never the whole document.
+ */
+function humanToolSummary(text: string, L: Localizer): string {
+  const raw = String(text || "").trim();
+  if (!raw.startsWith("{") && !raw.startsWith("[")) return raw;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) return L("generated.toolSummaryItems", { count: parsed.length });
+    const body = parsed as Record<string, unknown>;
+    if (Array.isArray(body.results)) {
+      return L("generated.toolSummaryItems", { count: (body.results as unknown[]).length });
+    }
+    for (const key of ["message", "summary", "detail", "error", "reason", "status"]) {
+      const value = body[key];
+      if (typeof value === "string" && value.trim()) return compact(value.trim(), 120);
+    }
+    return L("generated.toolSummaryStructured");
+  } catch {
+    return compact(raw, 120);
+  }
+}
+
 function toolCallSummary(event: AgentEvent, L: Localizer): string {
   const payload = event.payload || {};
   const metadata = payload.metadata && typeof payload.metadata === "object"
     ? payload.metadata as Record<string, unknown>
     : {};
   const tool = cleanText(String(payload.tool_id || L("generated.tool")));
-  const summary = sanitizeMainCopy(cleanText(String(payload.summary || payload.error_message || "")));
+  const summary = humanToolSummary(
+    sanitizeMainCopy(cleanText(String(payload.summary || payload.error_message || ""))),
+    L,
+  );
   const duration = Number(payload.duration_ms || 0);
   const lifecycleStatus = event.event_type.replace("agent_runtime.tool_call_", "");
   const command = sanitizeMainCopy(commandText(metadata.command) || commandText(metadata.requested_command));
