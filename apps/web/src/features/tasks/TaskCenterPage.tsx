@@ -73,6 +73,11 @@ interface TaskCenterPageProps {
   onPauseSession: () => Promise<unknown> | unknown;
   onContinueSession: () => Promise<unknown> | unknown;
   onForkSession: (taskId?: string) => Promise<unknown> | unknown;
+  /** Pause or continue one mission's own session (the card never guesses which). */
+  onControlMissionSession: (
+    mission: Mission,
+    action: "pause" | "continue",
+  ) => Promise<unknown> | unknown;
   runAction: RunAction;
   shortStatusLabel: (status?: string) => string;
   sessionCockpitProps: SessionCockpitCardProps;
@@ -109,6 +114,7 @@ export function TaskCenterPage({
   onPauseSession,
   onContinueSession,
   onForkSession,
+  onControlMissionSession,
   runAction,
   shortStatusLabel,
   sessionCockpitProps,
@@ -478,6 +484,35 @@ export function TaskCenterPage({
                                 <Button icon={<EditOutlined />} onClick={() => handleRenameMission(mission)}>
                                   {L("generated.renameConversation")}
                                 </Button>
+                                {(() => {
+                                  // The card pauses or continues *its own* session -- the same
+                                  // action as the right-rail control and the composer button.
+                                  // A finished mission has nothing to pause, so the control stays
+                                  // visible and disabled rather than disappearing.
+                                  const status = String(mission.status || "").toLowerCase();
+                                  const pausable = ["running", "waiting_user"].includes(status);
+                                  const resumable = status === "paused";
+                                  return (
+                                    <Button
+                                      icon={resumable ? <PlayCircleOutlined /> : <PauseOutlined />}
+                                      disabled={!pausable && !resumable}
+                                      onClick={() =>
+                                        runAction(
+                                          () =>
+                                            onControlMissionSession(
+                                              mission,
+                                              resumable ? "continue" : "pause",
+                                            ),
+                                          resumable
+                                            ? L("generated.continueMissionFailed")
+                                            : L("generated.pauseMissionFailed"),
+                                        )
+                                      }
+                                    >
+                                      {resumable ? L("generated.resume") : L("generated.pause")}
+                                    </Button>
+                                  );
+                                })()}
                                 <Button danger icon={<DeleteOutlined />} onClick={() => handleArchiveMission(mission)}>
                                   {L("generated.deleteConversation")}
                                 </Button>

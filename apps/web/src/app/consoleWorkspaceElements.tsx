@@ -383,6 +383,23 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         onPauseSession={() => ctx.controlSelectedRuntimeSession("pause")}
         onContinueSession={() => ctx.controlSelectedRuntimeSession("continue")}
         onForkSession={(taskId) => ctx.controlSelectedRuntimeSession("fork", taskId)}
+        // A mission card pauses or continues *its own* session: the id is resolved here,
+        // where the runtime snapshot lives, so the card never has to know the id format
+        // and the action can never land on whichever session happens to be selected.
+        onControlMissionSession={(mission, action) => {
+          const conversationId = String(mission.primary_conversation_id || "");
+          const session = (ctx.agentRuntime?.sessions || []).find(
+            (item) =>
+              item.conversation_id === conversationId ||
+              item.session_id === conversationId,
+          );
+          if (!session) {
+            return Promise.reject(
+              new Error(`no runtime session is bound to mission ${mission.mission_id}`),
+            );
+          }
+          return ctx.controlSelectedRuntimeSession(action, "", "", session.session_id);
+        }}
         runAction={runAction}
         shortStatusLabel={ctx.shortStatusLabel}
         sessionCockpitProps={{

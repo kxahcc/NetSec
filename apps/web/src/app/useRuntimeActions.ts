@@ -551,9 +551,14 @@ export function useRuntimeActions({
     action: "pause" | "continue" | "fork",
     sourceTaskIdOverride = "",
     operatorMessage = "",
+    sessionIdOverride = "",
   ) {
     const engagementId = requireEngagement();
-    const session = requireSelectedRuntimeSession();
+    // A caller that knows which session it means (a mission card pauses *its* session, not
+    // whichever one happens to be selected) passes the id; the rest keep the old behaviour.
+    const session = sessionIdOverride
+      ? { ...requireSelectedRuntimeSession(), session_id: sessionIdOverride }
+      : requireSelectedRuntimeSession();
     const body = buildRuntimeSessionControlRequest({
       action,
       sourceTaskIdOverride,
