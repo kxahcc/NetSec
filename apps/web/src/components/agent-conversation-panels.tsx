@@ -27,6 +27,7 @@ import {
   eventTypeLabel,
   evidenceVerificationText,
   formatTime,
+  sanitizeConversationText,
   journeyStageIndex,
   nextActionLabel,
   operationLabel,
@@ -652,14 +653,29 @@ function AgentTurnCard({ turn, presentation, L }: { turn: ConversationTurnView; 
       {presentation.toolCalls.length || toolTurn?.tool_result_envelopes?.length ? (
         <AdvancedSection title={`${presentation.toolCalls.length} ${L("generated.tools.d0cfd990")}`} className="agent-tools compact-advanced">
           <div className="agent-tool-list">
-            {presentation.toolCalls.slice(0, 12).map((call, index) => (
-              <div className="agent-tool-row" key={`${turn.id}-tool-${index}`}>
-                <Badge tone={toolStatus(call) === "failed" ? "warn" : "neutral"}>
-                  {toolDisplayName(toolName(call) || "", L) || L("generated.tool")}
-                </Badge>
-                <span>{compact(toolInputSummary(call) || toolOutputSummary(call) || toolCommand(call) || "", 84)}</span>
-              </div>
-            ))}
+            {presentation.toolCalls.slice(0, 12).map((call, index) => {
+              // One line per call, so it has to be a *summary*: a tool whose tail is a JSON
+              // body was printed as `{"type": "skill_search_result", …` (measured 2026-09-19:
+              // 32 of the strings on this row were truncated with no way to read the rest, and
+              // one was a raw payload).  Sanitise first, then keep the whole value in the
+              // title so hovering shows what the line cut off.
+              const summary =
+                [
+                  toolInputSummary(call),
+                  sanitizeConversationText(toolOutputSummary(call)),
+                  toolCommand(call),
+                ]
+                  .map((value) => sanitizeConversationText(String(value || "")))
+                  .find((value) => value.trim()) || "";
+              return (
+                <div className="agent-tool-row" key={`${turn.id}-tool-${index}`}>
+                  <Badge tone={toolStatus(call) === "failed" ? "warn" : "neutral"}>
+                    {toolDisplayName(toolName(call) || "", L) || L("generated.tool")}
+                  </Badge>
+                  <span title={summary || undefined}>{compact(summary, 84)}</span>
+                </div>
+              );
+            })}
           </div>
           {toolTurn ? <ToolTurnDetails turn={toolTurn} L={L} /> : null}
         </AdvancedSection>
