@@ -22,7 +22,11 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # added after this guard was written), so it is a drift alarm, not a contract.
 # F80 added the form-login action (`/engagements/{id}/web-login:attempt`): a new
 # product capability, so the drift alarm moves with it.
-_EXPECTED_ROUTE_COUNT = 414
+# The obligation ledger projection (`/engagements/{id}/obligations`) was added
+# when the disposal view became the ledger, and the alarm was left behind: this
+# test was red on HEAD from that commit on, unseen because only related subsets
+# were run.  Moving an alarm is a deliberate act, which is the whole point of it.
+_EXPECTED_ROUTE_COUNT = 415
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure
@@ -40,6 +44,8 @@ _CRITICAL_PATHS = (
     "/action-requests/{action_request_id}:decide",
     # F80: the only way a login wall gets a session the crawler can reuse.
     "/engagements/{engagement_id}/web-login:attempt",
+    # The disposal view's one source: the recorded obligation ledger.
+    "/engagements/{engagement_id}/obligations",
 )
 
 
