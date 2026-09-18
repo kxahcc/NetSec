@@ -219,6 +219,30 @@ def _run_passive_discovery_core(
     )
 
 
+def _frozen_mission_coverage(events: tuple[Any, ...], mission_id: str) -> dict[str, Any] | None:
+    """The last coverage snapshot written for this mission, if it has one.
+
+    A snapshot is written once when the mission's graph run stops for good
+    (``mission.coverage_snapshot.recorded``), so the reading a finished mission publishes is
+    the reading it had when it finished -- not whatever its sibling lane has recorded since.
+    """
+
+    wanted = str(mission_id or "").strip()
+    if not wanted:
+        return None
+    latest: dict[str, Any] | None = None
+    for event in events or ():
+        if str(getattr(event, "event_type", "") or "") != "mission.coverage_snapshot.recorded":
+            continue
+        payload = getattr(event, "payload", None)
+        if not isinstance(payload, dict):
+            continue
+        owner = str(payload.get("mission_id") or getattr(event, "mission_id", "") or "")
+        if owner == wanted:
+            latest = payload
+    return latest
+
+
 def register_engagement_misc_routes(
     app: Any,
     *,
@@ -1077,13 +1101,11 @@ def register_engagement_misc_routes(
         from .obligation_projection import obligation_projection
         from .recon_ratings import minimal_profile_from_assessment, summarize_recon_deliverable
 
-        events = events_of_mission(
-            tuple(active_store.list_recent_events(engagement_id, limit=5000)),
-            mission_id,
-        )
+        all_events = tuple(active_store.list_recent_events(engagement_id, limit=5000))
+        events = events_of_mission(all_events, mission_id)
         ledger = obligation_ledger_from_events(events)
         scope = active_store.get_engagement(engagement_id).scope_snapshot
-        return obligation_projection(
+        projection = obligation_projection(
             ledger,
             engagement_id=engagement_id,
             event_count=len(events),
@@ -1098,6 +1120,20 @@ def register_engagement_misc_routes(
                 ),
             ),
         )
+        # A mission that has stopped working has a reading of its own, frozen when it stopped:
+        # live numbers keep moving as a sibling lane records more, and a completed mission
+        # whose coverage changes after the fact is a variance source, not a measurement.
+        frozen = _frozen_mission_coverage(all_events, mission_id)
+        if frozen:
+            return {
+                **projection,
+                "summary": frozen.get("summary") or projection.get("summary"),
+                "frozen": True,
+                "frozen_at": str(frozen.get("frozen_at") or ""),
+                "frozen_graph_run_id": str(frozen.get("graph_run_id") or ""),
+                "frozen_gaps": list(frozen.get("gaps") or ()),
+            }
+        return projection
     @app.get("/engagements/{engagement_id}/channel-graph")
     def channel_graph_snapshot(engagement_id: str) -> dict[str, Any]:
         active_store.get_engagement(engagement_id)

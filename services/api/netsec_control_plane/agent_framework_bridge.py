@@ -3945,7 +3945,7 @@ def append_engagement_agent_graph_run_event(
     handler_mode: Literal["binding", "production_plan"] | None = None,
 ) -> AgentEvent:
     runtime_trace = _graph_run_runtime_trace(graph_run)
-    return store.append_event(
+    event = store.append_event(
         engagement_id,
         event_type=event_type,
         actor=actor,
@@ -4026,6 +4026,13 @@ def append_engagement_agent_graph_run_event(
         },
         run_id=graph_run.final_state.host_run_ids[0] if len(graph_run.final_state.host_run_ids) == 1 else None,
     )
+    _freeze_mission_coverage_once(
+        store,
+        engagement_id,
+        graph_run=graph_run,
+        event_type=event_type,
+    )
+    return event
 
 
 def build_engagement_agent_graph_run_history(
@@ -4051,6 +4058,55 @@ def build_engagement_agent_graph_run_history(
             "latest_run_id": latest.run_id if latest else "",
             "latest_pending_interrupt_count": len(latest.pending_interrupt_ids) if latest else 0,
         },
+    )
+
+
+def _freeze_mission_coverage_once(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    *,
+    graph_run: AgentGraphRunResponse,
+    event_type: str,
+) -> None:
+    """Write one mission-coverage snapshot when a graph run stops for good.
+
+    Once per (mission, graph run): a second tick must not add a second snapshot, because two
+    snapshots of one fact is the same defect as two ledgers.  Dry runs and resumable statuses
+    (interrupted / blocked) do not freeze anything -- those missions are still working.
+    """
+
+    from .obligation_runtime import MISSION_COVERAGE_EVENT, mission_coverage_payload
+
+    if event_type != "agent_framework.graph_run" or graph_run.dry_run:
+        return
+    if str(graph_run.status) not in {"completed", "failed"}:
+        return
+    mission_id = str(graph_run.final_state.mission_id or "").strip()
+    graph_run_id = str(graph_run.final_state.graph_run_id or "").strip()
+    if not mission_id:
+        return
+    events = tuple(store.list_events(engagement_id))
+    already = any(
+        str(getattr(event, "event_type", "") or "") == MISSION_COVERAGE_EVENT
+        and str(getattr(event, "mission_id", "") or "") == mission_id
+        and str((getattr(event, "payload", None) or {}).get("graph_run_id") or "") == graph_run_id
+        for event in events
+    )
+    if already:
+        return
+    store.append_event(
+        engagement_id,
+        event_type=MISSION_COVERAGE_EVENT,
+        actor="control_plane",
+        mission_id=mission_id,
+        graph_run_id=graph_run_id or None,
+        payload=mission_coverage_payload(
+            engagement_id=engagement_id,
+            mission_id=mission_id,
+            graph_run_id=graph_run_id,
+            graph_run_status=str(graph_run.status),
+            events=events,
+        ),
     )
 
 

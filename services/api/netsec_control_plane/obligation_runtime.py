@@ -142,6 +142,56 @@ def obligation_ledger_from_events(events: Sequence[Any]) -> ObligationLedger:
     )
 
 
+#: One mission's coverage, frozen at the moment it stopped working.
+MISSION_COVERAGE_EVENT = "mission.coverage_snapshot.recorded"
+
+
+def mission_coverage_payload(
+    *,
+    engagement_id: str,
+    mission_id: str,
+    graph_run_id: str,
+    graph_run_status: str,
+    events: Sequence[Any],
+) -> dict[str, Any]:
+    """The mission's coverage as of the terminal transition, for the record.
+
+    A mission's coverage is derived from the engagement's live event log, so without a
+    snapshot a *finished* mission's numbers keep moving as its sibling lane records more --
+    the same mission reads 95% one day and 90% the next, and two runs cannot be compared.
+    One snapshot at the terminal transition is what makes "this mission: N accepted, M open"
+    a fact rather than a reading that depends on when somebody looked.
+
+    Live work is unaffected: an open mission still reads the live ledger, and the snapshot is
+    only ever written when the graph run reached a terminal status.
+    """
+
+    from datetime import datetime, timezone
+
+    ledger = obligation_ledger_from_events(events_of_mission(events, mission_id))
+    gaps = [
+        {
+            "obligation_id": record.obligation_id,
+            "status": record.status,
+            "class": record.key.claim_class,
+            "unit": record.key.unit_id,
+            "missing": list(record.missing),
+            "reason": record.reason,
+        }
+        for record in ledger.open_records()
+    ]
+    return {
+        "schema_version": "netsec.mission_coverage/1",
+        "engagement_id": engagement_id,
+        "mission_id": mission_id,
+        "graph_run_id": graph_run_id,
+        "graph_run_status": graph_run_status,
+        "summary": ledger.summarize(),
+        "gaps": gaps[:20],
+        "frozen_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 def events_of_mission(events: Sequence[Any], mission_id: str) -> tuple[Any, ...]:
     """The events whose obligations one mission owns: its own, plus the engagement's.
 
