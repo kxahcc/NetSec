@@ -105,6 +105,11 @@ _DEFAULT_REQUIRED_CATALOG_IDS = frozenset(
         "attack_chain_rollback",
         "test_identity_read",
         "test_identity_register",
+        # Reading this run's own recorded turns.  The prompt a worker sends is bounded by
+        # cost and drops its oldest turns, so without this the model cannot see what it
+        # already tried or which evidence ids it already produced.  It reads the platform's
+        # own record (no target contact), and every role needs it.
+        "run_history_search",
     }
 )
 
@@ -1914,8 +1919,13 @@ def _tool_group_for_registry_tool(tool_id: str, category: str) -> str:
            # of a login wall.  Planning is its own group; brute force stays
            # ``credential_attack``.
            (("credential_candidate_query", "credential_planning"), "credential_planning"),
-           (("credential", "hydra"), "credential_attack"),
+        (("credential", "hydra"), "credential_attack"),
         (("local_kali", "bash", "shell", "custom_probe"), "custom_probe"),
+        # Reading back what this run already did is a read of the platform's own record
+        # (like a knowledge lookup), not a probe against the target.  Without a rule it
+        # fell through to its category -- a group no role is allowed to use -- so the tool
+        # was dropped from every bucket and the Agent could not see its own history.
+        (("run_history", "execution_history"), "knowledge_lookup"),
     )
     for tokens, group in rules:
         if any(token in normalized for token in tokens):

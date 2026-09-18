@@ -1886,6 +1886,62 @@ class _PocToolMixin:
             request_arguments=arguments,
         )
 
+class _RunHistoryToolMixin:
+    def _call_run_history_search(self, arguments: dict[str, Any]) -> Any:
+        """Read the run's own recorded turns: what it tried, what it proved, what it cited.
+
+        The prompt the worker sends is bounded by cost, so the oldest turns are dropped once
+        it approaches the model's window.  Without this read the model could not see what it
+        had already done ("did I try this parameter?", "which evidence id did that read
+        produce?") and would either repeat itself or guess.  The rows come from the recorded
+        turns, so this is a read of one source, not a second transcript.
+        """
+
+        query = str(arguments.get("query") or "").strip()
+        node = str(arguments.get("node") or "").strip()
+        try:
+            limit = max(1, min(200, int(arguments.get("limit") or 20)))
+        except (TypeError, ValueError):
+            limit = 20
+        params = [f"limit={limit}"]
+        if query:
+            params.append(f"query={quote(query, safe='')}")
+        if node:
+            params.append(f"node={quote(node, safe='')}")
+        path = (
+            f"/engagements/{quote(self.config.engagement_id, safe='')}/agent-history?"
+            + "&".join(params)
+        )
+        try:
+            payload = self.client.get_json(path)
+        except Exception as exc:  # noqa: BLE001 - a failed read is a repairable observation
+            return self._synthetic_result(
+                tool_id="run_history_search",
+                status="failed",
+                summary=f"run_history_search failed: {type(exc).__name__}: {exc}",
+                stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                stderr=str(exc),
+                command=("control-plane", "agent-history", "search"),
+                request_arguments=arguments,
+            )
+        rows = payload.get("rows") if isinstance(payload, dict) else None
+        rows = rows if isinstance(rows, list) else []
+        return self._synthetic_result(
+            tool_id="run_history_search",
+            status="completed",
+            summary=(
+                f"{len(rows)} earlier turn(s) of this run matched"
+                + (f" query={query!r}" if query else "")
+                + (f" node={node!r}" if node else "")
+                + "."
+            ),
+            stdout={"count": len(rows), "rows": rows},
+            stderr="",
+            command=("control-plane", "agent-history", "search"),
+            request_arguments=arguments,
+        )
+
+
 class _CveToolMixin:
     def _call_cve_lookup(self, arguments: dict[str, Any]) -> Any:
         component = str(arguments.get("component") or "").strip()

@@ -1033,6 +1033,31 @@ def register_engagement_misc_routes(
             },
         )
         return SecretScanResponse(matches=matches, count=len(matches))
+
+    @app.get("/engagements/{engagement_id}/agent-history")
+    def engagement_agent_history(
+        engagement_id: str, query: str = "", node: str = "", limit: int = 20
+    ) -> dict[str, Any]:
+        """What this run has already done, in compact rows, for the Agent and the console.
+
+        The prompt a worker sends is bounded by cost: once it approaches the model's window
+        the oldest turns are dropped (``_bound_persisted_turns``), so a long run loses what it
+        already tried and what it already proved.  These rows are read from the same recorded
+        turns every other reader uses, so looking back costs a read of what already exists
+        instead of a second transcript that drifts from the first.
+        """
+
+        active_store.get_engagement(engagement_id)
+        from .app_helpers import _agent_history_rows
+
+        rows = _agent_history_rows(
+            active_store.list_recent_events(engagement_id, limit=5000),
+            query=query,
+            node=node,
+            limit=limit,
+        )
+        return {"engagement_id": engagement_id, "count": len(rows), "rows": rows}
+
     @app.get("/engagements/{engagement_id}/obligations")
     def engagement_obligations(engagement_id: str, mission_id: str = "") -> dict[str, Any]:
         """The obligation ledger as a read-only projection (C26/C52).

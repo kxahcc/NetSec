@@ -248,6 +248,9 @@ POC_TOOL_IDS = frozenset(
     }
 )
 CVE_TOOL_IDS = frozenset({"cve_lookup"})
+
+#: Tools that read the run's own recorded history rather than the target.
+HISTORY_TOOL_IDS = frozenset({"run_history_search"})
 GOVERNANCE_TOOL_IDS = frozenset(
     {
         "action_classify",

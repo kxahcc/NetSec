@@ -63,13 +63,14 @@ from .tool_capabilities import (
     stable_tool_catalog_enabled,
 )
 from .worker_pool_runner import UrlLibJsonHttpClient
-from .runner_tool_mixins import _Stage1PrioritisationToolMixin, _TestIdentityToolMixin, _AgentGraphToolMixin, _InteractionToolMixin, _AttackChainToolMixin, _KnowledgeToolMixin, _ToolInspectionMixin, _OnlineSearchMixin, _WebTrafficToolMixin, _BrowserSessionToolMixin, _PocToolMixin, _CveToolMixin, _GovernanceToolMixin, _SpaSnapshotToolMixin, _ZapToolMixin, _ApiContractToolMixin, _SelfBuiltToolMixin, _ExternalMcpToolMixin
+from .runner_tool_mixins import _Stage1PrioritisationToolMixin, _TestIdentityToolMixin, _AgentGraphToolMixin, _InteractionToolMixin, _AttackChainToolMixin, _KnowledgeToolMixin, _ToolInspectionMixin, _OnlineSearchMixin, _WebTrafficToolMixin, _BrowserSessionToolMixin, _PocToolMixin, _RunHistoryToolMixin, _CveToolMixin, _GovernanceToolMixin, _SpaSnapshotToolMixin, _ZapToolMixin, _ApiContractToolMixin, _SelfBuiltToolMixin, _ExternalMcpToolMixin
 from .runner_helpers import (
     AGENT_GRAPH_TOOL_IDS,
     API_CONTRACT_TOOL_IDS,
     ATTACK_CHAIN_TOOL_IDS,
     BROWSER_SESSION_TOOL_IDS,
     CVE_TOOL_IDS,
+    HISTORY_TOOL_IDS,
     GOVERNANCE_TOOL_IDS,
     INTERACTION_TOOL_IDS,
     MAX_ARTIFACT_READS,
@@ -3704,6 +3705,7 @@ class _TaskToolRuntime(
     _WebTrafficToolMixin,
     _BrowserSessionToolMixin,
     _PocToolMixin,
+    _RunHistoryToolMixin,
     _CveToolMixin,
     _GovernanceToolMixin,
     _SpaSnapshotToolMixin,
@@ -4101,6 +4103,8 @@ class _TaskToolRuntime(
             return self._call_poc_tool(tool_id, arguments)
         if tool_id in CVE_TOOL_IDS:
             return self._call_cve_lookup(arguments)
+        if tool_id in HISTORY_TOOL_IDS:
+            return self._call_run_history_search(arguments)
         if tool_id in GOVERNANCE_TOOL_IDS:
             return self._call_governance_tool(tool_id, arguments)
         if tool_id in SPA_SNAPSHOT_TOOL_IDS:
@@ -4185,6 +4189,8 @@ class _TaskToolRuntime(
                 return self._call_poc_tool(tool_id, arguments)
             if tool_id in CVE_TOOL_IDS:
                 return self._call_cve_lookup(arguments)
+            if tool_id in HISTORY_TOOL_IDS:
+                return self._call_run_history_search(arguments)
             if tool_id in GOVERNANCE_TOOL_IDS:
                 return self._call_governance_tool(tool_id, arguments)
             if tool_id in SPA_SNAPSHOT_TOOL_IDS:

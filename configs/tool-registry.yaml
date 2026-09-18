@@ -611,6 +611,24 @@ tools:
     output_parser: json_output_parser
     notes: Look up known CVE candidates for a fingerprinted component/version; known-vulnerable versions become high-priority validation channels.
 
+  - id: run_history_search
+    binary: netsec-control-plane
+    category: execution_history
+    # Reading back what this run already did is useful in every phase, so it is not
+    # phase-bounded at all (``all`` is the registry's "always" marker).
+    phases: [all]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 20
+    max_timeout_seconds: 60
+    input_schema:
+      query: optional_knowledge_query
+      node: optional_string
+      limit: optional_integer
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Look back at this run's own recorded turns (what was tried, what it proved, which evidence ids and artifacts came back). The prompt a worker sends is bounded by cost and drops its oldest turns, so this is how the Agent reads what it already did instead of repeating it. Rows come from the recorded turns -- one source, read-only.
+
   - id: action_classify
     binary: netsec-control-plane
     category: governance
