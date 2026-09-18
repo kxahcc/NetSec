@@ -75,3 +75,32 @@ def test_the_graph_state_is_the_ledger_not_a_stage_checklist() -> None:
     assert "terminal state" in joined
     # No stage vocabulary leaked back in as a state lane.
     assert not any("stage" in key for key in spec.state_contract)
+
+
+def test_the_described_shape_matches_the_declared_one() -> None:
+    """C71 (2026-09-18): the title said "seven edges" beside ten declared ones.
+
+    A description that states a different number than the structure next to it is a
+    reading somebody will later trust -- and ``/agent-framework`` published both in the
+    same response, so a reader had no way to tell which was current.  The seven-edge core
+    loop is real; the three extra edges keep an empty or unfinished ledger from looking
+    closed (``decide -> enumerate``, ``close -> decide``, ``close -> enumerate``), and the
+    title now says so.
+    """
+
+    spec = build_obligation_graph_spec()
+    declared = len(spec.edges)
+
+    assert declared == 10, "the shape changed; make the title and the docstring say the new number"
+    assert "seven-edge core" in spec.title, (
+        f"the title does not describe the shape next to it: {spec.title!r}"
+    )
+    # The three guards are the ones the title is talking about: each of them exists to keep
+    # "nothing enumerated / not finished" from being read as "closed".
+    guards = {
+        (edge.source, edge.target)
+        for edge in spec.edges
+        if (edge.source, edge.target)
+        in {("decide", "enumerate"), ("close", "decide"), ("close", "enumerate")}
+    }
+    assert len(guards) == 3

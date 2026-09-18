@@ -1,4 +1,4 @@
-"""The obligation graph: five roles, seven edges (the target orchestration).
+"""The obligation graph: five roles -- a seven-edge core loop plus three ledger guards.
 
 This spec is the replacement for the methodology pipeline.  The pipeline encoded
 *what a pentest does* as a fixed sequence of stages, so the model could only fill
@@ -6,6 +6,19 @@ in each stage's contract and the platform owned the strategy.  The obligation
 graph encodes *what must be decided* instead:
 
     enumerate -> decide <-> prove -> verify -> close
+
+That core loop is seven edges.  Three more exist so an *empty or unfinished* ledger can
+never look like a closed run (the distinction cost us a run: a graph that treated "no
+obligations" as "nothing to do" cycled ``decide -> enumerate`` until the caller's node
+budget ran out, ending on a timeout instead of on a reason):
+
+* ``decide -> enumerate`` -- nothing has been enumerated yet, so look, don't close;
+* ``close -> decide``     -- obligations remain open, so there is work to hand back;
+* ``close -> enumerate``  -- the ledger is still empty after a close attempt.
+
+The spec title and this docstring say ten edges because ``_edges()`` declares ten; a
+description that says a different number than the structure next to it is a reading
+somebody will later trust.
 
 * **enumerate** turns recorded observations into obligations (one unit x one
   class each), including the ones a hypothesis proposes;
@@ -50,7 +63,7 @@ def build_obligation_graph_spec() -> AgentGraphSpec:
     return ensure_graph_spec_valid(
         AgentGraphSpec(
             graph_id="netsec-v2-obligation-graph",
-            title="NetSec V2 Obligation Graph (five roles, seven edges)",
+            title="NetSec V2 Obligation Graph (five roles; seven-edge core + three ledger guards)",
             entrypoint=ENUMERATE,
             terminal_nodes=(CLOSE,),
             state_contract={
