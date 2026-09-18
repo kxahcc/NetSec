@@ -77,8 +77,10 @@ if (!/readings\.raw/.test(component)) {
 if (!/<Table/.test(component)) {
   failures.push("the raw readings must render as a table");
 }
-if (!/showSizeChanger/.test(component) || !/pageSize/.test(component)) {
-  failures.push("the raw readings table must be paged");
+// Paging comes from the shared hook (product/table-paging), which is the only pager that
+// can actually change its page size -- see scripts/check-table-paging.mjs.
+if (!/usePaging\(/.test(component)) {
+  failures.push("the raw readings table must take its paging from product/table-paging");
 }
 if (/className="report-readings-raw"/.test(component)) {
   failures.push("the raw readings went back to a list; it must stay a paged table");

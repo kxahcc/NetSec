@@ -19,6 +19,7 @@ import type { ColumnsType } from "antd/es/table";
 
 import { AdvancedSection } from "./product-workspace";
 import { useI18n } from "../i18n";
+import { usePaging } from "../product/table-paging";
 
 type MetricValue = string | number | boolean;
 type Metrics = Record<string, MetricValue>;
@@ -235,6 +236,7 @@ export function ReportReadings({
 }) {
   const { L } = useI18n();
   const [rawQuery, setRawQuery] = useState("");
+  const rawPaging = usePaging(20, (count) => L("readings.raw.total", { count }));
 
   /** The source line, in the operator's language, without inventing a timestamp. */
   const sourceLabel = source === "live" ? L("readings.source.live") : L("readings.source.report");
@@ -310,11 +312,7 @@ export function ReportReadings({
             rowKey="key"
             columns={rawColumns}
             dataSource={rawRows}
-            pagination={{
-              pageSize: 20,
-              showSizeChanger: true,
-              showTotal: (count) => L("readings.raw.total", { count }),
-            }}
+            pagination={rawPaging.pagination}
             locale={{ emptyText: L("readings.raw.noMatch") }}
           />
         </AdvancedSection>

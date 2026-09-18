@@ -20,6 +20,7 @@ import type { ColumnsType } from "antd/es/table";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import { netsecQueryKeys } from "../product/query-keys";
+import { usePaging } from "../product/table-paging";
 import { Panel } from "./ui";
 import {
   OBLIGATION_ORIGIN_ORDER,
@@ -69,6 +70,7 @@ export function ObligationBoard({
   const { L } = useI18n();
   const [selected, setSelected] = useState<ObligationRow | null>(null);
   const [query, setQuery] = useState("");
+  const paging = usePaging();
   const enabled = Boolean(engagementId);
   const { data, error, isLoading, refetch } = useQuery({
     queryKey: netsecQueryKeys.engagement.obligations(engagementId || "none"),
@@ -276,7 +278,7 @@ export function ObligationBoard({
         // scroll container the last two columns (Evidence, the detail button) fell off the
         // right edge with no way to reach them.
         scroll={{ x: 1080 }}
-        pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (count) => `${count}` }}
+        pagination={paging.pagination}
         locale={{ emptyText: <Empty description={L("obligations.empty")} /> }}
       />
       {selected ? (

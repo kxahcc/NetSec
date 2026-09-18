@@ -43,6 +43,7 @@ import remarkGfm from "remark-gfm";
 import { api } from "../../api";
 import { useI18n } from "../../i18n";
 import { netsecQueryKeys } from "../../product/query-keys";
+import { usePaging } from "../../product/table-paging";
 import type {
   KnowledgeDocumentDetailResponse,
   KnowledgeDocumentListResponse,
@@ -79,6 +80,10 @@ type PurgeTarget = {
 };
 
 export function KnowledgeDocumentWorkspace() {
+  // Both reconciliation tables are short lists: they page, and they do not offer a size
+  // chooser they cannot honour.
+  const orphanPaging = usePaging(6, undefined, { showSizeChanger: false });
+  const gcPaging = usePaging(8, undefined, { showSizeChanger: false });
   const DOCUMENT_PAGE_SIZE = 50;
   const { t } = useI18n();
   const { message, modal } = App.useApp();
@@ -761,7 +766,7 @@ export function KnowledgeDocumentWorkspace() {
           <Table<KnowledgeCatalogOrphanRecord>
             rowKey="source_id"
             size="small"
-            pagination={{ pageSize: 6, hideOnSinglePage: true }}
+            pagination={orphanPaging.pagination}
             dataSource={reconciliationQuery.data.orphan_sources}
             scroll={{ x: 720 }}
             columns={[
@@ -927,7 +932,7 @@ export function KnowledgeDocumentWorkspace() {
           size="small"
           loading={objectGcPreviewQuery.isLoading}
           dataSource={objectGcPreviewQuery.data?.candidates || []}
-          pagination={{ pageSize: 8, hideOnSinglePage: true }}
+          pagination={gcPaging.pagination}
           scroll={{ x: 760 }}
           rowSelection={{
             selectedRowKeys: gcSelectedUris,

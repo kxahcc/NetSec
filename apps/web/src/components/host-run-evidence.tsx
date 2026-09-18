@@ -16,6 +16,7 @@ import type { ColumnsType } from "antd/es/table";
 import { useI18n } from "../i18n";
 import { AdvancedSection } from "./product-workspace";
 import { compact } from "../ui-format";
+import { usePaging } from "../product/table-paging";
 import { Panel } from "./ui";
 import type { HostEvidenceArtifactSummary, HostRunEvidenceSyncRecord, HostRunRecord } from "../types";
 
@@ -44,6 +45,8 @@ export function HostRunEvidencePanel({
 }: HostRunEvidencePanelProps) {
   const { L } = useI18n();
   const [artifactQuery, setArtifactQuery] = useState("");
+  const packagePaging = usePaging(10);
+  const artifactPaging = usePaging();
 
   const needle = artifactQuery.trim().toLowerCase();
   const rows = (needle
@@ -185,7 +188,7 @@ export function HostRunEvidencePanel({
             rowKey="sync_id"
             columns={syncColumns}
             dataSource={hostEvidenceSyncs}
-            pagination={{ pageSize: 10, hideOnSinglePage: true }}
+            pagination={packagePaging.pagination}
             onRow={(row) => ({ onClick: () => setSelectedSyncId(row.sync_id) })}
           />
         ) : (
@@ -236,7 +239,7 @@ export function HostRunEvidencePanel({
           columns={artifactColumns}
           dataSource={rows}
           scroll={{ x: 900 }}
-          pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (count) => `${count}` }}
+          pagination={artifactPaging.pagination}
           locale={{ emptyText: <Empty description={L("hostEvidence.noArtifacts")} /> }}
         />
       </AdvancedSection>
