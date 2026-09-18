@@ -116,6 +116,12 @@ export function AsmDepthPanel({
     const translated = L(key);
     return translated === key ? fallback : translated;
   };
+  // A criteria line is copy, not platform prose.  The backend used to ship a Chinese
+  // sentence per class and this page printed it verbatim whenever no code had copy yet, so
+  // an English screen could carry the platform's own note (C.62d).  A code without copy now
+  // reads as the generic bounded-probe line, which is true for any class.
+  const criteriaLabel = (criteriaCode: string) =>
+    localizedOr(`asmDepth.criteria.${criteriaCode || ""}`, L("asmDepth.criteria.bounded_probe"));
   // A reason the platform wrote for itself must never be printed to the operator: it arrives
   // in English, in the voice of the run's own bookkeeping ("the run ended before this rung: the
   // ASM run-agent was released completed...").  A code with no copy yet reads as the neutral
@@ -375,7 +381,7 @@ export function AsmDepthPanel({
                 </Badge>{" "}
                 <span>{row.value || row.asset_type}</span>
                 <div className="muted">
-                  {localizedOr(`asmDepth.criteria.${row.criteria_code || ""}`, row.criteria)}
+                  {criteriaLabel(row.criteria_code || "")}
                 </div>
               </li>
             ))}
@@ -503,13 +509,8 @@ export function AsmDepthPanel({
                       })
                     : hypothesis.claim;
                   const criteriaCode = hypothesis.criteria_code || "";
-                  // Criteria come from the model, so a tool id inside the sentence is the
-                  // writer's vocabulary; the display text names the tools instead.
                   const criteriaText = hypothesis.evidence_criteria?.length
-                    ? localizedOr(
-                        `asmDepth.criteria.${criteriaCode}`,
-                        replaceToolIds(hypothesis.evidence_criteria.join("；"), L),
-                      )
+                    ? criteriaLabel(criteriaCode)
                     : "";
                   return (
                     <li key={hypothesis.hypothesis_id}>

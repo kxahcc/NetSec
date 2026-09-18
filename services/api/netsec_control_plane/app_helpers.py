@@ -1438,14 +1438,12 @@ def _validation_plan_for_finding(finding: CandidateFinding) -> dict[str, Any] | 
             **base,
             "tool": "sqlmap_safe_probe",
             "command": f"sqlmap -u {url} -p {param} --batch --level 1 --risk 1",
-            "notes": "仅授权目标；人工门禁确认后执行，先验证注入点再判断可利用性。",
         }
     if channel in {"xss"} or category in {"xss"}:
         return {
             **base,
             "tool": "curl_http_probe/manual",
             "command": f"curl -sS -X {method} '{url}' --data-urlencode '{param}=<script>alert(1)</script>'",
-            "notes": "反射、存储或 DOM 验证，人工复核上下文与绕过；可再用浏览器验证工具做浏览器侧确认。",
         }
     if channel in {"command_injection", "ssti", "path_traversal", "xxe"} or category in {
         "command_injection",
@@ -1457,70 +1455,60 @@ def _validation_plan_for_finding(finding: CandidateFinding) -> dict[str, Any] | 
             **base,
             "tool": "curl_http_probe/manual",
             "command": f"curl -sS -X {method} '{url}' --data-urlencode '{param}=<payload>'",
-            "notes": "手工构造最小验证请求，人工确认回显、时序或带外结果。",
         }
     if channel in {"ssrf", "open_redirect"} or category in {"ssrf", "open_redirect"}:
         return {
             **base,
             "tool": "curl_http_probe",
             "command": f"curl -sS -i '{url}'",
-            "notes": "用带外或本机回连地址确认 SSRF 与重定向目标；开放重定向可再用浏览器验证工具确认浏览器侧跳转。",
         }
     if channel in {"webshell", "command_execution"} or category in {"webshell", "command_execution"}:
         return {
             **base,
             "tool": "webshell_probe",
             "command": f"curl -sS -i -X POST '{url}' --data '<payload>'",
-            "notes": "非破坏性 webshell/命令通道验证：用唯一标记确认回显；人工门禁后执行。",
         }
     if channel in {"brute_force"} or category in {"brute_force"}:
         return {
             **base,
             "tool": "hydra_wordlist_brute",
             "command": "hydra -L <users> -P <passwords> <target> <service> -t 4",
-            "notes": "仅限授权服务；速率与范围受控，人工门禁后执行。",
         }
     if category in {"auth", "credential"} or channel in {"auth", "credential"}:
         return {
             **base,
             "tool": "hydra_configured_credential_check",
             "command": "",
-            "notes": "用已配置凭据做最小验证；人工门禁后执行。",
         }
     if channel in {"file_upload"} or category in {"file_upload"}:
         return {
             **base,
             "tool": "manual",
             "command": "",
-            "notes": "上传内容/类型/大小校验、文件名与解析链验证。",
         }
     if category in {"known_cve"}:
         return {
             **base,
             "tool": "nuclei_safe_templates",
             "command": "nuclei -u <target> -tags cve -severity low,medium,high",
-            "notes": "按组件版本匹配已知 CVE 模板；人工门禁后执行。",
         }
     if category in {"subdomain_takeover"}:
         return {
             **base,
             "tool": "nuclei_safe_templates",
             "command": "nuclei -u <target> -t http/takeovers/ -tags takeover",
-            "notes": "验证悬挂 CNAME 是否可被接管。",
         }
     if channel in {"content_discovery"} or category in {"content_discovery"}:
         return {
             **base,
             "tool": "ffuf_content_discovery",
             "command": "ffuf -u <url>/FUZZ -w <wordlist> -mc 200,301,302,401,403",
-            "notes": "内容发现属于主动枚举，人工门禁后执行。",
         }
     if category in {"security_misconfiguration", "auth", "access_control", "info_disclosure"}:
         return {
             **base,
             "tool": "curl_http_probe/whatweb",
             "command": "",
-            "notes": "配置/鉴权复核，结合响应头与访问控制行为判断。",
         }
     return None
 
