@@ -41,6 +41,17 @@ function toolResultText(value: unknown): string {
   }
 }
 
+/**
+ * Whether the platform cut this value when it recorded it.
+ *
+ * `_result_preview` appends `...[preview truncated]` and `_compact_text` appends `…`; either
+ * way the reader is looking at a preview, and the full text is an artifact of the same
+ * envelope (listed below).  Saying so is what makes "看全" true without inlining megabytes.
+ */
+function looksTruncated(value: string): boolean {
+  return /(…|\.\.\.\[preview truncated\])\s*$/.test(String(value || "").trim());
+}
+
 type Stage1ResultDetailsProps = {
   status?: string;
   coverage?: Record<string, unknown>;
@@ -129,6 +140,11 @@ export function ToolTurnDetails({ turn, L }: { turn: AgentToolLoopTurnRecord; L:
           {resultPreview ? (
             <div>
               <Typography.Text strong>{L("conversation.execution.resultPreview")}</Typography.Text>
+              {looksTruncated(resultPreview) ? (
+                <Typography.Text type="secondary" className="conv-hint">
+                  {L("conversation.execution.truncated")}
+                </Typography.Text>
+              ) : null}
               {/* The stored preview is cut upstream; the title carries the whole stored value
                   and the artifact list below is where the rest of the output lives. */}
               <pre className="tool-result-preview" title={resultPreview}>{resultPreview}</pre>
@@ -149,6 +165,11 @@ export function ToolTurnDetails({ turn, L }: { turn: AgentToolLoopTurnRecord; L:
           {output ? (
             <div>
               <Typography.Text strong>{L("conversation.execution.outputSummary")}</Typography.Text>
+              {looksTruncated(output) ? (
+                <Typography.Text type="secondary" className="conv-hint">
+                  {L("conversation.execution.truncated")}
+                </Typography.Text>
+              ) : null}
               <Typography.Paragraph
                 type={status === "failed" ? "danger" : "secondary"}
                 style={{ marginBlock: 4 }}
