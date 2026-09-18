@@ -40,6 +40,7 @@ import {
   missionProductObjective,
   missionProductTitle,
 } from "../../product/mission-presentation";
+import { projectStatus, projectStatusLabel } from "../../product/project-status";
 import {
   STAGE_PREFIX,
   splitStageTitle,
@@ -388,7 +389,9 @@ export function TaskCenterPage({
                       <span className="task-center-project-nav-name">{projectDisplayTitle(project)}</span>
                       <span className="task-center-project-nav-meta">{projTaskTitle(project)}</span>
                       <span className="task-center-project-nav-status">
-                        <Badge tone={runtimeTaskTone(projectStatus(projectMissions, project))}>{projectStatusLabel(projectMissions, L, project)}</Badge>
+                        <Badge tone={runtimeTaskTone(projectStatus(projectMissions, project))}>
+                          {projectStatusLabel(projectStatus(projectMissions, project), L)}
+                        </Badge>
                         <span> · {projectMissions.length} {L("generated.missions")}</span>
                       </span>
                     </button>
@@ -415,7 +418,9 @@ export function TaskCenterPage({
                         </Tooltip>
                       </Space>
                       <Space size={12} wrap className="mission-card-meta" style={{ marginTop: 6 }}>
-                        <Badge tone={runtimeTaskTone(projectStatus(activeProjectMissions, activeProject))}>{projectStatusLabel(activeProjectMissions, L, activeProject)}</Badge>
+                        <Badge tone={runtimeTaskTone(projectStatus(activeProjectMissions, activeProject))}>
+                          {projectStatusLabel(projectStatus(activeProjectMissions, activeProject), L)}
+                        </Badge>
                         <Badge tone="neutral">{riskModeLabel(activeProject.scope_snapshot?.risk_mode)}</Badge>
                         {Boolean(activeProject.scope_snapshot?.benchmark_mode) ? <Badge tone="warn">Benchmark</Badge> : null}
                         <Text type="secondary">{L("scope.projectCreatedAt")}: {formatTime(activeProject.created_at)}</Text>
@@ -530,26 +535,32 @@ export function TaskCenterPage({
                                   // visible and disabled rather than disappearing.
                                   const status = String(mission.status || "").toLowerCase();
                                   const pausable = ["running", "waiting_user"].includes(status);
-                                  const resumable = status === "paused";
+                                  // A cancelled project pauses every conversation and holds them
+                                  // there: the operator restores the project first.  Leaving this
+                                  // button live would only produce a rejected request.
+                                  const resumable = status === "paused" && !activeProject.cancelled;
+                                  const blockedByProjectCancel = status === "paused" && Boolean(activeProject.cancelled);
                                   return (
-                                    <Button
-                                      icon={resumable ? <PlayCircleOutlined /> : <PauseOutlined />}
-                                      disabled={!pausable && !resumable}
-                                      onClick={() =>
-                                        runAction(
-                                          () =>
-                                            onControlMissionSession(
-                                              mission,
-                                              resumable ? "continue" : "pause",
-                                            ),
-                                          resumable
-                                            ? L("generated.continueMissionFailed")
-                                            : L("generated.pauseMissionFailed"),
-                                        )
-                                      }
-                                    >
-                                      {resumable ? L("generated.resume") : L("generated.pause")}
-                                    </Button>
+                                    <Tooltip title={blockedByProjectCancel ? L("generated.projectCancelledResumeBlocked") : undefined}>
+                                      <Button
+                                        icon={resumable ? <PlayCircleOutlined /> : <PauseOutlined />}
+                                        disabled={(!pausable && !resumable) || blockedByProjectCancel}
+                                        onClick={() =>
+                                          runAction(
+                                            () =>
+                                              onControlMissionSession(
+                                                mission,
+                                                resumable ? "continue" : "pause",
+                                              ),
+                                            resumable
+                                              ? L("generated.continueMissionFailed")
+                                              : L("generated.pauseMissionFailed"),
+                                          )
+                                        }
+                                      >
+                                        {resumable ? L("generated.resume") : L("generated.pause")}
+                                      </Button>
+                                    </Tooltip>
                                   );
                                 })()}
                                 <Button icon={<InboxOutlined />} onClick={() => handleArchiveMission(mission)}>
@@ -660,46 +671,6 @@ function projTaskTitle(engagement: EngagementSummary): string {
     return `Proj \u00b7 ${first}`;
   }
   return `Proj \u00b7 ${engagement.engagement_id}`;
-}
-
-function projectStatusLabel(
-  projectMissions: Mission[],
-  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
-  engagement?: EngagementSummary,
-): string {
-  const status = projectStatus(projectMissions, engagement);
-  if (status === "completed") return L("generated.completed");
-  if (status === "waiting_user") return L("generated.needsReview.a45e4822");
-  if (status === "running") return L("generated.running");
-  if (status === "paused") return L("settings.status.paused");
-  if (status === "failed") return L("generated.failed");
-  if (status === "cancelled") return L("generated.cancelled");
-  return L("settings.status.not_started");
-}
-function projectStatus(projectMissions: Mission[], engagement?: EngagementSummary): string {
-  if (engagement) {
-    const runningHostRuns = Number(engagement.metrics.running_host_run_count || 0);
-    const pausedHostRuns = Number(engagement.metrics.paused_host_run_count || 0);
-    const completedHostRuns = Number(engagement.metrics.completed_host_run_count || 0);
-    const failedHostRuns = Number(engagement.metrics.failed_host_run_count || 0);
-    const cancelledHostRuns = Number(engagement.metrics.cancelled_host_run_count || 0);
-    const totalHostRuns = Number(engagement.metrics.host_run_count || 0);
-    if (cancelledHostRuns > 0 && runningHostRuns === 0) return "cancelled";
-    if (failedHostRuns > 0 && runningHostRuns === 0) return "failed";
-    if (pausedHostRuns > 0) return "paused";
-    if (runningHostRuns === 0 && completedHostRuns > 0 && totalHostRuns > 0) {
-      if (projectMissions.some((mission) => mission.status === "running")) {
-        return "completed";
-      }
-    }
-  }
-  if (projectMissions.some((mission) => mission.status === "waiting_user")) return "waiting_user";
-  if (projectMissions.some((mission) => mission.status === "running")) return "running";
-  if (projectMissions.some((mission) => mission.status === "paused")) return "paused";
-  if (projectMissions.some((mission) => mission.status === "failed")) return "failed";
-  if (projectMissions.some((mission) => mission.status === "cancelled")) return "cancelled";
-  if (projectMissions.length && projectMissions.every((mission) => mission.status === "completed")) return "completed";
-  return "not_started";
 }
 
 function stripProjectPrefix(value: string): string {

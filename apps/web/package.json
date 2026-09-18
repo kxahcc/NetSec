@@ -11,7 +11,8 @@
     "check:run-vocabulary": "node scripts/check-run-vocabulary.mjs",
     "check:user-copy": "node scripts/check-user-copy-voice.mjs",
     "check:table-paging": "node scripts/check-table-paging.mjs",
-    "build": "npm run check:i18n && npm run check:conversation && npm run check:stage-labels && npm run check:reading-labels && npm run check:run-vocabulary && npm run check:user-copy && npm run check:table-paging && vite build",
+    "check:project-status": "node scripts/check-project-status.mjs",
+    "build": "npm run check:i18n && npm run check:conversation && npm run check:stage-labels && npm run check:reading-labels && npm run check:run-vocabulary && npm run check:user-copy && npm run check:table-paging && npm run check:project-status && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

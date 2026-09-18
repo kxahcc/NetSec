@@ -16,13 +16,15 @@ import { Alert, Button, Card, Collapse, Flex, Form, Input, InputNumber, Modal, S
 import { useQueryClient } from "@tanstack/react-query";
 
 import { WorkspaceOverview } from "../../components/product-workspace";
-import { Panel } from "../../components/ui";
+import { Badge, Panel } from "../../components/ui";
 import { phaseLabel } from "../../components/agent-conversation-labels";
 import { useAuth } from "../../features/auth/auth-context";
 import { useI18n } from "../../i18n";
 import { api } from "../../api";
 import { STAGE_PREFIX, stripStagePrefix } from "../../product/stage-labels";
-import type { EngagementSummary, LayeredQuotas, QuotaStateResponse } from "../../types";
+import { projectStatus, projectStatusLabel } from "../../product/project-status";
+import { runtimeTaskTone } from "../../ui-format";
+import type { EngagementSummary, LayeredQuotas, Mission, QuotaStateResponse } from "../../types";
 
 type EngagementFormState = {
   engagementId: string;
@@ -52,6 +54,7 @@ export function ScopePage({
   engagementForm,
   setEngagementForm,
   engagements,
+  missions,
   riskModes,
   riskModeLabel,
   quotaState,
@@ -78,6 +81,8 @@ export function ScopePage({
   engagementForm: EngagementFormState;
   setEngagementForm: Dispatch<SetStateAction<EngagementFormState>>;
   engagements: EngagementSummary[];
+  /** Every project's conversations, so this page reports the same task state as the task center. */
+  missions: Mission[];
   riskModes: string[];
   riskModeLabel: (mode?: string | null) => string;
   quotaState: QuotaStateResponse | null;
@@ -421,6 +426,18 @@ export function ScopePage({
                         </Typography.Text>
                       </Tooltip>
                       <Space size={8} wrap>
+                        {/* The project's task state, from the same projection the task center
+                            uses. It is read-only here on purpose: every state change lives in
+                            one place, and this panel only points at it. */}
+                        {(() => {
+                          const status = projectStatus(
+                            missions.filter((mission) => mission.engagement_id === engagement.engagement_id),
+                            engagement,
+                          );
+                          return (
+                            <Badge tone={runtimeTaskTone(status)}>{projectStatusLabel(status, L)}</Badge>
+                          );
+                        })()}
                         <Tag color="blue">{phaseLabel(engagement.current_phase, L)}</Tag>
                         <Tag>{riskModeLabel(engagement.scope_snapshot?.risk_mode)}</Tag>
                         {Boolean(engagement.scope_snapshot?.benchmark_mode) && <Tag color="gold">Benchmark</Tag>}
