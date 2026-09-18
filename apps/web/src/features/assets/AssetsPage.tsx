@@ -1275,7 +1275,10 @@ export function AssetsPage({
   const loadRunAnalytics = async () => {
     if (!engagementId) return;
     try {
-      const payload = (await api.engagementAnalytics(engagementId)) as RunAnalyticsPayload;
+      // Stage 1's page shows Stage 1's run statistics.  This call used to omit the stage, so
+      // the backend merged every phase and the mapping page reported the deep-test workers'
+      // tasks, tokens and failures as if the mapping pass had spent them.
+      const payload = (await api.engagementAnalytics(engagementId, "stage1_asm")) as RunAnalyticsPayload;
       setRunAnalytics(payload);
     } catch {
       setRunAnalytics(null);
