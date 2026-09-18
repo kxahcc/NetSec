@@ -85,6 +85,31 @@ def test_history_rows_filter_by_query_and_node() -> None:
     assert len(_agent_history_rows(EVENTS, limit=1)) == 1
 
 
+def test_a_query_finds_the_turn_whose_reasoning_said_it() -> None:
+    """The model looks for what it *thought*, not only for what the summary happens to say."""
+
+    events = [
+        {
+            "event_type": "agent_runtime.tool_loop_turn_recorded",
+            "payload": {
+                "turn_id": "t9",
+                "host_stage_node": "host_evidence_judge",
+                "status": "completed",
+                "summary": "Host Evidence Judge found evidence gaps",
+                "thought_summary": "every /vulnerabilities/* module is auth-walled behind /login.php",
+                "tool_calls": [],
+                "evidence_ref_ids": [],
+            },
+        }
+    ]
+
+    rows = _agent_history_rows(events, query="auth-walled")
+
+    assert [row["turn_id"] for row in rows] == ["t9"]
+    # Indexed, not returned: the row stays compact.
+    assert "thought_summary" not in rows[0]
+
+
 def test_the_route_serves_the_runs_own_turns() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(create_app(store=store))

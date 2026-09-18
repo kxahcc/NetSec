@@ -10396,12 +10396,17 @@ def _agent_history_rows(
         if wanted_node and wanted_node not in row["node"].lower():
             continue
         if wanted_query:
+            # The model's own reasoning is part of "what did I already do": a query for
+            # "auth-walled" has to find the turn whose *thought* said so, not only the one
+            # whose summary happens to repeat it.  It is indexed, not returned: the row stays
+            # compact and the model can open the turn's artifacts for the rest.
             haystack = " ".join(
                 [
                     row["node"],
                     row["status"],
                     row["chosen_action"],
                     row["summary"],
+                    str(payload.get("thought_summary") or "")[:1200],
                     " ".join(row["tool_ids"]),
                     " ".join(row["evidence_ref_ids"]),
                 ]
