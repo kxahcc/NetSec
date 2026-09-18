@@ -199,6 +199,19 @@ def test_verdict_attempts_are_counted_per_obligation() -> None:
     attempts = _verdict_attempts_by_obligation(store.list_events("eng"))
     assert attempts == {record.obligation_id: 2}
 
+    # A claim id that was prefixed twice still counts against the obligation it names:
+    # the bound has to hold for what earlier runs already wrote, not only for new rows.
+    legacy = [
+        {
+            "event_type": "agent_runtime.evidence_judgement_recorded",
+            "payload": {
+                "evidence_judgements": [{"claim_id": f"obligation:{record.obligation_id}"}]
+            },
+            "created_at": "2026-09-18T00:00:00Z",
+        }
+    ]
+    assert _verdict_attempts_by_obligation(legacy) == {record.obligation_id: 1}
+
 
 def test_experiments_are_matched_to_the_obligation_they_were_run_for() -> None:
     """33 of the probe's 40 experiments belonged to one obligation; none to the rest."""

@@ -1433,6 +1433,21 @@ def _experiments_for_obligation(
     return found
 
 
+def _obligation_id_from_claim_id(claim_id: str) -> str:
+    """The obligation a verdict's claim id names, however many times it is prefixed.
+
+    The claim id is the obligation id (already ``obligation:...``); an earlier version
+    prefixed it again, and a counter that only stripped one prefix would stop matching
+    the very obligations it is meant to bound -- the retry bound would silently become
+    unbounded for every verdict written before the fix.
+    """
+
+    text = str(claim_id or "")
+    while text.startswith("obligation:"):
+        text = text[len("obligation:") :]
+    return f"obligation:{text}" if text else ""
+
+
 def _verdict_attempts_by_obligation(events: Sequence[Any]) -> dict[str, int]:
     """How many verdicts each obligation already collected, by obligation id."""
 
@@ -1450,7 +1465,7 @@ def _verdict_attempts_by_obligation(events: Sequence[Any]) -> dict[str, int]:
             claim_id = str(row.get("claim_id") or "")
             if not claim_id.startswith("obligation:"):
                 continue
-            obligation_id = claim_id[len("obligation:") :]
+            obligation_id = _obligation_id_from_claim_id(claim_id)
             if obligation_id:
                 counts[obligation_id] = counts.get(obligation_id, 0) + 1
     return counts
@@ -1551,6 +1566,10 @@ def _record_obligation_verdict(
     reason = str(verdict.get("reason") or "").strip()
     refs = [str(entry) for entry in (verdict.get("evidence_refs") or ()) if str(entry).strip()]
     missing = [str(entry) for entry in (verdict.get("missing") or ()) if str(entry).strip()]
+    # ``obligation_id`` already carries the ``obligation:`` scheme, so the claim id is
+    # that id prefixed once -- "obligation:obligation:..." is one identity spelled two
+    # ways, and the counter that bounds the retries reads the same prefix.
+    claim_id = obligation_id if obligation_id.startswith("obligation:") else f"obligation:{obligation_id}"
     if not status:
         # No usable model answer: the platform records the *gap*, not a verdict.
         status = "inconclusive" if experiments else "not_attempted"
@@ -1575,7 +1594,7 @@ def _record_obligation_verdict(
             "task_id": f"obligation_verdict.{obligation_id}",
             "evidence_judgements": [
                 {
-                    "claim_id": f"obligation:{obligation_id}",
+                    "claim_id": claim_id,
                     "claim_kind": "finding",
                     "target": unit,
                     "class": claim_class,
