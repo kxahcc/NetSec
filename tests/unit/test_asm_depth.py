@@ -278,7 +278,10 @@ def test_a_stopped_ladder_names_who_stopped_it() -> None:
     # (a "skipped" record would claim we looked and decided).
     assert [gate["status"] for gate in view["gates"]] == ["skipped"] * len(ASM_DEPTH_GATES)
     assert {gate["reason_code"] for gate in view["gates"]} == {"run_ended_before_rung"}
-    assert all("run ended before this rung" in gate["reason"] for gate in view["gates"])
+    # C.47: the platform's own sentence left the payload -- the code is what the console
+    # words, and the fact it needed (who released the run-agent) travels beside it.
+    assert all(not str(gate.get("reason") or "") for gate in view["gates"])
+    assert {gate["detail"].get("run_agent_status") for gate in view["gates"]} == {"completed"}
     assert all(record.status != "skipped" for record in state.gates), "state must stay as recorded"
 
     # A run-agent that is still holding a lease is not a stall.

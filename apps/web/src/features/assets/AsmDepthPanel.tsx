@@ -226,8 +226,8 @@ export function AsmDepthPanel({
                     · {L("asmDepth.evidenceRefs", { count: gate.evidence_refs.length })}
                   </span>
                 ) : null}
-                {gate.status !== "evidence" && gate.reason ? (
-                  <div className="muted">{reasonLabel(gate.reason_code || "", "reason")}</div>
+                {gate.status !== "evidence" && gate.reason_code ? (
+                  <div className="muted">{reasonLabel(gate.reason_code, "reason")}</div>
                 ) : null}
               </li>
             ))}

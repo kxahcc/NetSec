@@ -1169,12 +1169,15 @@ def build_asm_depth_view(
                         "gate": gate,
                         "status": "skipped",
                         "evidence_refs": [],
-                        "reason": (
-                            "the run ended before this rung: the ASM run-agent was "
-                            f"released {run_agent_status} and no further claim advanced the ladder"
-                        ),
+                        # The console owns the wording (`reasonLabel(reason_code)`); the payload
+                        # carries the code and the fact it needs.  A platform sentence here was
+                        # a second source for one fact -- and an English one, on a Chinese
+                        # screen (ledger C.47).
                         "reason_code": "run_ended_before_rung",
-                        "detail": {"derived_by": "asm_depth_view"},
+                        "detail": {
+                            "derived_by": "asm_depth_view",
+                            "run_agent_status": run_agent_status,
+                        },
                     }
                 )
             else:
@@ -1183,7 +1186,6 @@ def build_asm_depth_view(
                         "gate": gate,
                         "status": "pending",
                         "evidence_refs": [],
-                        "reason": "gate not reached yet",
                         "reason_code": "not_reached",
                         "detail": {},
                     }
