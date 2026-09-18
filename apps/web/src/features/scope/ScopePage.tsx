@@ -23,6 +23,7 @@ import { useI18n } from "../../i18n";
 import { api } from "../../api";
 import { STAGE_PREFIX, stripStagePrefix } from "../../product/stage-labels";
 import { projectStatus, projectStatusLabel } from "../../product/project-status";
+import { projectDisplayTitle, projectTargetLabel } from "../../product/project-presentation";
 import { runtimeTaskTone } from "../../ui-format";
 import type { EngagementSummary, LayeredQuotas, Mission, QuotaStateResponse } from "../../types";
 
@@ -425,7 +426,7 @@ export function ScopePage({
                       <Typography.Text strong ellipsis style={{ fontSize: 14 }}>{projectDisplayTitle(engagement)}</Typography.Text>
                       <Tooltip title={engagement.engagement_id}>
                         <Typography.Text type="secondary" style={{ fontSize: 13, cursor: "help" }}>
-                          {projTaskTitle(engagement)}
+                          {projectTargetLabel(engagement)}
                         </Typography.Text>
                       </Tooltip>
                       <Space size={8} wrap>
@@ -530,21 +531,6 @@ function splitLines(value: string): string[] {
     .split(/\r?\n/)
     .map((item) => item.trim())
     .filter(Boolean);
-}
-
-function projectDisplayTitle(engagement: { engagement_id: string; scope_snapshot?: { allowed_roots?: string[]; title?: string } }): string {
-  const title = engagement.scope_snapshot?.title?.trim();
-  if (title) return title;
-  return projTaskTitle(engagement);
-}
-
-function projTaskTitle(engagement: { engagement_id: string; scope_snapshot?: { allowed_roots?: string[] } }): string {
-  const roots = engagement.scope_snapshot?.allowed_roots || [];
-  if (roots.length) {
-    const first = roots[0].replace(/^https?:\/\//, "").replace(/\/$/, "");
-    return `Proj \u00b7 ${first}`;
-  }
-  return `Proj \u00b7 ${engagement.engagement_id}`;
 }
 
 function formatCreatedAt(value: string): string {

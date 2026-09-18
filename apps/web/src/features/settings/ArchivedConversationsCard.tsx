@@ -5,8 +5,9 @@ import { App as AntdApp, Button, Card, List, Space, Typography } from "antd";
 
 import { api } from "../../api";
 import { useI18n } from "../../i18n";
+import { projectDisplayTitle } from "../../product/project-presentation";
 import { netsecQueryKeys } from "../../product/query-keys";
-import type { AgentConversationListResponse, AgentConversationSummary } from "../../types";
+import type { AgentConversationListResponse, AgentConversationSummary, EngagementSummary } from "../../types";
 import { compact } from "../../ui-format";
 
 export function ArchivedConversationsCard() {
@@ -18,6 +19,18 @@ export function ArchivedConversationsCard() {
     queryKey: ["netsec", "settings", "archived-conversations"],
     queryFn: () => api.agentConversations(true) as Promise<AgentConversationListResponse>,
   });
+  // A conversation is archived under the project it belongs to, so the row names that
+  // project: the raw engagement id says nothing an operator can recognise.
+  const engagementsQuery = useQuery({
+    queryKey: netsecQueryKeys.global.engagements,
+    queryFn: () => api.listEngagements() as Promise<{ engagements: EngagementSummary[] }>,
+  });
+  const projectTitles = new Map(
+    (engagementsQuery.data?.engagements || []).map((engagement) => [
+      engagement.engagement_id,
+      projectDisplayTitle(engagement),
+    ]),
+  );
   const archived = (archivedQuery.data?.conversations || []).filter((conversation) => conversation.archived);
 
   const refresh = () => {
@@ -61,7 +74,9 @@ export function ArchivedConversationsCard() {
           >
             <Space orientation="vertical" size={0}>
               <Typography.Text strong>{compact(conversation.title || conversation.conversation_id, 56)}</Typography.Text>
-              <Typography.Text type="secondary">{conversation.engagement_id}</Typography.Text>
+              <Typography.Text type="secondary">
+                {projectTitles.get(conversation.engagement_id) || conversation.engagement_id}
+              </Typography.Text>
             </Space>
           </List.Item>
         )}

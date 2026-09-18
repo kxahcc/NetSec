@@ -16,6 +16,7 @@ import type { AgentConversationSummary, EngagementSummary } from "../../types";
 import { api } from "../../api";
 import { compact } from "../../ui-format";
 import { conversationProductTitle } from "../../product/mission-presentation";
+import { projectDisplayTitle } from "../../product/project-presentation";
 import { STAGE_SEPARATOR, splitStageTitle } from "../../product/stage-labels";
 
 function sidebarRank(conversation: AgentConversationSummary): number {
@@ -261,19 +262,4 @@ function conversationPhaseLabel(
     return L("generated.running");
   }
   return L("generated.planning.69c112f8");
-}
-
-function projectDisplayTitle(engagement: EngagementSummary): string {
-  const title = engagement.scope_snapshot?.title?.trim();
-  if (title) return title;
-  return projTaskTitle(engagement);
-}
-
-function projTaskTitle(engagement: EngagementSummary): string {
-  const roots = engagement.scope_snapshot?.allowed_roots || [];
-  if (roots.length) {
-    const first = roots[0].replace(/^https?:\/\//, "").replace(/\/$/, "");
-    return `Proj \u00b7 ${first}`;
-  }
-  return `Proj \u00b7 ${engagement.engagement_id}`;
 }

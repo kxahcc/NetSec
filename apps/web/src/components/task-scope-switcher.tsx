@@ -5,6 +5,7 @@ import { SwapOutlined } from "@ant-design/icons";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import { netsecQueryKeys } from "../product/query-keys";
+import { projectDisplayTitle } from "../product/project-presentation";
 import { STAGE_PREFIX, stagePrefixForMissionType, withStagePrefix } from "../product/stage-labels";
 
 export type MissionOption = {
@@ -133,16 +134,4 @@ export function TaskScopeSwitcher({
       </div>
     </div>
   );
-}
-
-function projectDisplayTitle(engagement: EngagementOption): string {
-  const title = engagement.scope_snapshot?.title?.trim();
-  if (title) return title;
-  return projLabel(engagement);
-}
-
-function projLabel(engagement: EngagementOption): string {
-  const roots = engagement.scope_snapshot?.allowed_roots || [];
-  const target = roots.length ? roots[0].replace(/^https?:\/\//, "").replace(/\/$/, "") : engagement.engagement_id;
-  return `Proj \u00b7 ${target}`;
 }

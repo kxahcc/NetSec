@@ -40,6 +40,7 @@ import {
   missionProductObjective,
   missionProductTitle,
 } from "../../product/mission-presentation";
+import { projectDisplayTitle, projectTargetLabel } from "../../product/project-presentation";
 import { projectStatus, projectStatusLabel } from "../../product/project-status";
 import {
   STAGE_PREFIX,
@@ -406,7 +407,7 @@ export function TaskCenterPage({
                       onClick={() => onProjectFilterChange(project.engagement_id)}
                     >
                       <span className="task-center-project-nav-name">{projectDisplayTitle(project)}</span>
-                      <span className="task-center-project-nav-meta">{projTaskTitle(project)}</span>
+                      <span className="task-center-project-nav-meta">{projectTargetLabel(project)}</span>
                       <span className="task-center-project-nav-status">
                         <Badge tone={runtimeTaskTone(projectStatus(projectMissions, project))}>
                           {projectStatusLabel(projectStatus(projectMissions, project), L)}
@@ -433,7 +434,7 @@ export function TaskCenterPage({
                       <Space size={6} wrap>
                         <Badge tone="proj">Proj</Badge>
                         <Tooltip title={activeProject.engagement_id}>
-                          <Text type="secondary" style={{ cursor: "help" }}>{projTaskTitle(activeProject)}</Text>
+                          <Text type="secondary" style={{ cursor: "help" }}>{projectTargetLabel(activeProject)}</Text>
                         </Tooltip>
                       </Space>
                       <Space size={12} wrap className="mission-card-meta" style={{ marginTop: 6 }}>
@@ -672,21 +673,6 @@ export function TaskCenterPage({
       ) : null}
     </>
   );
-}
-
-function projectDisplayTitle(engagement: EngagementSummary): string {
-  const title = engagement.scope_snapshot?.title?.trim();
-  if (title) return title;
-  return projTaskTitle(engagement);
-}
-
-function projTaskTitle(engagement: EngagementSummary): string {
-  const roots = engagement.scope_snapshot?.allowed_roots || [];
-  if (roots.length) {
-    const first = roots[0].replace(/^https?:\/\//, "").replace(/\/$/, "");
-    return `Proj \u00b7 ${first}`;
-  }
-  return `Proj \u00b7 ${engagement.engagement_id}`;
 }
 
 function stripProjectPrefix(value: string): string {

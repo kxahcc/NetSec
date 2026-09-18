@@ -1,9 +1,10 @@
-// A project has one state, and one place computes it.
+// A project has one state and one name, and one place computes each.
 //
 // The bug this guards against: the project badge was derived from host-run counters, so a
 // project with a single cancelled host run read "cancelled" while its own button still
 // offered to cancel the project. Two sources answered the same question differently, and
-// the operator could not tell which one to believe.
+// the operator could not tell which one to believe. The project name had four copies, which
+// is how the same project gets spelled two ways in one session.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -31,11 +32,26 @@ for (const file of walk(srcRoot)) {
   if (/function\s+projectStatus\s*\(/.test(source)) {
     failures.push(`${relative}: defines projectStatus again; import it from product/project-status`);
   }
+  if (
+    file !== path.join(srcRoot, "product", "project-presentation.ts") &&
+    /function\s+projectDisplayTitle\s*\(/.test(source)
+  ) {
+    failures.push(
+      `${relative}: defines projectDisplayTitle again; import it from product/project-presentation`,
+    );
+  }
   if (/cancelled_host_run_count/.test(source)) {
     failures.push(
       `${relative}: derives project state from a host run counter; a host run is one conversation's fact, not the project's state`,
     );
   }
+}
+
+const presentationPath = path.join(srcRoot, "product", "project-presentation.ts");
+if (!fs.existsSync(presentationPath)) {
+  failures.push("src/product/project-presentation.ts is missing: the project name has no single definition");
+} else if (!/export function projectDisplayTitle\(/.test(fs.readFileSync(presentationPath, "utf8"))) {
+  failures.push("src/product/project-presentation.ts: projectDisplayTitle is not exported");
 }
 
 if (failures.length) {
