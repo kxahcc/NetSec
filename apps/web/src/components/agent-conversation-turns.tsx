@@ -96,6 +96,63 @@ import {
   type StepChainEntry,
 } from "./agent-conversation-parts";
 
+export interface EvidenceVerificationView {
+  total: number;
+  recordMismatch: number;
+  notRead: number;
+  noRuledOut: number;
+}
+
+/**
+ * Why this turn's conclusions were not accepted.
+ *
+ * The platform records it per turn: `metadata.evidence_replay` (the record and read gates)
+ * and `metadata.judgement_self_review` (the counter-hypothesis gate).  Without this the
+ * operator sees that something was downgraded but not what was wrong with it, and only the
+ * report said why.
+ */
+export function evidenceVerification(
+  turn: AgentToolLoopTurnRecord | undefined,
+): EvidenceVerificationView {
+  const metadata = turn?.metadata && typeof turn.metadata === "object"
+    ? turn.metadata as Record<string, unknown>
+    : {};
+  const replay = metadata.evidence_replay && typeof metadata.evidence_replay === "object"
+    ? metadata.evidence_replay as Record<string, unknown>
+    : {};
+  const selfReview = metadata.judgement_self_review && typeof metadata.judgement_self_review === "object"
+    ? metadata.judgement_self_review as Record<string, unknown>
+    : {};
+  const recordMismatch = ["record_missing", "record_hash_missing", "record_integrity_failed"]
+    .reduce((total, key) => total + Number(replay[key] || 0), 0);
+  const notRead = Number(replay.artifact_not_read || 0);
+  const noRuledOut =
+    Number(selfReview.self_review_missing || 0) +
+    Number(selfReview.counter_hypothesis_unresolved || 0);
+  return { recordMismatch, notRead, noRuledOut, total: recordMismatch + notRead + noRuledOut };
+}
+
+/** The same reading, in the operator's language; empty when nothing was downgraded. */
+export function evidenceVerificationText(
+  turn: AgentToolLoopTurnRecord | undefined,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const verification = evidenceVerification(turn);
+  if (!verification.total) return "";
+  return [
+    L("conversation.verification.summary", { count: verification.total }),
+    verification.recordMismatch
+      ? L("conversation.verification.recordMismatch", { count: verification.recordMismatch })
+      : "",
+    verification.notRead
+      ? L("conversation.verification.notRead", { count: verification.notRead })
+      : "",
+    verification.noRuledOut
+      ? L("conversation.verification.noRuledOut", { count: verification.noRuledOut })
+      : "",
+  ].filter(Boolean).join("\n");
+}
+
 /**
  * User-facing copy must never carry raw JSON, tool-loop verbs or internal ids.
  * Everything that reaches `ConversationTurnView.body` runs through this.
@@ -1315,42 +1372,8 @@ export function toolTurnToView(turn: AgentToolLoopTurnRecord, L: (keyOrZh: strin
       : "";
   const envelopeRefs = turn.tool_result_envelope_refs ?? [];
   const envelopes = turn.tool_result_envelopes ?? [];
-  // Why a conclusion was not accepted.  The platform already records it per turn
-  // (`metadata.evidence_replay` from the record/read gates, `metadata.judgement_self_review`
-  // from the counter-hypothesis gate); without this the operator sees the downgrade but not
-  // the reason, and only the report said why.
-  const verification = (() => {
-    const metadata = turn.metadata && typeof turn.metadata === "object"
-      ? turn.metadata as Record<string, unknown>
-      : {};
-    const replay = metadata.evidence_replay && typeof metadata.evidence_replay === "object"
-      ? metadata.evidence_replay as Record<string, unknown>
-      : {};
-    const selfReview = metadata.judgement_self_review && typeof metadata.judgement_self_review === "object"
-      ? metadata.judgement_self_review as Record<string, unknown>
-      : {};
-    const recordMismatch = ["record_missing", "record_hash_missing", "record_integrity_failed"]
-      .reduce((total, key) => total + Number(replay[key] || 0), 0);
-    const notRead = Number(replay.artifact_not_read || 0);
-    const noRuledOut =
-      Number(selfReview.self_review_missing || 0) +
-      Number(selfReview.counter_hypothesis_unresolved || 0);
-    return { recordMismatch, notRead, noRuledOut, total: recordMismatch + notRead + noRuledOut };
-  })();
-  const verificationLines = verification.total
-    ? [
-        L("conversation.verification.summary", { count: verification.total }),
-        verification.recordMismatch
-          ? L("conversation.verification.recordMismatch", { count: verification.recordMismatch })
-          : "",
-        verification.notRead
-          ? L("conversation.verification.notRead", { count: verification.notRead })
-          : "",
-        verification.noRuledOut
-          ? L("conversation.verification.noRuledOut", { count: verification.noRuledOut })
-          : "",
-      ].filter(Boolean).join("\n")
-    : "";
+  const verification = evidenceVerification(turn);
+  const verificationLines = evidenceVerificationText(turn, L);
   const resultCounts = [
     discoveryCount > 0 ? `${discoveryCount} ${L("generated.assets")}` : "",
     ownershipCount > 0 ? `${ownershipCount} ${L("generated.ownership")}` : "",

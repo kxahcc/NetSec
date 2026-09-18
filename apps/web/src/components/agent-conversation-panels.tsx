@@ -25,6 +25,7 @@ import {
   confirmationSummary,
   confirmationTitle,
   eventTypeLabel,
+  evidenceVerificationText,
   formatTime,
   journeyStageIndex,
   nextActionLabel,
@@ -623,10 +624,21 @@ export function OperatorDecisionPanel({
 
 function AgentTurnCard({ turn, presentation, L }: { turn: ConversationTurnView; presentation: AgentTurnPresentation; L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string }) {
   const toolTurn = turn.toolTurn;
+  // Shown unfolded: "1 条结论未通过证据核验" is the reason a reader is looking at this turn,
+  // not a detail to go hunting for (the tag strip alone says only that it happened).
+  const verificationText = evidenceVerificationText(toolTurn, L);
   return (
     <div className="agent-turn-card">
       {presentation.narrative ? (
         <MarkdownBlock text={presentation.narrative} />
+      ) : null}
+      {verificationText ? (
+        <div className="agent-verification-line">
+          <Typography.Text strong>{L("conversation.verification.title")}</Typography.Text>
+          <Typography.Paragraph style={{ whiteSpace: "pre-wrap", marginBlock: 4 }}>
+            {verificationText}
+          </Typography.Paragraph>
+        </div>
       ) : null}
       {presentation.intent ? (
         <div className="agent-intent-line">
