@@ -1185,7 +1185,12 @@ export function AssetsPage({
     }
     if ((asset.risk_flags || []).some((flag) => flag.includes("first_party"))) firstPartyCount += 1;
     if ((asset.risk_flags || []).some((flag) => flag.includes("third_party"))) thirdPartyCount += 1;
-    if (["low", "unknown"].includes(asset.ownership_confidence)) unknownOwnershipCount += 1;
+    // "Not assessed" is its own thing (C.57): `unknown` is the default nobody recorded, while
+    // `low` is a recorded judgement with weak confidence.  Counting both as "unknown" told the
+    // operator that a weak assessment had not been made.
+    if (!asset.ownership_confidence || asset.ownership_confidence === "unknown") {
+      unknownOwnershipCount += 1;
+    }
     typeCounts[asset.asset_type] = (typeCounts[asset.asset_type] || 0) + 1;
   }
   const scoredAssets = assets
@@ -2287,7 +2292,7 @@ export function AssetsPage({
             <strong>{L("generated.ownershipMix")}</strong>
             <span>{L("generated.firstParty")}: {firstPartyCount}</span>
             <span>{L("generated.thirdParty")}: {thirdPartyCount}</span>
-            <span>{L("generated.unknownOwnership")}: {unknownOwnershipCount}</span>
+            <span>{L("generated.ownershipNotAssessed")}: {unknownOwnershipCount}</span>
           </div>
           <div className="soft-result-card">
             <strong>{L("generated.topAttentionAssets")}</strong>
