@@ -18,6 +18,7 @@ import {
   toolStatus,
   workerLabel,
 } from "./agent-conversation-labels";
+import { sanitizeConversationText } from "./agent-conversation-utils";
 
 type Localizer = (key: string, params?: Record<string, string | number | boolean>) => string;
 
@@ -33,7 +34,10 @@ function toolResultText(value: unknown): string {
     }
     return "";
   } catch {
-    return text;
+    // A blob that starts like JSON and does not parse is a *truncated* payload, and printing
+    // it verbatim put `{"type": "skill_search_result", …` on the screen (measured 2026-09-19).
+    // The same rule the conversation bodies use keeps the readable prefix and drops the blob.
+    return sanitizeConversationText(text);
   }
 }
 
@@ -125,7 +129,9 @@ export function ToolTurnDetails({ turn, L }: { turn: AgentToolLoopTurnRecord; L:
           {resultPreview ? (
             <div>
               <Typography.Text strong>{L("conversation.execution.resultPreview")}</Typography.Text>
-              <pre className="tool-result-preview">{resultPreview}</pre>
+              {/* The stored preview is cut upstream; the title carries the whole stored value
+                  and the artifact list below is where the rest of the output lives. */}
+              <pre className="tool-result-preview" title={resultPreview}>{resultPreview}</pre>
             </div>
           ) : null}
           {findings.length ? (
@@ -143,7 +149,11 @@ export function ToolTurnDetails({ turn, L }: { turn: AgentToolLoopTurnRecord; L:
           {output ? (
             <div>
               <Typography.Text strong>{L("conversation.execution.outputSummary")}</Typography.Text>
-              <Typography.Paragraph type={status === "failed" ? "danger" : "secondary"} style={{ marginBlock: 4 }}>
+              <Typography.Paragraph
+                type={status === "failed" ? "danger" : "secondary"}
+                style={{ marginBlock: 4 }}
+                title={output}
+              >
                 {output}
               </Typography.Paragraph>
             </div>
