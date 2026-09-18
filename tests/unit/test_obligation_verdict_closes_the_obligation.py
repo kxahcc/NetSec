@@ -297,3 +297,49 @@ def test_a_second_attempt_is_handed_the_first_verdict_and_why_it_did_not_settle(
     ]
     assert _previous_verdict_for_obligation(doubled, record.obligation_id)["status"] == "refuted"
     assert _previous_verdict_for_obligation([], record.obligation_id) == {}
+
+
+def test_a_verdict_is_not_recorded_while_the_obligations_lane_is_still_running() -> None:
+    """C66: the proof lane is the proof; a verdict must not close an obligation mid-lane.
+
+    ``prove`` enters a disposal lane for a web obligation when the model's own experiment
+    cannot be run, returns ``deferred``, and records the lane's host runs in the state --
+    and the graph's ``prove -> verify`` edge is unconditional, so ``verify`` runs in the
+    same generation.  With no experiment recorded yet, the honest-looking answer is
+    ``not_attempted`` ("no observation speaks to this obligation"), which would mark the
+    obligation terminal *while the lane is still proving it*.
+
+    The old compiler had a guard for this shape (a node did not advance while its service
+    handler was pending); the obligation graph has to say it itself.
+    """
+
+    from types import SimpleNamespace
+
+    from netsec_control_plane.agent_framework_bridge import _verify_one_obligation
+
+    store = _Store()
+    ledger = _obligation_ledger()
+    record = next(iter(ledger.records.values()))
+    lane_state = SimpleNamespace(
+        metadata={
+            "obligation_lane": {
+                "obligation_id": record.obligation_id,
+                "domain": "web",
+                "lane": "web_app",
+                "host_run_ids": ["host-run-1"],
+            }
+        }
+    )
+
+    reading = _verify_one_obligation(
+        store=store,
+        engagement_id="eng",
+        ledger=ledger,
+        global_state=lane_state,
+        verdict_hook=None,
+        actor="test",
+    )
+
+    assert reading["recorded"] == 0
+    assert reading["reason"] == "proof_in_flight"
+    assert store.events == [], "the lane's obligation must stay open"

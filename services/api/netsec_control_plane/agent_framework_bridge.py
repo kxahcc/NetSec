@@ -1769,6 +1769,29 @@ def _verify_one_obligation(
         # not settle this unit x class, instead of spinning on it.
         record = ledger.records[order[0]]
         exhausted = True
+    # C66: the disposal lane *is* the proof for an obligation it was entered for.  The
+    # graph's prove -> verify edge is unconditional, so without this a verdict would be
+    # recorded for an obligation whose lane is still running -- and with no experiment
+    # recorded yet the honest-looking answer is "not_attempted", which closes work that is
+    # in flight.  (The old compiler had the same protection as a node that did not advance
+    # while its service handler was pending; the obligation graph says it itself.)
+    lane = (getattr(global_state, "metadata", None) or {}).get("obligation_lane")
+    if (
+        not exhausted
+        and isinstance(lane, Mapping)
+        and str(lane.get("obligation_id") or "") == str(record.obligation_id)
+        and tuple(lane.get("host_run_ids") or ())
+    ):
+        return {
+            "obligation_id": str(record.obligation_id),
+            "recorded": 0,
+            "reason": "proof_in_flight",
+            "note": (
+                "This obligation is being proved in the disposal lane "
+                f"({', '.join(str(item) for item in lane.get('host_run_ids') or ())}); "
+                "no verdict is recorded until the lane reports."
+            ),
+        }
     experiments = _experiments_for_obligation(
         events, str(record.obligation_id)
     )
