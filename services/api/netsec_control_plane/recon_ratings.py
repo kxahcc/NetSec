@@ -59,6 +59,46 @@ def unit_ratings_from_events(events: Iterable[Any]) -> dict[str, str]:
     return ratings
 
 
+def minimal_profile_from_assessment(assessment: Any) -> dict[str, Any]:
+    """The minimal profile a named unit owes, read from what the run actually observed.
+
+    The route used to call ``summarize_recon_deliverable`` without a profile at all, so
+    ``minimal_profile_gaps(None)`` reported all four facts as missing on every single-input
+    engagement no matter what the run had collected -- and that reading is what blocks disposal
+    ("补齐前不允许进入处置"), so the entry that straight-to-disposal exists for could never
+    enter it.  These are the run's own observations, not a second source.
+    """
+
+    surface = getattr(assessment, "web_surface", None) if assessment is not None else None
+    if surface is None:
+        return {}
+    observations = tuple(getattr(surface, "service_observations", ()) or ())
+    technologies: list[str] = []
+    for observation in observations:
+        technologies.extend(str(item) for item in (getattr(observation, "technologies", ()) or ()) if str(item).strip())
+    technologies.extend(str(item) for item in (getattr(surface, "technologies", ()) or ()) if str(item).strip())
+    login_interfaces = [str(item) for item in (getattr(surface, "login_interfaces", ()) or ()) if str(item).strip()]
+    for observation in observations:
+        url = str(getattr(observation, "url", "") or "").lower()
+        if any(token in url for token in ("login", "signin", "sso", "auth")):
+            login_interfaces.append(str(getattr(observation, "url", "")))
+    open_ports: list[str] = []
+    for observation in observations:
+        host = str(getattr(observation, "host", "") or "").strip()
+        port = getattr(observation, "port", None)
+        if host and port:
+            open_ports.append(f"{host}:{port}")
+    for service in (getattr(surface, "services", ()) or ()):
+        if str(service).strip():
+            open_ports.append(str(service))
+    return {
+        "fingerprint": sorted(set(technologies)),
+        "technology": sorted(set(technologies)),
+        "auth_wall": sorted(set(login_interfaces)),
+        "open_ports": sorted(set(open_ports)),
+    }
+
+
 def summarize_recon_deliverable(
     events: Iterable[Any],
     *,
