@@ -22,7 +22,10 @@ export function assetAttentionScore(asset: AttentionInput): number {
   if (flags.includes("direct_ip_scope")) score += 1;
   if (flags.includes("email_delegation_netease")) score += 1;
   if (flags.includes("probe_inconclusive")) score += 1;
-  if (["low", "unknown"].includes(asset.ownership_confidence || "")) score += 1;
+  // Only a recorded low-ownership judgement adds caution; "unknown" is the default for every
+  // asset (nothing in the platform sets it, see ledger C.57), so counting it added the same
+  // point to everything and only shifted the level thresholds.
+  if ((asset.ownership_confidence || "") === "low") score += 1;
   return score;
 }
 

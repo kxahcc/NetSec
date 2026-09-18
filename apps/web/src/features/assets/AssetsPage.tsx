@@ -3116,7 +3116,9 @@ function ownershipLabel(value: string | null | undefined, L: (keyOrZh: string, p
     candidate: "generated.candidate.e46ebad9",
     shared: "generated.shared.5de3cf59",
     third_party: "generated.thirdParty.26ff7896",
-    unknown: "generated.unknown",
+    // Nothing in the platform records an ownership judgement yet (ledger C.57), so "unknown"
+    // means "nobody assessed this", not "assessed and unclear".
+    unknown: "generated.ownershipNotAssessed",
   };
   const label = labels[normalized];
   return label ? L(label) : value || "-";

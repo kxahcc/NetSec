@@ -1256,7 +1256,10 @@ def _asset_attention_score(asset: Asset) -> int:
         "probe_inconclusive": 1,
     }
     score = sum(weight for flag, weight in weights.items() if flag in flags)
-    if asset.ownership_confidence.value in {"low", "unknown"}:
+    # Only a *recorded* low-ownership judgement adds caution.  "unknown" used to add a point to
+    # every asset -- nothing in the platform ever sets ownership_confidence (C.57), so that term
+    # was a constant wearing the clothes of a score.
+    if asset.ownership_confidence.value == "low":
         score += 1
     return score
 
