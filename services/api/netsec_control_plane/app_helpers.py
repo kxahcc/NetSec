@@ -12921,6 +12921,12 @@ def _build_asset_graph(
         }
         existing = nodes_by_key.get(key)
         if existing is None:
+            if node_type == "web_service" and not _protocol_is_observed(label, enriched):
+                # Nothing observed this endpoint over HTTP, so what the label carries is the port
+                # scan's guess.  Say so in metadata instead of letting it read as an identity.
+                guessed = _protocol_claim(label)
+                if guessed:
+                    enriched["guessed_protocol"] = guessed
             nodes_by_key[key] = AssetGraphNode(
                 node_id=node_id,
                 node_type=node_type,
