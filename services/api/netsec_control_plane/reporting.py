@@ -1048,6 +1048,19 @@ def build_engagement_report(
         head["candidate_finding_count"] = candidate_rows
         head["observation_row_count"] = observation_rows
         head["unrated_row_count"] = unrated_rows
+        # The table takes the first eight keys, and the report's own metrics promise that the
+        # four buckets add up to every reported row.  The channel-level pair is the pre-rebucket
+        # duplicate of the first two, so it goes last; measured 2026-09-19, the row order cut
+        # ``observation_row_count`` / ``unrated_row_count`` out of the published table.
+        order = (
+            "confirmed_finding_count",
+            "candidate_finding_count",
+            "observation_row_count",
+            "unrated_row_count",
+        )
+        head = {key: head[key] for key in order} | {
+            key: value for key, value in head.items() if key not in order
+        }
         return section.model_copy(update={"items": (head, *items[1:])})
 
     if isinstance(sections, tuple):
@@ -4841,6 +4854,10 @@ def _host_evidence_section(host_evidence_syncs: tuple[HostRunEvidenceSyncRecord,
                 {
                     "sync_id": sync.sync_id,
                     "run_id": sync.run_id,
+                    # Warnings come early on purpose: the table takes the first eight keys, and
+                    # a reader who is told "synced" must also be told what went wrong with the
+                    # sync (measured 2026-09-19: `warnings` was the column that got cut).
+                    "warnings": list(sync.warnings),
                     "artifact_count": sync.artifact_count,
                     "raw_artifact_count": sync.raw_artifact_count,
                     "support_artifact_count": sync.support_artifact_count,
@@ -4861,7 +4878,6 @@ def _host_evidence_section(host_evidence_syncs: tuple[HostRunEvidenceSyncRecord,
                     ],
                     "synced_at": sync.synced_at.isoformat(),
                     "source_sha256": sync.source_sha256,
-                    "warnings": list(sync.warnings),
                 }
                 for sync in host_evidence_syncs
             ]
@@ -5831,6 +5847,8 @@ _FIELD_LABELS: dict[str, str] = {
     "gated_native_tool_count": "Gated tools",
     "external_mcp_tool_count": "External MCP tools",
     "warnings": "Warnings",
+    "observation_row_count": "Observation rows",
+    "unrated_row_count": "Unrated rows",
 }
 
 #: The same table in the report's language.  A Chinese report used to carry English headers --
@@ -5947,6 +5965,8 @@ _FIELD_LABELS_ZH: dict[str, str] = {
     "gated_native_tool_count": "受限工具数",
     "external_mcp_tool_count": "外部 MCP 工具数",
     "warnings": "告警",
+    "observation_row_count": "观测行数",
+    "unrated_row_count": "未评级行数",
 }
 
 #: Every word a table header may be.  The guard that used to say "no underscore" was narrower
