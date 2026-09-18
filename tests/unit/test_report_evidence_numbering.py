@@ -26,6 +26,17 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 
 from netsec_control_plane import reporting  # noqa: E402
 
+from fastapi.testclient import TestClient  # noqa: E402
+from netsec_control_plane.app import create_app  # noqa: E402
+from netsec_control_plane.engagements import EngagementCreateRequest  # noqa: E402
+from netsec_control_plane.store import InMemoryControlPlaneStore  # noqa: E402
+from netsec_v2_contracts import (  # noqa: E402
+    EvidenceReference,
+    EvidenceStage,
+    EvidenceType,
+    TargetBinding,
+)
+
 REAL_ID = "ev_tool_3030b5b5d5aead57b4553999"
 ASSESSMENT_ID = (
     "evidence_web_surface_bd2a3a17f3764badb8bfab0533a2ce45"
@@ -98,3 +109,111 @@ def test_a_finding_is_numbered_from_the_published_map_too() -> None:
     assert "Evidence 17" in rendered
     # Not "Evidence 1" -- and not "Evidence 1" hiding inside "Evidence 17" either.
     assert re.search(r"Evidence 1(?!\d)", rendered) is None, rendered
+
+
+def _evidence(evidence_id: str) -> EvidenceReference:
+    return EvidenceReference(
+        evidence_id=evidence_id,
+        stage=EvidenceStage.HOST_PENTEST,
+        evidence_type=EvidenceType.RAW_OUTPUT,
+        artifact_uri=f"runtime/evidence/{evidence_id}.txt",
+        target_binding=TargetBinding(url="http://dvwa.local/"),
+    )
+
+
+def _store_with_evidence() -> tuple[InMemoryControlPlaneStore, str]:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-numbering", root_domains=("dvwa.local",))
+    )
+    for evidence in (_evidence(REAL_ID), _evidence("ev_tool_7e80bf40ebe8f6771029d476")):
+        store.append_event(
+            engagement.engagement_id,
+            event_type="host_run.evidence_progress",
+            actor="operator",
+            payload={"note": "probe finished"},
+            evidence_refs=(evidence,),
+        )
+    return store, engagement.engagement_id
+
+
+def test_the_map_is_the_list_the_evidence_browser_serves() -> None:
+    """Same collector, so a number in a document resolves in the browser."""
+
+    store, engagement_id = _store_with_evidence()
+    client = TestClient(create_app(store=store))
+
+    served = client.get(f"/engagements/{engagement_id}/evidence").json()["evidence_refs"]
+    browser = {str(ref["evidence_id"]): index + 1 for index, ref in enumerate(served)}
+
+    assert reporting.evidence_number_map_for(
+        host_events=tuple(store.list_events(engagement_id))
+    ) == browser
+    assert browser, "the fixture must record evidence, or this test proves nothing"
+
+
+def test_a_mission_view_must_be_handed_the_engagement_map() -> None:
+    """A subset of the events numbers differently -- which is why the caller passes one in."""
+
+    store, engagement_id = _store_with_evidence()
+    events = tuple(store.list_events(engagement_id))
+    whole = reporting.evidence_number_map_for(host_events=events)
+    subset = reporting.evidence_number_map_for(host_events=events[:1])
+
+    assert whole != subset, "the fixture must have two pieces of evidence to tell these apart"
+    assert set(subset) < set(whole), (subset, whole)
+
+    # What the caller hands in is what the report publishes and renders from.
+    class _Flow:
+        def model_dump(self, mode: str = "json") -> dict:
+            return {}
+
+    common = {
+        "assets": (),
+        "assessment": None,
+        "host_runs": (),
+        "flow_state": _Flow(),
+        "response_language": "en-US",
+    }
+    engagement = store.get_engagement(engagement_id)
+
+    local = reporting.build_engagement_report(
+        engagement=engagement, events=events[:1], **common
+    )
+    handed = reporting.build_engagement_report(
+        engagement=engagement, events=events[:1], evidence_number_map=whole, **common
+    )
+
+    assert local.evidence_number_map == subset
+    assert handed.evidence_number_map == whole
+
+
+def test_a_report_builds_when_the_flow_carries_no_metrics() -> None:
+    """``channel_level_*`` defaults to the counts, never to ``None``.
+
+    The line used to read ``candidate_finding_count`` *before* the block below wrote it, so a
+    report built without flow metrics carried ``channel_level_candidate_count = None`` and the
+    response model -- ``dict[str, int | float | bool | str]`` -- rejected the whole document.
+    """
+
+    store, engagement_id = _store_with_evidence()
+    events = tuple(store.list_events(engagement_id))
+
+    class _Flow:
+        def model_dump(self, mode: str = "json") -> dict:
+            return {}
+
+    report = reporting.build_engagement_report(
+        engagement=store.get_engagement(engagement_id),
+        assets=(),
+        assessment=None,
+        host_runs=(),
+        events=events,
+        flow_state=_Flow(),
+        response_language="en-US",
+    )
+
+    assert report.metrics["channel_level_candidate_count"] == report.metrics[
+        "candidate_finding_count"
+    ]
+    assert isinstance(report.metrics["channel_level_candidate_count"], int)

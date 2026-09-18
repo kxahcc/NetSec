@@ -299,6 +299,7 @@ from .reporting import (
     build_engagement_report,
     build_report_writer_workspace_context,
     create_report_draft,
+    evidence_number_map_for,
     report_lifecycle_revision,
     transition_report,
 )
@@ -11410,6 +11411,13 @@ def current_mission_report(
             mission_id=mission_id,
             conversation_id=selected_conversation_id,
             mission_title=str(getattr(mission, "title", "") or ""),
+            # Engagement-wide, like the evidence browser: this mission's own events are a
+            # subset, and a number that resolves in the browser is the only one a reader can
+            # check.  See ``evidence_number_map_for``.
+            evidence_number_map=evidence_number_map_for(
+                assessment_refs=assessment.evidence_refs if assessment else (),
+                host_events=runtime.active_store.list_events(engagement_id),
+            ),
         )
 
     return _live_report_cached(cache_key, signature, _build)

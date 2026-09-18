@@ -352,6 +352,29 @@ def build_report_writer_workspace_context(
     }
 
 
+def evidence_number_map_for(
+    *,
+    assessment_refs: Iterable[Any] = (),
+    host_events: Iterable[Any] = (),
+) -> dict[str, int]:
+    """The one evidence number space: engagement-wide, in ``collect_evidence_refs`` order.
+
+    The web evidence browser numbers exactly this list (``GET /engagements/{id}/evidence``),
+    so every document that cites evidence has to reuse it.  A mission-scoped report that
+    numbered its own subset instead produced numbers that pointed somewhere else in the
+    browser -- measured 2026-09-19: the r22 recon report's "Evidence 1..8" were browser
+    entries 17..24, while the r22 host report (whose event window happened to cover the
+    engagement) already agreed 25/25.
+    """
+
+    return {
+        str(ref.evidence_id): index + 1
+        for index, ref in enumerate(
+            collect_evidence_refs(assessment_refs=assessment_refs, host_events=host_events)
+        )
+    }
+
+
 def build_engagement_report(
     *,
     engagement: EngagementRecord,
@@ -373,6 +396,10 @@ def build_engagement_report(
     workspace_validation_findings: tuple[dict[str, Any], ...] = (),
     workspace_only: bool = False,
     agent_action_filter: Callable[[tuple[Any, ...]], tuple[Any, ...]] | None = None,
+    #: The engagement-wide number space, when the caller already has it (a mission-scoped
+    #: report's own events are only a subset, so it must be handed in -- see
+    #: ``evidence_number_map_for``).  ``None`` means "number what this call can see".
+    evidence_number_map: Mapping[str, int] | None = None,
 ) -> EngagementReportResponse:
     flow = flow_state.model_dump(mode="json")
     generated_at = datetime.now(timezone.utc)
@@ -386,12 +413,10 @@ def build_engagement_report(
     # entry in the prose the writer wrote and a different one in this document's own index --
     # measured 2026-09-19 on r22: the report's "Evidence 1..4" were web-explorer entries
     # 24 / 17 / (absent) / 18.
-    evidence_number_map = {
-        str(ref.evidence_id): index + 1
-        for index, ref in enumerate(
-            collect_evidence_refs(assessment_refs=evidence_refs, host_events=events)
+    if evidence_number_map is None:
+        evidence_number_map = evidence_number_map_for(
+            assessment_refs=evidence_refs, host_events=events
         )
-    }
     candidate_findings = assessment.candidate_findings if assessment else ()
     host_evidence_syncs = collect_host_run_evidence_sync_records(events)
     host_evidence_refs = collect_host_evidence_refs(events)
@@ -972,7 +997,15 @@ def build_engagement_report(
         for item in finding_items
         if not str(item.get("status") or "").strip() and item.get("evidence_ids")
     )
-    metrics.setdefault("channel_level_candidate_count", metrics.get("candidate_finding_count"))
+    # The "channel level" counts are the ones from *before* the rows were re-bucketed, so they
+    # default to whatever the metrics already carried -- but never to ``None``: this line reads
+    # the key before the two lines below write it, and ``metrics: dict[str, int | float | bool
+    # | str]`` has no ``None``, so a report built without flow metrics failed validation
+    # outright (measured 2026-09-19: ``build_engagement_report`` with an empty flow raised
+    # "Input should be a valid integer ... input_value=None").
+    metrics.setdefault(
+        "channel_level_candidate_count", metrics.get("candidate_finding_count", candidate_rows)
+    )
     metrics["confirmed_finding_count"] = confirmed_rows
     metrics["candidate_finding_count"] = candidate_rows
     metrics["observation_row_count"] = observation_rows
@@ -1001,8 +1034,15 @@ def build_engagement_report(
         if not items:
             return section
         head = dict(items[0])
-        head.setdefault("channel_level_confirmed_count", head.get("confirmed_finding_count"))
-        head.setdefault("channel_level_candidate_count", head.get("candidate_finding_count"))
+        # Same rule as the metrics block: the channel-level counts are the pre-rebucket ones,
+        # and a row that never carried them must fall back to the real counts rather than to
+        # ``None`` (which would print an empty cell next to the counts beside it).
+        head.setdefault(
+            "channel_level_confirmed_count", head.get("confirmed_finding_count", confirmed_rows)
+        )
+        head.setdefault(
+            "channel_level_candidate_count", head.get("candidate_finding_count", candidate_rows)
+        )
         head["confirmed_finding_count"] = confirmed_rows
         head["candidate_finding_count"] = candidate_rows
         head["observation_row_count"] = observation_rows
