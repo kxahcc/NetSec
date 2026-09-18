@@ -394,3 +394,118 @@ def verify_judgements(
                 report["unread"].append(failing or "<no id>")
         verified.append(item)
     return verified, report
+
+
+#: Verdict words a judge uses to *accept* a channel.  ``judgement_ledger``
+#: (``judge_node_judgements``) maps exactly these onto ``accepted``.
+_VERDICT_ACCEPTED = frozenset({"confirmed", "accepted", "validated", "verified"})
+#: Verdict words that assert the class is absent.  The ledger refuses to read either
+#: as a refutation without a counterexample, so the replay names that gap too.
+_VERDICT_REFUTED = frozenset({"refuted", "rejected", "false_positive"})
+
+
+def verify_verdicts(
+    verdicts: Iterable[Mapping[str, Any]],
+    index: Mapping[str, Mapping[str, str]],
+    *,
+    read_bytes: Callable[[str], bytes | None] | None = None,
+    read_evidence_ids: Iterable[str] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Replay the judge's *verdict dialect* exactly like ``verify_judgements``.
+
+    Why this exists: the judge states its acceptance in one of two dialects -- the
+    ``evidence_judgements`` rows, or the ``channel_verdicts`` rows its own node contract
+    asks for ("per-channel verdict journal: confirmed/refuted/unresolved").  The ledger
+    reads both (``judge_node_judgements`` maps the second onto the same ``accepted``),
+    but only the first was ever replayed.  A verdict citing an evidence id the platform
+    never recorded therefore published a confirmed finding with no record check and no
+    read gate -- the single shape "no false confirmation" exists to stop.  Measured
+    2026-09-19 on a synthetic but contract-shaped turn: replay checked 0 rows, and the
+    ledger published the claim citing ``ev_tool_never_recorded_0001``.
+
+    A verdict that cannot stand is rewritten to ``unresolved`` with the platform's own
+    reason attached.  That word is what the ledger already reads as ``inconclusive``, so
+    the claim stays published as a *candidate* with a named gap: the class is neither
+    confirmed nor declared false.
+    """
+
+    reader = read_bytes or (lambda _uri: None)
+    read_ids = None if read_evidence_ids is None else {str(item) for item in read_evidence_ids}
+    verified: list[dict[str, Any]] = []
+    report: dict[str, Any] = {
+        "checked": 0,
+        "refuted_checked": 0,
+        RECORD_OK: 0,
+        RECORD_MISSING: 0,
+        RECORD_HASH_MISSING: 0,
+        RECORD_INTEGRITY_FAILED: 0,
+        ARTIFACT_NOT_READ: 0,
+        COUNTEREXAMPLE_UNSTATED: 0,
+        "downgraded": [],
+        "unread": [],
+    }
+    for row in verdicts or ():
+        item = dict(row) if isinstance(row, Mapping) else {}
+        verdict = str(item.get("verdict") or item.get("status") or "").strip().lower()
+        cited = _judgement_evidence_ids(item)
+        if verdict in _VERDICT_ACCEPTED:
+            report["checked"] += 1
+            outcome, failing = _citation_outcome(cited, index, reader, read_ids)
+        elif verdict in _VERDICT_REFUTED:
+            report["refuted_checked"] += 1
+            counterexample = str(
+                item.get("counterexample") or item.get("counter_example") or ""
+            ).strip()
+            if not counterexample:
+                outcome, failing = COUNTEREXAMPLE_UNSTATED, "<no counterexample>"
+            else:
+                outcome, failing = _citation_outcome(cited, index, reader, read_ids)
+        else:
+            verified.append(item)
+            continue
+        report[outcome] += 1
+        if outcome in _UNTRUSTED or outcome in {ARTIFACT_NOT_READ, COUNTEREXAMPLE_UNSTATED}:
+            item["verdict"] = "unresolved"
+            if "status" in item:
+                item["status"] = "unresolved"
+            reason = str(item.get("note") or item.get("reason") or "").strip()
+            item["note"] = (
+                (reason + " " if reason else "")
+                + f"[evidence replay: {outcome} for {failing or '<no id>'}]"
+            )[:800]
+            report["downgraded"].append(failing or "<no id>")
+            if outcome == ARTIFACT_NOT_READ:
+                report["unread"].append(failing or "<no id>")
+        verified.append(item)
+    return verified, report
+
+
+def merge_replay_reports(*reports: Mapping[str, Any] | None) -> dict[str, Any]:
+    """One replay reading for both dialects, so a downgrade never hides behind a zero.
+
+    Two dialects are gated (judgements and verdicts); the operator-facing reading lives
+    in one place (``metadata.evidence_replay``).  Summing the counters here is what
+    keeps "checked=0" from being printed while a verdict was in fact downgraded.
+    """
+
+    merged: dict[str, Any] = {
+        "checked": 0,
+        "refuted_checked": 0,
+        RECORD_OK: 0,
+        RECORD_MISSING: 0,
+        RECORD_HASH_MISSING: 0,
+        RECORD_INTEGRITY_FAILED: 0,
+        ARTIFACT_NOT_READ: 0,
+        COUNTEREXAMPLE_UNSTATED: 0,
+        "downgraded": [],
+        "unread": [],
+    }
+    for report in reports:
+        if not isinstance(report, Mapping):
+            continue
+        for key, value in report.items():
+            if isinstance(value, int) and not isinstance(value, bool):
+                merged[key] = int(merged.get(key) or 0) + value
+            elif isinstance(value, (list, tuple)):
+                merged[key] = [*merged.get(key, []), *value]
+    return merged

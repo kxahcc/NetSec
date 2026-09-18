@@ -10,7 +10,7 @@ import traceback
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from collections.abc import Mapping, Sequence, Set as AbstractSet
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -51,8 +51,10 @@ from .evidence_replay import (
     artifact_index_from_records,
     evidence_ids_read,
     evidence_records_from_envelope,
+    merge_replay_reports,
     read_uris_from_tool_records,
     verify_judgements,
+    verify_verdicts,
 )
 from .judgement_self_review import apply_self_review_gate
 from .degradation import degradation_strategy_for
@@ -2621,9 +2623,9 @@ def _run_claimed_task_impl(
             # F10: the same pass applies the read gate -- citing evidence this
             # task never opened is needs_evidence too, so the node can be asked
             # to read first instead of accepting a verdict about unread bytes.
-            normalized["evidence_judgements"], evidence_replay_report = verify_judgements(
-                normalized.get("evidence_judgements") or (),
-                evidence_artifacts,
+            evidence_replay_report = _gate_judge_acceptances(
+                normalized,
+                evidence_artifacts=evidence_artifacts,
                 read_bytes=_read_recorded_artifact_bytes,
                 read_evidence_ids=evidence_reads,
             )
@@ -5800,6 +5802,45 @@ def _note_repeated_call_without_new_evidence(
     ]
     normalized["failure_attribution"] = attribution
     return normalized
+
+
+def _gate_judge_acceptances(
+    normalized: dict[str, Any],
+    *,
+    evidence_artifacts: Mapping[str, Mapping[str, str]],
+    read_bytes: Callable[[str], bytes | None],
+    read_evidence_ids: Iterable[str],
+) -> dict[str, Any]:
+    """Replay every dialect the ledger reads an acceptance from.
+
+    The judge states its verdict in one of two dialects: the ``evidence_judgements``
+    rows, or the ``channel_verdicts`` journal its own node contract asks for
+    ("per-channel verdict journal: confirmed/refuted/unresolved").  The ledger maps
+    both onto ``accepted``, so gating one of them let a verdict citing an artifact the
+    platform never recorded publish a confirmed finding while the operator-facing
+    reading said ``checked: 0``.  The two passes live next to each other here, and the
+    reading they return is their sum, so they cannot drift apart again.
+    """
+
+    judgements, judgements_report = verify_judgements(
+        normalized.get("evidence_judgements") or (),
+        evidence_artifacts,
+        read_bytes=read_bytes,
+        read_evidence_ids=read_evidence_ids,
+    )
+    normalized["evidence_judgements"] = judgements
+    metadata = normalized.get("metadata")
+    verdict_rows = metadata.get("channel_verdicts") if isinstance(metadata, dict) else None
+    if not (isinstance(verdict_rows, list) and verdict_rows):
+        return judgements_report
+    verdicts, verdicts_report = verify_verdicts(
+        verdict_rows,
+        evidence_artifacts,
+        read_bytes=read_bytes,
+        read_evidence_ids=read_evidence_ids,
+    )
+    metadata["channel_verdicts"] = verdicts
+    return merge_replay_reports(judgements_report, verdicts_report)
 
 
 def _note_unread_citations(
