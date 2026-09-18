@@ -693,7 +693,96 @@ def _ensure_host_lane_run(
         return (), f"host_lane_handoff_failed:{type(exc).__name__}"
     if not run_ids:
         return (), "host_lane_handoff_returned_no_runs"
+    _close_handed_off_obligations(
+        store=store,
+        engagement_id=engagement_id,
+        mission_id=_state_mission_id(state),
+        selected_asset_ids=selected,
+        host_run_ids=run_ids,
+        actor=actor,
+    )
     return run_ids, ""
+
+
+def _handed_off_hosts(store: ControlPlaneStore, engagement_id: str, selected_asset_ids: Sequence[str]) -> tuple[str, ...]:
+    """The host strings the handed-off assets stand for (url host, domain or ip)."""
+
+    wanted = {str(item).strip() for item in selected_asset_ids if str(item).strip()}
+    if not wanted:
+        return ()
+    hosts: list[str] = []
+    try:
+        assets = tuple(store.list_assets(engagement_id))
+    except Exception:  # noqa: BLE001 - no asset list means no hosts, and nothing is closed
+        return ()
+    for asset in assets:
+        if str(getattr(asset, "asset_id", "") or "") not in wanted:
+            continue
+        value = str(getattr(asset, "value", "") or "").strip()
+        if not value:
+            continue
+        if "://" in value:
+            value = urlsplit(value).hostname or value
+        value = value.split("/")[0].strip().lower()
+        if value:
+            hosts.append(value)
+    return tuple(dict.fromkeys(hosts))
+
+
+def _close_handed_off_obligations(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    mission_id: str,
+    selected_asset_ids: Sequence[str],
+    host_run_ids: Sequence[str],
+    actor: str,
+) -> int:
+    """Record that this mission handed its targets to phase 2.
+
+    Phase 1 enumerates more than it can settle: a URL a page referenced but nothing fetched is
+    an open obligation, and the lane that fetches it is phase 2.  Leaving it open costs three
+    verdict attempts and then a platform-authored ``inconclusive`` -- a worse answer than what
+    actually happened ("handed to the host lane, host run <id>").
+
+    The handoff is recorded as one event, and the mapping ledger *reads* it: a unit whose
+    target was handed off becomes terminal ``not_attempted`` with ``no_capability`` and the
+    host run in its reason.  Recording it as a judgement would not work -- a coverage unit's
+    identity belongs to the mapping domain, and a judgement row cannot carry it -- and
+    inventing a second ledger to hold it is exactly the copying this platform removes.
+    """
+
+    hosts = _handed_off_hosts(store, engagement_id, selected_asset_ids)
+    if not hosts:
+        return 0
+    events = tuple(store.list_events(engagement_id))
+    reference = ", ".join(str(item) for item in host_run_ids if str(item))
+    already = any(
+        str(getattr(event, "event_type", "") or "") == MISSION_HANDOFF_EVENT
+        and str(getattr(event, "mission_id", "") or "") == str(mission_id or "")
+        and tuple((getattr(event, "payload", None) or {}).get("host_run_ids") or ()) == tuple(host_run_ids)
+        for event in events
+    )
+    if already:
+        return 0
+    store.append_event(
+        engagement_id,
+        event_type=MISSION_HANDOFF_EVENT,
+        actor=actor,
+        mission_id=mission_id or None,
+        payload={
+            "schema_version": "netsec.mission_handoff/1",
+            "mission_id": mission_id,
+            "selected_asset_ids": [str(item) for item in selected_asset_ids],
+            "host_run_ids": [str(item) for item in host_run_ids],
+            "hosts": list(hosts),
+            "reason": (
+                "this mission handed its targets to the host lane for phase-2 validation "
+                f"(host run {reference or 'unnamed'})"
+            ),
+        },
+    )
+    return 1
 
 
 def _stage2_eligible_asset_ids(
@@ -1364,6 +1453,10 @@ def _prove_obligation_by_experiment(
 
 #: The four terminal states a verdict may take -- the obligation ledger's own names.
 _VERDICT_STATUSES = ("accepted", "refuted", "inconclusive", "not_attempted")
+
+#: One mission handed its targets to the next lane.  The mapping ledger reads this to close
+#: the units it enumerated but never fetched -- see ``_close_handed_off_obligations``.
+MISSION_HANDOFF_EVENT = "mission.handoff_recorded"
 
 
 def _session_for_obligation_unit(

@@ -33,6 +33,36 @@ from .obligations import (
     ObligationKey,
     ObligationLedger,
 )
+from .obligations import STATUS_NOT_ATTEMPTED
+
+#: One mission handed its targets to the next lane (written by the control plane).  Units the
+#: mapping layer enumerated but never fetched become terminal on it: the lane that fetches a
+#: page is phase 2, so "handed to the host lane" is the honest state, and the gap stays named.
+MISSION_HANDOFF_EVENT = "mission.handoff_recorded"
+
+
+def _handed_off_units(events: Iterable[Any]) -> dict[str, dict[str, Any]]:
+    """Host string -> the handoff that covers it."""
+
+    by_host: dict[str, dict[str, Any]] = {}
+    for event in events or ():
+        event_type = str(
+            getattr(event, "event_type", "")
+            or (event.get("event_type") if isinstance(event, Mapping) else "")
+            or ""
+        )
+        if event_type != MISSION_HANDOFF_EVENT:
+            continue
+        payload = (
+            getattr(event, "payload", None) if not isinstance(event, Mapping) else event.get("payload")
+        )
+        if not isinstance(payload, Mapping):
+            continue
+        for host in payload.get("hosts") or ():
+            text = str(host or "").strip().lower()
+            if text:
+                by_host[text] = dict(payload)
+    return by_host
 
 RECON_SCHEMA_VERSION = "netsec.recon_obligations/1"
 
@@ -182,24 +212,37 @@ def build_recon_obligations(
     )
 
     items: list[dict[str, Any]] = []
+    handed_off = _handed_off_units(tuple(events) or ())
 
     def _add(key: ObligationKey, *, origin: str, created_from: str = "") -> None:
         refs = evidence.get(key.unit_id) or evidence.get(created_from) or ()
-        items.append(
-            {
-                "key": key,
-                "origin": origin,
-                "created_from": created_from,
-                "status": STATUS_ACCEPTED if refs else "pending",
-                "evidence_refs": list(refs),
-                "decided_by": "recon_observation" if refs else "",
-                # "Seen but never fetched" is a gap with a name, not a silent zero:
-                # the unit was referenced by a page or a tool argument and no recorded
-                # request ever observed it.
-                "missing": [] if refs else ["observation_not_recorded"],
-                "risk_level": risk.get(key.unit_id, ""),
-            }
+        unit = str(key.unit_id or "").lower()
+        handoff = (
+            next((payload for host, payload in handed_off.items() if host in unit), None)
+            if not refs
+            else None
         )
+        item: dict[str, Any] = {
+            "key": key,
+            "origin": origin,
+            "created_from": created_from,
+            "status": STATUS_ACCEPTED if refs else (STATUS_NOT_ATTEMPTED if handoff else "pending"),
+            "evidence_refs": list(refs),
+            "decided_by": "recon_observation" if refs else ("handoff" if handoff else ""),
+            # "Seen but never fetched" is a gap with a name, not a silent zero.  When the
+            # mission handed the unit to the next lane the state is terminal *and* still
+            # named: the lane that fetches a page is phase 2, so `no_capability` plus the
+            # handoff is the honest reading, and the gap stays in `gaps()`.
+            "missing": [] if refs else (["no_capability"] if handoff else ["observation_not_recorded"]),
+            "risk_level": risk.get(key.unit_id, ""),
+        }
+        if handoff:
+            runs = ", ".join(str(entry) for entry in (handoff.get("host_run_ids") or ()))
+            item["reason"] = (
+                "this mission handed the unit to the host lane for phase-2 validation "
+                f"(host run {runs or 'unnamed'})"
+            )
+        items.append(item)
 
     for endpoint in sorted(endpoints):
         _add(
