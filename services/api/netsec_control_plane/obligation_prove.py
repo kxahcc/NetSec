@@ -1,9 +1,22 @@
-"""Proving one obligation: the model chooses the experiment, the platform runs it.
+"""Proving one obligation: the model acts, the platform runs it, the model sees it.
 
 An obligation names a unit and a class; the disposal lane supplies the equipment.  What
 was missing is the step in between -- a run that proves a web obligation by *asking the
-model what to try* and then showing it the raw answer, instead of handing the whole
-question to the legacy pipeline and hoping the verdict comes back.
+model what to try* and then showing it the raw answer.
+
+This is a loop, not a single question.  A single shot could only work when the first
+request the model named was the right one; a unit behind a login wall, or one whose first
+probe reads back a redirect, needs the model to *see what happened and act again*.  So a
+proof is a bounded sequence of actions:
+
+* ``request``  -- run this HTTP request; its answer is evidence for the judge;
+* ``login``    -- try these credentials through the platform's bounded form-login
+                   capability, then keep going with the session it establishes;
+* ``conclude`` -- stop and record what is missing, with the model's own reason.
+
+The bound is the platform's (``MAX_EXPERIMENTS`` actions, and the per-origin attempt
+budget inside the login capability); the choice of action, request and credential is the
+model's.  The platform never invents a credential and never keeps its own password list.
 
 The platform keeps what it must: the request stays inside the obligation's own origin,
 methods and payloads are bounded, the observation is recorded as an artifact, and the
@@ -16,9 +29,15 @@ import json
 import re
 from typing import Any, Callable, Mapping, Sequence
 
-#: How many experiments one obligation may run before the loop gives up and says what it
-#: is missing.  Bounded so "prove" cannot become an unbounded search.
-MAX_EXPERIMENTS = 3
+#: How many actions one obligation may take before the loop gives up and says what it is
+#: missing.  Bounded so "prove" cannot become an unbounded search -- the loop lets the
+#: model react to what it saw, and this is the ceiling that keeps that honest.
+MAX_EXPERIMENTS = 6
+
+#: How many credential candidates one login action may carry.  The real ceiling is the
+#: per-origin attempt budget inside the login capability; this only keeps one answer from
+#: carrying an unbounded list.
+MAX_LOGIN_CANDIDATES = 8
 
 #: Requests the prover may make.  Reading a target is the proof's default; a POST is how
 #: a parameter that lives in a form is exercised at all.
@@ -94,6 +113,7 @@ def validate_plan(plan: Any, *, obligation: Mapping[str, Any]) -> dict[str, Any]
     return {
         "ok": True,
         "reason": "",
+        "action": "request",
         "method": method,
         "url": url,
         "data": {str(key): str(value) for key, value in data.items()},
@@ -103,48 +123,131 @@ def validate_plan(plan: Any, *, obligation: Mapping[str, Any]) -> dict[str, Any]
     }
 
 
-def plan_experiment(
-    *,
-    model_hook: Callable[[Mapping[str, Any]], Any] | None,
-    obligation: Mapping[str, Any],
-    attempts: int = 2,
-) -> dict[str, Any]:
-    """Ask the model for the experiment, and hand back its own mistakes once.
+def _validated_login(raw: Any, *, origin: str) -> dict[str, Any]:
+    """The ``login`` action, or why it was refused.
 
-    A plan that fails validation is not a dead end: the reason goes back to the model
-    ("your answer had no target"), which is the cheapest repair there is and it is the
-    model's to make.  The loop is bounded (``attempts``), and the reading keeps the last
-    raw answer so a failure can be diagnosed instead of guessed at.
+    A unit behind a login form cannot be proved by a request that reads the gate back --
+    measured on the 2026-09-18 closure run, where every web verdict was "the response is
+    the login form".  Credentials are the model's call; what the platform owns is the
+    *bound*: one list per action, inside the unit's own origin, spent against the
+    per-origin attempt budget the login capability already keeps.  Nothing here decides
+    which credentials are right for this product -- that would be the platform guessing
+    with a table, which is the thing the model is for.
     """
 
-    if model_hook is None:
-        return {"ok": False, "reason": "no_model_hook"}
-    carried: dict[str, Any] = dict(obligation)
-    last: dict[str, Any] = {"ok": False, "reason": "no_model_hook"}
-    for attempt in range(1, max(1, int(attempts)) + 1):
-        try:
-            proposed = model_hook(dict(carried)) or {}
-        except Exception as exc:  # noqa: BLE001 - a failed plan is a recorded reason
-            return {"ok": False, "reason": f"model_hook_failed:{type(exc).__name__}", "attempts": attempt}
-        validated = validate_plan(proposed, obligation=obligation)
-        if validated["ok"]:
-            validated["planned_by"] = "model"
-            validated["attempts"] = attempt
-            validated["raw_plan"] = (
-                json.loads(json.dumps(proposed, default=str)) if isinstance(proposed, Mapping) else {}
-            )
-            return validated
-        last = dict(validated)
-        last["attempts"] = attempt
-        last["raw_answer"] = (
-            json.loads(json.dumps(proposed, default=str)) if isinstance(proposed, Mapping) else {}
-        )
-        carried = {
-            **dict(obligation),
-            "previous_answer": last["raw_answer"],
-            "validation_error": str(validated.get("reason") or ""),
+    if raw in (None, "", {}):
+        return {}
+    if not isinstance(raw, Mapping):
+        return {"ok": False, "reason": "login_not_an_object"}
+    credentials = _credential_candidates(raw)
+    if not credentials:
+        return {"ok": False, "reason": "login_missing_credentials"}
+    page = str(raw.get("url") or raw.get("path") or "").strip()
+    if not page:
+        return {"ok": False, "reason": "login_has_no_url"}
+    if "://" in page:
+        login_url = page
+    elif origin:
+        login_url = origin + (page if page.startswith("/") else f"/{page}")
+    else:
+        return {"ok": False, "reason": "obligation_has_no_origin"}
+    if obligation_origin({"endpoint": login_url}) != origin:
+        return {
+            "ok": False,
+            "reason": f"login_outside_the_obligation_origin:{obligation_origin({'endpoint': login_url})}",
         }
-    return last
+    extra = raw.get("extra_fields") if isinstance(raw.get("extra_fields"), Mapping) else {}
+    return {
+        "ok": True,
+        "reason": "",
+        "action": "login",
+        "url": login_url,
+        "credentials": credentials,
+        "rationale": str(raw.get("rationale") or raw.get("why") or "").strip()[:600],
+        "username_field": str(raw.get("username_field") or "username").strip() or "username",
+        "password_field": str(raw.get("password_field") or "password").strip() or "password",
+        "extra_fields": {str(key): str(value) for key, value in extra.items()},
+    }
+
+
+def _credential_candidates(raw: Mapping[str, Any]) -> list[dict[str, str]]:
+    """The pairs the model named, in order, capped for the loop's transcript.
+
+    A list of candidates is how a model says "I believe these are likely, most likely
+    first" -- the platform does not rank them and does not add any of its own.
+    """
+
+    pairs: list[dict[str, str]] = []
+    candidates = raw.get("credentials")
+    if isinstance(candidates, Sequence) and not isinstance(candidates, (str, bytes)):
+        for entry in candidates:
+            if not isinstance(entry, Mapping):
+                continue
+            username = str(entry.get("username") or "").strip()
+            password = str(entry.get("password") or "")
+            if username and password:
+                pairs.append(
+                    {
+                        "username": username,
+                        "password": password,
+                        "why": str(entry.get("why") or entry.get("reason") or "").strip()[:200],
+                    }
+                )
+    if not pairs:
+        # One credential named directly on the action is the same fact spelled shorter.
+        username = str(raw.get("username") or "").strip()
+        password = str(raw.get("password") or "")
+        if username and password:
+            pairs.append(
+                {
+                    "username": username,
+                    "password": password,
+                    "why": str(raw.get("why") or "").strip()[:200],
+                }
+            )
+    return pairs[:MAX_LOGIN_CANDIDATES]
+
+
+#: The three actions a proof may take.  Named so the loop, the prompt and the reading all
+#: say the same word for the same thing.
+PROVE_ACTIONS = ("request", "login", "conclude")
+_CONCLUDE_WORDS = frozenset({"conclude", "stop", "give_up", "done"})
+
+
+def validate_action(answer: Any, *, obligation: Mapping[str, Any]) -> dict[str, Any]:
+    """Read one model answer as a prove-loop action, or say why it is not one.
+
+    The model chooses the action; the platform checks its *shape* and keeps it inside the
+    unit's origin.  An answer with no ``action`` is read as a ``request``, because that is
+    what the first version of this loop asked for and a plan that omits the word should
+    not become a refusal.
+    """
+
+    if not isinstance(answer, Mapping):
+        return {"ok": False, "reason": "answer_not_an_object"}
+    action = str(answer.get("action") or "").strip().lower()
+    if not action or action == "request":
+        return validate_plan(answer, obligation=obligation)
+    if action == "login":
+        origin = obligation_origin(obligation)
+        if not origin:
+            return {"ok": False, "reason": "obligation_has_no_origin"}
+        return _validated_login(answer, origin=origin)
+    if action in _CONCLUDE_WORDS:
+        reason = str(answer.get("reason") or answer.get("why") or "").strip()[:600]
+        if not reason:
+            return {"ok": False, "reason": "conclude_without_a_reason"}
+        missing = answer.get("missing")
+        return {
+            "ok": True,
+            "reason": "",
+            "action": "conclude",
+            "rationale": reason,
+            "missing": [str(entry)[:200] for entry in missing if str(entry).strip()]
+            if isinstance(missing, Sequence) and not isinstance(missing, (str, bytes))
+            else [],
+        }
+    return {"ok": False, "reason": f"unknown_action:{action}"}
 
 
 def run_experiment(
@@ -257,10 +360,7 @@ def record_experiment(
     """
 
     obligation_id = str(obligation.get("obligation_id") or obligation.get("id") or "")
-    evidence_ref = (
-        f"netsec://obligation-experiment/{obligation_id or 'unidentified'}"
-        f"/{abs(hash((str(plan.get('url')), str(observation.get('status')), str(observation.get('observation'))[:200]))):x}"
-    )
+    evidence_ref = _evidence_ref(plan, observation, obligation)
     store.append_event(
         engagement_id,
         event_type=EXPERIMENT_EVENT_TYPE,
@@ -292,6 +392,9 @@ def record_experiment(
                 "session_state": str(observation.get("session_state") or ""),
                 "session_id": str(observation.get("session_id") or ""),
                 "session_reason": str(observation.get("session_reason") or ""),
+                # What the login step proved, when the plan carried one: "established" is
+                # the difference between "the class is not there" and "we never got in".
+                "login": dict(observation.get("login") or {}),
             },
             "evidence_refs": [evidence_ref],
         },
@@ -303,3 +406,185 @@ def record_experiment(
         "reason": str(observation.get("reason") or ""),
         "evidence_ref": evidence_ref,
     }
+
+
+def run_prove_loop(
+    *,
+    model_hook: Callable[[Mapping[str, Any]], Any] | None,
+    obligation: Mapping[str, Any],
+    session: Mapping[str, Any] | None = None,
+    session_refresh: Callable[[], Mapping[str, Any] | None] | None = None,
+    http_fn: Callable[..., Any] | None = None,
+    login_runner: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
+    max_actions: int = MAX_EXPERIMENTS,
+) -> dict[str, Any]:
+    """Work one obligation as a bounded loop of model-chosen actions.
+
+    The model is shown the obligation, the session state and everything it tried so far,
+    and answers with one action.  The platform runs that action and appends the *reading*
+    -- not a paraphrase of it -- to the transcript, then asks again.  That is the whole
+    point: a model that can see why its last move failed can make a better next one, and
+    a single question cannot offer that.
+
+    Stops when an action produces evidence for the judge, when the model concludes, or
+    when the action budget runs out -- and it says which of those happened.
+    """
+
+    transcript: list[dict[str, Any]] = []
+    current_session = dict(session or {})
+    last_invalid: dict[str, Any] = {}
+    actions = max(1, int(max_actions))
+    for turn in range(1, actions + 1):
+        if model_hook is None:
+            return _loop_reading(
+                False, "no_model_hook", transcript=transcript, turns=turn - 1
+            )
+        carried = {
+            **dict(obligation),
+            "session_state": _session_line(current_session),
+            "transcript": transcript,
+            **last_invalid,
+        }
+        try:
+            answer = model_hook(carried) or {}
+        except Exception as exc:  # noqa: BLE001 - a failed call is a named reason
+            return _loop_reading(
+                False,
+                f"model_hook_failed:{type(exc).__name__}",
+                transcript=transcript,
+                turns=turn,
+            )
+        action = validate_action(answer, obligation=obligation)
+        if not action.get("ok"):
+            # The repair is the model's to make: hand back exactly what was unusable and
+            # what it said, then let it answer again inside the same bound.
+            transcript.append(
+                {
+                    "turn": turn,
+                    "action": "invalid",
+                    "reason": str(action.get("reason") or ""),
+                    "answer": _readable(answer),
+                }
+            )
+            last_invalid = {
+                "previous_answer": _readable(answer),
+                "validation_error": str(action.get("reason") or ""),
+            }
+            continue
+        last_invalid = {}
+        if action["action"] == "conclude":
+            return _loop_reading(
+                False,
+                str(action.get("rationale") or "concluded"),
+                transcript=transcript,
+                turns=turn,
+                missing=list(action.get("missing") or ()),
+            )
+        if action["action"] == "login":
+            if login_runner is None:
+                transcript.append(
+                    {
+                        "turn": turn,
+                        "action": "login",
+                        "outcome": "unavailable",
+                        "reason": "no_login_capability",
+                    }
+                )
+                continue
+            sweep = dict(login_runner(action) or {})
+            transcript.append(
+                {
+                    "turn": turn,
+                    "action": "login",
+                    "url": str(action.get("url") or ""),
+                    "outcome": str(sweep.get("outcome") or ""),
+                    "reason": str(sweep.get("reason") or ""),
+                    "attempts_used": sweep.get("attempts_used"),
+                    "attempts_allowed": sweep.get("attempts_allowed"),
+                    "attempted": list(sweep.get("attempted") or ()),
+                }
+            )
+            if session_refresh is not None:
+                current_session = dict(session_refresh() or {})
+            continue
+        # A request: run it.  A request that could not run leaves its reason in the
+        # transcript and the model gets the next move; a request that ran is evidence.
+        observation = run_experiment(action, http_fn=http_fn, session=current_session)
+        transcript.append(
+            {
+                "turn": turn,
+                "action": "request",
+                "method": str(action.get("method") or ""),
+                "url": str(action.get("url") or ""),
+                "executed": bool(observation.get("ok")),
+                "status": observation.get("status"),
+                "reason": str(observation.get("reason") or ""),
+                "session_state": str(observation.get("session_state") or ""),
+                "excerpt": str(observation.get("observation") or "")[:OBSERVATION_CHARS],
+            }
+        )
+        if observation.get("ok"):
+            reading = _loop_reading(True, "", transcript=transcript, turns=turn)
+            reading["plan"] = action
+            reading["observation"] = observation
+            reading["evidence_ref"] = _evidence_ref(action, observation, obligation)
+            return reading
+
+    return _loop_reading(
+        False,
+        "action_budget_exhausted",
+        transcript=transcript,
+        turns=actions,
+    )
+
+
+def _loop_reading(
+    ok: bool,
+    reason: str,
+    *,
+    transcript: Sequence[Mapping[str, Any]],
+    turns: int,
+    missing: Sequence[str] = (),
+) -> dict[str, Any]:
+    return {
+        "ok": ok,
+        "reason": reason,
+        "turns": turns,
+        "transcript": [dict(entry) for entry in transcript],
+        "missing": [str(entry) for entry in missing],
+    }
+
+
+def _session_line(session: Mapping[str, Any]) -> str:
+    """The one line the model is told about the session its next action will use."""
+
+    state = str(session.get("session_id") or "").strip()
+    if state:
+        return f"authenticated (session {state})"
+    reason = str(session.get("reason") or "").strip()
+    return f"unauthenticated ({reason})" if reason else "unauthenticated"
+
+
+def _readable(answer: Any) -> Any:
+    try:
+        return json.loads(json.dumps(answer, default=str))
+    except Exception:  # noqa: BLE001 - a reading must never crash the loop
+        return str(answer)[:600]
+
+
+def _evidence_ref(
+    plan: Mapping[str, Any],
+    observation: Mapping[str, Any],
+    obligation: Mapping[str, Any],
+) -> str:
+    obligation_id = str(obligation.get("obligation_id") or obligation.get("id") or "")
+    fingerprint = abs(
+        hash(
+            (
+                str(plan.get("url")),
+                str(observation.get("status")),
+                str(observation.get("observation"))[:200],
+            )
+        )
+    )
+    return f"netsec://obligation-experiment/{obligation_id or 'unidentified'}/{fingerprint:x}"

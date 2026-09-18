@@ -1,9 +1,10 @@
-"""Proving one obligation: the model plans the experiment, the platform runs it.
+"""Proving one obligation: the model acts, the platform runs it, the model sees it.
 
-The disposition lane used to be the only road to a verdict, and it takes the whole host
-stage to walk it. This is the direct road: the model says which request would decide
-this unit and class, the platform runs it inside the unit's own origin, and the raw
-answer becomes the evidence the judge reads.
+Proof used to be a single shot -- one question, one request, one answer -- which could
+only work when the model's first guess was already the right one.  A unit behind a login
+wall needed a *second* move after the first one showed the gate, so a proof is now a
+bounded loop of model-chosen actions and the platform's job is to show the model exactly
+what each move returned.
 """
 
 from __future__ import annotations
@@ -18,9 +19,11 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 from netsec_control_plane.obligation_prove import (  # noqa: E402
     EXPERIMENT_EVENT_TYPE,
     MAX_EXPERIMENTS,
-    plan_experiment,
+    MAX_LOGIN_CANDIDATES,
     record_experiment,
     run_experiment,
+    run_prove_loop,
+    validate_action,
     validate_plan,
 )
 
@@ -34,6 +37,10 @@ def _obligation() -> dict:
         "unit_id": "http://h/vulnerabilities/sqli",
         "class": "sqli",
     }
+
+
+def _run_ok(url, **kwargs):  # noqa: ANN001, ANN202, ARG001
+    return 200, [], [], "You have an error in your SQL syntax near '1'''"
 
 
 def test_both_spellings_of_a_payload_are_read() -> None:
@@ -78,76 +85,200 @@ def test_a_plan_on_the_unit_is_accepted_and_keeps_its_reasoning() -> None:
     )
 
     assert plan["ok"] is True
+    assert plan["action"] == "request"
     assert plan["method"] == "GET"
     assert plan["url"] == "http://h/vulnerabilities/sqli/?id=1'"
     assert plan["evidence_shape"] == "error_signature"
     assert "query" in plan["rationale"]
 
 
-def test_the_model_plans_and_the_platform_runs_and_records() -> None:
-    class _Store:
-        def __init__(self) -> None:
-            self.events: list[dict] = []
-
-        def append_event(self, engagement_id, *, event_type, actor, payload, **kwargs):  # noqa: ANN001, ANN202, ARG002
-            self.events.append({"event_type": event_type, "payload": payload, "actor": actor})
-
+def test_the_platform_runs_a_request_action_and_keeps_the_evidence() -> None:
     seen_urls: list[str] = []
 
-    def fake_http(url, **kwargs):  # noqa: ANN001, ANN202
+    def fake_http(url, **kwargs):  # noqa: ANN001, ANN202, ARG001
         seen_urls.append(url)
-        return 200, [], [], "You have an error in your SQL syntax near '1'''"
+        return 200, [], [], "SQL syntax error"
 
-    plan = plan_experiment(
-        model_hook=lambda obligation: {
+    reading = run_prove_loop(
+        model_hook=lambda carried: {  # noqa: ARG005
+            "action": "request",
             "path": "/vulnerabilities/sqli/?id=1'",
             "method": "GET",
             "expectation": "SQL error",
-            "evidence_shape": "error_signature",
         },
         obligation=_obligation(),
+        http_fn=fake_http,
     )
-    assert plan["ok"] is True and plan["planned_by"] == "model"
 
-    observation = run_experiment(plan, http_fn=fake_http)
-    assert observation["ok"] is True and observation["status"] == 200
+    assert reading["ok"] is True
+    assert reading["turns"] == 1
     assert seen_urls == ["http://h/vulnerabilities/sqli/?id=1'"]
+    assert reading["plan"]["method"] == "GET"
+    assert reading["evidence_ref"].startswith("netsec://obligation-experiment/")
+    # The transcript is what the model would see if it took another turn.
+    assert reading["transcript"][0]["action"] == "request"
+    assert reading["transcript"][0]["executed"] is True
 
-    store = _Store()
-    recorded = record_experiment(
-        store=store,
-        engagement_id="eng-prove-1",
+
+def test_a_login_action_is_handed_to_the_platforms_login_capability() -> None:
+    """The credentials are the model's; the counting and the bound are the platform's."""
+
+    calls: list[dict] = []
+
+    def fake_login(action):  # noqa: ANN001, ANN202
+        calls.append(dict(action))
+        return {
+            "outcome": "established",
+            "reason": "",
+            "attempts_used": 1,
+            "attempts_allowed": 5,
+            "attempted": [{"username": "admin", "outcome": "established", "reason": ""}],
+            "session_id": "bs-1",
+        }
+
+    refreshed: list[int] = []
+    turns: list[dict] = []
+
+    def model(carried):  # noqa: ANN001, ANN202
+        turns.append(dict(carried))
+        if len(turns) == 1:
+            return {
+                "action": "login",
+                "url": "/login.php",
+                "credentials": [
+                    {"username": "admin", "password": "admin", "why": "product default"},
+                    {"username": "gordonb", "password": "abc123", "why": "second guess"},
+                ],
+            }
+        return {"action": "request", "path": "/vulnerabilities/sqli/?id=1'", "method": "GET"}
+
+    reading = run_prove_loop(
+        model_hook=model,
         obligation=_obligation(),
-        plan=plan,
-        observation=observation,
+        http_fn=_run_ok,
+        login_runner=fake_login,
+        session_refresh=lambda: (refreshed.append(1), {"session_id": "bs-1"})[1],
     )
-    assert recorded["evidence_ref"].startswith("netsec://obligation-experiment/")
-    event = store.events[0]
-    assert event["event_type"] == EXPERIMENT_EVENT_TYPE
-    payload = event["payload"]
-    assert payload["obligation_id"] == _obligation()["obligation_id"]
-    assert payload["claim_class"] == "sqli"
-    assert payload["plan"]["method"] == "GET"
-    assert "SQL syntax" in payload["observation"]["excerpt"]
-    assert payload["evidence_refs"] == [recorded["evidence_ref"]]
+
+    assert reading["ok"] is True and reading["turns"] == 2
+    assert calls and calls[0]["url"] == "http://h/login.php"
+    # The model's own list, in its own order, with its own reasons -- nothing added.
+    assert [entry["username"] for entry in calls[0]["credentials"]] == ["admin", "gordonb"]
+    assert calls[0]["credentials"][0]["why"] == "product default"
+    assert refreshed, "the session the login established has to be picked up before the request"
+    # The second turn is told the session is now authenticated: that is the loop.
+    assert turns[1]["session_state"].startswith("authenticated")
+    assert reading["transcript"][0]["action"] == "login"
+    assert reading["transcript"][0]["outcome"] == "established"
+
+
+def test_a_locked_out_login_is_reported_and_does_not_end_the_loop() -> None:
+    """A lockout is a reading the model reacts to, not a silent dead end."""
+
+    turns: list[dict] = []
+
+    def model(carried):  # noqa: ANN001, ANN202
+        turns.append(dict(carried))
+        if len(turns) == 1:
+            return {
+                "action": "login",
+                "url": "/login.php",
+                "username": "admin",
+                "password": "wrong",
+            }
+        return {"action": "conclude", "reason": "the target locks accounts", "missing": ["a credential"]}
+
+    reading = run_prove_loop(
+        model_hook=model,
+        obligation=_obligation(),
+        http_fn=_run_ok,
+        login_runner=lambda action: {"outcome": "locked", "reason": "too many attempts", "attempts_used": 1},
+    )
+
+    assert reading["ok"] is False
+    assert reading["reason"] == "the target locks accounts"
+    assert reading["missing"] == ["a credential"]
+    assert reading["transcript"][0]["outcome"] == "locked"
+    # The model saw the lockout before it concluded -- the transcript is the feedback.
+    assert turns[1]["transcript"][0]["outcome"] == "locked"
+
+
+def test_a_second_request_is_allowed_when_the_first_one_could_not_run() -> None:
+    """A request that never reached the unit is not evidence; the model gets to try again."""
+
+    attempts: list[str] = []
+
+    def fake_http(url, **kwargs):  # noqa: ANN001, ANN202, ARG001
+        attempts.append(url)
+        if len(attempts) == 1:
+            raise TimeoutError("slow")
+        return 200, [], [], "SQL syntax error"
+
+    reading = run_prove_loop(
+        model_hook=lambda carried: {
+            "action": "request",
+            "path": f"/vulnerabilities/sqli/?id={len(attempts) + 1}",
+            "method": "GET",
+        },
+        obligation=_obligation(),
+        http_fn=fake_http,
+    )
+
+    assert reading["ok"] is True and reading["turns"] == 2
+    assert reading["transcript"][0]["executed"] is False
+    assert reading["transcript"][0]["reason"] == "request_failed:TimeoutError"
+    assert reading["transcript"][1]["executed"] is True
+
+
+def test_an_unusable_answer_is_handed_back_with_its_own_reason() -> None:
+    """The repair is the model's to make; the reading keeps what it actually said."""
+
+    seen: list[dict] = []
+
+    def confused(carried):  # noqa: ANN001, ANN202
+        seen.append(dict(carried))
+        if "validation_error" in carried:
+            return {"path": "/vulnerabilities/sqli/?id=1", "method": "GET"}
+        return {"method": "GET", "note": "no target in this answer"}
+
+    reading = run_prove_loop(
+        model_hook=confused, obligation=_obligation(), http_fn=_run_ok
+    )
+
+    assert reading["ok"] is True
+    assert seen[-1]["validation_error"] == "plan_has_no_target"
+    assert seen[-1]["previous_answer"]["note"] == "no target in this answer"
+
+
+def test_the_loop_stops_at_its_action_budget_and_says_so() -> None:
+    """The bound is real and it is the platform's: a stuck model cannot loop forever."""
+
+    calls = {"n": 0}
+
+    def stuck(carried):  # noqa: ANN001, ANN202, ARG001
+        calls["n"] += 1
+        return {"method": "GET"}  # always unusable: no target
+
+    reading = run_prove_loop(
+        model_hook=stuck, obligation=_obligation(), http_fn=_run_ok, max_actions=3
+    )
+
+    assert reading["ok"] is False
+    assert reading["reason"] == "action_budget_exhausted"
+    assert reading["turns"] == 3
+    assert calls["n"] == 3, "the model is not asked a fourth time"
+    assert MAX_EXPERIMENTS >= 1
 
 
 def test_every_failure_mode_leaves_a_named_reason() -> None:
-    no_model = plan_experiment(model_hook=None, obligation=_obligation())
-    assert no_model == {"ok": False, "reason": "no_model_hook"}
+    no_model = run_prove_loop(model_hook=None, obligation=_obligation())
+    assert no_model["ok"] is False and no_model["reason"] == "no_model_hook"
 
     def broken(_obligation):  # noqa: ANN001, ANN202
         raise RuntimeError("provider down")
 
-    failed = plan_experiment(model_hook=broken, obligation=_obligation())
+    failed = run_prove_loop(model_hook=broken, obligation=_obligation())
     assert failed["reason"] == "model_hook_failed:RuntimeError"
-
-    refused = plan_experiment(
-        model_hook=lambda obligation: {"url": "http://elsewhere.example/", "method": "GET"},  # noqa: ARG005
-        obligation=_obligation(),
-    )
-    assert refused["ok"] is False
-    assert run_experiment(refused)["reason"].startswith("target_outside")
 
     network = run_experiment(
         {"ok": True, "url": "http://h/x", "method": "GET"},
@@ -156,46 +287,18 @@ def test_every_failure_mode_leaves_a_named_reason() -> None:
     assert network["ok"] is False
     assert network["reason"] == "request_failed:TimeoutError"
 
-    # Bounded: the loop has a hard ceiling on how many experiments one obligation gets.
-    assert MAX_EXPERIMENTS >= 1
-
-
-def test_a_bad_plan_is_handed_back_once_and_the_raw_answer_is_kept() -> None:
-    """The repair is the model's to make; the reading keeps what it actually said."""
-
-    seen: list[dict] = []
-
-    def confused(obligation):  # noqa: ANN001, ANN202
-        seen.append(dict(obligation))
-        if "validation_error" in obligation:
-            return {"path": "/vulnerabilities/sqli/?id=1", "method": "GET"}
-        return {"method": "GET", "note": "no target in this answer"}
-
-    recovered = plan_experiment(model_hook=confused, obligation=_obligation())
-    assert recovered["ok"] is True
-    assert recovered["attempts"] == 2
-    assert seen[-1]["validation_error"] == "plan_has_no_target"
-
-    def never_improves(obligation):  # noqa: ANN001, ANN202, ARG001
-        return {"method": "GET"}
-
-    stuck = plan_experiment(model_hook=never_improves, obligation=_obligation())
-    assert stuck["ok"] is False
-    assert stuck["reason"] == "plan_has_no_target"
-    assert stuck["raw_answer"] == {"method": "GET"}
-
 
 def test_an_experiment_says_which_session_produced_its_answer() -> None:
     """C57: a login page read back through the gate is the gate's behaviour.
 
     Measured 2026-09-18: an experiment on ``/vulnerabilities/exec/`` recorded the
-    1523-byte DVWA login page with ``ok: true`` and no indication that nobody was
+    1523-byte login page with ``ok: true`` and no indication that nobody was
     logged in, so "the class is not there" and "we never reached the unit" looked
     identical.  The observation now carries the session that produced it.
     """
 
-    plan = plan_experiment(
-        model_hook=lambda obligation: {
+    plan = validate_plan(
+        {
             "path": "/vulnerabilities/exec/",
             "method": "POST",
             "expectation": "the marker is echoed back",
@@ -249,23 +352,20 @@ def test_an_experiment_says_which_session_produced_its_answer() -> None:
 
 
 def test_the_recorded_experiment_carries_the_session_it_ran_with() -> None:
-    class _RecordingStore:
+    class _Store:
         def __init__(self) -> None:
             self.events: list[dict] = []
 
         def append_event(self, engagement_id, *, event_type, actor, payload, **kwargs):  # noqa: ANN001, ANN202, ARG002
             self.events.append({"event_type": event_type, "payload": payload, "actor": actor})
 
-    plan = plan_experiment(
-        model_hook=lambda obligation: {"path": "/login.php", "method": "GET"},
-        obligation=_obligation(),
-    )
+    plan = validate_plan({"path": "/login.php", "method": "GET"}, obligation=_obligation())
     observation = run_experiment(
         plan,
         http_fn=lambda url, **kwargs: (200, {}, [], "ok"),  # noqa: ARG005
         session={"cookies": (), "session_id": "", "reason": "no session"},
     )
-    store = _RecordingStore()
+    store = _Store()
     record_experiment(
         store=store,
         engagement_id="eng-session-1",
@@ -276,3 +376,78 @@ def test_the_recorded_experiment_carries_the_session_it_ran_with() -> None:
     recorded = store.events[0]["payload"]["observation"]
     assert recorded["session_state"] == "unauthenticated"
     assert recorded["session_reason"] == "no session"
+    assert store.events[0]["event_type"] == EXPERIMENT_EVENT_TYPE
+
+
+def test_the_login_action_reads_the_models_candidates_and_refuses_the_rest() -> None:
+    """One action, one origin, a bounded list, and the model's own reasons kept."""
+
+    accepted = validate_action(
+        {
+            "action": "login",
+            "path": "/login.php",
+            "credentials": [
+                {"username": "admin", "password": "password", "why": "documented default"},
+                {"username": "", "password": "x", "why": "nameless"},
+            ],
+        },
+        obligation=_obligation(),
+    )
+    assert accepted["ok"] is True and accepted["action"] == "login"
+    assert accepted["url"] == "http://h/login.php"
+    assert [entry["username"] for entry in accepted["credentials"]] == ["admin"]
+    assert accepted["credentials"][0]["why"] == "documented default"
+
+    capped = validate_action(
+        {
+            "action": "login",
+            "path": "/login.php",
+            "credentials": [
+                {"username": f"u{index}", "password": "p"} for index in range(MAX_LOGIN_CANDIDATES + 4)
+            ],
+        },
+        obligation=_obligation(),
+    )
+    assert len(capped["credentials"]) == MAX_LOGIN_CANDIDATES
+
+    elsewhere = validate_action(
+        {
+            "action": "login",
+            "url": "http://elsewhere.example/login.php",
+            "username": "a",
+            "password": "b",
+        },
+        obligation=_obligation(),
+    )
+    assert elsewhere["ok"] is False
+    assert elsewhere["reason"].startswith("login_outside_the_obligation_origin")
+
+    nameless = validate_action(
+        {"action": "login", "path": "/login.php", "username": "admin"},
+        obligation=_obligation(),
+    )
+    assert nameless["reason"] == "login_missing_credentials"
+
+
+def test_the_conclude_action_needs_a_reason_and_an_unknown_action_is_named() -> None:
+    concluded = validate_action(
+        {"action": "give_up", "reason": "no route past the gate", "missing": ["a credential"]},
+        obligation=_obligation(),
+    )
+    assert concluded["ok"] is True and concluded["action"] == "conclude"
+    assert concluded["missing"] == ["a credential"]
+
+    silent = validate_action({"action": "conclude"}, obligation=_obligation())
+    assert silent["reason"] == "conclude_without_a_reason"
+
+    unknown = validate_action({"action": "escalate"}, obligation=_obligation())
+    assert unknown["reason"] == "unknown_action:escalate"
+
+
+def test_a_request_action_is_still_the_default_when_the_word_is_absent() -> None:
+    """The first version of this loop never said ``action``; those answers must keep working."""
+
+    read = validate_action(
+        {"path": "/vulnerabilities/sqli/", "method": "GET"}, obligation=_obligation()
+    )
+    assert read["ok"] is True and read["action"] == "request"

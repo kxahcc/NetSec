@@ -13988,17 +13988,37 @@ def _build_llm_obligation_experiment_from_model_config(
         if not unit or not claim_class:
             return {}
         schema_hint = {
-            "path": "/path?param=value",
-            "method": "GET",
-            "data": {"field": "value"},
-            "expectation": "what you expect to see if the class is really there",
-            "rationale": "one sentence: why this experiment decides it",
-            "evidence_shape": "readback | differential | error_signature | state_change | counterexample",
+            "action": "request | login | conclude",
+            "request": {
+                "path": "/path?param=value",
+                "method": "GET | POST",
+                "data": {"field": "value"},
+                "expectation": "what you expect to see if the class is really there",
+                "rationale": "one sentence: why this experiment decides it",
+                "evidence_shape": "readback | differential | error_signature | state_change | counterexample",
+            },
+            "login": {
+                "url": "/login (same origin as the unit)",
+                "credentials": [
+                    {
+                        "username": "",
+                        "password": "",
+                        "why": "why you believe in this pair, most likely first",
+                    }
+                ],
+                "username_field": "the form's own field name, if it is not `username`",
+                "password_field": "the form's own field name, if it is not `password`",
+            },
+            "conclude": {
+                "reason": "why you cannot settle this unit and class",
+                "missing": ["what would settle it"],
+            },
         }
         prompt = obligation_experiment_prompt(
             unit=unit,
             claim_class=claim_class,
             session_state=str(obligation.get("session_state") or ""),
+            transcript=obligation.get("transcript"),
             previous_answer=obligation.get("previous_answer"),
             validation_error=str(obligation.get("validation_error") or ""),
         )
@@ -14016,28 +14036,51 @@ def obligation_experiment_prompt(
     unit: str,
     claim_class: str,
     session_state: str = "",
+    transcript: Any = None,
     previous_answer: Any = None,
     validation_error: str = "",
 ) -> str:
-    """The prompt for one experiment, including the model's own last mistake.
+    """The prompt for one step of the proof loop, including everything tried so far.
 
-    A retry that repeats the same question gets the same answer.  When the platform
-    could not use the previous plan, that plan and the reason go back to the model --
-    the repair is the model's to make, and the platform's job is to show it exactly what
-    was wrong (I1 + the harness's feedback duty).
+    A retry that repeats the same question gets the same answer.  The model is shown the
+    transcript -- each action it took and the reading that came back -- so that what it
+    learned on the last step changes what it tries on this one.  When the platform could
+    not use an answer, that answer and the reason go back too: the repair is the model's
+    to make, and the platform's job is to show it exactly what was wrong (I1 + the
+    harness's feedback duty).
     """
 
     parts = [
         "You are proving one obligation of an authorized penetration test.",
-        "Choose a single bounded HTTP request that would decide whether this class is "
+        "Answer with one action: `request`, `login`, or `conclude`.",
+        "- `request`: run one bounded HTTP request that would decide whether this class is "
         "present on this unit. The request must stay on the same origin as the unit. "
         "Prefer a request whose answer is *evidence*, not a guess: a value read back, a "
         "differential between two inputs, an error signature, or a state change.",
+        "- `login`: try credentials you have a reason to believe in, when the class sits "
+        "behind a login you can reasonably get through. Name one or more pairs, most "
+        "likely first, each with the reason you believe in it. The platform runs them "
+        "through its own bounded form-login (a per-origin attempt budget), records what "
+        "each pair answered, stops on a lockout answer, and hands all of that back to you "
+        "-- so you decide whether to try more, try something else, or stop. The platform "
+        "never invents a credential and keeps no password list of its own.",
+        "- `conclude`: stop and say why the unit cannot be settled with what you can do, "
+        "and what is missing.",
         "Return strict JSON only, without markdown.",
         "",
         f"unit: {unit}",
         f"class: {claim_class}",
     ]
+    if isinstance(transcript, Sequence) and transcript:
+        # The loop's whole point: the model sees exactly what each earlier action
+        # returned, so the next action is a reaction to evidence instead of a repeat.
+        parts.extend(
+            [
+                "",
+                "What you have already tried on this obligation, oldest first:",
+                json.dumps(list(transcript), ensure_ascii=False, sort_keys=True, default=str),
+            ]
+        )
     if session_state:
         # The platform knows whether it holds a session for this origin; saying so is
         # what stops a login page from being read as the unit's own answer.  The model
@@ -14047,8 +14090,9 @@ def obligation_experiment_prompt(
             parts.append(
                 "No session is available for this origin: a login page, a redirect to "
                 "login, or a 401 returned here is the gate answering, not the unit's own "
-                "behaviour. If the class can only be reached behind the gate, say so in "
-                "the expectation instead of planning a request that reads the gate back."
+                "behaviour. If you can get through the gate, answer with a `login` action "
+                "and then a `request` once the session is established; if you cannot, say "
+                "so with `conclude` instead of planning a request that reads the gate back."
             )
     if previous_answer is not None or validation_error:
         parts.extend(

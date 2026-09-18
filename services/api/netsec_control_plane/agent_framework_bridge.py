@@ -1201,17 +1201,21 @@ def _prove_obligation_by_experiment(
     session_store: Any = None,
     actor: str,
 ) -> dict[str, Any]:
-    """One bounded experiment for one obligation, planned by the model.
+    """Work one obligation as a bounded loop of model-chosen actions.
 
-    The reading always says what happened: what was planned (or why planning failed),
-    what came back, and the evidence reference the judge can cite.  A plan that cannot
-    be run leaves that reason behind instead of an empty result.
+    The reading always says what happened: which actions the model took, what came back,
+    and the evidence reference the judge can cite.  A request that cannot run leaves its
+    reason in the transcript and the model gets the next move; a request that runs is the
+    evidence.  The login action goes through the platform's one bounded form-login
+    capability, so a session it establishes is the *recorded* session the rest of the run
+    reuses, and the attempt count has one answer.
 
     The request runs with the platform's recorded session for the unit's origin when
     there is one, and the reading says which session produced the answer either way.
     """
 
-    from .obligation_prove import plan_experiment, record_experiment, run_experiment
+    from .obligation_prove import record_experiment, run_prove_loop
+    from .web_login_service import run_form_login
 
     session = _session_for_obligation_unit(
         store=store,
@@ -1219,32 +1223,72 @@ def _prove_obligation_by_experiment(
         obligation=obligation,
         session_store=session_store,
     )
-    plan = plan_experiment(
+
+    def _login_runner(action: Mapping[str, Any]) -> Mapping[str, Any]:
+        """The model's credentials, spent against the platform's bounded capability."""
+
+        return run_form_login(
+            store=store,
+            engagement_id=engagement_id,
+            target=str(action.get("url") or ""),
+            credentials=[
+                {
+                    "username": str(entry.get("username") or ""),
+                    "password": str(entry.get("password") or ""),
+                    "why": str(entry.get("why") or ""),
+                }
+                for entry in (action.get("credentials") or ())
+                if isinstance(entry, Mapping)
+            ],
+            actor_id=actor,
+            reason=str(action.get("rationale") or ""),
+            session_store=session_store,
+            username_field=str(action.get("username_field") or "username"),
+            password_field=str(action.get("password_field") or "password"),
+            extra_fields=action.get("extra_fields") or {},
+        )
+
+    def _session_refresh() -> Mapping[str, Any]:
+        return _session_for_obligation_unit(
+            store=store,
+            engagement_id=engagement_id,
+            obligation=obligation,
+            session_store=session_store,
+        )
+
+    loop = run_prove_loop(
         model_hook=model_hook,
-        obligation={**dict(obligation), "session_state": _session_state_line(session)},
+        obligation=obligation,
+        session=session,
+        session_refresh=_session_refresh,
+        login_runner=_login_runner,
     )
+    plan = loop.get("plan") or {}
+    observation = loop.get("observation") or {}
     reading: dict[str, Any] = {
         "obligation_id": str(obligation.get("obligation_id") or ""),
-        "planned": bool(plan.get("ok")),
-        "plan_reason": str(plan.get("reason") or ""),
+        "planned": bool(plan),
+        "plan_reason": str(loop.get("reason") or ""),
         "method": str(plan.get("method") or ""),
         "url": str(plan.get("url") or ""),
         "rationale": str(plan.get("rationale") or ""),
         "expectation": str(plan.get("expectation") or ""),
-        "attempts": plan.get("attempts"),
-        "raw_answer": plan.get("raw_answer") or {},
+        "turns": loop.get("turns"),
+        "transcript": list(loop.get("transcript") or ()),
+        "missing": list(loop.get("missing") or ()),
         "session_state": str(session.get("session_state") or ""),
         "session_reason": str(session.get("reason") or ""),
     }
-    if not plan.get("ok"):
+    if not loop.get("ok"):
         return reading
-    observation = run_experiment(plan, session=session)
     reading.update(
         {
             "executed": bool(observation.get("ok")),
             "status": observation.get("status"),
             "reason": str(observation.get("reason") or ""),
             "body_chars": observation.get("body_chars"),
+            "session_state": str(observation.get("session_state") or ""),
+            "session_reason": str(observation.get("session_reason") or ""),
         }
     )
     recorded = record_experiment(
@@ -1261,16 +1305,6 @@ def _prove_obligation_by_experiment(
 
 #: The four terminal states a verdict may take -- the obligation ledger's own names.
 _VERDICT_STATUSES = ("accepted", "refuted", "inconclusive", "not_attempted")
-
-
-def _session_state_line(session: Mapping[str, Any]) -> str:
-    """The one line the model is told about the session its experiment will use."""
-
-    state = str(session.get("session_state") or "")
-    if not state:
-        return ""
-    reason = str(session.get("reason") or "")
-    return f"{state} ({reason})" if reason else state
 
 
 def _session_for_obligation_unit(
