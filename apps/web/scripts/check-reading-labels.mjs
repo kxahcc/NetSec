@@ -29,11 +29,20 @@ function localeKeys(startMarker, endMarker) {
 const zh = localeKeys("export const GENERATED_ZH", "export const GENERATED_EN");
 const en = localeKeys("export const GENERATED_EN", "");
 
+/** Only the curated table counts: the panel also carries a map of *value* labels
+ *  (protocol tokens it may receive as a reading's value), and those are not curated
+ *  metric keys that need a group. */
+function curatedBlock(source) {
+  const start = source.indexOf("export const READING_LABEL_KEYS");
+  if (start < 0) return "";
+  const end = source.indexOf("\n};", start);
+  return source.slice(start, end < 0 ? source.length : end);
+}
+
 const labels = new Map(
-  [...component.matchAll(/^\s*([a-z0-9_]+):\s*"(readings\.[A-Za-z0-9.]+)"/gm)].map((match) => [
-    match[1],
-    match[2],
-  ]),
+  [...curatedBlock(component).matchAll(/^\s*([a-z0-9_]+):\s*"(readings\.[A-Za-z0-9.]+)"/gm)].map(
+    (match) => [match[1], match[2]],
+  ),
 );
 
 if (labels.size < 40) {

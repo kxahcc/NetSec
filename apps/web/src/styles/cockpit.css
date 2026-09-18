@@ -1926,6 +1926,12 @@
   grid-column: span 8;
 }
 
+/* The results tab has no audit column, so a panel pinned to eight columns left a third of
+   the row empty.  When there is nothing beside it, the panel takes the whole row. */
+.report-tab-grid:not(:has(.report-audit-side)) > .panel {
+  grid-column: span 12;
+}
+
 .report-audit-side {
   grid-column: span 4;
   display: flex;

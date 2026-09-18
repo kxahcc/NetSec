@@ -180,6 +180,11 @@ function formatValue(value: MetricValue, L: (key: string) => string): string {
   if (typeof value === "number") return String(value);
   const text = String(value ?? "").trim();
   if (!text) return L("readings.notRecorded");
+  // Some readings are protocol tokens rather than numbers ("untested reason:
+  // not_attempted").  A token under a human label is still a token to the reader, so the
+  // ones the platform publishes as values get words too.
+  const valueKey = VALUE_LABEL_KEYS[text.toLowerCase()];
+  if (valueKey) return L(valueKey);
   if (text.startsWith("{") || text.startsWith("[")) {
     // JSON-shaped metrics stay readable: "k=v, k=v" instead of a wall of braces.
     try {
@@ -194,6 +199,16 @@ function formatValue(value: MetricValue, L: (key: string) => string): string {
   }
   return text.length > 160 ? `${text.slice(0, 160)}…` : text;
 }
+
+/** Protocol tokens the platform publishes as *values*, not as metric names. */
+const VALUE_LABEL_KEYS: Record<string, string> = {
+  accepted: "readings.value.accepted",
+  refuted: "readings.value.refuted",
+  inconclusive: "readings.value.inconclusive",
+  not_attempted: "readings.value.notAttempted",
+  pending: "readings.value.pending",
+  in_progress: "readings.value.inProgress",
+};
 
 /**
  * A metric key as a person reads it: `artifact_read_by_form` -> `artifact read by form`.
