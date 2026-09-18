@@ -4402,7 +4402,13 @@ def _runtime_task_input_evidence_context(
                     "stage",
                     "evidence_type",
                     "artifact_uri",
-                    "content_hash",
+                    # ``EvidenceReference`` spells the digest ``artifact_hash``; asking for
+                    # ``content_hash`` produced a record with no digest at all, and the
+                    # replay reads a hashless record as "our record is not trustworthy" --
+                    # so a judgement resting on a perfectly good artifact was downgraded to
+                    # ``needs_evidence`` (measured on r22: the judge's two acceptances came
+                    # back ``record_missing`` and never confirmed).
+                    "artifact_hash",
                     "observed_at",
                     "target_binding",
                 },
@@ -9576,6 +9582,34 @@ def _agent_tool_loop_turn_records(
     return tuple(sorted(records, key=lambda item: (item.turn_index, item.created_at, item.turn_id))[-limit:])
 
 
+def _host_stage_recorded_evidence_ids(
+    *, engagement_id: str, active_store: Any
+) -> tuple[str, ...]:
+    """The evidence ids this engagement's host work has recorded, newest first.
+
+    A judging node has to be able to cite what the run observed, and the platform has to
+    be able to replay the citation.  Both need the same list, and the platform already
+    keeps it: the Host proof package (``host_run.evidence_synced``) carries every
+    Tool-Runtime-signed observation with its artifact uri and digest.  Materializing the
+    judging tasks with no ids at all is what turned recorded acceptances into
+    ``record_missing`` (r22).
+    """
+
+    from .host_evidence import collect_evidence_refs
+
+    try:
+        events = tuple(active_store.list_events(engagement_id))
+        assessment = active_store.get_web_assessment(engagement_id)
+        assessment_refs = tuple(getattr(assessment, "evidence_refs", ()) or ())
+    except Exception:  # noqa: BLE001 - a reading that cannot be built must not fail the advance
+        return ()
+    refs = collect_evidence_refs(assessment_refs=assessment_refs, host_events=events)
+    ids = [str(getattr(ref, "evidence_id", "") or "").strip() for ref in refs]
+    # ``collect_evidence_refs`` sorts newest first, and the runtime's own resolver caps
+    # the list at 24 -- the same two rules keep the task envelope bounded.
+    return tuple(dict.fromkeys(item for item in ids if item))[:24]
+
+
 def _host_stage_runtime_task_specs(
     *,
     engagement_id: str,
@@ -9585,6 +9619,7 @@ def _host_stage_runtime_task_specs(
     include_completed: bool,
     include_terminal_nodes: bool,
     reason: str,
+    input_evidence_refs: tuple[str, ...] = (),
 ) -> tuple[AgentRuntimeTask, ...]:
     graph = build_host_pentest_graph_spec()
     root_task_id = root_task.task_id if root_task else None
@@ -9687,6 +9722,13 @@ def _host_stage_runtime_task_specs(
                     "skill_refs": list(state.skill_refs),
                     "tool_result_envelope_refs": list(state.tool_result_envelope_refs[:24]),
                     "tool_result_resource_refs": list(state.tool_result_resource_refs[:24]),
+                    # The run's recorded evidence, as ids every node of this run may cite
+                    # and the platform can replay.  Judging tasks used to be materialized
+                    # with no index at all, so a model that judged the run's own recorded
+                    # request pairs had its acceptances read back as ``record_missing``
+                    # and downgraded to ``needs_evidence`` (r22: 0 of 2 acceptances
+                    # confirmed, on a run whose evidence was fully recorded).
+                    "input_evidence_refs": list(input_evidence_refs),
                     "checkpoint_refs": list(state.checkpoint_refs[:12]),
                     "resume_plan_refs": list(state.resume_plan_refs[:12]),
                     "failure_attribution_refs": list(state.failure_attribution_refs[:12]),
@@ -13690,6 +13732,10 @@ def _materialize_host_stage_runtime_tasks(
         include_completed=include_completed,
         include_terminal_nodes=include_terminal_nodes,
         reason=reason,
+        input_evidence_refs=_host_stage_recorded_evidence_ids(
+            engagement_id=engagement_id,
+            active_store=runtime.active_store,
+        ),
     ):
         existing_task = existing.get(str(spec.metadata.get("host_stage_dedupe_key") or ""))
         if existing_task is not None:

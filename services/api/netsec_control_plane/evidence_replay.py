@@ -237,14 +237,40 @@ def evidence_records_from_envelope(
     return tuple(records)
 
 
-def _judgement_evidence_id(row: Mapping[str, Any]) -> str:
-    for key in ("evidence_id", "evidence_ref", "ref", "evidence"):
-        value = str(row.get(key) or "").strip()
-        if not value:
+def _judgement_evidence_ids(row: Mapping[str, Any]) -> tuple[str, ...]:
+    """Every evidence id a judgement cites, in the order it cites them.
+
+    The judge writes a *list* under ``evidence`` (every r21/r22 row does), and this reader
+    used to stringify it -- ``str(["ev_tool_a", "ev_tool_b"])`` matches no index entry --
+    so *every* acceptance came back ``record_missing`` and was downgraded to
+    ``needs_evidence`` on runs whose evidence the platform had recorded in full.  A
+    citation that genuinely cannot be resolved is still a gap (that is what the replay is
+    for); it just has to be read as the id it is.
+    """
+
+    raw: list[Any] = []
+    for key in ("evidence_id", "evidence_ref", "ref", "evidence", "evidence_refs"):
+        value = row.get(key)
+        if value is None:
             continue
-        wrapped = platform_ref_evidence_id(value)
-        return wrapped or value
-    return ""
+        if isinstance(value, (list, tuple, set)):
+            raw.extend(value)
+        else:
+            raw.append(value)
+    ids: list[str] = []
+    for item in raw:
+        text = str(item or "").strip()
+        if not text:
+            continue
+        ids.append(platform_ref_evidence_id(text) or text)
+    return tuple(dict.fromkeys(ids))
+
+
+def _judgement_evidence_id(row: Mapping[str, Any]) -> str:
+    """The first id a judgement cites, for callers that want one string."""
+
+    ids = _judgement_evidence_ids(row)
+    return ids[0] if ids else ""
 
 
 def _sha256_bytes(payload: bytes) -> str:
@@ -288,25 +314,32 @@ def verify_judgements(
             verified.append(item)
             continue
         report["checked"] += 1
-        evidence_id = _judgement_evidence_id(item)
-        located = index.get(evidence_id) if evidence_id else None
+        # Every id the row cites must resolve: a row that names a real observation and a
+        # fabricated one next to it is exactly the shape this replay exists to catch.
+        cited = _judgement_evidence_ids(item) or ("",)
         outcome = RECORD_OK
-        if not evidence_id or not located:
-            outcome = RECORD_MISSING
-        elif not str(located.get("artifact_uri") or "").strip():
-            outcome = RECORD_MISSING
-        elif not str(located.get("artifact_hash") or "").strip():
-            outcome = RECORD_HASH_MISSING
-        else:
-            payload = reader(str(located["artifact_uri"]))
-            if payload is None:
+        failing = ""
+        for evidence_id in cited:
+            located = index.get(evidence_id) if evidence_id else None
+            if not evidence_id or not located:
                 outcome = RECORD_MISSING
-            elif _sha256_bytes(payload) != str(located["artifact_hash"]):
-                outcome = RECORD_INTEGRITY_FAILED
-        # F10: record integrity is judged first, so "our record is gone" keeps its
-        # stronger reason; only an intact record can fail the read gate.
-        if outcome == RECORD_OK and read_ids is not None and evidence_id not in read_ids:
-            outcome = ARTIFACT_NOT_READ
+            elif not str(located.get("artifact_uri") or "").strip():
+                outcome = RECORD_MISSING
+            elif not str(located.get("artifact_hash") or "").strip():
+                outcome = RECORD_HASH_MISSING
+            else:
+                payload = reader(str(located["artifact_uri"]))
+                if payload is None:
+                    outcome = RECORD_MISSING
+                elif _sha256_bytes(payload) != str(located["artifact_hash"]):
+                    outcome = RECORD_INTEGRITY_FAILED
+            # F10: record integrity is judged first, so "our record is gone" keeps its
+            # stronger reason; only an intact record can fail the read gate.
+            if outcome == RECORD_OK and read_ids is not None and evidence_id not in read_ids:
+                outcome = ARTIFACT_NOT_READ
+            if outcome != RECORD_OK:
+                failing = evidence_id or "<no id>"
+                break
         report[outcome] += 1
         if outcome in _UNTRUSTED or outcome == ARTIFACT_NOT_READ:
             item["status"] = "needs_evidence"
@@ -316,10 +349,10 @@ def verify_judgements(
             item["missing"] = missing
             item["reason"] = (
                 (str(item.get("reason") or "").strip() + " ").strip()
-                + f"[evidence replay: {outcome} for {evidence_id or '<no id>'}]"
+                + f"[evidence replay: {outcome} for {failing or '<no id>'}]"
             )[:800]
-            report["downgraded"].append(evidence_id or "<no id>")
+            report["downgraded"].append(failing or "<no id>")
             if outcome == ARTIFACT_NOT_READ:
-                report["unread"].append(evidence_id or "<no id>")
+                report["unread"].append(failing or "<no id>")
         verified.append(item)
     return verified, report
