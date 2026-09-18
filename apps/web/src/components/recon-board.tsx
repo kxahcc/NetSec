@@ -17,6 +17,7 @@ import type { ColumnsType } from "antd/es/table";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import { netsecQueryKeys } from "../product/query-keys";
+import { entryShapeDepthLabel, entryShapeFactLabel, entryShapeLabel } from "../product/entry-shape";
 
 type TargetRow = { unit: string; risk_level: string; rank: number };
 
@@ -70,8 +71,8 @@ export function ReconBoard({ engagementId }: { engagementId: string }) {
         <Alert type="warning" showIcon message={L("recon.unavailable")} description={L("recon.unavailableDetail")} />
       ) : null}
       <div className="recon-board-summary">
-        <span>{L("recon.entryShape")} <strong>{number("entry_shape")}</strong></span>
-        <span>{L("recon.depth")} <strong>{number("mapping_depth")}</strong></span>
+        <span>{L("recon.entryShape")} <strong>{entryShapeLabel(number("entry_shape"), L)}</strong></span>
+        <span>{L("recon.depth")} <strong>{entryShapeDepthLabel(number("mapping_depth"), L)}</strong></span>
         <span>{L("recon.assets")} <strong>{number("asset_count")}</strong></span>
         <span>{L("recon.endpoints")} <strong>{number("endpoint_discovered")}</strong></span>
         <span>{L("recon.inputs")} <strong>{number("input_discovered")}</strong></span>
@@ -87,7 +88,9 @@ export function ReconBoard({ engagementId }: { engagementId: string }) {
           type="warning"
           showIcon
           message={L("recon.minimalProfileMissing")}
-          description={listOf("minimal_profile_missing").join(", ")}
+          description={listOf("minimal_profile_missing")
+            .map((fact) => entryShapeFactLabel(fact, L))
+            .join("、")}
         />
       ) : null}
       <Table<TargetRow>

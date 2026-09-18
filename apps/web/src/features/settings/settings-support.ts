@@ -1,6 +1,8 @@
 import type { Localizer } from "../../i18n";
 import type { ModelAgentRole, RoleModelProviderStatus } from "../../types";
 
+import { providerLabel } from "../../product/model-route";
+
 export type ProductProviderPreset = {
   provider: string;
   label: string;
@@ -37,7 +39,7 @@ export const MODEL_AGENT_ROLES: ModelAgentRole[] = [
 export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
   {
     provider: "deepseek_official",
-    label: "DeepSeek",
+    label: providerLabel("deepseek_official"),
     region: "CN",
     backend: "litellm",
     defaultModel: "deepseek-v4-pro",
@@ -49,7 +51,7 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
   },
   {
     provider: "openai",
-    label: "OpenAI",
+    label: providerLabel("openai"),
     region: "Global",
     backend: "litellm",
     defaultModel: "gpt-5.6-terra",
@@ -61,7 +63,7 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
   },
   {
     provider: "anthropic",
-    label: "Anthropic Claude",
+    label: providerLabel("anthropic"),
     region: "Global",
     backend: "litellm",
     defaultModel: "claude-sonnet-5",
@@ -73,7 +75,7 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
   },
   {
     provider: "gemini",
-    label: "Google Gemini",
+    label: providerLabel("gemini"),
     region: "Global",
     backend: "litellm",
     defaultModel: "gemini-3.6-flash",
@@ -85,7 +87,7 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
   },
   {
     provider: "dashscope",
-    label: "Qwen / DashScope",
+    label: providerLabel("dashscope"),
     region: "CN",
     backend: "litellm",
     defaultModel: "qwen3-max",
@@ -97,7 +99,7 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
   },
   {
     provider: "moonshot",
-    label: "Kimi / Moonshot",
+    label: providerLabel("moonshot"),
     region: "CN",
     backend: "litellm",
     defaultModel: "kimi-k2",
@@ -109,7 +111,7 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
   },
   {
     provider: "zhipu",
-    label: "Zhipu GLM",
+    label: providerLabel("zhipu"),
     region: "CN",
     backend: "litellm",
     defaultModel: "glm-4.7",
@@ -121,7 +123,7 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
   },
   {
     provider: "doubao",
-    label: "Doubao / Ark",
+    label: providerLabel("doubao"),
     region: "CN",
     backend: "litellm",
     defaultModel: "doubao-pro-32k",
@@ -133,7 +135,7 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
   },
   {
     provider: "openrouter",
-    label: "OpenRouter",
+    label: providerLabel("openrouter"),
     region: "Global",
     backend: "litellm",
     defaultModel: "openrouter/auto",
@@ -145,7 +147,7 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
   },
   {
     provider: "siliconflow",
-    label: "SiliconFlow",
+    label: providerLabel("siliconflow"),
     region: "CN",
     backend: "litellm",
     defaultModel: "deepseek-ai/DeepSeek-V3",
@@ -157,7 +159,7 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
   },
   {
     provider: "groq",
-    label: "Groq",
+    label: providerLabel("groq"),
     region: "Global",
     backend: "litellm",
     defaultModel: "llama-3.3-70b-versatile",
@@ -169,7 +171,7 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
   },
   {
     provider: "mistral",
-    label: "Mistral",
+    label: providerLabel("mistral"),
     region: "Global",
     backend: "litellm",
     defaultModel: "mistral-large-latest",
@@ -181,7 +183,7 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
   },
   {
     provider: "xai",
-    label: "xAI / Grok",
+    label: providerLabel("xai"),
     region: "Global",
     backend: "litellm",
     defaultModel: "grok-4",
@@ -193,7 +195,7 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
   },
   {
     provider: "perplexity",
-    label: "Perplexity",
+    label: providerLabel("perplexity"),
     region: "Global",
     backend: "litellm",
     defaultModel: "sonar-pro",
@@ -205,7 +207,7 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
   },
   {
     provider: "ollama",
-    label: "Ollama",
+    label: providerLabel("ollama"),
     region: "Local",
     backend: "litellm",
     defaultModel: "ollama/deepseek-r1:14b",
@@ -217,7 +219,7 @@ export const PRODUCT_PROVIDER_PRESETS: ProductProviderPreset[] = [
   },
   {
     provider: "openai_compatible",
-    label: "OpenAI-compatible",
+    label: providerLabel("openai_compatible"),
     region: "Custom",
     backend: "auto",
     defaultModel: "custom-model",

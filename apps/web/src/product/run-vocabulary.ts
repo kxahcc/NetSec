@@ -71,6 +71,14 @@ const CLASS_LABELS: Record<string, string> = {
   access_control: "obligations.class.accessControl",
   auth: "obligations.class.auth",
   session: "obligations.class.session",
+  // The mapping phase's own facts about the surface (recon_obligations.CLASS_*).  They used to
+  // fall through to the spaced-out token, so a Chinese console read "input exists".
+  endpoint_exists: "obligations.class.endpointExists",
+  input_exists: "obligations.class.inputExists",
+  asset_ownership: "obligations.class.assetOwnership",
+  service_open: "obligations.class.serviceOpen",
+  component_version: "obligations.class.componentVersion",
+  credential_available: "obligations.class.credentialAvailable",
 };
 
 function lookup(

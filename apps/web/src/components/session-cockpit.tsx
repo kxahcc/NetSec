@@ -18,6 +18,7 @@ import {
 } from "./agent-conversation-labels";
 import { useI18n } from "../i18n";
 import { actionStatusTone, compact, runtimeTaskTone } from "../ui-format";
+import { modelRouteLabel } from "../product/model-route";
 import type { AgentRuntimeSession, AgentRuntimeSessionCockpitResponse, AgentRuntimeTask } from "../types";
 
 type RuntimeSessionControl = "pause" | "continue" | "fork";
@@ -182,7 +183,7 @@ export function SessionCockpitCard({
           </div>
         </div>
         <p className="muted">
-          {L("generated.modelRoute.efd5d8e6")} {compact(cockpit.context_connectors.model_route || cockpit.session.model_route || "default", 80)} · {L("generated.knowledge.09bc0958")}{" "}
+          {L("generated.modelRoute.efd5d8e6")} {compact(modelRouteLabel(cockpit.context_connectors.model_route || cockpit.session.model_route) || L("generated.default"), 80)} · {L("generated.knowledge.09bc0958")}{" "}
           {contextModeLabel(cockpit.context_connectors.knowledge_default, L)} / {L("generated.networkContext")}{" "}
           {networkModeLabel(cockpit.context_connectors.network_context_default, L)} / {L("generated.skills.93f1aa3e")}{" "}
           {contextModeLabel(cockpit.context_connectors.skill_loading_default, L)}

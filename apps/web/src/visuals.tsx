@@ -8,6 +8,21 @@ function shortLabel(value: string, maxLength = 30): string {
   return value.length > maxLength ? `${value.slice(0, maxLength - 1)}…` : value;
 }
 
+/**
+ * `jetdirect://192.168.78.1:9100` → `192.168.78.1:9100 · jetdirect`.
+ *
+ * The identity string leads with the protocol the port scan guessed, which reads as if the
+ * protocol were the fact.  The endpoint is the fact and the guess is an attribute.
+ */
+function humanServiceLabel(value: string): string {
+  const raw = String(value || "").trim();
+  const match = /^([a-z][a-z0-9+.-]*):\/\/(.+)$/i.exec(raw);
+  if (!match) return raw;
+  const [, scheme, endpoint] = match;
+  if (/^https?$/i.test(scheme)) return endpoint;
+  return `${endpoint} · ${scheme}`;
+}
+
 function statusTone(status?: string | null): string {
   if (!status) {
     return "neutral";
@@ -232,13 +247,17 @@ function GraphNodePill({
     attentionScore >= 4 ? "graph-risk-dot risk-high" : attentionScore >= 2 ? "graph-risk-dot risk-mid" : null;
 
   if (node.kind === "service") {
+    // The service node's label is the platform's identity string ("jetdirect://192.168.78.1:9100"),
+    // where the scheme is a *guess* the port scan made; the operator reads "host:port · service"
+    // and keeps the guessed protocol visible as an attribute rather than as the node's name.
+    const serviceLabel = humanServiceLabel(node.label);
     return (
       <g className={className} transform={`translate(${node.x}, ${node.y})`} onClick={onClick} onPointerDown={onPointerDown}>
         <rect x={-104} y={-24} width={208} height={48} rx={16}>
           <title>{title}</title>
         </rect>
         <text className="graph-label" textAnchor="middle" y={-2}>
-          {shortLabel(node.label, 28)}
+          {shortLabel(serviceLabel, 28)}
         </text>
         <text className="graph-meta" textAnchor="middle" y={16}>
           {L("generated.webService")}
