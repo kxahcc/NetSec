@@ -14,7 +14,7 @@ function shortLabel(value: string, maxLength = 30): string {
  * The identity string leads with the protocol the port scan guessed, which reads as if the
  * protocol were the fact.  The endpoint is the fact and the guess is an attribute.
  */
-function humanServiceLabel(value: string): string {
+export function humanServiceLabel(value: string): string {
   const raw = String(value || "").trim();
   const match = /^([a-z][a-z0-9+.-]*):\/\/(.+)$/i.exec(raw);
   if (!match) return raw;

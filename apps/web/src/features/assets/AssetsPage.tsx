@@ -40,7 +40,7 @@ import type {
 } from "../../types";
 import { attentionLevel, assetAttentionScore, type AttentionLevel } from "../../asset-risk";
 import { compact } from "../../ui-format";
-import { AssetGraphViz, graphRelationLabel } from "../../visuals";
+import { AssetGraphViz, graphRelationLabel, humanServiceLabel } from "../../visuals";
 
 type AssetFormState = {
   assetType: string;
@@ -1274,6 +1274,12 @@ export function AssetsPage({
   const [graphExpanding, setGraphExpanding] = useState(false);
   const [graphExpand, setGraphExpand] = useState<{ nodes: GraphExpandNode[]; edges: GraphExpandEdge[] } | null>(null);
   const [graphExpandError, setGraphExpandError] = useState("");
+  // The mirror holds service nodes that carry no readable property of their own; the asset
+  // graph above already knows them by host:port, so the expanded chip resolves the id against
+  // it instead of showing the service id.
+  const graphLabelById = new Map(
+    (assetGraph?.nodes || []).map((node) => [node.node_id, humanServiceLabel(node.label)]),
+  );
   const [testIdentities, setTestIdentities] = useState<TestIdentityRow[]>([]);
   const [identityForm, setIdentityForm] = useState({
     label: "",
@@ -1711,7 +1717,11 @@ export function AssetsPage({
                   </strong>
                   <div className="cluster-grid">
                     {items.slice(0, 12).map((item, index) => (
-                      <span className="cluster-chip" key={index}>{graphNodeValue(item)}</span>
+                      <span className="cluster-chip" key={index}>
+                        {graphNodeValue(item) ||
+                          graphLabelById.get(graphNodeIdentity(item)) ||
+                          L("generated.graphNodeUnnamed")}
+                      </span>
                     ))}
                     {items.length > 12 ? <span className="muted">+{items.length - 12}</span> : null}
                   </div>
@@ -2881,21 +2891,32 @@ function graphNodeLabel(
 
 function graphNodeValue(node: GraphExpandNode): string {
   const props = node.properties || {};
+  // Readable properties only: an id is an identity, not a name, and printing ids is how the
+  // chip row read "websvc_53873b2979d47d7f7e0a".
   const raw =
     props.name ||
     props.value ||
     props.title ||
     props.url ||
-    props.asset_id ||
-    props.service_id ||
-    props.finding_id ||
-    props.path_id ||
-    props.entity_id ||
     props.chunk_key ||
     props.host ||
     "";
   const value = String(raw);
   return value.length > 42 ? `${value.slice(0, 41)}…` : value;
+}
+
+/** The identity a mirror node carries, so it can be looked up in the asset graph above. */
+function graphNodeIdentity(node: GraphExpandNode): string {
+  const props = node.properties || {};
+  return String(
+    props.service_id ||
+      props.asset_id ||
+      props.finding_id ||
+      props.path_id ||
+      props.entity_id ||
+      props.chunk_key ||
+      "",
+  );
 }
 
 function graphEdgeEndpointValue(
