@@ -5235,6 +5235,22 @@ def _markdown_report(report: EngagementReportResponse) -> str:
 _EVIDENCE_TOKEN_RE = re.compile(r"\b(?:evidence_[a-z0-9_]+|ev_tool_[0-9a-f]+)\b")
 
 
+def _evidence_numbering(section: ReportSection) -> dict[str, int]:
+    """Evidence id -> number, in the order the section cites them.
+
+    One reader for the number space: the findings section numbers its citations with it, and
+    the report-level index reuses the same map for every other section.
+    """
+
+    numbering: dict[str, int] = {}
+    for item in section.items:
+        for evidence_id in item.get("evidence_ids") or ():
+            key = str(evidence_id)
+            if key and key not in numbering:
+                numbering[key] = len(numbering) + 1
+    return numbering
+
+
 def _with_evidence_index(
     lines: list[str], report: EngagementReportResponse
 ) -> list[str]:
@@ -5247,11 +5263,24 @@ def _with_evidence_index(
     """
 
     text = "\n".join(lines)
-    order = list(dict.fromkeys(_EVIDENCE_TOKEN_RE.findall(text)))
-    if not order:
+    # The findings section already numbered its own citations in the order the writer saw them;
+    # reusing that map is what keeps the writer's own "Evidence 3" pointing at the same entry.
+    number_of: dict[str, int] = {}
+    for section in report.sections:
+        if getattr(section, "section_id", "") == "vulnerability_findings":
+            number_of.update(_evidence_numbering(section))
+    if not number_of:
+        for section in report.sections:
+            number_of.update(_evidence_numbering(section))
+    remaining = [
+        token for token in dict.fromkeys(_EVIDENCE_TOKEN_RE.findall(text)) if token not in number_of
+    ]
+    if not number_of and not remaining:
         return lines
-    number_of = {token: index + 1 for index, token in enumerate(order)}
+    for offset, token in enumerate(remaining, start=len(number_of) + 1):
+        number_of[token] = offset
     zh = report.response_language == "zh-CN"
+    order = list(number_of)
     text = _EVIDENCE_TOKEN_RE.sub(
         lambda match: (
             f"证据 {number_of[match.group(0)]}" if zh else f"Evidence {number_of[match.group(0)]}"
@@ -5302,13 +5331,21 @@ def _markdown_findings_blocks(
 ) -> list[str]:
     zh = response_language == "zh-CN"
     lines: list[str] = []
-    # Evidence citations stay as their ids here and are numbered by the report as a whole
-    # (`_with_evidence_index`): one numbering for findings, remediation and asset rows, so
-    # "Evidence 7" means the same evidence in every section, and the platform's own identifier
-    # appears only in the index.  Numbering per section made the same id two different numbers.
-    def _numbered_evidence(value: Any, *, zh: bool) -> str:  # noqa: ARG001 - signature kept for callers
+    # The findings section owns the number space: it numbers the evidence ids 1..N in the order
+    # they appear here, which is the order the report writer saw them in, so the "Evidence 3" it
+    # wrote in prose points at the same entry.  Every other section reuses *this* map
+    # (`_with_evidence_index`), and the platform's own identifier lives only in the index.
+    evidence_number_map = _evidence_numbering(section)
+
+    def _numbered_evidence(value: Any, *, zh: bool) -> str:
         ids = [str(part) for part in (value or ()) if str(part).strip()]
-        return "、".join(ids) if zh else ", ".join(ids)
+        numbered = [
+            (f"证据 {evidence_number_map[i]}" if zh else f"Evidence {evidence_number_map[i]}")
+            if i in evidence_number_map
+            else i
+            for i in ids
+        ]
+        return "、".join(numbered) if zh else ", ".join(numbered)
 
     for item in section.items:
         # Never publish an internal identifier as a heading: r21's report had
