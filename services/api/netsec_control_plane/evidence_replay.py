@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Sequence
 from typing import Any
 
 from .claim_registry import platform_ref_evidence_id
@@ -277,6 +278,50 @@ def _sha256_bytes(payload: bytes) -> str:
     return "sha256:" + hashlib.sha256(payload).hexdigest()
 
 
+#: Rows that claim the class is *absent*.  A refutation rests entirely on its counterexample,
+#: so it is replayed exactly like an acceptance is.
+_REFUTED_STATUSES = frozenset({"refuted", "ruled_out", "not_present"})
+#: Statuses the platform reads as "this claim is accepted" (the ledger's own vocabulary, plus
+#: the confirmed/unconfirmed pair the responder uses).
+_ACCEPTED_STATUSES = frozenset(
+    {"accepted", "supported", "valid", "completed", "verified", "proven", "confirmed"}
+)
+#: A refutation without the counterexample it rests on.  The name is the ledger's own
+#: (``MISSING_COUNTEREXAMPLE``), so the report's labels cover one vocabulary.
+COUNTEREXAMPLE_UNSTATED = "counterexample"
+
+
+def _citation_outcome(
+    cited: Sequence[str],
+    index: Mapping[str, Mapping[str, str]],
+    reader: Callable[[str], bytes | None],
+    read_ids: set[str] | None,
+) -> tuple[str, str]:
+    """``(outcome, failing id)`` for the evidence ids one row cites.
+
+    Every id has to resolve: a row naming a real observation next to a fabricated one is the
+    shape this replay exists to catch, and the first failure names itself so the model can be
+    told which citation it has to fix.
+    """
+
+    for evidence_id in cited or ("",):
+        located = index.get(evidence_id) if evidence_id else None
+        if not evidence_id or not located or not str(located.get("artifact_uri") or "").strip():
+            return RECORD_MISSING, evidence_id or "<no id>"
+        if not str(located.get("artifact_hash") or "").strip():
+            return RECORD_HASH_MISSING, evidence_id
+        payload = reader(str(located["artifact_uri"]))
+        if payload is None:
+            return RECORD_MISSING, evidence_id
+        if _sha256_bytes(payload) != str(located["artifact_hash"]):
+            return RECORD_INTEGRITY_FAILED, evidence_id
+        # F10: record integrity is judged first, so "our record is gone" keeps its stronger
+        # reason; only an intact record can fail the read gate.
+        if read_ids is not None and evidence_id not in read_ids:
+            return ARTIFACT_NOT_READ, evidence_id
+    return RECORD_OK, ""
+
+
 def verify_judgements(
     judgements: Iterable[Mapping[str, Any]],
     index: Mapping[str, Mapping[str, str]],
@@ -299,49 +344,42 @@ def verify_judgements(
     verified: list[dict[str, Any]] = []
     report: dict[str, Any] = {
         "checked": 0,
+        "refuted_checked": 0,
         RECORD_OK: 0,
         RECORD_MISSING: 0,
         RECORD_HASH_MISSING: 0,
         RECORD_INTEGRITY_FAILED: 0,
         ARTIFACT_NOT_READ: 0,
+        COUNTEREXAMPLE_UNSTATED: 0,
         "downgraded": [],
         "unread": [],
     }
     for row in judgements or ():
         item = dict(row) if isinstance(row, Mapping) else {}
         status = str(item.get("status") or item.get("decision") or "").strip().lower()
-        if status not in {"accepted", "supported", "valid", "completed", "verified", "proven"}:
+        cited = _judgement_evidence_ids(item)
+        if status in _ACCEPTED_STATUSES or status == "confirmed":
+            report["checked"] += 1
+            outcome, failing = _citation_outcome(cited, index, reader, read_ids)
+        elif status in _REFUTED_STATUSES:
+            # A refutation says the class is *not* there, so its counterexample is the whole
+            # evidence.  Until now only acceptances were replayed: a row that wrote a real
+            # vulnerability off rested on the model's word alone.
+            report["refuted_checked"] += 1
+            counterexample = str(
+                item.get("counterexample") or item.get("counter_example") or ""
+            ).strip()
+            if not counterexample:
+                outcome, failing = COUNTEREXAMPLE_UNSTATED, "<no counterexample>"
+            else:
+                outcome, failing = _citation_outcome(cited, index, reader, read_ids)
+        else:
             verified.append(item)
             continue
-        report["checked"] += 1
-        # Every id the row cites must resolve: a row that names a real observation and a
-        # fabricated one next to it is exactly the shape this replay exists to catch.
-        cited = _judgement_evidence_ids(item) or ("",)
-        outcome = RECORD_OK
-        failing = ""
-        for evidence_id in cited:
-            located = index.get(evidence_id) if evidence_id else None
-            if not evidence_id or not located:
-                outcome = RECORD_MISSING
-            elif not str(located.get("artifact_uri") or "").strip():
-                outcome = RECORD_MISSING
-            elif not str(located.get("artifact_hash") or "").strip():
-                outcome = RECORD_HASH_MISSING
-            else:
-                payload = reader(str(located["artifact_uri"]))
-                if payload is None:
-                    outcome = RECORD_MISSING
-                elif _sha256_bytes(payload) != str(located["artifact_hash"]):
-                    outcome = RECORD_INTEGRITY_FAILED
-            # F10: record integrity is judged first, so "our record is gone" keeps its
-            # stronger reason; only an intact record can fail the read gate.
-            if outcome == RECORD_OK and read_ids is not None and evidence_id not in read_ids:
-                outcome = ARTIFACT_NOT_READ
-            if outcome != RECORD_OK:
-                failing = evidence_id or "<no id>"
-                break
         report[outcome] += 1
-        if outcome in _UNTRUSTED or outcome == ARTIFACT_NOT_READ:
+        # A refutation without its counterexample is not a supported verdict either, so it
+        # downgrades the same way an unresolvable citation does.
+        if outcome in _UNTRUSTED or outcome in {ARTIFACT_NOT_READ, COUNTEREXAMPLE_UNSTATED}:
             item["status"] = "needs_evidence"
             missing = [str(entry) for entry in (item.get("missing") or []) if str(entry).strip()]
             if outcome not in missing:
