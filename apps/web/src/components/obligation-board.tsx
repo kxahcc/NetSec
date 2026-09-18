@@ -22,7 +22,19 @@ import { useI18n } from "../i18n";
 import { netsecQueryKeys } from "../product/query-keys";
 import type { ObligationRow } from "../types";
 
-const OPEN_STATUSES = new Set(["pending", "needs_evidence", "inconclusive"]);
+/**
+ * Whether an obligation is still on the table, decided by the ledger's own `terminal`
+ * flag rather than by a hand-listed set of statuses.
+ *
+ * `inconclusive` and `not_attempted` are terminal states -- a terminal state always
+ * carries the reason it ended that way -- so listing them as "open" made every such row
+ * read `inconclusive · open` while the same panel's header read `Open 0` and
+ * `Terminal rate 100%`.  A reader cannot tell which of the two the panel believes, and the
+ * one that is wrong is the row.  (Found in a real browser on the 2026-09-18 closure run.)
+ */
+function isOpen(row: Pick<ObligationRow, "terminal">): boolean {
+  return !row.terminal;
+}
 
 function statusTone(status: string, terminal: boolean): "success" | "warning" | "error" | "default" {
   if (status === "accepted") {
@@ -105,7 +117,7 @@ export function ObligationBoard({
       render: (value: string, row) => (
         <Badge
           status={statusTone(value, row.terminal) === "success" ? "success" : "warning"}
-          text={`${value || "-"}${OPEN_STATUSES.has(value) ? ` · ${L("obligations.open")}` : ""}`}
+          text={`${value || "-"}${isOpen(row) ? ` · ${L("obligations.open")}` : ""}`}
         />
       ),
     },
