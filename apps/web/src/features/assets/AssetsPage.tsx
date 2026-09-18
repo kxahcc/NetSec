@@ -2420,9 +2420,17 @@ export function AssetsPage({
                           ) : null}
                           {/* How to validate is a strategy decision, so the reader must be able to
                               tell the model's plan from the platform's fixed mapping (C.46). */}
-                          <Badge tone={path.source === "model" ? "ok" : "neutral"}>
-                            {path.source === "model" ? L("generated.sourceModel") : L("generated.sourceRules")}
-                          </Badge>
+                          <Tooltip
+                            title={
+                              path.source === "model"
+                                ? L("generated.validationRationaleHint", { value1: path.validation_rationale || "" })
+                                : L("generated.validationFromRulesHint")
+                            }
+                          >
+                            <Badge tone={path.source === "model" ? "ok" : "neutral"}>
+                              {path.source === "model" ? L("generated.sourceModel") : L("generated.sourceRules")}
+                            </Badge>
+                          </Tooltip>
                           <span className="muted">{compact(path.url, 72)}</span>
                         </li>
                       ))}
