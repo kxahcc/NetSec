@@ -8,8 +8,9 @@ import {
   MessageOutlined,
   PauseOutlined,
   PlayCircleOutlined,
+  StopOutlined,
 } from "@ant-design/icons";
-import { Button, Card, Flex, Input, Modal, Select, Space, Tag, Tooltip, Typography, message } from "antd";
+import { Button, Card, Flex, Input, Modal, Popconfirm, Select, Space, Tag, Tooltip, Typography, message } from "antd";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api";
@@ -427,6 +428,13 @@ export function TaskCenterPage({
                           ? 1
                           : 0;
                       const resultWorkspace: WorkspaceTarget = mission.mission_type === "host_pentest" ? "host" : "assets";
+                      // A deep-test run can be stopped from here; a finished mission has
+                      // nothing left to stop, so the action disappears rather than failing.
+                      const openHostRunIds = ["planned", "running", "paused", "waiting_user"].includes(
+                        String(mission.status || "").toLowerCase(),
+                      )
+                        ? (mission.host_run_ids || []).filter(Boolean)
+                        : [];
                       return (
                         <div className="mission-list-item" role="listitem" key={mission.mission_id}>
                           <Card className={`mission-card ${selected ? "selected" : ""}`} size="small">
@@ -481,6 +489,36 @@ export function TaskCenterPage({
                                 <Button danger icon={<DeleteOutlined />} onClick={() => handleArchiveMission(mission)}>
                                   {L("generated.deleteConversation")}
                                 </Button>
+                                {openHostRunIds.length ? (
+                                  // Cancelling a running deep test is the one task action that
+                                  // needs no "select this mission first" dance: the run ids
+                                  // belong to this card, so the effect cannot land on another
+                                  // project.  The wording keeps it apart from delete: deleting
+                                  // cleans up a record, cancelling stops work that is running.
+                                  <Popconfirm
+                                    title={L("generated.cancelHostRunConfirm")}
+                                    okText={L("generated.cancelHostRun")}
+                                    cancelText={L("common.cancel")}
+                                    onConfirm={() =>
+                                      runAction(
+                                        () =>
+                                          Promise.all(
+                                            openHostRunIds.map((runId) =>
+                                              api.cancelHostRun(mission.engagement_id, runId, {
+                                                actor_id: "operator",
+                                                reason: "cancelled from the task centre",
+                                              }),
+                                            ),
+                                          ),
+                                        L("generated.cancelHostRunFailed"),
+                                      )
+                                    }
+                                  >
+                                    <Button danger icon={<StopOutlined />}>
+                                      {L("generated.cancelHostRun")}
+                                    </Button>
+                                  </Popconfirm>
+                                ) : null}
                               </Space>
                             </Flex>
                           </Card>
