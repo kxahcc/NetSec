@@ -438,9 +438,40 @@ def verifiers_for_shapes(shapes: Iterable[str]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(item for item in found if item))
 
 
+def _counterexample_of(item: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The counterexample a refuted verdict rests on, in a shape the ledger keeps.
+
+    Producers write it as a sentence ("without the payload the same page renders");
+    the disposition ledger needs something it can re-open, so a sentence is kept under
+    ``description`` and a mapping is kept as written.  An empty answer stays ``None``:
+    the ledger's rule is that a refutation without one is inconclusive, and a blank
+    dict must not sneak past it (F115).
+    """
+
+    for key in ("counterexample", "reproducible_counterexample", "falsified_by"):
+        value = item.get(key)
+        if isinstance(value, Mapping):
+            if value:
+                return dict(value)
+            continue
+        if isinstance(value, (list, tuple)):
+            text = "; ".join(str(entry).strip() for entry in value if str(entry).strip())
+            if text:
+                return {"description": text[:600]}
+            continue
+        if isinstance(value, str) and value.strip():
+            return {"description": value.strip()[:600]}
+    return None
+
+
 def _has_counterexample(item: Mapping[str, Any]) -> bool:
     for key in ("counterexample", "reproducible_counterexample", "falsified_by"):
         value = item.get(key)
+        # A structured counterexample is the strongest form of the claim, and it used
+        # to be invisible here (only str/list were read), so a producer that spelled
+        # out the counterexample as an object was told it had not given one (F115).
+        if isinstance(value, Mapping) and value:
+            return True
         if isinstance(value, str) and value.strip():
             return True
         if isinstance(value, (list, tuple)) and any(str(entry).strip() for entry in value):
@@ -536,6 +567,12 @@ class JudgementRecord(BaseModel):
     depth: str = DEPTH_EVIDENCE_ONLY
     verified_by: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()
+    #: The reproducible counterexample behind a ``refuted`` verdict (F115).  The
+    #: disposition ledger refuses to read "we tried and it did not appear" as a
+    #: refutation, so without a field to carry the counterexample the whole pipeline
+    #: could only ever produce ``accepted`` or ``inconclusive`` -- measured
+    #: 2026-09-18: ``obligations_from_judgements`` passed no counterexample at all.
+    counterexample: dict[str, Any] | None = None
     #: F114: the row stated its own mechanism (``other:<name>``) and satisfied the
     #: structural checks for it.  Recorded (with the name) so the reading can say how
     #: often the vocabulary was not enough -- a shape that only a fixed list allowed
@@ -932,6 +969,7 @@ def _record_from_item(
         depth=depth if status in {STATUS_ACCEPTED, STATUS_NEEDS_EVIDENCE} else DEPTH_EVIDENCE_ONLY,
         verified_by=verifiers_for_shapes(shapes) if status == STATUS_ACCEPTED else (),
         missing=tuple(dict.fromkeys(missing)),
+        counterexample=_counterexample_of(item),
         # F114: how often the model had to name its own mechanism, and which one.  A
         # reading of 0 on every class would mean the vocabulary is doing the deciding.
         custom_shape_used=bool(standard_verdict and standard_verdict.custom_shape_used),

@@ -1,0 +1,233 @@
+"""An obligation closes through a verdict, and a missing verdict is still a state.
+
+Why this test exists (measured on the 2026-09-18 controlled run, engagement
+``eng_probe_20260918_switch_s16``): the obligation graph drove real work -- 86
+obligations with real classes -- but *nothing* reached a terminal state.  The same
+obligation collected 40 experiments, the log repeated
+``[daemon] idle-advance ...: non-terminal ['running']``, and the run's own audit read
+``hypotheses total=35 open=35 never_tested=35`` with every gap spelled
+``{"missing": "verdict"}``.  The reason was structural: the ``prove`` role recorded
+what the run saw, but the ``verify`` role still served the legacy evidence-level
+judge, which judges *evidence rows* -- never an obligation's (unit x class) identity.
+So no obligation ever closed and the graph re-proved it forever.
+
+These tests pin the property that makes the loop terminate: the verdict this role
+writes is adopted by the obligation ledger, and a verdict nobody could give becomes
+an explicit terminal gap instead of an endless re-ask.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+
+from netsec_control_plane.agent_framework_bridge import (  # noqa: E402
+    _experiments_for_obligation,
+    _record_obligation_verdict,
+    _verdict_attempts_by_obligation,
+    _verdict_from_model,
+)
+from netsec_control_plane.judgement_ledger import (  # noqa: E402
+    ledger_from_events as judgement_ledger_from_events,
+)
+from netsec_control_plane.obligation_runtime import merge_ledgers  # noqa: E402
+from netsec_control_plane.obligations import (  # noqa: E402
+    ObligationKey,
+    ObligationLedger,
+    obligations_from_judgements,
+)
+
+UNIT = "http://192.168.78.1:9100/vulnerabilities/exec"
+EVIDENCE_REF = (
+    "netsec://obligation-experiment/obligation:web:endpoint:x::::command_execution/1"
+)
+
+
+class _Store:
+    """The two methods the bridge uses: append an event, list the run's events."""
+
+    def __init__(self) -> None:
+        self.events: list[dict[str, object]] = []
+
+    def append_event(
+        self,
+        engagement_id: str,
+        *,
+        event_type: str,
+        actor: str = "",
+        payload: object = None,
+        run_id: str = "",
+    ) -> None:
+        self.events.append(
+            {
+                "engagement_id": engagement_id,
+                "event_type": event_type,
+                "actor": actor,
+                "run_id": run_id,
+                "payload": payload or {},
+                "created_at": "2026-09-18T00:00:00Z",
+            }
+        )
+
+    def list_events(self, engagement_id: str) -> list[dict[str, object]]:
+        return list(self.events)
+
+
+def _obligation_ledger() -> ObligationLedger:
+    """The hypothesis-origin obligation the probe kept re-proving."""
+
+    key = ObligationKey.build(
+        domain="web",
+        unit_kind="endpoint",
+        claim_class="command_execution",
+        endpoint=UNIT,
+    )
+    return ObligationLedger.from_items(
+        [
+            {
+                "key": key,
+                "origin": "hypothesis",
+                "created_from": "hypothesis:derived:3bce3c85e124dfa9",
+                "status": "pending",
+                "missing": ["verdict"],
+            }
+        ]
+    )
+
+
+def _merged(store: _Store, ledger: ObligationLedger) -> ObligationLedger:
+    return merge_ledgers(
+        ledger,
+        obligations_from_judgements(judgement_ledger_from_events(store.list_events("eng"))),
+    )
+
+
+def test_a_verdict_closes_the_obligation_it_names() -> None:
+    store = _Store()
+    ledger = _obligation_ledger()
+    record = next(iter(ledger.records.values()))
+
+    # Without the verdict the obligation is open -- the exact state the run was stuck in.
+    before = _merged(store, ledger).records[record.obligation_id]
+    assert before.terminal is False
+    assert before.status == "pending"
+
+    _record_obligation_verdict(
+        store=store,
+        engagement_id="eng",
+        record=record,
+        experiments=[{"evidence_ref": EVIDENCE_REF}],
+        verdict={
+            "decided_by": "model",
+            "status": "refuted",
+            "reason": "the marker never appears; the shell echoes it back as a literal hostname",
+            "evidence_shape": "counterexample",
+            "evidence_refs": [EVIDENCE_REF],
+            "counterexample": {
+                "description": "the same page renders for '' and for the marker argument"
+            },
+            "missing": [],
+        },
+        actor="test",
+    )
+
+    merged = _merged(store, ledger)
+    after = merged.records[record.obligation_id]
+    assert after.terminal is True
+    assert after.status == "refuted"
+    assert after.evidence_refs == (EVIDENCE_REF,)
+    assert merged.open_records() == (), "a decided obligation is no longer on the table"
+
+
+def test_a_missing_verdict_is_a_named_gap_and_not_a_verdict() -> None:
+    """The platform records that nobody decided; it never fills the decision in."""
+
+    store = _Store()
+    ledger = _obligation_ledger()
+    record = next(iter(ledger.records.values()))
+
+    verdict = _verdict_from_model(None, record, [{"evidence_ref": EVIDENCE_REF}])
+    assert verdict["status"] == ""
+    assert verdict["decided_by"] == "platform"
+
+    written = _record_obligation_verdict(
+        store=store,
+        engagement_id="eng",
+        record=record,
+        experiments=[{"evidence_ref": EVIDENCE_REF}],
+        verdict=verdict,
+        actor="test",
+    )
+    assert written["status"] == "inconclusive"
+    assert written["decided_by"] == "platform"
+
+    after = _merged(store, ledger).records[record.obligation_id]
+    assert after.terminal is True
+    assert after.status == "inconclusive"
+    assert "verdict_absent" in after.missing
+    assert after.reason, "a terminal state always has a ground"
+
+
+def test_verdict_attempts_are_counted_per_obligation() -> None:
+    """The backstop that stops the loop has to be able to see the attempts."""
+
+    store = _Store()
+    ledger = _obligation_ledger()
+    record = next(iter(ledger.records.values()))
+    answer = {
+        "decided_by": "model",
+        "status": "inconclusive",
+        "reason": "no authenticated session yet",
+        "missing": ["authenticated_variant"],
+        "evidence_refs": [EVIDENCE_REF],
+    }
+    for _ in range(2):
+        _record_obligation_verdict(
+            store=store,
+            engagement_id="eng",
+            record=record,
+            experiments=[{"evidence_ref": EVIDENCE_REF}],
+            verdict=answer,
+            actor="test",
+        )
+
+    attempts = _verdict_attempts_by_obligation(store.list_events("eng"))
+    assert attempts == {record.obligation_id: 2}
+
+
+def test_experiments_are_matched_to_the_obligation_they_were_run_for() -> None:
+    """33 of the probe's 40 experiments belonged to one obligation; none to the rest."""
+
+    events = [
+        {
+            "event_type": "agent_runtime.obligation_experiment",
+            "payload": {
+                "obligation_id": "obligation:a",
+                "evidence_refs": ["netsec://obligation-experiment/a/1"],
+                "plan": {"method": "POST", "url": UNIT},
+                "observation": {"ok": True, "status": 200},
+            },
+            "created_at": "2026-09-18T00:00:00Z",
+        },
+        {
+            "event_type": "agent_runtime.obligation_experiment",
+            "payload": {
+                "obligation_id": "obligation:b",
+                "evidence_refs": ["netsec://obligation-experiment/b/1"],
+                "plan": {"method": "GET", "url": UNIT},
+                "observation": {"ok": True, "status": 404},
+            },
+            "created_at": "2026-09-18T00:00:01Z",
+        },
+    ]
+
+    matched = _experiments_for_obligation(events, "obligation:a")
+    assert [entry["evidence_ref"] for entry in matched] == [
+        "netsec://obligation-experiment/a/1"
+    ]
+    assert matched[0]["plan"]["method"] == "POST"

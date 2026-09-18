@@ -408,6 +408,7 @@ from .app_helpers import (
    _build_llm_obligation_selector_from_model_config,
    _build_llm_hypothesis_proposer_from_model_config,
     _build_llm_obligation_experiment_from_model_config,
+    _build_llm_obligation_verdict_from_model_config,
     _build_llm_payload_extractor_from_model_config,
     _build_llm_intake_router_from_model_config,
     _build_stage2_handoffs,
@@ -14390,6 +14391,12 @@ def _execute_engagement_agent_graph(
         # The proof role's experiment: the model chooses the request, the platform runs
         # it inside the unit's origin and keeps the raw answer as evidence.
         obligation_experiment_fn=_build_llm_obligation_experiment_from_model_config(
+            runtime.active_model_config_store
+        ),
+        # The verify role's verdict: the observation was already recorded by the proof
+        # role, so this hands the model the unit, the class and the raw answer and asks
+        # for the terminal state. The judgement ledger keeps the enforcement.
+        obligation_verdict_fn=_build_llm_obligation_verdict_from_model_config(
             runtime.active_model_config_store
         ),
     )

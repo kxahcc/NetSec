@@ -705,8 +705,10 @@ __all__ = [
     '_build_llm_obligation_selector_from_model_config',
     '_build_llm_hypothesis_proposer_from_model_config',
     '_build_llm_obligation_experiment_from_model_config',
+    '_build_llm_obligation_verdict_from_model_config',
     '_build_llm_payload_extractor_from_model_config',
     'obligation_experiment_prompt',
+    'obligation_verdict_prompt',
     '_load_json_object_from_model_content',
     '_require_configured_model_role',
     '_agent_is_descendant',
@@ -14014,6 +14016,133 @@ def obligation_experiment_prompt(
                 + json.dumps(previous_answer, ensure_ascii=False, sort_keys=True, default=str),
                 "Answer again, and make sure the answer carries a path or url on the "
                 "unit's own origin.",
+            ]
+        )
+    return "\n".join(parts) + "\n"
+
+
+def _build_llm_obligation_verdict_from_model_config(
+    model_config_store: LocalModelConfigStore,
+) -> (
+    Callable[[Mapping[str, Any], Sequence[Mapping[str, Any]]], dict[str, Any]] | None
+):
+    """Ask the model to decide one obligation from the observations the run recorded.
+
+    The verdict is the model's call; the platform's job is to hand it the unit, the
+    class, and the raw answers the experiments produced, then check the *shape* of the
+    answer.  The judgement ledger keeps the enforcement (an acceptance needs a
+    target-bound reference, a refutation needs a counterexample), so a verdict the
+    evidence cannot carry comes back as a named gap instead of an acceptance.
+    """
+
+    base_router = _build_llm_intake_router_from_model_config(model_config_store)
+    if base_router is None:
+        return None
+
+    def decide(
+        obligation: Mapping[str, Any],
+        experiments: Sequence[Mapping[str, Any]],
+    ) -> dict[str, Any]:
+        # One reader for the unit and the class: the ledger's payload spells them
+        # ``unit_id`` / ``class``, and reading only one spelling made a hook answer
+        # nothing at all while the model itself was fine.
+        from .obligation_prove import obligation_class, obligation_unit
+
+        unit = obligation_unit(obligation)
+        claim_class = obligation_class(obligation)
+        if not unit or not claim_class:
+            return {}
+        schema_hint = {
+            "status": "accepted | refuted | inconclusive | not_attempted",
+            "reason": "why the cited observation does or does not settle this class here",
+            "evidence_shape": (
+                "readback | differential | error_signature | state_change | "
+                "counterexample | version_association"
+            ),
+            "evidence_ref": "the reference of the observation you are judging",
+            "missing": ["what the observation still lacks, when it is not accepted"],
+            "counterexample": (
+                "required when status is refuted: what would have appeared if the class "
+                "were present, and did not"
+            ),
+        }
+        prompt = obligation_verdict_prompt(
+            unit=unit,
+            claim_class=claim_class,
+            experiments=experiments,
+            previous_answer=obligation.get("previous_answer"),
+            validation_error=str(obligation.get("validation_error") or ""),
+        )
+        try:
+            payload = base_router(prompt, schema_hint) or {}
+        except Exception as exc:  # noqa: BLE001 - a failed call is a *named* reason
+            return {"_error": f"{type(exc).__name__}: {exc}"[:300]}
+        return payload if isinstance(payload, dict) else {}
+
+    return decide
+
+
+def obligation_verdict_prompt(
+    *,
+    unit: str,
+    claim_class: str,
+    experiments: Sequence[Mapping[str, Any]] = (),
+    previous_answer: Any = None,
+    validation_error: str = "",
+) -> str:
+    """The prompt for one verdict, carrying the answers the experiments produced.
+
+    A judgement made without the raw answer is a guess about a run the model cannot
+    see, so the observations travel with the question -- and so does what to do when
+    they settle nothing, because "inconclusive, and here is what is missing" is a
+    legal outcome the run needs in order to close.
+    """
+
+    parts = [
+        "You are the judge for one obligation of an authorized penetration test.",
+        "Decide whether the given class is present on the given unit, using only the",
+        "observations the run already recorded for it. Return strict JSON only, without",
+        "markdown.",
+        "",
+        f"unit: {unit}",
+        f"class: {claim_class}",
+        "",
+        "observations already recorded for this obligation:",
+    ]
+    if experiments:
+        for entry in experiments:
+            parts.append(
+                json.dumps(entry, ensure_ascii=False, sort_keys=True, default=str)[:4000]
+            )
+    else:
+        parts.append("(none -- nothing has been tried on this unit yet)")
+    parts.extend(
+        [
+            "",
+            "Rules of evidence:",
+            "- accepted: a recorded observation reads this class's own effect back from this",
+            "  unit. Cite that observation's reference. An association with a version or a",
+            "  product name is not an observation of the class.",
+            "- refuted: state the counterexample that would have appeared if the class were",
+            "  present, and say that it did not. Put it in the counterexample field; a",
+            "  refutation without one is read as inconclusive.",
+            "- inconclusive: the observations exist but do not settle it. Name what is",
+            "  missing (an authenticated session, an input point, a write readback, ...).",
+            "- not_attempted: no observation speaks to this obligation at all.",
+            "- A login page or a redirect answering 200 is not an observation of the unit's",
+            "  own behaviour: when the session is missing, say so instead of reading the",
+            "  returned page as the target's answer.",
+        ]
+    )
+    if previous_answer is not None or validation_error:
+        parts.extend(
+            [
+                "",
+                "Your previous answer was not usable.",
+                f"reason: {validation_error or 'unusable'}",
+                "previous_answer: "
+                + json.dumps(previous_answer, ensure_ascii=False, sort_keys=True, default=str),
+                "Answer again, with a status from the allowed set and a reason in words.",
             ]
         )
     return "\n".join(parts) + "\n"

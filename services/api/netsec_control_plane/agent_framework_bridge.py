@@ -1047,6 +1047,9 @@ def run_engagement_agent_graph(
     obligation_selector_fn: Callable[[Sequence[Any]], Any] | None = None,
     hypothesis_proposer_fn: Callable[[Mapping[str, Any]], Any] | None = None,
     obligation_experiment_fn: Callable[[Mapping[str, Any]], Any] | None = None,
+    obligation_verdict_fn: (
+        Callable[[Mapping[str, Any], Sequence[Mapping[str, Any]]], Any] | None
+    ) = None,
 ) -> EngagementAgentGraphRunResponse:
     """Run one graph generation for an engagement."""
     if request.handler_mode == "production_plan":
@@ -1087,6 +1090,7 @@ def run_engagement_agent_graph(
             model_hook=obligation_selector_fn,
             hypothesis_hook=hypothesis_proposer_fn,
             experiment_hook=obligation_experiment_fn,
+            verdict_hook=obligation_verdict_fn,
             handoff_fn=host_handoff_fn,
             actor=request.actor_id,
             reason=request.reason,
@@ -1360,6 +1364,325 @@ def _prove_obligation_by_experiment(
     return reading
 
 
+#: The four terminal states a verdict may take -- the obligation ledger's own names.
+_VERDICT_STATUSES = ("accepted", "refuted", "inconclusive", "not_attempted")
+
+#: How many verdict attempts one obligation may collect before the platform records the
+#: gap as its terminal state.  This is a *backstop*, not a fixed number of retries: the
+#: model decides whether another attempt is worth it (the ``missing`` list travels back
+#: to it), and this only stops a loop that cannot leave -- an obligation that keeps
+#: coming back unaccepted must still end as a named, honest state.
+_MAX_VERDICT_ATTEMPTS_PER_OBLIGATION = 3
+
+
+def _obligation_event_type(event: Any) -> str:
+    value = getattr(event, "event_type", None)
+    if value is None and isinstance(event, Mapping):
+        value = event.get("event_type")
+    return str(value or "")
+
+
+def _obligation_event_payload(event: Any) -> Mapping[str, Any]:
+    payload = getattr(event, "payload", None)
+    if payload is None and isinstance(event, Mapping):
+        payload = event.get("payload")
+    return payload if isinstance(payload, Mapping) else {}
+
+
+def _obligation_event_created_at(event: Any) -> str:
+    value = getattr(event, "created_at", None)
+    if value is None and isinstance(event, Mapping):
+        value = event.get("created_at")
+    return str(value or "")
+
+
+def _experiments_for_obligation(
+    events: Sequence[Any], obligation_id: str
+) -> list[dict[str, Any]]:
+    """The observations already recorded for one obligation, oldest first.
+
+    The judge decides from what the run actually saw, so the readings travel to the
+    model the way they were recorded -- plan, answer, evidence reference -- instead of
+    being summarised into a claim the model never made.
+    """
+
+    found: list[dict[str, Any]] = []
+    if not obligation_id:
+        return found
+    for event in events:
+        if _obligation_event_type(event) != "agent_runtime.obligation_experiment":
+            continue
+        payload = _obligation_event_payload(event)
+        if str(payload.get("obligation_id") or "") != obligation_id:
+            continue
+        refs = [
+            str(entry)
+            for entry in (payload.get("evidence_refs") or ())
+            if str(entry).strip()
+        ]
+        plan = payload.get("plan")
+        observation = payload.get("observation")
+        found.append(
+            {
+                "evidence_ref": refs[0] if refs else "",
+                "recorded_at": _obligation_event_created_at(event),
+                "plan": dict(plan) if isinstance(plan, Mapping) else {},
+                "observation": dict(observation) if isinstance(observation, Mapping) else {},
+            }
+        )
+    return found
+
+
+def _verdict_attempts_by_obligation(events: Sequence[Any]) -> dict[str, int]:
+    """How many verdicts each obligation already collected, by obligation id."""
+
+    counts: dict[str, int] = {}
+    for event in events:
+        if _obligation_event_type(event) != "agent_runtime.evidence_judgement_recorded":
+            continue
+        payload = _obligation_event_payload(event)
+        rows = payload.get("evidence_judgements")
+        if not isinstance(rows, (list, tuple)):
+            continue
+        for row in rows:
+            if not isinstance(row, Mapping):
+                continue
+            claim_id = str(row.get("claim_id") or "")
+            if not claim_id.startswith("obligation:"):
+                continue
+            obligation_id = claim_id[len("obligation:") :]
+            if obligation_id:
+                counts[obligation_id] = counts.get(obligation_id, 0) + 1
+    return counts
+
+
+def _string_list(value: Any) -> list[str]:
+    """A list of non-empty strings from a list/tuple, a single value, or nothing."""
+
+    if isinstance(value, (list, tuple)):
+        return [str(entry).strip() for entry in value if str(entry).strip()]
+    if value is None:
+        return []
+    text = str(value).strip()
+    return [text] if text else []
+
+
+def _verdict_from_model(
+    hook: Callable[[Mapping[str, Any], Sequence[Mapping[str, Any]]], Any] | None,
+    record: Any,
+    experiments: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """One model answer, normalised; an absent or unusable answer is a *named* gap.
+
+    The platform never fills the status in for the model.  When the answer is missing
+    or its status is not one of the four, the reading says so and the caller records
+    the gap as the reason -- a run that could not decide is still a run that closes,
+    with "nobody decided this" written down instead of silence.
+    """
+
+    if hook is None:
+        return {
+            "decided_by": "platform",
+            "status": "",
+            "reason": "no_verdict_model_configured",
+        }
+    try:
+        answer = hook(record.to_payload(), experiments)
+    except Exception as exc:  # noqa: BLE001 - a failed call is a named reason, not a verdict
+        return {
+            "decided_by": "platform",
+            "status": "",
+            "reason": f"verdict_call_failed:{type(exc).__name__}",
+        }
+    if not isinstance(answer, Mapping):
+        return {
+            "decided_by": "platform",
+            "status": "",
+            "reason": "verdict_answer_not_an_object",
+        }
+    status = str(answer.get("status") or "").strip().lower()
+    if status not in _VERDICT_STATUSES:
+        return {
+            "decided_by": "platform",
+            "status": "",
+            "reason": f"verdict_status_unusable:{status or 'missing'}",
+            "answer": dict(answer),
+        }
+    refs = _string_list(answer.get("evidence_refs"))
+    for entry in _string_list(answer.get("evidence_ref")):
+        refs.insert(0, entry)
+    return {
+        "decided_by": "model",
+        "status": status,
+        "reason": str(answer.get("reason") or "").strip(),
+        "evidence_shape": str(answer.get("evidence_shape") or "").strip(),
+        "missing": _string_list(answer.get("missing")),
+        "evidence_refs": list(dict.fromkeys(refs)),
+        "counterexample": answer.get("counterexample"),
+        "answer": dict(answer),
+    }
+
+
+def _record_obligation_verdict(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    record: Any,
+    experiments: Sequence[Mapping[str, Any]],
+    verdict: Mapping[str, Any],
+    actor: str,
+) -> dict[str, Any]:
+    """Write one obligation's verdict through the judgement ledger's own door.
+
+    The obligation ledger *adopts* verdicts; it never keeps a second copy.  So the
+    verdict is appended as the same ``evidence_judgement_recorded`` event the judge
+    writes, keyed by the obligation's identity (unit + class), and it carries the
+    reference the model cited.  An acceptance without a target-bound reference is
+    downgraded by the ledger itself, not by this function.
+    """
+
+    from .obligation_prove import obligation_class, obligation_unit
+
+    payload_of_record = record.to_payload()
+    unit = obligation_unit(payload_of_record)
+    claim_class = obligation_class(payload_of_record)
+    obligation_id = str(getattr(record, "obligation_id", "") or "")
+    status = str(verdict.get("status") or "").strip().lower()
+    reason = str(verdict.get("reason") or "").strip()
+    refs = [str(entry) for entry in (verdict.get("evidence_refs") or ()) if str(entry).strip()]
+    missing = [str(entry) for entry in (verdict.get("missing") or ()) if str(entry).strip()]
+    if not status:
+        # No usable model answer: the platform records the *gap*, not a verdict.
+        status = "inconclusive" if experiments else "not_attempted"
+        reason = reason or (
+            "the run recorded observations for this obligation but no verdict was returned"
+            if experiments
+            else "no observation speaks to this obligation and no verdict was returned"
+        )
+        if "verdict_absent" not in missing:
+            missing.append("verdict_absent")
+    if not refs:
+        latest = experiments[-1] if experiments else {}
+        fallback = str(latest.get("evidence_ref") or "")
+        if fallback:
+            refs.append(fallback)
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.evidence_judgement_recorded",
+        actor=actor,
+        payload={
+            "schema_version": "netsec.agent_tool_loop_turn/1",
+            "task_id": f"obligation_verdict.{obligation_id}",
+            "evidence_judgements": [
+                {
+                    "claim_id": f"obligation:{obligation_id}",
+                    "claim_kind": "finding",
+                    "target": unit,
+                    "class": claim_class,
+                    "status": status,
+                    "evidence_refs": refs,
+                    "missing": missing,
+                    "reason": reason,
+                    "evidence_shape": str(verdict.get("evidence_shape") or ""),
+                    # A refutation is only a refutation with its counterexample: the
+                    # disposition ledger downgrades one that arrives without it.
+                    "counterexample": verdict.get("counterexample"),
+                    "decided_by": str(verdict.get("decided_by") or "model"),
+                }
+            ],
+        },
+    )
+    return {
+        "obligation_id": obligation_id,
+        "status": status,
+        "reason": reason,
+        "evidence_refs": refs,
+        "observations": len(experiments),
+        "decided_by": str(verdict.get("decided_by") or "model"),
+    }
+
+
+def _verify_one_obligation(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    ledger: Any,
+    global_state: NetSecAgentGlobalState,
+    verdict_hook: Callable[[Mapping[str, Any], Sequence[Mapping[str, Any]]], Any] | None,
+    actor: str,
+) -> dict[str, Any]:
+    """Turn one obligation's recorded observations into its terminal state.
+
+    ``prove`` records what the run saw; this role decides what it means.  Without it
+    the obligation stayed open and the graph re-proved it: measured on the 2026-09-18
+    controlled run, one obligation collected 40 experiments while the run's 35
+    hypotheses all stayed ``never_tested`` and the judge was never asked about a class.
+    """
+
+    metadata = getattr(global_state, "metadata", None) or {}
+    current_id = str(metadata.get("current_obligation_id") or "")
+    if not current_id:
+        batch = metadata.get("obligation_batch")
+        batch = batch if isinstance(batch, Mapping) else {}
+        selected = [str(entry) for entry in (batch.get("selected") or ()) if str(entry)]
+        current_id = selected[0] if selected else ""
+    events = store.list_events(engagement_id)
+    attempts = _verdict_attempts_by_obligation(events)
+    order: list[str] = []
+    for candidate in (current_id, *(str(item.obligation_id) for item in ledger.open_records())):
+        if candidate and candidate not in order and candidate in ledger.records:
+            order.append(candidate)
+    if not order:
+        return {
+            "obligation_id": "",
+            "recorded": 0,
+            "reason": "every_obligation_is_terminal",
+            "note": "Every obligation already has a terminal state; nothing to verify.",
+        }
+    record = None
+    exhausted = False
+    for candidate in order:
+        if attempts.get(candidate, 0) < _MAX_VERDICT_ATTEMPTS_PER_OBLIGATION:
+            record = ledger.records[candidate]
+            break
+    if record is None:
+        # Every open obligation has spent its attempts.  The gap is now the terminal
+        # state: the run stops asking the same question and writes down that it could
+        # not settle this unit x class, instead of spinning on it.
+        record = ledger.records[order[0]]
+        exhausted = True
+    experiments = _experiments_for_obligation(
+        events, str(record.obligation_id)
+    )
+    verdict = _verdict_from_model(verdict_hook, record, experiments)
+    if exhausted:
+        verdict = {
+            "decided_by": "platform",
+            "status": "inconclusive",
+            "reason": (
+                f"this obligation used its {_MAX_VERDICT_ATTEMPTS_PER_OBLIGATION} verdict "
+                "attempts without settling; the remaining gap is recorded as the terminal state"
+            ),
+            "missing": ["verdict_retry_budget_exhausted"],
+            "evidence_refs": list(verdict.get("evidence_refs") or ()),
+            "evidence_shape": "",
+        }
+    written = _record_obligation_verdict(
+        store=store,
+        engagement_id=engagement_id,
+        record=record,
+        experiments=experiments,
+        verdict=verdict,
+        actor=actor,
+    )
+    written["recorded"] = 1
+    written["note"] = (
+        f"Recorded {written['status']} for {written['obligation_id']} "
+        f"(decided_by={written['decided_by']}, {written['observations']} observation(s))."
+    )
+    return written
+
+
 def _propose_hypotheses_once(
     *,
     store: ControlPlaneStore,
@@ -1398,6 +1721,7 @@ def _with_obligation_roles(
     model_hook: Callable[[Sequence[Any]], Any] | None = None,
     hypothesis_hook: Callable[[Mapping[str, Any]], Any] | None = None,
     experiment_hook: Callable[[Mapping[str, Any]], Any] | None = None,
+    verdict_hook: Callable[[Mapping[str, Any], Sequence[Mapping[str, Any]]], Any] | None = None,
     handoff_fn: Callable[[tuple[str, ...], str, str], tuple[str, ...]] | None = None,
     actor: str = "agent_worker",
     reason: str = "",
@@ -1422,7 +1746,7 @@ def _with_obligation_roles(
         if canonical_graph_spec().graph_id != "netsec-v2-obligation-graph":
             return caller(call, global_state)
         role = str(getattr(call, "graph_node_id", "") or "")
-        if role not in {"enumerate", "decide", "prove"}:
+        if role not in {"enumerate", "decide", "prove", "verify"}:
             return caller(call, global_state)
 
         ledger = obligation_ledger_from_events(store.list_events(engagement_id))
@@ -1453,6 +1777,25 @@ def _with_obligation_roles(
                     "The supervisor recorded its batch from the obligation ledger "
                     f"(decided_by={patch['metadata']['obligation_batch']['decided_by']}).",
                 ),
+            )
+        if role == "verify":
+            # The proof recorded what the run saw; this role decides what it means and
+            # writes the obligation's terminal state.  Serving it from the legacy
+            # evidence-level judge kept judging *evidence rows*, so no obligation ever
+            # closed and the graph re-proved the same one on every cycle.
+            reading = _verify_one_obligation(
+                store=store,
+                engagement_id=engagement_id,
+                ledger=ledger,
+                global_state=global_state,
+                verdict_hook=verdict_hook,
+                actor=actor,
+            )
+            return AgentGraphServiceResult(
+                node_id=str(getattr(call, "node_id", "") or ""),
+                status="completed",
+                notes=(str(reading.get("note") or ""),),
+                state_patch={"metadata": {"obligation_verdict": reading}},
             )
 
         metadata = getattr(global_state, "metadata", None) or {}
