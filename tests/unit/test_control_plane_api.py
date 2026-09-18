@@ -7301,7 +7301,12 @@ def test_control_plane_api_syncs_host_evidence_into_evidence_and_report() -> Non
         assert any(ref["stage"] == "host_pentest" for ref in evidence.json()["evidence_refs"])
         audit = client.get(f"/engagements/{engagement.engagement_id}/report?kind=audit")
         assert "## Host evidence sync" in audit.json()["markdown"]
-        assert "host_pentest" in audit.json()["markdown"]
+        # The report connects the synced evidence to the run it came from.  This used to assert
+        # the token `host_pentest`, which reached the document only through the Host Tool Runtime
+        # table's plumbing columns (`phase` / `mode`) -- those left the report on 2026-09-19
+        # because the reader is there for the tool counts, not for the platform's own field
+        # values.
+        assert "host-evidence-1" in audit.json()["markdown"]
 
 
 def test_host_evidence_sync_collects_observation_evidence_without_accepted_claim() -> None:

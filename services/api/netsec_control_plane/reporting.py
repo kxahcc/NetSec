@@ -4762,6 +4762,26 @@ def _host_tool_runtime_section(
             title="Host Tool Runtime manifest",
             summary="No Host Tool Runtime manifest has been synced or persisted yet.",
         )
+    # What the reader is here for is the *shape of the tool surface*: how many bootstrap tools, how many
+    # native adapters, what is missing and what is gated.  The section used to hand its items
+    # straight to the table, and the table takes the first eight keys in dict order -- so it
+    # printed the platform's plumbing (`path: netsec://agent-tools/catalog`,
+    # `runtime_model: native_with_optional_external_mcp`, `mode: open_mode`) and **dropped the
+    # counts** (measured 2026-09-19 on r22's audit report).
+    rows: list[dict[str, Any]] = []
+    for item in available:
+        rows.append(
+            {
+                "run_id": str(item.get("run_id") or ""),
+                "available": bool(item.get("available")),
+                "bootstrap_tool_count": int(item.get("bootstrap_tool_count") or 0),
+                "registered_native_tool_count": int(item.get("registered_native_tool_count") or 0),
+                "missing_native_tool_count": int(item.get("missing_native_tool_count") or 0),
+                "gated_native_tool_count": int(item.get("gated_native_tool_count") or 0),
+                "external_mcp_tool_count": int(item.get("external_mcp_tool_count") or 0),
+                "warnings": list(item.get("warnings") or ()),
+            }
+        )
     return ReportSection(
         section_id="host_tool_runtime",
         title="Host Tool Runtime manifest",
@@ -4769,7 +4789,7 @@ def _host_tool_runtime_section(
             "Per-Host-run Tool Runtime envelope: bootstrap function tools, native Kali adapters, "
             "missing tool repairs, gated tools, and optional external MCP connector visibility."
         ),
-        items=_bounded_items(available),
+        items=_bounded_items(tuple(rows)),
     )
 
 
@@ -5791,7 +5811,8 @@ _FIELD_LABELS: dict[str, str] = {
     "phase": "Phase",
     "raw_artifact_count": "Raw artifacts",
     "run_id": "Run reference",
-    "runtime_model": "Model",
+    # Not the LLM: this is the tool-runtime flavour (`native_with_optional_external_mcp`).
+    "runtime_model": "Tool runtime",
     "snapshot_ok": "Snapshot ok",
     "snapshot_path": "Snapshot path",
     "stage": "Stage",
@@ -5804,6 +5825,12 @@ _FIELD_LABELS: dict[str, str] = {
     "statuses": "Status distribution",
     "window": "Start/End",
     "duration": "Duration",
+    "bootstrap_tool_count": "Bootstrap tools",
+    "registered_native_tool_count": "Native adapters",
+    "missing_native_tool_count": "Missing adapters",
+    "gated_native_tool_count": "Gated tools",
+    "external_mcp_tool_count": "External MCP tools",
+    "warnings": "Warnings",
 }
 
 #: The same table in the report's language.  A Chinese report used to carry English headers --
@@ -5901,7 +5928,7 @@ _FIELD_LABELS_ZH: dict[str, str] = {
     "phase": "阶段",
     "raw_artifact_count": "原始工件数",
     "run_id": "运行引用",
-    "runtime_model": "模型",
+    "runtime_model": "工具运行时形态",
     "snapshot_ok": "快照是否正常",
     "snapshot_path": "快照路径",
     "stage": "阶段",
@@ -5914,6 +5941,12 @@ _FIELD_LABELS_ZH: dict[str, str] = {
     "statuses": "状态分布",
     "window": "起止",
     "duration": "耗时",
+    "bootstrap_tool_count": "引导工具数",
+    "registered_native_tool_count": "原生适配器数",
+    "missing_native_tool_count": "缺失适配器数",
+    "gated_native_tool_count": "受限工具数",
+    "external_mcp_tool_count": "外部 MCP 工具数",
+    "warnings": "告警",
 }
 
 #: Every word a table header may be.  The guard that used to say "no underscore" was narrower
