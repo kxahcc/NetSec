@@ -1997,8 +1997,30 @@ def _workspace_state_readable(workspace: dict[str, Any], *, include_details: boo
     }
     if include_details:
         readable["未裁定渠道"] = workspace.get("unadjudicated_channels") or []
-        readable["证据事实摘要"] = workspace.get("evidence") or []
-        readable["证据裁判摘要"] = workspace.get("judgement_summary") or []
+        # Same rule as the scope block: an internal id or field name in the dossier is what the
+        # model quotes back into the report body (C.50).
+        evidence_rows = workspace.get("evidence") if isinstance(workspace.get("evidence"), list) else []
+        readable["证据事实摘要"] = [
+            {
+                "证据编号": str(row.get("evidence_id") or row.get("证据编号") or ""),
+                "工具": str(row.get("tool_id") or ""),
+                "目标": str(row.get("target") or ""),
+                "摘要": str(row.get("summary") or "")[:260],
+                "绑定关系": str(row.get("binding") or ""),
+            }
+            for row in evidence_rows
+            if isinstance(row, dict)
+        ]
+        readable["证据裁判摘要"] = [
+            {
+                "证据编号": str(row.get("evidence_id") or ""),
+                "判定": str(row.get("status") or ""),
+                "验证深度": str(row.get("validation_depth") or ""),
+                "依据": str(row.get("reason") or "")[:200],
+            }
+            for row in (workspace.get("judgement_summary") or [])
+            if isinstance(row, dict)
+        ]
     return readable
 
 def _audit_markdown_fallback(report: EngagementReportResponse) -> str:
@@ -6992,6 +7014,41 @@ def _load_mission_report_scopes() -> dict[str, dict[str, str]]:
         return {}
 
 
+def _readable_scope(scope: Any) -> dict[str, Any]:
+    # The dossier used to hand the report writer the raw scope document, so the model echoed its
+    # field names into the narrative ("拒绝模式：无（denied_patterns 为空）", "凭据：credential_ref_count
+    # = 0").  A field name is not a fact a reader needs; the fact is what the field says.
+    if not isinstance(scope, dict):
+        return {}
+    quotas = scope.get("quotas") if isinstance(scope.get("quotas"), dict) else {}
+    quota_labels = {
+        "passive_candidates": "被动候选资产上限",
+        "dns_verification": "DNS 验证上限",
+        "http_probe": "HTTP 探测上限",
+        "port_scan": "端口扫描上限",
+        "deep_test_targets": "深测目标上限",
+        "auto_approve_candidates": "候选自动批准",
+    }
+    risk_modes = {
+        "safe_mode": "安全模式",
+        "manual_review": "人工复核",
+        "open_mode": "完全放开模式",
+    }
+    return {
+        "项目名": str(scope.get("title") or ""),
+        "授权根": list(scope.get("allowed_roots") or ()),
+        "风险模式": risk_modes.get(
+            str(scope.get("risk_mode") or ""), str(scope.get("risk_mode") or "未设置")
+        ),
+        "拒绝模式": list(scope.get("denied_patterns") or ()),
+        "配额上限": {quota_labels.get(key, key): value for key, value in sorted(quotas.items())},
+        "凭据条数": len(scope.get("credential_refs") or ()),
+        "证明通道": list(scope.get("proof_channels") or ()),
+        "任务目标": str(scope.get("objectives") or ""),
+        "补充说明": str(scope.get("roe_notes") or ""),
+    }
+
+
 def _readable_results_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
     def _material_readable(m: dict[str, Any]) -> str:
         parts = []
@@ -7174,7 +7231,9 @@ def _readable_results_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
         "候选发现数": len(candidates),
         "最高风险": dossier.get("highest_risk", "none"),
         "目标": dossier.get("targets", []),
-        "授权范围": dossier.get("scope", {}),
+        # Labelled, not the raw document: whatever key names survive here are what the model
+        # tends to quote back into the narrative (C.50).
+        "授权范围": _readable_scope(dossier.get("scope")),
         "证明通道": dossier.get("proof_channels", []),
         "提交次数": len(dossier.get("submission_rows", [])),
         "已确认漏洞": confirmed,
@@ -8185,6 +8244,11 @@ def _report_writer_full_markdown(
             "- 只能使用提供的事实；可以润色影响描述与修复建议，但不得编造漏洞、风险等级、PoC 或证据；\n"
             "- 禁止出现内部标识符：finding_id、evidence_id、task_id、eng_、host_stage、reportdoc_、"
             "mission_、conversation_id、rpt_、tool_id、cve_lookup、proof_refs、evidence_refs 等；\n"
+            "- 禁止出现平台字段名与代号：risk_mode、denied_patterns、credential_ref_count、"
+            "passive_candidates、dns_verification、http_probe、port_scan、deep_test_targets、"
+            "auto_approve_candidates、open_mode、safe_mode 等一律改写为中文说法"
+            "（例如“风险模式：完全放开模式”“未设置拒绝模式”“凭据：0 条”“被动候选资产上限 10000”）；"
+            "事实上下文里没给出名字的东西，就写“未提供/未记录”，不要打印字段名；\n"
             "- 执行摘要需包含风险统计（critical/high/medium/low/info）与最重要的结论；\n"
             "- 判定反馈：配置了证明通道则说明提交记录与判定结果；未配置时明确写“未配置证明通道，无提交记录”。"
         )
