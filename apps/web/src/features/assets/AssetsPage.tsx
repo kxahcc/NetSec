@@ -2820,6 +2820,11 @@ function attackChannelLabel(
     technology: "generated.technologyMatch",
     waf: "generated.waf",
     cdn: "generated.cdn",
+    // The channels the correlation section actually produces.  They used to fall through to the
+    // spaced-out token, so a Chinese panel read "Path" / "Query Param".
+    path: "generated.channelPath",
+    query_param: "generated.channelQueryParam",
+    redirect_param: "generated.channelRedirectParam",
   };
   return labels[normalized] ? L(labels[normalized]) : readableInternalLabel(normalized || "-");
 }
