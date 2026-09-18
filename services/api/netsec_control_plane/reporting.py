@@ -1603,7 +1603,8 @@ def _scope_section(scope: ScopePolicySnapshot, *, scope_note: str = "") -> Repor
 def _asset_section(assets: tuple[Asset, ...]) -> ReportSection:
     items = [
         {
-            "asset_id": asset.asset_id,
+            # No platform asset id: the row already carries the target itself, and a second,
+            # unreadable identifier next to it is noise in a document (C.70b).
             "type": asset.asset_type.value,
             "value": asset.value,
             "status": asset.status.value,
