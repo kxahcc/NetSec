@@ -12888,7 +12888,18 @@ def _build_asset_graph(
         *,
         layer: str,
     ) -> None:
-        key = _canonical_graph_key(node_type, label)
+        if node_type == "web_service":
+            # Key a service by its endpoint, not by the shape of its label: the HTTP observation
+            # carries a URL ("http://h:9100/", which canonicalises as a *url* key) while the port
+            # scan's guess carries "jetdirect://h:9100" (a *service* key) -- two keys, two nodes,
+            # one endpoint (C.48b).
+            service_host = str(metadata.get("host") or "").strip().lower()
+            if service_host:
+                key = f"service:{service_host}:{metadata.get('port') or 'unknown'}"
+            else:
+                key = _canonical_graph_key(node_type, label)
+        else:
+            key = _canonical_graph_key(node_type, label)
         if not key:
             unresolved.append(
                 {
@@ -12936,8 +12947,23 @@ def _build_asset_graph(
             if field_name in merged and merged[field_name] not in (None, "", [], {}):
                 continue
             merged[field_name] = value
+        # Two observations can describe the same endpoint with different protocol *claims*: a
+        # port scan guesses ("jetdirect://host:9100") while the HTTP probe observes ("http://…").
+        # The node kept whichever label arrived first, which is how one port ended up presented as
+        # two identities (ledger C.48b).  An observed protocol wins the label; the guess stays as
+        # an alias and is named in metadata so nothing is lost.
+        label_owner = existing.label
+        if _protocol_is_observed(label, enriched) and not _protocol_is_observed(
+            existing.label, dict(existing.metadata)
+        ):
+            merged.setdefault("guessed_protocol", _protocol_claim(existing.label))
+            label_owner = label
+        elif _protocol_is_observed(existing.label, dict(existing.metadata)) and not _protocol_is_observed(
+            label, enriched
+        ):
+            merged.setdefault("guessed_protocol", _protocol_claim(label))
         nodes_by_key[key] = existing.model_copy(
-            update={"status": existing.status or status, "metadata": merged}
+            update={"status": existing.status or status, "label": label_owner, "metadata": merged}
         )
         node_id_alias[node_id] = existing.node_id
 
@@ -13168,6 +13194,46 @@ def _web_service_label(observation: dict[str, Any]) -> str:
     host = observation.get("host") or "unknown-host"
     port = observation.get("port")
     return f"{scheme}://{host}:{port}" if port else f"{scheme}://{host}"
+
+
+#: Tools whose output *is* an HTTP conversation: what they report is an observation, not a guess.
+_HTTP_OBSERVING_TOOLS = frozenset(
+    {
+        "httpx",
+        "httpx_probe",
+        "curl_http_probe",
+        "katana",
+        "nuclei",
+        "nuclei_safe",
+        "whatweb",
+        "whatweb_fingerprint",
+        "wafw00f",
+        "cdncheck",
+        "browser_verify",
+    }
+)
+
+
+def _protocol_claim(label: str) -> str:
+    """The protocol part of a service label ("jetdirect://h:9100" -> "jetdirect")."""
+
+    head, separator, _rest = str(label or "").partition("://")
+    return head if separator else ""
+
+
+def _protocol_is_observed(label: str, metadata: Any) -> bool:
+    """Whether this service reading comes from an HTTP conversation rather than a port guess."""
+
+    claim = _protocol_claim(label).lower()
+    if claim in {"http", "https"}:
+        return True
+    if not isinstance(metadata, dict):
+        return False
+    if metadata.get("status_code") or metadata.get("title"):
+        return True
+    tool = str(metadata.get("source_tool") or "").lower()
+    return tool in _HTTP_OBSERVING_TOOLS
+
 
 def _external_ref_node(node_id: str) -> AssetGraphNode:
     """Node for an id that only appears in a relation.

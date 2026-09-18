@@ -2150,7 +2150,12 @@ def _service_observation_from_network(
 
 
 def _service_id(*, host: str, port: int | None, service: str) -> str:
-    value = f"{host.lower()}:{port or 'unknown'}:{service.lower()}"
+    # The endpoint is the identity; the protocol is an attribute.  Including the service name
+    # meant the same host:port seen twice -- once as a port scan's guess ("jetdirect"), once as an
+    # HTTP probe's observation ("http") -- became two ids, i.e. one port presented as two services
+    # (ledger C.48b).  ``service`` stays in the signature so callers keep naming what they saw.
+    del service
+    value = f"{host.lower()}:{port or 'unknown'}"
     digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:20]
     return f"websvc_{digest}"
 
