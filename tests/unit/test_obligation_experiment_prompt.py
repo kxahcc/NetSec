@@ -70,3 +70,38 @@ def test_an_authenticated_experiment_is_not_warned_about_the_gate() -> None:
 
     assert "session: authenticated" in prompt
     assert "No session is available" not in prompt
+
+
+def test_the_prompt_offers_the_three_actions_and_hands_back_the_transcript() -> None:
+    """A loop that does not show the model its own last result is a single shot again.
+
+    The three actions are the vocabulary the loop validates; naming them here is what
+    makes "log in first, then try the request" something the model can actually ask for.
+    """
+
+    prompt = obligation_experiment_prompt(
+        unit="http://h/vulnerabilities/sqli",
+        claim_class="sqli",
+        session_state="unauthenticated (no session)",
+        transcript=[
+            {
+                "turn": 1,
+                "action": "login",
+                "url": "http://h/login.php",
+                "outcome": "failed",
+                "reason": "login_form_still_served",
+                "attempts_used": 1,
+            }
+        ],
+    )
+
+    assert "`request`" in prompt and "`login`" in prompt and "`conclude`" in prompt
+    assert "already tried" in prompt
+    assert "login_form_still_served" in prompt
+    assert "you decide whether to try more" in prompt
+
+
+def test_a_prompt_without_a_transcript_says_nothing_about_one() -> None:
+    prompt = obligation_experiment_prompt(unit="http://h/item", claim_class="sqli")
+
+    assert "already tried" not in prompt
