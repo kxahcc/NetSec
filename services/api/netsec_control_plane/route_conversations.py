@@ -246,7 +246,13 @@ def register_conversations_routes(
         a copy of an internal task.
         """
 
-        engagement_id, conversation, projection = locate_conversation(conversation_id)
+        try:
+            engagement_id, conversation, projection = locate_conversation(conversation_id)
+        except ValueError as exc:
+            # An unknown conversation is "not found", not a server defect.  This is the call
+            # the fork route actually makes; the first patch landed on the archive route's
+            # copy of the same line, so the 500 survived a deploy and a restart.
+            raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
         graph_run = next(
             (
                 item
