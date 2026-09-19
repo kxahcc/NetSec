@@ -49,8 +49,8 @@ export const REVIEW_ZH: Record<string, string> = {
   // Deep-test workbench: built-in playbooks and regression cases.
   "deepTest.playbook.web-login-validation": "Web 登录验证",
   "deepTest.playbook.service-poc-sandbox": "服务 PoC 沙箱",
-  "deepTest.regression.dvwa-sqli-login": "Web SQL 注入（登录绕过）",
-  "deepTest.regression.wordpress-user-enum": "CMS 用户枚举",
+  "deepTest.regression.web-sqli-login": "Web SQL 注入（登录绕过）",
+  "deepTest.regression.cms-user-enum": "CMS 用户枚举",
   "deepTest.regression.api-ido": "API 越权（缺失授权）",
   "deepTest.playbookStarted": "已启动剧本：{name}",
   "deepTest.regressionPassed": "回归用例 {name}：通过",
@@ -237,8 +237,8 @@ export const REVIEW_EN: Record<string, string> = {
 
   "deepTest.playbook.web-login-validation": "Web login validation",
   "deepTest.playbook.service-poc-sandbox": "Service PoC sandbox",
-  "deepTest.regression.dvwa-sqli-login": "Web SQL injection (login bypass)",
-  "deepTest.regression.wordpress-user-enum": "CMS user enumeration",
+  "deepTest.regression.web-sqli-login": "Web SQL injection (login bypass)",
+  "deepTest.regression.cms-user-enum": "CMS user enumeration",
   "deepTest.regression.api-ido": "API IDOR / missing authorization",
   "deepTest.playbookStarted": "Playbook started: {name}",
   "deepTest.regressionPassed": "Regression {name}: passed",
