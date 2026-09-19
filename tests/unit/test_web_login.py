@@ -1,9 +1,16 @@
-"""Form login is structural, bounded and honest about the outcome (F80).
+"""Form login is structural, bounded, and reports rather than concludes.
 
-r22's blocker was not a missing credential: it was that nothing in the loop
-could log in and hand the cookies back.  These tests pin the pure half of that
-action -- parse the form (CSRF hidden fields included), decide the outcome from
-the response, recognise a lockout, and keep attempts bounded per origin.
+Nothing in the loop could log in and hand the cookies back, so a target behind a login
+wall stayed unmapped.  These tests pin the pure half of that action: parse the form
+(CSRF hidden fields included), decide from the response whether a session was
+established, report anything the answer said about throttling, and keep attempts
+bounded per origin.
+
+The verdict used to be a word list: any of "too many failed", "rate limit", "captcha"
+anywhere in the body meant "the account is locked", and the caller then dropped the
+session cookie, broke the credential loop and reported the attempt as failed.  A real
+target's own post-login navigation links a page called "Insecure CAPTCHA", so a
+*successful* login was read as a lockout.
 """
 
 from __future__ import annotations
@@ -49,7 +56,7 @@ def test_a_page_without_a_password_field_is_not_a_login_form() -> None:
 
 
 def test_a_session_cookie_and_no_login_form_means_established() -> None:
-    outcome, reason = classify_login_answer(
+    outcome, reason, _observations = classify_login_answer(
         status=302,
         body="",
         set_cookie="PHPSESSID=deadbeef; path=/",
@@ -60,7 +67,7 @@ def test_a_session_cookie_and_no_login_form_means_established() -> None:
 
 
 def test_a_200_that_still_serves_the_form_is_a_failed_login() -> None:
-    outcome, reason = classify_login_answer(
+    outcome, reason, _observations = classify_login_answer(
         status=200,
         body=LOGIN_PAGE,
         set_cookie="PHPSESSID=deadbeef; path=/",
@@ -71,23 +78,53 @@ def test_a_200_that_still_serves_the_form_is_a_failed_login() -> None:
 
 
 def test_no_cookie_is_a_failed_login() -> None:
-    outcome, reason = classify_login_answer(status=200, body="", set_cookie="")
+    outcome, reason, _observations = classify_login_answer(status=200, body="", set_cookie="")
 
     assert (outcome, reason) == ("failed", "no_session_cookie")
 
 
-def test_a_lockout_answer_stops_the_attempts() -> None:
-    outcome, reason = classify_login_answer(
+def test_a_page_that_merely_mentions_a_challenge_does_not_undo_a_session() -> None:
+    """The word is not a verdict -- this is the shape that broke a real login."""
+
+    home_page = (
+        '<html><body><nav><a href="vulnerabilities/captcha/">Insecure CAPTCHA</a></nav>'
+        "<h1>Welcome to the application</h1></body></html>"
+    )
+    outcome, reason, observations = classify_login_answer(
+        status=200,
+        body=home_page,
+        set_cookie="PHPSESSID=deadbeef; path=/",
+        login_form_still_served=False,
+    )
+
+    assert (outcome, reason) == ("established", "")
+    assert observations["session_cookie_set"] is True
+    # The mention is still reported, in its own words, so the caller can weigh it.
+    assert [signal["marker"] for signal in observations["page_signals"]] == ["captcha"]
+    assert "Insecure CAPTCHA" in observations["page_signals"][0]["context"]
+
+
+def test_a_lockout_notice_is_reported_rather_than_concluded() -> None:
+    outcome, reason, observations = classify_login_answer(
         status=200,
         body="Account has been locked due to too many failed logins.",
         set_cookie="",
     )
 
-    assert outcome == "locked"
-    assert reason.startswith("response_marker:")
+    # The platform states what it observed (no session) and quotes the notice; whether to
+    # back off is the model's call, and the attempt cap is the bound.
+    assert outcome == "failed"
+    assert reason == "no_session_cookie"
+    markers = [signal["marker"] for signal in observations["page_signals"]]
+    assert "too many failed" in markers
+    assert any("locked" in signal["context"] for signal in observations["page_signals"])
 
-    status_outcome, status_reason = classify_login_answer(status=429, body="", set_cookie="")
-    assert (status_outcome, status_reason) == ("locked", "http_429")
+
+def test_an_http_refusal_is_a_fact_not_a_word_guess() -> None:
+    outcome, reason, observations = classify_login_answer(status=429, body="", set_cookie="")
+
+    assert (outcome, reason) == ("failed", "http_429")
+    assert observations["http_status_is_throttle"] is True
 
 
 def test_attempts_are_bounded_per_origin() -> None:

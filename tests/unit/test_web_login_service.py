@@ -2,7 +2,7 @@
 
 The count of attempts an origin has already had must have one answer, so both callers go
 through this service: it reads the count from the events, spends it against the bound,
-stops on a lockout, and records the session when the response proves one.
+reports what each answer showed, and records the session when the response proves one.
 """
 
 from __future__ import annotations
@@ -45,13 +45,20 @@ class _Sessions:
         return type("S", (), {"session_id": f"bs-{len(self.created)}"})()
 
 
-def _outcome(outcome: str, *, cookies: dict | None = None, reason: str = "") -> LoginAttemptOutcome:
+def _outcome(
+    outcome: str,
+    *,
+    cookies: dict | None = None,
+    reason: str = "",
+    observations: dict | None = None,
+) -> LoginAttemptOutcome:
     return LoginAttemptOutcome(
         outcome=outcome,
         reason=reason,
         attempts_used=1,
         session_cookies=dict(cookies or {}),
         post_login_url="http://h/index.php",
+        observations=dict(observations or {}),
     )
 
 
@@ -92,12 +99,21 @@ def test_the_sweep_stops_at_the_first_established_pair(monkeypatch) -> None:  # 
     ]
 
 
-def test_a_lockout_stops_the_sweep_and_is_the_reading(monkeypatch) -> None:  # noqa: ANN001
+def test_throttling_is_reported_and_the_bound_is_what_stops_the_sweep(monkeypatch) -> None:  # noqa: ANN001
+    """The platform's bound is the attempt budget, not a word in the answer.
+
+    Stopping because a page said "captcha" is the platform deciding for the model -- and
+    the word also appears in the navigation of a page a *successful* login lands on, so
+    the decision could destroy a session the run had already established.  Each attempt
+    now carries what the answer showed; the budget is the only hard stop.
+    """
+
     tried: list[str] = []
+    signals = {"page_signals": [{"marker": "too many attempts", "context": "try again later"}]}
 
     def fake_login(*, target, username, password, **kwargs):  # noqa: ANN001, ANN003, ANN202, ARG001
         tried.append(username)
-        return _outcome("locked", reason="response_marker:too many attempts")
+        return _outcome("failed", reason="no_session_cookie", observations=signals)
 
     monkeypatch.setattr(service, "attempt_form_login", fake_login)
     store = _Store()
@@ -113,9 +129,11 @@ def test_a_lockout_stops_the_sweep_and_is_the_reading(monkeypatch) -> None:  # n
         ],
     )
 
-    assert tried == ["admin"], "a lockout answer is how a proof becomes an outage: stop"
-    assert reading["outcome"] == "locked"
-    assert reading["reason"] == "response_marker:too many attempts"
+    assert tried == ["admin", "admin", "admin"]
+    assert reading["outcome"] == "failed"
+    assert reading["attempts_used"] == 3
+    assert reading["observations"] == signals
+    assert all(item["observations"] == signals for item in reading["attempted"])
 
 
 def test_the_bound_is_read_from_the_events_so_callers_share_one_count(monkeypatch) -> None:  # noqa: ANN001

@@ -58,9 +58,11 @@ def run_form_login(
     """Try the caller's credentials, in order, inside the per-origin attempt budget.
 
     Stops at the first ``established`` (the wall is down; the rest of the run reuses the
-    session) and at the first lockout answer (the target has noticed; what to do about
-    that is the caller's next decision, and the reading says so).  Every attempt is one
-    ``web_surface.auth_attempt`` event, so the count survives across turns and callers.
+    session) or when the per-origin budget runs out.  It does *not* stop on a word in the
+    answer: what the page said about throttling is recorded as an observation on each
+    attempt and the model decides whether to keep asking -- the platform's own bound is
+    the budget.  Every attempt is one ``web_surface.auth_attempt`` event, so the count
+    survives across turns and callers.
 
     The password is never written to an event; the reading names the credential by its
     username and by the reason the caller gave for believing in it.
@@ -75,6 +77,7 @@ def run_form_login(
     outcome_reason = "attempt_budget_exhausted"
     cookie_names: tuple[str, ...] = ()
     post_login_url = ""
+    outcome_observations: dict[str, Any] = {}
 
     for credential in credentials:
         allowed, used = attempt_budget(counted, origin=origin)
@@ -99,11 +102,13 @@ def run_form_login(
             attempt_reason = f"{type(exc).__name__}"
             cookies: dict[str, str] = {}
             attempt_post_url = ""
+            attempt_observations: dict[str, Any] = {}
         else:
             attempt_outcome = attempt.outcome
             attempt_reason = attempt.reason
             cookies = dict(attempt.session_cookies)
             attempt_post_url = attempt.post_login_url
+            attempt_observations = dict(getattr(attempt, "observations", {}) or {})
 
         used += 1
         counted[origin] = counted.get(origin, 0) + 1
@@ -139,6 +144,10 @@ def run_form_login(
                 "post_login_url": attempt_post_url,
                 "session_id": established_session_id,
                 "reason_asked": reason,
+                # What the answer showed (status, cookie, whether the form was still
+                # served, and any throttling words quoted in context).  The model reads
+                # this to decide whether to keep trying; the budget is the hard bound.
+                "observations": attempt_observations,
             },
         )
         if established_session_id:
@@ -164,19 +173,16 @@ def run_form_login(
                 "outcome": attempt_outcome,
                 "reason": attempt_reason,
                 "session_id": established_session_id,
+                "observations": attempt_observations,
             }
         )
         outcome = attempt_outcome
         outcome_reason = attempt_reason
         post_login_url = attempt_post_url
+        outcome_observations = attempt_observations
         if attempt_outcome == "established":
             session_id = established_session_id
             cookie_names = tuple(sorted(cookies))
-            break
-        if attempt_outcome == "locked":
-            # The target answered "too many attempts".  Grinding on is how a proof
-            # becomes an outage, so the stop is recorded and the strategy is the
-            # caller's to change.
             break
 
     return {
@@ -189,6 +195,7 @@ def run_form_login(
         "session_id": session_id,
         "cookie_names": list(cookie_names),
         "post_login_url": post_login_url,
+        "observations": outcome_observations,
     }
 
 

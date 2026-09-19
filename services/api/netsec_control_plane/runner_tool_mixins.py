@@ -1604,15 +1604,33 @@ class _BrowserSessionToolMixin:
                     request_arguments={k: v for k, v in arguments.items() if k != "password"},
                 )
             outcome = str(response.get("outcome") or "")
+            observations = response.get("observations")
+            observations = observations if isinstance(observations, dict) else {}
+            signal_note = ""
+            signals = observations.get("page_signals")
+            if isinstance(signals, list) and signals and isinstance(signals[0], dict):
+                first = signals[0]
+                signal_note = (
+                    f" The page mentioned {first.get('marker')!r} in this context: "
+                    f"...{first.get('context')}..."
+                )
+            elif observations.get("http_status_is_throttle"):
+                signal_note = " The server refused the attempt at the HTTP level."
             return self._synthetic_result(
                 tool_id=tool_id,
-                status="success" if outcome == "established" else "failed",
+                # The call did what it was asked to do: it offered a credential and
+                # reported what came back.  Whether a session was established is a fact
+                # in the payload, not the tool's own status -- reading "that credential
+                # did not work" as a failed *call* both hides real tool errors and tells
+                # the model the attempt itself was broken.  Only an exception the
+                # service could not turn into a reading is a failed call.
+                status="failed" if outcome == "error" else "success",
                 summary=(
                     f"Form login {outcome}: {response.get('reason') or 'session recorded'} "
-                    f"(session {response.get('session_id') or '-'})"
+                    f"(session {response.get('session_id') or '-'}){signal_note}"
                 ),
                 stdout=response,
-                stderr="" if outcome == "established" else str(response.get("reason") or outcome),
+                stderr=str(response.get("reason") or "") if outcome == "error" else "",
                 command=("control-plane", "web-login", "attempt"),
                 # Never echo the credential back into the transcript.
                 request_arguments={k: v for k, v in arguments.items() if k != "password"},

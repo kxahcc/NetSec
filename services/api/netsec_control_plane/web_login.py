@@ -1,11 +1,10 @@
-"""Form login as a first-class action (F80, r22 2026-09-17).
+"""Form login as a first-class action.
 
-r22 mapped 58 input units and probed six.  The surface crawler only binds a
-session that is *already recorded* for the origin, the run recorded
-``web_surface.auth_session_unavailable``, and nothing in the loop turned that
-wall into an action: the model's own next-action named the login step
-(credentials plus a CSRF-token form post) while no tool could log in and hand
-the cookies back.
+The surface crawler only binds a session that is *already recorded* for the
+origin, so a target behind a login wall stays unmapped: the run records
+``web_surface.auth_session_unavailable`` and nothing turns that wall into an
+action.  A real run showed the model naming the login step itself (credentials
+plus a CSRF-token form post) while no tool could log in and hand the cookies back.
 
 This module is the pure half of that tool:
 
@@ -13,7 +12,8 @@ This module is the pure half of that tool:
 * decide whether the exchange *established a session* -- structurally, from the
   response (session cookie + the login form no longer being served), never from
   the target's name;
-* recognise a lockout/challenge answer and stop;
+* report anything the answer *said* about throttling as an observation, for the
+  model to weigh -- never as the platform's own "this account is locked" verdict;
 * keep attempts per origin bounded.
 
 Credentials themselves are never invented here: the caller supplies them, and
@@ -33,8 +33,17 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-#: Answers that mean "stop trying": asking again is how accounts get locked.
-_LOCKOUT_MARKERS: tuple[str, ...] = (
+#: Words a target uses when it is pushing back.  They are *observations*, never a
+#: verdict: the platform says what the page said and hands the reading on.
+#:
+#: This used to be a decision -- any of these words anywhere in the body meant "the
+#: account is locked", and the caller then threw away the session cookie, broke the
+#: credential loop and reported the attempt as failed.  A real target broke it: its
+#: post-login navigation links a page called "Insecure CAPTCHA", so a *successful*
+#: login was read as a lockout and the session it had just obtained was discarded.
+#: Deciding from a word in a page is the platform substituting its own judgement for
+#: the model's, and here it also destroyed a fact the run had already established.
+_THROTTLE_HINTS: tuple[str, ...] = (
     "too many failed",
     "too many attempts",
     "account has been locked",
@@ -44,7 +53,10 @@ _LOCKOUT_MARKERS: tuple[str, ...] = (
     "rate limit",
     "captcha",
 )
-_LOCKOUT_STATUS = frozenset({423, 429})
+#: HTTP statuses that *are* the server refusing, independent of any page text.
+_THROTTLE_STATUS = frozenset({423, 429})
+#: How much of the page to quote around a hint, so the reader can see it in context.
+_HINT_WINDOW = 60
 
 # Bounded attempts per origin.
 MAX_ATTEMPTS_PER_ORIGIN = 5
@@ -104,25 +116,65 @@ def classify_login_answer(
     body: str,
     set_cookie: str = "",
     login_form_still_served: bool = False,
-) -> tuple[str, str]:
-    """``(outcome, reason)`` for one exchange, from the response alone.
+) -> tuple[str, str, dict[str, Any]]:
+    """``(outcome, reason, observations)`` for one exchange, from the response alone.
 
     ``established`` requires a session cookie *and* the login form no longer
     being served: a 200 that still shows the login form is a failed login, and a
     cookie alone can be a CSRF/session id handed out before authentication.
+
+    The outcome is a fact about the exchange.  Anything the page *said* about
+    throttling -- and whether the status itself refused the request -- travels in
+    ``observations`` instead of becoming a verdict here.  Whether to back off is the
+    model's call; the attempt cap is what bounds it.
     """
 
-    haystack = f"{body or ''}".lower()
-    if status in _LOCKOUT_STATUS:
-        return "locked", f"http_{status}"
-    for marker in _LOCKOUT_MARKERS:
-        if marker in haystack:
-            return "locked", f"response_marker:{marker}"
-    if not set_cookie.strip():
-        return "failed", "no_session_cookie"
+    cookie_set = bool(str(set_cookie or "").strip())
+    observations = login_answer_observations(
+        status=status,
+        body=body,
+        session_cookie_set=cookie_set,
+        login_form_still_served=bool(login_form_still_served),
+    )
+    if status in _THROTTLE_STATUS:
+        return "failed", f"http_{status}", observations
+    if not cookie_set:
+        return "failed", "no_session_cookie", observations
     if login_form_still_served:
-        return "failed", "login_form_still_served"
-    return "established", ""
+        return "failed", "login_form_still_served", observations
+    return "established", "", observations
+
+
+def login_answer_observations(
+    *,
+    status: int,
+    body: str,
+    session_cookie_set: bool,
+    login_form_still_served: bool,
+) -> dict[str, Any]:
+    """What the answer *showed*: the facts a reader needs to judge it themselves.
+
+    Each hint carries a window of its own text so the model can tell a lockout notice
+    from, say, a navigation link to a page about CAPTCHAs.  Nothing here concludes.
+    """
+
+    text = str(body or "")
+    lowered = text.lower()
+    signals: list[dict[str, str]] = []
+    for hint in _THROTTLE_HINTS:
+        index = lowered.find(hint)
+        if index < 0:
+            continue
+        start = max(0, index - _HINT_WINDOW)
+        snippet = " ".join(text[start : index + len(hint) + _HINT_WINDOW].split())
+        signals.append({"marker": hint, "context": snippet[:240]})
+    return {
+        "http_status": int(status),
+        "session_cookie_set": bool(session_cookie_set),
+        "login_form_still_served": bool(login_form_still_served),
+        "http_status_is_throttle": int(status) in _THROTTLE_STATUS,
+        "page_signals": signals,
+    }
 
 
 def attempt_budget(
@@ -159,6 +211,8 @@ class LoginAttemptOutcome:
     attempts_used: int
     session_cookies: dict[str, str] = field(default_factory=dict)
     post_login_url: str = ""
+    #: What the response showed, for the model to weigh (see ``login_answer_observations``).
+    observations: dict[str, Any] = field(default_factory=dict)
 
     def as_payload(self) -> dict[str, Any]:
         return {
@@ -167,6 +221,7 @@ class LoginAttemptOutcome:
             "attempts_used": self.attempts_used,
             "cookie_names": sorted(self.session_cookies),
             "post_login_url": self.post_login_url,
+            "observations": dict(self.observations),
         }
 
 
@@ -222,6 +277,7 @@ def attempt_form_login(
     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
     with opener.open(urllib.request.Request(target, method="GET"), timeout=timeout_seconds) as response:
         landing_url = str(response.geturl() or target)
+        landing_status = int(getattr(response, "status", 200) or 200)
         landing_body = response.read().decode("utf-8", "replace")
     form = parse_login_form(landing_body, base_url=landing_url)
     if form is None:
@@ -230,6 +286,12 @@ def attempt_form_login(
             reason="password_form_not_found",
             attempts_used=0,
             post_login_url=landing_url,
+            observations=login_answer_observations(
+                status=landing_status,
+                body=landing_body,
+                session_cookie_set=bool(jar),
+                login_form_still_served=False,
+            ),
         )
     payload = dict(form.fields)
     payload[username_field] = username
@@ -249,7 +311,7 @@ def attempt_form_login(
         body = response.read().decode("utf-8", "replace")
     cookies = {cookie.name: cookie.value for cookie in jar}
     still_served = parse_login_form(body, base_url=post_url) is not None
-    outcome, reason = classify_login_answer(
+    outcome, reason, observations = classify_login_answer(
         status=status,
         body=body,
         set_cookie="; ".join(f"{name}={value}" for name, value in cookies.items()),
@@ -263,6 +325,7 @@ def attempt_form_login(
         attempts_used=1,
         session_cookies=cookies if outcome == "established" else {},
         post_login_url=post_url,
+        observations=observations,
     )
 
 

@@ -514,7 +514,10 @@ tools:
       automatically) with a credential the caller supplies, then record the
       resulting cookies as a durable browser session for the origin so the
       surface crawler and later channels reuse it. Attempts are bounded per
-      origin and stop on a lockout/challenge answer; credentials come from the
+      origin, and every attempt returns what the answer showed (HTTP status,
+      whether a session cookie was set, whether the login form is still served,
+      and any throttling words quoted in context) so the caller can decide
+      whether to try another credential or stop; credentials come from the
       operator's registered identities, the platform's generic candidate set,
       or the model's own proposal -- never from a built-in target-specific list.
 
