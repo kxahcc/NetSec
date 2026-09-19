@@ -51,6 +51,10 @@ OBLIGATION_CLAIM_PREFIX = "obligation:"
 #: makes an unsettled verdict *final*: without it, an unsettled obligation stays
 #: open so the next attempt can be a second look instead of a resubmission.
 MISSING_VERDICT_RETRY_BUDGET_EXHAUSTED = "verdict_retry_budget_exhausted"
+#: What an open obligation is missing before anything has been tried on it.  Written as a
+#: bare literal until now, which is why the console's copy contract never demanded a phrase
+#: for it -- and the host page showed a bare `verdict` in the gap column.
+MISSING_VERDICT = "verdict"
 
 #: The only statuses.  Four are terminal; ``pending`` is not.
 OBLIGATION_STATUSES: tuple[str, ...] = (
@@ -427,7 +431,7 @@ def _record_from_item(item: Mapping[str, Any]) -> ObligationRecord:
         # "Not judged yet" is the gap, stated in the same vocabulary the
         # completion gate uses, so the ledger and the gate never disagree about
         # what an open obligation is missing.
-        missing.append("verdict")
+        missing.append(MISSING_VERDICT)
 
     return ObligationRecord(
         obligation_id=obligation_id(key),

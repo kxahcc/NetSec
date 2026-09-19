@@ -277,6 +277,7 @@ const GAP_LABELS: Record<string, string> = {
   evidence_ref: "obligations.gap.evidenceRef",
   target_bound_ref: "obligations.gap.targetBoundRef",
   counterexample: "obligations.gap.counterexample",
+  verdict: "obligations.gap.verdict",
   baseline_pair: "obligations.gap.baselinePair",
   evidence_shape_unstated: "obligations.gap.evidenceShapeUnstated",
   evidence_shape_unrecognized: "obligations.gap.evidenceShapeUnrecognized",
