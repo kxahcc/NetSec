@@ -1656,10 +1656,14 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
                     bucket = missing_reasons_by_class.setdefault(_normalized_class, {})
                     for item in record.missing:
                         bucket[item] = bucket.get(item, 0) + 1
-                claims_by_class[record.claim_class] = claims_by_class.get(record.claim_class, 0) + 1
+                # Keyed by the canonical spelling: the record keeps the model's own word
+                # for audit, but "how many claims does this class have" has one class per
+                # key, or a coverage row reads "attempted, no claims" while the claim sits
+                # under the other spelling of the same class.
+                claims_by_class[_normalized_class] = claims_by_class.get(_normalized_class, 0) + 1
                 if record.accepted_finding:
-                    accepted_by_class[record.claim_class] = (
-                        accepted_by_class.get(record.claim_class, 0) + 1
+                    accepted_by_class[_normalized_class] = (
+                        accepted_by_class.get(_normalized_class, 0) + 1
                     )
                 elif record.accepted:
                     gap = record.accepted_finding_gap

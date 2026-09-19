@@ -20,6 +20,8 @@ from __future__ import annotations
 
 from typing import Any, Iterable, Mapping
 
+from .class_vocabulary import class_alias
+
 CLASS_COVERAGE_SCHEMA_VERSION = "netsec.class_coverage/1"
 
 #: Structure -> applicable class families.  Keys are the input-point locations
@@ -41,7 +43,16 @@ MAX_CLASSES_REPORTED = 40
 
 
 def _normalize_class(value: Any) -> str:
-    return str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+    """The canonical spelling of a class, so one class is one key.
+
+    This used to be a bare lower-case/underscore pass, which left
+    ``information_disclosure`` and ``info_disclosure`` as two classes: their claims sat
+    under one key and their units under the other, and the coverage row read "attempted
+    with no claims" while the claim existed.  The alias table is the one place that
+    decides which spellings are the same class.
+    """
+
+    return class_alias(str(value or "").strip().lower().replace("-", "_").replace(" ", "_"))
 
 
 #: The same rule, published: every surface that keys a class (the coverage rows,

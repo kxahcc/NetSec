@@ -60,6 +60,30 @@ def test_ledger_verdicts_attach_and_model_classes_beyond_the_floor_survive() -> 
     assert merged["classes_with_accepted_claim"] == 2
 
 
+def test_two_spellings_of_one_class_are_one_coverage_row() -> None:
+    """The class key is the canonical spelling, so units and claims meet.
+
+    Measured on the first full acceptance run: the model wrote
+    ``information_disclosure`` on its claims and the floor wrote ``info_disclosure`` on
+    the units, so the row read "attempted, no claims" while the accepted claim sat under
+    the other spelling of the same class.
+    """
+
+    merged = merge_ledger_verdicts(
+        build_class_coverage(
+            inputs=[
+                {"endpoint": "http://h/config", "method": "GET", "location": "path", "name": ""}
+            ]
+        ),
+        accepted_by_class={"information_disclosure": 1},
+        claims_by_class={"information_disclosure": 2},
+    )
+
+    assert "information_disclosure" not in merged["classes"]
+    assert merged["classes"]["info_disclosure"]["claims"] == 2
+    assert merged["classes"]["info_disclosure"]["accepted_claims"] == 1
+
+
 def _attempted_section(*, ledger_summary: dict) -> dict:
     coverage = merge_ledger_verdicts(
         build_class_coverage(
