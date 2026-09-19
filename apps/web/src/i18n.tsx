@@ -1556,6 +1556,10 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     // operator's request was for the workflow (tool call / model turn / tool result /
     // judgement) to be legible.
     "conversation.module.modelTurn": "模型思考",
+    "conversation.module.toolCalls": "工具调用",
+    "conversation.module.toolResults": "工具结果解析",
+    "conversation.module.judgements": "模型判断",
+    "conversation.module.repairs": "重试动作",
     "conversation.tone.running": "进行中",
     "conversation.tone.unfinished": "未完成（运行已结束）",
     "conversation.tone.unfinishedPaused": "未完成（运行已暂停）",
@@ -3186,6 +3190,10 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     "cockpit.activity.event.modelStarted": "Model call started",
     "cockpit.activity.event.modelCompleted": "Model call completed",
     "conversation.module.modelTurn": "Model turn",
+    "conversation.module.toolCalls": "Tool calls",
+    "conversation.module.toolResults": "Tool results",
+    "conversation.module.judgements": "Model judgements",
+    "conversation.module.repairs": "Repair actions",
     "conversation.tone.running": "Running",
     "conversation.tone.unfinished": "Unfinished (the run has ended)",
     "conversation.tone.unfinishedPaused": "Unfinished (the run is paused)",

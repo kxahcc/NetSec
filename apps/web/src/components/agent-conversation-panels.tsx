@@ -628,6 +628,12 @@ function AgentTurnCard({ turn, presentation, L }: { turn: ConversationTurnView; 
   // Shown unfolded: "1 条结论未通过证据核验" is the reason a reader is looking at this turn,
   // not a detail to go hunting for (the tag strip alone says only that it happened).
   const verificationText = evidenceVerificationText(toolTurn, L);
+  const toolResultRows = presentation.toolCalls
+    .map((call) => ({
+      name: toolDisplayName(toolName(call) || "", L) || L("generated.tool"),
+      summary: sanitizeConversationText(toolOutputSummary(call)),
+    }))
+    .filter((row) => row.summary.trim());
   return (
     <div className="agent-turn-card">
       {presentation.narrative ? (
@@ -651,20 +657,18 @@ function AgentTurnCard({ turn, presentation, L }: { turn: ConversationTurnView; 
         <ReasoningBlock text={presentation.thinking} L={L} />
       ) : null}
       {presentation.toolCalls.length || toolTurn?.tool_result_envelopes?.length ? (
-        <AdvancedSection title={`${presentation.toolCalls.length} ${L("generated.tools.d0cfd990")}`} className="agent-tools compact-advanced">
+        <AdvancedSection
+          title={`${L("conversation.module.toolCalls")} · ${presentation.toolCalls.length}`}
+          className="agent-tools compact-advanced"
+        >
           <div className="agent-tool-list">
             {presentation.toolCalls.slice(0, 12).map((call, index) => {
-              // One line per call, so it has to be a *summary*: a tool whose tail is a JSON
-              // body was printed as `{"type": "skill_search_result", …` (measured 2026-09-19:
-              // 32 of the strings on this row were truncated with no way to read the rest, and
-              // one was a raw payload).  Sanitise first, then keep the whole value in the
-              // title so hovering shows what the line cut off.
+              // The call module shows what was *asked for*; what came back is its own module
+              // below.  One line per call has to be a summary: a tool whose tail is a JSON body
+              // was printed as `{"type": "skill_search_result", …` (measured 2026-09-19), so
+              // sanitise first and keep the whole value in the title for hovering.
               const summary =
-                [
-                  toolInputSummary(call),
-                  sanitizeConversationText(toolOutputSummary(call)),
-                  toolCommand(call),
-                ]
+                [toolInputSummary(call), toolCommand(call)]
                   .map((value) => sanitizeConversationText(String(value || "")))
                   .find((value) => value.trim()) || "";
               return (
@@ -680,13 +684,38 @@ function AgentTurnCard({ turn, presentation, L }: { turn: ConversationTurnView; 
           {toolTurn ? <ToolTurnDetails turn={toolTurn} L={L} /> : null}
         </AdvancedSection>
       ) : null}
+      {toolResultRows.length ? (
+        // What came back is its own module: the call module answers "what did it ask for",
+        // this one answers "what did the platform parse out of the answer".  They used to be
+        // one string on one row, which is why neither question had an answer you could point
+        // at (the operator asked for the workflow's modules to be legible).
+        <AdvancedSection
+          title={`${L("conversation.module.toolResults")} · ${toolResultRows.length}`}
+          className="agent-tools compact-advanced"
+        >
+          <div className="agent-tool-list">
+            {toolResultRows.map((row, index) => (
+              <div className="agent-tool-row" key={`${turn.id}-result-${index}`}>
+                <Badge tone="neutral">{row.name}</Badge>
+                <span title={row.summary || undefined}>{compact(row.summary, 120)}</span>
+              </div>
+            ))}
+          </div>
+        </AdvancedSection>
+      ) : null}
       {presentation.evidence.length ? (
-        <AdvancedSection title={`${presentation.evidence.length} ${L("generated.evidence")}`} className="agent-evidence compact-advanced">
+        <AdvancedSection
+          title={`${L("conversation.module.judgements")} · ${presentation.evidence.length}`}
+          className="agent-evidence compact-advanced"
+        >
           <EvidenceJudgeList items={presentation.evidence} L={L} />
         </AdvancedSection>
       ) : null}
       {presentation.repairs.length ? (
-        <AdvancedSection title={L("generated.repairActions")} className="agent-repairs compact-advanced">
+        <AdvancedSection
+          title={`${L("conversation.module.repairs")} · ${presentation.repairs.length}`}
+          className="agent-repairs compact-advanced"
+        >
           <RepairActionList items={presentation.repairs} L={L} />
         </AdvancedSection>
       ) : null}
