@@ -179,6 +179,25 @@ export function unitKindLabel(L: Localizer, kind: string): string {
 }
 
 /**
+ * How hard a channel looks to settle.
+ *
+ * The control plane's own enum (``channel_journal``'s ``tractability``).  The deep-test
+ * page printed the token itself, so a Chinese console carried a bare "high" next to
+ * "进行中"; the values are a closed set the platform owns, so they get phrases.
+ */
+const TRACTABILITY_LABELS: Record<string, string> = {
+  high: "channel.tractability.high",
+  medium: "channel.tractability.medium",
+  low: "channel.tractability.low",
+  intractable: "channel.tractability.intractable",
+  unknown: "channel.tractability.unknown",
+};
+
+export function tractabilityLabel(L: Localizer, value: string): string {
+  return lookup(L, TRACTABILITY_LABELS, value, "channel.tractability.unknown");
+}
+
+/**
  * A class as a reader should see it.
  *
  * Known classes get their phrase.  Anything else is shown as the producer wrote it, with

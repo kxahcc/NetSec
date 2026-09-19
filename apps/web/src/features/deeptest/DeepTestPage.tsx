@@ -15,6 +15,7 @@ import {
   toolLabel,
   workerLabel as runtimeWorkerLabel,
 } from "../../components/agent-conversation-labels";
+import { tractabilityLabel } from "../../product/run-vocabulary";
 import "./deeptest.css";
 
 type Localizer = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
@@ -761,7 +762,10 @@ export function DeepTestPage({
                     {L("generated.deepTestChannelSummary", {
                       attempts: channel.attempt_count ?? 0,
                       failure: failureCategoryLabel(channel.dominant_failure_mode || "-", L),
-                      group: String(channel.correlation_group || "-").replace(/[_-]+/g, " "),
+                      // The group is a value, not a vocabulary token: it is the shared
+                      // host/technology the channels were correlated on, so it is shown
+                      // as recorded rather than re-spaced into a phrase.
+                      group: String(channel.correlation_group || "-"),
                     })}
                   </div>
                   {channel.next_action ? <div className="muted">{runtimeNextActionLabel(channel.next_action, L)}</div> : null}
@@ -770,7 +774,7 @@ export function DeepTestPage({
                   <Tag>{runtimeWorkerLabel(channel.kind, L)}</Tag>
                   <Tag color={statusColor(channel.status)}>{statusLabel(channel.status, L)}</Tag>
                   <Tag>{channel.verdict ? L(`generated.deepTestVerdict${capitalize(channel.verdict)}`) : "-"}</Tag>
-                  <Tag>{channel.difficulty?.tractability || "-"}</Tag>
+                  <Tag>{tractabilityLabel(L, channel.difficulty?.tractability || "")}</Tag>
                 </div>
               </div>
             ))}

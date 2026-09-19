@@ -57,6 +57,7 @@ function tableKeys(marker) {
 
 const gapLabels = tableKeys("const GAP_LABELS");
 const classLabels = tableKeys("const CLASS_LABELS");
+const tractabilityLabels = tableKeys("const TRACTABILITY_LABELS");
 
 /** Every code the control plane can write, read from its own constants. */
 function pythonMissingCodes() {
@@ -91,6 +92,16 @@ function pythonClassTokens() {
 const missingCodes = pythonMissingCodes();
 const classTokens = pythonClassTokens();
 
+/** The channel journal's own difficulty enum (a closed Literal in the control plane). */
+function pythonTractabilityValues() {
+  const source = fs.readFileSync(path.join(controlPlane, "channel_journal.py"), "utf8");
+  const match = source.match(/tractability:\s*Literal\[([^\]]+)\]/);
+  if (!match) return new Set();
+  return new Set([...match[1].matchAll(/"([a-z0-9_]+)"/g)].map((entry) => entry[1]));
+}
+
+const tractabilityValues = pythonTractabilityValues();
+
 if (missingCodes.size < 20) {
   failures.push(`read only ${missingCodes.size} MISSING_* code(s) from the control plane; this check would pass vacuously`);
 }
@@ -107,12 +118,20 @@ for (const token of classTokens) {
     failures.push(`CLASS_LABELS has no entry for the control plane's "${token}"; it would reach the operator as a raw token`);
   }
 }
+if (tractabilityValues.size < 3) {
+  failures.push(`read only ${tractabilityValues.size} tractability value(s); this check would pass vacuously`);
+}
+for (const value of tractabilityValues) {
+  if (!tractabilityLabels.has(value)) {
+    failures.push(`TRACTABILITY_LABELS has no entry for the control plane's "${value}"; it would reach the operator as a raw token`);
+  }
+}
 
 // Every label key the vocabulary names, from all of its tables.
 const labelKeys = new Set(
   [...vocabulary.matchAll(/"([a-z][A-Za-z0-9.]*\.[A-Za-z0-9.]+)"/g)]
     .map((match) => match[1])
-    .filter((key) => key.startsWith("obligations.")),
+    .filter((key) => key.startsWith("obligations.") || key.startsWith("channel.")),
 );
 
 if (labelKeys.size < 20) {
