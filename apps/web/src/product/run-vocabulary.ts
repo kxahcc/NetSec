@@ -198,6 +198,22 @@ export function tractabilityLabel(L: Localizer, value: string): string {
 }
 
 /**
+ * Which lane a channel belongs to.
+ *
+ * Also a closed enum the platform owns (``channel_journal``'s ``kind``).  The card used
+ * the worker label for it and fell through to the raw token, so the operator saw "web"
+ * beside "进行中".
+ */
+const CHANNEL_KIND_LABELS: Record<string, string> = {
+  web: "channel.kind.web",
+  host: "channel.kind.host",
+};
+
+export function channelKindLabel(L: Localizer, value: string): string {
+  return lookup(L, CHANNEL_KIND_LABELS, value, "channel.kind.other");
+}
+
+/**
  * A class as a reader should see it.
  *
  * Known classes get their phrase.  Anything else is shown as the producer wrote it, with

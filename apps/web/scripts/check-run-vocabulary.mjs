@@ -58,6 +58,7 @@ function tableKeys(marker) {
 const gapLabels = tableKeys("const GAP_LABELS");
 const classLabels = tableKeys("const CLASS_LABELS");
 const tractabilityLabels = tableKeys("const TRACTABILITY_LABELS");
+const channelKindLabels = tableKeys("const CHANNEL_KIND_LABELS");
 
 /** Every code the control plane can write, read from its own constants. */
 function pythonMissingCodes() {
@@ -102,6 +103,16 @@ function pythonTractabilityValues() {
 
 const tractabilityValues = pythonTractabilityValues();
 
+/** The channel journal's lane enum (``kind``), also a closed Literal. */
+function pythonChannelKinds() {
+  const source = fs.readFileSync(path.join(controlPlane, "channel_journal.py"), "utf8");
+  const match = source.match(/\bkind:\s*Literal\[([^\]]+)\]/);
+  if (!match) return new Set();
+  return new Set([...match[1].matchAll(/"([a-z0-9_]+)"/g)].map((entry) => entry[1]));
+}
+
+const channelKinds = pythonChannelKinds();
+
 if (missingCodes.size < 20) {
   failures.push(`read only ${missingCodes.size} MISSING_* code(s) from the control plane; this check would pass vacuously`);
 }
@@ -124,6 +135,14 @@ if (tractabilityValues.size < 3) {
 for (const value of tractabilityValues) {
   if (!tractabilityLabels.has(value)) {
     failures.push(`TRACTABILITY_LABELS has no entry for the control plane's "${value}"; it would reach the operator as a raw token`);
+  }
+}
+if (channelKinds.size < 2) {
+  failures.push(`read only ${channelKinds.size} channel kind(s); this check would pass vacuously`);
+}
+for (const kind of channelKinds) {
+  if (!channelKindLabels.has(kind)) {
+    failures.push(`CHANNEL_KIND_LABELS has no entry for the control plane's "${kind}"; it would reach the operator as a raw token`);
   }
 }
 

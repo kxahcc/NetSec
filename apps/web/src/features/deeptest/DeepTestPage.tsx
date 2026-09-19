@@ -13,9 +13,8 @@ import {
   nextActionLabel as runtimeNextActionLabel,
   statusLabel as runtimeStatusLabel,
   toolLabel,
-  workerLabel as runtimeWorkerLabel,
 } from "../../components/agent-conversation-labels";
-import { tractabilityLabel } from "../../product/run-vocabulary";
+import { channelKindLabel, tractabilityLabel } from "../../product/run-vocabulary";
 import "./deeptest.css";
 
 type Localizer = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
@@ -771,7 +770,7 @@ export function DeepTestPage({
                   {channel.next_action ? <div className="muted">{runtimeNextActionLabel(channel.next_action, L)}</div> : null}
                 </div>
                 <div className="deeptest-tags">
-                  <Tag>{runtimeWorkerLabel(channel.kind, L)}</Tag>
+                  <Tag>{channelKindLabel(L, channel.kind || "")}</Tag>
                   <Tag color={statusColor(channel.status)}>{statusLabel(channel.status, L)}</Tag>
                   <Tag>{channel.verdict ? L(`generated.deepTestVerdict${capitalize(channel.verdict)}`) : "-"}</Tag>
                   <Tag>{tractabilityLabel(L, channel.difficulty?.tractability || "")}</Tag>
