@@ -131,6 +131,7 @@ __all__ = [
     '_host_stage_turn_cap',
     '_initial_messages',
     '_initial_messages_parts',
+    '_initial_messages_parts_with_trim',
     '_json_object_slice',
     '_judge_blocker_for_level',
     '_judge_repair_for_level',
@@ -3098,6 +3099,30 @@ def _initial_messages_parts(
     test_identities: tuple[dict[str, Any], ...] = (),
     channel_journal_summary: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Backward-compatible split (stable prefix, dynamic suffix).
+
+    Callers that need the trim reading use :func:`_initial_messages_parts_with_trim`;
+    keeping this shape means a caller that does not care is not edited at all.
+    """
+
+    stable, dynamic, _trim = _initial_messages_parts_with_trim(
+        envelope=envelope,
+        task=task,
+        direct_tool_names=direct_tool_names,
+        test_identities=test_identities,
+        channel_journal_summary=channel_journal_summary,
+    )
+    return stable, dynamic
+
+
+def _initial_messages_parts_with_trim(
+    *,
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+    direct_tool_names: tuple[str, ...] = (),
+    test_identities: tuple[dict[str, Any], ...] = (),
+    channel_journal_summary: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
     system = _initial_messages_system(envelope, task)
     (
         required_keys,
@@ -3176,6 +3201,15 @@ def _initial_messages_parts(
             + ", ".join(f"{key}=-{chars}" for key, chars in sorted(_dynamic_omitted.items())),
             flush=True,
         )
+    # The trim used to exist only as that log line, so "the per-claim block is over
+    # budget, and these keys paid for it" could not be read from the run's own events --
+    # and a report about context growth had nothing to point at.  The reading travels
+    # with the claim instead.
+    prompt_trim = {
+        "budget_chars": _VOLATILE_NON_CONTRACT_BUDGET_CHARS,
+        "dynamic_chars": _dynamic_block_size(dynamic_user),
+        "omitted_chars": dict(sorted(_dynamic_omitted.items())),
+    }
     dynamic_messages = [
         {"role": "user", "content": json.dumps(redact_secrets(dynamic_user), ensure_ascii=False, default=str)},
     ]
@@ -3391,7 +3425,7 @@ def _initial_messages_parts(
                 ),
             }
         )
-    return messages, dynamic_messages
+    return messages, dynamic_messages, prompt_trim
 
 
 def _initial_messages(

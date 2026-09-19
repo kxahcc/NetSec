@@ -124,7 +124,7 @@ from .runner_helpers import (
     _final_contract_present,
     _generic_target_from_context,
     _host_stage_turn_cap,
-    _initial_messages_parts,
+    _initial_messages_parts_with_trim,
     _key_facts_for_output,
     _knowledge_refs,
     _llm_stream_chunk_display_text,
@@ -1058,7 +1058,7 @@ def _assemble_claimed_task_messages_and_tools(
     direct_tool_names = _direct_tool_names(envelope=envelope, registry=runtime.registry, cap=64)
     test_identity_summaries = runtime.fetch_test_identity_summaries()
     channel_journal_summary = _fetch_channel_journal_summary(client, config.engagement_id)
-    messages, dynamic_messages = _initial_messages_parts(
+    messages, dynamic_messages, prompt_trim = _initial_messages_parts_with_trim(
         envelope=envelope,
         task=task,
         direct_tool_names=direct_tool_names,
@@ -1209,6 +1209,10 @@ def _assemble_claimed_task_messages_and_tools(
         # transcript instead of re-sent ahead of it.
         "persist_from": len(claim_prefix_messages) + len(persisted_turns),
         "baseline_prompt": claim_baseline_prompt,
+        # What the volatile budget cost this claim: which keys were summarised and by
+        # how many characters.  It travels with the claim's model-call event so the
+        # context reading is taken from the run instead of from a log line.
+        "prompt_trim": dict(prompt_trim or {}),
     }
     stable_catalog = bool(config.stable_tool_catalog) or stable_tool_catalog_enabled()
     tools = native_tool_runtime_model_tools(include_knowledge=True)
@@ -2334,7 +2338,13 @@ def _run_claimed_task_impl(
                 error_type=type(exc).__name__,
                 error_message=safe_error,
                 retryable=retryable_model_error,
-                metadata={"prompt_prefix": prompt_diagnostics},
+                metadata={
+                    "prompt_prefix": prompt_diagnostics,
+                    # Sibling of the prefix reading, not a key inside it: the metadata
+                    # compactor keeps eight keys per level, and the prefix dict is at that
+                    # limit already -- a ninth key there is silently dropped.
+                    "prompt_trim": dict(prompt_assembly.get("prompt_trim") or {}),
+                },
                 summary=_localized(
                     envelope,
                     f"模型调用失败：{type(exc).__name__}: {safe_error}",
@@ -2476,7 +2486,10 @@ def _run_claimed_task_impl(
             duration_ms=max(0, round((time.perf_counter() - model_call_started) * 1000)),
             usage=usage,
             cache_status=_model_cache_status(usage),
-            metadata={"prompt_prefix": prompt_diagnostics},
+            metadata={
+                "prompt_prefix": prompt_diagnostics,
+                "prompt_trim": dict(prompt_assembly.get("prompt_trim") or {}),
+            },
             summary=_localized(
                 envelope,
                 f"第 {turn_index} 轮模型调用完成，返回 {len(tool_calls)} 个工具请求。",

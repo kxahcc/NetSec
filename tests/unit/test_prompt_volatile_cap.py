@@ -11,6 +11,7 @@ from netsec_control_plane.runner_helpers import (
     _VOLATILE_NON_CONTRACT_BUDGET_CHARS,
     _dynamic_block_size,
     _initial_messages,
+    _initial_messages_parts_with_trim,
     _node_output_contract,
     _split_contract_inputs,
     trim_oversized_dynamic_block,
@@ -446,3 +447,33 @@ def test_the_guidance_is_summarised_before_the_tasks_own_inputs() -> None:
     assert trimmed["input_evidence_records"] == dynamic["input_evidence_records"], (
         "the task's own inputs must survive while the advice is summarised"
     )
+
+def test_the_trim_reading_travels_with_the_claim() -> None:
+    """The context budget has to be readable from the run, not only from a log line.
+
+    Measured need: the acceptance reading could see a 148,659-character volatile block
+    and nothing said which key it was or whether the trimmer had removed anything --
+    the only record was ``[runner] trimmed per-claim block ...`` on the daemon's
+    stdout.  The reading now comes back with the assembled prompt so the claim's own
+    model-call event can carry it.
+    """
+
+    envelope = {
+        "system_prompt": "You are NetSec Agent role=web_asset_intelligence.",
+        "task_prompt": "",
+        "response_contract": {},
+        "node_id": "web_existence_validation",
+        "objective": "assess the approved target",
+        "context_refs": {
+            "tool_selection_hints": {f"hint_{index}": "h" * 900 for index in range(9)}
+        },
+    }
+    task = {"worker_kind": "web_surface", "task_id": "task.web.surface.trim-reading"}
+
+    stable, dynamic, trim = _initial_messages_parts_with_trim(envelope=envelope, task=task)
+
+    assert stable and dynamic
+    assert trim["budget_chars"] == _VOLATILE_NON_CONTRACT_BUDGET_CHARS
+    assert "tool_selection_hints" in trim["omitted_chars"], trim
+    assert trim["omitted_chars"]["tool_selection_hints"] > 0
+    assert trim["dynamic_chars"] > 0
