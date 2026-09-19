@@ -190,3 +190,19 @@ def test_prose_without_keys_is_not_flagged() -> None:
     )
 
     assert violations == []
+
+
+def test_the_report_provenance_names_the_model_not_the_provider_id() -> None:
+    """`deepseek_official/deepseek-flash` is machine vocabulary; the reader gets the model.
+
+    The console maps provider ids to display names (`product/model-route.ts`) and the report's
+    metrics keep the id for an audit, so the markdown line does not need to carry it.  Found
+    while reading /app/reports in a browser on 2026-09-20.
+    """
+
+    from netsec_control_plane.reporting import _report_model_label
+
+    assert _report_model_label({"model_provider": "deepseek_official", "model": "deepseek-flash"}) == "deepseek-flash"
+    # No model recorded: the provider's own token, de-underscored (the console's fallback).
+    assert _report_model_label({"model_provider": "openai_compatible", "model": ""}) == "openai compatible"
+    assert _report_model_label({}) == ""

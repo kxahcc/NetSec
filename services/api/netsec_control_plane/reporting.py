@@ -5633,11 +5633,18 @@ def _with_evidence_index(
 
 
 def _report_model_label(metrics: dict[str, Any]) -> str:
+    """Which model wrote this report, in the reader's line.
+
+    The line used to print ``provider/model`` (``deepseek_official/deepseek-flash``): the
+    provider half is machine vocabulary -- the console maps it to a display name
+    (``product/model-route.ts``) and the report's metrics keep the id for an audit -- and a
+    Chinese report is not the place to read an internal token.  When no model is recorded the
+    provider's own token is de-underscored, the same fallback the console uses.
+    """
+
     provider = str(metrics.get("model_provider") or "").strip()
     model = str(metrics.get("model") or "").strip()
-    if provider and model:
-        return f"{provider}/{model}"
-    return provider or model
+    return model or provider.replace("_", " ")
 
 
 def _markdown_findings_blocks(
