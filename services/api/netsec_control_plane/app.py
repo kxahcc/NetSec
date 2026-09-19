@@ -2185,20 +2185,18 @@ def _audit_markdown_fallback(report: EngagementReportResponse) -> str:
     return "\n".join(lines).strip()
 
 def _report_with_full_markdown(report: EngagementReportResponse, markdown: str) -> EngagementReportResponse:
-    first_line = ""
-    title = str(report.title or "")
-    for line in markdown.splitlines():
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if stripped.startswith("# ") and not stripped.startswith("## "):
-            title = stripped[2:].strip()
-            continue
-        if not first_line:
-            first_line = stripped
+    # The document's title and executive summary are platform facts: they come
+    # from the scope snapshot, not from prose.  This function used to *derive*
+    # them by scanning the writer's markdown, and the scan was neither
+    # fence-aware nor "first heading wins" -- so the last `# ` line anywhere in
+    # the body won.  On engagement eng_accept_20260917_dvwa_full_r22 the body
+    # carries a fenced bash block whose comment lines start with `# `, and the
+    # persisted deliverable ended up titled
+    # "响应头可见：Server: Apache/2.4.25 (Debian)…" with an executive summary of
+    # the literal string "## 执行摘要".  Both are operator-visible and both are
+    # exported.  The writer supplies the body; the platform supplies the facts.
     return report.model_copy(
         update={
-            "title": title,
             # The structured rows stay part of the frozen revision.  Dropping
             # them (the previous behaviour) left every persisted report with
             # markdown only, so anything that reads rows -- the findings CSV,
@@ -2206,7 +2204,6 @@ def _report_with_full_markdown(report: EngagementReportResponse, markdown: str) 
             # as a draft existed.  That is exactly the "CSV has only a header"
             # defect the operator hit.
             "narrative": "",
-            "executive_summary": first_line[:600],
             "markdown": markdown,
             "markdown_sha256": hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
         }
