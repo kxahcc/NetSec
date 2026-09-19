@@ -27,6 +27,7 @@ import {
   OBLIGATION_STATUS_ORDER,
   classLabel,
   gapLabel,
+  isGapCode,
   obligationOriginLabel,
   obligationStatusLabel,
   orderedTokens,
@@ -104,6 +105,15 @@ export function ObligationBoard({
   // fact the header already states.
   const statusSummary = orderedTokens(byStatus, OBLIGATION_STATUS_ORDER);
   const originSummary = orderedTokens(byOrigin, OBLIGATION_ORIGIN_ORDER);
+  // "Accepted" is two facts: a conclusion about a class, and a fact about the surface
+  // (this endpoint exists, this input point was seen).  The header printed one number, and
+  // on the first full acceptance run that number (75) was mostly mapping facts -- it read
+  // as "75 vulnerabilities".  Both halves are printed now, and the raw accepted chip is
+  // replaced by them.
+  const acceptedConclusions = Number(summary.accepted_class_conclusion_count || 0);
+  const acceptedFacts = Number(summary.accepted_surface_fact_count || 0);
+  const acceptedTotal = acceptedConclusions + acceptedFacts;
+  const statusChips = statusSummary.filter(([token]) => token !== "accepted");
   const needle = query.trim().toLowerCase();
   const rows = needle
     ? allRows.filter((row) =>
@@ -182,13 +192,24 @@ export function ObligationBoard({
       render: (value: string[]) => {
         if (!value || !value.length) return <span className="muted">-</span>;
         const [first, ...rest] = value;
+        // The ledger's own codes get a phrase; the model's own sentence is shown as the
+        // model's sentence, labelled, with the whole list behind the tooltip.  Showing an
+        // English sentence in the same slot as a code made the column unreadable and made
+        // the two kinds of gap look like one.
+        const fromModel = !isGapCode(first);
+        const head = fromModel
+          ? `${L("obligations.gap.modelStated")}: ${first}`
+          : gapLabel(L, first);
+        const full = value.join(" · ");
         return (
           <Space direction="vertical" size={0}>
-            <Tooltip title={gapLabel(L, first)}>
-              <span className="obligation-gap-line">{gapLabel(L, first)}</span>
+            <Tooltip title={full}>
+              <span className="obligation-gap-line">{head}</span>
             </Tooltip>
             {rest.length ? (
-              <span className="muted">{L("obligations.gap.more", { count: rest.length })}</span>
+              <Tooltip title={full}>
+                <span className="muted">{L("obligations.gap.more", { count: rest.length })}</span>
+              </Tooltip>
             ) : null}
           </Space>
         );
@@ -246,11 +267,23 @@ export function ObligationBoard({
         </span>
         <span className="muted obligation-board-breakdown">
           {L("obligations.summary.byStatus")}
-          {statusSummary.length
-            ? statusSummary.map(([token, count]) => (
+          {acceptedTotal ? (
+            <>
+              <Tag key="status-accepted-conclusions">
+                {`${L("obligations.summary.acceptedConclusions")} ${acceptedConclusions}`}
+              </Tag>
+              <Tag key="status-accepted-facts">
+                {`${L("obligations.summary.acceptedFacts")} ${acceptedFacts}`}
+              </Tag>
+            </>
+          ) : null}
+          {statusChips.length
+            ? statusChips.map(([token, count]) => (
                 <Tag key={`status-${token}`}>{`${obligationStatusLabel(L, token)} ${count}`}</Tag>
               ))
-            : " -"}
+            : acceptedTotal
+              ? null
+              : " -"}
         </span>
         <span className="muted obligation-board-breakdown">
           {L("obligations.summary.byOrigin")}

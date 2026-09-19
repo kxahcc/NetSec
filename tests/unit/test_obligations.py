@@ -454,3 +454,43 @@ def test_the_same_obligation_has_the_same_id_across_runs() -> None:
             claim_class="sqli",
         )
     )
+
+
+def test_an_accepted_mapping_fact_is_not_counted_as_a_class_conclusion() -> None:
+    """The console's "已确认 75" was 71 mapping facts and 4 class conclusions.
+
+    Measured on the first full acceptance run: the header printed one accepted count over a
+    ledger whose accepted obligations were almost all ``endpoint_exists`` / ``input_exists``
+    -- "this address exists" -- and an operator reads that number as "75 vulnerabilities".
+    The two populations are counted apart.
+    """
+
+    ledger = ObligationLedger.from_items(
+        [
+            {
+                "key": _key("endpoint_exists", name="", endpoint="http://h/a"),
+                "origin": "enumeration",
+                "status": STATUS_ACCEPTED,
+                "evidence_refs": ["ev_1"],
+            },
+            {
+                "key": _key("input_exists", name="id"),
+                "origin": "enumeration",
+                "status": STATUS_ACCEPTED,
+                "evidence_refs": ["ev_2"],
+            },
+            {
+                "key": _key("sqli"),
+                "origin": "judgement",
+                "status": STATUS_ACCEPTED,
+                "evidence_refs": ["ev_3"],
+            },
+        ]
+    )
+
+    summary = ledger.summarize()
+
+    assert summary["accepted_surface_fact_count"] == 2
+    assert summary["accepted_class_conclusion_count"] == 1
+    assert summary["accepted_class_conclusion_by_class"] == {"sqli": 1}
+    assert summary["accepted_surface_fact_by_class"] == {"endpoint_exists": 1, "input_exists": 1}

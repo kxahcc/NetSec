@@ -85,6 +85,25 @@ CLASS_SERVICE_OPEN = "service_open"
 CLASS_COMPONENT_VERSION = "component_version"
 CLASS_CREDENTIAL_AVAILABLE = "credential_available"
 
+#: Every class above, in one place, for readers that have to tell a *fact about the
+#: surface* from a vulnerability conclusion.  The console printed "已确认 74" over a run
+#: whose accepted obligations were almost all ``endpoint_exists``/``input_exists``: "this
+#: address exists" is a mapping fact, and counting it beside "SQL injection accepted" makes
+#: one number say two things.  The strings stay in the constants above (their own module
+#: owns them); this set is the index into them.
+MAPPING_FACT_CLASSES: frozenset[str] = frozenset(
+    {
+        CLASS_ENDPOINT_EXISTS,
+        CLASS_ENDPOINT_REFERENCED,
+        CLASS_INPUT_EXISTS,
+        CLASS_INPUT_REFERENCED,
+        CLASS_ASSET_OWNERSHIP,
+        CLASS_SERVICE_OPEN,
+        CLASS_COMPONENT_VERSION,
+        CLASS_CREDENTIAL_AVAILABLE,
+    }
+)
+
 #: Risk levels the selection layer ranks on.  Anything else is "unrated".
 RISK_RANK: dict[str, int] = {"critical": 4, "high": 3, "medium": 2, "low": 1}
 TARGET_SET_LEVELS: frozenset[str] = frozenset({"critical", "high", "medium"})

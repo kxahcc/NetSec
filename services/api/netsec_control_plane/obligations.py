@@ -145,6 +145,23 @@ def _class_token(value: Any) -> str:
     return _token(class_alias(value))
 
 
+def is_surface_fact_class(value: Any) -> bool:
+    """Whether a class names a fact about the surface rather than a weakness.
+
+    Two families qualify: the vocabulary's observation categories (``technology``,
+    ``login_interface``) and the mapping lane's own facts (``endpoint_exists``,
+    ``input_referenced``).  Both are inventory: the run *did* establish them, and neither
+    is a vulnerability conclusion, so a reader counting confirmations has to see them
+    apart.  Imported lazily because ``recon_obligations`` imports this module.
+    """
+
+    from .class_vocabulary import is_surface_category
+    from .recon_obligations import MAPPING_FACT_CLASSES
+
+    key = _class_token(value)
+    return bool(key) and (key in MAPPING_FACT_CLASSES or is_surface_category(key))
+
+
 @dataclass(frozen=True)
 class ObligationKey:
     """Identity of one obligation: domain + unit + class."""
@@ -551,6 +568,8 @@ class ObligationLedger:
         by_class: dict[str, int] = {}
         terminal_by_status: dict[str, int] = {}
         by_origin: dict[str, int] = {}
+        accepted_fact_by_class: dict[str, int] = {}
+        accepted_conclusion_by_class: dict[str, int] = {}
         terminal = 0
         for record in self.records.values():
             by_domain[record.key.domain] = by_domain.get(record.key.domain, 0) + 1
@@ -561,6 +580,13 @@ class ObligationLedger:
                 terminal_by_status[record.status] = (
                     terminal_by_status.get(record.status, 0) + 1
                 )
+            if record.status == STATUS_ACCEPTED:
+                bucket = (
+                    accepted_fact_by_class
+                    if is_surface_fact_class(record.key.claim_class)
+                    else accepted_conclusion_by_class
+                )
+                bucket[record.key.claim_class] = bucket.get(record.key.claim_class, 0) + 1
         total = self.total
         return {
             "schema_version": "netsec.obligations/1",
@@ -572,6 +598,15 @@ class ObligationLedger:
             "by_class": by_class,
             "by_origin": by_origin,
             "gap_count": len(self.gaps()),
+            # "Accepted" counts two different things: a fact about the surface (this
+            # endpoint exists, this input point was seen) and a conclusion about a class.
+            # Printed as one number, an operator reads the mapping lane's inventory as
+            # confirmed vulnerabilities -- measured on the first full acceptance run, where
+            # the console's "已确认 75" was 71 mapping facts and 4 class conclusions.
+            "accepted_surface_fact_count": sum(accepted_fact_by_class.values()),
+            "accepted_class_conclusion_count": sum(accepted_conclusion_by_class.values()),
+            "accepted_surface_fact_by_class": accepted_fact_by_class,
+            "accepted_class_conclusion_by_class": accepted_conclusion_by_class,
         }
 
 

@@ -310,6 +310,23 @@ export function gapLabel(L: Localizer, token: string): string {
   return raw.replace(/[_-]+/g, " ");
 }
 
+/**
+ * Whether a gap entry is one of the platform's own codes.
+ *
+ * The ledger writes two different things under `missing`: its own codes (every one of them
+ * has a phrase in `GAP_LABELS`) and, when the model's answer said why in its own words,
+ * that sentence.  Measured on the first full acceptance run: the host page's gap column
+ * carried an English sentence ("a request that actually exercises an auth bypass technique
+ * against http://…") in a Chinese console, with no way to tell it apart from a code.
+ * A code is one token; a sentence is what the model wrote, and it is shown as such.
+ */
+export function isGapCode(token: string): boolean {
+  const raw = String(token || "").trim();
+  if (!raw) return false;
+  if (GAP_LABELS[raw.toLowerCase()]) return true;
+  return !/\s/.test(raw) && raw.length <= 40;
+}
+
 /** The statuses in the order an operator reads them. */
 export const OBLIGATION_STATUS_ORDER: readonly string[] = [
   "accepted",
