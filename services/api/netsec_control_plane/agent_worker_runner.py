@@ -2635,7 +2635,7 @@ def _run_claimed_task_impl(
                 # contract-retry lane: the correction tells the model to open the
                 # evidence and re-issue the judgement.
                 normalized = _note_unread_citations(normalized, unread_citations)
-            # F12: acceptance-side self-review.  A row the model accepted must
+            # Acceptance-side self-review.  A row the model accepted must
             # carry a counter-hypothesis it ruled out; a missing review is
             # recoverable (one bounded re-ask) and an unexcluded alternative is not
             # an acceptance at all.  This gate can only downgrade.
