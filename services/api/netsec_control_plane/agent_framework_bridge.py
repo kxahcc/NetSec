@@ -1797,6 +1797,9 @@ def _record_obligation_verdict(
         "evidence_refs": refs,
         "observations": len(experiments),
         "decided_by": str(verdict.get("decided_by") or "model"),
+        # The caller tells "a verdict was written" from "there was nothing to judge yet"
+        # by this flag: the guard above returns the same shape with 0.
+        "recorded": 1,
     }
 
 
@@ -1877,6 +1880,25 @@ def _verify_one_obligation(
     experiments = _experiments_for_obligation(
         events, str(record.obligation_id)
     )
+    # Nothing observed, nothing to judge.  ``prove -> verify`` is unconditional, so a
+    # verify pass can arrive before any experiment for this obligation has run -- and the
+    # platform used to write the named gap as a *terminal* ``not_attempted`` in that case.
+    # That both ended the obligation and spent one of its three attempts, because the
+    # attempt counter counts recorded verdicts: measured on
+    # eng_accept_20260919_dvwa_full_r23, three such writes eleven seconds apart closed a
+    # SQL-injection obligation for good, and the probe that returned the decisive MariaDB
+    # error arrived six minutes later.  An unobserved obligation goes back to ``prove``;
+    # only a conclusion -- or a budget spent on attempts that ran something -- ends it.
+    if not exhausted and not experiments:
+        return {
+            "obligation_id": str(record.obligation_id),
+            "recorded": 0,
+            "reason": "no_observation_yet",
+            "note": (
+                "No experiment has run for this obligation yet, so there is nothing to "
+                "judge; the loop goes back to prove it."
+            ),
+        }
     # A retry that asks the same question gets the same answer: the model is handed its
     # own previous verdict and why the obligation is still open, so attempt 2 and 3 are a
     # second look instead of a resubmission (s17: 20 of 51 verdicts were the platform
@@ -1950,7 +1972,10 @@ def _verify_one_obligation(
         verdict=verdict,
         actor=actor,
     )
-    written["recorded"] = 1
+    if not written.get("recorded"):
+        # The guard above declined to judge (nothing observed yet).  Say so instead of
+        # claiming a verdict was recorded: the caller routes back to ``prove``.
+        return written
     written["note"] = (
         f"Recorded {written['status']} for {written['obligation_id']} "
         f"(decided_by={written['decided_by']}, {written['observations']} observation(s))."

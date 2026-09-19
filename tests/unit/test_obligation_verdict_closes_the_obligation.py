@@ -544,6 +544,39 @@ def test_a_verdict_is_not_recorded_while_the_obligations_lane_is_still_running()
     assert store.events == [], "the lane's obligation must stay open"
 
 
+def test_a_verdict_is_not_recorded_before_any_experiment_has_run() -> None:
+    """Nothing observed, nothing to judge -- and it must not spend an attempt.
+
+    Measured on ``eng_accept_20260919_dvwa_full_r23``: the verify role arrived before the
+    obligation's experiment, wrote the named gap as a *terminal* ``not_attempted`` three
+    times eleven seconds apart, and the attempt counter -- which counts recorded verdicts
+    -- was spent with them.  The obligation was closed for good, and the probe that
+    returned the decisive MariaDB syntax error arrived six minutes later.  The run had
+    done the work; the loop had already given up on it.
+    """
+
+    from types import SimpleNamespace
+
+    from netsec_control_plane.agent_framework_bridge import _verify_one_obligation
+
+    store = _Store()
+    ledger = _obligation_ledger()
+    record = next(iter(ledger.records.values()))
+
+    reading = _verify_one_obligation(
+        store=store,
+        engagement_id="eng",
+        ledger=ledger,
+        global_state=SimpleNamespace(metadata={}),
+        verdict_hook=None,
+        actor="test",
+    )
+
+    assert reading["recorded"] == 0
+    assert reading["reason"] == "no_observation_yet"
+    assert store.events == [], "an unobserved obligation must stay open with its budget intact"
+
+
 def _exhausted_attempts(store: _Store, obligation_id: str) -> None:
     """Three verdicts for one obligation: the next verify call is its close-out."""
 
