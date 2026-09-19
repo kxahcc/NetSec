@@ -44,6 +44,12 @@ def _normalize_class(value: Any) -> str:
     return str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
 
 
+#: The same rule, published: every surface that keys a class (the coverage rows,
+#: the ledger's per-class counters) has to spell it the same way, or a class
+#: shows up as "attempted with no claims" while its claims sit under another key.
+normalize_class_name = _normalize_class
+
+
 def classes_for_input(location: str) -> tuple[str, ...]:
     return LOCATION_CLASS_FLOOR.get(str(location or "").strip().lower(), ())
 

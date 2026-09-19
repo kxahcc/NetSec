@@ -46,7 +46,7 @@ from .input_coverage import build_input_coverage
 from .skill_usage import build_skill_usage
 from .knowledge_usage import build_knowledge_usage
 from .applicability import build_applicability, summarize_applicability
-from .class_coverage import classes_for_input
+from .class_coverage import classes_for_input, normalize_class_name
 from .subagent_lifecycle import collect_subagents, summarize_subagents
 from .dialect_reading import summarize_dialect
 from .model_participation import summarize_model_participation
@@ -560,6 +560,7 @@ def build_engagement_report(
                 input_coverage=_input_coverage,
                 class_coverage=_class_coverage,
                 auth_state=_auth_state,
+                ledger_summary=_ledger_summary_for_coverage,
                 response_language=response_language,
             ),
             _verification_consistency_section(_consistency, response_language=response_language),
@@ -2133,6 +2134,7 @@ def _coverage_gap_section(
     input_coverage: Mapping[str, Any],
     class_coverage: Mapping[str, Any],
     auth_state: Mapping[str, Any] | None = None,
+    ledger_summary: Mapping[str, Any] | None = None,
     response_language: ResponseLanguage = "en-US",
 ) -> ReportSection:
     """What we *could* have tested and never did (design review 03 §4.3).
@@ -2145,6 +2147,7 @@ def _coverage_gap_section(
 
     zh = response_language == "zh-CN"
     classes = class_coverage.get("classes") or {}
+    missing_by_class = dict((ledger_summary or {}).get("missing_reasons_by_class") or {})
     rows = [
         {
             "class": str(class_name),
@@ -2188,6 +2191,38 @@ def _coverage_gap_section(
             }
         )
     untried = [row for row in rows if row["status"] == "untried"]
+
+    def _attempted_detail(row: Mapping[str, Any]) -> str:
+        """Why a class that was attempted produced no accepted claim.
+
+        "attempted / 0 accepted" with an empty cell is the reading that made an
+        acceptance run's classes look like ordinary pending work.  The reason is recorded
+        per claim by the ledger, so the cell quotes it (one source) instead of
+        inventing prose.  A class whose claims carry no recorded reason says that
+        too -- an unexplained non-acceptance is itself a defect a reader has to
+        see.
+        """
+
+        if int(row.get("accepted_claims") or 0):
+            return ""
+        reasons = missing_by_class.get(normalize_class_name(row.get("class"))) or {}
+        total = sum(int(count) for count in reasons.values())
+        if not total:
+            return (
+                f"有 {row['claims']} 条结论，0 条被接受，且没有记录不被接受的原因"
+                if zh
+                else f"{row['claims']} claim(s), none accepted, and no reason was recorded"
+            )
+        parts = [
+            f"{_downgrade_reason_label(reason, response_language)}（{count}）"
+            for reason, count in sorted(reasons.items(), key=lambda item: (-item[1], item[0]))
+        ]
+        return (
+            f"有 {row['claims']} 条结论，0 条被接受：" + "；".join(parts)
+            if zh
+            else f"{row['claims']} claim(s), none accepted: " + "; ".join(parts)
+        )
+
     rows.sort(key=lambda row: (row["claims"], -row["units"], row["class"]))
     summary = (
         (
@@ -2235,7 +2270,7 @@ def _coverage_gap_section(
                         else f"{row['units']} input unit(s) could carry this class, but no claim exists"
                     )
                     if row["status"] == "untried"
-                    else ""
+                    else _attempted_detail(row)
                 )
             ),
         }

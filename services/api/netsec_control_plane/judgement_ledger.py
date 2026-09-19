@@ -53,6 +53,7 @@ from .class_vocabulary import (  # noqa: F401 - is_vulnerability_class re-export
 #: The narrowing criterion (F87) lives with the record it judges, so the ledger
 #: summary and the report cannot derive two different values for one run.
 from .applicability import narrowing_justified
+from .class_coverage import normalize_class_name
 from .shape_vocabulary import EVIDENCE_SHAPE_NAMES
 from .shape_vocabulary import custom_shape_name
 #: F91: the per-class burden of proof (review 02 §3).  This module is the
@@ -1606,6 +1607,13 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
     accepted_finding_dropped = 0
     accepted_finding_dropped_reasons: dict[str, int] = {}
     observation_claims_with_class: dict[str, int] = {}
+    #: class -> {missing reason: count} over that class's *finding* claims.  A
+    #: coverage row that reads "attempted, 0 accepted" with no reason is not a
+    #: reading an operator can act on; measured on r22 the five attempted classes
+    #: carried `detail=""` while the ledger knew exactly why (one claim never got
+    #: a platform judgement, one was judged inconclusive for want of a
+    #: counterexample).  The reason vocabulary is the ledger's own.
+    missing_reasons_by_class: dict[str, dict[str, int]] = {}
     claims_by_node: dict[str, int] = {}
     claims_without_node = 0
     missing_counter: dict[str, int] = {}
@@ -1626,6 +1634,7 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
                 custom_shape_names.get(record.custom_shape, 0) + 1
             )
         if record.claim_class:
+            _normalized_class = normalize_class_name(record.claim_class)
             # F35: only a *finding* claim counts as "this class has been claimed".
             # An observation that happens to carry a class-ish string (r21 recorded
             # "technology" and "skill_selection" on observation rows) used to mark
@@ -1633,6 +1642,10 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
             # "covered" about something nobody tried.  Observations keep their own
             # count so nothing is hidden.
             if record.claim_kind == CLAIM_KIND_FINDING:
+                if record.missing:
+                    bucket = missing_reasons_by_class.setdefault(_normalized_class, {})
+                    for item in record.missing:
+                        bucket[item] = bucket.get(item, 0) + 1
                 claims_by_class[record.claim_class] = claims_by_class.get(record.claim_class, 0) + 1
                 if record.accepted_finding:
                     accepted_by_class[record.claim_class] = (
@@ -1763,6 +1776,12 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
         ),
         "claims_by_class": dict(sorted(claims_by_class.items())),
         "accepted_claims_by_class": dict(sorted(accepted_by_class.items())),
+        # Per-class reasons, so a coverage row can say *why* a class that was
+        # attempted produced no accepted claim instead of leaving the cell empty.
+        "missing_reasons_by_class": {
+            class_name: dict(sorted(reasons.items(), key=lambda item: (-item[1], item[0])))
+            for class_name, reasons in sorted(missing_reasons_by_class.items())
+        },
         # F35: observation rows that carry a class-ish string, kept visible rather
         # than counted as coverage.
         "observation_claims_with_class_count": dict(sorted(observation_claims_with_class.items())),
