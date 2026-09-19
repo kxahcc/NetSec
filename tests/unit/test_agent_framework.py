@@ -6631,7 +6631,7 @@ def test_agent_worker_knowledge_tools_use_control_plane_gateway_and_persist_budg
 
 
 def test_a_slow_knowledge_gateway_is_asked_once_not_twice(tmp_path: Path) -> None:
-    """A timeout is an observation, not a hidden second request (review 16 §7.20).
+    """A timeout is an observation, not a hidden second request.
 
     The tool used to retry itself once on timeout.  The first attempt is not
     cancelled by that retry, so a slow gateway received the query twice while the

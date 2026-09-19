@@ -1,4 +1,4 @@
-"""A channel's identity is its obligation, and no producer invents one (C1).
+"""A channel's identity is its obligation, and no producer invents one.
 
 The same "unit x class" used to travel under three names -- a ``work_order:`` id the
 producer made up, a ``channel`` name, and the ``obligation:`` identity the ledger

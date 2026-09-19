@@ -5842,7 +5842,7 @@ def _gate_judge_acceptances(
 
 
 def _gate_self_review(normalized: dict[str, Any]) -> dict[str, Any]:
-    """Run the acceptance-side self-review over *both* verdict dialects (F12 / C.72d).
+    """Run the acceptance-side self-review over both verdict dialects.
 
     The judge states its decision in one of two spellings -- the ``evidence_judgements``
     rows, or the ``channel_verdicts`` journal the host node contract asks for -- and the

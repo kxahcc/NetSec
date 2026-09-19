@@ -1,4 +1,4 @@
-"""One identity for a channel: the obligation, and it reads back (C1).
+"""One identity for a channel: the obligation, and it reads back.
 
 The ledger counts obligations, the registry binds verdicts to channels, and the
 report cites the unit.  When those three named the same work differently, a verdict

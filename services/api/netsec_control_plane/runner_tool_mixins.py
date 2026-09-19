@@ -779,8 +779,9 @@ class _KnowledgeToolMixin:
         executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-knowledge-gateway")
         try:
             future = executor.submit(_submit_gateway_call)
-            # One attempt.  A hidden second attempt is a *platform-decided*
-            # retry (review 16 §7.20 red line 4) -- and the first attempt is not
+            # One attempt.  A hidden second attempt is also the platform deciding
+            # how many times to retry, and that decision belongs to the loop rather
+            # than to the tool -- and the first attempt is not
             # cancelled by it (`shutdown(wait=False)` cannot stop a running
             # request), so it posted the query twice while the guard counted one
             # round.  Measured 2026-09-19: the gateway-call count read 2 where the

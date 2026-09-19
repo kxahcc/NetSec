@@ -151,7 +151,7 @@ def merge_self_review_reports(*reports: Mapping[str, Any]) -> dict[str, Any]:
     """One reading for a gate that had to run over two dialects of the same rows.
 
     The ledger reads a verdict from the ``evidence_judgements`` rows *or* from the
-    ``channel_verdicts`` journal the host node contract asks for (C.72d).  Gating one
+    ``channel_verdicts`` journal the host node contract asks for.  Gating one
     spelling and not the other meant the same decision was asked for its counter-
     hypothesis or not depending on how the model wrote it, so both passes run and the
     reading they return is their sum.  Summing is what keeps the two from drifting
