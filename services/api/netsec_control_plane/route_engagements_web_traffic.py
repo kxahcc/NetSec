@@ -31,6 +31,21 @@ from .app_helpers import (
 
 
 
+def replay_failure_category(response_status: int | None) -> str:
+    """What a manual replay's answer *was*, for the channel journal's failure mode.
+
+    The status is a fact about the exchange; "a WAF blocked it" is a conclusion the
+    reader draws from it.  This used to be decided here, on a refusal status *or* on the
+    word "challenge" anywhere in the first 400 characters of the body -- so any page that
+    merely mentioned a challenge was filed as a WAF block and the model was told that is
+    why the channel failed.  Naming the status keeps the inference with the reader.
+    """
+
+    if response_status in {401, 403, 429}:
+        return f"http_{response_status}"
+    return ""
+
+
 def register_engagement_web_traffic_routes(
     app: Any,
     *,
@@ -197,11 +212,7 @@ def register_engagement_web_traffic_routes(
             tool_id="http_replay",
             status="failed" if error else "completed",
             summary="replay" if not error else f"replay failed: {error}",
-            failure_category=(
-                "waf_blocked"
-                if response_status in {403, 429} or "challenge" in response_text[:400].lower()
-                else ""
-            ),
+            failure_category=replay_failure_category(response_status),
             duration_ms=duration_ms,
         )
         return ReplayResponse(

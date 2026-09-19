@@ -36,62 +36,73 @@ _MATCH = re.compile(
 )
 _BODYISH = re.compile(r"body|html|haystack|text|content|page|response|payload", re.I)
 
-#: Every site that exists today, as ``<path relative to the repo>:<line-ish fingerprint>``.
-#: Each one still has to be triaged into parsing / input / verdict; until then it is
-#: recorded here so that a *new* one cannot be added silently.
-KNOWN: frozenset[str] = frozenset(
-    {
-        "services/agent-framework/netsec_agent_framework/agent_execution.py:evidence",
-        "services/agent-framework/netsec_agent_framework/agent_execution.py:gate",
-        "services/agent-framework/netsec_agent_framework/agent_execution.py:operator",
-        "services/agent-framework/netsec_agent_framework/agent_execution.py:runtime",
-        "services/api/netsec_control_plane/app.py:://",
-        "services/api/netsec_control_plane/app.py:callback",
-        "services/api/netsec_control_plane/app.py:command",
-        "services/api/netsec_control_plane/app.py:control",
-        "services/api/netsec_control_plane/app.py:impact",
-        "services/api/netsec_control_plane/app.py:prepare_host_runs",
-        "services/api/netsec_control_plane/app.py:readback",
-        "services/api/netsec_control_plane/app.py:session",
-        "services/api/netsec_control_plane/app_helpers.py:://",
-        "services/api/netsec_control_plane/app_helpers.py:dom",
-        "services/api/netsec_control_plane/app_helpers.py:install",
-        "services/api/netsec_control_plane/app_helpers.py:session",
-        "services/api/netsec_control_plane/app_helpers.py:setup",
-        "services/api/netsec_control_plane/app_helpers.py:weak",
-        "services/api/netsec_control_plane/app_helpers.py:xss",
-        "services/api/netsec_control_plane/benchmark_oracle.py:key",
-        "services/api/netsec_control_plane/benchmark_oracle.py:method not allowed",
-        "services/api/netsec_control_plane/endpoint_coverage.py:://",
-        "services/api/netsec_control_plane/intel_obligations.py:://",
-        "services/api/netsec_control_plane/judgement_ledger.py:insufficient",
-        "services/api/netsec_control_plane/mcp_probe.py:error",
-        "services/api/netsec_control_plane/obligation_prove.py:://",
-        "services/api/netsec_control_plane/operator_intake.py:://",
-        "services/api/netsec_control_plane/recon_obligations.py:://",
-        "services/api/netsec_control_plane/reporting.py: observation",
-        "services/api/netsec_control_plane/reporting.py:AV:",
-        "services/api/netsec_control_plane/roe.py:://",
-        "services/api/netsec_control_plane/route_engagements_web_traffic.py:challenge",
-        "services/api/netsec_control_plane/route_knowledge.py:html",
-        "services/api/netsec_control_plane/runner_tool_mixins.py:unknown agent",
-        "services/api/netsec_control_plane/web_traffic.py:://",
-        "services/api/netsec_control_plane/web_traffic.py:{payload}",
-        "services/knowledge-service/netsec_knowledge_service/refresh.py:html",
-        "services/web-intel-agent/netsec_web_intel_agent/browser_verify.py:playwright",
-        "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:://",
-        "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:cors",
-        "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:dangling",
-        "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:header",
-        "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:json",
-        "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:misconfig",
-        "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:missing",
-        "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:open-redirect",
-        "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:redirect",
-        "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:security",
-        "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:takeover",
-    }
-)
+#: Every remaining site, with the reading that put it here.  ``<path>:<literal>`` -> bucket,
+#: where the bucket is one of:
+#:
+#: ``parse``
+#:     the match identifies a format, a field, or a vocabulary the *platform or its tool*
+#:     wrote -- a URL scheme, a content type, a CVSS vector, a scanner's own template tag,
+#:     the platform's own blocker token.  It concludes nothing about the target.
+#: ``input``
+#:     the match selects what to show the model or which bounded probe to seed.  The words
+#:     come from data the operator wrote (a lab profile) or from machine ids; the reading
+#:     it drives is a choice of *work*, never a verdict, and a wrong pick costs a request
+#:     rather than a false conclusion.
+#: ``oracle``
+#:     benchmark mode, where the operator has declared the platform to be the oracle.
+#:
+#: A site that decides a conclusion about the target from *target-controlled* text is not
+#: in this table: it is fixed.  Two were: the login answer read "captcha" anywhere in the
+#: page as an account lockout, and a manual replay read "challenge" as a WAF block.
+TRIAGED: dict[str, str] = {
+    # the platform's own blocker tokens -> a coarse category for the reading
+    "services/agent-framework/netsec_agent_framework/agent_execution.py:evidence": "parse",
+    "services/agent-framework/netsec_agent_framework/agent_execution.py:gate": "parse",
+    "services/agent-framework/netsec_agent_framework/agent_execution.py:operator": "parse",
+    "services/agent-framework/netsec_agent_framework/agent_execution.py:runtime": "parse",
+    "services/api/netsec_control_plane/app.py:://": "parse",
+    "services/api/netsec_control_plane/app.py:prepare_host_runs": "input",
+    "services/api/netsec_control_plane/app_helpers.py:://": "parse",
+    # the operator's own lab profile: which bounded probe to seed for a named module
+    "services/api/netsec_control_plane/app_helpers.py:dom": "input",
+    "services/api/netsec_control_plane/app_helpers.py:install": "input",
+    "services/api/netsec_control_plane/app_helpers.py:session": "input",
+    "services/api/netsec_control_plane/app_helpers.py:setup": "input",
+    "services/api/netsec_control_plane/app_helpers.py:weak": "input",
+    "services/api/netsec_control_plane/app_helpers.py:xss": "input",
+    "services/api/netsec_control_plane/benchmark_oracle.py:key": "oracle",
+    "services/api/netsec_control_plane/benchmark_oracle.py:method not allowed": "parse",
+    "services/api/netsec_control_plane/endpoint_coverage.py:://": "parse",
+    "services/api/netsec_control_plane/intel_obligations.py:://": "parse",
+    # the judge's own wording mapped onto the ledger's statuses
+    "services/api/netsec_control_plane/judgement_ledger.py:insufficient": "parse",
+    "services/api/netsec_control_plane/mcp_probe.py:error": "parse",
+    "services/api/netsec_control_plane/obligation_prove.py:://": "parse",
+    "services/api/netsec_control_plane/operator_intake.py:://": "parse",
+    "services/api/netsec_control_plane/recon_obligations.py:://": "parse",
+    "services/api/netsec_control_plane/reporting.py: observation": "parse",
+    "services/api/netsec_control_plane/reporting.py:AV:": "parse",
+    "services/api/netsec_control_plane/roe.py:://": "parse",
+    "services/api/netsec_control_plane/route_knowledge.py:html": "parse",
+    "services/api/netsec_control_plane/runner_tool_mixins.py:unknown agent": "parse",
+    "services/api/netsec_control_plane/web_traffic.py:://": "parse",
+    "services/api/netsec_control_plane/web_traffic.py:{payload}": "parse",
+    "services/knowledge-service/netsec_knowledge_service/refresh.py:html": "parse",
+    "services/web-intel-agent/netsec_web_intel_agent/browser_verify.py:playwright": "parse",
+    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:://": "parse",
+    # a scanner's own template id/title/tags -> the family the scanner declared
+    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:cors": "parse",
+    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:dangling": "parse",
+    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:header": "parse",
+    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:json": "parse",
+    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:misconfig": "parse",
+    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:missing": "parse",
+    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:open-redirect": "parse",
+    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:redirect": "parse",
+    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:security": "parse",
+    "services/web-intel-agent/netsec_web_intel_agent/web_surface.py:takeover": "parse",
+}
+_BUCKETS = frozenset({"parse", "input", "oracle"})
 _FROM_TESTS = "tests/guard/test_body_text_does_not_decide.py"
 
 
@@ -118,11 +129,11 @@ def _sites(root: Path = REPO_ROOT) -> set[str]:
 
 
 def test_no_new_place_makes_a_body_word_a_conclusion() -> None:
-    added = sorted(_sites() - KNOWN)
+    added = sorted(_sites() - set(TRIAGED))
     assert added == [], (
-        "these sites match a literal against a body-ish value and are not on the known "
-        "list; say which of parsing / input-to-the-model / verdict each one is, and if it "
-        "is a verdict, let the model make the call instead: "
+        "these sites match a literal against a body-ish value and are not triaged; say "
+        "which of parse / input / oracle each one is, and if it decides a conclusion about "
+        "the target from text the target controls, let the model make that call instead: "
         + ", ".join(added)
     )
 
@@ -130,10 +141,17 @@ def test_no_new_place_makes_a_body_word_a_conclusion() -> None:
 def test_the_list_has_not_drifted_into_a_stale_superset() -> None:
     """A site that has been fixed or deleted should leave the list with it."""
 
-    missing = sorted(KNOWN - _sites())
+    missing = sorted(set(TRIAGED) - _sites())
     assert missing == [], (
         "these known sites no longer exist -- remove them from the list so it keeps "
         "meaning something: " + ", ".join(missing)
+    )
+
+
+def test_every_entry_says_which_kind_of_match_it_is() -> None:
+    unknown = sorted(bucket for bucket in set(TRIAGED.values()) if bucket not in _BUCKETS)
+    assert unknown == [], (
+        "a triage bucket has to be one of " + ", ".join(sorted(_BUCKETS)) + "; found: " + ", ".join(unknown)
     )
 
 

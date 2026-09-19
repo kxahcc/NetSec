@@ -3142,6 +3142,18 @@ def _runtime_service_failure_attribution(execution: AgentRuntimeDispatchExecutio
         "worker_report_summary": execution.summary,
     }
 
+#: The level a reference states, as the prefix the platform wrote on it.  The refs a
+#: distiller task carries were produced by the proof loop with one of these prefixes, so
+#: the level is a fact in the data.
+_REF_SUCCESS_LEVELS: tuple[tuple[str, str], ...] = (
+    ("l5_impact", "l5_impact"),
+    ("l4_control", "l4_control"),
+    ("command_primitive", "command_primitive"),
+    ("l3_candidate", "l3_candidate"),
+    ("stage1_candidate", "stage1_candidate"),
+)
+
+
 def _skill_distiller_success_level(
     task: AgentRuntimeTask,
 ) -> Literal["stage1_candidate", "l3_candidate", "command_primitive", "l4_control", "l5_impact"]:
@@ -3149,14 +3161,15 @@ def _skill_distiller_success_level(
     requested = str(metadata.get("success_level") or "").strip()
     if requested in {"stage1_candidate", "l3_candidate", "command_primitive", "l4_control", "l5_impact"}:
         return requested  # type: ignore[return-value]
-    refs = tuple(str(item) for item in metadata.get("input_evidence_refs", ()) if str(item).strip())
-    text = " ".join((*refs, task.title, task.objective)).lower()
-    if "l5" in text or "impact" in text:
-        return "l5_impact"
-    if "l4" in text or "control" in text:
-        return "l4_control"
-    if "command" in text or "callback" in text or "session" in text or "readback" in text:
-        return "command_primitive"
+    # The level comes from the references this task was handed, not from the words in its
+    # title or objective.  Matching prose decided the level before: an objective that
+    # merely said "session" or "control" -- ordinary English in a description of almost
+    # any web test -- filed the distilled skill at the command-primitive level.  A ref
+    # carries the level as the prefix the platform wrote on it, so it is read, not guessed.
+    refs = [str(item).strip().lower() for item in metadata.get("input_evidence_refs", ()) if str(item).strip()]
+    for prefix, level in _REF_SUCCESS_LEVELS:
+        if any(ref == prefix or ref.startswith(f"{prefix}:") for ref in refs):
+            return level  # type: ignore[return-value]
     return "l3_candidate"
 
 def _host_start_mode_warning(record: HostRunRecord) -> dict[str, str]:
