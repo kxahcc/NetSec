@@ -417,27 +417,44 @@ def _record_from_item(item: Mapping[str, Any]) -> ObligationRecord:
 
 
 def merge_records(previous: ObligationRecord, incoming: ObligationRecord) -> ObligationRecord:
-    """Later facts refine; a terminal state is never undone by a later ``pending``."""
+    """Later facts refine; the highest authority keeps the status.
+
+    Two rules, in this order:
+
+    * a terminal state is never undone by a later ``pending`` -- the run has already
+      answered this unit x class;
+    * when *both* sides are terminal, the side that is allowed to conclude keeps the
+      status (see :data:`_TERMINAL_AUTHORITY`).  The other side still contributes what it
+      knows -- evidence references, a hypothesis id, a risk level -- but its own gap is
+      not written onto a conclusion it did not reach.
+    """
 
     if previous.terminal and not incoming.terminal:
         return previous
-    history = (*previous.history, previous.to_payload())
-    merged = incoming
-    merged.history = history
+
+    winner, loser = incoming, previous
+    if previous.terminal and incoming.terminal:
+        previous_rank = _TERMINAL_AUTHORITY.get(previous.origin, _DEFAULT_TERMINAL_AUTHORITY)
+        incoming_rank = _TERMINAL_AUTHORITY.get(incoming.origin, _DEFAULT_TERMINAL_AUTHORITY)
+        if previous_rank > incoming_rank:
+            winner, loser = previous, incoming
+
+    merged = winner
+    merged.history = (*previous.history, previous.to_payload())
     merged.evidence_refs = tuple(
         dict.fromkeys((*previous.evidence_refs, *incoming.evidence_refs))
     )
     merged.missing = (
-        tuple(dict.fromkeys((*previous.missing, *incoming.missing)))
-        if incoming.terminal
-        else incoming.missing
+        winner.missing
+        if previous.terminal and incoming.terminal
+        else (tuple(dict.fromkeys((*previous.missing, *incoming.missing))) if incoming.terminal else incoming.missing)
     )
     merged.hypothesis_id = incoming.hypothesis_id or previous.hypothesis_id
     merged.selection_id = incoming.selection_id or previous.selection_id
-    merged.created_from = incoming.created_from or previous.created_from
-    merged.reason = incoming.reason or previous.reason
-    merged.counterexample = incoming.counterexample or previous.counterexample
-    merged.risk_level = incoming.risk_level or previous.risk_level
+    merged.created_from = winner.created_from or loser.created_from
+    merged.reason = winner.reason or loser.reason
+    merged.counterexample = winner.counterexample or loser.counterexample
+    merged.risk_level = winner.risk_level or loser.risk_level
     # The retry window belongs to the obligation, not to whichever source
     # contributed last: a later source describing the same unit x class must not
     # silently close it.  Measured on eng_probe_20260918_s18 -- the six
@@ -843,14 +860,40 @@ def existing_selection_for(
 #: Hypothesis lifecycle -> obligation status.  "Refuted" only carries over when the
 #: hypothesis records evidence; otherwise it is an unresolved attempt, not a proof
 #: that the class is absent.
+#: A hypothesis is the model *proposing* something, never a conclusion about the target,
+#: so no hypothesis status may end an obligation.  This map used to promote the model's
+#: own ``confirmed`` / ``refuted`` to a verdict -- and because a hypothesis record usually
+#: carries no evidence, the promotion was immediately downgraded by
+#: :func:`_record_from_item` to ``inconclusive`` + ``missing=[evidence_ref]``, which is a
+#: *terminal* record.  Merged in after the judge's row (the merge order puts hypotheses
+#: last) and terminal as well, it overwrote the verdict.  Measured on
+#: ``eng_accept_20260919_dvwa_full_r23``: a SQL injection the judge accepted with a UNION
+#: readback of the database (`First name: app@localhost / Surname: 10.1.26-MariaDB...`)
+#: appeared on every surface -- obligation board, report, acceptance pack -- as "never
+#: confirmed".  The hypothesis ledger keeps its own lifecycle; this layer only records
+#: that the proposal exists.
 _HYPOTHESIS_STATUS_MAP: dict[str, str] = {
     "proposed": STATUS_PENDING,
     "testing": STATUS_PENDING,
-    "confirmed": STATUS_ACCEPTED,
-    "refuted": STATUS_REFUTED,
-    "abandoned": STATUS_NOT_ATTEMPTED,
-    "dropped": STATUS_NOT_ATTEMPTED,
+    "confirmed": STATUS_PENDING,
+    "refuted": STATUS_PENDING,
+    "abandoned": STATUS_PENDING,
+    "dropped": STATUS_PENDING,
 }
+
+#: Who may end an obligation when two sources both hold a terminal state for it.  The
+#: judge's verdict outranks the mapping layer's own observation, which outranks a
+#: proposal or an intel hint.  Without an order, whichever source was merged last decided
+#: the status -- and the merge order is ``(recon, judgements, hypotheses, intel)``.
+_TERMINAL_AUTHORITY: dict[str, int] = {
+    "judgement": 3,
+    "observation": 2,
+    "enumeration": 2,
+    "selection": 2,
+    "intel": 1,
+    "hypothesis": 0,
+}
+_DEFAULT_TERMINAL_AUTHORITY = 2
 
 
 def obligations_from_hypotheses(hypothesis_ledger: Any, *, domain: str = "") -> ObligationLedger:

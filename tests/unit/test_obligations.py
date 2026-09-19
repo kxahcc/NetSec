@@ -29,6 +29,7 @@ from netsec_control_plane.obligations import (  # noqa: E402
     ObligationKey,
     ObligationLedger,
     SelectionRecord,
+    obligation_id,
     obligations_from_hypotheses,
 )
 
@@ -298,8 +299,18 @@ def test_selections_are_read_from_recorded_events_and_duplicates_are_flagged() -
     assert readings["selections"][1]["reason"] == "fallback selection"
 
 
-def test_hypotheses_become_obligations_with_their_lifecycle() -> None:
-    """假设台账 → 义务：先提议的是 pending；被证实的要带证据才算确认。"""
+def test_a_hypothesis_opens_an_obligation_and_never_closes_it() -> None:
+    """假设台账 → 义务：**任何**假设状态都只开一条待办，绝不定终态。
+
+    这条契约改过一次。原来把假设自己的 `confirmed`/`refuted` 提升成 `accepted`/
+    `refuted`，而假设记录通常没有证据，于是它在写入时就被降级成
+    `inconclusive + missing=[evidence_ref]` —— 一个终态记录。合并顺序又把假设排在
+    判定之后，且两个都是终态时"后到的赢"，所以**判官带证据的 accepted 被假设的缺口
+    盖掉**（实测 `eng_accept_20260919_dvwa_full_r23`：一条带 UNION 读库回显的 SQLi
+    在面板、报告、验收包里全部显示"从未确认"）。
+
+    判官才是下结论的那一层；假设只是"模型提出过这件事"。
+    """
 
     class _Hypothesis:
         def __init__(self, **kw):
@@ -346,17 +357,65 @@ def test_hypotheses_become_obligations_with_their_lifecycle() -> None:
     )
     assert proposed.status == STATUS_PENDING and proposed.origin == "hypothesis"
 
-    confirmed = next(
-        record for record in obligations.records.values() if record.hypothesis_id == "hyp-2"
-    )
-    assert confirmed.status == STATUS_ACCEPTED and confirmed.evidence_refs == ("ev_tool_3",)
+    for hypothesis_id in ("hyp-2", "hyp-3"):
+        record = next(
+            item for item in obligations.records.values() if item.hypothesis_id == hypothesis_id
+        )
+        assert record.status == STATUS_PENDING, hypothesis_id
+        assert not record.terminal, hypothesis_id
+        # What the hypothesis knew still travels -- it simply does not conclude.
+        if hypothesis_id == "hyp-2":
+            assert record.evidence_refs == ("ev_tool_3",)
 
-    # "tried and it did not work" is not a reproducible counterexample.
-    refuted = next(
-        record for record in obligations.records.values() if record.hypothesis_id == "hyp-3"
+
+def test_a_proposal_cannot_overwrite_a_judged_acceptance() -> None:
+    """The r23 headline: the judge confirmed SQL injection, and a hypothesis hid it.
+
+    The obligation board, the report and the acceptance pack all read the merged record,
+    so this one merge decides what every surface says about a confirmed finding.
+    """
+
+    from netsec_control_plane.obligation_runtime import merge_ledgers  # noqa: PLC0415
+    from netsec_control_plane.obligations import (  # noqa: PLC0415 - local to this test
+        MISSING_EVIDENCE_REF,
+        ObligationLedger,
     )
-    assert refuted.status == STATUS_INCONCLUSIVE
-    assert "counterexample" in refuted.missing
+
+    key = ObligationKey.build(
+        domain="web", unit_kind="endpoint", claim_class="sqli", endpoint="http://h/x"
+    )
+    judged = ObligationLedger.from_items(
+        [
+            {
+                "key": key,
+                "origin": "judgement",
+                "status": STATUS_ACCEPTED,
+                "evidence_refs": ["ev_tool_union_readback"],
+                "reason": "the UNION payload read rows back out of the database",
+            }
+        ]
+    )
+    proposed = ObligationLedger.from_items(
+        [
+            {
+                "key": key,
+                "origin": "hypothesis",
+                "hypothesis_id": "hyp-1",
+                "status": STATUS_INCONCLUSIVE,
+                "missing": [MISSING_EVIDENCE_REF],
+            }
+        ]
+    )
+
+    # The real merge order: judgements before hypotheses (obligation_runtime).
+    merged = merge_ledgers(judged, proposed).records[obligation_id(key)]
+
+    assert merged.status == STATUS_ACCEPTED
+    assert merged.origin == "judgement"
+    assert merged.evidence_refs == ("ev_tool_union_readback",)
+    # The proposal's own gap is not written onto the judge's conclusion.
+    assert MISSING_EVIDENCE_REF not in merged.missing
+    assert merged.hypothesis_id == "hyp-1"
 
 
 def test_the_same_obligation_has_the_same_id_across_runs() -> None:
