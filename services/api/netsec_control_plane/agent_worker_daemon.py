@@ -27,6 +27,14 @@ _ACTIVE_PHASES = {
     "host_pentest_running", "reporting",
 }
 
+#: How many graph nodes one advance may execute.  The node handlers run in process, so an
+#: advance's duration is what its slowest model turn decides, and the driver's cadence is a
+#: minute.  Measured on eng_accept_20260919_dvwa_full_r23: advances asked for 24 nodes,
+#: took 527s -> 638s -> over 900s as the run grew, timed out at the HTTP layer, and the
+#: daemon stacked more of them on the same ledger.  A smaller batch finishes inside the
+#: timeout and the cadence drives the rest.
+_GRAPH_ADVANCE_MAX_NODES = 8
+
 
 @dataclass(frozen=True)
 class WorkerSubmissionSpec:
@@ -343,9 +351,11 @@ class AgentWorkerDaemon:
         # "Pool enabled but the authoritative graph was never started" kickoff
         # debounce (see _kick_off_unstarted_pool_graph).
         self._last_pool_kickoff_at: dict[str, float] = {}
-        #: Engagements whose graph advance is still running.  The cadence below is one
-        #: minute and an advance is minutes, so without this the daemon starts a second
-        #: advance while the first is still working the same ledger.
+        #: Engagements whose graph advance is still running.  Three drivers can post the
+        #: same ``graph:run`` (the pool kickoff, the completed-task continuation and the
+        #: idle continuation) and an advance is minutes while the cadence is a minute, so
+        #: without one shared marker the daemon stacks advances on the same ledger and each
+        #: of them sees a timeout.  Measured on eng_accept_20260919_dvwa_full_r23.
         self._pool_kickoff_in_flight: set[str] = set()
         self._last_idle_host_advance_at: dict[str, float] = {}
         self._last_idle_host_terminal_at: dict[str, float] = {}
@@ -1797,16 +1807,28 @@ class AgentWorkerDaemon:
             for row in task_rows.values()
         )
         if (completed_global_task and not global_generation_pending) or completed_host_graph:
-            client.post_json(
-                f"/engagements/{quote(engagement_id, safe='')}/agent-framework/graph:run",
-                {
-                    "actor_id": "embedded_agent_worker",
-                    "max_nodes": 24,
-                    "require_langgraph": True,
-                    "handler_mode": "production_plan",
-                    "reason": "continue authoritative LangGraph after production LLM tool-loop result",
-                },
-            )
+            if self._graph_advance_in_flight(engagement_id):
+                # Another driver is already advancing this ledger; a second call would
+                # work the same obligations twice and time out.
+                print(
+                    f"[daemon] continue {engagement_id}: an advance is already running",
+                    flush=True,
+                )
+                return
+            self._note_graph_advance_started(engagement_id)
+            try:
+                client.post_json(
+                    f"/engagements/{quote(engagement_id, safe='')}/agent-framework/graph:run",
+                    {
+                        "actor_id": "embedded_agent_worker",
+                        "max_nodes": _GRAPH_ADVANCE_MAX_NODES,
+                        "require_langgraph": True,
+                        "handler_mode": "production_plan",
+                        "reason": "continue authoritative LangGraph after production LLM tool-loop result",
+                    },
+                )
+            finally:
+                self._note_graph_advance_finished(engagement_id)
 
     def _release_progress_stalled_tasks(
         self,
@@ -2025,24 +2047,21 @@ class AgentWorkerDaemon:
         # generations is what made a controlled run look frozen.
         if now - self._last_pool_kickoff_at.get(engagement_id, 0.0) < 60.0:
             return
-        # One advance at a time per engagement.  The cadence is a minute and the call is
-        # minutes long, so without this the daemon stacks advances on the same ledger --
-        # measured on eng_accept_20260919_dvwa_full_r23: every kickoff timed out after
-        # 360s while the server finished the work, and the daemon kept firing.
-        if engagement_id in self._pool_kickoff_in_flight:
+        # One advance at a time per engagement, shared with the two continuation paths
+        # (see ``_graph_advance_in_flight``).
+        if self._graph_advance_in_flight(engagement_id):
             return
         self._last_pool_kickoff_at[engagement_id] = now
-        self._pool_kickoff_in_flight.add(engagement_id)
+        self._note_graph_advance_started(engagement_id)
         try:
             client.post_json(
                 f"/engagements/{quote(engagement_id, safe='')}/agent-framework/graph:run",
                 {
                     "actor_id": "embedded_agent_worker",
-                    # Eight, not twenty-four: the advance runs its node handlers in
-                    # process, so its duration is what a slow model turn decides.  A
-                    # smaller batch keeps one call inside the timeout and lets the
-                    # cadence drive the rest.
-                    "max_nodes": 8,
+                    # The batch has one definition for every driver (see
+                    # ``_GRAPH_ADVANCE_MAX_NODES``): a smaller one keeps a call inside the
+                    # HTTP timeout and lets the cadence drive the rest.
+                    "max_nodes": _GRAPH_ADVANCE_MAX_NODES,
                     "require_langgraph": True,
                     "handler_mode": "production_plan",
                     "reason": "worker pool enabled with no graph generation yet; starting the authoritative Agent graph",
@@ -2055,7 +2074,7 @@ class AgentWorkerDaemon:
             )
             return
         finally:
-            self._pool_kickoff_in_flight.discard(engagement_id)
+            self._note_graph_advance_finished(engagement_id)
         print(f"[daemon] pool-kickoff {engagement_id}: started the authoritative graph", flush=True)
 
 
@@ -2159,12 +2178,22 @@ class AgentWorkerDaemon:
             )
             return
         print(f"[daemon] idle-advance {engagement_id}: advancing (statuses={sorted(statuses)})", flush=True)
+        if self._graph_advance_in_flight(engagement_id):
+            # One advance at a time for one ledger: this path and the completed-task
+            # continuation both post ``graph:run``, and r23 showed what stacking them
+            # costs (every call timed out while the server finished the work anyway).
+            print(
+                f"[daemon] idle-advance {engagement_id}: an advance is already running",
+                flush=True,
+            )
+            return
+        self._note_graph_advance_started(engagement_id)
         try:
             response = client.post_json(
                 f"/engagements/{quote(engagement_id, safe='')}/agent-framework/graph:run",
                 {
                     "actor_id": "embedded_agent_worker",
-                    "max_nodes": 24,
+                    "max_nodes": _GRAPH_ADVANCE_MAX_NODES,
                     "require_langgraph": True,
                     "handler_mode": "production_plan",
                     "reason": "continue authoritative LangGraph after idle generation close",
@@ -2173,6 +2202,8 @@ class AgentWorkerDaemon:
         except Exception as exc:  # noqa: BLE001 - one advance failure must not break the poll
             print(f"[daemon] idle-advance {engagement_id}: graph:run failed: {type(exc).__name__}: {exc}", flush=True)
             return
+        finally:
+            self._note_graph_advance_finished(engagement_id)
         self._last_idle_graph_advance_at[engagement_id] = now
         materializations = response.get("host_stage_materializations") if isinstance(response, dict) else ()
         created = 0
@@ -2186,6 +2217,23 @@ class AgentWorkerDaemon:
         # that keeps "executing" already-completed nodes is a no-op and must
         # fall back to the long cooldown instead of spinning every 15s.
         self._last_idle_graph_advance_noop[engagement_id] = created <= 0
+
+    def _graph_advance_in_flight(self, engagement_id: str) -> bool:
+        """Whether one graph advance for this engagement is still running.
+
+        Three drivers post ``graph:run`` for the same ledger: the pool kickoff, the
+        continuation after a completed worker generation, and the idle continuation.  The
+        cadence is a minute and an advance is minutes, so "one at a time" has to be one
+        marker shared by all three, not one per caller.
+        """
+
+        return str(engagement_id) in self._pool_kickoff_in_flight
+
+    def _note_graph_advance_started(self, engagement_id: str) -> None:
+        self._pool_kickoff_in_flight.add(str(engagement_id))
+
+    def _note_graph_advance_finished(self, engagement_id: str) -> None:
+        self._pool_kickoff_in_flight.discard(str(engagement_id))
 
     def _set_state(self, **changes: Any) -> None:
         with self._lock:

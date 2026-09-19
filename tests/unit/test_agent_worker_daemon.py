@@ -1222,3 +1222,31 @@ def test_a_second_kickoff_does_not_stack_on_a_running_advance() -> None:
 
     assert len(posts) == 1, "a running advance must not have a second one stacked on it"
     assert "eng-kickoff-3" not in daemon._pool_kickoff_in_flight, "the guard must clear"
+
+
+def test_every_driver_of_the_graph_asks_for_the_same_batch_size() -> None:
+    """One ledger, one advance at a time, one batch size -- for all three drivers.
+
+    Measured on eng_accept_20260919_dvwa_full_r23: the pool kickoff asked for 8 nodes after
+    the first fix, while the completed-task continuation and the idle continuation still
+    asked for 24.  Those two are what the run's last generations came from, and 24 nodes of
+    in-process handlers at ~40s a model turn is over fifteen minutes -- longer than any
+    HTTP timeout the driver is willing to wait for.
+    """
+
+    import pathlib
+    import re
+
+    source = pathlib.Path(
+        "services/api/netsec_control_plane/agent_worker_daemon.py"
+    ).read_text(encoding="utf-8")
+
+    literal_sizes = set(re.findall(r'"max_nodes":\s*(\d+)', source))
+    assert literal_sizes == {"2"}, (
+        "the full-graph advances must use _GRAPH_ADVANCE_MAX_NODES, not a literal: "
+        f"found {sorted(literal_sizes)} (2 is the Host subgraph's one-successor step)"
+    )
+    assert source.count('"max_nodes": _GRAPH_ADVANCE_MAX_NODES') == 3, (
+        "three drivers post a full-graph advance (pool kickoff, completed-task "
+        "continuation, idle continuation); each has to use the shared batch size"
+    )
