@@ -6630,6 +6630,97 @@ def test_agent_worker_knowledge_tools_use_control_plane_gateway_and_persist_budg
     assert sum(1 for path, _payload in http.posted if path == "/knowledge:search") == 1
 
 
+def test_a_slow_knowledge_gateway_is_asked_once_not_twice(tmp_path: Path) -> None:
+    """A timeout is an observation, not a hidden second request (review 16 §7.20).
+
+    The tool used to retry itself once on timeout.  The first attempt is not
+    cancelled by that retry, so a slow gateway received the query twice while the
+    guard counted one round (measured 2026-09-19 under load: the call count read 2
+    against an expectation of 1).  Whether to ask again is the model's decision,
+    inside the round/token budget it already has.
+    """
+
+    import time  # noqa: PLC0415 - only this test needs to wait
+
+    class _SlowKnowledgeHttp(_TestClientJsonHttp):
+        def post_json(self, path: str, payload: dict) -> dict:
+            if path == "/knowledge:search":
+                time.sleep(0.8)
+            return super().post_json(path, payload)
+
+    registry = KnowledgeRegistry(
+        root=tmp_path / "builtin", extra_roots=(tmp_path / "runtime-knowledge",)
+    )
+    catalog = KnowledgeCatalogStore(runtime_root=tmp_path / "runtime-knowledge", registry=registry)
+    catalog.upsert_source(
+        KnowledgeSourceUpsertRequest(
+            source_id="slow-worker-gateway-knowledge",
+            title="Slow Worker Gateway Knowledge",
+            body="# Slow\n\nRetrieved through the control plane.",
+            status="active",
+        )
+    )
+    client = TestClient(
+        create_app(
+            store=InMemoryControlPlaneStore(),
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+            knowledge_registry=registry,
+            knowledge_catalog_store=catalog,
+        )
+    )
+    config_text = (ROOT / "configs" / "runtime.defaults.yaml").read_text(encoding="utf-8")
+    config_path = tmp_path / "runtime.yaml"
+    config_path.write_text(
+        config_text.replace("output_dir: artifacts/runs", f"output_dir: {(tmp_path / 'runs').as_posix()}"),
+        encoding="utf-8",
+    )
+    http = _SlowKnowledgeHttp(client)
+    task = {
+        "task_id": "task-knowledge-gateway-slow",
+        "engagement_id": "eng-knowledge-gateway-slow",
+        "conversation_id": "conversation-knowledge-gateway-slow",
+        "agent_role": "host_pentest",
+        "worker_kind": "knowledge_retriever",
+        "metadata": {
+            "knowledge_retrieval_guard": {
+                "round_limit": 4,
+                "token_budget": 2000,
+                "timeout_seconds": 0.5,
+            }
+        },
+    }
+    runtime = _TaskToolRuntime(
+        client=http,
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://testserver",
+            engagement_id="eng-knowledge-gateway-slow",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+            execute_tools=False,
+        ),
+        task=task,
+        envelope={"risk_mode": "safe_mode", "response_language": "en-US"},
+    )
+
+    _call, envelope, _message = runtime.execute_model_tool_call(
+        {
+            "id": "call-slow-knowledge-search",
+            "type": "function",
+            "function": {
+                "name": "knowledge_search",
+                "arguments": json.dumps({"query": "Agent workers control plane", "max_results": 5}),
+            },
+        }
+    )
+
+    # Let the abandoned first attempt finish, so the count is "requests issued",
+    # not "requests that happened to land before this line".
+    time.sleep(1.0)
+    assert envelope["status"] == "failed"
+    assert "timeout" in str(envelope).lower()
+    assert sum(1 for path, _payload in http.posted if path == "/knowledge:search") == 1
+
+
 def test_agent_worker_tool_message_exposes_runtime_observation_evidence_refs(tmp_path: Path) -> None:
     artifact = tmp_path / "nmap.stdout.txt"
     artifact.write_text("443/tcp open https nginx", encoding="utf-8")

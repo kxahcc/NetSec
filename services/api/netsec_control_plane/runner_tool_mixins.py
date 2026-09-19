@@ -779,20 +779,16 @@ class _KnowledgeToolMixin:
         executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-knowledge-gateway")
         try:
             future = executor.submit(_submit_gateway_call)
-            try:
-                result = future.result(timeout=timeout_seconds)
-            except TimeoutError:
-                # One internal retry: the first attempt often pays connection
-                # warm-up or a cold reranker/OpenSearch path; retrying inside
-                # the tool avoids burning an extra LLM round on a transient
-                # gateway timeout.
-                executor.shutdown(wait=False)
-                executor = ThreadPoolExecutor(
-                    max_workers=1,
-                    thread_name_prefix="agent-knowledge-gateway-retry",
-                )
-                future = executor.submit(_submit_gateway_call)
-                result = future.result(timeout=max(timeout_seconds * 1.5, 30.0))
+            # One attempt.  A hidden second attempt is a *platform-decided*
+            # retry (review 16 §7.20 red line 4) -- and the first attempt is not
+            # cancelled by it (`shutdown(wait=False)` cannot stop a running
+            # request), so it posted the query twice while the guard counted one
+            # round.  Measured 2026-09-19: the gateway-call count read 2 where the
+            # test expected 1 whenever the first attempt crossed the tool's own
+            # timeout under load.  A timeout is now the observation the model
+            # gets; whether to ask again is the model's decision, inside the
+            # round/token budget it already has.
+            result = future.result(timeout=timeout_seconds)
             result, token_count, truncated = self._fit_knowledge_gateway_result(tool_id, result, arguments)
             self.knowledge_retrieval_guard.update(
                 {
