@@ -195,3 +195,58 @@ def test_a_capability_gap_that_nobody_searched_for_is_counted() -> None:
         )
     )
     assert searched["capability_gap_without_search_count"] == 0
+
+
+def test_the_tools_the_guidance_names_are_in_the_payload() -> None:
+    """Advice that names a tool the model does not hold is advice it cannot take.
+
+    Measured on the first full acceptance run: the payload was 20 schemas -- the 12
+    built-in discovery/knowledge tools plus the role's eight residents -- while
+    ``tool_selection_hints.specialized_tools`` told the model to route SQL injection to
+    ``sqlmap_safe_probe``, enumeration to ``ffuf_content_discovery``, versioned components
+    to ``nuclei_safe_templates`` and challenge walls to ``browser_verify``.  Following that
+    advice cost a search, a detail and a call, and the run hand-rolled curl for every class
+    instead.  Whatever the guidance names, the payload has to hold.
+    """
+
+    import re
+
+    import yaml
+
+    from netsec_control_plane.runner_helpers import TOOL_SELECTION_HINTS
+
+    document = yaml.safe_load(
+        (ROOT / "configs" / "tool-registry.yaml").read_text(encoding="utf-8")
+    ) or {}
+    registered = {
+        str(row.get("id") or "") for row in (document.get("tools") or ()) if isinstance(row, dict)
+    }
+    assert registered, "no tool ids in the registry -- the scan would be vacuous"
+    text = TOOL_SELECTION_HINTS["specialized_tools"]
+    named = {
+        tool_id
+        for tool_id in registered
+        if re.search(rf"(?<![a-z0-9_]){re.escape(tool_id)}(?![a-z0-9_])", text)
+    }
+    assert named, "the guidance names no registered tool at all -- the scan is vacuous"
+
+    # Only the tools this host can actually run are owed a schema: on a checkout without
+    # the Kali binaries the payload is built from what is present (and that is the honest
+    # reading -- "available" is a fact about the host, not about this promise).
+    catalog = build_agent_tool_catalog(
+        agent_role="host_pentest",
+        current_phase="",
+        tools_path=_TOOLS_PATH,
+        mcp_servers_path=_MCP_PATH,
+        max_tools=300,
+        include_hidden=True,
+    )
+    runnable = {tool.tool_id for tool in catalog.callable_tools}
+    payload = set(_payload("host_pentest"))
+    missing = sorted((named & runnable) - payload)
+
+    assert missing == [], (
+        "the host guidance names tools the host can run but the payload does not hold: "
+        + ", ".join(missing)
+        + " (add them to the resident core, or take their names out of the advice)"
+    )

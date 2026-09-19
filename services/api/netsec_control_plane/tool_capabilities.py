@@ -222,7 +222,17 @@ _WEB_ASSET_REQUIRED_CATALOG_IDS = frozenset(
 #: (the discovery/read layer plus the lane's workhorses); everything else is one
 #: ``tool_search`` away as an index row, with the schema fetched by ``tool_detail``
 #: and execution through ``tool_call``.
-RESIDENT_TOOL_CAP = 20
+#:
+#: The kit has to contain the instruments the node's own guidance names.  Measured on
+#: the first full acceptance run: the payload was ``tool_count=20`` -- the 12 built-in
+#: discovery/knowledge tools plus this role's eight residents -- while
+#: ``tool_selection_hints.specialized_tools`` told the model to route SQL injection to
+#: ``sqlmap_safe_probe``, enumeration to ``ffuf_content_discovery``, versioned components
+#: to ``nuclei_safe_templates`` and challenge walls to ``browser_verify``.  None of those
+#: four was in the payload, so following the guidance cost a search, a detail and a call
+#: (three turns of a bounded loop) and the run hand-rolled curl for every class instead.
+#: An advice that names a tool the model does not hold is advice it cannot take.
+RESIDENT_TOOL_CAP = 32
 
 #: The lane's workhorses, per role.  These stay resident because they are what the
 #: first move of a run almost always needs; everything else is discovered.  Every id
@@ -248,6 +258,25 @@ _RESIDENT_CORE_IDS: dict[str, tuple[str, ...]] = {
         "cve_lookup",
         "skill_search",
         "skill_load",
+        # The class workhorses.  ``tool_selection_hints.specialized_tools`` routes by
+        # class to exactly these; keeping them out of the payload made the guidance
+        # cost three turns (search, detail, call) that a bounded loop does not have.
+        "sqlmap_safe_probe",
+        "ffuf_content_discovery",
+        "nuclei_safe_templates",
+        "dalfox_xss_scan",
+        "browser_verify",
+        "browser_challenge_solve",
+        # Blind classes are confirmed by a callback, not by a status code; the OOB
+        # service is running for this host, so both halves of it are held.
+        "interaction_start",
+        "interaction_poll",
+        # The two the same guidance names for flows a single curl cannot express: a
+        # multi-step shell pipeline (CSRF token, cookie jar) and the replay workflow --
+        # whose advice already warns that discovering its contract costs turns, which is
+        # exactly the cost of not holding it.
+        "kali_bash_exec",
+        "http_replay_workflow",
     ),
     "supervisor": (
         "agent_spawn",
