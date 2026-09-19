@@ -296,7 +296,13 @@ class AgentWorkerDaemonConfig:
     tools_path: str = "configs/tool-registry.yaml"
     model_secret_path: str = "runtime/secrets/model-provider.env"
     execute_tools: bool = True
-    http_timeout_seconds: float = 360.0
+    #: Long enough for one graph advance.  The advance runs its node handlers in process,
+    #: and with production handlers that includes the worker's model turn, so it is
+    #: minutes rather than seconds: measured on eng_accept_20260919_dvwa_full_r23 the same
+    #: call took 527s, then 638s, then more than 900s as the run grew.  Against the old
+    #: 360s every kickoff failed while the server finished the work anyway -- the run moved,
+    #: but the daemon reported `degraded` and could not tell progress from a stall.
+    http_timeout_seconds: float = 1200.0
     max_task_wall_clock_seconds: float = 1500.0
     auth_bearer_token: str | None = None
     runner_id: str = field(default_factory=lambda: f"embedded-agent-worker:{socket.gethostname()}")
@@ -337,6 +343,10 @@ class AgentWorkerDaemon:
         # "Pool enabled but the authoritative graph was never started" kickoff
         # debounce (see _kick_off_unstarted_pool_graph).
         self._last_pool_kickoff_at: dict[str, float] = {}
+        #: Engagements whose graph advance is still running.  The cadence below is one
+        #: minute and an advance is minutes, so without this the daemon starts a second
+        #: advance while the first is still working the same ledger.
+        self._pool_kickoff_in_flight: set[str] = set()
         self._last_idle_host_advance_at: dict[str, float] = {}
         self._last_idle_host_terminal_at: dict[str, float] = {}
         self._last_worker_completion_at: dict[str, float] = {}
@@ -2015,13 +2025,24 @@ class AgentWorkerDaemon:
         # generations is what made a controlled run look frozen.
         if now - self._last_pool_kickoff_at.get(engagement_id, 0.0) < 60.0:
             return
+        # One advance at a time per engagement.  The cadence is a minute and the call is
+        # minutes long, so without this the daemon stacks advances on the same ledger --
+        # measured on eng_accept_20260919_dvwa_full_r23: every kickoff timed out after
+        # 360s while the server finished the work, and the daemon kept firing.
+        if engagement_id in self._pool_kickoff_in_flight:
+            return
         self._last_pool_kickoff_at[engagement_id] = now
+        self._pool_kickoff_in_flight.add(engagement_id)
         try:
             client.post_json(
                 f"/engagements/{quote(engagement_id, safe='')}/agent-framework/graph:run",
                 {
                     "actor_id": "embedded_agent_worker",
-                    "max_nodes": 24,
+                    # Eight, not twenty-four: the advance runs its node handlers in
+                    # process, so its duration is what a slow model turn decides.  A
+                    # smaller batch keeps one call inside the timeout and lets the
+                    # cadence drive the rest.
+                    "max_nodes": 8,
                     "require_langgraph": True,
                     "handler_mode": "production_plan",
                     "reason": "worker pool enabled with no graph generation yet; starting the authoritative Agent graph",
@@ -2033,6 +2054,8 @@ class AgentWorkerDaemon:
                 flush=True,
             )
             return
+        finally:
+            self._pool_kickoff_in_flight.discard(engagement_id)
         print(f"[daemon] pool-kickoff {engagement_id}: started the authoritative graph", flush=True)
 
 

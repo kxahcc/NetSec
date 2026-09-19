@@ -1179,3 +1179,46 @@ def test_idle_advance_reaches_the_kickoff_when_handed_a_tuple() -> None:
             },
         ),
     ) is True
+
+
+def test_a_second_kickoff_does_not_stack_on_a_running_advance() -> None:
+    """The cadence is a minute and an advance is minutes -- so one advance at a time.
+
+    Measured on ``eng_accept_20260919_dvwa_full_r23``: the same ``graph:run`` took 527s,
+    then 638s, then more than 900s, while the daemon's cadence kept firing every minute.
+    Every one of the 15 kickoffs timed out; the server finished the work anyway, so the
+    run moved while the daemon reported ``degraded``.
+    """
+
+    from netsec_control_plane.agent_worker_daemon import (
+        AgentWorkerDaemon,
+        AgentWorkerDaemonConfig,
+    )
+
+    posts: list[str] = []
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000"))
+    projection_rows = [
+        {
+            "task_id": "task.web.passive.eng-3",
+            "status": "ready",
+            "metadata": {"source": "derived_projection", "execution_owner": "projection_only"},
+        }
+    ]
+
+    class _ReentrantClient:
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            posts.append(path)
+            # The poll ticks again *while* this advance is still running.  Clearing the
+            # debounce leaves the in-flight guard as the only thing that can stop it.
+            daemon._last_pool_kickoff_at.pop("eng-kickoff-3", None)
+            daemon._kick_off_unstarted_pool_graph(
+                _ReentrantClient(), engagement_id="eng-kickoff-3", rows=tuple(projection_rows)
+            )
+            return {}
+
+    daemon._kick_off_unstarted_pool_graph(
+        _ReentrantClient(), engagement_id="eng-kickoff-3", rows=tuple(projection_rows)
+    )
+
+    assert len(posts) == 1, "a running advance must not have a second one stacked on it"
+    assert "eng-kickoff-3" not in daemon._pool_kickoff_in_flight, "the guard must clear"
