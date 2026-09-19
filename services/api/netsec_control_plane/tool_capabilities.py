@@ -1472,18 +1472,20 @@ def _external_mcp_capabilities(
         if server is None:
             rows.append(_external_mcp_tool_capability_from_schema(schema, server=None, allowed=False, reason="Parent MCP connector is missing."))
             continue
+        # An MCP tool is available when *it* is: the connector is enabled, reachable and
+        # approved.  The safety policy's ``external_mcp`` group used to be a fourth
+        # condition, so a policy that did not name the group turned every connector tool
+        # into "missing" -- the same inversion as the native tools (review 16 §7.20).
         approved = (
             server.enabled
             and server.availability == "configured"
             and server.approval_status == "approved"
-            and allowed_group
         )
-        reason = None if approved else restriction or _external_mcp_tool_missing_reason(
-            server=server,
-        )
+        if allowed_group:
+            reason = None if approved else _external_mcp_tool_missing_reason(server=server)
+        else:
+            reason = restriction or _external_mcp_tool_missing_reason(server=server)
         rows.append(_external_mcp_tool_capability_from_schema(schema, server=server, allowed=approved, reason=reason))
-    if not allowed_group:
-        return tuple(row.model_copy(update={"repair_hint": restriction, "availability": "missing"}) for row in rows)
     return tuple(rows)
 
 
@@ -1671,12 +1673,23 @@ def _registry_capabilities(
         # (ffuf/gobuster are web_enumeration-phase yet validation nodes must
         # be able to enumerate paths/params on web channels).  Phase filters
         # only narrow the long tail, never the required core set.
-        if tool.id not in required_tool_ids and not _phase_matches(tool.phases, phase_filters):
-            continue
+        # Phase is an *ordering* input, never a filter.  This used to ``continue`` -- drop
+        # the tool from every catalogue -- when its phase was not the current one, which is
+        # how a configured tool became unreachable for the model that needed it off-phase,
+        # and the model could not tell that from "this deployment does not have it".
+        # Everything registered and runnable belongs in the catalogue; the prioritizer below
+        # puts the role/phase-relevant rows first, ``max_tools`` cuts the tail, and
+        # ``tool_search`` still reaches what the cap left out (review 16 §7.20).
+        phase_relevant = tool.id in required_tool_ids or _phase_matches(tool.phases, phase_filters)
         tool_group = _tool_group_for_registry_tool(tool.id, tool.category)
         availability_state, resolved_path = _availability(tool.binary, availability)
         allowed, restriction = _allowed_by_groups(tool_group, allowed_tool_groups, blocked_tool_groups)
-        callable_now = allowed and tool.visible_to_llm and availability_state in {"available", "internal"}
+        # ``callable`` answers "can this deployment run it", not "does this role's policy
+        # mention its group".  The safety policy still travels with the row (as a note and a
+        # ranking input) but it no longer decides availability: the model chooses the tool,
+        # the platform enforces the *authorisation scope* at execution time, and the
+        # operator's own RoE is what can narrow a mode (review 16 §7.20).
+        callable_now = tool.visible_to_llm and availability_state in {"available", "internal"}
         rows.append(
             AgentToolCapability(
                 tool_id=tool.id,
@@ -1706,13 +1719,21 @@ def _registry_capabilities(
                 # 2026-09-19: 52 of 154 visible tools were in exactly that state.
                 # Marking the policy decision is what puts the row in the gated bucket
                 # (visible, not callable, with the reason) instead of dropping it.
-                requires_policy_decision=tool.requires_policy_decision or not allowed,
+                requires_policy_decision=tool.requires_policy_decision,
                 requires_adapter=tool.requires_adapter,
                 requires_review=tool.requires_review,
                 input_keys=tuple(sorted(tool.input_schema.keys())),
                 output_parser=tool.output_parser,
                 retry_strategies=tool.retry_strategies,
-                notes=tool.notes or "",
+                notes=" ".join(
+                    part
+                    for part in (
+                        tool.notes or "",
+                        "" if phase_relevant else "This tool's usual phase is another one; it stays available.",
+                        f"Safety-policy note: {restriction}" if restriction else "",
+                    )
+                    if part
+                ).strip(),
                 usage_hint=_registry_usage_hint(tool.id, tool_group),
                 mcp_name=None,
             )

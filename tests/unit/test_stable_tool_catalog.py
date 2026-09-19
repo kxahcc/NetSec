@@ -190,12 +190,39 @@ def test_the_resident_payload_is_still_byte_identical_across_phases() -> None:
         assert len(payloads) == 1, role
 
 
-def test_switch_off_keeps_the_node_scoped_default() -> None:
-    """The default path must stay node-scoped, i.e. the switch really gates it."""
+def test_the_phase_reorders_the_catalogue_but_does_not_change_it() -> None:
+    """The phase may decide *order*; it must not decide *what exists*.
 
-    stable = _catalog_fingerprint("web_asset_intelligence", "asset_discovery", stable=True)
-    default = _catalog_fingerprint("web_asset_intelligence", "asset_discovery", stable=False)
-    assert stable != default, "stable_tool_catalog=False must not silently enable the stable catalogue"
+    This replaces ``test_switch_off_keeps_the_node_scoped_default``, whose premise was that
+    the node-scoped path narrows the catalogue -- i.e. that a phase can take tools away from
+    the model.  That is the inversion the operator rejected (review 16 §7.20): a configured,
+    runnable tool has to be reachable in every phase, and phase/role only tells the
+    prioritizer what to put first.  The switch itself now only affects ordering, which is why
+    the two fingerprints came out equal; deleting it is a separate cleanup.
+    """
+
+    phases = ("asset_discovery", "web_surface_assessment", "target_selection")
+    offered: list[frozenset[str]] = []
+    for phase in phases:
+        catalog = build_agent_tool_catalog(
+            agent_role="web_asset_intelligence",
+            current_phase=phase,
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+            mcp_servers_path=str(ROOT / "configs" / "runtime.defaults.yaml"),
+            max_tools=300,
+            include_hidden=True,
+        )
+        offered.append(
+            frozenset(
+                tool.tool_id
+                for tool in (
+                    *catalog.callable_tools,
+                    *catalog.gated_tools,
+                    *catalog.unavailable_tools,
+                )
+            )
+        )
+    assert len(set(offered)) == 1, [sorted(offered[0] ^ other) for other in offered[1:]]
 
 
 def test_runtime_defaults_ship_the_switch_on() -> None:

@@ -2322,7 +2322,7 @@ def test_control_plane_api_builds_stage1_agent_context_pack() -> None:
         assert payload["context_fingerprint"]
 
 
-def test_stage1_web_asset_catalog_excludes_host_enumeration_tools() -> None:
+def test_stage1_web_asset_catalog_can_see_the_bounded_host_liveness_tools() -> None:
     from netsec_control_plane.tool_capabilities import build_agent_tool_catalog
 
     stage1 = build_agent_tool_catalog(
