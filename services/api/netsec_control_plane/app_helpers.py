@@ -14556,8 +14556,12 @@ def obligation_experiment_prompt(
         "likely first, each with the reason you believe in it. The platform runs them "
         "through its own bounded form-login (a per-origin attempt budget), records what "
         "each pair answered, stops on a lockout answer, and hands all of that back to you "
-        "-- so you decide whether to try more, try something else, or stop. The platform "
-        "never invents a credential and keeps no password list of its own.",
+        "-- so you decide whether to try more, try something else, or stop. Which pairs to "
+        "try, how many, and when to stop are your calls; the operator's own credentials "
+        "outrank any other basis. If you have no operator-supplied credential and want a "
+        "basis for the order to try, `consult` this run's knowledge library for its "
+        "generic default-credential material -- the platform ships that as reference "
+        "input and never invents a credential or acts on one by itself.",
         "- `conclude`: say why this unit cannot be settled with what you can do here, and "
         "what is missing. Concluding is not giving up: the platform then hands this unit to "
         "the host lane, where the full tool set (a recorded authenticated session, content "

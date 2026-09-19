@@ -66,6 +66,50 @@ def test_a_target_without_a_login_surface_is_not_blocked() -> None:
     assert state["login_surface_count"] == 0
 
 
+def test_no_attempt_at_all_is_said_before_the_crawlers_note() -> None:
+    """The reason has to name the layer that can fix it.
+
+    Measured on eng_accept_20260917_dvwa_full_r22: two login surfaces were found,
+    the crawler had written "no recorded browser session with cookies matches this
+    target", and the run had made **zero** login attempts.  The published reason
+    pointed at a missing session record while the fixable fact was that the login
+    action was never chosen.
+    """
+
+    state = _auth_coverage_state(
+        (
+            _event(
+                "web_surface.auth_session_unavailable",
+                {"reason": "no recorded browser session with cookies matches this target"},
+            ),
+        ),
+        _assessment(login=("http://target.test/login.php", "http://target.test/admin.php")),
+        "zh-CN",
+    )
+
+    assert state["auth_attempts"] == 0
+    assert state["auth_unavailable_reason"].startswith("发现了 2 个登录面")
+    assert "没有做过任何登录尝试" in state["auth_unavailable_reason"]
+    # The crawler's own note survives, as a secondary detail.
+    assert "爬虫侧的备注" in state["auth_unavailable_reason"]
+
+
+def test_an_attempt_makes_the_crawlers_note_the_reason_again() -> None:
+    """Non-vacuous: the composed sentence is only for the zero-attempt case."""
+
+    state = _auth_coverage_state(
+        (
+            _event("web_surface.auth_session_unavailable", {"reason": "lockout after 3 tries"}),
+            _event("web_surface.auth_attempt", {"outcome": "failed"}),
+        ),
+        _assessment(),
+        "zh-CN",
+    )
+
+    assert state["auth_attempts"] == 1
+    assert state["auth_unavailable_reason"] == "lockout after 3 tries"
+
+
 def test_the_section_names_the_blocked_face_and_the_reason() -> None:
     section = _coverage_gap_section(
         input_coverage={"discovered_count": 58, "tested_count": 6, "untested_count": 52},

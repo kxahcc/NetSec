@@ -405,7 +405,7 @@ def build_engagement_report(
     generated_at = datetime.now(timezone.utc)
     # F72: resolved once, read by both the metrics block and the coverage-gap
     # section ("was a login-walled surface ever entered?").
-    _auth_state = _auth_coverage_state(events, assessment)
+    _auth_state = _auth_coverage_state(events, assessment, response_language)
     evidence_refs = assessment.evidence_refs if assessment else ()
     # One numbering for the whole platform.  The report writer is handed this map (the dossier's
     # ``evidence_number_map``), the web evidence browser numbers the same list, and the rendered
@@ -2098,6 +2098,7 @@ def _verification_consistency_section(
 def _auth_coverage_state(
     events: tuple[AgentEvent, ...],
     assessment: WebAssessmentRecord | None,
+    response_language: ResponseLanguage = "en-US",
 ) -> dict[str, Any]:
     """F72: was a login-walled surface ever entered? (r22: it was not.)
 
@@ -2106,6 +2107,14 @@ def _auth_coverage_state(
     session, the login action records ``web_surface.auth_attempt`` and
     ``web_surface.auth_session_established``.  A surface with login interfaces
     and no established session is *blocked coverage*, not pending work.
+
+    The reason has to name the layer that can fix it.  Measured on
+    eng_accept_20260917_dvwa_full_r22: two login surfaces were found, the crawler
+    had written "no recorded browser session with cookies matches this target",
+    and the run had made **zero** login attempts -- so the published reason
+    described a missing session record while the actual fact was that the login
+    action was never chosen.  A zero-attempt reading now says that first and keeps
+    the crawler's own note as a secondary detail.
     """
 
     attempts = 0
@@ -2131,6 +2140,23 @@ def _auth_coverage_state(
             login_surfaces = tuple(
                 str(item) for item in (getattr(surface, "admin_interfaces", ()) or ()) if str(item)
             )
+    if login_surfaces and established == 0 and attempts == 0:
+        crawler_note = (
+            ("；爬虫侧的备注：" + unavailable_reason) if unavailable_reason else ""
+        ) if response_language == "zh-CN" else (
+            ("; crawler note: " + unavailable_reason) if unavailable_reason else ""
+        )
+        unavailable_reason = (
+            (
+                f"发现了 {len(login_surfaces)} 个登录面，本轮没有做过任何登录尝试"
+                f"（没有选择登录动作）{crawler_note}"
+            )
+            if response_language == "zh-CN"
+            else (
+                f"{len(login_surfaces)} login surface(s) were found and no login attempt was "
+                f"made at all (the login action was never chosen){crawler_note}"
+            )
+        )
     return {
         "login_surface_count": len(login_surfaces),
         "auth_attempts": attempts,
