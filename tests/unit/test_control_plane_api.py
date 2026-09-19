@@ -6033,6 +6033,75 @@ def test_control_plane_health_reports_the_out_of_band_listeners() -> None:
     assert drifted_target.json()["recommended_repair_actions"]
 
 
+def test_open_mode_only_gates_what_the_operator_asked_to_gate() -> None:
+    """Open mode runs the authorised envelope; only the operator's own RoE adds a gate.
+
+    Operator decision 2026-09-19: "open 模式不需要任何批注，全部权限自动做，除非提示词 roe
+    之类的明确说明".  The platform used to read that as "the mode's own flags ask for a Human
+    Gate", which is the platform deciding for the operator (review 16 §7.20).
+    """
+
+    def _evaluate(engagement_id: str, roe_notes: str) -> dict:
+        client = TestClient(create_app())
+        client.post(
+            "/engagements",
+            json={
+                "engagement_id": engagement_id,
+                "root_domains": ["example.test"],
+                "risk_mode": "open_mode",
+                "roe_notes": roe_notes,
+            },
+        )
+        ingested = client.post(
+            f"/engagements/{engagement_id}/assets:ingest",
+            json={
+                "discoveries": [
+                    {
+                        "asset_type": "subdomain",
+                        "value": "www.example.test",
+                        "source_id": "manual-1",
+                        "source_type": "operator_manual",
+                    }
+                ]
+            },
+        ).json()
+        asset_id = ingested["assets"][0]["asset_id"]
+        client.post(
+            f"/engagements/{engagement_id}/assets:approve",
+            json={"asset_ids": [asset_id], "actor_id": "operator"},
+        )
+        response = client.post(
+            f"/engagements/{engagement_id}/agent-proposals:evaluate",
+            json={
+                "agent_role": "host_pentest",
+                "asset_ids": [asset_id],
+                "description": "Brute-force the approved target's login with a wordlist.",
+                "tool_group": "credential_attack",
+                # A tool the registry itself marks as human-gated, plus an intended
+                # transition into a gated phase: both used to escalate in every mode.
+                "tool_name": "hydra_wordlist_brute",
+                "target_asset_id": asset_id,
+                "target_value": "www.example.test",
+                "risk_tags": ["credential", "command_primitive", "l4"],
+                "claim_level": "l4",
+                "uses_credentials": True,
+                "intended_transition": "l4_control",
+                "requires_target_facing_execution": True,
+                "may_create_impact": True,
+            },
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    # No RoE instruction: open mode asks nobody.
+    quiet = _evaluate("eng-open-mode-quiet", "")
+    assert quiet["decision"] != "needs_user_gate", quiet
+    # The operator's own rulebook says otherwise: then the gate is theirs, not the platform's.
+    asked = _evaluate("eng-open-mode-asked", "require_approval: all")
+    assert asked["decision"] == "needs_user_gate", asked
+    assert asked["required_operator_escalations"], asked
+
+
 def test_control_plane_api_runs_passive_discovery_and_ingests_candidates() -> None:
     client = TestClient(create_app())
     created = client.post(

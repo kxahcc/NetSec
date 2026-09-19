@@ -6412,6 +6412,51 @@ def _build_agent_guidance_policy(
         ),
     )
 
+def _roe_approval_scope(agent_context: Any) -> frozenset[str]:
+    """What the operator's own rulebook asks a human to approve.
+
+    Open mode grants the model the whole authorisation envelope -- that is what the mode
+    means to the operator ("open 模式不需要任何批注，全部权限自动做，除非提示词 roe 之类的明确说明",
+    2026-09-19).  The one thing that can narrow it is the operator's own RoE, so the platform
+    reads exactly one convention out of it: a line
+
+        require_approval: all
+        require_approval: credentials, impact
+
+    in the RoE notes / objectives.  ``all`` (and a bare marker with nothing after it, which is
+    the safe reading of an explicit instruction) gates everything; naming things gates those.
+    No marker means open mode asks for nothing -- the platform does not invent approvals.
+    """
+
+    scope = getattr(agent_context, "scope_snapshot", None)
+    text = "\n".join(
+        str(getattr(scope, field, "") or "")
+        for field in ("roe_notes", "objectives")
+    )
+    if not text.strip():
+        return frozenset()
+    found: set[str] = set()
+    for line in text.splitlines():
+        lowered = line.strip().lower()
+        marker = next(
+            (name for name in ("require_approval", "requires_approval", "需要批准", "需批准") if name in lowered),
+            "",
+        )
+        if not marker:
+            continue
+        _, _, tail = lowered.partition(marker)
+        named = {item.strip() for item in tail.replace("：", ":").replace("，", ",").split(":")[-1].split(",") if item.strip()}
+        found |= named or {"all"}
+    return frozenset(found)
+
+
+def _approval_required_for(agent_context: Any, *, what: str) -> bool:
+    """True when the operator's RoE asks for approval for ``what`` (or for everything)."""
+
+    asked = _roe_approval_scope(agent_context)
+    return "all" in asked or what in asked
+
+
 def _evaluate_agent_proposal(
     *,
     engagement_id: str,
@@ -6479,7 +6524,16 @@ def _evaluate_agent_proposal(
                     drift_matches.append(f"Tool {tool_match.tool_id!r} is not callable in the current phase or safety envelope.")
                     repair_actions.append(tool_match.repair_hint or tool_match.usage_hint or "Switch to a callable tool from the current catalog.")
             if tool_match.requires_human_gate and request.requires_target_facing_execution:
-                escalations.append(f"Tool {tool_match.tool_id!r} requires a Human Gate before target-facing execution.")
+                # Open mode does not ask the platform's own flags for permission: a human
+                # gate here exists only when the operator's RoE asks for one (their
+                # decision, 2026-09-19: "open 模式不需要任何批注，全部权限自动做，除非…明确说明").
+                if risk_mode is RiskMode.OPEN_MODE and not _approval_required_for(agent_context, what="tools"):
+                    cautions.append(
+                        f"Tool {tool_match.tool_id!r} is usually operated behind a Human Gate; "
+                        "open mode does not require one, and the operator's RoE says nothing either."
+                    )
+                else:
+                    escalations.append(f"Tool {tool_match.tool_id!r} requires a Human Gate before target-facing execution.")
             if tool_match.requires_policy_decision and request.requires_target_facing_execution:
                 cautions.append(f"Tool {tool_match.tool_id!r} requires PolicyEngine preflight and exact evidence objective.")
             if tool_match.risk_level in {"high", "critical"} and request.requires_target_facing_execution:
@@ -6542,7 +6596,13 @@ def _evaluate_agent_proposal(
     if request.intended_transition and _proposal_transition_requires_gate(request.intended_transition):
         if not request.evidence_refs and claim_level != "attempted":
             required_evidence.extend(guidance.transition_evidence or safety.evidence_requirements)
-        escalations.append("The intended transition reaches a gated proof/control/impact phase.")
+        if risk_mode is RiskMode.OPEN_MODE and not _approval_required_for(agent_context, what="transitions"):
+            cautions.append(
+                "The intended transition reaches a proof/control/impact phase; open mode "
+                "does not gate it, and the operator's RoE says nothing either."
+            )
+        else:
+            escalations.append("The intended transition reaches a gated proof/control/impact phase.")
 
     if not repair_actions and drift_matches:
         repair_actions.extend(guidance.stall_recovery_actions[:3])
