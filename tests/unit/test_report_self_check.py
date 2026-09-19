@@ -133,3 +133,60 @@ def test_a_good_draft_passes_without_a_revision() -> None:
         for key in ("revisions", "violations", "dropped_paragraphs", "paragraphs")
     } == {"revisions": 0, "violations": [], "dropped_paragraphs": 0, "paragraphs": 1}
     assert len(calls) == 1
+
+
+def test_a_paragraph_that_prints_a_platform_fact_key_is_sent_back() -> None:
+    """The keys are the platform's names for its facts, not report text.
+
+    Measured 2026-09-19 (r23): the writer was handed `host_run_count: 1` and copied the key
+    into a Chinese narrative -- "共完成 1 个主机运行（host_run_count=1，completed_host_run_count=1）"
+    -- and "confirmed_rows_vs_ledger 判定为 consistent=true".  Nothing in the product objected;
+    an operator reading the report found it.
+    """
+
+    from netsec_control_plane.report_self_check import number_facts, validate_paragraphs
+
+    facts = {
+        "confirmed_count": 4,
+        "host_run_count": 1,
+        "confirmed_rows_vs_ledger": {"confirmed_row_count": 4, "consistent": True},
+    }
+    numbered = number_facts(facts, language="zh-CN")
+    keys = tuple(str(item["key"]) for item in numbered)
+
+    violations = validate_paragraphs(
+        [
+            {
+                "text": "本次评估共完成 1 个主机运行（host_run_count=1），确认发现 4 项。",
+                "fact_ids": [numbered[0]["id"]],
+            }
+        ],
+        [item["id"] for item in numbered],
+        platform_keys=keys,
+    )
+
+    assert [row["kind"] for row in violations] == ["platform_key_in_prose"]
+    assert "host_run_count" in violations[0]["detail"]
+
+
+def test_the_writer_sees_words_instead_of_keys() -> None:
+    from netsec_control_plane.report_self_check import number_facts
+
+    zh = {item["key"]: item["label"] for item in number_facts({"host_run_count": 1}, language="zh-CN")}
+    en = {item["key"]: item["label"] for item in number_facts({"host_run_count": 1}, language="en-US")}
+
+    assert zh["host_run_count"] == "主机运行总数"
+    assert en["host_run_count"] == "host runs"
+
+
+def test_prose_without_keys_is_not_flagged() -> None:
+    from netsec_control_plane.report_self_check import number_facts, validate_paragraphs
+
+    numbered = number_facts({"confirmed_count": 4}, language="zh-CN")
+    violations = validate_paragraphs(
+        [{"text": "确认发现数为 4 项，全部绑定到目标与证据。", "fact_ids": [numbered[0]["id"]]}],
+        [item["id"] for item in numbered],
+        platform_keys=tuple(str(item["key"]) for item in numbered),
+    )
+
+    assert violations == []

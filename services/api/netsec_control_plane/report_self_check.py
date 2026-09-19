@@ -65,8 +65,45 @@ FINDING_TEXT_KEYS: tuple[str, ...] = (
 _UNKNOWN = {"", "unclassified", "unknown", "n/a", "none", "未分类", "未知"}
 
 
-def number_facts(facts: Mapping[str, Any] | None) -> list[dict[str, str]]:
-    """Flatten a report fact bundle into numbered, prompt-sized items."""
+#: The fact keys the writer is handed, in the reader's words.  The prompt used to print the
+#: platform's own key (``host_run_count: 1``) and the model copied the key into the prose --
+#: measured 2026-09-19 (r23), a Chinese report read "共完成 1 个主机运行（host_run_count=1，
+#: completed_host_run_count=1）".  A label the writer can use is the fix; the keys stay the
+#: join/fact ids, and ``validate_paragraphs`` sends a paragraph that prints one back.
+#: A key with no entry here keeps its own name and is still refused in prose.
+FACT_KEY_LABELS: dict[str, tuple[str, str]] = {
+    # key -> (zh-CN, en-US)
+    "confirmed_count": ("已确认发现数", "confirmed findings"),
+    "candidate_count": ("候选发现数", "candidate findings"),
+    "highest_risk": ("最高风险等级", "highest risk level"),
+    "evidence_count": ("目标绑定证据条数", "target-bound evidence records"),
+    "host_run_count": ("主机运行总数", "host runs"),
+    "completed_host_run_count": ("已完成的主机运行数", "completed host runs"),
+    "confirmed_rows_vs_ledger": ("确认行与判定台账的一致性", "report/ledger agreement"),
+    "findings": ("需要撰写的发现行", "finding rows to describe"),
+}
+
+
+def fact_label(key: str, *, language: str = "en-US") -> str:
+    """The reader-facing name of one fact key (the key itself when nothing is mapped)."""
+
+    entry = FACT_KEY_LABELS.get(str(key))
+    if not entry:
+        return str(key)
+    zh, en = entry
+    return zh if str(language or "").lower().startswith("zh") else en
+
+
+def number_facts(
+    facts: Mapping[str, Any] | None,
+    *,
+    language: str = "en-US",
+) -> list[dict[str, str]]:
+    """Flatten a report fact bundle into numbered, prompt-sized items.
+
+    ``label`` is the name the writer sees for the fact; ``key`` is kept beside it so the
+    self-check can refuse a paragraph that prints the platform's own name.
+    """
 
     numbered: list[dict[str, str]] = []
 
@@ -88,7 +125,8 @@ def number_facts(facts: Mapping[str, Any] | None) -> list[dict[str, str]]:
         numbered.append(
             {
                 "id": f"F{len(numbered) + 1}",
-                "label": str(label)[:80],
+                "label": fact_label(label, language=language)[:80],
+                "key": str(label)[:80],
                 "value": str(value)[:MAX_FACT_VALUE_CHARS],
             }
         )
@@ -103,10 +141,21 @@ def number_facts(facts: Mapping[str, Any] | None) -> list[dict[str, str]]:
 def validate_paragraphs(
     paragraphs: Sequence[Mapping[str, Any]],
     fact_ids: Sequence[str],
+    *,
+    platform_keys: Sequence[str] = (),
 ) -> list[dict[str, Any]]:
-    """Structural violations: a paragraph must cite at least one existing fact."""
+    """Structural violations: a paragraph must cite a fact, and must not print the keys.
+
+    The facts travel to the writer as ``<key>: <value>`` lines, and the model copied those
+    keys into the prose: measured 2026-09-19 (r23) a Chinese report read "共完成 1 个主机运行
+    （host_run_count=1，completed_host_run_count=1）" and "confirmed_rows_vs_ledger 判定为
+    consistent=true".  The keys are the platform's names for its own facts; the reader gets
+    the meaning.  A paragraph that prints one is put back to the model, and only a repeat is
+    dropped (the same bounded-revision path the citation rule already uses).
+    """
 
     known = {str(item) for item in fact_ids}
+    keys = tuple(sorted({str(key) for key in platform_keys if str(key).strip()}))
     violations: list[dict[str, Any]] = []
     for index, paragraph in enumerate(paragraphs):
         text = str((paragraph or {}).get("text") or "").strip()
@@ -128,6 +177,21 @@ def validate_paragraphs(
                     "kind": "unknown_fact_id",
                     "text": text[:200],
                     "detail": f"unknown fact id(s): {', '.join(unknown)}",
+                }
+            )
+        printed = sorted({key for key in keys if re.search(rf"(?<![A-Za-z0-9_]){re.escape(key)}(?![A-Za-z0-9_])", text)})
+        key_value = re.search(r"(?<![A-Za-z0-9_])[a-z][a-z0-9_]{3,}\s*=", text)
+        if printed or key_value:
+            shown = ", ".join(printed) if printed else key_value.group(0).strip()
+            violations.append(
+                {
+                    "index": index,
+                    "kind": "platform_key_in_prose",
+                    "text": text[:200],
+                    "detail": (
+                        f"the paragraph prints a platform fact key ({shown}); write what it "
+                        "means in the reader's language instead of the key"
+                    ),
                 }
             )
     return violations
@@ -340,6 +404,9 @@ def draft_prompt(
         'that shows it"}]}.',
         "Never invent vulnerabilities, severities, PoCs, CWEs or results; if a fact is missing, leave it out.",
         "Use the finding_id exactly as listed -- it is a join key, never report text.",
+        "The facts' names are labels for you to read, not text for the report: never print a "
+        "fact key or a `key=value` pair in the narrative -- write what the fact means in the "
+        "reader's language.",
         "",
         "Facts:",
     ]
@@ -407,7 +474,7 @@ def revise_report(
     the prompt prefix stays cacheable.
     """
 
-    numbered = number_facts(facts)
+    numbered = number_facts(facts, language=response_language)
     fact_ids = [item["id"] for item in numbered]
     offered = (
         finding_batch
@@ -443,7 +510,15 @@ def revise_report(
         paragraphs = answer["paragraphs"]
         finding_texts = answer["finding_texts"]
         violations = [
-            *validate_paragraphs(paragraphs, fact_ids),
+            *validate_paragraphs(
+                paragraphs,
+                fact_ids,
+                # The keys the writer was handed (its own fact labels), so printing one is
+                # caught here instead of by an operator reading the report.
+                platform_keys=tuple(
+                    str(item.get("key") or item.get("label") or "") for item in numbered
+                ),
+            ),
             *validate_finding_texts(finding_texts, findings),
         ]
         trace["violations"] = trace["violations"] + [dict(row) for row in violations]
