@@ -64,6 +64,26 @@ from .evidence_standards import (
     evaluate as evaluate_evidence_standard,
 )
 
+
+def _strings(value: Any) -> tuple[str, ...]:
+    """A list-of-strings field, read the same way everywhere in this module.
+
+    A field the contract says is a list is written as a list *or* as one sentence, and
+    iterating the sentence turns it into its characters: measured on the first full
+    acceptance run, the operator read ``missing=A,b,o,u,n,d,c,r,t,a,i,l,...`` because a
+    whole English sentence had been filed under ``missing``.  One string is one entry.
+    """
+
+    if isinstance(value, str):
+        value = [value]
+    if isinstance(value, (bytes, bytearray)) or value is None:
+        return ()
+    try:
+        entries = list(value)
+    except TypeError:
+        entries = [value]
+    return tuple(str(entry).strip() for entry in entries if str(entry).strip())
+
 LEDGER_SCHEMA_VERSION = "netsec.judgement_ledger/1"
 
 #: Event type for explicitly recorded judgements (new writers).  Historical
@@ -805,11 +825,7 @@ def _record_from_item(
         claim_class = str(declared_class or "").strip()
     claim_kind = infer_claim_kind(item, shape=shape, declared_class=claim_class)
     status = _coerce_status(item.get("status") or item.get("decision") or item.get("judgement_status"))
-    missing = list(
-        str(entry).strip()
-        for entry in (item.get("missing") or ())
-        if str(entry).strip()
-    )
+    missing = list(_strings(item.get("missing")))
     if not claim_class and MISSING_CLASS_UNSTATED not in missing:
         # "no class" used to be a blank field -- the platform had substituted
         # its own default (unclassified) and nothing said so.  The gap is now an
@@ -1105,16 +1121,10 @@ def _registration_record(
     status = str(registration.get("status") or STATUS_NOT_ATTEMPTED).strip()
     if status not in TERMINAL_STATUSES:
         status = STATUS_NOT_ATTEMPTED
-    missing = tuple(
-        str(item).strip()
-        for item in (registration.get("missing") or ())
-        if str(item).strip()
-    ) or ((MISSING_PLATFORM_JUDGEMENT,) if status == STATUS_NOT_ATTEMPTED else ())
-    evidence_refs = tuple(
-        str(item).strip()
-        for item in (registration.get("evidence_refs") or ())
-        if str(item).strip()
+    missing = _strings(registration.get("missing")) or (
+        (MISSING_PLATFORM_JUDGEMENT,) if status == STATUS_NOT_ATTEMPTED else ()
     )
+    evidence_refs = _strings(registration.get("evidence_refs"))
     claim_kind = (
         CLAIM_KIND_FINDING if is_vulnerability_class(category) else CLAIM_KIND_COVERAGE
     )

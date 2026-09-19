@@ -977,3 +977,41 @@ def test_a_pipe_joined_channel_label_still_binds_to_the_channel() -> None:
     )
     assert "platform_judgement" in verdict["missing"]
     assert verdict["label"].startswith("finding_x|"), "the raw label stays auditable"
+
+
+def test_a_sentence_filed_under_missing_stays_one_gap() -> None:
+    """A field the contract calls a list is written as a list or as one sentence.
+
+    Measured on the first full acceptance run: the operator read
+    ``missing=A,b,o,u,n,d,c,r,t,a,i,l,...`` because a whole English sentence had been
+    filed under ``missing`` and the ledger iterated it character by character.  That
+    turned one named gap into ninety, and no counter could say what was missing.
+    """
+
+    sentence = (
+        "A request that actually exercises an auth bypass technique against "
+        "http://h/login.php with a payload in username"
+    )
+    ledger = ledger_from_events(
+        (
+            _Event(
+                "agent_runtime.evidence_judgement_recorded",
+                {
+                    "evidence_judgements": [
+                        {
+                            "claim_id": "finding_missing_one",
+                            "class": "auth_bypass",
+                            "target": "http://h/login.php",
+                            "status": "inconclusive",
+                            "evidence_refs": [],
+                            "missing": sentence,
+                        }
+                    ]
+                },
+            ),
+        )
+    )
+
+    record = ledger.records["finding_missing_one"]
+    assert sentence in record.missing
+    assert not any(len(entry) == 1 for entry in record.missing)
