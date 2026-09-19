@@ -339,21 +339,6 @@ export function hostNextActionSummary(value: string | null | undefined, nodeId: 
   return compact(nextActionLabel(text, L), 150);
 }
 
-export function hostEventLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
-  const normalized = String(value || "").toLowerCase();
-  const labels: Record<string, string> = {
-    message: "generated.message",
-    tool_call: "generated.toolCall",
-    evidence: "generated.evidence",
-    checkpoint: "generated.checkpoint.9528cb7f",
-    human_gate: "generated.humanGate",
-    resume: "generated.resume",
-    report: "generated.report.f5cb81dc",
-  };
-  const label = labels[normalized];
-  return label ? L(label) : normalized.replace(/_/g, " ") || "-";
-}
-
 export function artifactKindLabel(
   value: string | null | undefined,
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,

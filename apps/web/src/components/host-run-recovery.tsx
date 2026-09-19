@@ -13,12 +13,12 @@ import {
   budgetStatusLabel,
   checkpointDisplayLabel,
   controlActionLabel,
-  hostEventLabel,
   hostPhaseLabel,
   hostLatestProgressLabel,
   hostStepLabel,
   routeSourceLabel,
 } from "./host-run-readings";
+import { eventTypeLabel } from "./agent-conversation-labels";
 import type { HostRunRecord, HostRunRecoveryResponse } from "../types";
 import type { RunAction } from "../app/useRunAction";
 
@@ -53,15 +53,19 @@ export interface HostRunRecoveryPanelProps {
 const INTERNAL_ID_PATTERN = /(host_asset_url_[0-9a-z_]+|handoff_[0-9a-f]{8,}|agent_action_[0-9a-z]+|reportdoc_[0-9a-z]+|graph-run-[0-9a-f]+)/i;
 
 /**
- * Control reasons are authored by the runtime scheduler and can embed the
- * internal Host run namespace ("initialize Host Mission graph for
- * host_asset_url_..._handoff_...").  The body shows a readable placeholder and
- * the raw scheduler text stays available through the tooltip.
+ * Control reasons are authored by the runtime scheduler and can embed the internal Host
+ * run namespace ("initialize the Host Mission graph for host_asset_url_..._handoff_...").
+ *
+ * The identifier is replaced *in place*: the sentence still says what the run is doing,
+ * the reader never sees the namespace, and the raw text stays in the tooltip.  It used to
+ * be replaced wholesale by a sentence explaining that the tooltip existed -- the reader
+ * was told about the interface instead of about the run.
  */
 function controlReasonText(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const raw = String(value || "").trim();
   if (!raw) return "";
-  return INTERNAL_ID_PATTERN.test(raw) ? L("host.recovery.controlReasonWithInternalRef") : compact(raw, 80);
+  const masked = raw.replace(new RegExp(INTERNAL_ID_PATTERN.source, "gi"), L("host.recovery.controlReasonRef"));
+  return compact(masked, 80);
 }
 
 function runtimeModelLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
@@ -356,7 +360,7 @@ export function HostRunRecoveryPanel(props: HostRunRecoveryPanelProps) {
                           </td>
                           <td>
                             {hostPhaseLabel(checkpoint.phase, L)} · {hostStepLabel(checkpoint.step_index, checkpoint.phase, L)}
-                            <div className="muted">{hostEventLabel(checkpoint.event || "checkpoint", L)}</div>
+                            <div className="muted">{eventTypeLabel(checkpoint.event || "checkpoint", L)}</div>
                           </td>
                           <td>{checkpoint.pending_actions.map((action: string) => controlActionLabel(action, L)).join(", ") || "-"}</td>
                           <td>{compact(checkpoint.created_at, 18)}</td>
@@ -376,7 +380,7 @@ export function HostRunRecoveryPanel(props: HostRunRecoveryPanelProps) {
                 {hostRunRecovery.transcript_tail.length ? (
                     hostRunRecovery.transcript_tail.slice(-6).reverse().map((entry: any) => (
                       <p key={`${entry.timestamp}-${entry.event_type}`}>
-                        <strong>{hostEventLabel(entry.event_type, L)}</strong> {hostPhaseLabel(entry.phase, L)} ·{" "}
+                        <strong>{eventTypeLabel(entry.event_type, L)}</strong> {hostPhaseLabel(entry.phase, L)} ·{" "}
                         {hostStepLabel(
                           stepAtEntry(entry, hostRunRecovery.checkpoint_summaries),
                           entry.phase,

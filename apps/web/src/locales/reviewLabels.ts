@@ -49,8 +49,8 @@ export const REVIEW_ZH: Record<string, string> = {
   // Deep-test workbench: built-in playbooks and regression cases.
   "deepTest.playbook.web-login-validation": "Web 登录验证",
   "deepTest.playbook.service-poc-sandbox": "服务 PoC 沙箱",
-  "deepTest.regression.web-sqli-login": "Web SQL 注入（登录绕过）",
-  "deepTest.regression.cms-user-enum": "CMS 用户枚举",
+  "deepTest.regression.dvwa-sqli-login": "Web SQL 注入（登录绕过）",
+  "deepTest.regression.wordpress-user-enum": "CMS 用户枚举",
   "deepTest.regression.api-ido": "API 越权（缺失授权）",
   "deepTest.playbookStarted": "已启动剧本：{name}",
   "deepTest.regressionPassed": "回归用例 {name}：通过",
@@ -191,7 +191,7 @@ export const REVIEW_ZH: Record<string, string> = {
   "tool.label.tcp_send_raw": "TCP 收发原语",
 
   // Host recovery details.
-  "host.recovery.controlReasonWithInternalRef": "控制原因含内部运行标识（悬停查看原文）",
+  "host.recovery.controlReasonRef": "该次运行",
   "host.toolRuntime.model.native": "内置原生",
   "host.toolRuntime.model.native_with_optional_external_mcp": "内置原生（可选外部 MCP）",
   "host.toolRuntime.model.external_mcp": "外部 MCP",
@@ -237,8 +237,8 @@ export const REVIEW_EN: Record<string, string> = {
 
   "deepTest.playbook.web-login-validation": "Web login validation",
   "deepTest.playbook.service-poc-sandbox": "Service PoC sandbox",
-  "deepTest.regression.web-sqli-login": "Web SQL injection (login bypass)",
-  "deepTest.regression.cms-user-enum": "CMS user enumeration",
+  "deepTest.regression.dvwa-sqli-login": "Web SQL injection (login bypass)",
+  "deepTest.regression.wordpress-user-enum": "CMS user enumeration",
   "deepTest.regression.api-ido": "API IDOR / missing authorization",
   "deepTest.playbookStarted": "Playbook started: {name}",
   "deepTest.regressionPassed": "Regression {name}: passed",
@@ -373,7 +373,7 @@ export const REVIEW_EN: Record<string, string> = {
   "tool.label.socat_forward": "Socat forward connection",
   "tool.label.tcp_send_raw": "TCP send/receive primitive",
 
-  "host.recovery.controlReasonWithInternalRef": "control reason references an internal run identifier (hover for the raw text)",
+  "host.recovery.controlReasonRef": "that run",
   "host.toolRuntime.model.native": "Native",
   "host.toolRuntime.model.native_with_optional_external_mcp": "Native with optional external MCP",
   "host.toolRuntime.model.external_mcp": "External MCP",

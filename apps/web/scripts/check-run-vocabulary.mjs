@@ -161,6 +161,64 @@ for (const key of labelKeys) {
   if (!en.has(key)) failures.push(`${key}: missing from GENERATED_EN`);
 }
 
+// The regression suite and the playbooks are named by ids the backend owns, and the
+// console shows the label for that id.  A label keyed by a *stale* id is invisible: the
+// row falls back to whatever name the fixture itself carries, which is how two rows of a
+// Chinese console read "DVWA SQL injection (login bypass)" and "WordPress user
+// enumeration" while the third -- whose id happened to match -- read Chinese.
+const reviewLabelsPath = path.join(webRoot, "src", "locales", "reviewLabels.ts");
+const reviewSource = fs.readFileSync(reviewLabelsPath, "utf8");
+
+function reviewKeys(marker, endMarker) {
+  const start = reviewSource.indexOf(marker);
+  if (start < 0) return new Set();
+  // An empty end marker means "to the end of the file"; ``indexOf("")`` would answer 0.
+  const end = endMarker ? reviewSource.indexOf(endMarker, start) : reviewSource.length;
+  const block = reviewSource.slice(start, end < 0 ? reviewSource.length : end);
+  return new Set([...block.matchAll(/^\s*"([^"]+)"\s*:/gm)].map((match) => match[1]));
+}
+
+const reviewZh = reviewKeys("export const REVIEW_ZH", "export const REVIEW_EN");
+const reviewEn = reviewKeys("export const REVIEW_EN", "");
+const namedThings = [];
+
+const playbooksPath = path.join(repoRoot, "configs", "playbooks.json");
+if (fs.existsSync(playbooksPath)) {
+  let playbooks = [];
+  try {
+    const parsed = JSON.parse(fs.readFileSync(playbooksPath, "utf8"));
+    playbooks = Array.isArray(parsed) ? parsed : parsed.playbooks || [];
+  } catch (error) {
+    failures.push(`configs/playbooks.json could not be parsed: ${error.message}`);
+  }
+  for (const item of playbooks) {
+    if (item && item.playbook_id) {
+      namedThings.push([`deepTest.playbook.${item.playbook_id}`, "configs/playbooks.json"]);
+    }
+  }
+}
+
+const casesPath = path.join(repoRoot, "tests", "fixtures", "regression-suite.yaml");
+if (fs.existsSync(casesPath)) {
+  for (const match of fs.readFileSync(casesPath, "utf8").matchAll(/^\s*-\s*case_id:\s*(\S+)/gm)) {
+    namedThings.push([`deepTest.regression.${match[1]}`, "tests/fixtures/regression-suite.yaml"]);
+  }
+}
+
+if (namedThings.length < 4) {
+  failures.push(
+    `read only ${namedThings.length} playbook/regression id(s) from the repo; this check would pass vacuously`,
+  );
+}
+for (const [key, where] of namedThings) {
+  if (!reviewZh.has(key)) {
+    failures.push(`${key} (${where}): no Chinese label, so the console prints the fixture's own name`);
+  }
+  if (!reviewEn.has(key)) {
+    failures.push(`${key} (${where}): no English label`);
+  }
+}
+
 /** Surfaces that show the run's vocabulary, and what they must do instead of guessing. */
 // One map for tool names, too.  `agent-conversation-labels` kept a second table, so a tool
 // could be named two ways: the deep-test trace printed the id title-cased ("Ffuf Content
