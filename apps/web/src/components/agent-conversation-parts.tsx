@@ -108,6 +108,32 @@ export function humanizeAgentIntent(value: unknown, L: PartLocalizer): string {
   return text;
 }
 
+/**
+ * What the model decided to do, with the argument that tells one call from another.
+ *
+ * ``humanizeAgentIntent`` renders the intent string's tool *ids* only, so the same tool
+ * called three times read as three identical names -- "Read resource slice / Read resource
+ * slice / Read resource slice" -- while the calls themselves carry three different ``uri``s
+ * (measured on r7's Host session).  The card and the turn's body line each rendered the
+ * intent on their own, which is how fixing one of them left the other showing the triple;
+ * this is the one reader both use.
+ */
+export function agentIntentText(
+  presentation: Pick<AgentTurnPresentation, "intent" | "toolCalls">,
+  L: PartLocalizer,
+): string {
+  const intent = String(presentation.intent || "");
+  if (/^execute_tool_calls:/i.test(intent) && presentation.toolCalls.length) {
+    const names = presentation.toolCalls.map((call) => {
+      const name = toolDisplayName(String(call.tool_id || call.name || ""), L);
+      const argument = toolInputSummary(call);
+      return argument ? `${name}（${trimTail(argument, 60)}）` : name;
+    });
+    return names.length ? `${L("conv.intent.tools")}：${names.join("；")}` : "";
+  }
+  return humanizeAgentIntent(intent, L);
+}
+
 export function evidenceStatusLabel(value: string, L: PartLocalizer): string {
   const status = clean(value).toLowerCase();
   if (status === "confirmed" || status === "accepted" || status === "verified") return L("conv.evidence.confirmed");

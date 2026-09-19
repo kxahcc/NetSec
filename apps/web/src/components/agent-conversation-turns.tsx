@@ -87,7 +87,7 @@ import {
   evidenceStatusTone,
   FailureCard,
   humanizeChannelLabel,
-  humanizeAgentIntent,
+  agentIntentText,
   NoticeCard,
   ReasoningBlock,
   RepairActionList,
@@ -1407,23 +1407,7 @@ export function toolTurnToView(
   const command = toolCommand(primaryTool);
   const rawSummary = presentation.rawPayload || presentation.narrative || presentation.thinking || presentation.intent || "";
   const summaryText = [presentation.narrative, presentation.thinking].filter(Boolean).join("\n\n");
-  // The intent string carries tool *ids* only, so the same tool called three times rendered
-  // as three identical names -- "Read resource slice / Read resource slice / Read resource
-  // slice" -- while the calls themselves carry the argument that tells them apart (measured
-  // on r7's Host session: three `resource_read` calls with three different `uri`s).  When the
-  // intent is a tool-call list, name each call *with* its argument; the names come from the
-  // calls themselves, so there is no ordering guesswork.
-  const intentIsToolCalls = /^execute_tool_calls:/i.test(String(presentation.intent || ""));
-  const chosenActionText =
-    intentIsToolCalls && effectiveToolCalls.length
-      ? `${L("conv.intent.tools")}：${effectiveToolCalls
-          .map((call) => {
-            const name = toolDisplayName(String(call.tool_id || call.name || ""), L);
-            const argument = toolInputSummary(call);
-            return argument ? `${name}（${compact(argument, 60)}）` : name;
-          })
-          .join("；")}`
-      : humanizeAgentIntent(presentation.intent, L);
+  const chosenActionText = agentIntentText(presentation, L);
   const summary = presentation.rawPayload && !presentation.narrative && !presentation.thinking
     ? L("generated.agentExecutionSummary")
     : agentSummaryLabel(summaryText || rawSummary || L("generated.toolObservationRecorded.5ac83d9f"), L);
