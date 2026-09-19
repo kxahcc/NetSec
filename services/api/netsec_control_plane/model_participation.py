@@ -60,9 +60,9 @@ def _payload(event: Any) -> Mapping[str, Any]:
     if not isinstance(payload, Mapping):
         return {}
     inner = payload.get("payload")
-    if isinstance(inner, Mapping) and "event_type" in payload:
-        return inner
-    return payload
+    # The same unwrap every other reader does (``artifact_reads``, ``hypothesis_ledger``):
+    # the store hands over bodies, the offline tools hand over the stored envelope.
+    return inner if isinstance(inner, Mapping) else payload
 
 
 def _final_state_metadata(event: Any) -> Mapping[str, Any]:
