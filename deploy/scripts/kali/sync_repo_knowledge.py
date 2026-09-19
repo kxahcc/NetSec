@@ -75,6 +75,7 @@ def plan_sync(
     """
 
     by_id: dict[str, Mapping[str, Any]] = {}
+    by_filename: dict[str, Mapping[str, Any]] = {}
     shas: set[str] = set()
     for entry in catalog:
         source = entry.get("source") if isinstance(entry, Mapping) else None
@@ -84,6 +85,9 @@ def plan_sync(
         source_id = str(source.get("source_id") or "")
         if source_id:
             by_id[source_id] = source
+        filename = _original_filename(source)
+        if filename:
+            by_filename.setdefault(filename, source)
         # The file's own hash, not the extracted markdown's.  ``content_sha256`` is the
         # hash of the *derived* markdown (the parser's output), so comparing a repository
         # file against it never matches -- measured 2026-09-19: the first version of this
@@ -96,8 +100,18 @@ def plan_sync(
         data = path.read_bytes()
         digest = hashlib.sha256(data).hexdigest()
         source_id = source_id_for(path)
+        incumbent = by_filename.get(path.name)
         if digest in shas:
             action, why = "skip", "already in the library (same content)"
+        elif incumbent is not None:
+            # The library already holds *this file*, under whatever id it was first
+            # uploaded with (ids were hand-chosen: `cwe.top25.2023`, `default.credentials
+            # .generic`).  Keying on the file name keeps that id and updates it, instead
+            # of minting a second source for the same document -- measured 2026-09-19:
+            # the first version derived `cwe.top25` and duplicated a source that was
+            # already there.
+            source_id = str(incumbent.get("source_id") or source_id)
+            action, why = "version", "the library holds this file; this is newer content"
         elif source_id in by_id:
             action, why = "version", "the id exists; this is newer content"
         else:
@@ -113,6 +127,13 @@ def plan_sync(
             }
         )
     return tuple(rows)
+
+
+def _original_filename(source: Mapping[str, Any]) -> str:
+    metadata = source.get("metadata")
+    if not isinstance(metadata, Mapping):
+        return ""
+    return str(metadata.get("original_filename") or "").strip()
 
 
 def _raw_digests(source: Mapping[str, Any]) -> tuple[str, ...]:

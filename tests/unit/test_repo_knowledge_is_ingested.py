@@ -80,6 +80,35 @@ def test_changed_content_becomes_a_new_version_of_the_same_id(tmp_path: Path) ->
     assert plan[0]["action"] == "version", plan
 
 
+def test_a_hand_chosen_id_is_kept_instead_of_minting_a_second_source(tmp_path: Path) -> None:
+    """The library's ids were chosen by hand; the file name is what identifies the document.
+
+    Measured 2026-09-19: `cwe-top25.md` had been uploaded as `cwe.top25.2023`, so the
+    derived id (`cwe.top25`) did not exist and the first version of this sync created a
+    *second* source for a document that was already there.
+    """
+
+    path = _write(tmp_path / "knowledge" / "cwe-top25.md", "current revision\n")
+    catalog = (
+        {
+            "source": {
+                "source_id": "cwe.top25.2023",
+                "status": "active",
+                "content_sha256": "a" * 64,
+                "metadata": {
+                    "original_filename": "cwe-top25.md",
+                    "original_object_sha256": "b" * 64,
+                },
+            }
+        },
+    )
+
+    plan = sync.plan_sync((path,), catalog)
+
+    assert plan[0]["action"] == "version", plan
+    assert plan[0]["source_id"] == "cwe.top25.2023", plan
+
+
 def test_a_file_under_an_excluded_directory_is_not_a_source(tmp_path: Path) -> None:
     _write(tmp_path / "knowledge" / "objects" / "derived" / "copy.md", "archive copy\n")
     kept = _write(tmp_path / "knowledge" / "cwe-top25.md", "weaknesses\n")
