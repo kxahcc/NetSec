@@ -27,7 +27,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from .class_vocabulary import normalize_class_token, is_surface_category
+from .class_vocabulary import class_alias, is_surface_category
 
 
 def _body(payload: Any) -> Mapping[str, Any]:
@@ -71,7 +71,10 @@ def _first_text(item: Mapping[str, Any], keys: Sequence[str]) -> str:
 
 def _class_of(item: Mapping[str, Any]) -> str:
     for key in ("class", "category", "vulnerability_class", "claim_code"):
-        token = normalize_class_token(item.get(key))
+        # One identity per class: the model's own spelling of a class the vocabulary
+        # already names is that class, so two spellings cannot become two hypotheses
+        # (and, through them, two obligations on one unit).
+        token = class_alias(item.get(key))
         if token and not is_surface_category(token):
             return token
     return ""

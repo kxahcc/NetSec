@@ -14521,11 +14521,21 @@ def _build_llm_hypothesis_proposer_from_model_config(
         inputs = [dict(item) for item in (units.get("inputs") or ()) if isinstance(item, Mapping)]
         if not endpoints and not inputs:
             return {}
+        # The vocabulary travels with the question.  The examples used to be written into
+        # the prompt by hand -- one of them was not in the vocabulary at all -- so the model
+        # was taught spellings the platform then treated as new classes, and one class ended
+        # up as two obligations on one unit.
+        from .class_vocabulary import known_class_names
+
+        known_classes = known_class_names()
         schema_hint = {
             "hypotheses": [
                 {
                     "target": "one of the observed endpoints",
-                    "class": "vulnerability class token, e.g. sqli / command_execution / file_inclusion / xss",
+                    "class": (
+                        "the vulnerability class, as one snake_case token; prefer one of "
+                        "known_classes when it fits, otherwise name your own"
+                    ),
                     "claim": "what you suspect, in one sentence",
                     "why": "the observation or technology that makes it plausible",
                     "risk": "critical | high | medium | low -- your call for disposing of this "
@@ -14545,7 +14555,12 @@ def _build_llm_hypothesis_proposer_from_model_config(
             "mapping layer ranks its target set on, so say why in `why` -- do not leave "
             "it out, and do not rate a unit you have no basis for. Do not propose "
             "anything about a unit that is not in the lists.\n"
+            "`class` is one snake_case token. These are the classes the platform already "
+            "knows -- pick one when it says what you mean, because a different spelling "
+            "asks the same question under a second name. If none of them fits, name your "
+            "own token and it is kept as you wrote it.\n"
             "Return strict JSON only, without markdown.\n\n"
+            f"known_classes: {json.dumps(list(known_classes), ensure_ascii=False)}\n"
             f"observed_endpoints: {json.dumps(endpoints, ensure_ascii=False)}\n"
             f"observed_inputs: {json.dumps(inputs, ensure_ascii=False, sort_keys=True)}\n"
         )

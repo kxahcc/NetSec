@@ -58,10 +58,12 @@ VULNERABILITY_CLASS_VOCABULARY: frozenset[str] = OBSERVATION_CATEGORIES | frozen
         # baseline classes
         "access_control",
         "auth",
+        "auth_bypass",
         "brute_force",
         "command_injection",
         "csrf",
         "default_credentials",
+        "exposed_config",
         "file_upload",
         "upload",
         "info_disclosure",
@@ -148,6 +150,18 @@ def is_surface_category(value: Any) -> bool:
 #: for the same classes (`reflected_xss`, `stored_xss`, `blind_sqli`,
 #: `blind_sql_injection`) are right below and always were.
 CLASS_ALIASES: dict[str, str] = {
+    # A class spelled two ways is one obligation.  These five pairs were measured as
+    # separate obligations on one unit in the first full acceptance run (17 class tokens
+    # for 9 classes), which raised the denominator, asked the same question twice, and
+    # split one verdict across two identities.
+    "authentication": "auth",
+    "authn": "auth",
+    "authentication_bypass": "auth_bypass",
+    "authbypass": "auth_bypass",
+    "exposed_configuration": "exposed_config",
+    "config_exposure": "exposed_config",
+    "directory_listing": "autoindex",
+    "dir_listing": "autoindex",
     "cmdi": "command_injection",
     "cmd_injection": "command_injection",
     "os_command_injection": "command_injection",

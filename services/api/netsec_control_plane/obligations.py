@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
 from .claim_registry import is_registration_source
+from .class_vocabulary import class_alias
 
 STATUS_PENDING = "pending"
 STATUS_ACCEPTED = "accepted"
@@ -131,6 +132,19 @@ def _token(value: Any) -> str:
     )
 
 
+def _class_token(value: Any) -> str:
+    """The class part of an identity, canonicalised.
+
+    A class spelled two ways is one obligation: ``information_disclosure`` and
+    ``info_disclosure`` describe one question about one unit, and keeping them apart raised
+    the denominator, asked the model the same thing twice and split one verdict over two
+    identities.  The alias table is an identity helper, not a gate -- a well-formed class
+    nobody has a canonical name for keeps the model's own spelling.
+    """
+
+    return _token(class_alias(value))
+
+
 @dataclass(frozen=True)
 class ObligationKey:
     """Identity of one obligation: domain + unit + class."""
@@ -181,7 +195,7 @@ class ObligationKey:
             domain=_token(domain) or "web",
             unit_kind=kind,
             unit_id=unit_id,
-            claim_class=_token(claim_class),
+            claim_class=_class_token(claim_class),
             method=_token(method).upper(),
             location=_token(location),
             name=_token(name) if kind == "input" else "",
@@ -245,7 +259,7 @@ def key_from_obligation_id(value: str) -> ObligationKey | None:
         domain=domain,
         unit_kind=unit_kind,
         unit_id=unit_id,
-        claim_class=claim_class,
+        claim_class=_class_token(claim_class),
         method=method,
         location=location,
         name=name,

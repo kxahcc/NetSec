@@ -51,6 +51,11 @@ OBSERVATION_CHARS = 4000
 
 EXPERIMENT_EVENT_TYPE = "agent_runtime.obligation_experiment"
 
+#: Who planned an experiment.  The prover's plans are the model's answer, and the record
+#: says so; a platform-shaped fallback would carry its own name here instead of being
+#: indistinguishable from a model plan.
+PLANNED_BY_MODEL = "model"
+
 
 def obligation_unit(obligation: Mapping[str, Any]) -> str:
     """The unit an obligation payload is about, whichever spelling it uses.
@@ -91,6 +96,17 @@ def validate_plan(plan: Any, *, obligation: Mapping[str, Any]) -> dict[str, Any]
 
     The scope guard is the platform's job (I2): a plan that names another host is not a
     proof of this unit, and running it would reach outside what the engagement approved.
+
+    A request also has to say what it expects to see.  An experiment whose author did not
+    state what would count is a blind request: the judge then has nothing to compare the
+    answer against, and the transcript cannot show the model why its last move told it
+    nothing.  The answer to a plan without one is the reason it was unusable, handed back
+    to the model so it can answer again inside the same bound (measured on the first full
+    acceptance run: most recorded plans carried a URL and no expectation at all).
+
+    ``planned_by`` is stamped here rather than read from the answer: who planned the
+    experiment is a fact the platform knows, and a hook that never recorded it made the run
+    read as if the platform had planned every experiment the model in fact chose.
     """
 
     if not isinstance(plan, Mapping):
@@ -111,6 +127,9 @@ def validate_plan(plan: Any, *, obligation: Mapping[str, Any]) -> dict[str, Any]
     expected_origin = obligation_origin({"endpoint": url})
     if not origin or expected_origin != origin:
         return {"ok": False, "reason": f"target_outside_the_obligation_origin:{expected_origin}"}
+    expectation = str(plan.get("expectation") or plan.get("what_would_confirm") or "").strip()
+    if not expectation:
+        return {"ok": False, "reason": "plan_states_no_expectation"}
     data = plan.get("data") if isinstance(plan.get("data"), Mapping) else {}
     return {
         "ok": True,
@@ -119,9 +138,10 @@ def validate_plan(plan: Any, *, obligation: Mapping[str, Any]) -> dict[str, Any]
         "method": method,
         "url": url,
         "data": {str(key): str(value) for key, value in data.items()},
-        "expectation": str(plan.get("expectation") or plan.get("what_would_confirm") or "").strip()[:600],
+        "expectation": expectation[:600],
         "rationale": str(plan.get("rationale") or plan.get("why") or "").strip()[:600],
         "evidence_shape": str(plan.get("evidence_shape") or "").strip()[:120],
+        "planned_by": PLANNED_BY_MODEL,
     }
 
 

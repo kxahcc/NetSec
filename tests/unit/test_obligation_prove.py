@@ -92,6 +92,40 @@ def test_a_plan_on_the_unit_is_accepted_and_keeps_its_reasoning() -> None:
     assert "query" in plan["rationale"]
 
 
+def test_a_plan_that_states_no_expectation_is_handed_back_not_run() -> None:
+    """A blind request is not an experiment: the judge would have nothing to compare.
+
+    Measured on the first full acceptance run: most recorded plans carried a URL and an
+    empty expectation, so the model was never told what its own answer had to show, and the
+    judge was asked to settle a class from a request nobody had a reading for.
+    """
+
+    refused = validate_plan(
+        {"path": "/vulnerabilities/sqli/?id=1'", "method": "GET"},
+        obligation=_obligation(),
+    )
+
+    assert refused["ok"] is False
+    assert refused["reason"] == "plan_states_no_expectation"
+
+
+def test_the_plan_says_the_model_planned_it() -> None:
+    """Who planned the experiment is the platform's fact to write down, not the model's."""
+
+    plan = validate_plan(
+        {
+            "path": "/vulnerabilities/sqli/?id=1'",
+            "method": "GET",
+            "expectation": "a database error appears",
+            # A hook that names somebody else does not get to answer for the platform.
+            "planned_by": "platform",
+        },
+        obligation=_obligation(),
+    )
+
+    assert plan["planned_by"] == "model"
+
+
 def test_the_platform_runs_a_request_action_and_keeps_the_evidence() -> None:
     seen_urls: list[str] = []
 
@@ -150,7 +184,12 @@ def test_a_login_action_is_handed_to_the_platforms_login_capability() -> None:
                     {"username": "gordonb", "password": "abc123", "why": "second guess"},
                 ],
             }
-        return {"action": "request", "path": "/vulnerabilities/sqli/?id=1'", "method": "GET"}
+        return {
+            "action": "request",
+            "path": "/vulnerabilities/sqli/?id=1'",
+            "method": "GET",
+            "expectation": "the page comes back with the profile row for id 1",
+        }
 
     reading = run_prove_loop(
         model_hook=model,
@@ -219,6 +258,7 @@ def test_a_second_request_is_allowed_when_the_first_one_could_not_run() -> None:
             "action": "request",
             "path": f"/vulnerabilities/sqli/?id={len(attempts) + 1}",
             "method": "GET",
+            "expectation": "a SQL error for one of the two ids",
         },
         obligation=_obligation(),
         http_fn=fake_http,
@@ -238,7 +278,11 @@ def test_an_unusable_answer_is_handed_back_with_its_own_reason() -> None:
     def confused(carried):  # noqa: ANN001, ANN202
         seen.append(dict(carried))
         if "validation_error" in carried:
-            return {"path": "/vulnerabilities/sqli/?id=1", "method": "GET"}
+            return {
+                "path": "/vulnerabilities/sqli/?id=1",
+                "method": "GET",
+                "expectation": "the id is reflected back into the profile row",
+            }
         return {"method": "GET", "note": "no target in this answer"}
 
     reading = run_prove_loop(
@@ -359,7 +403,14 @@ def test_the_recorded_experiment_carries_the_session_it_ran_with() -> None:
         def append_event(self, engagement_id, *, event_type, actor, payload, **kwargs):  # noqa: ANN001, ANN202, ARG002
             self.events.append({"event_type": event_type, "payload": payload, "actor": actor})
 
-    plan = validate_plan({"path": "/login.php", "method": "GET"}, obligation=_obligation())
+    plan = validate_plan(
+        {
+            "path": "/login.php",
+            "method": "GET",
+            "expectation": "the login form comes back",
+        },
+        obligation=_obligation(),
+    )
     observation = run_experiment(
         plan,
         http_fn=lambda url, **kwargs: (200, {}, [], "ok"),  # noqa: ARG005
@@ -448,7 +499,12 @@ def test_a_request_action_is_still_the_default_when_the_word_is_absent() -> None
     """The first version of this loop never said ``action``; those answers must keep working."""
 
     read = validate_action(
-        {"path": "/vulnerabilities/sqli/", "method": "GET"}, obligation=_obligation()
+        {
+            "path": "/vulnerabilities/sqli/",
+            "method": "GET",
+            "expectation": "the module page comes back",
+        },
+        obligation=_obligation(),
     )
     assert read["ok"] is True and read["action"] == "request"
 
@@ -463,7 +519,12 @@ def test_the_model_may_consult_a_corpus_before_it_chooses_a_request() -> None:
         turns.append(dict(carried))
         if len(turns) == 1:
             return {"action": "consult", "kind": "skill", "query": "sqli"}
-        return {"action": "request", "path": "/vulnerabilities/sqli/?id=1'", "method": "GET"}
+        return {
+            "action": "request",
+            "path": "/vulnerabilities/sqli/?id=1'",
+            "method": "GET",
+            "expectation": "the response carries what the consulted skill says to look for",
+        }
 
     def fake_consult(action):  # noqa: ANN001, ANN202
         consulted.append(dict(action))
