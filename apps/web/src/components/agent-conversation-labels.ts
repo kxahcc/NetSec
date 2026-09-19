@@ -1030,6 +1030,11 @@ export function toneLabel(tone: string, L: (keyOrZh: string, params?: Record<str
       neutral: L("generated.neutral"),
       danger: L("generated.danger"),
       ready: L("generated.ready.a30bca2a"),
+      // ``runtimeTaskTone`` maps a running task to this tone and the map had no entry for
+      // it, so the badge fell through to the raw token: a Chinese console printed
+      // "running" in English on every turn of a live session (measured 2026-09-19, reading
+      // a session's timeline in a real browser).
+      running: L("conversation.tone.running"),
     }[tone] || tone
   );
 }
