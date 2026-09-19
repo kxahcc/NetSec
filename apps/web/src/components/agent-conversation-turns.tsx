@@ -413,6 +413,14 @@ export function buildConversationTurns({
   const runFinished = isRunFinished(
     String(focusTask?.status || cockpit?.root_task?.status || cockpit?.session?.status || ""),
   );
+  // A turn's record says ``running`` from the moment it starts; that is only *true* while
+  // something is driving the run.  Measured 2026-09-19 on r7's Host session:
+  // ``session.status = paused``, ``task.status = ready``, and three turns still read
+  // ``running`` -- so the badge was describing a driver that was not there.  The states a
+  // driver exists in are the runtime's own two.
+  const runExecuting = ["running", "waiting_worker"].includes(
+    String(focusTask?.status || cockpit?.root_task?.status || cockpit?.session?.status || ""),
+  );
   const focusRunId = String(focusTask?.host_run_id || cockpit?.session?.host_run_id || "");
   const isBranchConversation = Boolean(focusTask?.branch_id || focusTask?.source_task_id);
   const visibleHistory = (focusRunId || isBranchConversation ? [] : history?.conversation_tail || []).filter((item) =>
@@ -551,13 +559,13 @@ export function buildConversationTurns({
     return (Number.isNaN(leftTime) ? 0 : leftTime) - (Number.isNaN(rightTime) ? 0 : rightTime);
   });
   narrativeEvents.forEach((event) => {
-    turns.push(eventToConversationTurn(event, L, runFinished));
+    turns.push(eventToConversationTurn(event, L, runFinished, runExecuting));
   });
 
   const toolTurns = toolLoop?.turns || (cockpit?.latest_tool_loop ? [cockpit.latest_tool_loop] : []);
   const visibleTurnIds = new Set(turns.map((turn) => turn.id));
   toolTurns.filter((turn) => !visibleTurnIds.has(turn.turn_id)).slice(-6).forEach((turn) => {
-    turns.push(toolTurnToView(turn, L, runFinished));
+    turns.push(toolTurnToView(turn, L, runFinished, runExecuting));
   });
 
   actions.slice(0, 3).forEach((action) => {
@@ -701,6 +709,7 @@ export function eventToConversationTurn(
   event: AgentEvent,
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
   runFinished = false,
+  runExecuting = true,
 ): ConversationTurnView {
   const payload = event.payload || {};
   const eventType = event.event_type;
@@ -765,6 +774,7 @@ export function eventToConversationTurn(
       },
       L,
       runFinished,
+      runExecuting,
     );
   }
 
@@ -1389,6 +1399,7 @@ export function toolTurnToView(
   turn: AgentToolLoopTurnRecord,
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
   runFinished = false,
+  runExecuting = true,
 ): ConversationTurnView {
   const presentation = normalizeAgentTurnPresentation(turn);
   const effectiveToolCalls = presentation.toolCalls;
@@ -1490,8 +1501,12 @@ export function toolTurnToView(
     // such badges on a cancelled session, read in the browser after the label fix made
     // them legible.)
     statusLabel:
-      runFinished && runtimeTaskTone(turn.status) === "running"
-        ? L("conversation.tone.unfinished")
+      runtimeTaskTone(turn.status) === "running" && !runExecuting
+        ? L(
+            runFinished
+              ? "conversation.tone.unfinished"
+              : "conversation.tone.unfinishedPaused",
+          )
         : undefined,
     body: [
       presentation.narrative || presentation.thinking || conclusionText,
