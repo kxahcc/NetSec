@@ -3266,8 +3266,12 @@ _DOWNGRADE_REASON_LABELS: dict[str, tuple[str, str]] = {
         "the raw artifact is missing, so a summary alone cannot be replayed",
     ),
     "platform_judgement": (
-        "该行由平台记入，不是模型判定",
-        "the row was recorded by the platform, not decided by the model",
+        # Report-facing wording.  The model-facing phrasing of the same code lives
+        # with the judgement feedback ("decide this row yourself"): this one has to
+        # read correctly inside a coverage-gap cell, where it explains why a claim
+        # never reached a verdict.
+        "没有任何模型为这条结论写过判定（平台只记录了它）",
+        "no verdict was ever written for this claim (the platform only recorded it)",
     ),
     "standards_table_unavailable": (
         "证据标准表不可读（平台侧问题，判定被保守留为候选）",

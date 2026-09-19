@@ -99,7 +99,9 @@ def test_an_attempted_class_says_why_nothing_was_accepted() -> None:
     assert row["accepted_claims"] == 0
     assert row["detail"], "an attempted class with no accepted claim must explain itself"
     assert "未决" in row["detail"] or "反例" in row["detail"], row["detail"]
-    assert "不是模型判定" in row["detail"], "the unjudged claim's own reason is missing"
+    assert "没有任何模型为这条结论写过判定" in row["detail"], (
+        "the unjudged claim's own reason is missing"
+    )
 
 
 def test_an_attempted_class_with_no_recorded_reason_says_so() -> None:
