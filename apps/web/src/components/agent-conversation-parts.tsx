@@ -127,12 +127,35 @@ export function agentIntentText(
   if (/^execute_tool_calls:/i.test(intent) && presentation.toolCalls.length) {
     const names = presentation.toolCalls.map((call: Record<string, unknown>) => {
       const name = toolDisplayName(String(call.tool_id || call.name || ""), L);
-      const argument = toolInputSummary(call);
+      const argument = shortArguments(toolInputSummary(call));
       return argument ? `${name}（${trimTail(argument, 60)}）` : name;
     });
     return names.length ? `${L("conv.intent.tools")}：${names.join("；")}` : "";
   }
   return humanizeAgentIntent(intent, L);
+}
+
+/**
+ * Keep the part of an argument that tells one call from another.
+
+ * Three reads of three *different* artifacts share a long directory prefix, so truncating
+ * from the end made them read identically again ("uri: artifacts/runs/aw-…" three times).
+ * For a path-shaped value the last two segments are the identity; for anything else the
+ * head is.  Display only -- the value itself is untouched.
+ */
+function shortArguments(summary: string): string {
+  return summary
+    .split(" · ")
+    .map((pair) => {
+      const separator = pair.indexOf(": ");
+      if (separator < 0) return pair;
+      const key = pair.slice(0, separator);
+      const value = pair.slice(separator + 2).trim();
+      if (!value.includes("/")) return `${key}: ${trimTail(value, 40)}`;
+      const segments = value.split("/").filter(Boolean);
+      return `${key}: …/${segments.slice(-2).join("/")}`;
+    })
+    .join(" · ");
 }
 
 export function evidenceStatusLabel(value: string, L: PartLocalizer): string {
