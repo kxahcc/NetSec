@@ -1557,6 +1557,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     // judgement) to be legible.
     "conversation.module.modelTurn": "模型思考",
     "conversation.tone.running": "进行中",
+    "conversation.tone.unfinished": "未完成（运行已结束）",
     "cockpit.activity.event.modelFailed": "模型调用失败",
     "cockpit.activity.event.toolStarted": "工具调用已开始",
     "cockpit.activity.event.toolCompleted": "工具调用已完成",
@@ -3185,6 +3186,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     "cockpit.activity.event.modelCompleted": "Model call completed",
     "conversation.module.modelTurn": "Model turn",
     "conversation.tone.running": "Running",
+    "conversation.tone.unfinished": "Unfinished (the run has ended)",
     "cockpit.activity.event.modelFailed": "Model call failed",
     "cockpit.activity.event.toolStarted": "Tool call started",
     "cockpit.activity.event.toolCompleted": "Tool call completed",

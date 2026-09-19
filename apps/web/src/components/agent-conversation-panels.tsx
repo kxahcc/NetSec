@@ -706,7 +706,11 @@ export function ConversationBubble({ turn, L }: { turn: ConversationTurnView; L:
       <div className="summary-strip bubble-tags">
         {turn.tone ? (
           <Badge tone={turn.tone}>
-            {turn.role === "gate" && ["warn", "danger"].includes(turn.tone) ? L("generated.waiting") : toneLabel(turn.tone, L)}
+            {turn.statusLabel
+              ? turn.statusLabel
+              : turn.role === "gate" && ["warn", "danger"].includes(turn.tone)
+                ? L("generated.waiting")
+                : toneLabel(turn.tone, L)}
           </Badge>
         ) : null}
         {turn.tags?.slice(0, 5).map((tag, index) => (
