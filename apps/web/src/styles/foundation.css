@@ -1707,14 +1707,31 @@ h3 {
   color: var(--ink);
 }
 
-.report-readings-group ul,
 .report-readings-raw {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.report-readings-group li,
+/* One reading, one tile: the label above, the number in its own weight underneath.  A
+   column of `label value` rows reads as a wall; tiles give the eye a place to land and
+   keep the numbers aligned down the grid. */
+.report-readings-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 0.35rem 0.45rem;
+}
+
+.report-readings-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
 .report-readings-raw li {
   display: flex;
   justify-content: space-between;
@@ -1728,12 +1745,29 @@ h3 {
 
 .report-readings-label {
   color: #4b5563;
+  font-size: 0.78rem;
+  line-height: 1.25;
 }
 
 .report-readings-value {
   color: var(--ink);
   font-variant-numeric: tabular-nums;
+  font-size: 1.02rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+/* The raw table's value column keeps the plain reading: it is a list of numbers, not a
+   dashboard, and the key beside it is already monospaced. */
+.report-readings-raw-value {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
   text-align: right;
+}
+
+.report-readings-raw-key {
+  color: #6b7280;
+  overflow-wrap: anywhere;
 }
 
 .report-readings-raw code {

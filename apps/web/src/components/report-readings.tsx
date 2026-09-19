@@ -211,18 +211,6 @@ const VALUE_LABEL_KEYS: Record<string, string> = {
   in_progress: "readings.value.inProgress",
 };
 
-/**
- * A metric key as a person reads it: `artifact_read_by_form` -> `artifact read by form`.
- *
- * The raw tail is technical by nature -- these are the readings nobody wrote a curated
- * label for -- so the key stays visible (that is what support and the export use), but it
- * is shown as a name rather than as a database column, and the value next to it is a
- * sentence instead of JSON.
- */
-function humanizeKey(key: string): string {
-  return key.replace(/[_-]+/g, " ").trim();
-}
-
 export function ReportReadings({
   metrics,
   source = "live",
@@ -254,19 +242,19 @@ export function ReportReadings({
       title: L("readings.raw.columnMetric"),
       dataIndex: "key",
       key: "key",
-      width: "46%",
-      render: (key: string) => (
-        <span className="report-readings-raw-metric">
-          <span>{humanizeKey(key)}</span>
-          <code>{key}</code>
-        </span>
-      ),
+      // The key *is* the reading here: this table exists so a support question ("what is
+      // this number?") can be answered from the console, and the key is what the export
+      // and the API call it.  It used to print a second, un-translated "humanised" copy of
+      // the same key above this one -- 169 rows of English pseudo-names in a Chinese
+      // console, saying nothing the key does not.
+      width: "58%",
+      render: (key: string) => <code className="report-readings-raw-key">{key}</code>,
     },
     {
       title: L("readings.raw.columnValue"),
       dataIndex: "value",
       key: "value",
-      render: (value: string) => <span className="report-readings-value">{value}</span>,
+      render: (value: string) => <span className="report-readings-raw-value">{value}</span>,
     },
   ];
 
@@ -281,16 +269,16 @@ export function ReportReadings({
         {READING_GROUPS.map((group) => (
           <div className="report-readings-group" key={group.titleKey}>
             <div className="report-readings-group-title">{L(group.titleKey)}</div>
-            <ul>
+            <div className="report-readings-tiles">
               {group.keys.map((key) => (
-                <li key={key}>
+                <div className="report-readings-tile" key={key}>
                   <span className="report-readings-label">{L(READING_LABEL_KEYS[key])}</span>
                   <span className="report-readings-value">
                     {key in values ? formatValue(values[key], L) : L("readings.notRecorded")}
                   </span>
-                </li>
+                </div>
               ))}
-            </ul>
+            </div>
           </div>
         ))}
       </div>
