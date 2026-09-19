@@ -1,0 +1,115 @@
+/**
+ * System-status next-step contract: the producer sends codes, the console owns the words.
+ *
+ * Why this guard exists.  `_system_status_recommended_actions()` used to return finished
+ * English sentences and `settingsActionLabel()` translated them by matching the sentence --
+ * so the reader's language depended on a regex, and the one sentence with no rule (the
+ * all-checks-passed line) reached a Chinese screen verbatim.  `flow_state.recommended_actions`
+ * had already moved to codes, with `tests/unit/test_flow_state_codes.py` guarding the shape.
+ *
+ * This checks the two halves that actually failed, in one place:
+ *
+ * 1. every `actions.append("...")` in the producer is a code (no spaces, single token) and
+ *    is listed in `SYSTEM_STATUS_ACTION_CODES`;
+ * 2. every code has a label key in `SETTINGS_ACTION_LABELS`, and that key exists in BOTH
+ *    locales; and the table names no code the producer no longer emits.
+ */
+import fs from "node:fs";
+import path from "node:path";
+
+const webRoot = process.cwd();
+const repoRoot = path.resolve(webRoot, "..", "..");
+const producerPath = path.join(repoRoot, "services", "api", "netsec_control_plane", "app_helpers.py");
+const tablePath = path.join(webRoot, "src", "features", "settings", "settings-action-codes.ts");
+const labelsPath = path.join(webRoot, "src", "i18n.tsx");
+
+const failures = [];
+const producer = fs.readFileSync(producerPath, "utf8");
+const table = fs.readFileSync(tablePath, "utf8");
+// Line endings are not a fact about this contract: a CRLF checkout must pass the same
+// check as an LF one.
+const labels = fs.readFileSync(labelsPath, "utf8").replace(/\r\n/g, "\n");
+
+function declaredCodes() {
+  const start = producer.indexOf("SYSTEM_STATUS_ACTION_CODES");
+  if (start < 0) return null;
+  const end = producer.indexOf(")", producer.indexOf("= (", start));
+  const block = producer.slice(start, end < 0 ? producer.length : end);
+  return new Set([...block.matchAll(/"([a-z0-9_]+)"/g)].map((match) => match[1]));
+}
+
+const codes = declaredCodes();
+if (!codes || codes.size === 0) {
+  failures.push("app_helpers.py declares no SYSTEM_STATUS_ACTION_CODES");
+}
+
+/**
+ * The literals *this* producer appends, so a sentence cannot slip back in.  Scoped to the
+ * one function: other producers in the same module append sentences on purpose (a repair
+ * hint the operator reads in the failure card), and a whole-file scan would report them.
+ */
+const functionStart = producer.indexOf("def _system_status_recommended_actions(");
+const nextDef = producer.indexOf("\ndef ", functionStart + 1);
+const producerBody =
+  functionStart < 0
+    ? ""
+    : producer.slice(functionStart, nextDef < 0 ? producer.length : nextDef);
+if (!producerBody) {
+  failures.push("_system_status_recommended_actions was not found in app_helpers.py");
+}
+const appended = [
+  ...producerBody.matchAll(/actions\.append\(\s*"([^"]*)"\s*\)/g),
+].map((match) => match[1]);
+if (appended.length === 0) {
+  failures.push("the producer appends no literal action -- the scan would be vacuous");
+}
+for (const value of appended) {
+  if (!codes?.has(value)) {
+    failures.push(`the producer appends ${JSON.stringify(value)}, which is not a declared code`);
+  }
+  if (value.includes(" ") || value !== value.trim()) {
+    failures.push(`the producer appends a sentence, not a code: ${JSON.stringify(value)}`);
+  }
+}
+
+/** code -> label key, from the console's own table. */
+const tableEntries = new Map(
+  [...table.matchAll(/^\s*([a-z0-9_]+):\s*"([^"]+)"/gm)].map((match) => [match[1], match[2]]),
+);
+if (tableEntries.size === 0) {
+  failures.push("settings-action-codes.ts maps no code to a label key");
+}
+for (const code of codes ?? []) {
+  if (!tableEntries.has(code)) {
+    failures.push(`the console has no label for the code ${code}`);
+  }
+}
+for (const code of tableEntries.keys()) {
+  if (codes && !codes.has(code)) {
+    failures.push(`the console maps ${code}, which the producer no longer emits`);
+  }
+}
+
+function localeKeys(startMarker, endMarker) {
+  const start = labels.indexOf(startMarker);
+  if (start < 0) return new Set();
+  const end = endMarker ? labels.indexOf(endMarker, start) : labels.length;
+  const block = labels.slice(start, end < 0 ? labels.length : end);
+  return new Set([...block.matchAll(/^\s*"([^"]+)"\s*:/gm)].map((match) => match[1]));
+}
+
+const zh = localeKeys("const DICTIONARY: Record<Locale, Record<string, string>> = {\n  \"zh-CN\"", "\"en-US\"");
+const en = localeKeys("\"en-US\"", "");
+for (const key of tableEntries.values()) {
+  if (!zh.has(key)) failures.push(`${key}: missing from the zh dictionary`);
+  if (!en.has(key)) failures.push(`${key}: missing from the en dictionary`);
+}
+
+if (failures.length) {
+  console.error("settings-actions contract FAILED:");
+  for (const failure of failures) console.error(`  - ${failure}`);
+  process.exit(1);
+}
+console.log(
+  `settings-actions contract: ok (${codes?.size ?? 0} codes, ${tableEntries.size} label key(s), zh+en)`,
+);

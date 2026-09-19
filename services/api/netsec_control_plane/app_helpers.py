@@ -14300,6 +14300,22 @@ _mission_projection_cache_lock = threading.Lock()
 
 _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS = 60.0
 
+#: The control plane's next-step codes for the system-status card.  The console owns the
+#: words (``settings-action-codes.ts`` -> the ``settings.action.*`` copy in both locales);
+#: this module owns the fact.  The sentences used to be written here, which meant the
+#: reader's language depended on a front-end regex matching an English phrase -- and the
+#: one phrase with no rule reached a Chinese screen verbatim (the all-checks-passed line).
+#: ``tests/unit/test_system_status_action_codes.py`` pins the shape, and
+#: ``apps/web/scripts/check-settings-actions.mjs`` pins code -> copy.
+SYSTEM_STATUS_ACTION_CODES: tuple[str, ...] = (
+    "configure_model_provider",
+    "use_postgres_pgvector",
+    "enable_embedding_provider",
+    "install_missing_kali_tools",
+    "create_task_then_validate",
+)
+
+
 def _system_status_recommended_actions(
     *,
     model_configured: bool,
@@ -14309,15 +14325,15 @@ def _system_status_recommended_actions(
 ) -> list[str]:
     actions: list[str] = []
     if not model_configured:
-        actions.append("Configure a model provider and API key from Settings before real LLM execution.")
+        actions.append("configure_model_provider")
     if not database_configured:
-        actions.append("Use PostgreSQL/pgvector for persistent Kali validation; in-memory mode is only for local smoke checks.")
+        actions.append("use_postgres_pgvector")
     if not embedding_configured:
-        actions.append("Enable an embedding provider such as Ollama bge-m3 or an OpenAI-compatible embedding route before production RAG.")
+        actions.append("enable_embedding_provider")
     if missing_tool_count:
-        actions.append("Install or add missing native Kali tools to PATH, then refresh Tool Runtime status.")
+        actions.append("install_missing_kali_tools")
     if not actions:
-        actions.append("Create an Agent task from the cockpit, then validate engagement readiness.")
+        actions.append("create_task_then_validate")
     return actions
 
 def _install_hint_for_system_tool(binary: str) -> str:

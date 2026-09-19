@@ -2,6 +2,7 @@ import type { Localizer } from "../../i18n";
 import type { ModelAgentRole, RoleModelProviderStatus } from "../../types";
 
 import { providerLabel } from "../../product/model-route";
+import { SETTINGS_ACTION_LABELS } from "./settings-action-codes";
 
 export type ProductProviderPreset = {
   provider: string;
@@ -270,15 +271,16 @@ export function shortStatusLabel(value: string | null | undefined, L: Localizer)
 }
 
 export function settingsActionLabel(value: string, L: Localizer) {
-  if (/Configure a model provider and API key/i.test(value)) return L("settings.action.configureModel");
-  if (/PostgreSQL\/pgvector/i.test(value)) return L("settings.action.postgres");
-  if (/embedding provider/i.test(value) || /bge-m3/i.test(value)) return L("settings.action.embedding");
-  // The "everything checks out" line: the only recommendation the backend writes when no
-  // check failed, and the one that had no rule -- so a Chinese console carried the English
-  // sentence verbatim.
-  if (/Create an Agent task from the cockpit/i.test(value)) {
-    return L("settings.action.createTaskThenValidate");
-  }
+  // A code from the producer wins over any sentence rule: the platform's own next-step
+  // codes are a closed set with copy of their own, and matching them by pattern would put
+  // the reader's language behind a regex again.
+  const code = String(value || "").trim().toLowerCase();
+  const codeKey = SETTINGS_ACTION_LABELS[code];
+  if (codeKey) return L(codeKey);
+  // The five system-status recommendations are codes now (see the table above), so their
+  // sentence rules are gone rather than kept as a second way to say the same thing.  What
+  // remains below are the producers that still write a sentence: runtime-config validation
+  // (LiteLLM, provider route, recorded fixture) and deployment/readiness remediation.
   if (/litellm_dependency_unavailable_using_compatible_backend/i.test(value)) return L("settings.action.litellmFallback");
   if (/litellm_dependency_unavailable/i.test(value)) return L("settings.action.litellmMissing");
   if (/LiteLLM backend selected but the Python package is not importable/i.test(value)) return L("settings.action.litellmMissing");
