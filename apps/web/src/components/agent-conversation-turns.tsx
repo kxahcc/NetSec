@@ -96,6 +96,25 @@ import {
   type StepChainEntry,
 } from "./agent-conversation-parts";
 
+/**
+ * A task the agent will not drive again: finished, cancelled or failed.
+ *
+ * One predicate for every surface that answers "what next".  The current-task card and the
+ * session activity card each decided this on their own, and only the first one learned the
+ * lesson: on a cancelled session the second kept printing the fallback for an internal
+ * English sentence -- "continue the agent execution for the current phase" -- directly above
+ * "This run has finished; nothing is waiting on you" (measured 2026-09-19 on a cancelled
+ * session in the browser).
+ *
+ * A task that still needs the operator (`waiting_user`) is deliberately *not* finished here:
+ * whatever genuinely still needs a person keeps its place.
+ */
+export function isRunFinished(status: string): boolean {
+  return ["completed", "succeeded", "cancelled", "canceled", "failed"].includes(
+    String(status || "").trim().toLowerCase(),
+  );
+}
+
 export interface EvidenceVerificationView {
   total: number;
   recordMismatch: number;

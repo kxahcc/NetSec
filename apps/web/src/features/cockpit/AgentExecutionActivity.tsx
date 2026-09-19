@@ -212,9 +212,13 @@ export function AgentExecutionActivity({
       children: compact(
         waitingForUser
           ? L("cockpit.activity.waitingUserDetail")
-          : cockpit?.next_action || task?.next_action
-            ? nextActionLabel(String(cockpit?.next_action || task?.next_action), L)
-            : L("generated.waitingForTheAgentToProposeTheNextStep"),
+          : failed || completed
+            ? L("generated.runFinishedNothingToDo")
+            : paused
+              ? L("cockpit.activity.pausedDetail")
+              : cockpit?.next_action || task?.next_action
+                ? nextActionLabel(String(cockpit?.next_action || task?.next_action), L)
+                : L("generated.waitingForTheAgentToProposeTheNextStep"),
         120,
       ),
     },

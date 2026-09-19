@@ -2,7 +2,7 @@ import { DeploymentUnitOutlined, ReloadOutlined } from "@ant-design/icons";
 import { Button } from "antd";
 
 import { Badge, Empty } from "../../components/ui";
-import { cleanText, journeyStageIndex, nextActionLabel, phaseLabel, roleLabel, statusLabel } from "../../components/agent-conversation-utils";
+import { cleanText, isRunFinished, journeyStageIndex, nextActionLabel, phaseLabel, roleLabel, statusLabel } from "../../components/agent-conversation-utils";
 import { compact, runtimeTaskTone } from "../../ui-format";
 import type {
   AgentRuntimeSession,
@@ -86,7 +86,7 @@ export function CurrentTaskCard({
   // knows the run is over, so a completed task still showed an instruction to follow --
   // the sync anomaly the reviewer hit.  Something that still needs the operator
   // (`attentionSummary`) keeps its place; everything else ends.
-  const finished = ["completed", "cancelled", "failed"].includes(String(status || "").toLowerCase());
+  const finished = isRunFinished(status);
   const nextAction = modelConfigured
     ? nextActionLabel(
         attentionSummary ||
