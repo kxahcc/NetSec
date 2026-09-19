@@ -1200,6 +1200,7 @@ def _ingest_channel_registrations(
     decided_at: str,
     evidence_targets: Mapping[str, str] | None = None,
     node_id: str = "",
+    claim_aliases: Mapping[str, str] | None = None,
 ) -> None:
     """Record every claim this payload opened or declared, short of a verdict.
 
@@ -1218,6 +1219,9 @@ def _ingest_channel_registrations(
         claim_id = str(registration.get("claim_id") or "").strip()
         if not claim_id:
             continue
+        # The opening and the verdict have to land on the same record even when the
+        # payload opened the claim under one id and judged it under the other.
+        claim_id = (claim_aliases or {}).get(claim_id, claim_id)
         status = str(registration.get("status") or STATUS_NOT_ATTEMPTED).strip()
         previous = ledger.records.get(claim_id)
         if previous is not None and not is_registration_source(previous.source):
@@ -1294,6 +1298,55 @@ def _declared_classes_across_events(events: Sequence[Any]) -> dict[str, dict[str
     return merged
 
 
+def _claim_id_aliases_across_events(events: Sequence[Any]) -> dict[str, str]:
+    """One channel, one name: the ids a declared claim object gives the same claim.
+
+    A host node names its channels twice -- the ref the platform opened them under
+    (``web_existence:setup-php-200``) and the candidate/finding id the node's verdict
+    cites (``candidate:asm-technology-94247a25f524``) -- and the payload declares both on
+    one object: ``{"id": "web_existence:setup-php-200", "channel_finding_id":
+    "candidate:asm-technology-94247a25f524"}``.  Keyed by the opening's id, the verdict
+    lands on a second record, and the ledger then reads "nine channels opened and never
+    judged" about nine channels the same node had just judged (measured on the first full
+    acceptance run).  The mapping the payload already carries is the fix; no id is
+    invented here.
+    """
+
+    aliases: dict[str, str] = {}
+    for event in events or ():
+        body = _event_body(event)
+        if not body:
+            continue
+        metadata = body.get("metadata") if isinstance(body.get("metadata"), Mapping) else {}
+        for holder in (body, metadata):
+            for item in holder.get("declared_claim_objects") or ():
+                if not isinstance(item, Mapping):
+                    continue
+                ids = [
+                    str(item.get(key) or "").strip()
+                    for key in (
+                        "id",
+                        "claim_id",
+                        "channel_id",
+                        "channel_finding_id",
+                        "finding_id",
+                        "ref",
+                    )
+                ]
+                ids = [value for value in ids if value]
+                if len(ids) < 2:
+                    continue
+                # The id the verdict cites wins: that is the name the operator's channel
+                # board shows, and the declaration already said the two are one claim.
+                canonical = str(item.get("channel_finding_id") or item.get("id") or ids[0]).strip()
+                if not canonical:
+                    continue
+                for value in ids:
+                    if value != canonical:
+                        aliases.setdefault(value, canonical)
+    return aliases
+
+
 def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
     """Build the ledger from recorded run events (read-only, deterministic)."""
 
@@ -1304,6 +1357,7 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
     # class only from the turn that happened to write the verdict is how an
     # accepted finding could be filed as an observation.
     declared_classes = _declared_classes_across_events(events)
+    claim_aliases = _claim_id_aliases_across_events(events)
     # F36②: the target each evidence record was bound to.  Read once, over the whole
     # stream, so a verdict written before its evidence sync still gets the binding.
     evidence_targets = _evidence_target_index(events)
@@ -1357,6 +1411,7 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
             decided_at=decided_at,
             evidence_targets=evidence_targets,
             node_id=node_id,
+            claim_aliases=claim_aliases,
         )
         # Judge-node verdicts ride in the same list: they are this run's
         # judgements (see ``judge_node_judgements``), so they get the same
@@ -1372,6 +1427,7 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
                     ledger.skipped_entry_count += 1
                     continue
                 claim_id = claim_id_for(raw, task_id=task_id)
+                claim_id = claim_aliases.get(claim_id, claim_id)
                 previous = ledger.records.get(claim_id)
                 record = _record_from_item(
                     raw,

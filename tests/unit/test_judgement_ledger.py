@@ -1015,3 +1015,58 @@ def test_a_sentence_filed_under_missing_stays_one_gap() -> None:
     record = ledger.records["finding_missing_one"]
     assert sentence in record.missing
     assert not any(len(entry) == 1 for entry in record.missing)
+
+
+def test_one_channel_keeps_one_name_when_the_payload_declares_both() -> None:
+    """The opening and the verdict must land on one record.
+
+    Measured on the first full acceptance run: the ``web_existence_validation`` node opened
+    nine channels under platform-derived refs (``web_existence:setup-php-200``) and judged
+    the same nine under the ids its verdicts cite (``candidate:asm-*``), declaring the
+    mapping on one object.  Keyed by the opening's id alone, the ledger read "13 channels,
+    11 never judged" about channels the same node had just judged.
+    """
+
+    declared = {
+        "metadata": {
+            "web_existence_refs": ["web_existence:setup-php-200"],
+            "declared_claim_objects": [
+                {
+                    "id": "web_existence:setup-php-200",
+                    "channel_finding_id": "candidate:asm-technology-94247a25f524",
+                    "url": "http://h/setup.php",
+                    "method": "GET",
+                }
+            ],
+        },
+        "task_id": "task-host",
+    }
+    ledger = ledger_from_events(
+        (
+            _Event("agent_runtime.tool_loop_turn_recorded", declared),
+            _Event(
+                "agent_runtime.tool_loop_turn_recorded",
+                {
+                    "task_id": "task-host",
+                    "metadata": {
+                        "declared_claim_objects": declared["metadata"]["declared_claim_objects"],
+                        "evidence_judgements": [
+                            {
+                                "claim_id": "candidate:asm-technology-94247a25f524",
+                                "class": "security_misconfiguration",
+                                "target": "http://h/setup.php",
+                                "status": "inconclusive",
+                                "missing": ["a second look"],
+                                "evidence_refs": ["ev_1"],
+                            }
+                        ],
+                    },
+                },
+            ),
+        )
+    )
+
+    assert "web_existence:setup-php-200" not in ledger.records
+    record = ledger.records["candidate:asm-technology-94247a25f524"]
+    assert record.status != STATUS_NOT_ATTEMPTED, "the verdict must not be lost behind the opening"
+    assert summarize(ledger)["registered_unjudged_claim_count"] == 0
