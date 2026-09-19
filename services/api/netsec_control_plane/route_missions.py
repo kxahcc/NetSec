@@ -28,7 +28,13 @@ from .reporting import (
     EngagementReportResponse,
     markdown_report_filename,
 )
-from .report_export import export_filename, findings_csv, findings_for_level, markdown_export
+from .report_export import (
+    export_filename,
+    findings_csv,
+    findings_for_level,
+    markdown_export,
+    missing_narrative_notice,
+)
 from .report_pdf import ReportPdfUnavailable, pdf_for_report
 from .app_helpers import (
     _engagement_skill_selection,
@@ -256,9 +262,9 @@ def register_missions_routes(
             report_kind=kind,
         )
         report = _resolve_report_view(live, view=view)
-        from .app import _sections_markdown_fallback  # noqa: PLC0415 - app imports this router
-
-        body = markdown_export(report, fallback=_sections_markdown_fallback(report))
+        # No model body means no deliverable; the notice says so instead of assembling one
+        # (review 16 §7.20).
+        body = markdown_export(report, fallback=missing_narrative_notice(report, language=language))
         try:
             payload = pdf_for_report(
                 report,
@@ -349,9 +355,7 @@ def register_missions_routes(
             report_kind=kind,
         )
         report = _resolve_report_view(live, view=effective_view)
-        from .app import _sections_markdown_fallback  # noqa: PLC0415 - app imports this router
-
-        markdown = markdown_export(report, fallback=_sections_markdown_fallback(report))
+        markdown = markdown_export(report, fallback=missing_narrative_notice(report, language=language))
         if not markdown.strip():
             raise ContractViolation("report markdown export is empty: no report content is available yet")
         return PlainTextResponse(

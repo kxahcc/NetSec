@@ -2026,164 +2026,6 @@ def _workspace_state_readable(workspace: dict[str, Any], *, include_details: boo
         ]
     return readable
 
-def _audit_markdown_fallback(report: EngagementReportResponse) -> str:
-    """Deterministic mature audit fallback using the durable audit sections.
-
-    The generic section dump is intentionally not used here because it
-    produces raw English/execution-timeline headings when the LLM audit
-    generation fails. This branch renders the same required headings as the
-    audit prompt: process overview, timeline, model/cost, tool statistics,
-    evidence/artifacts, Host run records, and agent/audit events.
-    """
-    zh = report.response_language == "zh-CN"
-    labels = {
-        "process_overview": "过程概述" if zh else "Process Overview",
-        "timeline": "执行时间线" if zh else "Execution Timeline",
-        "model_cost": "模型与成本" if zh else "Model & Cost",
-        "tool_stats": "工具调用统计" if zh else "Tool Usage Statistics",
-        "evidence_artifacts": "证据与产物" if zh else "Evidence & Artifacts",
-        "host_runs": "Host 运行记录" if zh else "Host Run Records",
-        "agent_actions": "Agent 动作与审计事件" if zh else "Agent Actions & Audit Events",
-    }
-    sections = {section.section_id: section for section in report.sections}
-    metrics = report.metrics
-
-    def _items(section_id: str) -> list[dict[str, Any]]:
-        section = sections.get(section_id)
-        return [dict(item) for item in (section.items if section else ())]
-
-    def _table(headers: tuple[str, ...], rows: list[tuple[str, ...]]) -> list[str]:
-        if not rows:
-            return ["-"]
-        out = ["| " + " | ".join(headers) + " |", "| " + " | ".join("---" for _ in headers) + " |"]
-        for row in rows:
-            out.append("| " + " | ".join(str(value or "-") for value in row) + " |")
-        return out
-
-    process_stats = _items("process_stats")
-    host_runs = _items("host_runs")
-    tool_runtime = _items("host_tool_runtime")
-    evidence_syncs = _items("host_evidence")
-    agent_actions = _items("agent_actions")
-    timeline = _items("process_timeline")
-
-    total_model_calls = sum(int(item.get("model_call_count") or 0) for item in process_stats)
-    total_tool_calls = sum(int(item.get("tool_call_count") or 0) for item in process_stats)
-    total_tokens = sum(int(item.get("total_tokens") or 0) for item in process_stats)
-    uncached_tokens = sum(int(item.get("uncached_prompt_tokens") or 0) for item in process_stats)
-
-    overview = (
-        f"本次任务共执行 {int(metrics.get('host_run_count') or 0)} 次 Host 运行，"
-        f"确认发现 {int(metrics.get('host_validation_finding_count') or 0)} 条；"
-        f"记录证据引用 {int(metrics.get('evidence_ref_count') or 0)} 条，"
-        f"过程事件 {int(metrics.get('event_count') or 0)} 条。\n\n"
-        f"模型调用约 {total_model_calls} 次，工具调用约 {total_tool_calls} 次；"
-        f"token 总量约 {total_tokens}，未命中 token 约 {uncached_tokens}。"
-        if zh else
-        f"This engagement executed {int(metrics.get('host_run_count') or 0)} Host run(s) "
-        f"with {int(metrics.get('host_validation_finding_count') or 0)} confirmed finding(s); "
-        f"{int(metrics.get('evidence_ref_count') or 0)} evidence reference(s) and "
-        f"{int(metrics.get('event_count') or 0)} process event(s).\n\n"
-        f"About {total_model_calls} model call(s), {total_tool_calls} tool call(s), "
-        f"{total_tokens} total token(s), {uncached_tokens} uncached token(s)."
-    )
-
-    timeline_rows = [
-        (
-            str(item.get("阶段") or ""),
-            str(item.get("推进次数") or ""),
-            str(item.get("状态分布") or ""),
-            str(item.get("起止") or ""),
-            str(item.get("耗时") or ""),
-        )
-        for item in timeline[:40]
-    ]
-    model_rows = [
-        (
-            str(item.get("stage") or ""),
-            str(item.get("model_call_count") or 0),
-            f"{int(item.get('completed_calls') or 0)}/{int(item.get('failed_calls') or 0)}",
-            str(item.get("total_tokens") or 0),
-            str(item.get("cached_prompt_tokens") or 0),
-            str(item.get("uncached_prompt_tokens") or 0),
-            str(item.get("tool_call_count") or 0),
-        )
-        for item in process_stats
-    ]
-    tool_rows: list[tuple[str, ...]] = []
-    for item in tool_runtime:
-        tool_rows.append((
-            str(item.get("run_id") or ""),
-            str(item.get("registered_native_tool_count") or 0),
-            str(item.get("missing_native_tool_count") or 0),
-            str(item.get("gated_native_tool_count") or 0),
-            str(item.get("external_mcp_tool_count") or 0),
-            "、".join(str(tool) for tool in (item.get("top_native_tools") or [])[:8]),
-        ))
-    evidence_rows = [
-        (
-            str(item.get("run_id") or ""),
-            str(item.get("artifact_count") or 0),
-            str(item.get("evidence_ref_count") or 0),
-            str(item.get("checkpoint_count") or 0),
-            "是" if item.get("snapshot_ok") else "否" if zh else "yes" if item.get("snapshot_ok") else "no",
-            str(item.get("latest_recap_at") or ""),
-        )
-        for item in evidence_syncs
-    ]
-    host_rows = [
-        (
-            str(item.get("run_id") or ""),
-            str(item.get("status") or ""),
-            str(item.get("target") or ""),
-            str(item.get("llm_total_tokens") or 0),
-            str(item.get("evidence_sync_count") or 0),
-        )
-        for item in host_runs
-    ]
-    action_rows = [
-        (
-            str(item.get("action_type") or ""),
-            str(item.get("status") or ""),
-            str(item.get("risk") or ""),
-            str(item.get("operator_action") or "")[:160],
-        )
-        for item in agent_actions[:40]
-    ]
-
-    lines = [
-        f"# {report.title}",
-        "",
-        f"## {labels['process_overview']}",
-        "",
-        overview,
-        "",
-        f"## {labels['timeline']}",
-        "",
-        *_table(("阶段" if zh else "Stage", "推进次数" if zh else "Count", "状态分布" if zh else "Statuses", "起止" if zh else "Start/End", "耗时" if zh else "Duration"), timeline_rows),
-        "",
-        f"## {labels['model_cost']}",
-        "",
-        *_table(("阶段" if zh else "Stage", "模型调用" if zh else "Model Calls", "完成/失败" if zh else "Done/Failed", "Token 总量" if zh else "Total Tokens", "缓存 Token" if zh else "Cached Tokens", "未命中 Token" if zh else "Uncached Tokens", "工具调用" if zh else "Tool Calls"), model_rows),
-        "",
-        f"## {labels['tool_stats']}",
-        "",
-        *_table(("run_id", "原生工具" if zh else "Native", "缺失" if zh else "Missing", "门控" if zh else "Gated", "外部 MCP" if zh else "External MCP", "高频工具" if zh else "Top Tools"), tool_rows),
-        "",
-        f"## {labels['evidence_artifacts']}",
-        "",
-        *_table(("run_id", "产物数" if zh else "Artifacts", "证据引用数" if zh else "Evidence Refs", "检查点数" if zh else "Checkpoints", "快照正常" if zh else "Snapshot OK", "最近同步" if zh else "Last Sync"), evidence_rows),
-        "",
-        f"## {labels['host_runs']}",
-        "",
-        *_table(("run_id", "状态" if zh else "Status", "目标" if zh else "Target", "Token 总量" if zh else "Tokens", "证据同步数" if zh else "Evidence Syncs"), host_rows),
-        "",
-        f"## {labels['agent_actions']}",
-        "",
-        *_table(("动作" if zh else "Action", "状态" if zh else "Status", "风险" if zh else "Risk", "操作建议" if zh else "Operator Action"), action_rows),
-    ]
-    return "\n".join(lines).strip()
-
 def _report_with_full_markdown(report: EngagementReportResponse, markdown: str) -> EngagementReportResponse:
     # The document's title and executive summary are platform facts: they come
     # from the scope snapshot, not from prose.  This function used to *derive*
@@ -7331,63 +7173,6 @@ def _readable_audit_dossier(dossier: dict[str, Any]) -> dict[str, Any]:
             include_details=True,
         ),
     }
-
-
-def _sections_markdown_fallback(report: EngagementReportResponse) -> str:
-    if report.report_kind == "audit":
-        return _audit_markdown_fallback(report)
-    """Deterministic Chinese markdown from the structured live sections.
-
-    Used when the Report Writer LLM generation fails (observed: large
-    dossiers make DeepSeek emit the audit layout for the results report or
-    hang).  The fallback is fact-only -- every confirmed/candidate finding,
-    PoC, repro, evidence and remediation comes from the durable sections --
-    so the report is complete even without LLM narrative."""
-    zh = report.response_language == "zh-CN"
-    lines: list[str] = []
-    title = report.title or ("安全评估报告" if zh else "Security assessment report")
-    lines.append(f"# {title}")
-    lines.append("")
-    for section in report.sections:
-        lines.append(f"## {section.title}")
-        if section.summary:
-            lines.append("")
-            lines.append(section.summary)
-        lines.append("")
-        for item in section.items:
-            if section.section_id in {"scope", "assets", "web_surface", "summary"}:
-                if isinstance(item, dict):
-                    for key, value in item.items():
-                        if value not in (None, "", (), []):
-                            lines.append(f"- **{key}**：{value}")
-            elif section.section_id == "vulnerability_findings":
-                title_value = str(item.get("title") or "")
-                lines.append(f"### {title_value}")
-                lines.append("")
-                for key, label in (
-                    ("risk_level", "风险等级"),
-                    ("category", "类别"),
-                    ("cwe", "CWE"),
-                    ("target", "目标"),
-                    ("param", "参数"),
-                    ("method", "方法"),
-                    ("description", "影响/描述"),
-                    ("poc", "PoC"),
-                    ("repro", "复现"),
-                    ("evidence_ids", "证据"),
-                    ("remediation", "修复建议"),
-                ):
-                    value = item.get(key)
-                    if value not in (None, "", (), []):
-                        lines.append(f"- **{label}**：{value}")
-                lines.append("")
-            elif isinstance(item, dict):
-                for key, value in item.items():
-                    if value not in (None, "", (), []):
-                        lines.append(f"- **{key}**：{value}")
-        if lines and lines[-1] != "":
-            lines.append("")
-    return "\n".join(lines).replace("\n{3,}", "\n\n").strip()
 
 
 def _runtime_session_fork_source_task(
@@ -12568,53 +12353,68 @@ def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenera
     except Exception as exc:  # noqa: BLE001
         print(f"[report-writer] audit LLM generation failed: {type(exc).__name__}: {exc}", flush=True)
         audit_note = "Report Writer deterministic fallback (audit LLM generation failed); fact-only structured report."
-    # Deterministic fact-only fallback so a failed kind never blocks the
-    # other kind or leaves an empty/incorrect draft.
-    results_markdown = results_markdown or _sections_markdown_fallback(results_report)
-    audit_markdown = audit_markdown or _sections_markdown_fallback(audit_report)
-
-    results_report = _report_with_full_markdown(results_report, results_markdown)
-    audit_report = _report_with_full_markdown(audit_report, audit_markdown)
-    results_draft = _create_persisted_report_draft(
-        results_report,
-        actor_id=actor_id,
-        note=results_note,
-        attach_narrative=False,
-        active_model_config_store=runtime.active_model_config_store,
-        active_settings=runtime.active_settings,
-        active_store=runtime.active_store,
-    )
-    audit_draft = _create_persisted_report_draft(
-        audit_report,
-        actor_id=actor_id,
-        note=audit_note,
-        attach_narrative=False,
-        active_model_config_store=runtime.active_model_config_store,
-        active_settings=runtime.active_settings,
-        active_store=runtime.active_store,
-    )
+    # A kind whose model call produced nothing persists **nothing**.  A report body is the
+    # model's (review 16 §7.20): the platform has no body to fall back to, and the old
+    # deterministic fallback persisted a platform-assembled file, which made a template the
+    # deliverable.  The failure is recorded below and the operator's honest state is "no report
+    # yet" -- which the console and the export both say.
+    results_draft = audit_draft = None
+    if results_markdown.strip():
+        results_report = _report_with_full_markdown(results_report, results_markdown)
+        results_draft = _create_persisted_report_draft(
+            results_report,
+            actor_id=actor_id,
+            note=results_note,
+            attach_narrative=False,
+            active_model_config_store=runtime.active_model_config_store,
+            active_settings=runtime.active_settings,
+            active_store=runtime.active_store,
+        )
+    else:
+        print(
+            f"[report-writer] no model-authored results report for {engagement_id}; nothing persisted",
+            flush=True,
+        )
+    if audit_markdown.strip():
+        audit_report = _report_with_full_markdown(audit_report, audit_markdown)
+        audit_draft = _create_persisted_report_draft(
+            audit_report,
+            actor_id=actor_id,
+            note=audit_note,
+            attach_narrative=False,
+            active_model_config_store=runtime.active_model_config_store,
+            active_settings=runtime.active_settings,
+            active_store=runtime.active_store,
+        )
+    else:
+        print(
+            f"[report-writer] no model-authored audit report for {engagement_id}; nothing persisted",
+            flush=True,
+        )
     # Archive the daemon's deterministic en-US template families now that
     # mature LLM drafts exist in the UI-language families.  The template
     # families would otherwise keep an open draft visible next to the
     # mature report (and 100+ old revisions in the Web list).
-    _supersede_legacy_template_revisions(
-        engagement_id=engagement_id,
-        mission_id="",
-        conversation_id="",
-        mature_document_id=results_draft.document_id,
-        superseded_by=results_draft.report_id,
-        actor_id=actor_id,
-        active_store=runtime.active_store,
-    )
-    _supersede_legacy_template_revisions(
-        engagement_id=engagement_id,
-        mission_id="",
-        conversation_id="",
-        mature_document_id=audit_draft.document_id,
-        superseded_by=audit_draft.report_id,
-        actor_id=actor_id,
-        active_store=runtime.active_store,
-    )
+    if results_draft is not None:
+        _supersede_legacy_template_revisions(
+            engagement_id=engagement_id,
+            mission_id="",
+            conversation_id="",
+            mature_document_id=results_draft.document_id,
+            superseded_by=results_draft.report_id,
+            actor_id=actor_id,
+            active_store=runtime.active_store,
+        )
+    if audit_draft is not None:
+        _supersede_legacy_template_revisions(
+            engagement_id=engagement_id,
+            mission_id="",
+            conversation_id="",
+            mature_document_id=audit_draft.document_id,
+            superseded_by=audit_draft.report_id,
+            actor_id=actor_id,
+            active_store=runtime.active_store,
+        )
     mission_report_ids: list[dict[str, Any]] = []
     try:
         projection = current_mission_projection(engagement_id, runtime=runtime)
@@ -12638,46 +12438,62 @@ def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenera
                 response_language=response_language,
                 report_kind="audit", runtime=runtime
             )
+            # Same rule as the project level: no model body, nothing persisted for that kind.
             mission_results_md = _report_writer_full_markdown(provider, mission_dossier, "results", response_language=response_language)
             mission_audit_md = _report_writer_full_markdown(provider, mission_dossier, "audit", response_language=response_language)
-            mission_results = _report_with_full_markdown(mission_results, mission_results_md)
-            mission_audit = _report_with_full_markdown(mission_audit, mission_audit_md)
-            mission_results_draft = _create_persisted_report_draft(
-                mission_results,
-                actor_id=actor_id,
-                note="Report Writer Agent generated full mission results report (LLM).",
-                attach_narrative=False,
-                active_model_config_store=runtime.active_model_config_store,
-                active_settings=runtime.active_settings,
-                active_store=runtime.active_store,
-            )
-            mission_audit_draft = _create_persisted_report_draft(
-                mission_audit,
-                actor_id=actor_id,
-                note="Report Writer Agent generated full mission audit report (LLM).",
-                attach_narrative=False,
-                active_model_config_store=runtime.active_model_config_store,
-                active_settings=runtime.active_settings,
-                active_store=runtime.active_store,
-            )
-            _supersede_legacy_template_revisions(
-                engagement_id=engagement_id,
-                mission_id=mission_id,
-                conversation_id=str(getattr(mission_results, "conversation_id", "") or ""),
-                mature_document_id=mission_results_draft.document_id,
-                superseded_by=mission_results_draft.report_id,
-                actor_id=actor_id,
-                active_store=runtime.active_store,
-            )
-            _supersede_legacy_template_revisions(
-                engagement_id=engagement_id,
-                mission_id=mission_id,
-                conversation_id=str(getattr(mission_audit, "conversation_id", "") or ""),
-                mature_document_id=mission_audit_draft.document_id,
-                superseded_by=mission_audit_draft.report_id,
-                actor_id=actor_id,
-                active_store=runtime.active_store,
-            )
+            mission_results_draft = mission_audit_draft = None
+            if mission_results_md.strip():
+                mission_results = _report_with_full_markdown(mission_results, mission_results_md)
+                mission_results_draft = _create_persisted_report_draft(
+                    mission_results,
+                    actor_id=actor_id,
+                    note="Report Writer Agent generated full mission results report (LLM).",
+                    attach_narrative=False,
+                    active_model_config_store=runtime.active_model_config_store,
+                    active_settings=runtime.active_settings,
+                    active_store=runtime.active_store,
+                )
+            else:
+                print(
+                    f"[report-writer] no model-authored mission results report for {mission_id}; nothing persisted",
+                    flush=True,
+                )
+            if mission_audit_md.strip():
+                mission_audit = _report_with_full_markdown(mission_audit, mission_audit_md)
+                mission_audit_draft = _create_persisted_report_draft(
+                    mission_audit,
+                    actor_id=actor_id,
+                    note="Report Writer Agent generated full mission audit report (LLM).",
+                    attach_narrative=False,
+                    active_model_config_store=runtime.active_model_config_store,
+                    active_settings=runtime.active_settings,
+                    active_store=runtime.active_store,
+                )
+            else:
+                print(
+                    f"[report-writer] no model-authored mission audit report for {mission_id}; nothing persisted",
+                    flush=True,
+                )
+            if mission_results_draft is not None:
+                _supersede_legacy_template_revisions(
+                    engagement_id=engagement_id,
+                    mission_id=mission_id,
+                    conversation_id=str(getattr(mission_results, "conversation_id", "") or ""),
+                    mature_document_id=mission_results_draft.document_id,
+                    superseded_by=mission_results_draft.report_id,
+                    actor_id=actor_id,
+                    active_store=runtime.active_store,
+                )
+            if mission_audit_draft is not None:
+                _supersede_legacy_template_revisions(
+                    engagement_id=engagement_id,
+                    mission_id=mission_id,
+                    conversation_id=str(getattr(mission_audit, "conversation_id", "") or ""),
+                    mature_document_id=mission_audit_draft.document_id,
+                    superseded_by=mission_audit_draft.report_id,
+                    actor_id=actor_id,
+                    active_store=runtime.active_store,
+                )
             _remember_mission_report_scope(
                 mission_id,
                 mission_results.engagement_id,
@@ -12687,8 +12503,12 @@ def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenera
                 {
                     "mission_id": mission_id,
                     "mission_type": str(getattr(mission, "mission_type", "") or ""),
-                    "results_report_id": mission_results_draft.report_id,
-                    "audit_report_id": mission_audit_draft.report_id,
+                    "results_report_id": (
+                        mission_results_draft.report_id if mission_results_draft is not None else ""
+                    ),
+                    "audit_report_id": (
+                        mission_audit_draft.report_id if mission_audit_draft is not None else ""
+                    ),
                 }
             )
         except Exception as exc:  # noqa: BLE001 - one mission failure must not drop the project reports
@@ -12699,8 +12519,10 @@ def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenera
         actor=actor_id,
         payload={
             "schema_version": "netsec.report_writer/3",
-            "results_report_id": results_draft.report_id,
-            "audit_report_id": audit_draft.report_id,
+            # Empty means "the model produced no body for this kind", which is a fact the reader
+            # has to be able to see: nothing was persisted and the export will say so.
+            "results_report_id": results_draft.report_id if results_draft is not None else "",
+            "audit_report_id": audit_draft.report_id if audit_draft is not None else "",
             "mission_report_ids": mission_report_ids,
             "language": response_language,
         },
@@ -12708,8 +12530,8 @@ def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenera
     return {
         "status": "completed",
         "engagement_id": engagement_id,
-        "results_report_id": results_draft.report_id,
-        "audit_report_id": audit_draft.report_id,
+        "results_report_id": results_draft.report_id if results_draft is not None else "",
+        "audit_report_id": audit_draft.report_id if audit_draft is not None else "",
         "mission_report_ids": mission_report_ids,
     }
 
