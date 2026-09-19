@@ -2327,6 +2327,9 @@ export function AssetsPage({
         })}
         description={L("generated.asmCorrelationEyebrow")}
       >
+        {/* What this block answers, in the panel rather than behind the ⓘ: the operator
+            asked for each mapping block to say which question it answers. */}
+        <p className="muted">{L("assets.hint.correlations")}</p>
         {correlations &&
         (correlations.clusters.length || correlations.candidate_paths.length || correlations.attack_paths.length) ? (
           <>
@@ -2551,6 +2554,7 @@ export function AssetsPage({
         meta={L("generated.webAssessmentMeta", { findings: findingCount, services: observations.length })}
         description={L("generated.surfaceEyebrow")}
       >
+        <p className="muted">{L("assets.hint.webAssessment")}</p>
         {webAssessment?.assessment_present || lastWebProbe ? (
           <Stage1ResultDetails
             status={flowState?.ready_for_handoff ? "handoff_ready" : "running"}
@@ -2592,6 +2596,7 @@ export function AssetsPage({
         span="span-12"
         className="asset-technology-panel"
       >
+        <p className="muted">{L("assets.hint.technology")}</p>
         <div className="surface-signal-strip">
           <div className="surface-signal">
             <span>{L("generated.webService")}</span>

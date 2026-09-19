@@ -174,6 +174,9 @@ export function AsmDepthPanel({
 
   return (
     <Panel title={L("asmDepth.title")} eyebrow={L("asmDepth.eyebrow")} span="span-12">
+      {/* The block's question, visible: how far the mapping got, what each rung's
+          criterion is, and which step has no evidence yet. */}
+      <p className="muted">{L("assets.hint.asmDepth")}</p>
       <div className="asm-stat-grid">
         <div className="asm-stat">
           <span className="asm-stat-label">{L("asmDepth.intensity")}</span>
