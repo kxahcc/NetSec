@@ -235,3 +235,76 @@ def test_a_finding_that_forgot_its_verdict_is_still_illegal() -> None:
 
     assert summary["dialect_by_field"]["status"]["missing"] == 1
     assert summary["dialect_rows_illegal"] == 1
+
+
+def test_the_class_value_is_read_even_when_the_key_is_the_contract_spelling() -> None:
+    """The key rate answers "did the model use our keys", not "did it use our classes".
+
+    Measured on the first full acceptance run: ``class normalization=0.04`` read as "the
+    model rarely speaks our classes" while it actually meant "the model nearly always used
+    the key ``class``".  The same rows carried 131 alias spellings and one class the
+    vocabulary has never heard of, and none of that was visible.
+    """
+
+    summary = summarize_dialect(
+        [
+            _turn(
+                [
+                {
+                    "channel_id": "ch-1",
+                    "class": "information_disclosure",
+                    "status": "accepted",
+                    "evidence": ["ev_1"],
+                },
+                {
+                    "channel_id": "ch-2",
+                    "class": "totally_new_class",
+                    "status": "accepted",
+                    "evidence": ["ev_2"],
+                },
+                {
+                    "channel_id": "ch-3",
+                    "class": "technology",
+                    "status": "observed",
+                    "evidence": ["ev_3"],
+                },
+                ]
+            )
+        ]
+    )
+
+    values = summary["dialect_class_values"]
+    assert values["alias"] == 1  # information_disclosure is info_disclosure
+    assert values["custom"] == 1  # kept as written, and named
+    assert values["surface"] == 1  # technology is a surface fact, not a class
+    assert summary["dialect_class_canonical_tokens"]["info_disclosure"]["alias"] == 1
+
+
+def test_a_verdict_that_inherits_its_class_is_not_counted_as_unclassed() -> None:
+    """The identity carries the class; a verdict does not have to restate it."""
+
+    summary = summarize_dialect(
+        [
+            _Event(
+                {
+                    "metadata": {
+                        "agent_hypotheses": [
+                            {"claim_id": "ch-1", "category": "information_disclosure"}
+                        ]
+                    }
+                }
+            ),
+            _turn(
+                [
+                    {
+                        "channel_id": "ch-1",
+                        "status": "accepted",
+                        "evidence": ["ev_1"],
+                    }
+                ]
+            ),
+        ]
+    )
+
+    assert summary["dialect_class_values"]["missing"] == 0
+    assert summary["dialect_class_canonical_tokens"]["info_disclosure"]["alias"] == 1

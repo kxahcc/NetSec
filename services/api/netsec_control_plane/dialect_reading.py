@@ -17,6 +17,17 @@ This module counts, per field and per row:
 status).  Rows like that already go through the bounded contract retry with the
 model's own previous output attached -- the retry lane is the fix, this
 reading is how often it is needed.
+
+The per-field rates say whether the *key* was the contract's own spelling, which is not
+the same question as whether the *class* was.  A row that writes ``class:
+information_disclosure`` used the canonical key and an unknown class, and reading only the
+keys made "the model rarely writes our classes" impossible to see -- the number that
+claimed it was measuring something else.  So the class *values* get their own counts:
+``known`` (the vocabulary's own name), ``alias`` (a spelling the identity table maps to a
+known class), ``surface`` (a name the vocabulary holds as a *surface* fact rather than a
+class -- ``technology``, ``login_interface``), ``custom`` (a well-formed class nobody has a
+canonical name for -- kept as written, and listed so a reader can see which), and
+``missing``.
 """
 
 from __future__ import annotations
@@ -32,6 +43,10 @@ FIELD_KEYS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("status", "status", ("status", "decision", "verdict", "judgement_status", "result")),
     ("evidence", "evidence", ("evidence", "evidence_ref", "evidence_refs", "refs", "proof_refs", "ref")),
 )
+
+#: The class field, by value.  Spelled out here rather than folded into ``FIELD_KEYS``
+#: because a key and a value answer different questions.
+CLASS_VALUE_FIELDS = ("class", "category", "vulnerability_class", "vulnerability_type", "class_name")
 
 
 def _declares_observation(row: Mapping[str, Any]) -> bool:
@@ -90,8 +105,89 @@ def summarize_dialect(events: Iterable[Any]) -> dict[str, Any]:
     }
     rows_illegal = 0
     used_aliases: dict[str, int] = {}
+    class_values = {
+        "known": 0,
+        "alias": 0,
+        "surface": 0,
+        "custom": 0,
+        "missing": 0,
+        "not_applicable": 0,
+    }
+    class_spellings: dict[str, dict[str, int]] = {}
+
+    def _claim_id_of(row: Mapping[str, Any]) -> str:
+        for key in (
+            "claim_id",
+            "channel_id",
+            "channel",
+            "channel_finding_id",
+            "finding_id",
+            "work_order_id",
+            "ref",
+        ):
+            value = row.get(key)
+            if value not in (None, "", [], {}):
+                return str(value).strip()
+        return ""
+
+    def _class_value(row: Mapping[str, Any]) -> None:
+        """Classify the class value a row declared, when it declared one.
+
+        A verdict does not have to restate the class: the identity carries it, and the
+        ledger resolves it from the same claim id's declaration.  Reading only the row's own
+        key made those rows look like rows nobody had classed.
+        """
+
+        from .class_vocabulary import (
+            class_alias,
+            is_known_class,
+            is_surface_category,
+            normalize_class_token,
+        )
+
+        declared = ""
+        for key in CLASS_VALUE_FIELDS:
+            value = str(row.get(key) or "").strip()
+            if value:
+                declared = value
+                break
+        if not declared:
+            claim_id = _claim_id_of(row)
+            declared = str(
+                ((declared_classes.get(claim_id) or {}) if claim_id else {}).get("category") or ""
+            ).strip()
+        if not declared:
+            # A row that says it is an observation states a fact, not a class: "no class"
+            # is its design, not a gap in the model's answer.
+            if _declares_observation(row):
+                class_values["not_applicable"] += 1
+            else:
+                class_values["missing"] += 1
+            return
+        key = normalize_class_token(declared)
+        canonical = class_alias(key)
+        if is_surface_category(key):
+            class_values["surface"] += 1
+            class_spellings.setdefault(canonical, {"known": 0, "alias": 0, "surface": 0, "custom": 0})
+            class_spellings[canonical]["surface"] += 1
+            return
+        if not is_known_class(key) and canonical == key:
+            class_values["custom"] += 1
+            class_spellings.setdefault(canonical, {"known": 0, "alias": 0, "surface": 0, "custom": 0})
+            class_spellings[canonical]["custom"] += 1
+            return
+        if canonical == key:
+            class_values["known"] += 1
+            class_spellings.setdefault(canonical, {"known": 0, "alias": 0, "surface": 0, "custom": 0})
+            class_spellings[canonical]["known"] += 1
+            return
+        class_values["alias"] += 1
+        class_spellings.setdefault(canonical, {"known": 0, "alias": 0, "surface": 0, "custom": 0})
+        class_spellings[canonical]["alias"] += 1
+
     for row in rows:
         illegal = False
+        _class_value(row)
         for field, canonical, keys in FIELD_KEYS:
             carrier = ""
             for key in keys:
@@ -169,6 +265,13 @@ def summarize_dialect(events: Iterable[Any]) -> dict[str, Any]:
     return {
         "dialect_rows_seen": rows_seen,
         "dialect_by_field": per_field,
+        "dialect_class_values": class_values,
+        "dialect_class_canonical_tokens": {
+            token: counts
+            for token, counts in sorted(
+                class_spellings.items(), key=lambda item: (-sum(item[1].values()), item[0])
+            )
+        },
         "dialect_normalization_rate": {
             field: _rate(per_field[field]["canonical"], per_field[field]["alias"])
             for field, _canonical, _keys in FIELD_KEYS
