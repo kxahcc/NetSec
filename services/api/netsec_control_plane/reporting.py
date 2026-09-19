@@ -5591,7 +5591,15 @@ def _with_evidence_index(
         lambda match: (
             (f"证据 {number_of[match.group(0)]}" if zh else f"Evidence {number_of[match.group(0)]}")
             if match.group(0) in number_of
-            else match.group(0)
+            else (
+                # An id the platform cannot resolve is a *named gap*, not a thing to
+                # print: the reader cannot open it, and a 90-character platform id in
+                # the body is an internal term in a user-facing document.  It stays
+                # visible as a gap -- silence would be worse than the raw id.
+                "证据未找到（该引用不在本次运行的证据记录中）"
+                if zh
+                else "evidence not found (this reference is not in the run's evidence record)"
+            )
         ),
         text,
     )

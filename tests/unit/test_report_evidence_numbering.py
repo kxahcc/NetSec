@@ -194,6 +194,10 @@ def test_a_citation_the_platform_does_not_know_is_not_vouched_for() -> None:
     Such a token used to be given a fresh number and published as an index row, so the index
     vouched for a citation nobody can resolve (measured 2026-09-19: every results report cited
     ``…_nuclei``, an id the nuclei parser invented until ``3fee2d48``).
+
+    The body half followed: a 90-character platform id the platform itself cannot resolve is an
+    internal term in a user-facing document, so it renders as a *named gap*.  The gap has to be
+    visible -- dropping the citation silently would hide a row that cited something.
     """
 
     unresolved = "evidence_web_surface_aaaa1111bbbb2222cccc3333_asset_url_1_nuclei"
@@ -203,7 +207,8 @@ def test_a_citation_the_platform_does_not_know_is_not_vouched_for() -> None:
     rendered = "\n".join(reporting._with_evidence_index(list(lines), report))
 
     body, _, index = rendered.partition("## Evidence index")
-    assert unresolved in body, "the body keeps what the row actually cited"
+    assert unresolved not in body, "a platform id the reader cannot open is not a phrase to print"
+    assert "evidence not found" in body, "the gap has to be named, not dropped"
     assert unresolved not in index, "the index must not vouch for it"
     assert "Evidence 18" not in rendered, rendered
 
