@@ -41,11 +41,79 @@ from netsec_control_plane.obligations import (  # noqa: E402
     ObligationLedger,
     obligations_from_judgements,
 )
+from netsec_control_plane.judgement_ledger import (  # noqa: E402
+    CLAIM_KIND_FINDING,
+    STATUS_NOT_ATTEMPTED,
+    JudgementLedger,
+    JudgementRecord,
+)
 
 UNIT = "http://192.168.78.1:9100/vulnerabilities/exec"
 EVIDENCE_REF = (
     "netsec://obligation-experiment/obligation:web:endpoint:x::::command_execution/1"
 )
+
+REGISTRATION_SOURCE = "agent_runtime.tool_loop_turn_recorded:channel_registration"
+JUDGE_SOURCE = "agent_runtime.worker_reported:judge_node_verdicts"
+
+
+def _claim(claim_id: str, *, source: str, status: str) -> JudgementRecord:
+    return JudgementRecord(
+        claim_id=claim_id,
+        claim_kind=CLAIM_KIND_FINDING,
+        claim_class="sqli",
+        target=UNIT,
+        status=status,
+        evidence_refs=(),
+        missing=("platform_judgement",),
+        source=source,
+    )
+
+
+def test_a_registration_is_not_a_verdict_so_the_obligation_stays_open() -> None:
+    """An opened channel nobody judged must not read as a terminal obligation.
+
+    Measured on eng_accept_20260917_dvwa_full_r22: 7 finding claims carried
+    ``source=...:channel_registration`` with ``missing=[platform_judgement]``,
+    they *did* form obligations, and the run still reported
+    ``open_obligation_count = 0`` -- so the loop had no work to do and nothing was
+    ever judged, while the report said "0 confirmed" with no reason.
+    """
+
+    ledger = obligations_from_judgements(
+        JudgementLedger(
+            records={
+                "cand:sqli": _claim(
+                    "cand:sqli", source=REGISTRATION_SOURCE, status=STATUS_NOT_ATTEMPTED
+                )
+            }
+        )
+    )
+
+    assert len(ledger.records) == 1, "the registration still has to form an obligation"
+    record = next(iter(ledger.records.values()))
+    assert record.terminal is False
+    assert ledger.summarize()["open_obligation_count"] == 1
+    # The gap keeps the ledger's own reason rather than becoming a bare "pending".
+    assert "platform_judgement" in record.missing
+
+
+def test_a_judge_written_not_attempted_still_closes_the_obligation() -> None:
+    """Non-vacuous: the rule keys on *who wrote it*, not on the status alone."""
+
+    ledger = obligations_from_judgements(
+        JudgementLedger(
+            records={
+                "cand:sqli": _claim(
+                    "cand:sqli", source=JUDGE_SOURCE, status=STATUS_NOT_ATTEMPTED
+                )
+            }
+        )
+    )
+
+    record = next(iter(ledger.records.values()))
+    assert record.terminal is True
+    assert ledger.summarize()["open_obligation_count"] == 0
 
 
 class _Store:

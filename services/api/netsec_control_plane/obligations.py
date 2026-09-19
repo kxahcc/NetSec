@@ -32,6 +32,8 @@ import hashlib
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
+from .claim_registry import is_registration_source
+
 STATUS_PENDING = "pending"
 STATUS_ACCEPTED = "accepted"
 STATUS_REFUTED = "refuted"
@@ -521,12 +523,27 @@ def obligations_from_judgements(
             claim_class=claim_class,
             endpoint=target,
         )
+        status = str(getattr(record, "status", STATUS_PENDING) or STATUS_PENDING)
+        if status == STATUS_NOT_ATTEMPTED and is_registration_source(
+            getattr(record, "source", "")
+        ):
+            # A channel registration is the *birth* of a claim, not a decision
+            # about it (review 01 decision 5: every opening gets a record at
+            # birth).  Adopting that birth notice as a terminal obligation is how
+            # a run reads as finished with channels nobody ever judged: measured
+            # on eng_accept_20260917_dvwa_full_r22, 7 finding claims carried
+            # ``source=..._channel_registration`` with ``missing=[platform_judgement]``,
+            # formed obligations, and still left ``open_obligation_count = 0`` --
+            # so the loop had no work and nothing was ever judged.  Only a status
+            # a judge wrote may close this obligation; the birth notice leaves it
+            # open, carrying the ledger's own reason.
+            status = STATUS_PENDING
         items.append(
             {
                 "key": key,
                 "origin": "judgement",
                 "created_from": str(claim_id),
-                "status": getattr(record, "status", STATUS_PENDING),
+                "status": status,
                 "evidence_refs": list(getattr(record, "evidence_refs", ()) or ()),
                 "missing": list(getattr(record, "missing", ()) or ()),
                 "reason": str(getattr(record, "reason", "") or ""),
