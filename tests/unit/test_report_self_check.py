@@ -206,3 +206,45 @@ def test_the_report_provenance_names_the_model_not_the_provider_id() -> None:
     # No model recorded: the provider's own token, de-underscored (the console's fallback).
     assert _report_model_label({"model_provider": "openai_compatible", "model": ""}) == "openai compatible"
     assert _report_model_label({}) == ""
+
+
+def test_the_writer_loop_sends_a_key_printing_paragraph_back_and_publishes_the_clean_one() -> None:
+    """The whole loop, not just the validator: a bad draft is revised, not published.
+
+    The r23 report was written before this rule existed, so its stored narrative still reads
+    「共完成 1 个主机运行（host_run_count=1…）」.  Regenerating that document would overwrite a
+    baseline run's report, so the code path is pinned here instead: a scripted writer that
+    prints a key first gets its paragraph sent back with the reason, and the clean answer is
+    what gets published.
+    """
+
+    from netsec_control_plane.report_self_check import revise_report
+
+    facts = {"confirmed_count": 4, "host_run_count": 1}
+    prompts: list[str] = []
+
+    def scripted(prompt: str) -> str:
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            return (
+                '{"paragraphs": [{"text": "共完成 1 个主机运行（host_run_count=1），确认发现 4 项。", '
+                '"fact_ids": ["F1"]}], "finding_texts": []}'
+            )
+        return (
+            '{"paragraphs": [{"text": "本次评估覆盖 1 个主机运行，确认发现 4 项。", '
+            '"fact_ids": ["F1"]}], "finding_texts": []}'
+        )
+
+    draft = revise_report(
+        facts=facts,
+        call_model=scripted,
+        response_language="zh-CN",
+        report_kind="results",
+        finding_batch=(),
+    )
+
+    assert len(prompts) == 2, "the first draft must be sent back once"
+    assert "host_run_count" in prompts[1], "the revision prompt has to name the key problem"
+    assert "host_run_count" not in draft.narrative
+    assert "1 个主机运行" in draft.narrative
+    assert draft.trace["revisions"] == 1
