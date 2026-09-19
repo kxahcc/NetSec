@@ -74,7 +74,12 @@ const CLASS_LABELS: Record<string, string> = {
   // The mapping phase's own facts about the surface (recon_obligations.CLASS_*).  They used to
   // fall through to the spaced-out token, so a Chinese console read "input exists".
   endpoint_exists: "obligations.class.endpointExists",
+  // The mapping phase's own fact (recon_obligations.CLASS_ENDPOINT_REFERENCED): the run saw
+  // the unit but never fetched it, so naming it "exists" read as a fact the phase had not
+  // established -- and hid *which* work the next lane still owes.
+  endpoint_referenced: "obligations.class.endpointReferenced",
   input_exists: "obligations.class.inputExists",
+  input_referenced: "obligations.class.inputReferenced",
   asset_ownership: "obligations.class.assetOwnership",
   service_open: "obligations.class.serviceOpen",
   component_version: "obligations.class.componentVersion",

@@ -667,12 +667,28 @@ def _ensure_host_lane_run(
     blocker, never a silent empty tuple.
     """
 
+    # The durable selection is resolved before the "a run already exists" branch,
+    # because the handoff is a fact about the *targets*, not about who created the
+    # run.  Measured on eng_accept_20260917_dvwa_full_r22 and
+    # eng_probe_20260918_s18: both have host runs and **zero**
+    # ``mission.handoff_recorded`` events, because a run that already existed
+    # returned here before the handoff was written -- and the mapping ledger reads
+    # that event to close the units it enumerated but never fetched.
+    selected = _durable_selected_target_ids(state, store)
     existing = tuple(run.run_id for run in store.list_host_runs(engagement_id))
     if existing:
+        if selected:
+            _close_handed_off_obligations(
+                store=store,
+                engagement_id=engagement_id,
+                mission_id=_state_mission_id(state),
+                selected_asset_ids=selected,
+                host_run_ids=existing,
+                actor=actor,
+            )
         return existing, ""
     if handoff_fn is None:
         return (), "host_lane_handoff_unavailable"
-    selected = _durable_selected_target_ids(state, store)
     if not selected:
         selected = _stage2_eligible_asset_ids(store, engagement_id, state)
         if selected:

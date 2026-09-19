@@ -115,3 +115,125 @@ def test_a_unit_belonging_to_another_target_is_left_open() -> None:
     ledger = obligation_ledger_from_events(store.list_events(ENGAGEMENT))
     other = next(record for record in ledger.records.values() if "other.test" in record.key.unit_id)
     assert other.terminal is False
+
+
+def test_entering_the_lane_records_the_handoff_when_the_run_already_exists() -> None:
+    """The handoff is a fact about the *targets*, not about who created the run.
+
+    Measured on eng_accept_20260917_dvwa_full_r22 and eng_probe_20260918_s18: both
+    engagements have host runs and **zero** ``mission.handoff_recorded`` events,
+    because a run that already existed returned from the lane entry before the
+    handoff was written -- and the mapping ledger reads that event to close the
+    units phase 1 enumerated but never fetched.
+    """
+
+    from netsec_agent_framework.state import NetSecAgentGlobalState
+
+    from netsec_control_plane.agent_framework_bridge import _ensure_host_lane_run
+    from types import SimpleNamespace
+
+    events: list[dict] = []
+
+    class _Asset:
+        def __init__(self) -> None:
+            self.asset_id = "asset-1"
+            self.value = "http://example.test/"
+
+    class _Run:
+        run_id = "host-run-existing"
+
+    class _Store:
+        def list_host_runs(self, engagement_id: str):  # noqa: ANN202, ARG002
+            return [_Run()]
+
+        def list_assets(self, engagement_id: str):  # noqa: ANN202, ARG002
+            return [_Asset()]
+
+        def list_events(self, engagement_id: str):  # noqa: ANN202, ARG002
+            return list(events)
+
+        def append_event(self, engagement_id, *, event_type, actor="", mission_id=None, payload=None, **kwargs):  # noqa: ANN001, ANN003, ANN202, ARG002
+            # The store hands back event *objects*, and the dedupe reads them the
+            # same way it will in production.
+            events.append(
+                SimpleNamespace(
+                    event_type=event_type,
+                    actor=actor,
+                    mission_id=mission_id,
+                    payload=dict(payload or {}),
+                )
+            )
+
+    state = NetSecAgentGlobalState(
+        engagement_id=ENGAGEMENT,
+        mission_id=MISSION,
+        selected_target_ids=("asset-1",),
+    )
+
+    runs, failure = _ensure_host_lane_run(
+        store=_Store(),
+        engagement_id=ENGAGEMENT,
+        state=state,
+        actor="operator",
+        reason="lane entry",
+        handoff_fn=None,
+    )
+
+    assert runs == ("host-run-existing",) and failure == ""
+    assert [event.event_type for event in events] == ["mission.handoff_recorded"]
+    assert events[0].payload["hosts"] == ["example.test"]
+    assert events[0].payload["host_run_ids"] == ["host-run-existing"]
+
+
+def test_a_second_entry_does_not_write_a_second_handoff() -> None:
+    """Non-vacuous: one fact, one event."""
+
+    from netsec_agent_framework.state import NetSecAgentGlobalState
+
+    from netsec_control_plane.agent_framework_bridge import _ensure_host_lane_run
+    from types import SimpleNamespace
+
+    events: list[dict] = []
+
+    class _Asset:
+        asset_id = "asset-1"
+        value = "http://example.test/"
+
+    class _Run:
+        run_id = "host-run-existing"
+
+    class _Store:
+        def list_host_runs(self, engagement_id: str):  # noqa: ANN202, ARG002
+            return [_Run()]
+
+        def list_assets(self, engagement_id: str):  # noqa: ANN202, ARG002
+            return [_Asset()]
+
+        def list_events(self, engagement_id: str):  # noqa: ANN202, ARG002
+            return list(events)
+
+        def append_event(self, engagement_id, *, event_type, actor="", mission_id=None, payload=None, **kwargs):  # noqa: ANN001, ANN003, ANN202, ARG002
+            events.append(
+                SimpleNamespace(
+                    event_type=event_type,
+                    mission_id=mission_id,
+                    payload=dict(payload or {}),
+                )
+            )
+
+    state = NetSecAgentGlobalState(
+        engagement_id=ENGAGEMENT,
+        mission_id=MISSION,
+        selected_target_ids=("asset-1",),
+    )
+    for _ in range(2):
+        _ensure_host_lane_run(
+            store=_Store(),
+            engagement_id=ENGAGEMENT,
+            state=state,
+            actor="operator",
+            reason="lane entry",
+            handoff_fn=None,
+        )
+
+    assert [event.event_type for event in events] == ["mission.handoff_recorded"]

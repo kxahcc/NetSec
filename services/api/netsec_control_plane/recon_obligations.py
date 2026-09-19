@@ -68,7 +68,18 @@ RECON_SCHEMA_VERSION = "netsec.recon_obligations/1"
 
 #: Mapping obligations are *facts about the surface*, not vulnerabilities.
 CLASS_ENDPOINT_EXISTS = "endpoint_exists"
+#: The mapping phase's own fact about a unit it saw but did not fetch.  Fetching a
+#: page is the disposition lane's work; "we saw it, we did not fetch it" is this
+#: phase's *completed* statement, and it carries the gap as a name.
+#: Why a second class: ``endpoint_exists`` was emitted for both "referenced" and
+#: "fetched", so a unit nobody fetched sat ``pending`` until a verdict arrived for
+#: work belonging to the next lane -- measured on
+#: eng_accept_20260917_dvwa_full_r22 (five such units, all
+#: ``missing=[observation_not_recorded]``, keeping the close gate shut).
+CLASS_ENDPOINT_REFERENCED = "endpoint_referenced"
 CLASS_INPUT_EXISTS = "input_exists"
+#: The same split for a named input point on a unit the phase never fetched.
+CLASS_INPUT_REFERENCED = "input_referenced"
 CLASS_ASSET_OWNERSHIP = "asset_ownership"
 CLASS_SERVICE_OPEN = "service_open"
 CLASS_COMPONENT_VERSION = "component_version"
@@ -214,7 +225,12 @@ def build_recon_obligations(
     items: list[dict[str, Any]] = []
     handed_off = _handed_off_units(tuple(events) or ())
 
-    def _add(key: ObligationKey, *, origin: str, created_from: str = "") -> None:
+    def _add(
+        key: ObligationKey,
+        *,
+        origin: str,
+        created_from: str = "",
+    ) -> None:
         refs = evidence.get(key.unit_id) or evidence.get(created_from) or ()
         unit = str(key.unit_id or "").lower()
         handoff = (
@@ -222,18 +238,38 @@ def build_recon_obligations(
             if not refs
             else None
         )
+        # Two different "no evidence yet" situations, two different states: handed
+        # to the next lane (a *decision*, so terminal) and nothing has looked at it
+        # (an open obligation).  "This phase only referenced the unit" is a third
+        # fact, but it is carried by the *class* (``endpoint_referenced`` /
+        # ``input_referenced``) and only becomes terminal once a handoff is on
+        # record: a run that fetched nothing and handed nothing off still owes the
+        # fetch itself, and closing it here would let a mapping-only run report
+        # done.
+        if refs:
+            status = STATUS_ACCEPTED
+            missing: list[str] = []
+            decided_by = "recon_observation"
+        elif handoff:
+            status = STATUS_NOT_ATTEMPTED
+            missing = ["no_capability"]
+            decided_by = "handoff"
+        else:
+            status = "pending"
+            missing = ["observation_not_recorded"]
+            decided_by = ""
         item: dict[str, Any] = {
             "key": key,
             "origin": origin,
             "created_from": created_from,
-            "status": STATUS_ACCEPTED if refs else (STATUS_NOT_ATTEMPTED if handoff else "pending"),
+            "status": status,
             "evidence_refs": list(refs),
-            "decided_by": "recon_observation" if refs else ("handoff" if handoff else ""),
+            "decided_by": decided_by,
             # "Seen but never fetched" is a gap with a name, not a silent zero.  When the
             # mission handed the unit to the next lane the state is terminal *and* still
             # named: the lane that fetches a page is phase 2, so `no_capability` plus the
             # handoff is the honest reading, and the gap stays in `gaps()`.
-            "missing": [] if refs else (["no_capability"] if handoff else ["observation_not_recorded"]),
+            "missing": missing,
             "risk_level": risk.get(key.unit_id, ""),
         }
         if handoff:
@@ -245,11 +281,19 @@ def build_recon_obligations(
         items.append(item)
 
     for endpoint in sorted(endpoints):
+        # A fetched endpoint's own obligation is emitted by the ``probed`` loop
+        # below, where the request's artifact is the evidence.  A *referenced*
+        # endpoint gets the mapping phase's class instead of a second
+        # ``endpoint_exists`` that nobody will ever fetch on this lane.
         _add(
             ObligationKey.build(
                 domain="recon",
                 unit_kind="endpoint",
-                claim_class=CLASS_ENDPOINT_EXISTS,
+                claim_class=(
+                    CLASS_ENDPOINT_EXISTS
+                    if endpoint in probed
+                    else CLASS_ENDPOINT_REFERENCED
+                ),
                 endpoint=endpoint,
             ),
             origin="enumeration",
@@ -259,18 +303,24 @@ def build_recon_obligations(
     for row in input_rows:
         if not isinstance(row, Mapping):
             continue
+        _observed = str(row.get("observed_url") or "")
+        _observed_endpoint = canonical_endpoint(_observed) if _observed else ""
         _add(
             ObligationKey.build(
                 domain="recon",
                 unit_kind="input",
-                claim_class=CLASS_INPUT_EXISTS,
+                claim_class=(
+                    CLASS_INPUT_EXISTS
+                    if _observed_endpoint and _observed_endpoint in probed
+                    else CLASS_INPUT_REFERENCED
+                ),
                 endpoint=str(row.get("endpoint") or ""),
                 method=str(row.get("method") or "GET"),
                 location=str(row.get("location") or "query"),
                 name=str(row.get("param") or row.get("name") or ""),
             ),
             origin="enumeration",
-            created_from=str(row.get("observed_url") or ""),
+            created_from=_observed,
         )
     for unit in _strings(assets):
         _add(
