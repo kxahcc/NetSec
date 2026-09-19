@@ -1,29 +1,66 @@
+# The lab the platform is actually verified against.
+#
+# Three web targets on three ports, all published on every interface because the control
+# plane runs on a different host (Kali) and reaches them by this machine's LAN address:
+#
+#   9100  DVWA            the login-walled target; every class it ships is behind the form
+#   9101  WordPress       a CMS with its own stack (PHP + MariaDB) and a known plugin surface
+#   8800  vulnpy_server   the stdlib app in this directory: SQLi / reflected XSS / LFI /
+#                         open redirect / default credentials, with no framework to
+#                         pattern-match on
+#
+# This replaces an earlier plan that described Juice Shop, WebGoat and a Samba CVE
+# container on ports nothing in this project uses.  That file was never run; this one
+# describes what is in use.
 services:
-  juice-shop:
-    image: owasp/juice-shop:latest
-    container_name: netsec-lab-juice-shop
-    ports:
-      - "3000:3000"
-    restart: unless-stopped
-
   dvwa:
     image: vulnerables/web-dvwa:latest
     container_name: netsec-lab-dvwa
     ports:
-      - "8081:80"
+      - "9100:80"
     restart: unless-stopped
 
-  webgoat:
-    image: webgoat/goatandwolf:latest
-    container_name: netsec-lab-webgoat
+  wordpress:
+    image: wordpress:latest
+    container_name: netsec-lab-wordpress
+    depends_on:
+      - wordpress-db
     ports:
-      - "8080:8080"
-      - "9090:9090"
+      - "9101:80"
+    environment:
+      WORDPRESS_DB_HOST: wordpress-db
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: wordpress
+      WORDPRESS_DB_NAME: wordpress
+    volumes:
+      - wordpress-html:/var/www/html
     restart: unless-stopped
 
-  samba-cve:
-    image: vulnerables/cve-2017-7494:latest
-    container_name: netsec-lab-samba
-    ports:
-      - "1445:445"
+  wordpress-db:
+    image: mariadb:latest
+    container_name: netsec-lab-wordpress-db
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: wordpress
+      MARIADB_ROOT_PASSWORD: root
+    volumes:
+      - wordpress-db:/var/lib/mysql
     restart: unless-stopped
+
+  # The app is stdlib-only (deploy/lab/vulnpy_server.py), so a bare Python image is the
+  # whole container: no build step, no requirements file, nothing to keep in sync.
+  vulnpy:
+    image: python:3.12-slim
+    container_name: netsec-lab-vulnpy
+    working_dir: /app
+    command: ["python", "vulnpy_server.py"]
+    volumes:
+      - ./vulnpy_server.py:/app/vulnpy_server.py:ro
+    ports:
+      - "8800:8800"
+    restart: unless-stopped
+
+volumes:
+  wordpress-html:
+  wordpress-db:

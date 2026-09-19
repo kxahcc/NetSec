@@ -1,21 +1,22 @@
 # 本地靶场基准（NetSec V2 回归用）
 
-目标：用一台 Windows 本机 Docker 起 3 个 Web 靶子 + 1 个主机侧 CVE 容器，
-让 Kali（192.168.78.129）上的 NetSec V2 直接扫描本机 IP。环境尽量简单：
-不引入集群、数据库编排或额外代理。
+三台 Web 靶子跑在 Windows 本机的 Docker 里，Kali（192.168.78.129）上的 NetSec V2
+按本机局域网地址访问它们。只用官方镜像，没有集群、没有反向代理、没有需要构建的
+镜像——除了第三台，它是一个 stdlib 脚本，容器里就是一个 Python 解释器。
 
 ## 靶子清单
 
-| 容器 | 端口 | 覆盖漏洞类别 | Stage2 路线 | 通过标准（示例） |
-| --- | --- | --- | --- | --- |
-| OWASP Juice Shop | 3000 | SQLi、XSS、越权/IDOR、认证绕过、SSRF、文件上传、逻辑漏洞 | Web 主线 L2'/L3' | 登录接口 SQLi 验证：请求对出现可证明的响应差异并进入已认证面 |
-| DVWA | 8081 | SQLi、XSS、命令注入、文件上传、CSRF、暴力破解面 | Web 主线 L2'/L3' | IDOR/越权验证：低权限会话访问高权限对象返回差异数据 |
-| WebGoat + WebWolf | 8080 / 9090 | JWT、SSRF、XXE、SQLi、IDOR、反序列化 | Web 主线 L2'/L3' | JWT 弱签名/算法混淆候选被验证并产出证据 |
-| Samba CVE-2017-7494 | 1445（宿主 445 被 Windows 占用，改映射） | 已知 CVE 服务利用 | 直接 Host 主线 L1→L3 | 服务指纹识别 + nuclei/已知 CVE 模板命中 + 证据 |
+| 服务 | 端口 | 是什么 | 主要用来验证 |
+| --- | --- | --- | --- |
+| DVWA | 9100 | 登录墙后面的漏洞靶场 | 登录/会话（表单登录、CSRF token、默认口令）、SQLi、XSS、命令注入、文件包含、文件上传、CSRF、CSP、弱会话、安装页未授权、目录列举 |
+| WordPress | 9101 | 带自己技术栈的 CMS | 指纹与版本、用户枚举、REST API 越权、已知插件/主题漏洞、内容发现 |
+| vulnpy_server（本目录） | 8800 | stdlib 小应用（`vulnpy_server.py`） | SQLi、反射 XSS、LFI、开放重定向、默认口令——**没有框架可套**，用来验证系统不是靠认框架在干活 |
 
-选型理由：三个 Web 靶子都是单容器、官方镜像、无外部依赖；Samba 容器补一条
-非 Web 的 Host 路线。将来需要更难的回归时，可扩展 CVE-Bench（每个 CVE 一个
-Docker 沙箱）或 HackWorld 评估框架，但那会显著增加部署复杂度，暂不纳入。
+选型理由：DVWA 提供"登录墙后面有一大片"的场景；WordPress 提供真实 CMS 的体量与指纹；
+vulnpy 提供一台**无法靠模式匹配**的目标。三者都不需要外网依赖。
+
+> 这份 compose 取代了早先那份写 Juice Shop / WebGoat / Samba、端口 3000/8080/8081/9090/1445 的草案。
+> 那份文件从未真正跑起来，端口也和本项目任何地方都对不上。
 
 ## 部署
 
@@ -26,14 +27,15 @@ Docker 沙箱）或 HackWorld 评估框架，但那会显著增加部署复杂�
    docker compose up -d
    ```
 3. 等待就绪后初始化：
-   - DVWA：浏览器打开 `http://127.0.0.1:8081`，点击 `Create/Reset Database`，
-     默认账号 `admin / password`（这是靶场自身凭据，可录入“测试身份”）。
-   - Juice Shop：浏览器打开 `http://127.0.0.1:3000` 即可。
-   - WebGoat：浏览器打开 `http://127.0.0.1:8080/WebGoat` 注册学习账号即可。
-   - Samba：无需初始化。
+   - **DVWA**：打开 `http://127.0.0.1:9100/setup.php`，点 **Create / Reset Database**。
+     它会把库建好并把账号恢复成 `admin / password`；不做这一步，登录页会一直把表单发回来，
+     所有登录墙后面的类别都测不到（这不是平台的问题，是靶场还没有账号）。
+   - **WordPress**：打开 `http://127.0.0.1:9101` 走一遍安装，管理员账号自己定，
+     然后把这个凭据录进"测试身份"（或直接发给 Agent）。
+   - **vulnpy**：无需初始化，`http://127.0.0.1:8800/` 就是首页。
 4. 放行 Windows 防火墙（以管理员 PowerShell 执行一次）：
    ```powershell
-   New-NetFirewallRule -DisplayName "NetSec Lab 3000-9090" -Direction Inbound -Protocol TCP -LocalPort 3000,8080,8081,9090,1445 -Action Allow
+   New-NetFirewallRule -DisplayName "NetSec Lab 8800-9101" -Direction Inbound -Protocol TCP -LocalPort 8800,9100,9101 -Action Allow
    ```
 5. 查看本机局域网 IP：`ipconfig`（Kali 需要用它访问）。
 
@@ -43,14 +45,22 @@ Docker 沙箱）或 HackWorld 评估框架，但那会显著增加部署复杂�
 
 ```bash
 HOST_IP=<Windows 本机局域网 IP>
-nc -vz $HOST_IP 3000 && nc -vz $HOST_IP 8081 && nc -vz $HOST_IP 8080 && nc -vz $HOST_IP 1445
-curl -fsS http://$HOST_IP:3000/ | head -5
+nc -vz $HOST_IP 9100 && nc -vz $HOST_IP 9101 && nc -vz $HOST_IP 8800
+curl -fsS -o /dev/null -w '%{http_code}\n' http://$HOST_IP:9100/login.php
+curl -fsS -o /dev/null -w '%{http_code}\n' http://$HOST_IP:8800/
 ```
 
-全部通之后，在 NetSec V2 里分别建两个项目验证两条路线：
+**注意**：能连上不等于能拿到响应。曾经出现过"TCP 连得上、HTTP 一个字节都不回"的情况
+（Docker 的端口转发卡住），那时的现象是 `nc` 成功而 `curl` 挂住——所以上面两条 `curl`
+必须真的拿到状态码。
 
-- URL 起点：`http://<HOST_IP>:3000` → Web 主线（先 web_surface_assessment）；
-- IP/服务起点：`<HOST_IP>:1445` → 直接 Host 主线（Samba CVE）。
+三台都通之后，跑一次平台的登录前置检查（它会建一个临时项目、用完删掉）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/check_dvwa_preflight.ps1
+```
+
+看到 `DVWA PRECHECK OK` 才算这台靶场对平台真的可用。
 
 ## 清理
 
@@ -61,7 +71,14 @@ docker compose down
 
 ## 说明与边界
 
-- 靶子只监听本机端口，不要发布到公网。
-- 测试身份（DVWA admin、WebGoat 注册账号）用资产页“测试身份”面板录入，
-  或直接在会话里发给 Agent，由 Agent 调用 `test_identity_register` 注册。
-- 这些靶子用于系统回归，不属于真实目标；扫描结果只用于验证 agent 流程。
+- 端口是对**所有网卡**发布的（Kali 在另一台机器上，只能这样访问）。别发布到公网。
+- 测试身份（DVWA 的 `admin/password`、WordPress 你自己设的管理员）从资产页"测试身份"
+  面板录入，或直接在会话里发给 Agent。
+- 这些靶子只用于系统回归，不是真实目标；结果只用来验证 agent 流程。
+- **如果机器上已经有手工 `docker run` 起的同名容器**（名字见下面的 `container_name`），
+  `docker compose up -d` 会因为名字被占用而起不来——这是正常的。此时这份文件的作用是
+  **把参数写下来**：镜像、端口映射、环境变量、卷。要换成 compose 接管，需要先删掉手工容器
+  （`docker rm -f <名字>`，容器删了但匿名卷还在），**动之前先确认那些卷里没有你要留的数据**。
+  这条不写给脚本自动跑，就是不想让任何人在没看清卷归属前把它删掉。
+- 手工容器用的是**匿名卷**，这份 compose 用的是具名卷（`wordpress-html` / `wordpress-db`）。
+  也就是"可复现"指的是**新机器上能起出等价的一套**，不是和现在这台机器上的数据一模一样。
