@@ -5,6 +5,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { statusLabel, toolInputSummary } from "./agent-conversation-labels";
+import type { AgentTurnPresentation } from "./agent-conversation-presentation";
 import { toolLabel } from "../product/tool-labels";
 
 export type PartLocalizer = (key: string, params?: Record<string, string | number | boolean>) => string;
@@ -124,7 +125,7 @@ export function agentIntentText(
 ): string {
   const intent = String(presentation.intent || "");
   if (/^execute_tool_calls:/i.test(intent) && presentation.toolCalls.length) {
-    const names = presentation.toolCalls.map((call) => {
+    const names = presentation.toolCalls.map((call: Record<string, unknown>) => {
       const name = toolDisplayName(String(call.tool_id || call.name || ""), L);
       const argument = toolInputSummary(call);
       return argument ? `${name}（${trimTail(argument, 60)}）` : name;
