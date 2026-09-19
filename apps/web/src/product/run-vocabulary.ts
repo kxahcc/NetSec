@@ -87,6 +87,8 @@ const CLASS_LABELS: Record<string, string> = {
   open_redirect: "obligations.class.openRedirect",
   access_control: "obligations.class.accessControl",
   auth: "obligations.class.auth",
+  auth_bypass: "obligations.class.authBypass",
+  exposed_config: "obligations.class.exposedConfig",
   session: "obligations.class.session",
   brute_force: "obligations.class.bruteForce",
   default_credentials: "obligations.class.defaultCredentials",
