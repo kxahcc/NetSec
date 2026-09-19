@@ -1697,7 +1697,16 @@ def _registry_capabilities(
                 missing_reason=None if availability_state != "missing" else f"binary {tool.binary!r} was not found on PATH",
                 repair_hint=restriction or _install_hint(tool.binary),
                 requires_human_gate=tool.requires_human_gate,
-                requires_policy_decision=tool.requires_policy_decision,
+                # A tool this policy does not name is not *absent*: ``restriction``
+                # already says which group the policy left out, and the row has to
+                # carry it.  Taking the flag from the registry alone left such a tool
+                # with callable=False, no gate flag and availability != missing -- so
+                # it matched no bucket and vanished from every role's catalogue while
+                # the worker prompt still told the model to call it.  Measured
+                # 2026-09-19: 52 of 154 visible tools were in exactly that state.
+                # Marking the policy decision is what puts the row in the gated bucket
+                # (visible, not callable, with the reason) instead of dropping it.
+                requires_policy_decision=tool.requires_policy_decision or not allowed,
                 requires_adapter=tool.requires_adapter,
                 requires_review=tool.requires_review,
                 input_keys=tuple(sorted(tool.input_schema.keys())),

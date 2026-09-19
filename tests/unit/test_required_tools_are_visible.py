@@ -35,7 +35,6 @@ from netsec_control_plane.store import InMemoryControlPlaneStore  # noqa: E402
 _KNOWN_HIDDEN: dict[str, tuple[str, ...]] = {
     "host_pentest": (
         "arjun_parameter_discovery",
-        "curl_http_probe",
         "feroxbuster_content_discovery",
         "ffuf_content_discovery",
         "gobuster_content_discovery",
@@ -44,14 +43,8 @@ _KNOWN_HIDDEN: dict[str, tuple[str, ...]] = {
         "hydra_wordlist_brute",
         "nuclei_fingerprint",
         "nuclei_safe_templates",
-        "payload_generate",
-        "secret_scan_run",
         "wfuzz_parameter_fuzz",
         "whatweb_fingerprint",
-        "zap_active_scan",
-        "zap_findings",
-        "zap_spider",
-        "zap_status",
     ),
     "web_asset_intelligence": (
         "arjun_parameter_discovery",
@@ -66,8 +59,6 @@ _KNOWN_HIDDEN: dict[str, tuple[str, ...]] = {
         "naabu_top_ports",
         "nuclei_fingerprint",
         "nuclei_safe_templates",
-        "payload_generate",
-        "secret_scan_run",
         "subfinder_passive",
         "tlsx_probe",
         "urlfinder_extract",
