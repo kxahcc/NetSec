@@ -286,9 +286,14 @@ export function ControlPlaneSettings({
           {systemStatus?.recommended_actions?.length ? (
             <div className="soft-result-card">
               <strong>{L("generated.recommendedActions")}</strong>
-              {systemStatus.recommended_actions.slice(0, 3).map((action) => (
-                <p key={action}>{settingsActionLabel(action, L)}</p>
-              ))}
+              {/* A list, not a paragraph dump: each recommendation is one next step, they
+                  are bounded (the producer writes at most five), and the list used to cut
+                  the fourth and fifth without saying so. */}
+              <ul className="recommended-actions">
+                {systemStatus.recommended_actions.map((action, index) => (
+                  <li key={`${index}-${action}`}>{settingsActionLabel(action, L)}</li>
+                ))}
+              </ul>
             </div>
           ) : null}
         </section>

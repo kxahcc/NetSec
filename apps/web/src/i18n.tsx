@@ -1023,6 +1023,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     "settings.action.litellmFallback": "当前 Python 环境未安装 LiteLLM，系统暂时使用内置 OpenAI-compatible 兼容后端；Kali 完整安装依赖后会自动优先使用 LiteLLM。",
     "settings.action.litellmMissing": "当前选择了 LiteLLM，但运行环境未安装该依赖；请安装 requirements.txt 或切回自动后端。",
     "settings.action.installKaliTools": "根据部署验证结果安装缺失的 Kali 工具，并刷新环境检查。",
+    "settings.action.createTaskThenValidate": "以上检查均通过。可到「会话驾驶舱」新建一个 Agent 任务，跑一轮来验证整场就绪情况。",
 
     "settings.mcp.panelTitle": "MCP 服务器",
     "settings.mcp.panelEyebrow": "MCP 客户端",
@@ -2661,6 +2662,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     "settings.action.litellmFallback": "LiteLLM is not installed in the current Python environment, so the built-in OpenAI-compatible backend is active. A complete Kali dependency install will prefer LiteLLM automatically.",
     "settings.action.litellmMissing": "LiteLLM is selected but not installed. Install requirements.txt or switch the backend to Auto.",
     "settings.action.installKaliTools": "Install missing Kali tools reported by deployment validation, then refresh the environment check.",
+    "settings.action.createTaskThenValidate": "All checks passed. Start an Agent task from the cockpit and run one pass to validate the engagement end to end.",
 
     "settings.mcp.panelTitle": "MCP servers",
     "settings.mcp.panelEyebrow": "MCP client",

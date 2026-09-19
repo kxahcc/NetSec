@@ -273,6 +273,12 @@ export function settingsActionLabel(value: string, L: Localizer) {
   if (/Configure a model provider and API key/i.test(value)) return L("settings.action.configureModel");
   if (/PostgreSQL\/pgvector/i.test(value)) return L("settings.action.postgres");
   if (/embedding provider/i.test(value) || /bge-m3/i.test(value)) return L("settings.action.embedding");
+  // The "everything checks out" line: the only recommendation the backend writes when no
+  // check failed, and the one that had no rule -- so a Chinese console carried the English
+  // sentence verbatim.
+  if (/Create an Agent task from the cockpit/i.test(value)) {
+    return L("settings.action.createTaskThenValidate");
+  }
   if (/litellm_dependency_unavailable_using_compatible_backend/i.test(value)) return L("settings.action.litellmFallback");
   if (/litellm_dependency_unavailable/i.test(value)) return L("settings.action.litellmMissing");
   if (/LiteLLM backend selected but the Python package is not importable/i.test(value)) return L("settings.action.litellmMissing");

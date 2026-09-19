@@ -560,6 +560,20 @@
   color: var(--warn);
 }
 
+/* The recommendations are a short list of next steps, so they are a list: without this the
+   browser's default bullets sat outside the card's padding and the lines ran together. */
+.soft-result-card ul.recommended-actions {
+  display: grid;
+  gap: 0.22rem;
+  margin: 0;
+  padding-left: 1.05rem;
+  color: var(--warn);
+}
+
+.soft-result-card ul.recommended-actions li {
+  line-height: 1.4;
+}
+
 .span-field {
   grid-column: 1 / -1;
 }
