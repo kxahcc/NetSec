@@ -692,7 +692,7 @@ def obligations_from_judgements(
             and MISSING_VERDICT_RETRY_BUDGET_EXHAUSTED not in missing_of_record
         ):
             # The obligation loop's own unsettled verdict, with retries left.  The
-            # design (review 16 §7.1) is three attempts per obligation and the
+            # design is three attempts per obligation and the
             # budget-spending attempt is the terminal write; measured on
             # eng_probe_20260918_s18 and eng_accept_20260917_dvwa_full_r22, every
             # unsettled obligation was terminal at one or two attempts and
@@ -711,7 +711,7 @@ def obligations_from_judgements(
                 "missing": list(getattr(record, "missing", ()) or ()),
                 "reason": str(getattr(record, "reason", "") or ""),
                 "decided_by": str(getattr(record, "node_id", "") or ""),
-                # F115: the counterexample is what makes a refutation a refutation, so
+                # the counterexample is what makes a refutation a refutation, so
                 # it travels with the verdict.  Dropping it here left "refuted" unable
                 # to survive the adoption and downgraded every real refutation.
                 "counterexample": getattr(record, "counterexample", None),

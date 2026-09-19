@@ -1,4 +1,4 @@
-"""Run-to-run stability of "unit x class -> verdict" (F7).
+"""Run-to-run stability of "unit x class -> verdict".
 
 Variance was the one quality property with no reading at all: four runs of the
 same target produced 5 / 32 / 35 / 13 channels and nobody could say whether that
@@ -98,7 +98,7 @@ def run_signature(events: Iterable[Any]) -> dict[str, Any]:
     for record in ledger.records.values():
         if record.record_type != "judgement":
             continue
-        # F35: only *finding* claims are a finding set.  Observation rows carry
+        # only *finding* claims are a finding set.  Observation rows carry
         # whatever class-ish string the producer had ("technology",
         # "skill_selection" in r21) and comparing those across runs produces
         # numbers that look like variance and mean nothing.  The excluded counts
@@ -111,7 +111,7 @@ def run_signature(events: Iterable[Any]) -> dict[str, Any]:
         key = _unit_key(record)
         if " @ " not in key:
             # A finding whose target nobody recorded cannot be matched across runs;
-            # the count is the reading that says so (F36).
+            # the count is the reading that says so.
             findings_without_target += 1
         verdicts[key] = {
             "status": str(record.status or ""),

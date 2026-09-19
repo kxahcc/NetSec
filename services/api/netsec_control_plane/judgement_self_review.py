@@ -1,4 +1,4 @@
-"""The acceptance-side self-review gate (F12).
+"""The acceptance-side self-review gate.
 
 A verdict is a claim about *why* the evidence means what it says.  Until now the
 judge wrote one and the platform either took it or not: nothing asked the model

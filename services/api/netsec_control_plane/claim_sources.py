@@ -1,4 +1,4 @@
-"""Which claim came from which source (F6), and whether retrieval happened (F13).
+"""Which claim came from which source, and whether retrieval happened.
 
 The capability layer was countable but not *bound*: the run could show "34 skill
 calls, 14 searches" and still be unable to answer "which claim used which source,

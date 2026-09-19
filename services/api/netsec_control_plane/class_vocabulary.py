@@ -198,7 +198,7 @@ CLASS_DEDUPE_FAMILIES: dict[str, frozenset[str]] = {
 #: severity baseline instead of falling back to "info".  Protocol vocabulary
 #: (the CWE list is public and target-independent), and only the well-known
 #: ones: a CWE the table does not know keeps the honest "unclassified" band.
-#: Measured need: the r11 ledger accepted two findings whose only class signal
+# Measured need: the r11 ledger accepted two findings whose only class signal
 #: was ``cwe_284`` / ``cwe_548``, and both rows read as ``info``.
 CWE_CLASSES: dict[str, str] = {
     "cwe_22": "path_traversal",

@@ -1575,9 +1575,9 @@ class _BrowserSessionToolMixin:
             "reason": str(arguments.get("reason") or "Agent browser session operation"),
         }
         if tool_id == "web_login_form":
-            # F80: log in through the page's own form and hand the cookies to
+            # log in through the page's own form and hand the cookies to
             # the durable session store.  The credential comes from the caller
-            # (§10 decisions 1/2/4); this call only performs the exchange and
+            # this call only performs the exchange and
             # records the outcome.
             try:
                 response = self.client.post_json(

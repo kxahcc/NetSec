@@ -429,7 +429,7 @@ def register_engagement_report_routes(
         report = _resolve_report_view(live, view=effective_view)
         # No model-authored body means there is no deliverable.  The export used to fabricate
         # one from the sections, which made a platform-assembled file the report -- the
-        # inversion the operator rejected (review 16 §7.20).  The notice says so, with the
+        # inversion the operator rejected.  The notice says so, with the
         # counts the platform does have; the console's readings stay where they belong (UI).
         markdown = markdown_export(
             report, fallback=missing_narrative_notice(report, language=language)

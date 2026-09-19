@@ -1,4 +1,4 @@
-"""Model-facing coverage guidance (design review 03 §4.3 / §4.10).
+"""Model-facing coverage guidance.
 
 One builder for "which classes still have no claim, and which input units nobody
 has judged yet".  It reads only recorded facts -- the input points a web surface
@@ -23,7 +23,7 @@ from .evidence_standard import EVIDENCE_SHAPE_VOCABULARY as _SHAPE_VOCABULARY
 
 
 def open_hypothesis_records(events: list[Any] | tuple[Any, ...]) -> tuple[Any, ...]:
-    """The run's unanswered hypotheses, newest identity per claim (F84).
+    """The run's unanswered hypotheses, newest identity per claim.
 
     Projected here rather than stored: the hypothesis ledger is derived from the
     same recorded facts the guidance already reads, so there is exactly one
@@ -41,18 +41,18 @@ def open_hypothesis_records(events: list[Any] | tuple[Any, ...]) -> tuple[Any, .
 
 
 def claim_source_kinds() -> tuple[str, ...]:
-    """The canonical source kinds (F6); kept behind a call so imports stay plain."""
+    """The canonical source kinds; kept behind a call so imports stay plain."""
 
     return _CLAIM_SOURCE_KINDS
 
 
-#: F23: the shape vocabulary and the four questions have **one** home
+# the shape vocabulary and the four questions have **one** home
 #: (``evidence_standard``) -- re-exported here so existing readers keep working
 #: without keeping a second copy that can drift.
 EVIDENCE_SHAPE_VOCABULARY: tuple[str, ...] = _SHAPE_VOCABULARY
 EVIDENCE_SHAPE_QUESTIONS: tuple[str, ...] = _SHAPE_QUESTIONS
 #: Where a proof may come from -- the canonical list lives in ``claim_sources``
-#: (F6), so the guidance, the ledger and the report cannot drift apart.
+#:, so the guidance, the ledger and the report cannot drift apart.
 SOURCE_KINDS: tuple[str, ...] = claim_source_kinds()
 #: Bytes' worth of work orders: enough to act on, small enough to stay cacheable.
 MAX_WORK_ORDERS = 8
@@ -135,7 +135,7 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
                 )
                 break
 
-    # F4: a coverage reading is only actionable once it names a unit, says what
+    # a coverage reading is only actionable once it names a unit, says what
     # shape of proof would settle it, where that proof may come from, and why it is
     # still open.  The classes come from the model's own applicability records when
     # it made any (A8), and from the floor otherwise -- and that difference is
@@ -216,7 +216,7 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
         # Units nobody has judged: the floor says a class applies, but no model
         # applicability record exists, so the honest state is "unreviewed" (not
         # "no class applies").  Asking for the records is what keeps the table
-        # from being the only decision-maker (review 03 §4.10).
+        # from being the only decision-maker.
         # List every unreviewed unit (bounded), not five samples: the ask is
         # "one record per unit", and r15 showed the model judging 3 of 46 when it
         # was shown a sample -- it answers the question it can see.  The keys are
@@ -237,7 +237,7 @@ def coverage_gap_guidance(events: list[Any] | tuple[Any, ...]) -> dict[str, Any]
             "收窄必须写出观察事实（如无回显/无 sink/认证态一致），否则视为未判读。"
         ),
         "input_point_count": len(input_points),
-        # F84: the run's own unanswered hypotheses are the most specific work
+        # the run's own unanswered hypotheses are the most specific work
         # orders there are -- each already names what evidence would settle it.
         # They are projected from the recorded facts (no new events), so the
         # guidance and the ledger cannot disagree.

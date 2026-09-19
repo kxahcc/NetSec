@@ -1,4 +1,4 @@
-"""The six things the model needs to see before it decides anything (F21).
+"""The six things the model needs to see before it decides anything.
 
 The facts a turn needs were scattered: coverage in one guidance block, open claims
 only in the ledger, the last rejection in task metadata, the cost in the budget

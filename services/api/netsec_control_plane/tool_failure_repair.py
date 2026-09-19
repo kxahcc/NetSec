@@ -1,4 +1,4 @@
-"""Did a tool failure actually get repaired? (F29)
+"""Did a tool failure actually get repaired?
 
 Every failure already carries a class, a summary and an actionable
 ``repair_guidance``.  What nothing measured is the outcome: did the next attempt
@@ -38,7 +38,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 #: A call the platform refused is a failure the model did not get to make; it is
-#: counted apart from a real tool failure (F27 counts the same events as limits).
+# counted apart from a real tool failure (F27 counts the same events as limits).
 SUPPRESSED_STATUSES = frozenset(
     {"repeated_failure_suppressed", "repeated_read_suppressed", "read_budget_suppressed"}
 )
@@ -113,7 +113,7 @@ def summarize_tool_failures(events: Iterable[Any]) -> dict[str, Any]:
         if status in _NON_TERMINAL_STATUSES:
             continue
         # A refusal is written as ``metadata.executor_status`` (the event name is
-        # the lifecycle state), so both places have to be read (F42).
+        # the lifecycle state), so both places have to be read.
         is_suppressed = (
             status in SUPPRESSED_STATUSES
             or str(metadata.get("executor_status") or "").strip() in SUPPRESSED_STATUSES

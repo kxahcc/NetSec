@@ -1532,7 +1532,7 @@ def _tool_exec_failure_feedback(
             failure_class,
             tool.id,
             arguments,
-            # F30: a timeout advice that does not know the budget it exceeded is
+            # a timeout advice that does not know the budget it exceeded is
             # just "try harder"; carry the numbers the harness itself imposed.
             effective_timeout=_effective_tool_timeout(tool, arguments),
             timeout_cap=_tool_max_timeout(tool),
@@ -1614,7 +1614,7 @@ def _failure_repair_guidance(
             "If a shell command contains nested double quotes, JSON-escape them or move the logic into a script file.",
         ]
     if failure_class == "timeout_interactive":
-        # F30: the tool-level numbers first, then the generic options.  A timeout
+        # the tool-level numbers first, then the generic options.  A timeout
         # is a statement about the *budget*, so the budget has to be in the text.
         numbers = (
             [
@@ -2237,7 +2237,7 @@ def _build_nikto_web_scan(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
 #: Safe default template scope for nuclei.  Without a selector the engine loads
 #: and runs the *entire* template tree -- 13,619 templates in the deployed Kali
 #: image -- which took longer than any adapter timeout and returned nothing
-#: (measured on the r11 run: three nuclei calls timed out at 91s / 102s / 189s,
+# (measured on the r11 run: three nuclei calls timed out at 91s / 102s / 189s,
 #: all `rc=None`, all with `-no-stdin` already in the argv, so stdin was never
 #: the cause).  The same target with this scope finishes in ~19s and returns
 #: real findings (missing security headers, .gitignore/README disclosure,

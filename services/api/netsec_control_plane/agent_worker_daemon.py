@@ -807,7 +807,7 @@ class AgentWorkerDaemon:
         # sit next to a run that never started (measured: six minutes, zero
         # generations).  The kickoff itself refuses while real work is active and is
         # debounced per engagement, so this is the same rule for the first generation
-        # and for the re-drive after the lane goes idle (F107).
+        # and for the re-drive after the lane goes idle.
         if not structurally_finished:
             self._kick_off_unstarted_pool_graph(
                 client, engagement_id=engagement_id, rows=tasks
@@ -2012,7 +2012,7 @@ class AgentWorkerDaemon:
         now = time.monotonic()
         # A minute, not five: the graph is the driver of the obligation loop, and the
         # lane it depends on finishes work in seconds.  Waiting five minutes between
-        # generations is what made a controlled run look frozen (F107).
+        # generations is what made a controlled run look frozen.
         if now - self._last_pool_kickoff_at.get(engagement_id, 0.0) < 60.0:
             return
         self._last_pool_kickoff_at[engagement_id] = now
@@ -2368,7 +2368,7 @@ class AgentWorkerDaemon:
             if stage == "blocked":
                 continue
             if stage == "annotated":
-                # F65: a task that is *itself* an automatic retry has already had
+                # a task that is *itself* an automatic retry has already had
                 # its one bounded attempt -- retrying it again is how the chain
                 # forked 168 ``retry.report_writer.*`` tasks on r21.  Mark it
                 # undrivable instead of minting generation N+1.

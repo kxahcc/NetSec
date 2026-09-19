@@ -69,8 +69,8 @@ from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
 
 #: Worker kinds that decide *which class applies to which input unit*.  They get
 #: the coverage-gap guidance on their task metadata so the applicability
-#: judgement is asked for where the decision is actually taken (review 03
-#: §4.10).  The Host run agent receives the same guidance through its own
+# judgement is asked for where the decision is actually taken (review 03
+# §4.10).  The Host run agent receives the same guidance through its own
 #: host-stage guidance block.
 _COVERAGE_DECIDING_WORKER_KINDS = frozenset({"web_surface", "safe_validation", "attack_correlator"})
 
@@ -3144,7 +3144,7 @@ def _ensure_graph_runtime_task_locked(
         # (2026-09-16 r12s: model-authored units=0/46, unreviewed=46).
         gaps = coverage_gap_guidance(events)
         if gaps:
-            # F21: the same six-item digest the Host run agent gets, from the same
+            # the same six-item digest the Host run agent gets, from the same
             # source (the recorded events), so a Stage-1 turn sees its own situation
             # instead of assembling it from five places.
             metadata["stage_guidance"] = {

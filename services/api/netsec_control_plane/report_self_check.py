@@ -158,7 +158,7 @@ def validate_finding_texts(
     finding_texts: Sequence[Mapping[str, Any]],
     findings: Sequence[Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Structural violations for the row half (F5).
+    """Structural violations for the row half.
 
     Only two things are checked, and neither of them judges prose:
 
@@ -273,7 +273,7 @@ def _json_object(raw: str) -> dict[str, Any]:
 
 
 def parse_finding_texts(raw: str) -> list[dict[str, str]]:
-    """The per-finding descriptions in the writer's answer (F5)."""
+    """The per-finding descriptions in the writer's answer."""
 
     payload = _json_object(raw)
     rows = payload.get("finding_texts")
@@ -394,7 +394,7 @@ def revise_report(
     """Draft -> structural self-check -> bounded revision -> drop what stays unbacked.
 
     Returns the publishable narrative, the per-finding row text the model wrote
-    (F5), and a trace a caller can log: revisions, violations seen, dropped
+, and a trace a caller can log: revisions, violations seen, dropped
     paragraphs, findings the model did not describe, accepted conflicts.
 
     ``finding_batch`` (F90, 2026-09-17 external review): the row half of the ask

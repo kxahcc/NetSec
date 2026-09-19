@@ -82,7 +82,7 @@ def resource_read_descriptor() -> dict[str, Any]:
     """The ``resource_read`` bootstrap descriptor (schema included).
 
     Separate from the catalog so the *address space* it advertises can be pinned
-    against the listener that has to serve it (F28), instead of being asserted by
+    against the listener that has to serve it, instead of being asserted by
     reading the descriptor out of a rendered tool list.
     """
 
@@ -684,7 +684,7 @@ def call_bootstrap_tool(
                 max_chars=_bounded_int(arguments.get("max_chars"), default=8000, minimum=1, maximum=200000),
             )
             if content is None:
-                # F28: an unknown URI answers with the address space instead of a
+                # an unknown URI answers with the address space instead of a
                 # dead end (the tool description promises that).
                 raise ValueError(
                     "Unknown resource uri: "

@@ -1968,7 +1968,7 @@ def _first_url_in_argv(argv: Any) -> str:
 
 
 def _derive_probe_input_points(probe_run: Any) -> tuple[Any, ...]:
-    """Input points the Stage 1 probe actually observed (design review 03 §4.2).
+    """Input points the Stage 1 probe actually observed.
 
     Two sources, both from the probe's own output: the HTML it fetched (forms,
     upload controls, token fields) and the URLs it saw (query parameters).
@@ -2032,7 +2032,7 @@ def _derive_probe_input_points(probe_run: Any) -> tuple[Any, ...]:
 
 
 def _input_points_from_web_surface(surface: Any) -> tuple[Any, ...]:
-    """Input points a *worker* assessment implies (design review 03 §4.2).
+    """Input points a *worker* assessment implies.
 
     The coverage read model (``reporting._recorded_input_points`` →
     ``build_input_coverage`` / ``build_class_coverage`` / ``applicability``)
@@ -6886,7 +6886,7 @@ def _build_agent_prompt_brief(
         # and the crawler (which only reuses a recorded session) kept reporting
         # the login-walled surface as unprobed.  It also framed the attempt as an
         # approval request rather than the bounded, model-chosen action the
-        # operator decision (review 10 §10) makes it.
+        # operator decision makes it.
         "Access strategy: this target currently has a login/auth/verification wall. If the forced Skills include "
         "credential-leak-search, captcha-challenge-handling or waf-challenge-bypass, follow their procedures before "
         "improvising: classify the wall, prefer legitimate non-interactive routes, and assemble candidate credentials "
@@ -7284,7 +7284,7 @@ def _probe_declaration_for_outcome(outcome: str) -> str:
       itself was the bypass that let an index page's folder name close a
       channel.
     * ``inconclusive`` when the probe ran and did not reproduce, because "tried
-      and did not reproduce" is not a refutation (review 01 decision 4).
+      and did not reproduce" is not a refutation.
 
     A skip declares nothing: it is not a verdict and must not close a channel.
     """
@@ -7998,7 +7998,7 @@ def _distill_evidence_learned_pass(
         for ev in events
     ):
         return 0, None
-    # F83: say which scope the "confirmed" count came from.  The distillation
+    # say which scope the "confirmed" count came from.  The distillation
     # reads this Host run's validation rows; the operator reads the engagement's
     # accepted findings in the report.  Both numbers travel with the event so the
     # two can never look like they contradict each other.
@@ -8038,13 +8038,13 @@ def _distill_evidence_learned_pass(
         payload_extractor=payload_extractor,
     )
     added = outcome.added
-    # F52: "0 entries" used to be indistinguishable from "the distiller is
+    # "0 entries" used to be indistinguishable from "the distiller is
     # broken" -- the event carried only the count.  The producer knows why, so it
     # says it: nothing confirmed is a legitimate zero, not a silent one.
     if added:
         distill_reason = f"distilled {added} entry(ies) from confirmed evidence"
     elif not findings:
-        # F83 (r22): the first wording said "no confirmed finding in this run"
+        # the first wording said "no confirmed finding in this run"
         # while this function only ever looked at the *host* validation rows --
         # and the run's report later published two confirmed findings from the
         # engagement-level ledger.  The message has to name the scope it read.
@@ -8360,7 +8360,7 @@ def _host_stage_attack_channels(
     # entries are seeded as channels awaiting verdicts so coverage does not depend
     # on what the content-discovery step happened to enumerate.  The index roots
     # themselves come from the *observed* surface below -- there is no fixed list
-    # of "index-looking" path names any more (design review 09, action 1): a root
+    # of "index-looking" path names any more: a root
     # is whatever the run actually saw, and an unrecognised name is a gap in the
     # profile, not a reason to invent a path.
     index_urls = [
@@ -8371,7 +8371,7 @@ def _host_stage_attack_channels(
     index_urls.extend(str(p).strip().rstrip("/") for p in observed_paths if str(p).strip())
     # Derive the index root from observed child paths: a child path proves its
     # parent directory exists, whatever it is called.  This replaces the old
-    # fixed-suffix search (design review 09, action 1).
+    # fixed-suffix search.
     for path_value in observed_paths:
         parts = [part for part in str(path_value).strip().split("/") if part]
         if len(parts) > 1:
@@ -9508,7 +9508,7 @@ def _host_stage_latest_node_execution(events: tuple[AgentEvent, ...]) -> tuple[s
             node_id = str(metadata.get("host_stage_node") or "").strip()
             status = str(payload.get("status") or "").strip()
             # A phase name ("host_pentest") is not a node: accepting it made the
-            # projection lose the last real node (r18).
+            # projection lose the last real node.
             if node_id and known_nodes and node_id not in known_nodes:
                 continue
         else:
@@ -10010,7 +10010,7 @@ def _evidence_judgement_ref(judgement: Mapping[str, Any]) -> str:
     """The evidence reference a judgement cites, under any of its known keys.
 
     Measured shapes in production: ``ref``, ``evidence_id``, ``finding_id`` and
-    (r11) ``evidence_ref``.  Reading only the first three silently dropped every
+ ``evidence_ref``.  Reading only the first three silently dropped every
     accepted Host judgement, which is why the evidence chain read as empty while
     SQLi/cmdi/LFI/XSS proofs were being accepted.
     """
@@ -10336,7 +10336,7 @@ _JUDGE_REFUSED_STATUSES = frozenset(
 
 
 def _host_stage_latest_evidence_judge_feedback(events: Any, run_id: str = "") -> dict[str, Any]:
-    """The most recent judge feedback recorded for this run (F31).
+    """The most recent judge feedback recorded for this run.
 
     The feedback was written into the judge turn's payload and read by nobody.
     Reading the *latest* one keeps the block small and matches "what happened last
@@ -10428,8 +10428,8 @@ def _judge_feedback_guidance_lines(
 #: outcomes, the self-review codes) -- this table adds the *instruction*, not a new
 #: vocabulary.  A refusal used to reach the model as a level-only token
 #: (``host_evidence_needs_evidence``), which says something is wrong and nothing about
-#: what to write: r22 left 8 rows refused for a missing counterexample and 5 for an
-#: unstated class with no instruction attached to either (ledger C.63b).
+# what to write: r22 left 8 rows refused for a missing counterexample and 5 for an
+# unstated class with no instruction attached to either.
 _JUDGE_MISSING_REPAIRS: dict[str, str] = {
     "counterexample": (
         "state the counterexample that would have appeared if the class were present and say "
@@ -10628,7 +10628,7 @@ def _host_stage_evidence_judge_feedback(judgements: tuple[dict[str, Any], ...]) 
             "ref": ref,
             "reason": reason[:500],
             "information_source": information_source or "unknown",
-            # F31: a refusal has to say *which* channel it is about and *what* was
+            # a refusal has to say *which* channel it is about and *what* was
             # missing.  Level-keyed blockers stay as they are -- the router reads
             # them -- but a level alone is not something an agent can act on.
             "channel_id": judge_decision_channel_id(judgement),
@@ -12794,7 +12794,7 @@ def _build_flow_state(
     if approved_unmeasured and not approved_assessed:
         # A code, not a sentence: the console owns the words, and the count it needs is already
         # in this projection (``approved_unassessed_asset_count``).  An English sentence here
-        # travelled all the way to a Chinese screen (ledger C.53c).
+        # travelled all the way to a Chinese screen.
         blockers.append("web_surface_assessment_pending")
     current_phase = _current_flow_phase(
         assets=assets,
@@ -13341,7 +13341,7 @@ def _build_asset_graph(
         # Two observations can describe the same endpoint with different protocol *claims*: a
         # port scan guesses ("jetdirect://host:9100") while the HTTP probe observes ("http://…").
         # The node kept whichever label arrived first, which is how one port ended up presented as
-        # two identities (ledger C.48b).  An observed protocol wins the label; the guess stays as
+        # two identities.  An observed protocol wins the label; the guess stays as
         # an alias and is named in metadata so nothing is lost.
         label_owner = existing.label
         if _protocol_is_observed(label, enriched) and not _protocol_is_observed(
@@ -13631,7 +13631,7 @@ def _external_ref_node(node_id: str) -> AssetGraphNode:
 
     It stays a distinct layer-C node, but still carries a canonical key when the
     id happens to look like one, so the graph can be de-duplicated and counted
-    the same way as the assets and services above it (design review 05).
+    the same way as the assets and services above it.
     """
 
     key = _canonical_graph_key("external_ref", str(node_id).split(":", 1)[-1])
@@ -13760,7 +13760,7 @@ def _reused_target_selection(
 
     Used by the stage-2 hand-off builder so that a run which has already decided
     its targets (open-mode autonomous gate or operator approval) does not record
-    a second decision for the same assets (ledger O14).
+    a second decision for the same assets.
     """
 
     event = next(
@@ -13835,7 +13835,7 @@ def _build_stage2_handoffs(
                 + ", ".join(sorted(missing)[:8])
             )
 
-    # One run decides the target selection once (ledger O14).  The node that
+    # One run decides the target selection once.  The node that
     # prepares the hand-off used to call ``select_targets`` unconditionally, so
     # a run where the selection had just been made (open-mode autonomous gate or
     # an operator approval) recorded a *second* decision for the same assets.

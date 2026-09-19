@@ -736,7 +736,7 @@ _PERSISTED_SENT_MESSAGE_SHAS_KEY = "persisted_tool_loop_sent_message_shas"
 _PERSISTED_SENT_MESSAGE_HEADS_KEY = "persisted_tool_loop_sent_message_heads"
 #: Chunk shas of the system message.  The per-message sha only says "this
 #: claim-invariant message changed"; the heads only cover the first 120 chars
-#: (measured r13: both heads were byte-identical while the message differed).
+# (measured r13: both heads were byte-identical while the message differed).
 #: Chunk shas plus the rebuilt chunk text locate the substitution in one run.
 _PERSISTED_SENT_SYSTEM_CHUNK_SHAS_KEY = "persisted_tool_loop_sent_system_chunk_shas"
 _SYSTEM_PROMPT_CHUNK_COUNT = 24
@@ -1541,7 +1541,7 @@ def _run_claimed_task_impl(
     total_envelopes = 0
     total_llm_tokens = 0
     turns_since_progress = 0
-    # F3: evidence id -> recorded artifact, accumulated as tool batches run, so
+    # evidence id -> recorded artifact, accumulated as tool batches run, so
     # the final judgement can be replayed against the artifact it cites.
     # A judging task never ran the probe itself, so the platform's
     # ``input_evidence_records`` seed the index first: an empty index is not the
@@ -1552,7 +1552,7 @@ def _run_claimed_task_impl(
             task_metadata=task.get("metadata") if isinstance(task.get("metadata"), dict) else None,
         )
     )
-    # F10: evidence ids this task actually opened with resource_read, so a
+    # evidence ids this task actually opened with resource_read, so a
     # judgement can only cite what the judge looked at.
     evidence_reads: set[str] = set()
     last_stall_nudge_turn = 0
@@ -2616,11 +2616,11 @@ def _run_claimed_task_impl(
                 worker_kind=str(task.get("worker_kind") or ""),
                 envelope=envelope,
             )
-            # F3: replay every accepted judgement against the artifact it cites.
+            # replay every accepted judgement against the artifact it cites.
             # A record that is missing, hashless or changed downgrades the
             # judgement to needs_evidence (our record is untrusted); the finding
             # itself is never declared false here.
-            # F10: the same pass applies the read gate -- citing evidence this
+            # the same pass applies the read gate -- citing evidence this
             # task never opened is needs_evidence too, so the node can be asked
             # to read first instead of accepting a verdict about unread bytes.
             evidence_replay_report = _gate_judge_acceptances(
@@ -2643,7 +2643,7 @@ def _run_claimed_task_impl(
             unreviewed_rows = tuple(self_review_report.get("rows_without_review") or ())
             if unreviewed_rows:
                 normalized = _note_rows_without_self_review(normalized, unreviewed_rows)
-            # F53: a claim that leans on a lookup has to say so.  The contract asks
+            # a claim that leans on a lookup has to say so.  The contract asks
             # every turn; r11 made 46 source-tool calls and declared source_usage
             # zero times, so the ask uses the same bounded lane.  Only a turn that
             # produces claims *and* whose transcript already reached for a source
@@ -2721,7 +2721,7 @@ def _run_claimed_task_impl(
                         # against this one, so "no progress" is decidable.
                         "contract_failure_signature": contract_retry["contract_failure_signature"],
                         "contract_retry_summary": contract_retry["missing_contract_hint"],
-                        # F14: the next claim's prompt renders these, so the
+                        # the next claim's prompt renders these, so the
                         # correction is in-context instead of blind.
                         "contract_retry_correction": contract_retry["correction"],
                         "contract_retry_previous_response": contract_retry[
@@ -2768,7 +2768,7 @@ def _run_claimed_task_impl(
                     "runner_id": runner_id,
                     "final_content_json": bool(parsed.get("_parsed_json")),
                     "evidence_replay": evidence_replay_report,
-                    # F12: how many acceptances carried a ruled-out
+                    # how many acceptances carried a ruled-out
                     # counter-hypothesis, and which rows were re-asked for one.
                     "judgement_self_review": self_review_report,
                     "contract_retries_exhausted": safe_int(
@@ -3037,7 +3037,7 @@ def _run_claimed_task_impl(
                     # The event *name* carries the lifecycle status (that is what
                     # readers key on), so the executor's own status -- including the
                     # suppressed states, which were being mapped onto "completed" and
-                    # therefore read as zero by the limitation readings (F42) --
+                    # therefore read as zero by the limitation readings --
                     # travels here instead of being lost.
                     "executor_status": tool_status,
                     # Knowledge-lane usage travels with the completed call so the
@@ -3070,7 +3070,7 @@ def _run_claimed_task_impl(
                 for evidence_id, located in artifact_index_from_envelopes([envelope_payload]).items():
                     evidence_artifacts.setdefault(evidence_id, located)
                     turn_evidence_ids.add(str(evidence_id))
-            # F10: remember what this task actually opened (a read is only a read
+            # remember what this task actually opened (a read is only a read
             # if the runtime returned bytes -- suppressed repeats never did).
             for read_uri in read_uris_from_tool_records((call_record,)):
                 evidence_reads |= evidence_ids_read(
@@ -5573,7 +5573,7 @@ def _contract_previous_response_excerpt(normalized: dict[str, Any]) -> str:
 
     F14 (2026-09-17): the corrective retry used to re-claim the task with only
     "missing <field>" in *task metadata*, which never reached the next prompt, so
-    the model re-emitted the same wrong shape (r19/r21).  Showing it its own last
+    the model re-emitted the same wrong shape.  Showing it its own last
     response is what turns a blind retry into an in-context correction.
     """
 
@@ -5641,7 +5641,7 @@ def _judge_content_field_hints(blockers: Sequence[str]) -> str:
 
 
 def _claim_source_tools(messages: Sequence[Any]) -> tuple[str, ...]:
-    """Source-kind tools this claim has already reached for (F53).
+    """Source-kind tools this claim has already reached for.
 
     Read from the transcript's assistant ``tool_calls`` -- the same shape the
     provider contract requires to stay aligned with the tool messages -- and
@@ -5702,7 +5702,7 @@ def _note_source_attribution_missing(
     normalized: dict[str, Any],
     tools: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Route "used a lookup, declared nothing" through the retry lane (F53).
+    """Route "used a lookup, declared nothing" through the retry lane.
 
     The contract asks every turn and r11 answered zero times across 46 source-tool
     calls, so the ask gets the same bounded lane the other missing declarations
@@ -5729,7 +5729,7 @@ def _note_rows_without_self_review(
     normalized: dict[str, Any],
     rows: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Route accepted rows with no counter-hypothesis through the retry lane (F12).
+    """Route accepted rows with no counter-hypothesis through the retry lane.
 
     The row is already downgraded by the gate; this only makes the next attempt
     actionable.  As with the unread-citation note, it never overwrites a failure
@@ -5869,7 +5869,7 @@ def _note_unread_citations(
     normalized: dict[str, Any],
     unread: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Route "cited evidence that was never opened" through the contract retry (F10).
+    """Route "cited evidence that was never opened" through the contract retry.
 
     The judgements are already downgraded to ``needs_evidence`` at this point;
     this only makes the *next* attempt actionable -- open the evidence, then judge.
@@ -5966,7 +5966,7 @@ def _contract_retry_plan(
     missing_hint = ", ".join(blockers) if blockers else str(
         failure_attribution.get("category") or "the required output contract"
     )
-    # F10: an unread citation is not a shape problem -- the model must open the
+    # an unread citation is not a shape problem -- the model must open the
     # evidence before it can honestly judge it, so the correction says so.
     unread_ids = [
         blocker.split("evidence_not_read:", 1)[1]
@@ -5974,7 +5974,7 @@ def _contract_retry_plan(
         if blocker.startswith("evidence_not_read:")
     ]
     unread_list = ", ".join(unread_ids)
-    # F2: the class is a required field of a judgement row, so a row that omits it
+    # the class is a required field of a judgement row, so a row that omits it
     # is re-asked with the offending rows named instead of being silently un-promoted.
     classless_rows = [
         blocker.split("judge_row_without_class:", 1)[1]
@@ -5982,7 +5982,7 @@ def _contract_retry_plan(
         if blocker.startswith("judge_row_without_class:")
     ]
     classless_list = ", ".join(classless_rows)
-    # F91: an accepted row must name the shape it rests on; the class standard is
+    # an accepted row must name the shape it rests on; the class standard is
     # applied to that shape, so a row that omits it is re-asked *inside this run*
     # (the bounded contract-retry lane) instead of being downgraded silently and
     # discovered on the next run.
@@ -5992,7 +5992,7 @@ def _contract_retry_plan(
         if blocker.startswith("judge_row_without_shape:")
     ]
     shapeless_list = ", ".join(shapeless_rows)
-    # F12: an acceptance that arrived without its counter-hypothesis is re-asked by
+    # an acceptance that arrived without its counter-hypothesis is re-asked by
     # name -- the model gets its own verdict back (previous_response_excerpt) and
     # one chance to answer the question.
     unreviewed_rows = [
@@ -6001,7 +6001,7 @@ def _contract_retry_plan(
         if blocker.startswith("judge_row_without_self_review:")
     ]
     unreviewed_list = ", ".join(unreviewed_rows)
-    # F53: a claim whose turn already reached for a lookup has to say what the
+    # a claim whose turn already reached for a lookup has to say what the
     # lookup did for it -- or say that it did not inform the conclusion.
     source_tools_used = [
         blocker.split("source_attribution_missing:", 1)[1]
@@ -6030,7 +6030,7 @@ def _contract_retry_plan(
         for marker in (
             "verdicts",
             "evidence",
-            # F12: answering "what else explains these bytes" may need another
+            # answering "what else explains these bytes" may need another
             # look at the artifact, so the retry must not run repair-only.
             "self_review",
             "coverage",
@@ -6039,7 +6039,7 @@ def _contract_retry_plan(
             "missing_refs",
             "work_order",
             "channel",
-            # F91: deciding *which* shape carries a verdict can require reading the
+            # deciding *which* shape carries a verdict can require reading the
             # artifact again, so that retry must not run repair-only.  The marker has
             # to name the evidence-shape gap: a bare "shape" also matched
             # ``json_object_shape_invalid``, which is a pure format failure -- giving

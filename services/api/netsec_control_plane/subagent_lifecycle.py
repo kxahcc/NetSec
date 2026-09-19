@@ -1,4 +1,4 @@
-"""Sub-agent lifecycle and result hand-off (design review 06 §4.4).
+"""Sub-agent lifecycle and result hand-off.
 
 A spawned sub-agent is only useful if three things hold, and each one is
 observable in the recorded events:
@@ -28,7 +28,7 @@ _TERMINAL_DEAD = {"cancelled", "failed", "superseded", "expired"}
 #: A task that exists only as a read-model is not a sub-agent.  The runtime
 #: materialiser creates one projection task per Host stage node with a parent
 #: task, so counting "has a parent" alone reported 17 spawned sub-agents on the
-#: 2026-09-16 r12 run, none of which were ever leased (they are deliberately
+# 2026-09-16 r12 run, none of which were ever leased (they are deliberately
 #: never claimable) -- a false "produced but never executed" alarm that hid the
 #: real question of whether any sub-agent was spawned at all.
 _PROJECTION_METADATA_SOURCES = frozenset({"derived_projection", "host_stage_langgraph_materializer"})

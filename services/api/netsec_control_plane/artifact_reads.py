@@ -1,4 +1,4 @@
-"""Did the model's artifact reads resolve, and if not, why? (F28)
+"""Did the model's artifact reads resolve, and if not, why?
 
 ``resource_read`` is how a proof gets its bytes: the envelope keeps raw output
 out of the prompt, and the model loads the exact lines back when it needs them.

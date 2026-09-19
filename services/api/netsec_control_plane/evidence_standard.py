@@ -1,4 +1,4 @@
-"""The generic evidence skeleton every worker can see (F23), and nothing more.
+"""The generic evidence skeleton every worker can see, and nothing more.
 
 The evidence standard used to be visible only on the judging side: a worker was told
 "bind target-bound evidence" and left to guess what shape that meant, while the
@@ -24,7 +24,7 @@ from netsec_v2_contracts import resource_read_rule
 from .shape_vocabulary import CUSTOM_SHAPE_PLACEHOLDER, EVIDENCE_SHAPE_NAMES
 
 #: The protocol vocabulary a proof can be *stated* in -- rendered from the one list in
-#: ``shape_vocabulary`` so the prompt and the judge cannot disagree (F114).  The escape
+# ``shape_vocabulary`` so the prompt and the judge cannot disagree.  The escape
 #: hatch is appended here rather than listed there: it is a rule, not a shape.
 EVIDENCE_SHAPE_VOCABULARY: tuple[str, ...] = (*EVIDENCE_SHAPE_NAMES, CUSTOM_SHAPE_PLACEHOLDER)
 
@@ -44,7 +44,7 @@ def render_evidence_skeleton() -> dict[str, object]:
     return {
         "questions": list(EVIDENCE_SHAPE_QUESTIONS),
         "vocabulary": list(EVIDENCE_SHAPE_VOCABULARY),
-        # F44: the payload's own keys are not addresses.  Every node sees this
+        # the payload's own keys are not addresses.  Every node sees this
         # skeleton, and r21 showed the model building URIs out of the keys it can
         # see (``netsec://context_refs``, ``netsec://node_output_contract``).
         "resource_read_rule": resource_read_rule(),

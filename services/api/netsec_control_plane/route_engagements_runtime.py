@@ -189,7 +189,7 @@ def _record_claim_miss(
     skipped_task_ids: tuple[str, ...],
     reason: str,
 ) -> None:
-    """Record a claim that came back empty while work was waiting (F54).
+    """Record a claim that came back empty while work was waiting.
 
     The endpoint returned ``reason`` and ``skipped_task_ids`` to the caller and
     wrote **nothing** -- so "a ready task existed and nobody claimed it" was
@@ -911,7 +911,7 @@ def register_engagement_agent_runtime_routes(
                 f"engagement {engagement_id} is settled: enable the worker pool "
                 "(or continue a session) before retrying work"
             )
-        # F65: an *automatic* retry must be idempotent per source task.  The
+        # an *automatic* retry must be idempotent per source task.  The
         # watchdog retries an undriven closure task once -- but the retry itself is
         # a new task id, the next poll sees *that* task as undriven, and so on:
         # r21's snapshot holds 204 tasks, 163 non-terminal, 162 of them
@@ -1082,7 +1082,7 @@ def register_engagement_agent_runtime_routes(
             tick_interval_seconds=request.tick_interval_seconds,
             notes=request.notes,
         )
-        # F58: the worker daemon re-asserts the same pool configuration every
+        # the worker daemon re-asserts the same pool configuration every
         # poll, and this endpoint appended an event each time -- 2032
         # ``worker_pool_configured`` events across 21 engagements (the 4th most
         # common event type), including dozens of identical "engagement
@@ -1709,7 +1709,7 @@ def register_engagement_agent_runtime_routes(
         _dispatch_governance(event)
         # Knowledge usage happens inside the Agent Worker tool loop, not only in
         # the derived Knowledge lane, so the report's "knowledge retrieved" count
-        # stayed 0 while the run was reading the knowledge base (r8/r9).  Journal
+        # stayed 0 while the run was reading the knowledge base.  Journal
         # the retrieval next to the tool call that produced it.
         _record_knowledge_tool_retrieval(
             engagement_id,

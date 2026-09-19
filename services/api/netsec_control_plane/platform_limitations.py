@@ -1,4 +1,4 @@
-"""How much the platform limited the model, and why (F27).
+"""How much the platform limited the model, and why.
 
 The model's freedom is bounded on purpose -- safety guards, claim contracts, the
 budget, the evidence rules -- but nothing counted how often those bounds actually
@@ -79,7 +79,7 @@ def summarize_platform_limitations(events: Iterable[Any]) -> dict[str, Any]:
         # 2. tool suppressions.  The producer names the *event* after the lifecycle
         # status and maps a refusal onto "completed", so the executor's own status
         # is what has to be read here -- reading ``status`` alone made this row
-        # unable to fire on a real run (F42).
+        # unable to fire on a real run.
         tool_status = str(body.get("status") or "")
         executor_status = str(metadata.get("executor_status") or "")
         if executor_status in SUPPRESSED_TOOL_STATUSES:
@@ -109,7 +109,7 @@ def summarize_platform_limitations(events: Iterable[Any]) -> dict[str, Any]:
         for row in body.get("evidence_judgements") or ():
             if isinstance(row, Mapping) and str(row.get("reason") or "").startswith("auto:"):
                 _note("judgement_auto_filled", str(row.get("evidence_id") or "<row>"))
-        # 5. routing limits (F15/F16)
+        # 5. routing limits
         audit = body.get("audit_payload")
         if isinstance(audit, Mapping):
             decision = audit.get("model_route_decision")

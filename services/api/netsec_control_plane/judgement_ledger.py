@@ -42,7 +42,7 @@ from .claim_registry import (
     verdict_evidence_refs,
 )
 #: The class vocabulary lives in ``class_vocabulary`` -- one table, one place
-#: (review 02 §1.1).  ``is_vulnerability_class`` is re-exported because the
+#:.  ``is_vulnerability_class`` is re-exported because the
 #: ledger is the module most consumers already import it from; a second list
 #: somewhere else is how "one class silently stops confirming" starts.
 from .class_vocabulary import (  # noqa: F401 - is_vulnerability_class re-exported
@@ -50,13 +50,13 @@ from .class_vocabulary import (  # noqa: F401 - is_vulnerability_class re-export
     is_vulnerability_class,
     normalize_class_token,
 )
-#: The narrowing criterion (F87) lives with the record it judges, so the ledger
+# The narrowing criterion lives with the record it judges, so the ledger
 #: summary and the report cannot derive two different values for one run.
 from .applicability import narrowing_justified
 from .class_coverage import normalize_class_name
 from .shape_vocabulary import EVIDENCE_SHAPE_NAMES
 from .shape_vocabulary import custom_shape_name
-#: F91: the per-class burden of proof (review 02 §3).  This module is the
+# the per-class burden of proof.  This module is the
 #: standard's only reader -- the guard ``test_evidence_standards_are_judge_only``
 #: fails the build if any other product module imports it.
 from .evidence_standards import (
@@ -71,7 +71,7 @@ LEDGER_SCHEMA_VERSION = "netsec.judgement_ledger/1"
 #: useful before any producer is migrated.
 JUDGEMENT_LEDGER_EVENT_TYPE = "agent_runtime.evidence_judgement_recorded"
 
-# Terminal states (review 01 decision 4).
+# Terminal states.
 STATUS_ACCEPTED = "accepted"
 STATUS_NEEDS_EVIDENCE = "needs_evidence"
 STATUS_REFUTED = "refuted"
@@ -112,25 +112,25 @@ MISSING_INPUT_POINT = "input_point"
 MISSING_STATE_CHANGE_READBACK = "state_change_readback"
 MISSING_SENSITIVITY_RATIONALE = "sensitivity_rationale"
 MISSING_IDENTITY_PAIR = "identity_pair"
-#: F26: the platform filed this row without a class.  Written into ``missing`` so
+# the platform filed this row without a class.  Written into ``missing`` so
 #: the substitution is an explicit state instead of an empty field nobody can count.
 MISSING_CLASS_UNSTATED = "class_unstated"
-#: F62: the row states a verdict but no reason.  Like ``class_unstated`` this is a
+# the row states a verdict but no reason.  Like ``class_unstated`` this is a
 #: countable gap, not a change of verdict -- it exists so "why did the judge decide
-#: this?" is not an empty field nobody can see (r21: 88 of 175 judgement rows).
+# this?" is not an empty field nobody can see (r21: 88 of 175 judgement rows).
 MISSING_REASON_UNSTATED = "reason_unstated"
 MISSING_WRITE_FORBIDDEN = "write_forbidden"
-#: F91 (2026-09-17 external review): the class's own burden of proof
-#: (``configs/evidence-standards.yaml``, review 02 §3) is not met by the shapes
+# F91 (2026-09-17 external review): the class's own burden of proof
+# (``configs/evidence-standards.yaml``, review 02 §3) is not met by the shapes
 #: the judgement cites.  A named, countable gap -- never a refusal to publish:
 #: the claim stays a candidate.
 MISSING_INSUFFICIENT_SHAPE = "insufficient_evidence_shape"
 #: The producer relied on the platform's default shape (``response_bound``)
 #: without declaring what actually carries the verdict.  Used for classes the
-#: table deliberately leaves to the model (review 02 §1.1 decision 1).
+# table deliberately leaves to the model.
 MISSING_EVIDENCE_SHAPE_UNSTATED = "evidence_shape_unstated"
 MISSING_EVIDENCE_SHAPE_UNRECOGNIZED = "evidence_shape_unrecognized"
-#: F91: the threshold table itself could not be read.  Fail closed *and* loud --
+# the threshold table itself could not be read.  Fail closed *and* loud --
 #: the claim stays at needs_evidence and the gap is named, so a broken table can
 #: never be mistaken for "every class meets its standard".
 MISSING_STANDARDS_UNAVAILABLE = "standards_table_unavailable"
@@ -159,7 +159,7 @@ MISSING_VOCABULARY: tuple[str, ...] = (
     MISSING_PLATFORM_JUDGEMENT,
 )
 
-#: What kind of claim a record is about (design review 07: findings and
+# What kind of claim a record is about (design review 07: findings and
 #: observations must never share a count).
 #:
 #: * ``finding``      -- "this target has vulnerability class X here";
@@ -177,11 +177,11 @@ CLAIM_KINDS: tuple[str, ...] = (
 
 #: Structured fields that make a claim a *finding* claim.  Two tiers, mirroring
 #: ``claim_registry``'s rule so "the channel's class" and "is this a finding" can
-#: never drift apart (review 02 §1.1 -- one vocabulary, one source):
+# never drift apart (review 02 §1.1 -- one vocabulary, one source):
 #:
 #: * class-naming by construction -- a producer that writes ``category`` /
 #:   ``vulnerability_type`` / ``candidate_type`` is naming a class, so our word
-#:   list must not be the gate (r15: ``information_disclosure`` candidates were
+# list must not be the gate (r15: ``information_disclosure`` candidates were
 #:   registered ``unclassified`` for exactly that reason);
 #: * surface descriptors -- ``channel_type`` / ``family`` usually say
 #:   "query_param", "login-interface / auth", so they only count when the token
@@ -206,7 +206,7 @@ _OBSERVATION_SHAPES = frozenset({"version_association", "response_bound"})
 #: Shape -> (depth, verifier).  The *names* come from ``shape_vocabulary`` -- one list for
 #: the prompt and the judge -- and this map adds what each one requires.  ``timing`` and
 #: ``impact_readback`` were in the vocabulary the model was given but missing here, so a
-#: worker that used them was downgraded for following instructions (F114).
+# worker that used them was downgraded for following instructions.
 _SHAPE_REQUIREMENTS: dict[str, tuple[str, str]] = {
     "readback": (DEPTH_L5, "artifact_recheck"),
     "callback": (DEPTH_L5, "canary"),
@@ -262,7 +262,7 @@ _ACCEPTED_ALIASES = frozenset(
 #: Evidence-reference fields a judgement may use.
 #: ``evidence`` is the model's spelling; ``evidence_ref*`` ours.  A judgement a
 #: producer wrote with the model's vocabulary must resolve to the same refs
-#: (r19: 88 verdict rows cited ``evidence`` and the ledger saw none of them).
+# (r19: 88 verdict rows cited ``evidence`` and the ledger saw none of them).
 _REF_KEYS = (
     "evidence_id",
     "evidence_ref_id",
@@ -446,7 +446,7 @@ def _counterexample_of(item: Mapping[str, Any]) -> dict[str, Any] | None:
     the disposition ledger needs something it can re-open, so a sentence is kept under
     ``description`` and a mapping is kept as written.  An empty answer stays ``None``:
     the ledger's rule is that a refutation without one is inconclusive, and a blank
-    dict must not sneak past it (F115).
+    dict must not sneak past it.
     """
 
     for key in ("counterexample", "reproducible_counterexample", "falsified_by"):
@@ -470,7 +470,7 @@ def _has_counterexample(item: Mapping[str, Any]) -> bool:
         value = item.get(key)
         # A structured counterexample is the strongest form of the claim, and it used
         # to be invisible here (only str/list were read), so a producer that spelled
-        # out the counterexample as an object was told it had not given one (F115).
+        # out the counterexample as an object was told it had not given one.
         if isinstance(value, Mapping) and value:
             return True
         if isinstance(value, str) and value.strip():
@@ -545,12 +545,12 @@ class JudgementRecord(BaseModel):
     schema_version: str = LEDGER_SCHEMA_VERSION
     claim_id: str = Field(min_length=1)
     #: ``judgement`` for a claim verdict, ``applicability`` for a unit's class
-    #: judgement (review 03 §4.10).  One ledger, two record types.
+    # judgement.  One ledger, two record types.
     record_type: str = "judgement"
     applicability: dict[str, Any] | None = None
     skill_contract: dict[str, Any] | None = None
     subagent_usage: dict[str, Any] | None = None
-    #: F6: the sources each claim of one turn leaned on (model-declared).
+    # the sources each claim of one turn leaned on (model-declared).
     source_usage: tuple[dict[str, Any], ...] = ()
     #: ``declared`` when the producer named the claim (channel/finding id);
     #: ``hashed`` when the id had to be derived from the claim text, which is
@@ -568,13 +568,13 @@ class JudgementRecord(BaseModel):
     depth: str = DEPTH_EVIDENCE_ONLY
     verified_by: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()
-    #: The reproducible counterexample behind a ``refuted`` verdict (F115).  The
+    # The reproducible counterexample behind a ``refuted`` verdict.  The
     #: disposition ledger refuses to read "we tried and it did not appear" as a
     #: refutation, so without a field to carry the counterexample the whole pipeline
     #: could only ever produce ``accepted`` or ``inconclusive`` -- measured
     #: 2026-09-18: ``obligations_from_judgements`` passed no counterexample at all.
     counterexample: dict[str, Any] | None = None
-    #: F114: the row stated its own mechanism (``other:<name>``) and satisfied the
+    # the row stated its own mechanism (``other:<name>``) and satisfied the
     #: structural checks for it.  Recorded (with the name) so the reading can say how
     #: often the vocabulary was not enough -- a shape that only a fixed list allowed
     #: would never show up here.
@@ -583,7 +583,7 @@ class JudgementRecord(BaseModel):
     reason: str = ""
     source: str = ""
     task_id: str = ""
-    #: F40 (AS-11): the Host subgraph node that produced this record.  The node id
+    # F40 (AS-11): the Host subgraph node that produced this record.  The node id
     #: was already in the turn metadata and was dropped here, so "which node
     #: decided this" could not be answered from the ledger -- the layer boundary
     #: lost the identity of the layer that spoke.
@@ -650,7 +650,7 @@ class JudgementLedger(BaseModel):
         )
 
     def accepted_finding_claim_ids(self) -> frozenset[str]:
-        """The set the report's findings section must equal (review 01 §5.1)."""
+        """The set the report's findings section must equal."""
 
         return frozenset(
             claim_id
@@ -736,7 +736,7 @@ _EVIDENCE_REF_CONTAINERS: tuple[str, ...] = (
 
 
 def _iter_evidence_refs(body: Mapping[str, Any]) -> Iterable[Mapping[str, Any]]:
-    """Every evidence reference one recorded body carries (F38)."""
+    """Every evidence reference one recorded body carries."""
 
     for key in _EVIDENCE_REF_CONTAINERS:
         for ref in body.get(key) or ():
@@ -811,7 +811,7 @@ def _record_from_item(
         if str(entry).strip()
     )
     if not claim_class and MISSING_CLASS_UNSTATED not in missing:
-        # F26: "no class" used to be a blank field -- the platform had substituted
+        # "no class" used to be a blank field -- the platform had substituted
         # its own default (unclassified) and nothing said so.  The gap is now an
         # explicit, countable state (it does not change any verdict: an unclassified
         # row already falls back to the generic evidence-only floor).
@@ -836,7 +836,7 @@ def _record_from_item(
                 "a version/fingerprint association can only produce a candidate"
             )
         elif claim_kind == CLAIM_KIND_FINDING:
-            # F91: the class's own burden of proof (review 02 §3).  The platform
+            # the class's own burden of proof.  The platform
             # holds the threshold; the model holds the verdict.  A claim whose
             # cited shapes do not carry that class is downgraded to
             # ``needs_evidence`` **with a named gap** -- not refuted, not
@@ -857,7 +857,7 @@ def _record_from_item(
             # A declared shape the vocabulary does not know is a gap, not a licence to
             # fall back to the platform default: silently substituting ``response_bound``
             # for "i_think_so" is how an unknown class could be accepted on evidence
-            # nobody can check (F110).
+            # nobody can check.
             custom_mechanism = custom_shape_name(declared_token)
             unrecognized_declared = (
                 bool(declared_token)
@@ -868,7 +868,7 @@ def _record_from_item(
             # returns shapes the judge list already knows, so a declared-but-unknown token
             # (including the model's own ``other:<name>``) would be replaced by the
             # platform default before anyone looked at it -- which is how a legal shape was
-            # silently downgraded and how an unknown one could pass (F110/F114).
+            # silently downgraded and how an unknown one could pass.
             declared_shapes = (
                 (declared_token,) if (unrecognized_declared or custom_mechanism) else shapes
             )
@@ -927,7 +927,7 @@ def _record_from_item(
         missing.append(MISSING_COUNTEREXAMPLE)
 
     depth = depth_for_shapes(shapes) if status == STATUS_ACCEPTED else depth_for_shapes(shapes)
-    # F62: the verdict is on the record but nobody wrote why.  Marked here -- after
+    # the verdict is on the record but nobody wrote why.  Marked here -- after
     # every platform substitution above -- so a row the platform *did* explain is
     # not accused of being silent.  It changes no verdict; it makes the gap
     # countable (mirrors ``class_unstated``).
@@ -957,7 +957,7 @@ def _record_from_item(
             # target's findings cannot be matched across runs (measured 2026-09-17:
             # r7 5/5 findings had a target, r21 0/3).
             or _target_from_evidence_refs(refs, evidence_targets)
-            # F70: then the target the *registration* of this same claim id
+            # then the target the *registration* of this same claim id
             # declared.  Identity is one space -- the class already travels this
             # way, and a binding must too, or an accepted finding reads as
             # unbound merely because the verdict did not restate it.
@@ -971,7 +971,7 @@ def _record_from_item(
         verified_by=verifiers_for_shapes(shapes) if status == STATUS_ACCEPTED else (),
         missing=tuple(dict.fromkeys(missing)),
         counterexample=_counterexample_of(item),
-        # F114: how often the model had to name its own mechanism, and which one.  A
+        # how often the model had to name its own mechanism, and which one.  A
         # reading of 0 on every class would mean the vocabulary is doing the deciding.
         custom_shape_used=bool(standard_verdict and standard_verdict.custom_shape_used),
         custom_shape=str(custom_mechanism or "")[:80],
@@ -1068,7 +1068,7 @@ def judge_node_judgements(body: Mapping[str, Any]) -> tuple[dict[str, Any], ...]
                     "category": category,
                     "evidence_refs": list(refs),
                     "evidence_shape": str(item.get("evidence_shape") or ""),
-                    # F91: the judge's own sensitivity basis must survive this
+                    # the judge's own sensitivity basis must survive this
                     # mapping -- otherwise the class standard demands something
                     # the platform throws away while the ledger reads it.
                     "sensitivity_basis": _basis_passthrough(item),
@@ -1385,7 +1385,7 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
                     declared_class=str(
                         (declared_classes.get(claim_id) or {}).get("category") or ""
                     ),
-                    # F70: the target travels with the claim id exactly like the
+                    # the target travels with the claim id exactly like the
                     # class does.  The registration already declared it (the
                     # merged declaration view has carried ``target`` all along);
                     # a verdict that only names the channel must inherit it
@@ -1399,7 +1399,7 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
                     ledger.status_by_evidence_ref[ref] = record.status
                     ledger.record_by_evidence_ref[ref] = claim_id
         # Applicability records: which classes a unit can carry, judged by the
-        # model with its basis (review 03 §4.10).  They live in the same ledger
+        # model with its basis.  They live in the same ledger
         # so "who decided this" has exactly one answer.
         metadata = body.get("metadata")
         for raw in (metadata.get("subagent_usage") if isinstance(metadata, Mapping) else ()) or ():
@@ -1420,7 +1420,7 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
                 subagent_usage=dict(raw),
             )
         if isinstance(metadata, Mapping) and isinstance(metadata.get("skill_contract"), Mapping):
-            # Per-turn skill contract (review 06 §4.1): the model states what it
+            # Per-turn skill contract: the model states what it
             # was required, recommends (with basis), loads, and rejects (with
             # reason).  Recorded in the same ledger so "who decided" has one
             # answer and the readings can be derived from recorded facts.
@@ -1460,7 +1460,7 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
                 applicability={**dict(raw), "unit_key": list(unit_key)},
             )
         if isinstance(metadata, Mapping) and metadata.get("source_usage"):
-            # F6: which claim leaned on which source.  The model declares it (it is
+            # which claim leaned on which source.  The model declares it (it is
             # the only party that knows), the ledger records it, and the readings
             # below are derived from what was recorded -- never from a guess about
             # which lookup "probably" belonged to which claim.
@@ -1586,7 +1586,7 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
     narrowed_justified = [
         record
         for record in narrowed
-        # F87: one fact, one reading.  This used to be "the reason string is
+        # one fact, one reading.  This used to be "the reason string is
         # non-empty" while the report derived the same ratio from a keyword list
         # over the model's prose, so the two surfaces could disagree about the
         # same run.  Both now ask the single structural predicate.
@@ -1599,9 +1599,9 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
     accepted_by_class: dict[str, int] = {}
     claims_by_class: dict[str, int] = {}
     #: Accepted *finding* claims the report may not publish, because the claim is
-    #: not bound to a target or to evidence (F70).  Without these two readings an
+    # not bound to a target or to evidence.  Without these two readings an
     #: accepted-then-dropped finding is indistinguishable from "the run found
-    #: nothing": measured on eng_accept_20260917_dvwa_full_r22 the report published
+    # nothing": measured on eng_accept_20260917_dvwa_full_r22 the report published
     #: 0 confirmed rows while the ledger held 34 accepted claims, and no number
     #: said how many of those were dropped or why.
     accepted_finding_dropped = 0
@@ -1609,7 +1609,7 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
     observation_claims_with_class: dict[str, int] = {}
     #: class -> {missing reason: count} over that class's *finding* claims.  A
     #: coverage row that reads "attempted, 0 accepted" with no reason is not a
-    #: reading an operator can act on; measured on r22 the five attempted classes
+    # reading an operator can act on; measured on r22 the five attempted classes
     #: carried `detail=""` while the ledger knew exactly why (one claim never got
     #: a platform judgement, one was judged inconclusive for want of a
     #: counterexample).  The reason vocabulary is the ledger's own.
@@ -1617,7 +1617,7 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
     claims_by_node: dict[str, int] = {}
     claims_without_node = 0
     missing_counter: dict[str, int] = {}
-    #: F114: how often the model stated a mechanism of its own (``other:<name>``), and
+    # how often the model stated a mechanism of its own (``other:<name>``), and
     #: which ones.  This is the reading that shows the vocabulary is a vocabulary and not
     #: a cage: zero on every run would mean the list is doing the deciding.
     custom_shape_used = 0
@@ -1635,7 +1635,7 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
             )
         if record.claim_class:
             _normalized_class = normalize_class_name(record.claim_class)
-            # F35: only a *finding* claim counts as "this class has been claimed".
+            # only a *finding* claim counts as "this class has been claimed".
             # An observation that happens to carry a class-ish string (r21 recorded
             # "technology" and "skill_selection" on observation rows) used to mark
             # that class as tried, which is how a coverage reading can quietly say
@@ -1685,16 +1685,16 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
     return {
         "schema_version": LEDGER_SCHEMA_VERSION,
         "claim_count": len(ledger.records),
-        # F114: the escape hatch in use.  A run where every verdict uses a listed shape is
+        # the escape hatch in use.  A run where every verdict uses a listed shape is
         # not a failure -- but zero across many runs means the list is deciding.
         "custom_shape_used_count": custom_shape_used,
         "custom_shape_names": dict(custom_shape_names),
-        # F6: per-claim source attribution.  ``claims_without_source_reason`` is
+        # per-claim source attribution.  ``claims_without_source_reason`` is
         # the one that must go to zero: a claim that used no source is fine, an
         # unexplained one is not.
         "claim_source_record_count": len(source_usage_records),
         **source_readings,
-        # Openings (review 01 decision 5): every channel the orchestrator opens
+        # Openings: every channel the orchestrator opens
         # gets a record at birth, so "how many channels were never adjudicated"
         # is a ledger count instead of a missing row in another projection.
         "registration_claim_count": len(registration_records),
@@ -1782,7 +1782,7 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
             class_name: dict(sorted(reasons.items(), key=lambda item: (-item[1], item[0])))
             for class_name, reasons in sorted(missing_reasons_by_class.items())
         },
-        # F35: observation rows that carry a class-ish string, kept visible rather
+        # observation rows that carry a class-ish string, kept visible rather
         # than counted as coverage.
         "observation_claims_with_class_count": dict(sorted(observation_claims_with_class.items())),
         # F40 (AS-11): the Host node each judgement came from, plus how many came

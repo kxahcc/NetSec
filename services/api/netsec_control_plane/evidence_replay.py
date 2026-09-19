@@ -1,4 +1,4 @@
-"""Replay an accepted judgement against the artifact it claims to rest on (F3).
+"""Replay an accepted judgement against the artifact it claims to rest on.
 
 DoD B6: a confirmation must be traceable to an artifact.  This module implements
 the *record* half of that rule, and only that half:
@@ -14,7 +14,7 @@ there") is a separate probe; when it does not reproduce, the honest state is
 ``inconclusive`` (target changed), never ``refuted`` -- a target moving on is not
 a false positive.
 
-The same module carries the *read* gate (F10): a judgement may only cite evidence
+The same module carries the *read* gate: a judgement may only cite evidence
 the judge actually opened in this task.  Citing something never opened is not a
 statement about the finding either -- it becomes ``needs_evidence`` with
 ``artifact_not_read`` so the node can be re-asked to read first.  Callers that do
@@ -39,7 +39,7 @@ RECORD_HASH_MISSING = "record_hash_missing"
 RECORD_INTEGRITY_FAILED = "record_integrity_failed"
 #: Only these three downgrade the judgement.
 _UNTRUSTED = (RECORD_MISSING, RECORD_HASH_MISSING, RECORD_INTEGRITY_FAILED)
-#: Outcome of the F10 read gate.  Kept apart from the record outcomes so a report
+# Outcome of the F10 read gate.  Kept apart from the record outcomes so a report
 #: can say "our record is gone" and "you never looked" as two different facts.
 ARTIFACT_NOT_READ = "artifact_not_read"
 #: The one tool that opens a stored artifact, including nested ``tool_call`` wrappers.
@@ -315,7 +315,7 @@ def _citation_outcome(
             return RECORD_MISSING, evidence_id
         if _sha256_bytes(payload) != str(located["artifact_hash"]):
             return RECORD_INTEGRITY_FAILED, evidence_id
-        # F10: record integrity is judged first, so "our record is gone" keeps its stronger
+        # record integrity is judged first, so "our record is gone" keeps its stronger
         # reason; only an intact record can fail the read gate.
         if read_ids is not None and evidence_id not in read_ids:
             return ARTIFACT_NOT_READ, evidence_id

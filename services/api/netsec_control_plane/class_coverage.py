@@ -1,5 +1,5 @@
 """Per-class coverage: "how many input points could carry this class, and how
-many of them reached a verdict" (design review 03 §4.3).
+many of them reached a verdict".
 
 Two layers, deliberately separated:
 

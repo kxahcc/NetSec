@@ -263,7 +263,7 @@ def register_missions_routes(
         )
         report = _resolve_report_view(live, view=view)
         # No model body means no deliverable; the notice says so instead of assembling one
-        # (review 16 §7.20).
+        #
         body = markdown_export(report, fallback=missing_narrative_notice(report, language=language))
         try:
             payload = pdf_for_report(

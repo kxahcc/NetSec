@@ -881,7 +881,7 @@ def live_automatic_retry_for(
     source_task_id: str,
     branch_mode: str,
 ) -> AgentRuntimeTask | None:
-    """The live automatic retry already mined for this source, if any (F65).
+    """The live automatic retry already mined for this source, if any.
 
     An automatic retry is a *branch*: it gets a fresh task id.  The watchdog that
     retries an undriven closure task therefore re-mints on every poll (the new task
@@ -916,7 +916,7 @@ def automatic_retry_root(
     task: AgentRuntimeTask | None,
     tasks_by_id: Mapping[str, AgentRuntimeTask],
 ) -> str:
-    """The subject an automatic retry chain belongs to (F65).
+    """The subject an automatic retry chain belongs to.
 
     Walks ``source_task_id`` while the parent is itself an automatic retry, so
     "retry of a retry of X" is still X.  A task that is not an automatic retry is
@@ -1901,7 +1901,7 @@ def build_agent_runtime_context_window(
             "Use tool_detail before unfamiliar or schema-sensitive tool_call execution.",
             "Use Evidence Explorer artifact_uri/hash for raw proof instead of pasting large output into the prompt.",
             "Use Knowledge citations/source ids instead of uncited web snippets.",
-            # F44: the keys in this payload are not resource addresses; only
+            # the keys in this payload are not resource addresses; only
             # netsec://<route> is, and a deferred object brings its own URI.
             resource_read_rule(),
         ),
@@ -2515,7 +2515,7 @@ _SETTLED_NOTES_PREFIX = "Settled automatically"
 
 
 def engagement_is_settled(events: tuple[AgentEvent, ...]) -> bool:
-    """True while the newest worker-pool policy is the automatic settle (F66).
+    """True while the newest worker-pool policy is the automatic settle.
 
     The daemon settles a finished engagement by disabling the pool with the
     note "Settled automatically ...".  From that moment nothing may create
@@ -2894,7 +2894,7 @@ def _annotate_operator_attention(
 ) -> tuple[AgentRuntimeTask, ...]:
     """Mark the tasks the platform is genuinely waiting on a human for.
 
-    Only two shapes qualify (review 08 §4.1):
+    Only two shapes qualify:
 
     * ``waiting_user`` -- the platform parked the work for a decision;
     * a task whose blockers or metadata name a human gate it cannot open itself.

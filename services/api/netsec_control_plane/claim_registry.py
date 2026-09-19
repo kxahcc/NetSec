@@ -58,7 +58,7 @@ PROOF_REF_KEYS: tuple[str, ...] = (
 )
 
 #: Ledger terminal vocabulary the *projection* may write.  `accepted` is absent
-#: on purpose: acceptance belongs to a platform judgement (review 01), never to
+# on purpose: acceptance belongs to a platform judgement, never to
 #: a projection reading a model's own wording.
 DECLARED_NOT_ATTEMPTED = "not_attempted"
 DECLARED_NEEDS_EVIDENCE = "needs_evidence"
@@ -161,7 +161,7 @@ _CATEGORY_KEYS: tuple[str, ...] = (
 
 #: Field names a *verdict* uses for the evidence it cites.  The first four are
 #: the platform's own spelling; ``evidence`` is what the model actually writes
-#: (measured r19 2026-09-16: 88 of 106 verdict rows carried ``evidence`` and the
+# (measured r19 2026-09-16: 88 of 106 verdict rows carried ``evidence`` and the
 #: platform read none of them, so every channel stayed ``needs_evidence`` with an
 #: empty ref list and nothing could ever be accepted).  A value may be a list or
 #: a comma/semicolon/whitespace separated string -- the model does both.
@@ -272,7 +272,7 @@ def verdict_category(item: Mapping[str, Any]) -> str:
 #: "form", "upload", "login-interface / auth"), so they only count as a class
 #: when they actually name one.  Treating them blindly as the class put surface
 #: words into ``claims_by_class`` and made the probe pass aim at the wrong class;
-#: ignoring them entirely left channels closable-never (r12/r13).  ``family``
+# ignoring them entirely left channels closable-never.  ``family``
 #: is included because producers that skip ``category`` tend to carry the class
 #: there -- the ``is_vulnerability_class`` guard keeps a surface description from
 #: ever being promoted into a class.
@@ -413,7 +413,7 @@ def _declared_objects(body: Mapping[str, Any]) -> Iterable[Mapping[str, Any]]:
 #: object belongs to.  A producer that invents its own work-order id still names
 #: the channel it works on; merging the two under the channel's id is what lets
 #: the facts (category, target) and the judge's verdict reach the registered
-#: channel.  Measured r14 (2026-09-16): 11 channels registered, 0 judged,
+# channel.  Measured r14 (2026-09-16): 11 channels registered, 0 judged,
 #: every one ``unclassified``, because ``work_order_id`` and ``finding_id``
 #: never met.
 _CHANNEL_REF_KEYS: tuple[str, ...] = (
@@ -628,7 +628,7 @@ def _downgrade_actions(body: Mapping[str, Any]) -> Iterable[Mapping[str, Any]]:
 
 
 #: Verdict producers often write the channel as a pipe-joined label
-#: ("<id>|<category>|<type>|GET /path") instead of a bare id.  r17s
+# ("<id>|<category>|<type>|GET /path") instead of a bare id.  r17s
 #: (2026-09-16): 34 verdicts carried that shape, **none** matched a registered
 #: channel, so ``judged`` stayed 0 while the model had in fact confirmed a
 #: channel with a real evidence_ref.  The identity is the first segment; the rest

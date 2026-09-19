@@ -23,7 +23,7 @@ from .app_helpers import (
 
 #: Upstream/transport failures inside the MCP server's own provider call.  The
 #: server answers with ``isError=true`` and a text like "Error: fetch failed"
-#: after ~11s (measured on the r10 acceptance run, twice, for the same tool).
+# after ~11s (measured on the r10 acceptance run, twice, for the same tool).
 #: Retrying another keyword cannot help -- the provider is unreachable for all
 #: of them -- so the lookup stops and falls through to the local store instead
 #: of paying the timeout per keyword.  A live re-check of the same call returned

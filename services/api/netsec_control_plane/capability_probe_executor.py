@@ -692,7 +692,7 @@ _DOM_SINK_MARKERS = ("location.hash", "location.search", "document.write", "inne
 
 #: Fuzzing/templating placeholders.  These are *tool* conventions (ffuf's
 #: ``FUZZ``, wfuzz's ``WFUZZ``, shell/Go template markers), not target
-#: knowledge, and a placeholder is not a target: r17s registered
+# knowledge, and a placeholder is not a target: r17s registered
 #: ``http://host/FUZZ`` as an attack channel and probed it, because the URL
 #: harvested from a fuzzer's command line passed every plausibility check.
 _PLACEHOLDER_TOKENS = (

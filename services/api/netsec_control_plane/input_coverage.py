@@ -1,4 +1,4 @@
-"""Input-point coverage for a run (design review 03 §4.3).
+"""Input-point coverage for a run.
 
 ``endpoint_coverage`` answers "did we request every endpoint we found".
 That is not the same question as "did we ever supply a value to every input

@@ -1,4 +1,4 @@
-"""Input points of an observed surface (design review 03 §4.2).
+"""Input points of an observed surface.
 
 Stage 1 used to model a target as a list of URLs, which is why hypotheses had
 to be guessed from field mappings and path names: nothing in the model said
@@ -122,7 +122,7 @@ def inputs_from_url(url: str, *, source_ref: str = "") -> tuple[SurfaceInput, ..
     text = str(url or "").strip()
     if not text:
         return ()
-    # Every input point must name where it came from (review 03 §4.2).  When the
+    # Every input point must name where it came from.  When the
     # caller does not name a source, the URL it was parsed out of *is* the
     # source: an untraceable row is exactly what makes a coverage reading
     # unauditable.

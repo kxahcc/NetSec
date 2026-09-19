@@ -1,4 +1,4 @@
-"""How often the model's vocabulary had to be normalised, and how often it was unreadable (F22).
+"""How often the model's vocabulary had to be normalised, and how often it was unreadable.
 
 The platform already accepts the dialects a model actually writes -- ``channel`` for
 ``channel_id``, ``category`` for ``class``, ``verdict`` for ``status``, a bare
@@ -15,7 +15,7 @@ This module counts, per field and per row:
 
 ``rows_illegal`` is the count of rows the ledger cannot read at all (no id or no
 status).  Rows like that already go through the bounded contract retry with the
-model's own previous output attached (F14) -- the retry lane is the fix, this
+model's own previous output attached -- the retry lane is the fix, this
 reading is how often it is needed.
 """
 
@@ -39,7 +39,7 @@ def _declares_observation(row: Mapping[str, Any]) -> bool:
 
     Only ``claim_kind``/``kind`` counts.  ``information_source`` must not be read here:
     the normaliser defaults it to ``observation`` on *every* row, so keying on it would
-    legalise a finding that simply forgot to state its verdict (F116).
+    legalise a finding that simply forgot to state its verdict.
     """
 
     return str(row.get("claim_kind") or row.get("kind") or "").strip().lower() == "observation"
@@ -71,7 +71,7 @@ def summarize_dialect(events: Iterable[Any]) -> dict[str, Any]:
 
     events = tuple(events or ())
     rows = list(_iter_rows(events))
-    # F79 (r22): the ledger resolves a row's class from the *declaration* of the
+    # the ledger resolves a row's class from the *declaration* of the
     # same claim id when the verdict does not restate it ("identity is one space;
     # the class travels with it").  This reading counted those rows as
     # ``missing``, so r22 reported "class normalization 0.0 / missing 94" while
@@ -102,7 +102,7 @@ def summarize_dialect(events: Iterable[Any]) -> dict[str, Any]:
                     carrier = key
                     break
             if not carrier:
-                # F79 (r22): a row that declares itself an *observation* has no
+                # a row that declares itself an *observation* has no
                 # class by design -- "Root redirects to the login page" is a
                 # fact, not a vulnerability class.  Counting those as "missing
                 # class" made r22 read `class normalization 0.0 / missing 94`

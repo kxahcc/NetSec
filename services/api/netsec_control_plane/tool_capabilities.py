@@ -139,7 +139,7 @@ _HOST_PENTEST_REQUIRED_CATALOG_IDS = frozenset(
         "zap_active_scan",
         "zap_findings",
         "browser_verify",
-        # F81 (r22): the platform told the model to handle challenges
+        # the platform told the model to handle challenges
         # ("browser challenge handling") and the runtime repair line named
         # `browser_session_observe`, yet only *observe* was required -- the
         # Host agent could classify a challenge it had no way to record or
@@ -189,7 +189,7 @@ _WEB_ASSET_REQUIRED_CATALOG_IDS = frozenset(
         "nuclei_fingerprint",
         "nuclei_safe_templates",
         "browser_verify",
-        # F81 (r22): Stage 1 is where the durable session has to be *created* --
+        # Stage 1 is where the durable session has to be *created* --
         # the deterministic crawler only binds a session that is already
         # recorded for the origin (`web_probe_session_binding`).  Without these
         # the ASM lane could not record a session even when the model solved the
@@ -1475,7 +1475,7 @@ def _external_mcp_capabilities(
         # An MCP tool is available when *it* is: the connector is enabled, reachable and
         # approved.  The safety policy's ``external_mcp`` group used to be a fourth
         # condition, so a policy that did not name the group turned every connector tool
-        # into "missing" -- the same inversion as the native tools (review 16 §7.20).
+        # into "missing" -- the same inversion as the native tools.
         approved = (
             server.enabled
             and server.availability == "configured"
@@ -1679,7 +1679,7 @@ def _registry_capabilities(
         # and the model could not tell that from "this deployment does not have it".
         # Everything registered and runnable belongs in the catalogue; the prioritizer below
         # puts the role/phase-relevant rows first, ``max_tools`` cuts the tail, and
-        # ``tool_search`` still reaches what the cap left out (review 16 §7.20).
+        # ``tool_search`` still reaches what the cap left out.
         phase_relevant = tool.id in required_tool_ids or _phase_matches(tool.phases, phase_filters)
         tool_group = _tool_group_for_registry_tool(tool.id, tool.category)
         availability_state, resolved_path = _availability(tool.binary, availability)
@@ -1688,7 +1688,7 @@ def _registry_capabilities(
         # mention its group".  The safety policy still travels with the row (as a note and a
         # ranking input) but it no longer decides availability: the model chooses the tool,
         # the platform enforces the *authorisation scope* at execution time, and the
-        # operator's own RoE is what can narrow a mode (review 16 §7.20).
+        # operator's own RoE is what can narrow a mode.
         callable_now = tool.visible_to_llm and availability_state in {"available", "internal"}
         rows.append(
             AgentToolCapability(
@@ -1940,7 +1940,7 @@ def _tool_group_for_registry_tool(tool_id: str, category: str) -> str:
         (("impact",), "impact_proposal"),
         (("nmap", "rustscan", "masscan", "fscan"), "service_recheck"),
         (("http", "curl", "whatweb", "web", "nikto", "ffuf", "gobuster", "ferox"), "web_surface_safe_probe"),
-           # F81 (r22): the credential *planner* is not a credential attack.
+           # the credential *planner* is not a credential attack.
            # It returns bounded candidate references and never executes target
            # authentication (see its registry notes), yet matching the token
            # "credential" filed it under ``credential_attack`` -- a group Stage 1

@@ -13,7 +13,7 @@ Two questions this answers, both from recorded facts:
   task can be in: claimed, claim-missed (someone tried; a filter said no), or neither --
   and only the last one is the blind spot.
 
-Nothing here gates spawning: the ledger's own discipline (F55) is to get the reading
+Nothing here gates spawning: the ledger's own discipline is to get the reading
 first and not to tighten on a guess.
 """
 

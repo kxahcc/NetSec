@@ -291,14 +291,14 @@ def channel_terminal_states(
         )
         # The ledger decides when it has a record for this channel: confirmation
         # means "the platform accepted this claim's evidence", not "the channel
-        # object says CONFIRMED" (design review 01, decision 5).
+        # object says CONFIRMED".
         record = _ledger_record_for_channel(ledger, channel)
         if record is not None:
             row = rows[-1]
             row["ledger_record_missing"] = False
             row["ledger_status"] = record.status
             row["missing"] = list(record.missing)
-            # F70: the ledger is the source that knows the binding.  The channel
+            # the ledger is the source that knows the binding.  The channel
             # registry may hold neither a target nor a ref while the record
             # derived them (F36② / declared-target transfer), and a projection
             # that keeps printing "" would make the ledger look unbound when it
@@ -327,7 +327,7 @@ def channel_terminal_states(
                     row["terminal_state"] = CONFIRMED_TERMINAL
                     row["terminal_reason"] = ""
                 elif record.accepted and record.accepted_finding_gap:
-                    # F70: the judge said "accepted" but the claim cannot be
+                    # the judge said "accepted" but the claim cannot be
                     # pointed at or re-opened.  Say exactly which half is
                     # missing instead of filing it as an observation.
                     row["terminal_state"] = UNRESOLVED_TERMINAL
@@ -675,7 +675,7 @@ def workspace_completion_advisory(
     """
     state = build_workspace_state_from_events(engagement_id, events)
     # Build the judgement ledger from the same events: the terminal-state view
-    # and the report must read the same authority (design review 01).
+    # and the report must read the same authority.
     try:
         from .judgement_ledger import ledger_from_events
 

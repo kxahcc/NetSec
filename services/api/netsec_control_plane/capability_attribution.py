@@ -7,7 +7,7 @@ missing reading was the pairing: *this* run loaded three Skills and read nine ch
 and *none* of its verdicts mention a source.
 
 One module rather than two, because skills and knowledge answer the same question and
-the design (review 06) asks for the same shape on both: retrieval -> attribution ->
+the design asks for the same shape on both: retrieval -> attribution ->
 miss visible.  Misses are read by ``skill_usage`` / ``knowledge_usage``; this adds the
 attribution half, so "we retrieved" and "it informed a conclusion" stop being the same
 number.

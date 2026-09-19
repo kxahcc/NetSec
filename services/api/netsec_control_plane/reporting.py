@@ -110,7 +110,7 @@ def _capability_usage_summary(events: Sequence[AgentEvent]) -> dict[str, int]:
     ``resource_read`` and the skill tools are *tool calls*, not dedicated event
     types: counting only the event names left ``resource_read_count`` and
     ``skills_selected_count`` permanently 0 for a run that made 36 resource
-    reads and 9 skill calls (r11).  Both sources are counted now.
+    reads and 9 skill calls.  Both sources are counted now.
     """
 
     counts = {key: 0 for key in _CAPABILITY_USAGE_EVENT_KEYS.values()}
@@ -169,7 +169,7 @@ class EngagementReportResponse(BaseModel):
     is_source_current: bool = True
     #: True when this snapshot was taken while the engagement was still open
     #: (a run paused for budget, a run still going, or unfinished work).  Design
-    #: decision 7: a budget stop may publish a *partial* report, but it must say
+    # a budget stop may publish a *partial* report, but it must say
     #: so and carry the watermark of what it covered.
     is_partial: bool = False
     partial_reason: str = ""
@@ -403,7 +403,7 @@ def build_engagement_report(
 ) -> EngagementReportResponse:
     flow = flow_state.model_dump(mode="json")
     generated_at = datetime.now(timezone.utc)
-    # F72: resolved once, read by both the metrics block and the coverage-gap
+    # resolved once, read by both the metrics block and the coverage-gap
     # section ("was a login-walled surface ever entered?").
     _auth_state = _auth_coverage_state(events, assessment, response_language)
     evidence_refs = assessment.evidence_refs if assessment else ()
@@ -452,7 +452,7 @@ def build_engagement_report(
         _ledger_summary_for_coverage.get("accepted_claims_by_class"),
         _ledger_summary_for_coverage.get("claims_by_class"),
     )
-    # Applicability judging (review 03 §4.10): the model's own class judgements
+    # Applicability judging: the model's own class judgements
     # for these units, with the floor only as a safety net for units nobody
     # reviewed.  The four readings below say whether the model is really in the
     # loop rather than the table deciding everything.
@@ -512,7 +512,7 @@ def build_engagement_report(
         host_validation_findings,
         workspace_state,
     )
-    # The ledger is authoritative (decision 5): an accepted finding claim with no
+    # The ledger is authoritative: an accepted finding claim with no
     # producer row still has to appear, so the confirmed set cannot silently lose
     # a result the platform accepted (ledger R10).
     host_validation_findings = (
@@ -631,7 +631,7 @@ def build_engagement_report(
     # evidence" is a reading instead of an impression.
     metrics["adjudicated_finding_row_count"] = finding_counts["adjudicated_finding_row_count"]
     metrics["finding_confirmation_ratio"] = finding_counts["finding_confirmation_ratio"]
-    # Judgement ledger (design review 01): the report header now carries the
+    # Judgement ledger: the report header now carries the
     # ledger's own counts, and the number of Host rows that still fell back to
     # proof-reference naming.  The fallback is a migration counter: it must read
     # 0 on a real run before the name-based path can be deleted.
@@ -648,7 +648,7 @@ def build_engagement_report(
     metrics["judgement_ledger_accepted_finding_claim_count"] = _ledger_summary[
         "accepted_finding_claim_count"
     ]
-    # Openings (review 01 decision 5): every channel the orchestrator opens gets a
+    # Openings: every channel the orchestrator opens gets a
     # ledger record at birth, so "opened and never adjudicated" is a count.  The
     # ledger has published both numbers since then; the report did not, which is
     # why a run could show "0 confirmed" without saying that channels were
@@ -678,7 +678,7 @@ def build_engagement_report(
     metrics["legacy_depth_inference_count"] = sum(
         1 for row in host_validation_findings if not str(row.get("ledger_status") or "")
     )
-    # Asset identity read-out (design review 05): the same canonical-key
+    # Asset identity read-out: the same canonical-key
     # function the graph uses, so "the same host:port is one node" is a number
     # in the report instead of something a reader has to eyeball.
     from .app_helpers import _canonical_graph_key
@@ -737,7 +737,7 @@ def build_engagement_report(
     metrics["class_coverage_unit_count"] = _class_coverage["unit_count"]
     metrics["class_coverage_without_any_claim"] = _class_coverage["classes_without_any_claim"]
     metrics["class_coverage_with_accepted_claim"] = _class_coverage["classes_with_accepted_claim"]
-    # F72 (r22): whether a login-walled surface was entered at all.  This is not
+    # whether a login-walled surface was entered at all.  This is not
     # a class coverage number; it is the access precondition for every class
     # behind the wall, so it is reported separately and it blocks the "covered"
     # reading instead of hiding inside "unresolved".
@@ -746,7 +746,7 @@ def build_engagement_report(
     metrics["auth_attempt_count"] = _auth_state["auth_attempts"]
     metrics["auth_session_established_count"] = _auth_state["auth_sessions_established"]
     metrics["auth_session_unavailable_reason"] = _auth_state["auth_unavailable_reason"]
-    # F84: hypotheses are durable objects with a lifecycle; the report carries
+    # hypotheses are durable objects with a lifecycle; the report carries
     # how many were proposed, how many are still open, and how they ended.
     from .hypothesis_ledger import (
         ledger_from_events as _hypothesis_ledger_from_events,
@@ -821,7 +821,7 @@ def build_engagement_report(
     metrics["zero_skill_contract_turns"] = _ledger_summary_for_coverage.get(
         "zero_skill_contract_turns", True
     )
-    # F6: which claim leaned on which source, and whether the ones that used none
+    # which claim leaned on which source, and whether the ones that used none
     # said why.  These are readings, not gates: a claim needs no source, but an
     # unexplained one is what the report has to be able to show.
     metrics["claim_source_entry_count"] = _ledger_summary_for_coverage.get(
@@ -853,7 +853,7 @@ def build_engagement_report(
     metrics["subagent_never_executed_count"] = _subagents["subagent_never_executed_count"]
     metrics["subagent_results_reported_count"] = _subagents["subagent_results_reported_count"]
     metrics["unconsumed_subagent_result_count"] = _subagents["unconsumed_subagent_result_count"]
-    # F19: the readings that say *why* a run looked the way it did -- was the model
+    # the readings that say *why* a run looked the way it did -- was the model
     # asked where it could be asked, was it held back and for what reason, did its
     # tool failures get repaired, and did the contract speak the model's language?
     # Each one is a fact with its reason attached; none of them is a gate.
@@ -943,7 +943,7 @@ def build_engagement_report(
     metrics["subagent_claim_blind_spot_count"] = _subagents["subagent_claim_blind_spot_count"]
     metrics["subagent_never_claimed_count"] = _subagents["subagent_never_claimed_count"]
     metrics["subagent_binding_readable"] = _subagents["subagent_binding_readable"]
-    # F28: whether the model's resource reads actually resolved, and in which uri
+    # whether the model's resource reads actually resolved, and in which uri
     # form -- "the reads all worked" and "the reads all missed" were the same
     # number before this row existed.
     _reads = summarize_artifact_reads(events)
@@ -1191,7 +1191,7 @@ def apply_report_narrative(report: EngagementReportResponse, narrative: str) -> 
     )
 
 
-#: Row fields the writer model owns (F5).  Everything else on the row -- the
+# Row fields the writer model owns.  Everything else on the row -- the
 #: finding id, status, evidence ids, artifact uris, provenance -- is what the
 #: platform proved, and stays exactly as it was.
 _MODEL_ROW_FIELDS: tuple[tuple[str, str], ...] = (
@@ -1207,7 +1207,7 @@ def apply_report_finding_texts(
     report: EngagementReportResponse,
     finding_texts: Mapping[str, Mapping[str, str]] | None,
 ) -> tuple[EngagementReportResponse, dict[str, int]]:
-    """Merge model-written finding text into the rendered rows (F5).
+    """Merge model-written finding text into the rendered rows.
 
     The model owns the prose: title, displayed class, CWE, severity, description
     and reproduction come from it.  The platform keeps the fallback for anything
@@ -1839,7 +1839,7 @@ def _is_surface_observation(item: Mapping[str, Any]) -> bool:
 
 
 #: Scanner/template titles that describe an observation, not a proven
-#: vulnerability.  Measured on the r8 acceptance run: 12 of the 26 finding rows
+# vulnerability.  Measured on the r8 acceptance run: 12 of the 26 finding rows
 #: were rows like "Cookies without HttpOnly attribute - Detect",
 #: "Wappalyzer Technology Detection" or "Web server disclosure: Apache/2.4.25"
 #: that carried evidence but no verdict at all, so they sat in the findings
@@ -2174,7 +2174,7 @@ def _coverage_gap_section(
     ledger_summary: Mapping[str, Any] | None = None,
     response_language: ResponseLanguage = "en-US",
 ) -> ReportSection:
-    """What we *could* have tested and never did (design review 03 §4.3).
+    """What we *could* have tested and never did.
 
     "N endpoints requested" says nothing about whether a class was ever looked
     at.  This section lists, per applicable class, how many input units could
@@ -2195,7 +2195,7 @@ def _coverage_gap_section(
         }
         for class_name, row in classes.items()
     ]
-    # F72 (r22): a face nobody could enter is not "untried", it is *blocked*.
+    # a face nobody could enter is not "untried", it is *blocked*.
     # r22 recorded `auth_session_unavailable` while every module sat behind the
     # login and the report still read as ordinary pending work.
     auth = dict(auth_state or {})
@@ -2411,7 +2411,7 @@ def _risk_level_for_finding(category: Any, severity_signal: Any) -> tuple[str, s
     old ones.  r8/r9 fixed "a candidate command-injection row reads as ``info``
     because the model was quiet" by filling in a *class baseline* -- the platform
     rating the finding.  I6.1 (2026-09-18) says the rating is the model's, stated
-    from the evidence it read and re-asked inside the run if it did not (F109), so
+    from the evidence it read and re-asked inside the run if it did not, so
     the baseline is gone.  What remains: a stated severity is published as-is
     (``severity_signal``), and an unstated one is published *as unstated*
     (``severity_unstated``) rather than silently downgraded to ``info`` or upgraded
@@ -2431,7 +2431,7 @@ def _report_partial_state(
     host_runs: tuple[Any, ...],
     events: Sequence[Any],
 ) -> dict[str, Any]:
-    """Whether this snapshot is a *partial* report, and why (decision 7).
+    """Whether this snapshot is a *partial* report, and why.
 
     A budget stop parks a run as ``paused`` (resumable) and may publish what has
     been established so far.  That report must say so, or a reader cannot tell a
@@ -3139,11 +3139,11 @@ def _host_finding_verification(row: dict[str, Any]) -> tuple[bool, str]:
     ledger_status = str(row.get("ledger_status") or "")
     if ledger_status:
         if ledger_status == LEDGER_STATUS_ACCEPTED:
-            # Findings and observations never share a count (review 07): a
+            # Findings and observations never share a count: a
             # confirmed fact about the surface ("it is reachable", "it runs
             # technology T") is not a confirmed vulnerability.
             #
-            # Only the ledger decides (review 01 decision 5).  The row's own
+            # Only the ledger decides.  The row's own
             # class text used to be enough to promote an accepted *observation*
             # into a confirmed row, which made the report disagree with the
             # ledger: measured r20 (2026-09-16) it published five confirmed
@@ -3155,7 +3155,7 @@ def _host_finding_verification(row: dict[str, Any]) -> tuple[bool, str]:
             ledger_kind = str(row.get("ledger_claim_kind") or "")
             binding_gap = str(row.get("ledger_binding_gap") or "")
             if binding_gap:
-                # F70: the judge accepted it, but the row cannot be pointed at
+                # the judge accepted it, but the row cannot be pointed at
                 # (no target) or re-opened (no evidence).  Publishing it as a
                 # confirmed finding is how r22 shipped "2 confirmed" with a
                 # confirmed channel that had neither.
@@ -3666,7 +3666,7 @@ def _vulnerability_findings_section(
     rows.sort(key=lambda item: -_risk_rank(str(item.get("risk_level") or "info")))
     # The section summary must describe the rows this section lists.  Observation
     # rows are moved into the attack-surface module, so counting them here made the
-    # header read "36 finding(s)" next to a 14-row list (r10).
+    # header read "36 finding(s)" next to a 14-row list.
     observation_rows = [item for item in rows if _is_surface_observation(item)]
     finding_rows = [item for item in rows if not _is_surface_observation(item)]
     confirmed = sum(1 for item in finding_rows if item.get("verified"))
@@ -4246,7 +4246,7 @@ def _attach_ledger_records(
                 "ledger_claim_id": record.claim_id if record is not None else "",
                 "ledger_claim_kind": record.claim_kind if record is not None else "",
                 "ledger_status": record.status if record is not None else "",
-                # F70: an accepted claim may still be unbound (no target, no
+                # an accepted claim may still be unbound (no target, no
                 # evidence).  The report carries the reason so the row can be
                 # downgraded with a specific one instead of reading as confirmed.
                 "ledger_binding_gap": record.accepted_finding_gap if record is not None else "",
@@ -5535,7 +5535,7 @@ def _markdown_report(report: EngagementReportResponse) -> str:
 #: The digest is what makes a token an id.  ``evidence_[a-z0-9_]+`` also matches the platform's
 #: own vocabulary -- ``evidence_ref_count``, ``evidence_judge``, ``evidence_synced`` -- and
 #: substituting those turned column headers into "Evidence 1" and listed them in the index as if
-#: they were evidence (measured 2026-09-19: the r22 audit report renamed its own
+# they were evidence (measured 2026-09-19: the r22 audit report renamed its own
 #: ``evidence_ref_count`` column and published a three-row index of nothing).
 _EVIDENCE_TOKEN_RE = re.compile(
     r"\b(?:evidence_[a-z0-9_]*[0-9a-f]{16,}[a-z0-9_]*|ev_tool_[0-9a-f]{8,})\b"
@@ -5714,7 +5714,7 @@ def _markdown_findings_blocks(
                 lines.append(f"- 影响：{item.get('impact')}")
             else:
                 lines.append("- 影响：未由模型声明（本 run 内已重问）")
-            # F5: the writer model's description is the row's prose; publishing it
+            # the writer model's description is the row's prose; publishing it
             # is the point of the change (it was stored but never rendered).
             description = str(item.get("description") or "").strip()
             if description and description != str(item.get("impact") or "").strip():

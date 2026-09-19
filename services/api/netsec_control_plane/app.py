@@ -1688,8 +1688,8 @@ def _report_result_signature(report: EngagementReportResponse) -> str:
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
 
 
-#: How many finding rows the report writer is asked to describe (F5).
-#: Rows handed to the report writer in one model call (F90: the ask is batched,
+# How many finding rows the report writer is asked to describe.
+# Rows handed to the report writer in one model call (F90: the ask is batched,
 #: so this is a batch size, not a ceiling on how many rows get model text).
 REPORT_WRITER_FINDING_LIMIT = 8
 #: Hard safety bound on how many rows the facts bundle carries at all (the
@@ -1704,7 +1704,7 @@ def _report_writer_batches(
     *,
     batch_size: int = REPORT_WRITER_FINDING_LIMIT,
 ) -> list[tuple[Any, ...]]:
-    """Split the writer's row list into batches of ``batch_size`` (F90).
+    """Split the writer's row list into batches of ``batch_size``.
 
     Returns at least one (possibly empty) batch so a report with no findings
     still gets its narrative written.  Pure, so the "every row is offered to the
@@ -1832,7 +1832,7 @@ def _report_narrative_facts(report: EngagementReportResponse) -> dict[str, Any]:
         "host_run_count": int(report.metrics.get("host_run_count") or 0),
         "completed_host_run_count": int(report.metrics.get("completed_host_run_count") or 0),
         "top_findings": tuple(top_findings),
-        # F5: the writer describes each finding *row* in its own words.  It needs
+        # the writer describes each finding *row* in its own words.  It needs
         # a stable key to join on and the platform's own baseline for that row, so
         # a disagreement can be put back to the model instead of being decided by
         # whichever table happened to be consulted first.
@@ -3307,7 +3307,7 @@ def _host_stage_run_entrypoint(
                     from_node=latest_node,
                 )
         latest_node = latest_node
-    # Safety net (r18): when the projection cannot name the current node, walk
+    # Safety net: when the projection cannot name the current node, walk
     # the *executed history* backwards and take the first node that still has a
     # forward successor.  Graph order alone is not enough -- after
     # ``host_context_bootstrap`` the graph branches (``channel_review`` for a web
@@ -4382,7 +4382,7 @@ def _build_evidence_material_index(engagement_id: str, *, active_store) -> dict[
     return index
 
 def _coverage_gap_guidance(events: list[Any]) -> dict[str, Any]:
-    """Model-facing view of the coverage gaps (design review 03 §4.3).
+    """Model-facing view of the coverage gaps.
 
     Delegates to the one shared builder shared with Stage 1 -- both stages need
     "which classes still have no claim, which units nobody judged", and two
@@ -4531,7 +4531,7 @@ def _host_stage_guidance(
             ] or repair_actions
     coverage_gaps = _coverage_gap_guidance(events)
     knowledge_evidence = _knowledge_evidence_guidance(events)
-    # F31: the judge's refusals, bound to the channel they are about, for the nodes
+    # the judge's refusals, bound to the channel they are about, for the nodes
     # that declare ``evidence_judge_feedback`` as a reasoning pattern.  Computed
     # before the "nothing happened yet" early return on purpose: a repair turn can
     # legitimately start with no recent tools and still needs to know what was
@@ -4592,7 +4592,7 @@ def _host_stage_guidance(
             "缺少裁决的通道会让本节点被判定为未完成并重试。"
         )
         feedback_lines.append(
-            # F33: this was a seventeen-class recipe table ("SQLi -> sqlmap_safe_probe",
+            # this was a seventeen-class recipe table ("SQLi -> sqlmap_safe_probe",
             # "SSTI -> {{1337*7}}", "LFI -> /etc/passwd", ...).  It is platform
             # knowledge with exactly the wrong shape: a fixed list that helps the
             # classes somebody wrote down and says nothing about every other class.
@@ -4614,7 +4614,7 @@ def _host_stage_guidance(
             "证据判定（Evidence Judge）会接受或拒绝这些证据；接受才成为确认漏洞，拒绝会给出具体原因，"
             "未决的渠道必须写明「还缺什么」。不要用描述性的标记代替证据。"
         )
-        # F33: the second half of the same recipe table (class -> how to verify it).
+        # the second half of the same recipe table (class -> how to verify it).
         # Removed with the table above: the method is retrieved per class, and what
         # stays is the shape every proof has to have.
         feedback_lines.append(
@@ -4623,7 +4623,7 @@ def _host_stage_guidance(
             "evidence_refs；具体方法按需检索技能库/知识库，不套固定清单。判定由证据裁判做。"
         )
 
-    # F37: the per-class hint block is gone with the recipe table.  It rendered a
+    # the per-class hint block is gone with the recipe table.  It rendered a
     # class->method template that the *platform* wrote, and it selected the template
     # by keyword-matching the channel text ("weak"/"session", "dom"/"javascript",
     # "setup"/"install") -- name-based inference, which is the one thing this
@@ -4674,7 +4674,7 @@ def _host_stage_guidance(
             "coverage_gaps": coverage_gaps,
             "knowledge_evidence": knowledge_evidence,
         },
-        # F21: one six-item situation summary, built from the same recorded events
+        # one six-item situation summary, built from the same recorded events
         # the rest of this guidance reads (coverage, open claims, the last thing the
         # platform asked for, what has been spent, the latest failures with their
         # alternatives, and how often the platform limited or substituted).
@@ -4967,7 +4967,7 @@ def _publish_host_stage_guidance(
     actor_id: str, active_store,
 ) -> None:
     guidance = _host_stage_guidance(engagement_id, run_id, node_id, stage_state, events, active_store=active_store)
-    # F21: the situation digest is worth delivering on its own -- a turn with no
+    # the situation digest is worth delivering on its own -- a turn with no
     # guidance text still needs to see where it stands.
     if not guidance["feedback"] and not guidance.get("status_digest"):
         return
@@ -5932,7 +5932,7 @@ def _with_report_narrative(live_report: EngagementReportResponse, *, active_mode
                 if live_report.response_language == "zh-CN"
                 else "Write in English."
             )
-        # F9: draft -> structural self-check -> bounded revision.  The writer
+        # draft -> structural self-check -> bounded revision.  The writer
         # must label each paragraph with the fact ids it used; a paragraph that
         # stays unbacked is **dropped** rather than published (r21 shipped text
         # nobody could trace because this loop did not exist).
@@ -6005,7 +6005,7 @@ def _with_report_narrative(live_report: EngagementReportResponse, *, active_mode
         )
         if not text.strip():
             raise RuntimeError("empty narrative from LLM")
-        # F5: the model wrote the rows as well; merge them before the narrative so
+        # the model wrote the rows as well; merge them before the narrative so
         # the markdown render sees one consistent report.
         report_with_text, applied = apply_report_finding_texts(
             live_report, merged_finding_texts
@@ -9366,7 +9366,7 @@ def _host_stage_recorded_evidence_ids(
     keeps it: the Host proof package (``host_run.evidence_synced``) carries every
     Tool-Runtime-signed observation with its artifact uri and digest.  Materializing the
     judging tasks with no ids at all is what turned recorded acceptances into
-    ``record_missing`` (r22).
+    ``record_missing``.
     """
 
     from .host_evidence import collect_evidence_refs
@@ -10667,7 +10667,7 @@ def _process_web_agent_report(
         return tuple(web_events)
     raw_assessment = metadata.get("web_assessment_candidate")
     if not isinstance(raw_assessment, dict):
-        # F76: ``web_assessment`` is optional enrichment *by design* -- the
+        # ``web_assessment`` is optional enrichment *by design* -- the
         # runner says so (``runner_helpers``: "Missing it must not defer the
         # worker or burn contract retries"), the durable assessment is
         # assembled from recorded observations plus the model's
@@ -12352,7 +12352,7 @@ def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenera
         print(f"[report-writer] audit LLM generation failed: {type(exc).__name__}: {exc}", flush=True)
         audit_note = "Report Writer deterministic fallback (audit LLM generation failed); fact-only structured report."
     # A kind whose model call produced nothing persists **nothing**.  A report body is the
-    # model's (review 16 §7.20): the platform has no body to fall back to, and the old
+    # model's: the platform has no body to fall back to, and the old
     # deterministic fallback persisted a platform-assembled file, which made a template the
     # deliverable.  The failure is recorded below and the operator's honest state is "no report
     # yet" -- which the console and the export both say.
@@ -14021,7 +14021,7 @@ def _materialize_asm_depth_runtime_task(
     # internal id) out of it and record that on the events instead.
     # The depth the operator/model asked for comes from the recorded intake plan;
     # the plan itself clamps it to the observable floor, so a request can raise
-    # depth but never lower it (design review 03 §4.6).  Until this was wired the
+    # depth but never lower it.  Until this was wired the
     # only production call passed ``decided_by="floor"`` and the model's choice
     # was dead code -- ``requested_intensity`` had no caller at all.
     _intake_plan = _operator_intake_plan_from_event(_latest_operator_intake_event(events))
@@ -14131,7 +14131,7 @@ def _materialize_asm_depth_runtime_task(
                 },
             )
         elif state is not None:
-            # F51: the ladder still has rungs this scope can answer, but the only
+            # the ladder still has rungs this scope can answer, but the only
             # run-agent generation is terminal -- no claim can arrive, so those
             # rungs would be closed as "the run ended" while the run is still
             # going.  Open the next claiming opportunity (bounded by the rung
@@ -15294,7 +15294,7 @@ def _dispatch_skill_distiller_worker(
     evidence_refs = tuple(ref.evidence_id for ref in assessment.evidence_refs)
     # F83 (r22 2026-09-17): the trigger used to be "the assessment carries no
     # evidence refs", but the rule it implements is "**a run that confirmed
-    # nothing** must still leave a learning artifact" (review 06 §4.3).  A run
+    # nothing** must still leave a learning artifact".  A run
     # full of probe evidence and zero accepted findings -- exactly r22 -- took
     # neither branch: it had refs, so no negative draft, and it had no accepted
     # finding, so nothing positive to distil.  Ask the ledger instead.
@@ -18750,7 +18750,7 @@ def _run_host_stage_framework(
         executed_count = 0
         run_status: Literal["completed", "interrupted", "waiting_worker", "blocked", "failed"] = "completed"
         #: Nodes whose worker was still live when the pass reached the terminal
-        #: node: the run stays open and the summary says why (r20).
+        # node: the run stays open and the summary says why.
         terminal_pending_nodes: tuple[str, ...] = ()
         for event in compiled_graph.stream(graph_input, config=stream_config, stream_mode="updates"):
             if not isinstance(event, dict) or not event:

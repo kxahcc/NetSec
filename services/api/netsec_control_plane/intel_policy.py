@@ -1,4 +1,4 @@
-"""Intel provenance and approval policy (design review 06 §4.5).
+"""Intel provenance and approval policy.
 
 Two facts decide what an intelligence entry may be used for:
 

@@ -235,7 +235,7 @@ BROWSER_SESSION_TOOL_IDS = frozenset(
         "browser_session_observe",
         "browser_session_mark_solved",
         "browser_session_list",
-        # F80: the login action belongs to the same family -- it is how a
+        # the login action belongs to the same family -- it is how a
         # session is *acquired*, and it records the session the crawler reuses.
         "web_login_form",
     }
@@ -722,7 +722,7 @@ def _node_output_contract_base() -> dict[str, Any]:
             "or copies of prior tool calls. Observations, hypotheses, candidates, verified evidence and repair actions "
             "must remain separate so the platform can route state without treating attempted actions as success."
         ),
-        # F23: the generic evidence skeleton goes to every node -- a worker that
+        # the generic evidence skeleton goes to every node -- a worker that
         # cannot tell a proof from a claim produces claims.  The *threshold* table
         # (class -> required depth) stays on the judging side on purpose.
         "evidence_skeleton": render_evidence_skeleton(),
@@ -815,7 +815,7 @@ _SELF_ASSESSMENT_KEYS: tuple[str, ...] = (
 
 
 def _node_self_assessment(parsed: Mapping[str, Any]) -> dict[str, Any]:
-    """The node's own closing assessment (F18/F25), normalised and bounded.
+    """The node's own closing assessment, normalised and bounded.
 
     ``completed`` / ``not_completed`` / ``next_step_suggestion`` / ``confidence``.
     It is *advisory* -- the evidence rules still decide -- but it is what a repair
@@ -857,7 +857,7 @@ def _judge_input_records(
     *,
     limit: int = JUDGE_INPUT_RECORD_LIMIT,
 ) -> list[dict[str, Any]]:
-    """Metadata rows for the evidence a judge is asked to judge (F2).
+    """Metadata rows for the evidence a judge is asked to judge.
 
     The judge was handed twelve bare strings and a contract saying "one exact id
     from input_evidence_refs".  Everything the platform already knew about those
@@ -910,7 +910,7 @@ def _judge_input_records(
 
 
 #: Shown next to the judge's accepted shapes: an id that was not copied verbatim
-#: cannot resolve back to the record we stored (F1/F3 depend on it).
+# cannot resolve back to the record we stored (F1/F3 depend on it).
 JUDGE_ECHO_RULE = (
     "Copy evidence_id verbatim from input_evidence_records / input_evidence_refs: no renaming, "
     "prefixing, wrapping or inventing ids. An id that does not resolve to a record we stored "
@@ -919,9 +919,9 @@ JUDGE_ECHO_RULE = (
 
 
 #: Nodes that produce or adjudicate claims, so the source behind each claim is
-#: theirs to declare (F6).  Not every node: a node that only observes has nothing
+# theirs to declare.  Not every node: a node that only observes has nothing
 #: to attribute, and every extra contract line is volatile prompt.
-#: Nodes that can finish work and therefore owe a closing self-assessment (F18/F25).
+# Nodes that can finish work and therefore owe a closing self-assessment.
 #: The proof lanes and the two adjudicating lanes: a node that only observes has no
 #: sub-goals to report.
 SELF_ASSESSMENT_NODES = frozenset(
@@ -1046,7 +1046,7 @@ def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str,
                         "status": "accepted|rejected|needs_evidence|downgraded",
                         "information_source": "observation",
                         "reason": "short conclusion grounded in the resource you opened in this task",
-                        # F12: an acceptance carries its own counter-hypothesis.
+                        # an acceptance carries its own counter-hypothesis.
                         "self_review": {
                             "counter_hypothesis": "what else could explain the same bytes?",
                             "ruled_out": True,
@@ -1358,9 +1358,9 @@ def _node_output_contract_node_variant(
                         "status": "accepted|needs_evidence|refuted|inconclusive",
                         "evidence": "target-bound evidence ids that decide it (list, or one comma-separated string)",
                         "evidence_ref": "alias for evidence",
-                        # F91: the class's standard is applied to these shapes, so
+                        # the class's standard is applied to these shapes, so
                         # the contract has to name the field.  The vocabulary is
-                        # the worker-visible one (review 02 §1.1) -- no threshold
+                        # the worker-visible one -- no threshold
                         # is published here.
                         "evidence_shape": "readback|differential|callback|cross_identity|browser_execution|"
                         "state_change_readback|credential_accepted|unauthenticated_reachable|"
@@ -1370,7 +1370,7 @@ def _node_output_contract_node_variant(
                         "particular wording",
                         "missing": "what would make it acceptable when the answer is needs_evidence",
                         "reason": "one sentence grounded in the resource you opened in this task, not in the channel name",
-                        # F12: an acceptance carries its own counter-hypothesis.
+                        # an acceptance carries its own counter-hypothesis.
                         "self_review": {
                             "counter_hypothesis": "what else could explain exactly these bytes?",
                             "ruled_out": True,
@@ -2304,7 +2304,7 @@ def _compact_memory_rows(rows: Any, *, limit: int) -> list[dict[str, str]]:
 
 
 def _contract_correction_block(task: dict[str, Any]) -> dict[str, Any] | None:
-    """The previous contract rejection, rendered for the *next* prompt (F14).
+    """The previous contract rejection, rendered for the *next* prompt.
 
     r19/r21: the retry recorded "missing X" in task metadata and the next claim
     never saw it, so the model re-emitted the same wrong shape until the retry
@@ -2378,7 +2378,7 @@ def _initial_messages_user_payload(
         "tool_loop_policy": envelope.get("tool_loop_policy"),
         "node_output_contract": node_output_contract,
         **contract_inputs,
-        # F14: an in-context contract correction when the previous claim was
+        # an in-context contract correction when the previous claim was
         # rejected for a missing/incorrect shape ("" when there was none).
         "contract_correction": _contract_correction_block(task),
         "eval_report_contract": (
@@ -2806,7 +2806,7 @@ _CONTRACT_CRITICAL_DYNAMIC_KEYS = frozenset(
 #: Cap for one non-contract key's serialized size.  Beyond this the value is
 #: summarised with an explicit marker, because a volatile block is rebuilt every
 #: claim and can never be served from the provider prefix cache (design review
-#: 04 §4.2: keep the position, bound the volume, point at the resource).
+# 04 §4.2: keep the position, bound the volume, point at the resource).
 _DYNAMIC_KEY_MAX_CHARS = 4_000
 _DYNAMIC_LIST_KEEP_ITEMS = 8
 
@@ -2819,7 +2819,7 @@ _DYNAMIC_LIST_KEEP_ITEMS = 8
 _VOLATILE_NON_CONTRACT_BUDGET_CHARS = 20_000
 
 #: What a non-contract value is replaced with once the block is over budget.
-#: Keys that are inputs to the work, not part of the output shape (F117).  They used
+# Keys that are inputs to the work, not part of the output shape.  They used
 #: to live inside ``node_output_contract``, which is exempt from the volatile budget,
 #: so a judge task carrying evidence made the *exempt* block exceed the budget and the
 #: only honest reading the trimmer had was a warning.
@@ -3164,7 +3164,7 @@ def _initial_messages_parts(
     ]
     _log_oversized_dynamic_block(dynamic_user, task=task)
     # Bound the volatile block *before* it is serialised: it is rebuilt on every
-    # claim, so its volume is a permanent cache tax (design review 04 §4.2).
+    # claim, so its volume is a permanent cache tax.
     # Contract-critical keys are never trimmed; everything else is summarised
     # with an explicit marker that points at resource_read.
     dynamic_user, _dynamic_omitted = trim_oversized_dynamic_block(
@@ -3222,7 +3222,7 @@ def _initial_messages_parts(
             guidance_lines = []
             if feedback:
                 guidance_lines.append(feedback)
-            # F21: the six-item situation digest, built once from the recorded
+            # the six-item situation digest, built once from the recorded
             # events and delivered to every turn through this same reader.
             digest = host_stage_guidance.get("status_digest")
             if isinstance(digest, dict) and digest:
@@ -3247,7 +3247,7 @@ def _initial_messages_parts(
                     "覆盖缺口（有可承载的输入单元、但没有任何 claim 的类别；供你决定是否开工单）："
                     + _json.dumps(gaps, ensure_ascii=False)[:1200]
                 )
-                # F4: a class count is not actionable; a unit x class row with the
+                # a class count is not actionable; a unit x class row with the
                 # shape of proof that would settle it, the sources it may come from
                 # and the reason it is still open, is.  Deliberately no path, no
                 # payload: those are the target's own facts and the model's job.
@@ -3283,7 +3283,7 @@ def _initial_messages_parts(
                         "缺口样例（端点/位置/字段，供你构造探针）："
                         + _json.dumps(samples[:5], ensure_ascii=False)[:1200]
                     )
-            # F78 (r22): the applicability ask is driven by its *own* reading.
+            # the applicability ask is driven by its *own* reading.
             # It used to sit inside the coverage-work-order branch
             # (``untried_classes`` and ``orders``), so a run with unreviewed
             # units but no open work order was never asked to judge them -- r22
@@ -3304,7 +3304,7 @@ def _initial_messages_parts(
                         "未判读样例："
                         + _json.dumps(unreviewed[:3], ensure_ascii=False)[:600]
                     )
-                # F78 (r22): the ask lived only in this guidance text while the
+                # the ask lived only in this guidance text while the
                 # turn's declared output contract never named the field, so the
                 # model kept answering the contract it was given and the run
                 # burned 35 "applicability_records_missing" deferrals / 24
@@ -3319,7 +3319,7 @@ def _initial_messages_parts(
                     "（判据是结构，不看你用哪种语言写）。"
                     "缺这个字段＝本轮契约未完成，会被自动重试。"
                 )
-            # F84: the run's own open hypotheses are the most specific work still
+            # the run's own open hypotheses are the most specific work still
             # on the table -- each already names the evidence that would settle
             # it -- so they are surfaced instead of living only in the ledger.
             if isinstance(coverage_gaps, dict) and coverage_gaps.get("open_hypothesis_count"):
@@ -3329,7 +3329,7 @@ def _initial_messages_parts(
                     "**未闭合假设**（你自己提出的、还没有证据结论的问题；请优先用证据关闭或收窄它们）："
                     + _json.dumps(coverage_gaps.get("open_hypotheses") or [], ensure_ascii=False)[:1600]
                 )
-            # Skill contract (review 06 §4.1): the model states what it was
+            # Skill contract: the model states what it was
             # required/recommended/loaded/rejected for this turn.  The platform
             # deliberately does not pick skills on the model's behalf.
             guidance_lines.append(
@@ -4590,7 +4590,7 @@ def _normalize_evidence_judgement_schema(judgements: tuple[dict[str, Any], ...])
         source = str(item.get("information_source") or "").strip().lower()
         item["information_source"] = source or "observation"
         # Record what kind of claim this is, so the judgement ledger can keep
-        # findings and observations in separate counts (design review 07).  A
+        # findings and observations in separate counts.  A
         # producer may declare it; otherwise it is derived from the judgement's
         # own structured class signals -- never from a target name.
         kind = str(item.get("claim_kind") or item.get("kind") or "").strip().lower()
@@ -5092,7 +5092,7 @@ def _normalize_node_contract(
             )
             state.blocker = state.blocker or "host_judge_emitted_no_judgement"
         else:
-            # F2: a row that names its channel/evidence but leaves the class empty is
+            # a row that names its channel/evidence but leaves the class empty is
             # a *recoverable* contract gap.  r21's judge wrote accepted rows with no
             # class and the only consequence was that the row was not promoted --
             # silently, with nothing asked of the model.  The class is a required
@@ -5179,7 +5179,7 @@ def _normalize_node_contract(
                 for index, row in accepted_rows
                 if not _row_text(row, ("description", "finding_text", "details"))
             )
-            # I6.3 (F110): a class spelling the table cannot place used to fall silently
+            # I6.3: a class spelling the table cannot place used to fall silently
             # onto the *looser* unknown-class path -- a misspelling of a class we do know
             # therefore skipped that class's evidence floor.  The model is asked once,
             # with our names as few-shot, to say whether it meant one of ours; a genuinely
@@ -5762,7 +5762,7 @@ def _normalize_final_agent_response(
     # refuted channels terminal instead of misreading them as CANDIDATE.
     if isinstance(parsed.get("channel_verdicts"), list):
         metadata["channel_verdicts"] = redact_secrets(parsed["channel_verdicts"])
-    # Applicability judgements (review 03 §4.10): the model states which classes
+    # Applicability judgements: the model states which classes
     # an input unit can actually carry (and why it narrowed one).  The ledger
     # reads them back from ``metadata.applicability_records``, so without this
     # copy the reading is structurally stuck at "no unit was ever judged".
@@ -5947,7 +5947,7 @@ def _normalize_final_agent_response(
     # re-queue with a corrective instruction) instead of inventing a second path.
     coverage = _coverage_gaps_from_task(task)
     unreviewed_units = coverage.get("unreviewed_units") if isinstance(coverage, dict) else None
-    # Applicability is the *category decider's* deliverable (review 03 §4.10):
+    # Applicability is the *category decider's* deliverable:
     # the turn that decides which classes a unit can carry.  Asking every host
     # node for the records made the same gap fail 60 contract retries in r20 and
     # still produced nothing, because the proof-loop turns are not where classes
@@ -6069,7 +6069,7 @@ def _structured_refs_from_response(
         #: The declaring part of every ref object the model wrote (id + class +
         #: target + evidence).  Kept so the id is not the only thing that
         #: survives: without it a ref-only declaration leaves the channel
-        #: unclassified (r19: 25 of 32 channels).
+        # unclassified (r19: 25 of 32 channels).
         "declared_claim_objects": [],
     }
     for key in ("hypothesis_refs", "candidate_finding_refs", "l2_refs"):
@@ -6383,7 +6383,7 @@ def _evidence_judge_feedback(judgements: tuple[dict[str, Any], ...]) -> dict[str
                 "ref": ref,
                 "reason": reason[:500],
                 "information_source": information_source or "unknown",
-                # F31: bind the refusal to the channel it is about, with the piece
+                # bind the refusal to the channel it is about, with the piece
                 # the judge said was missing.  The level stays for the router.
                 "channel_id": judge_decision_channel_id(judgement),
                 "class": judge_decision_class(judgement),
@@ -6742,7 +6742,7 @@ def _failure_category_for_output(output: ToolOutput) -> str | None:
     if status in status_categories:
         return status_categories[status]
     # The executor's status is a *fact about the call*; scanning the output text is
-    # a guess about it.  Facts win (F41): r11's three nuclei timeouts were filed as
+    # a guess about it.  Facts win: r11's three nuclei timeouts were filed as
     # ``dependency_missing`` because "not found" was scanned before "timeout", and
     # the model was then told to install a dependency instead of being told the
     # call ran past its budget.
@@ -7912,7 +7912,7 @@ def _ref_strings(value: Any) -> tuple[str, ...]:
 
 
 #: Keys worth keeping from a ref *object*: the id it names, the class it
-#: declared, the target it is about and the evidence it cites.  r19 wrote its
+# declared, the target it is about and the evidence it cites.  r19 wrote its
 #: declared facts only inside the ref objects ("l3_candidate_refs":
 #: ["{'id': 'l3c_x', 'type': 'sql_injection', ...}"]) and no ``l3_candidates``
 #: list at all, so taking the id alone would still leave the channel

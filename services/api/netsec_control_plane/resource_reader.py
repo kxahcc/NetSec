@@ -529,7 +529,7 @@ def _read_virtual_resource(
         uri=request.uri,
         mode=request.mode,
         status="unsupported",
-        # F28: a wrong URI has to teach the address space.  Guessing cost turns
+        # a wrong URI has to teach the address space.  Guessing cost turns
         # (r11/r21 asked for netsec://context, netsec://evidence, netsec://artifacts/
         # with no path) and the old answer was only "unsupported".
         warnings=(f"unsupported netsec resource uri: {request.uri}", *supported_uri_hint()),

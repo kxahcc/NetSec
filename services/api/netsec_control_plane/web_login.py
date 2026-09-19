@@ -18,7 +18,7 @@ This module is the pure half of that tool:
 
 Credentials themselves are never invented here: the caller supplies them, and
 they come from the operator's registered identities, the platform's generic
-candidate set, or the model's own proposal (review 10 §10 decisions 1/2/4).
+candidate set, or the model's own proposal.
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ _LOCKOUT_MARKERS: tuple[str, ...] = (
 )
 _LOCKOUT_STATUS = frozenset({423, 429})
 
-#: Bounded attempts per origin (review 10 §10 decision 2).
+# Bounded attempts per origin.
 MAX_ATTEMPTS_PER_ORIGIN = 5
 
 _FORM_RE = re.compile(r"<form\b(?P<attrs>[^>]*)>(?P<body>.*?)</form>", re.IGNORECASE | re.DOTALL)

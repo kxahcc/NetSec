@@ -37,7 +37,7 @@ def register_engagement_browser_session_routes(
         engagement_id: str,
         request: WebLoginAttemptRequest,
     ) -> WebLoginAttemptResponse:
-        """One bounded form-login attempt; a success records the session (F80).
+        """One bounded form-login attempt; a success records the session.
 
         The crawler and every later channel only reuse a *recorded* session, so
         this endpoint does both halves: try the credentials, and -- when the

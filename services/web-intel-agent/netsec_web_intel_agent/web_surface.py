@@ -2022,7 +2022,7 @@ def _candidate_urls(target: str) -> tuple[str, ...]:
 # directory listing that links to its children.  The classifier below reads that
 # shape out of whatever the crawl fetched.  There is deliberately no fixed list
 # of index path names here -- naming one would only work on the target that
-# happens to use it (design review 09, action 1).
+# happens to use it.
 _INDEX_LINK_RE = re.compile(r"<a\s+[^>]*href=[\"']([^\"'>]+)[\"']", re.IGNORECASE)
 _INDEX_MARKERS = ("index of /", "<title>index of", "directory listing for")
 
@@ -2142,7 +2142,7 @@ def _service_id(*, host: str, port: int | None, service: str) -> str:
     # The endpoint is the identity; the protocol is an attribute.  Including the service name
     # meant the same host:port seen twice -- once as a port scan's guess ("jetdirect"), once as an
     # HTTP probe's observation ("http") -- became two ids, i.e. one port presented as two services
-    # (ledger C.48b).  ``service`` stays in the signature so callers keep naming what they saw.
+    # ``service`` stays in the signature so callers keep naming what they saw.
     del service
     value = f"{host.lower()}:{port or 'unknown'}"
     digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:20]

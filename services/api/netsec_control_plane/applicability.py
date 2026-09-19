@@ -137,7 +137,7 @@ def record_from_item(item: Mapping[str, Any]) -> ApplicabilityRecord | None:
         if not reason:
             missing.append(MISSING_NARROWING_REASON)
         if not basis:
-            # F87: the basis is the observation reference.  A reason without a
+            # the basis is the observation reference.  A reason without a
             # reference is prose the platform cannot check, so it is a gap.
             missing.append(MISSING_NARROWING_BASIS)
     record = ApplicabilityRecord(
@@ -220,7 +220,7 @@ def summarize_applicability(records: Sequence[ApplicabilityRecord]) -> dict[str,
         "model_authored_unit_count": len(model_authored),
         "model_authored_unit_ratio": round(len(model_authored) / total, 4) if total else 0.0,
         "narrowed_unit_count": len(narrowed),
-        # F87: the ratio has exactly one source (this function).  The ledger
+        # the ratio has exactly one source (this function).  The ledger
         # summary calls in here instead of re-deriving it from a non-empty
         # reason string, and the gap count says how many narrowings are missing
         # the observation reference rather than being silently forgiven.

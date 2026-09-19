@@ -62,7 +62,7 @@ class OperatorIntakeRequest(BaseModel):
     #: Recon depth the operator (or the intake model, from the goal) asks for:
     #: ``direct`` | ``standard`` | ``deep``.  The recon plan clamps it to the
     #: observable floor, so this is a request and never the effective value
-    #: (design review 03 §4.6).  Empty means "nobody said", which is not the same
+    #:.  Empty means "nobody said", which is not the same
     #: as asking for the floor.
     requested_intensity: str = Field(default="", max_length=20)
     auto_approve_candidates: bool | None = None
@@ -216,7 +216,7 @@ class OperatorIntakePlan(BaseModel):
     blockers: tuple[str, ...] = Field(default_factory=tuple)
     #: Depth the operator/model asked for ("direct" | "standard" | "deep"), empty
     #: when nobody said.  The recon plan clamps it to the observable floor, so
-    #: this is the *request*, never the effective value (design review 03 §4.6:
+    # this is the *request*, never the effective value (design review 03 §4.6:
     #: intake parses it, the plan clamps it, the plan records who decided).
     requested_intensity: str = ""
 

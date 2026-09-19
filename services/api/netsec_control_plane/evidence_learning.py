@@ -356,7 +356,7 @@ def evidence_learned_rows(component: str = "", version: str = "") -> tuple[dict[
 
 def suggested_learning_summary(component: str = "", version: str = "") -> str:
     """Render separate model-visible sections for approved reusable learning."""
-    # Policy enforcement point (review 06 §4.5): only an approved entry of a
+    # Policy enforcement point: only an approved entry of a
     # provenance we control may guide *how* a test is performed.  Anything else
     # is skipped and counted, so a mis-stored row cannot silently become
     # methodology guidance inside the prompt.

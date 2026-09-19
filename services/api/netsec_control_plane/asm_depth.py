@@ -90,7 +90,7 @@ _CHANNEL_TIER_ORDER = {"M": 0, "A": 1, "O": 2}
 #: is a *kind of fact to establish* ("which subdomains exist", "which ports are
 #: open") and this names the adapter that establishes it.  Without it
 #: ``channels_required`` was a list of nouns the model could not act on -- the
-#: ASM run-agent's tool surface had no enumeration tools at all (ledger O12).
+# ASM run-agent's tool surface had no enumeration tools at all.
 RECON_CHANNEL_TOOLS: dict[str, str] = {
     "passive_subdomains": "subfinder_passive",
     "dns_ownership": "dnsx_probe",
@@ -382,7 +382,7 @@ class LaneRouting:
 def route_asset_lanes(observations: Iterable[AssetObservation]) -> LaneRouting:
     """Split assets across the five lanes from deterministic signals.
 
-    Rules (see design §3.5):
+    Rules:
 
     * a domain/subdomain goes to the domain lane, and to the web lane only when
       it actually answered;
@@ -862,12 +862,12 @@ _RUN_AGENT_STOPPED_STATUSES = frozenset({"completed", "failed", "cancelled"})
 
 #: A generation is one claiming opportunity.  The ladder has one rung per stage
 #: node, so that is the natural cap: enough to walk every applicable rung, never
-#: "re-queued forever" -- a generation that produces no claim is not retried (F51).
+# "re-queued forever" -- a generation that produces no claim is not retried.
 ASM_MAX_RUN_AGENT_GENERATIONS: int = len(ASM_STAGE_NODES)
 
 
 def asm_applicable_unwalked_gates(state: AsmDepthState) -> tuple[str, ...]:
-    """Depth gates this scope can answer that the run has not walked yet (F51).
+    """Depth gates this scope can answer that the run has not walked yet.
 
     The rung's applicability is the plan's question, not ours: ``ownership_boundary``
     is a domain/ASN question (inapplicable for a single URL), ``exposure_modeling``
@@ -890,7 +890,7 @@ def asm_should_redispatch(
     generation_count: int,
     max_generations: int = ASM_MAX_RUN_AGENT_GENERATIONS,
 ) -> tuple[bool, str]:
-    """Whether the ladder needs another claiming opportunity, and why (F51).
+    """Whether the ladder needs another claiming opportunity, and why.
 
     Measured on r21: the run-agent was released ``completed`` after two claims
     while ``exposure_modeling`` was still an applicable rung, so the ladder could
@@ -943,7 +943,7 @@ def asm_run_agent_generation_count(events: Sequence[Any]) -> int:
 
 
 def asm_run_agent_status_from_events(events: Sequence[Any]) -> str:
-    """The newest recorded status of *the* ASM run-agent task (F49).
+    """The newest recorded status of *the* ASM run-agent task.
 
     A ladder that stops is only meaningful if the reading can say who stopped it:
     r21's run-agent was released ``completed`` after two claims and the view still
@@ -1148,7 +1148,7 @@ def build_asm_depth_view(
         hypotheses = hypotheses_from_findings(findings, fallback_binding=fallback_binding)
 
     recorded = {record.gate: record for record in (state.gates if state is not None else ())}
-    # F50: a rung the run never walked is a fact about the *run*, not a decision
+    # a rung the run never walked is a fact about the *run*, not a decision
     # about the rung -- so it is presented (with the reason) and never written as
     # a "skipped" record, which would claim we looked and it did not apply.  r21
     # and r11 both ended with all three gates "not reached yet", which reads as
@@ -1172,7 +1172,7 @@ def build_asm_depth_view(
                         # The console owns the wording (`reasonLabel(reason_code)`); the payload
                         # carries the code and the fact it needs.  A platform sentence here was
                         # a second source for one fact -- and an English one, on a Chinese
-                        # screen (ledger C.47).
+                        # screen.
                         "reason_code": "run_ended_before_rung",
                         "detail": {
                             "derived_by": "asm_depth_view",
@@ -1208,7 +1208,7 @@ def build_asm_depth_view(
     elif effective_plan is None:
         warnings.append("recon_plan is not recorded; re-run the graph to materialize it")
 
-    # F49: a stopped ladder has to say who stopped it.  Without this, a finished
+    # a stopped ladder has to say who stopped it.  Without this, a finished
     # run renders as "in_progress" with every gate "not reached yet", which is
     # indistinguishable from work in flight.
     stall: dict[str, Any] = {}
@@ -1232,7 +1232,7 @@ def build_asm_depth_view(
     return {
         "schema_version": "netsec.asm_depth_view/1",
         "engagement_id": engagement_id,
-        # F51: how many times the platform had to open another claiming
+        # how many times the platform had to open another claiming
         # opportunity (generations beyond the first).  A ladder that needed
         # redispatches is a fact the panel and the run reading must show, not
         # something to infer from task history.

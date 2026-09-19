@@ -20,12 +20,12 @@
 #     producer must declare the shape it relied on (the platform's weakest
 #     default, ``response_bound``, does not count).  Used where a wrong floor
 #     would be worse than no floor.
-#   * ``requires_sensitivity_rationale`` -- E7 (review 02 §3): an exposure claim
+#   * ``requires_sensitivity_rationale`` -- E7: an exposure claim
 #     needs the model's reason why the content should not be public.
 #   * A class that is not listed at all follows the same declared-shape
 #     meta-rule: the model proposes what proves it, and the platform checks the
 #     structure (target-bound ref + declared shape + stated reason) -- never the
-#     wording (review 02 §1.1, decision 1).
+#     wording.
 #   * ``version_association`` (a fingerprint/version match) is candidate-only
 #     for every class (review 02 §3, E9).
 #
@@ -196,5 +196,5 @@ families:
 
 #: Shapes that can never carry an accepted verdict, whatever the class: a
 #: version/fingerprint association is evidence of *exposure*, not of a flaw
-#: (review 02 §3, E9).
+# (review 02 §3, E9).
 candidate_only_shapes: [version_association]

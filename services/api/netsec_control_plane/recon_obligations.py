@@ -74,7 +74,7 @@ CLASS_ENDPOINT_EXISTS = "endpoint_exists"
 #: Why a second class: ``endpoint_exists`` was emitted for both "referenced" and
 #: "fetched", so a unit nobody fetched sat ``pending`` until a verdict arrived for
 #: work belonging to the next lane -- measured on
-#: eng_accept_20260917_dvwa_full_r22 (five such units, all
+# eng_accept_20260917_dvwa_full_r22 (five such units, all
 #: ``missing=[observation_not_recorded]``, keeping the close gate shut).
 CLASS_ENDPOINT_REFERENCED = "endpoint_referenced"
 CLASS_INPUT_EXISTS = "input_exists"

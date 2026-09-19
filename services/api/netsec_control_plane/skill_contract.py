@@ -2,7 +2,7 @@
 
 Review 06 §4.1 asks for three layers (required / recommended / on-demand).  The
 platform must not pick the skills on the model's behalf -- that is the same
-mistake as a rule table deciding applicability (review 03 §4.10).  So:
+mistake as a rule table deciding applicability.  So:
 
 * ``required`` and ``recommended`` are **model-authored**, each recommendation
   carrying the observation it is based on (``basis``); the platform only checks
