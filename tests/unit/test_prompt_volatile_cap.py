@@ -477,3 +477,52 @@ def test_the_trim_reading_travels_with_the_claim() -> None:
     assert "tool_selection_hints" in trim["omitted_chars"], trim
     assert trim["omitted_chars"]["tool_selection_hints"] > 0
     assert trim["dynamic_chars"] > 0
+
+
+def test_the_per_unit_ask_reaches_the_prompt() -> None:
+    """The guidance payload carried the units; the renderer dropped them.
+
+    Two different gaps live in one block: "this class has no claim" (``untried_classes``) and
+    "nobody has judged this unit" (``unreviewed_units``).  Only the second one is answered by
+    an applicability record, and the renderer used to skip it entirely -- so a task that did
+    carry the guidance still never showed the model a single unit.
+    """
+
+    from netsec_control_plane.coverage_guidance import coverage_gap_guidance
+
+    class _Event:
+        def __init__(self, payload: dict) -> None:
+            self.event_type = "web_surface.assessed"
+            self.payload = {"payload": payload}
+
+    gaps = coverage_gap_guidance(
+        [
+            _Event(
+                {
+                    "input_points": [
+                        {"endpoint": "http://h/a", "method": "GET", "location": "query", "name": "id"},
+                        {"endpoint": "http://h/b", "method": "POST", "location": "body_form", "name": "q"},
+                    ]
+                }
+            )
+        ]
+    )
+    envelope = {
+        "system_prompt": "You are NetSec Agent role=web_asset_intelligence.",
+        "task_prompt": "",
+        "response_contract": {},
+        "node_id": "web_surface_assessment",
+        "objective": "assess the approved target",
+    }
+    task = {
+        "worker_kind": "web_surface",
+        "task_id": "task.web.surface.per-unit-ask",
+        "metadata": {"stage_guidance": {"feedback": "", "workbench": {"coverage_gaps": gaps}}},
+    }
+
+    messages = _initial_messages(envelope=envelope, task=task)
+    text = "\n".join(str(message.get("content") or "") for message in messages)
+
+    assert "逐单元判读" in text
+    assert '"name": "id"' in text
+    assert "applicability_records" in text

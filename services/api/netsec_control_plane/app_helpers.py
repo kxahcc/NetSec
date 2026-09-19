@@ -14307,6 +14307,60 @@ _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS = 60.0
 #: one phrase with no rule reached a Chinese screen verbatim (the all-checks-passed line).
 #: ``tests/unit/test_system_status_action_codes.py`` pins the shape, and
 #: ``apps/web/scripts/check-settings-actions.mjs`` pins code -> copy.
+#: Worker kinds whose job decides "can this input unit carry this class?" -- Stage 1's
+#: surface lane and the validation lanes.  The bridge attaches the coverage guidance when it
+#: creates such a task; the claim path re-attaches it because the units appear *after* the
+#: task exists.  Measured on the first full acceptance run: the Stage-1 task was created
+#: before the surface assessment had recorded a single input point, so the ask it carried was
+#: empty -- and the model never saw any of the 46 units it was supposed to judge
+#: (applicability records: 0).
+_COVERAGE_DECIDING_WORKER_KINDS = frozenset({"web_surface", "safe_validation", "attack_correlator"})
+
+
+def _claimed_task_with_coverage_guidance(store: Any, engagement_id: str, task: Any) -> Any:
+    """The claimed task, with the coverage guidance recomputed for this claim.
+
+    The guidance is the platform telling the model which input units nobody has judged and
+    which classes still have no claim -- the ask that makes "judge every unit" actionable.
+    Attaching it only at task creation is what left the run without it, so it is refreshed
+    where the work is picked up.  Best effort: a claim must never fail on its guidance.
+    """
+
+    try:
+        metadata = dict(getattr(task, "metadata", None) or {})
+        worker_kind = str(
+            metadata.get("worker_kind") or getattr(task, "worker_kind", "") or ""
+        )
+        task_id = str(getattr(task, "task_id", "") or "")
+        if worker_kind not in _COVERAGE_DECIDING_WORKER_KINDS and not task_id.endswith(
+            ".run_agent"
+        ):
+            return task
+        from .coverage_guidance import coverage_gap_guidance
+        from .status_digest import build_status_digest
+
+        events = tuple(store.list_events(engagement_id))
+        gaps = coverage_gap_guidance(events)
+        if not gaps:
+            return task
+        existing = (
+            metadata.get("stage_guidance")
+            if isinstance(metadata.get("stage_guidance"), dict)
+            else {}
+        )
+        workbench = dict(existing.get("workbench") or {})
+        workbench["coverage_gaps"] = gaps
+        metadata["stage_guidance"] = {
+            "feedback": str(existing.get("feedback") or ""),
+            "workbench": workbench,
+            # the situation digest travels with the guidance (the prompt reads both)
+            "status_digest": existing.get("status_digest") or build_status_digest(events),
+        }
+        return task.model_copy(update={"metadata": metadata})
+    except Exception:  # noqa: BLE001 - guidance is best effort, the claim is not
+        return task
+
+
 SYSTEM_STATUS_ACTION_CODES: tuple[str, ...] = (
     "configure_model_provider",
     "use_postgres_pgvector",

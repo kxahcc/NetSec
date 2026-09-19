@@ -3273,6 +3273,22 @@ def _initial_messages_parts_with_trim(
                     + _json.dumps(workbench.get("channels"), ensure_ascii=False)[:2500]
                 )
             coverage_gaps = workbench.get("coverage_gaps") if isinstance(workbench, dict) else None
+            # The per-unit ask travels on its own: "which classes have no claim" and "which
+            # units nobody has judged" are different gaps, and only the second one is
+            # answered by an applicability record.  This field used to be dropped here, so
+            # even a task that carried the guidance never showed the model the units.
+            if isinstance(coverage_gaps, dict) and coverage_gaps.get("unreviewed_unit_count"):
+                import json as _json
+
+                units = coverage_gaps.get("unreviewed_units") or []
+                guidance_lines.append(
+                    f"**逐单元判读**（{int(coverage_gaps.get('unreviewed_unit_count') or 0)} 个输入单元"
+                    "还没有任何 applicability 记录；只给出端点/位置/字段，类别与判据由你给）："
+                    + _json.dumps(units[:40], ensure_ascii=False)[:2600]
+                )
+                ask = str(coverage_gaps.get("request") or "").strip()
+                if ask:
+                    guidance_lines.append(ask[:600])
             if isinstance(coverage_gaps, dict) and coverage_gaps.get("untried_classes"):
                 import json as _json
 

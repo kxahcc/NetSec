@@ -136,3 +136,75 @@ def test_a_model_narrowing_is_respected() -> None:
     ]
     assert rows, "the unit the model did judge still has an open class"
     assert all(row["class"] != "sqli" for row in rows), "a narrowed-away class must not come back"
+
+
+def test_a_claimed_task_carries_the_units_nobody_judged() -> None:
+    """The ask has to be recomputed when the work is picked up, not when it is created.
+
+    Measured on the first full acceptance run: the Stage-1 task was created at 12:08:14,
+    before the surface assessment had recorded a single input point, so the guidance it
+    carried was empty -- and no later turn was told either (``unreviewed_units`` appears in
+    no recorded payload of that run, and the model wrote 0 of 46 applicability records).
+    The claim path refreshes it now.
+    """
+
+    from fastapi.testclient import TestClient
+
+    from netsec_control_plane import InMemoryControlPlaneStore, create_app
+
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    engagement_id = "eng-coverage-claim"
+    assert (
+        client.post(
+            "/engagements",
+            json={"engagement_id": engagement_id, "root_domains": ["example.test"]},
+        ).status_code
+        == 200
+    )
+    store.append_event(
+        engagement_id,
+        event_type="web_surface.assessed",
+        actor="test",
+        payload={"payload": {"input_points": list(INPUT_POINTS)}},
+    )
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.task_created",
+        actor="test",
+        payload={
+            "schema_version": "netsec.agent_runtime_task_created/1",
+            "task": {
+                "task_id": "operator.web_surface.eng-coverage-claim.stage1",
+                "engagement_id": engagement_id,
+                "agent_role": "web_asset_intelligence",
+                "title": "stage 1 web surface",
+                "objective": "assess the approved target",
+                "status": "ready",
+                "phase": "web_surface_assessment",
+                "worker_kind": "web_surface",
+                "priority": 80,
+                "target_asset_ids": [],
+                "host_run_id": None,
+                "blockers": [],
+                "evidence_refs": [],
+                "metadata": {"execution_owner": "agent_worker"},
+            },
+            "source": "test",
+        },
+    )
+
+    claimed = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+        json={
+            "execution_owner": "agent_worker",
+            "worker_kind": "web_surface",
+            "worker_id": "worker-1",
+            "actor_id": "agent_worker",
+        },
+    ).json()
+
+    assert claimed["claimed"] is True, claimed
+    gaps = claimed["task"]["metadata"]["stage_guidance"]["workbench"]["coverage_gaps"]
+    assert gaps["unreviewed_unit_count"] == 3
+    assert {item["name"] for item in gaps["unreviewed_units"]} == {"id", "q", "avatar"}

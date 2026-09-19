@@ -73,6 +73,7 @@ from .app_helpers import (
     _bounded_agent_runtime_snapshot_for_web,
     _collect_runtime_dispatch_jobs,
     _collect_worker_pool_runners,
+    _claimed_task_with_coverage_guidance,
     _compact_event_text,
     _dedupe_host_stage_evidence_judgements,
     _dedupe_preserve_order,
@@ -645,6 +646,14 @@ def register_engagement_agent_runtime_routes(
                     actor_id=request.actor_id,
                     note=request.note,
                 ),
+            )
+            # The model's next move depends on what the run still owes: which input units
+            # nobody has judged and which classes have no claim.  That guidance is computed
+            # at claim time, not at task creation -- the units appear *after* the task exists
+            # (measured on the first full acceptance run: the task carried an empty ask and
+            # the model judged none of the 46 units).
+            leased_task = _claimed_task_with_coverage_guidance(
+                active_store, engagement_id, leased_task
             )
             event = active_store.append_event(
                 engagement_id,
