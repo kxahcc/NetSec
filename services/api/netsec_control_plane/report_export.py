@@ -80,13 +80,19 @@ def row_status(row: Mapping[str, Any]) -> str:
     """The row's verdict, using the same rule as the report's own counts.
 
     An explicit ``status`` wins (the report writer sets confirmed/candidate);
-    otherwise a row carrying evidence is ``unrated`` (evidenced but the level
-    was never adjudicated) and a row with neither is a surface ``observation``.
+    otherwise a row whose proof state says it was verified is ``confirmed`` --
+    the writer's own fact bundle splits confirmed/candidate on that flag, so a
+    row the platform verified cannot be a candidate on one surface and "unrated"
+    on another.  Otherwise a row carrying evidence is ``unrated`` (evidenced but
+    the level was never adjudicated) and a row with neither is a surface
+    ``observation``.
     """
 
     explicit = str(row.get("status") or "").strip().lower()
     if explicit:
         return explicit
+    if row.get("verified"):
+        return "confirmed"
     if row.get("evidence_ids"):
         return "unrated"
     return "observation"

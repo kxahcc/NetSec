@@ -17,8 +17,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from netsec_control_plane.judgement_ledger import (  # noqa: E402
     CLAIM_KIND_FINDING,
+    CLAIM_KIND_OBSERVATION,
     STATUS_ACCEPTED,
+    JudgementLedger,
     JudgementRecord,
+    summarize as summarize_judgement_ledger,
 )
 from netsec_control_plane.reporting import _host_finding_verification  # noqa: E402
 
@@ -85,3 +88,46 @@ def test_a_bound_report_row_still_confirms() -> None:
 
     assert verified is True
     assert reason == ""
+
+
+def _ledger(*records: JudgementRecord) -> JudgementLedger:
+    return JudgementLedger(records={record.claim_id: record for record in records})
+
+
+def test_the_summary_says_how_many_accepted_findings_it_cannot_publish() -> None:
+    """The drop has to be a number with a reason, not a silent zero.
+
+    r22 published 0 confirmed rows next to 34 accepted claims.  ``accepted_finding
+    _claim_count == 0`` could not distinguish "nothing was accepted" from
+    "everything accepted was unbound", which is exactly the reading an operator
+    needs in order to tell a leak from an empty run.
+    """
+
+    summary = summarize_judgement_ledger(
+        _ledger(
+            _record(claim_id="bound"),
+            _record(claim_id="no-target", target=""),
+            _record(claim_id="no-evidence", evidence_refs=()),
+        )
+    )
+
+    assert summary["accepted_finding_claim_count"] == 1
+    assert summary["accepted_finding_dropped_count"] == 2
+    assert summary["accepted_finding_dropped_reasons"] == {
+        "accepted_without_target_binding": 1,
+        "accepted_without_evidence_ref": 1,
+    }
+
+
+def test_an_accepted_observation_is_not_counted_as_a_dropped_finding() -> None:
+    """Non-vacuous: the counter must count findings, not every accepted claim."""
+
+    summary = summarize_judgement_ledger(
+        _ledger(
+            _record(claim_id="obs", claim_kind=CLAIM_KIND_OBSERVATION, target=""),
+        )
+    )
+
+    assert summary["accepted_claim_count"] == 1
+    assert summary["accepted_finding_dropped_count"] == 0
+    assert summary["accepted_finding_dropped_reasons"] == {}

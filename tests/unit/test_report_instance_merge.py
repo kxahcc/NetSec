@@ -18,7 +18,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contr
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "web-intel-agent"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
-from netsec_control_plane.reporting import _vulnerability_findings_section  # noqa: E402
+from netsec_control_plane.reporting import (  # noqa: E402
+    _merge_finding_instance_rows,
+    _vulnerability_findings_section,
+)
+from netsec_control_plane.report_export import row_status  # noqa: E402
 
 
 def _candidate(
@@ -73,6 +77,35 @@ def test_same_instance_collapses_across_wording_and_query_strings() -> None:
     # the merge keeps the evidence and the more severe signal, not the first row
     assert row["evidence_ids"] == ["evidence-xss-1"]
     assert row["risk_level"] == "high"
+
+
+def test_a_merged_row_cannot_be_verified_and_candidate_at_once() -> None:
+    """The merged row's level is derived from its merged proof state.
+
+    The merge OR-ed ``verified`` (``base or extra``) but kept the base row's
+    ``status``, so merging a host-proven row into an unconfirmed one produced a
+    row that was ``verified=True`` and ``status="candidate"`` at the same time.
+    The renderer read the status and the writer's fact bundle read the flag, so
+    the same row could be a candidate on one surface and confirmed on another.
+    """
+
+    base = {
+        "finding_id": "cand:xss-r",
+        "title": "XSS module at /vulnerabilities/xss_r/",
+        "category": "reflected_xss",
+        "status": "candidate",
+        "verified": False,
+        "evidence_ids": ["evidence-xss-1"],
+        "target": "http://app.test/vulnerabilities/xss_r/",
+        "param": "name",
+    }
+    proven = {**base, "finding_id": "cand:xss-r-confirmed", "verified": True}
+
+    merged = _merge_finding_instance_rows(base, proven)
+
+    assert merged["verified"] is True
+    assert merged["status"] == "confirmed"
+    assert row_status(merged) == "confirmed"
 
 
 def test_different_endpoints_stay_separate_rows() -> None:

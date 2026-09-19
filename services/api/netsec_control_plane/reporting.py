@@ -642,6 +642,18 @@ def build_engagement_report(
         f"{reason}={count}"
         for reason, count in (_ledger_summary["missing_reasons"] or {}).items()
     )
+    # F70's other half: how many accepted *finding* claims the report is not
+    # publishing, and the structural reason.  "0 confirmed rows" and "0 confirmed
+    # rows because 34 accepted claims had no target binding" are different
+    # findings, and only the second tells an operator that the run's results are
+    # being dropped rather than never found.
+    metrics["judgement_ledger_accepted_finding_dropped_count"] = _ledger_summary[
+        "accepted_finding_dropped_count"
+    ]
+    metrics["judgement_ledger_accepted_finding_dropped_reasons"] = ", ".join(
+        f"{reason}={count}"
+        for reason, count in (_ledger_summary["accepted_finding_dropped_reasons"] or {}).items()
+    )
     metrics["legacy_depth_inference_count"] = sum(
         1 for row in host_validation_findings if not str(row.get("ledger_status") or "")
     )
@@ -2384,23 +2396,23 @@ def _finding_level_counts(findings_section: ReportSection | None) -> dict[str, i
 
     items = tuple(getattr(findings_section, "items", ()) or ())
 
-    def _status(item: Any) -> str:
-        return str((item or {}).get("status") or "").strip().lower()
+    # The four buckets come from the one rule (``report_export.row_status``), not
+    # from a second copy of it.  The counts and the findings CSV must not be able
+    # to disagree about the same row; a local re-implementation of "what level is
+    # this row" is exactly how the archive and the rendering drifted apart.
+    from .report_export import row_status
 
-    confirmed = sum(1 for item in items if _status(item) == "confirmed")
-    candidate = sum(1 for item in items if _status(item) == "candidate")
-    # No status and no evidence == a surface observation (e.g. "module present
-    # behind auth gate"), never a finding.
-    observation = sum(
-        1 for item in items if not _status(item) and not (item or {}).get("evidence_ids")
-    )
+    levels = [row_status(item if isinstance(item, Mapping) else {}) for item in items]
+    confirmed = levels.count("confirmed")
+    candidate = levels.count("candidate")
+    # No status, no proof and no evidence == a surface observation (e.g. "module
+    # present behind auth gate"), never a finding.
+    observation = levels.count("observation")
     # Evidence but no adjudicated status: the row was proven (or partially
     # proven) and the level was never written.  Counting it as neither a finding
     # nor an observation is what made the header numbers fail to add up to the
     # row count, so it gets its own bucket and the four buckets partition rows.
-    unrated = sum(
-        1 for item in items if not _status(item) and (item or {}).get("evidence_ids")
-    )
+    unrated = levels.count("unrated")
     deduped_categories = len(
         {
             _category_family(str((item or {}).get("category") or ""))
@@ -3409,6 +3421,12 @@ def _merge_finding_instance_rows(base: dict[str, Any], extra: dict[str, Any]) ->
         merged["risk_level"] = extra.get("risk_level") or merged.get("risk_level")
         merged["risk_label"] = extra.get("risk_label") or merged.get("risk_label")
     merged["verified"] = bool(base.get("verified") or extra.get("verified"))
+    # The level is derived from the merged proof state, not inherited from the
+    # base row.  OR-ing ``verified`` while keeping the base ``status`` produced
+    # self-contradictory rows (verified=True next to status="candidate"), which
+    # the renderer and the writer's fact bundle then read differently.
+    if merged["verified"]:
+        merged["status"] = "confirmed"
     merged["instance_count"] = int(base.get("instance_count") or 1) + int(
         extra.get("instance_count") or 1
     )

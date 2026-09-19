@@ -83,8 +83,23 @@ def test_csv_contains_only_confirmed_findings_by_default() -> None:
         [
             _row(),
             _row(finding_id="finding-2", status="candidate", title="candidate"),
-            _row(finding_id="finding-3", status="", evidence_ids=[], title="observation"),
-            _row(finding_id="finding-4", status="", evidence_ids=["e9"], title="unrated"),
+            # Neither of these rows is confirmed, so neither may carry the
+            # ``verified`` flag; the fixture used to leave the default True on
+            # rows whose whole point was that they were not confirmed.
+            _row(
+                finding_id="finding-3",
+                status="",
+                verified=False,
+                evidence_ids=[],
+                title="observation",
+            ),
+            _row(
+                finding_id="finding-4",
+                status="",
+                verified=False,
+                evidence_ids=["e9"],
+                title="unrated",
+            ),
         ]
     )
     rows = _parse(findings_csv(report))
@@ -111,6 +126,60 @@ def test_row_status_matches_the_report_counting_rule() -> None:
     assert row_status({"status": "candidate"}) == "candidate"
     assert row_status({"evidence_ids": ["e1"]}) == "unrated"
     assert row_status({}) == "observation"
+
+
+def test_a_verified_row_is_confirmed_on_every_surface() -> None:
+    """The writer's fact bundle splits on ``verified``; the renderer must agree.
+
+    A row the platform verified with no explicit level used to read "unrated"
+    here while the report writer counted it as a confirmed finding, so the same
+    report could publish two different confirmed totals.
+    """
+
+    assert row_status({"verified": True, "evidence_ids": ["e1"]}) == "confirmed"
+    assert row_status({"verified": False, "evidence_ids": ["e1"]}) == "unrated"
+    # An explicit level still wins: a row the writer marked candidate stays one.
+    assert row_status({"status": "candidate", "verified": True}) == "candidate"
+
+
+def test_a_verified_row_without_a_level_reaches_the_confirmed_csv() -> None:
+    """The export must follow the report's own confirmed count, not a second rule.
+
+    A candidate row that the Host proof loop verified carries ``verified`` with
+    no ``status``.  The report counts it as confirmed, so the default CSV has to
+    contain it -- otherwise the file and the report disagree about the same run.
+    """
+
+    report = _report(
+        [
+            _row(finding_id="finding-1", status="", verified=True),
+            _row(finding_id="finding-2", status="candidate", title="candidate"),
+        ]
+    )
+    assert [row["finding_id"] for row in _parse(findings_csv(report))] == ["finding-1"]
+
+
+def test_the_reports_own_counts_use_that_one_rule() -> None:
+    """Non-vacuous: the section counts must follow ``row_status`` exactly."""
+
+    from netsec_control_plane.reporting import _finding_level_counts
+
+    rows = (
+        {"status": "confirmed"},
+        {"status": "candidate"},
+        {"verified": True, "evidence_ids": ["e1"]},
+        {"evidence_ids": ["e2"]},
+        {},
+    )
+    counts = _finding_level_counts(type("S", (), {"items": rows})())
+    expected: dict[str, int] = {}
+    for row in rows:
+        level = row_status(row)
+        expected[level] = expected.get(level, 0) + 1
+    assert counts["confirmed_finding_count"] == expected.get("confirmed", 0) == 2
+    assert counts["candidate_finding_count"] == expected.get("candidate", 0) == 1
+    assert counts["unrated_row_count"] == expected.get("unrated", 0) == 1
+    assert counts["observation_row_count"] == expected.get("observation", 0) == 1
 
 
 def test_csv_quotes_value_separators_and_keeps_poc_multiline() -> None:

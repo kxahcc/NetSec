@@ -1597,6 +1597,14 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
     ]
     accepted_by_class: dict[str, int] = {}
     claims_by_class: dict[str, int] = {}
+    #: Accepted *finding* claims the report may not publish, because the claim is
+    #: not bound to a target or to evidence (F70).  Without these two readings an
+    #: accepted-then-dropped finding is indistinguishable from "the run found
+    #: nothing": measured on eng_accept_20260917_dvwa_full_r22 the report published
+    #: 0 confirmed rows while the ledger held 34 accepted claims, and no number
+    #: said how many of those were dropped or why.
+    accepted_finding_dropped = 0
+    accepted_finding_dropped_reasons: dict[str, int] = {}
     observation_claims_with_class: dict[str, int] = {}
     claims_by_node: dict[str, int] = {}
     claims_without_node = 0
@@ -1630,6 +1638,13 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
                     accepted_by_class[record.claim_class] = (
                         accepted_by_class.get(record.claim_class, 0) + 1
                     )
+                elif record.accepted:
+                    gap = record.accepted_finding_gap
+                    if gap:
+                        accepted_finding_dropped += 1
+                        accepted_finding_dropped_reasons[gap] = (
+                            accepted_finding_dropped_reasons.get(gap, 0) + 1
+                        )
             elif record.claim_kind == CLAIM_KIND_OBSERVATION:
                 observation_claims_with_class[record.claim_class] = (
                     observation_claims_with_class.get(record.claim_class, 0) + 1
@@ -1737,6 +1752,14 @@ def _summarize_impl(ledger: JudgementLedger) -> dict[str, Any]:
         "coverage_claim_count": kind_counts.get(CLAIM_KIND_COVERAGE, 0),
         "accepted_finding_claim_count": sum(
             1 for record in ledger.records.values() if record.accepted_finding
+        ),
+        # The other half of the same fact: accepted findings that are *not*
+        # publishable, with the structural reason.  ``accepted_finding_claim_count
+        # == 0`` alone cannot tell "nothing was accepted" from "everything
+        # accepted was unbound".
+        "accepted_finding_dropped_count": accepted_finding_dropped,
+        "accepted_finding_dropped_reasons": dict(
+            sorted(accepted_finding_dropped_reasons.items(), key=lambda item: (-item[1], item[0]))
         ),
         "claims_by_class": dict(sorted(claims_by_class.items())),
         "accepted_claims_by_class": dict(sorted(accepted_by_class.items())),
