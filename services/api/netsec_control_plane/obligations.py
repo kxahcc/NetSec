@@ -344,6 +344,21 @@ def merge_records(previous: ObligationRecord, incoming: ObligationRecord) -> Obl
     merged.reason = incoming.reason or previous.reason
     merged.counterexample = incoming.counterexample or previous.counterexample
     merged.risk_level = incoming.risk_level or previous.risk_level
+    # The retry window belongs to the obligation, not to whichever source
+    # contributed last: a later source describing the same unit x class must not
+    # silently close it.  Measured on eng_probe_20260918_s18 -- the six
+    # obligations the verdict loop left unsettled came from a hypothesis-sourced
+    # record merged in after the verdict, and without this the window the loop
+    # needs to ask again disappeared.  Only a terminal write (the budget-spent
+    # verdict) clears it.
+    _settled = incoming.status in {STATUS_ACCEPTED, STATUS_REFUTED} or (
+        MISSING_VERDICT_RETRY_BUDGET_EXHAUSTED in tuple(incoming.missing or ())
+    )
+    merged.retry_open = (
+        False
+        if _settled
+        else bool(incoming.retry_open) or bool(previous.retry_open)
+    )
     return merged
 
 

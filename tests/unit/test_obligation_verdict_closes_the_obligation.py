@@ -278,6 +278,60 @@ def test_the_budget_marker_is_what_makes_an_unsettled_obligation_final() -> None
     assert _merged(store, ledger).open_records() == ()
 
 
+def test_a_later_source_does_not_close_the_retry_window() -> None:
+    """Non-vacuous: only a budget-spent write may end the window.
+
+    The obligation ledger is a union of sources (enumeration, judgements,
+    hypotheses, intel).  A source that merely describes the same unit x class
+    arrives after the verdict and must not quietly make it final -- that is how
+    the loop's second and third attempts disappeared in practice.
+    """
+
+    from netsec_control_plane.obligations import (
+        ObligationKey,
+        ObligationRecord,
+        merge_records,
+        obligation_id,
+        STATUS_INCONCLUSIVE,
+    )
+
+    key = ObligationKey.build(
+        domain="web",
+        unit_kind="endpoint",
+        claim_class="sqli",
+        endpoint=UNIT,
+    )
+    unsettled = ObligationRecord(
+        obligation_id=obligation_id(key),
+        key=key,
+        status=STATUS_INCONCLUSIVE,
+        retry_open=True,
+        missing=("counterexample",),
+    )
+    later_source = ObligationRecord(
+        obligation_id=obligation_id(key),
+        key=key,
+        status=STATUS_INCONCLUSIVE,
+        missing=("no request has been made to this unit",),
+        origin="hypothesis",
+    )
+
+    combined = merge_records(unsettled, later_source)
+    assert combined.retry_open is True
+    assert combined.terminal is False
+
+    # The budget-spent write clears it...
+    spent = ObligationRecord(
+        obligation_id=obligation_id(key),
+        key=key,
+        status=STATUS_INCONCLUSIVE,
+        missing=("counterexample", "verdict_retry_budget_exhausted"),
+    )
+    assert merge_records(combined, spent).terminal is True
+    # ...and no later description may revive it.
+    assert merge_records(spent, later_source).terminal is True
+
+
 def test_verdict_attempts_are_counted_per_obligation() -> None:
     """The backstop that stops the loop has to be able to see the attempts."""
 
