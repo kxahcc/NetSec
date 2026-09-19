@@ -235,10 +235,47 @@ def test_a_missing_verdict_is_a_named_gap_and_not_a_verdict() -> None:
     assert written["decided_by"] == "platform"
 
     after = _merged(store, ledger).records[record.obligation_id]
-    assert after.terminal is True
     assert after.status == "inconclusive"
     assert "verdict_absent" in after.missing
-    assert after.reason, "a terminal state always has a ground"
+    assert after.reason, "an unanswered verdict always has a ground"
+    # An attempt that produced no verdict is not the end of the obligation.  The
+    # design gives each obligation three attempts and only the write that spends
+    # the budget is final; before that marker the loop asks again, handing the
+    # model its own previous answer instead of the same blind question.  Measured
+    # on eng_probe_20260918_s18 and eng_accept_20260917_dvwa_full_r22: every
+    # unsettled obligation was terminal at one or two attempts and
+    # ``verdict_retry_budget_exhausted`` never appeared once.
+    assert after.terminal is False
+
+
+def test_the_budget_marker_is_what_makes_an_unsettled_obligation_final() -> None:
+    """Non-vacuous: the same shape *is* terminal once the budget is spent."""
+
+    from netsec_control_plane.agent_framework_bridge import _record_obligation_verdict
+
+    store = _Store()
+    ledger = _obligation_ledger()
+    record = next(iter(ledger.records.values()))
+
+    _record_obligation_verdict(
+        store=store,
+        engagement_id="eng",
+        record=record,
+        experiments=[{"evidence_ref": EVIDENCE_REF}],
+        verdict={
+            "decided_by": "platform",
+            "status": "inconclusive",
+            "reason": "three attempts, no settling answer",
+            "missing": ["counterexample", "verdict_retry_budget_exhausted"],
+            "evidence_refs": [EVIDENCE_REF],
+        },
+        actor="test",
+    )
+
+    after = _merged(store, ledger).records[record.obligation_id]
+    assert after.status == "inconclusive"
+    assert after.terminal is True
+    assert _merged(store, ledger).open_records() == ()
 
 
 def test_verdict_attempts_are_counted_per_obligation() -> None:
@@ -478,7 +515,10 @@ def test_the_close_out_answer_is_the_verdict_when_it_is_usable() -> None:
     written = store.events[-1]["payload"]["evidence_judgements"][0]
     assert written["status"] == "not_attempted"
     assert written["decided_by"] == "model"
-    assert written["missing"] == ["fetch_not_recorded"]
+    # The model's own gap survives; the budget marker is added beside it because
+    # this write is the one that spends the retry budget (the obligation ledger
+    # keeps an unsettled verdict open until it sees that marker).
+    assert written["missing"] == ["fetch_not_recorded", "verdict_retry_budget_exhausted"]
 
 
 def test_a_close_out_without_a_usable_answer_is_the_platforms_named_gap() -> None:

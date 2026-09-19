@@ -1801,6 +1801,8 @@ def _verify_one_obligation(
     hypotheses all stayed ``never_tested`` and the judge was never asked about a class.
     """
 
+    from .obligations import MISSING_VERDICT_RETRY_BUDGET_EXHAUSTED
+
     metadata = getattr(global_state, "metadata", None) or {}
     current_id = str(metadata.get("current_obligation_id") or "")
     if not current_id:
@@ -1910,6 +1912,20 @@ def _verify_one_obligation(
             "evidence_refs": list(verdict.get("evidence_refs") or ()),
             "evidence_shape": "",
         }
+    if exhausted:
+        # Spending the budget is the fact that makes an unsettled answer final: the
+        # obligation ledger keeps an unsettled verdict open so the next attempt is a
+        # second look, so the write that spends the budget has to say so.  Without
+        # this the usable-but-unsettled close-out answer left the obligation open and
+        # the loop asked the same question forever.
+        _final_status = str(verdict.get("status") or "").strip().lower()
+        if _final_status not in {"accepted", "refuted"}:
+            _missing = [str(item) for item in (verdict.get("missing") or ()) if str(item).strip()]
+            if MISSING_VERDICT_RETRY_BUDGET_EXHAUSTED not in _missing:
+                verdict = {
+                    **verdict,
+                    "missing": [*_missing, MISSING_VERDICT_RETRY_BUDGET_EXHAUSTED],
+                }
     written = _record_obligation_verdict(
         store=store,
         engagement_id=engagement_id,

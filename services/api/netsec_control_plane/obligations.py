@@ -40,6 +40,17 @@ STATUS_REFUTED = "refuted"
 STATUS_INCONCLUSIVE = "inconclusive"
 STATUS_NOT_ATTEMPTED = "not_attempted"
 
+#: The claim-id scheme the obligation loop's own verdicts use.  A verdict written
+#: by that loop is retried by that loop (it has a per-obligation attempt budget);
+#: a verdict written by another judge belongs to *its* repair path.  Keeping the
+#: two apart is what stops one unit x class from carrying two verdict records.
+OBLIGATION_CLAIM_PREFIX = "obligation:"
+
+#: The gap name the loop writes on the attempt that spends its budget.  It is what
+#: makes an unsettled verdict *final*: without it, an unsettled obligation stays
+#: open so the next attempt can be a second look instead of a resubmission.
+MISSING_VERDICT_RETRY_BUDGET_EXHAUSTED = "verdict_retry_budget_exhausted"
+
 #: The only statuses.  Four are terminal; ``pending`` is not.
 OBLIGATION_STATUSES: tuple[str, ...] = (
     STATUS_PENDING,
@@ -205,10 +216,20 @@ class ObligationRecord:
     selection_id: str = ""
     decided_by: str = ""
     risk_level: str = ""
+    #: True while this obligation's own verdict loop still owes it an attempt.
+    #: Distinct from ``status``: the verdict that came back is real and published
+    #: (``inconclusive`` with its gap), but it is not *final* -- the loop will hand
+    #: the model its own previous answer and ask again, up to its attempt budget,
+    #: and the write that spends the budget carries the marker that ends it.
+    retry_open: bool = False
     history: tuple[Mapping[str, Any], ...] = field(default_factory=tuple)
 
     @property
     def terminal(self) -> bool:
+        """True when nothing will be asked about this unit x class again."""
+
+        if self.retry_open:
+            return False
         return self.status in TERMINAL_STATUSES
 
     def to_payload(self) -> dict[str, Any]:
@@ -297,6 +318,7 @@ def _record_from_item(item: Mapping[str, Any]) -> ObligationRecord:
         selection_id=str(item.get("selection_id") or "").strip(),
         decided_by=str(item.get("decided_by") or "").strip(),
         risk_level=str(item.get("risk_level") or "").strip().lower(),
+        retry_open=bool(item.get("retry_open")),
     )
 
 
@@ -524,6 +546,8 @@ def obligations_from_judgements(
             endpoint=target,
         )
         status = str(getattr(record, "status", STATUS_PENDING) or STATUS_PENDING)
+        missing_of_record = list(getattr(record, "missing", ()) or ())
+        retry_open = False
         if status == STATUS_NOT_ATTEMPTED and is_registration_source(
             getattr(record, "source", "")
         ):
@@ -537,13 +561,28 @@ def obligations_from_judgements(
             # so the loop had no work and nothing was ever judged.  Only a status
             # a judge wrote may close this obligation; the birth notice leaves it
             # open, carrying the ledger's own reason.
-            status = STATUS_PENDING
+            retry_open = True
+        elif (
+            status in {STATUS_INCONCLUSIVE, STATUS_NOT_ATTEMPTED}
+            and str(claim_id).startswith(OBLIGATION_CLAIM_PREFIX)
+            and MISSING_VERDICT_RETRY_BUDGET_EXHAUSTED not in missing_of_record
+        ):
+            # The obligation loop's own unsettled verdict, with retries left.  The
+            # design (review 16 §7.1) is three attempts per obligation and the
+            # budget-spending attempt is the terminal write; measured on
+            # eng_probe_20260918_s18 and eng_accept_20260917_dvwa_full_r22, every
+            # unsettled obligation was terminal at one or two attempts and
+            # ``verdict_retry_budget_exhausted`` never appeared once, i.e. attempts
+            # 2 and 3 were unreachable.  Keeping it open is what makes the second
+            # and third attempts happen at all; the marker is what ends them.
+            retry_open = True
         items.append(
             {
                 "key": key,
                 "origin": "judgement",
                 "created_from": str(claim_id),
                 "status": status,
+                "retry_open": retry_open,
                 "evidence_refs": list(getattr(record, "evidence_refs", ()) or ()),
                 "missing": list(getattr(record, "missing", ()) or ()),
                 "reason": str(getattr(record, "reason", "") or ""),
