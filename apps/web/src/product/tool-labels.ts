@@ -35,6 +35,34 @@ const TOOL_NAME_KEYS: Record<string, string> = {
   cve_lookup: "conv.toolName.cve_lookup",
   skill_load: "generated.toolLabelSkillLoad",
   evidence_judge: "generated.toolLabelEvidenceJudge",
+  // The rest of the union the conversation module used to keep a second copy of.  Two maps
+  // meant one tool could be named two ways -- the deep-test trace printed the id
+  // title-cased ("Ffuf Content Discovery") because that copy had no entry for it while this
+  // one did.  Merging them is the fix; the check below keeps a second map from growing back.
+  tool_search: "tool.label.tool_search",
+  agent_finish: "tool.label.agent_finish",
+  agent_view_graph: "tool.label.agent_view_graph",
+  local_file_write_artifact: "tool.label.local_file_write_artifact",
+  local_file_read: "tool.label.local_file_read",
+  skill_chain: "tool.label.skill_chain",
+  payload_generate: "tool.label.payload_generate",
+  http_replay_workflow: "tool.label.http_replay_workflow",
+  poc_sandbox_run: "tool.label.poc_sandbox_run",
+  sqlmap_safe_probe: "tool.label.sqlmap_safe_probe",
+  ffuf: "tool.label.ffuf",
+  whatweb: "tool.label.whatweb",
+  nikto: "tool.label.nikto",
+  wpscan: "tool.label.wpscan",
+  gobuster: "tool.label.gobuster",
+  arjun: "tool.label.arjun",
+  jwt_tool: "tool.label.jwt_tool",
+  dnsx: "tool.label.dnsx",
+  ssh_audit: "tool.label.ssh_audit",
+  hydra: "tool.label.hydra",
+  ncat_listen: "tool.label.ncat_listen",
+  ncat_reverse: "tool.label.ncat_reverse",
+  socat_forward: "tool.label.socat_forward",
+  tcp_send_raw: "tool.label.tcp_send_raw",
 };
 
 /** The tool's own name, or the id made readable; never a snake_case id on screen. */

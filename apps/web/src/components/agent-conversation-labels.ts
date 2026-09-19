@@ -1059,57 +1059,10 @@ export function toolName(call: Record<string, unknown>): string {
   return String(call.tool_id || call.name || call.tool_name || call.call_id || "tool");
 }
 
-export function toolLabel(
-  value: string | null | undefined,
-  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
-): string {
-  const raw = String(value || "").trim();
-  if (!raw) return L("generated.unknownTool");
-  const labels: Record<string, string> = {
-    curl_http_probe: "generated.toolLabelCurlHttpProbe",
-    httpx: "generated.toolLabelHttpx",
-    nmap: "generated.toolLabelNmap",
-    nuclei: "generated.toolLabelNuclei",
-    dirsearch: "generated.toolLabelDirsearch",
-    dalfox: "generated.toolLabelDalfox",
-    resource_read: "generated.toolLabelResourceRead",
-    knowledge_search: "generated.toolLabelKnowledgeSearch",
-    skill_load: "generated.toolLabelSkillLoad",
-    evidence_judge: "generated.toolLabelEvidenceJudge",
-    tool_search: "tool.label.tool_search",
-    agent_finish: "tool.label.agent_finish",
-    agent_view_graph: "tool.label.agent_view_graph",
-    kali_bash_exec: "tool.label.kali_bash_exec",
-    local_file_read: "tool.label.local_file_read",
-    local_file_write_artifact: "tool.label.local_file_write_artifact",
-    skill_chain: "tool.label.skill_chain",
-    skill_search: "tool.label.skill_search",
-    payload_generate: "tool.label.payload_generate",
-    http_replay_workflow: "tool.label.http_replay_workflow",
-    poc_sandbox_run: "tool.label.poc_sandbox_run",
-    sqlmap_safe_probe: "tool.label.sqlmap_safe_probe",
-    ffuf: "tool.label.ffuf",
-    whatweb: "tool.label.whatweb",
-    nikto: "tool.label.nikto",
-    wpscan: "tool.label.wpscan",
-    gobuster: "tool.label.gobuster",
-    arjun: "tool.label.arjun",
-    jwt_tool: "tool.label.jwt_tool",
-    dnsx: "tool.label.dnsx",
-    ssh_audit: "tool.label.ssh_audit",
-    hydra: "tool.label.hydra",
-    ncat_listen: "tool.label.ncat_listen",
-    ncat_reverse: "tool.label.ncat_reverse",
-    socat_forward: "tool.label.socat_forward",
-    tcp_send_raw: "tool.label.tcp_send_raw",
-  };
-  const key = labels[raw.toLowerCase()];
-  if (key) return L(key);
-  if (raw.includes(".") || raw.includes(":")) return raw;
-  return raw
-    .replace(/[_-]+/g, " ")
-    .replace(/\b\w/g, (character) => character.toUpperCase());
-}
+// One map, one fallback: the tool-name table lives in product/tool-labels.ts, and this
+// module used to keep a second copy that named the same tool differently (or, for a tool
+// only the copy knew about, title-cased the raw id).
+export { toolLabel } from "../product/tool-labels";
 
 export function toolStatus(call: Record<string, unknown>): string {
   return String(call.status || call.result_status || call.state || "planned");

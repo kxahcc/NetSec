@@ -449,7 +449,19 @@ export function DeepTestPage({
   const nodes = (graph.nodes || []) as GraphNode[];
   const edges = (graph.edges || []) as GraphEdge[];
   const llm = analytics?.llm_usage;
-  const spanTurnById = new Map((spans.turns || []).map((turn) => [turn.span_id, turn.label]));
+  // The control plane labels a turn node "turn 3" -- a sentence it composed for itself.  The
+  // node carries its own `turn_index`, so the words are the console's.
+  const spanTurnById = new Map(
+    (spans.turns || []).map((turn) => {
+      const index = (turn.metadata as { turn_index?: number } | undefined)?.turn_index;
+      return [
+        turn.span_id,
+        typeof index === "number"
+          ? L("channel.turn", { value1: index })
+          : String(turn.label || "-"),
+      ];
+    }),
+  );
 
   const templateOptions = templates.map((template) => ({
     value: template.template_id,

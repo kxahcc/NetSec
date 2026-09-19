@@ -162,6 +162,31 @@ for (const key of labelKeys) {
 }
 
 /** Surfaces that show the run's vocabulary, and what they must do instead of guessing. */
+// One map for tool names, too.  `agent-conversation-labels` kept a second table, so a tool
+// could be named two ways: the deep-test trace printed the id title-cased ("Ffuf Content
+// Discovery") because that copy had no entry while `product/tool-labels.ts` did.
+const conversationLabels = path.join(webRoot, "src", "components", "agent-conversation-labels.ts");
+const conversationSource = fs.readFileSync(conversationLabels, "utf8");
+if (/tool\.label\.[a-z_]/.test(conversationSource)) {
+  failures.push(
+    "src/components/agent-conversation-labels.ts declares its own tool-name table; tool names live in product/tool-labels.ts only",
+  );
+}
+if (!/export \{ toolLabel \} from "\.\.\/product\/tool-labels"/.test(conversationSource)) {
+  failures.push("src/components/agent-conversation-labels.ts must read toolLabel from product/tool-labels");
+}
+
+const toolLabelsSource = path.join(webRoot, "src", "product", "tool-labels.ts");
+const toolLabels = fs.readFileSync(toolLabelsSource, "utf8");
+const toolNameKeys = new Set(
+  [...(toolLabels.match(/const TOOL_NAME_KEYS[\s\S]*?\n\};/) || [""])[0].matchAll(/^\s*([a-z0-9_]+)\s*:/gm)].map(
+    (match) => match[1],
+  ),
+);
+if (toolNameKeys.size < 30) {
+  failures.push(`product/tool-labels.ts names only ${toolNameKeys.size} tool(s); this check would pass vacuously`);
+}
+
 const surfaces = [
   {
     file: path.join(webRoot, "src", "components", "obligation-board.tsx"),
