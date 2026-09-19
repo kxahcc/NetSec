@@ -43,6 +43,12 @@ _BODYISH = re.compile(r"body|html|haystack|text|content|page|response|payload", 
 #:     the match identifies a format, a field, or a vocabulary the *platform or its tool*
 #:     wrote -- a URL scheme, a content type, a CVSS vector, a scanner's own template tag,
 #:     the platform's own blocker token.  It concludes nothing about the target.
+#:
+#:     The two that looked closest to a verdict were checked all the way to their inputs
+#:     and are parsing: ``web_surface._web_finding_family`` is fed nuclei's own JSONL
+#:     ``template-id`` / ``info.name`` / ``info.tags`` (the scanner declaring its own
+#:     template), and ``agent_execution._failure_category_from_status`` is fed the node's
+#:     own blocker tokens, with a node-declared ``failure_category`` taking precedence.
 #: ``input``
 #:     the match selects what to show the model or which bounded probe to seed.  The words
 #:     come from data the operator wrote (a lab profile) or from machine ids; the reading
