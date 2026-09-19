@@ -249,3 +249,61 @@ def test_evidence_learned_rows_only_approved(tmp_store):
     rows = el.evidence_learned_rows("apache", "2.4.25")
     assert len(rows) == 1 and rows[0]["entry_id"] == "e2"
     assert el.suggested_learning_summary("apache", "2.4.25") != ""
+
+
+def test_the_distiller_reads_the_runs_accepted_findings_not_one_lanes_rows() -> None:
+    """Learning reads what the run confirmed -- the ledger's answer, not a row shape.
+
+    Measured 2026-09-19 on the first full acceptance run: the Host validation extractor
+    returned 0 rows while the ledger held four accepted findings (SQL injection,
+    information disclosure, authentication, autoindex), so the distiller reported
+    "nothing to distil" about a run that had confirmed vulnerabilities.
+    """
+
+    from types import SimpleNamespace
+
+    from netsec_control_plane.app_helpers import _distillable_confirmed_findings
+
+    events = (
+        SimpleNamespace(
+            event_type="agent_runtime.obligation_experiment",
+            payload={
+                "obligation_id": "obligation:web:endpoint:http://h/vulnerabilities/sqli::::sqli",
+                "unit": "http://h/vulnerabilities/sqli",
+                "claim_class": "sqli",
+                "plan": {
+                    "method": "GET",
+                    "url": "http://h/vulnerabilities/sqli/?id=1'",
+                    "planned_by": "model",
+                },
+                "observation": {"ok": True, "status": 200},
+            },
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.evidence_judgement_recorded",
+            payload={
+                "evidence_judgements": [
+                    {
+                        "claim_id": "obligation:web:endpoint:http://h/vulnerabilities/sqli::::sqli",
+                        "claim_kind": "finding",
+                        "class": "sql_injection",
+                        "target": "http://h/vulnerabilities/sqli",
+                        "status": "accepted",
+                        "evidence_refs": ["netsec://obligation-experiment/obligation:web:endpoint:http://h/vulnerabilities/sqli::::sqli"],
+                        "evidence_shape": "readback",
+                        "reason": "the query result came back",
+                    }
+                ]
+            },
+        ),
+    )
+
+    rows = _distillable_confirmed_findings(events)
+
+    assert len(rows) == 1, rows
+    assert rows[0]["status"] == "confirmed"
+    # The class is the canonical spelling of what the judge accepted.
+    assert rows[0]["category"] == "sqli"
+    assert rows[0]["evidence_refs"]
+    # The reproduction step is what ran, not a template.
+    assert rows[0]["poc"] == "GET http://h/vulnerabilities/sqli/?id=1'"

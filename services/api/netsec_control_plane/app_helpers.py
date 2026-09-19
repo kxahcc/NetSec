@@ -7979,6 +7979,51 @@ def bootstrap_host_session(
     )
     return jar_path
 
+def _distillable_confirmed_findings(events: tuple[AgentEvent, ...]) -> list[dict[str, Any]]:
+    """The run's confirmed findings, in the shape the distiller reads.
+
+    One source: the judgement ledger's accepted *finding* claims -- bound to a target and
+    to evidence -- which is what the report publishes too.  A claim that was accepted
+    without a binding is not something to learn a payload from, and the ledger already
+    says which those are.
+
+    The reproduction step comes from the experiment the run actually executed for that
+    unit, when there was one, so a learned entry points at a command that really ran.
+    """
+
+    from .judgement_ledger import ledger_from_events as _judgement_ledger_from_events
+    from .reporting import _executed_experiment_index, _normalized_report_url
+    from .class_vocabulary import class_alias
+
+    experiments = _executed_experiment_index(events)
+    ledger = _judgement_ledger_from_events(events)
+    rows: list[dict[str, Any]] = []
+    for record in ledger.records.values():
+        if not record.accepted_finding:
+            continue
+        experiment = experiments.get(_normalized_report_url(str(record.target or "")))
+        repro = ""
+        if isinstance(experiment, Mapping):
+            method = str(experiment.get("method") or "").strip().upper()
+            url = str(experiment.get("url") or "").strip()
+            repro = " ".join(part for part in (method, url) if part)
+        rows.append(
+            {
+                "status": "confirmed",
+                # The learned entry is keyed by the class, so it carries the canonical
+                # spelling: the record keeps the model's own word for audit, and learning
+                # under "sql_injection" while the report counts "sqli" is two names for one
+                # class again -- this time in the store the next run reads.
+                "category": class_alias(record.claim_class),
+                "title": str(record.claim or f"{record.claim_class} on {record.target}").strip(),
+                "cwe": "",
+                "poc": repro,
+                "evidence_refs": list(record.evidence_refs or ()),
+            }
+        )
+    return rows
+
+
 def _distill_evidence_learned_pass(
     *,
     store: ControlPlaneStore,
@@ -8013,7 +8058,14 @@ def _distill_evidence_learned_pass(
     # Distillation reads what the evidence pipeline actually confirmed (host
     # validation rows).  It used to also read a pattern table's rows, which let
     # unproven readbacks seed "learned" payload/CVE candidates.
-    findings = _host_validation_findings(events)
+    #
+    # "What the evidence pipeline confirmed" is the *ledger's* answer, not one lane's row
+    # shape: measured on the first full acceptance run, ``_host_validation_findings``
+    # returned 0 rows while the ledger held four accepted findings, so the distiller
+    # reported "nothing to distil" about a run that had confirmed SQL injection and
+    # information disclosure.  The ledger is the single source the report already reads.
+    findings = _distillable_confirmed_findings(events)
+    host_rows = len(_host_validation_findings(events))
     technologies: list[str] = []
     try:
         for svc in (getattr(getattr(host_run, "handoff", None), "service_findings", None) or ()):
@@ -8077,7 +8129,7 @@ def _distill_evidence_learned_pass(
             "confirmed_finding_count": len(findings),
             # The row count the distiller actually read (this Host run) and the
             # engagement-level accepted findings the report publishes.
-            "host_confirmed_row_count": len(findings),
+            "host_confirmed_row_count": host_rows,
             "engagement_accepted_finding_count": ledger_accepted_findings,
             "technology_count": len(technologies),
             # I6.5: the payload half of learning is the model's reading of the recorded
