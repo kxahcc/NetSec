@@ -1551,6 +1551,11 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     "cockpit.activity.event.modelQueued": "模型请求已排队",
     "cockpit.activity.event.modelStarted": "模型调用已开始",
     "cockpit.activity.event.modelCompleted": "模型调用已完成",
+    // The workflow's own module names.  A finished call is the model's turn in the
+    // conversation -- "模型调用已完成" reads as a record of the platform's action, and the
+    // operator's request was for the workflow (tool call / model turn / tool result /
+    // judgement) to be legible.
+    "conversation.module.modelTurn": "模型思考",
     "cockpit.activity.event.modelFailed": "模型调用失败",
     "cockpit.activity.event.toolStarted": "工具调用已开始",
     "cockpit.activity.event.toolCompleted": "工具调用已完成",
@@ -3177,6 +3182,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     "cockpit.activity.event.modelQueued": "Model request queued",
     "cockpit.activity.event.modelStarted": "Model call started",
     "cockpit.activity.event.modelCompleted": "Model call completed",
+    "conversation.module.modelTurn": "Model turn",
     "cockpit.activity.event.modelFailed": "Model call failed",
     "cockpit.activity.event.toolStarted": "Tool call started",
     "cockpit.activity.event.toolCompleted": "Tool call completed",

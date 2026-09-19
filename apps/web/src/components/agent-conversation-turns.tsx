@@ -64,6 +64,7 @@ import {
   toolStatus,
 } from "./agent-conversation-labels";
 import { normalizeAgentTurnPresentation } from "./agent-conversation-presentation";
+import { AdvancedSection } from "./product-workspace";
 import type { AgentTurnPresentation } from "./agent-conversation-presentation";
 import type {
   ActionRequest,
@@ -775,21 +776,39 @@ export function eventToConversationTurn(event: AgentEvent, L: (keyOrZh: string, 
     const cacheStatus = cleanText(String(payload.cache_status || "unknown"));
     const errorType = cleanText(String(payload.error_type || ""));
     const failed = status === "failed";
+    // What the model decided is the conversation; how long the call took, which prompt
+    // cache answered it and which provider ran it are platform bookkeeping.  They used to be
+    // chips on every single turn, which is what made the timeline read as a call log instead
+    // of the operator's workflow (tool call / model turn / tool result / judgement).  The
+    // bookkeeping is not lost -- it moves to the collapsed technical detail.
+    const runtimeNotes = [
+      [provider, model].filter(Boolean).join(" / "),
+      duration > 0 ? `${duration} ms` : "",
+      cacheStatus && cacheStatus !== "unknown"
+        ? `${L("cockpit.activity.cache")} ${cacheStatus}`
+        : "",
+    ].filter(Boolean);
     return {
       id: event.event_id,
       role: "agent",
-      title: eventTypeLabel(eventType, L),
+      // A failed call still says it failed: the module name describes the normal turn, and
+      // losing "failed" behind a generic title would hide the one case an operator must see.
+      title: failed ? eventTypeLabel(eventType, L) : L("conversation.module.modelTurn"),
       tone: failed ? "warn" : status === "completed" ? "ok" : "ready",
       body: [
         summary || L("cockpit.activity.modelCallProgress"),
         failed && errorType ? `${L("cockpit.activity.errorType")}: ${errorType}` : "",
       ].filter(Boolean).join("\n"),
       time: event.created_at,
-      tags: [
-        [provider, model].filter(Boolean).join(" / "),
-        duration > 0 ? `${duration} ms` : "",
-        cacheStatus && cacheStatus !== "unknown" ? `${L("cockpit.activity.cache")} ${cacheStatus}` : "",
-      ].filter(Boolean),
+      tags: [],
+      details: runtimeNotes.length ? (
+        <AdvancedSection
+          title={L("generated.technicalDetail")}
+          className="conversation-raw-detail compact-advanced"
+        >
+          <p>{runtimeNotes.join(" · ")}</p>
+        </AdvancedSection>
+      ) : undefined,
     };
   }
 
