@@ -705,7 +705,15 @@ def test_control_plane_api_persists_host_evidence_sync_events_with_sql_store() -
         assert any(ref["stage"] == "host_pentest" for ref in evidence.json()["evidence_refs"])
         assert any(event["event_type"] == "host_run.evidence_synced" for event in events_response.json()["events"])
         assert events_response.json()["events"][-1]["payload"]["artifacts"]
-        assert "## Host evidence sync" in report.json()["markdown"]
+        # The platform authors no report body (review 16 §7.20), so the machine
+        # view is where a reader finds the sync: the section, not a rendered table.
+        assert report.json()["markdown"] == ""
+        host_evidence = [
+            section
+            for section in report.json()["sections"]
+            if section["section_id"] == "host_evidence"
+        ]
+        assert host_evidence and host_evidence[0]["items"]
         restarted_client.app.state.store.engine.dispose()
         client.app.state.store.engine.dispose()
 

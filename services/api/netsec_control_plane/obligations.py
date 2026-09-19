@@ -117,7 +117,18 @@ def _canonical_endpoint(value: Any) -> str:
 
 
 def _token(value: Any) -> str:
-    return str(value or "").strip().lower().replace(" ", "_").replace("-", "_")
+    # ``:`` is the id's separator, so a token may not carry one: a component that
+    # contained it would make ``key_from_obligation_id`` read the boundary in the
+    # wrong place.  Unit ids are exempt -- they are the only part allowed to hold a
+    # URL's ``:``, which is why they travel outside the fixed tail.
+    return (
+        str(value or "")
+        .strip()
+        .lower()
+        .replace(" ", "_")
+        .replace("-", "_")
+        .replace(":", "_")
+    )
 
 
 @dataclass(frozen=True)
@@ -197,6 +208,89 @@ def obligation_id(key: ObligationKey) -> str:
     """
 
     return "obligation:" + ":".join(key.as_parts())
+
+
+#: The four colon-free fields that always close an obligation id.  Parsing reads
+#: them off the right, so the unit id -- the only part that may contain the
+#: separator, because it can be a URL or ``host:port`` -- can sit anywhere in the
+#: middle without making the boundary ambiguous.
+_TAIL_FIELDS = 4
+
+
+def key_from_obligation_id(value: str) -> ObligationKey | None:
+    """Read an obligation id back into its key, or ``None`` if it is not one.
+
+    The reverse of :func:`obligation_id`.  It exists so a verdict that already
+    carries an obligation id does not have to be *re-derived* into a second,
+    possibly different, obligation: the id it echoes is the identity, and the
+    reader takes it as given.  Anything that is not an obligation id returns
+    ``None``, which leaves the caller's own derivation in charge for foreign
+    claims (a judge that names its own channel, a model that invents a name).
+    """
+
+    text = str(value or "").strip()
+    if not text.startswith(OBLIGATION_CLAIM_PREFIX):
+        return None
+    parts = text[len(OBLIGATION_CLAIM_PREFIX) :].split(":")
+    if len(parts) < 2 + _TAIL_FIELDS:
+        return None
+    domain, unit_kind = parts[0], parts[1]
+    method, location, name, claim_class = parts[-_TAIL_FIELDS:]
+    unit_id = ":".join(parts[2 : len(parts) - _TAIL_FIELDS])
+    if not domain or unit_kind not in UNIT_KINDS or not claim_class:
+        return None
+    if not unit_id:
+        return None
+    return ObligationKey(
+        domain=domain,
+        unit_kind=unit_kind,
+        unit_id=unit_id,
+        claim_class=claim_class,
+        method=method,
+        location=location,
+        name=name,
+    )
+
+
+def channel_key(
+    *,
+    url: str,
+    method: str = "",
+    param: str = "",
+    location: str = "",
+    category: str = "",
+    domain: str = "",
+) -> ObligationKey:
+    """The obligation identity of a validation channel: one unit x one class.
+
+    This is the single place a *channel* becomes an identity, so the channel the
+    model validates, the verdict it writes, and the obligation the ledger counts
+    are one name rather than three.  An input point (a named parameter or a
+    location such as ``body``) is its own unit: two parameters on one URL are two
+    units, which is what makes "which input point is untested" answerable.  A
+    channel that names no input point is the endpoint itself.
+    """
+
+    endpoint = str(url or "").strip()
+    param = str(param or "").strip()
+    location = str(location or "").strip()
+    lane = _token(domain) or ("web" if "://" in endpoint else "host")
+    if param or location:
+        return ObligationKey.build(
+            domain=lane,
+            unit_kind="input",
+            claim_class=category,
+            endpoint=endpoint,
+            method=method or "GET",
+            location=location or "query",
+            name=param,
+        )
+    return ObligationKey.build(
+        domain=lane,
+        unit_kind="endpoint",
+        claim_class=category,
+        endpoint=endpoint,
+    )
 
 
 @dataclass
@@ -553,10 +647,15 @@ def obligations_from_judgements(
         target = str(getattr(record, "target", "") or "").strip()
         if not claim_class or not target:
             continue
-        is_url = "://" in target
-        key = ObligationKey.build(
-            domain=domain or ("web" if is_url else "host"),
-            unit_kind="endpoint" if is_url else "service",
+        # A verdict that already carries the obligation's own id *is* that
+        # obligation: re-deriving a key from class+target would name the same work
+        # a second time, and the two names disagree whenever the unit is an input
+        # point (the target is the endpoint; the parameter is not in it).  The id
+        # wins over the caller's ``domain`` override for the same reason -- a
+        # forced lane that renamed the work is how one thing became two.
+        key = key_from_obligation_id(str(claim_id)) or ObligationKey.build(
+            domain=domain or ("web" if "://" in target else "host"),
+            unit_kind="endpoint" if "://" in target else "service",
             claim_class=claim_class,
             endpoint=target,
         )

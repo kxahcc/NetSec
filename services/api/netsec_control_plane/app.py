@@ -414,6 +414,7 @@ from .app_helpers import (
     _build_llm_payload_extractor_from_model_config,
     _build_llm_intake_router_from_model_config,
     _build_stage2_handoffs,
+    _channel_identity,
     _collect_runtime_dispatch_jobs,
     _collect_tool_result_envelopes,
     _collect_worker_pool_runners,
@@ -7329,11 +7330,8 @@ def _host_stage_progress_from_tool_loop_turn(
         request=request,
     )
     work_order_refs = _derive_host_work_order_refs(
-        node_id=node_id,
-        task=task,
         parsed_content=parsed_content,
         metadata=metadata,
-        hypothesis_refs=hypothesis_refs,
     )
     poc_strategy_refs = _derive_host_poc_strategy_refs(
         node_id=node_id,
@@ -16563,9 +16561,23 @@ def _evaluate_host_stage_node(
         channels = tuple(stage_state.attack_channels)
         work_order_refs = tuple(stage_state.work_order_refs)
         if web_repair_budget_exceeded and not work_order_refs:
+            # The repair path used to invent a positional id per channel
+            # (``work_order:web:<finding>:<n>``), an identity that meant nothing
+            # outside this node.  The channel's own obligation is the identity, so
+            # the repair names the same work the rest of the run does.
             work_order_refs = tuple(
-                f"work_order:web:{str(channel.get('finding_id') or 'channel')}:{index}"
-                for index, channel in enumerate(channels)
+                ref
+                for ref in (
+                    _channel_identity(
+                        url=str(channel.get("url") or ""),
+                        method=str(channel.get("method") or "GET"),
+                        param=str(channel.get("param") or ""),
+                        category=str(channel.get("category") or channel.get("channel_type") or ""),
+                    )
+                    or str(channel.get("channel_id") or channel.get("finding_id") or "")
+                    for channel in channels
+                )
+                if ref
             )
         if work_order_refs:
             return emit(

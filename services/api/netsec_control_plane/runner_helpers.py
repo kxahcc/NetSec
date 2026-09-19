@@ -1420,14 +1420,14 @@ def _node_output_contract_node_variant(
             "node_required_refs": ("hypotheses", "work_orders"),
             "accepted_shapes": {
                 "hypothesis_refs": ["hypothesis:<stable-id>"],
-                "work_order_refs": ["work_order:<stable-id>"],
+                "work_order_refs": ["<copy channel_id verbatim from attack_channels>"],
                 "hypotheses": [{"id": "hypothesis:<id>", "title": "...", "rationale": "...", "ttp": "..."}],
                 "work_orders": [
                     {
-                        "id": "work_order:<id>",
+                        "id": "<copy channel_id verbatim from attack_channels>",
                         "objective": "...",
                         "validation_strategy": "tool/mode + exact target",
-                        "channel_finding_id": "candidate:<id> from attack_channels (omit when the work order is service-based)",
+                        "channel_id": "<copy channel_id verbatim from attack_channels; this is the identity, never invent one>",
                         "channel_url": "exact URL from attack_channels when validating a web channel",
                     }
                 ],
@@ -1466,10 +1466,10 @@ def _node_output_contract_node_variant(
             **base,
             "node_required_refs": ("work_orders",),
             "accepted_shapes": {
-                "work_order_refs": ["work_order:<stable-id>"],
+                "work_order_refs": ["<copy channel_id verbatim from attack_channels>"],
                 "work_orders": [
                     {
-                        "id": "work_order:<id>",
+                        "id": "<copy channel_id verbatim from attack_channels>",
                         # The class is what the registration, the required
                         # depth and the per-class coverage reading are all keyed
                         # by.  Measured on r12/r13 (2026-09-16): the model wrote

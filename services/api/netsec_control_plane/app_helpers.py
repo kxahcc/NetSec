@@ -8161,22 +8161,38 @@ def _host_stage_work_orders_from_events(events: tuple[AgentEvent, ...]) -> tuple
             orders.append(order)
     return tuple(orders)
 
-def _canonical_channel_id_from_order(order: Mapping[str, Any]) -> str:
-    """The identity a work order's channel will be registered under.
+def _channel_identity(
+    *,
+    url: str,
+    method: str = "",
+    param: str = "",
+    location: str = "",
+    category: str = "",
+) -> str:
+    """The channel's own identity: its obligation (one unit x one class).
 
-    Mirrors the registry's alias rule: a work order that names the finding it
-    works on *is* that finding's channel.  r14 (2026-09-16) failed exactly here
-    -- the model invented ``wo-auth-login-interface`` while the facts (category,
-    target) lived under ``finding_…``, so nothing could bind and no channel was
-    ever judged.  Exposing the same id the registry uses is what makes "echo the
-    id" possible for the model at all.
+    A channel used to be registered under whatever name its producer chose -- the
+    model's ``candidate_id`` when it had one, otherwise a positional
+    ``work_order:`` id keyed by list position.  Neither is derived from what the channel *is*, so one
+    unit x class could be written under several names, and comparing two runs
+    (or two lanes of one run) meant comparing names that were never the same
+    thing.  This derives the identity from the facts instead, in the one place
+    that owns identity.  The name a producer chose stays a label.
     """
 
-    for key in ("finding_id", "channel_finding_id", "channel_ref", "candidate_id"):
-        value = str(order.get(key) or "").strip()
-        if value:
-            return value
-    return str(order.get("id") or order.get("work_order_id") or "").strip()
+    from .obligations import channel_key, obligation_id
+
+    if not str(url or "").strip():
+        return ""
+    return obligation_id(
+        channel_key(
+            url=url,
+            method=method,
+            param=param,
+            location=location,
+            category=category,
+        )
+    )
 
 
 def _host_stage_attack_channels(
@@ -8196,7 +8212,16 @@ def _host_stage_attack_channels(
     channels: list[dict[str, Any]] = [
         {
             "finding_id": finding.finding_id,
-            "channel_id": finding.finding_id,
+            # One identity for the channel, everywhere: the obligation the model
+            # will be asked to settle.  ``finding_id`` stays the Stage-1 label the
+            # operator can trace back to the mapping lane's own record.
+            "channel_id": _channel_identity(
+                url=finding.url,
+                method=finding.method,
+                param=finding.param,
+                category=finding.channel_type or finding.category,
+            )
+            or finding.finding_id,
             "title": finding.title,
             "category": finding.category,
             "severity_signal": finding.severity_signal,
@@ -8216,10 +8241,13 @@ def _host_stage_attack_channels(
         for finding in host_run.handoff.hypotheses
         if finding.channel_type or finding.url
     ]
-    seen_urls = {
-        str(channel.get("url") or "").strip().lower()
+    # De-duplicate by identity, not by URL: two work orders about the same URL
+    # are *two* units when they name different input points, and collapsing them
+    # by URL is how "which parameter is untested" stopped being answerable.
+    seen_identities = {
+        str(channel.get("channel_id") or "").strip()
         for channel in channels
-        if str(channel.get("url") or "").strip()
+        if str(channel.get("channel_id") or "").strip()
     }
     for order in _host_stage_work_orders_from_events(events):
         url = str(order.get("channel_url") or order.get("url") or "").strip()
@@ -8237,17 +8265,23 @@ def _host_stage_attack_channels(
             category = declared_type if is_vulnerability_class(declared_type) else UNCLASSIFIED
         if not url and not strategy:
             continue
-        if url and url.strip().lower() in seen_urls:
+        identity = _channel_identity(
+            url=url,
+            method=str(order.get("method") or "GET"),
+            param=str(order.get("param") or order.get("channel_param") or ""),
+            location=str(order.get("location") or ""),
+            category=category,
+        )
+        if identity and identity in seen_identities:
             continue
-        if url:
-            seen_urls.add(url.strip().lower())
+        if identity:
+            seen_identities.add(identity)
         channels.append(
             {
-                "finding_id": str(order.get("id") or order.get("work_order_id") or f"work_order:{len(channels)}"),
+                "finding_id": str(order.get("id") or order.get("work_order_id") or "") or identity,
                 # The id the registry will use, so the model can echo it back
                 # instead of inventing one that can never bind.
-                "channel_id": _canonical_channel_id_from_order(order)
-                or f"work_order:{len(channels)}",
+                "channel_id": identity or str(order.get("id") or order.get("work_order_id") or ""),
                 "title": str(order.get("objective") or order.get("id") or "L2 attack work order"),
                 "category": category,
                 "severity_signal": "unknown",
@@ -8310,6 +8344,7 @@ def _host_stage_attack_channels(
         channels.append(
             {
                 "finding_id": fid,
+                "channel_id": _channel_identity(url=path, method="GET", category=category) or fid,
                 "title": path,
                 "category": category,
                 "severity_signal": "unknown",
@@ -8380,6 +8415,7 @@ def _host_stage_attack_channels(
             channels.append(
                 {
                     "finding_id": fid,
+                    "channel_id": _channel_identity(url=url, method="GET", category=category) or fid,
                     "title": f"{index_low}/{module_name}/",
                     "category": category,
                     "severity_signal": "unknown",
@@ -8417,6 +8453,7 @@ def _host_stage_attack_channels(
             channels.append(
                 {
                     "finding_id": fid,
+                    "channel_id": _channel_identity(url=url, method="GET", category=category) or fid,
                     "title": f"{index_low}/{href_name}/",
                     "category": category,
                     "severity_signal": "unknown",
@@ -8684,6 +8721,9 @@ def _l3_ref_to_attack_channel(ref_id: str, observed_paths: list[str]) -> dict[st
     url = _observed_url_for_module(module_hint, observed_paths) if module_hint else ""
     return {
         "finding_id": name,
+        # The same identity rule as every other channel, so this L3 ref and the
+        # judge's verdict about it are one name (the ref itself stays the label).
+        "channel_id": _channel_identity(url=url, method="GET", category=category) or name,
         "title": raw,
         "category": category,
         "severity_signal": "unknown",
@@ -9082,11 +9122,8 @@ def _derive_host_hypothesis_refs(
 
 def _derive_host_work_order_refs(
     *,
-    node_id: str,
-    task: AgentRuntimeTask,
     parsed_content: dict[str, Any],
     metadata: dict[str, Any],
-    hypothesis_refs: tuple[str, ...],
 ) -> tuple[str, ...]:
     refs: list[str] = []
     for key in ("work_order_refs", "attack_work_order_refs"):
@@ -9094,9 +9131,25 @@ def _derive_host_work_order_refs(
         refs.extend(_strings_from_any(parsed_content.get(key)))
     raw_orders = parsed_content.get("work_orders") or parsed_content.get("attack_work_orders")
     if isinstance(raw_orders, (list, tuple)):
-        for index, item in enumerate(raw_orders, start=1):
+        for item in raw_orders:
             if isinstance(item, dict):
-                ref = str(item.get("work_order_id") or item.get("id") or item.get("ref") or "").strip()
+                # The identity comes from the order's facts, never from the label:
+                # a name the producer chose is not something a later verdict can be
+                # joined on, and the old label-hash identity was invented by the
+                # platform (``_stable_host_stage_ref``), so no two of them meant the
+                # same thing across runs.
+                ref = _channel_identity(
+                    url=str(item.get("channel_url") or item.get("url") or ""),
+                    method=str(item.get("method") or "GET"),
+                    param=str(item.get("param") or item.get("channel_param") or ""),
+                    location=str(item.get("location") or ""),
+                    category=str(
+                        item.get("category")
+                        or item.get("vulnerability_class")
+                        or item.get("channel_type")
+                        or ""
+                    ),
+                ) or str(item.get("work_order_id") or item.get("id") or item.get("ref") or "").strip()
                 label = str(item.get("title") or item.get("summary") or item.get("objective") or "").strip()
             else:
                 ref = ""
@@ -9104,9 +9157,10 @@ def _derive_host_work_order_refs(
             if ref:
                 refs.append(ref)
             elif label:
-                refs.append(_stable_host_stage_ref("work_order", task, node_id, label, str(index)))
-    if node_id == "l2_hypothesis_generation" and not refs:
-        refs.extend(f"work_order:{ref}" for ref in hypothesis_refs if ref and not str(ref).startswith("work_order:"))
+                # No facts to derive an identity from: the order stays a label the
+                # model used, and nothing is invented for it.  Inventing an identity
+                # here is how a channel no verdict could ever name got counted.
+                continue
     return _dedupe_preserve_order(refs)
 
 def _derive_l3_candidate_refs(
