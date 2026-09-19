@@ -93,4 +93,13 @@ echo
 # operator discovers when a blind-XSS confirmation never arrives.
 curl -fsS -m 5 http://127.0.0.1:8000/interactions:status || true
 echo
+# The repository's knowledge sources have to reach the library a run can search.  A file
+# under knowledge/ is version-controlled but nothing ingests it, so a run's own
+# consult(kind=knowledge) cannot see it (measured 2026-09-19: reindex left source_count at
+# 57 while the repository held three sources; only a hand upload made it 58).  Idempotent by
+# content, so this is cheap on every restart, and a failure here is reported without
+# stopping the deploy -- a stale library is a fact to state, not a reason to have no server.
+if ! python deploy/scripts/kali/sync_repo_knowledge.py; then
+  echo "knowledge sync failed; the run's library may be missing repository knowledge (see above)" >&2
+fi
 echo "pid: $(cat /tmp/netsec-control.pid)"

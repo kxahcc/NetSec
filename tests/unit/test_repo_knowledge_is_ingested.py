@@ -1,0 +1,80 @@
+"""A repository knowledge file has to reach the library a run can search (C.80h).
+
+Measured 2026-09-19: `POST /knowledge:reindex` left `source_count` at 57 while the
+repository held three Markdown sources; only a hand upload of the same file made the
+catalog list 58.  A run's ``consult(kind=knowledge)`` sees the catalog and nothing else, so
+an un-ingested file is inert -- and the deploy is where that has to be fixed, because the
+next person to add a knowledge source will do exactly what the last one did.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+_SPEC = importlib.util.spec_from_file_location(
+    "sync_repo_knowledge", ROOT / "deploy" / "scripts" / "kali" / "sync_repo_knowledge.py"
+)
+assert _SPEC is not None and _SPEC.loader is not None
+sync = importlib.util.module_from_spec(_SPEC)
+sys.modules[_SPEC.name] = sync
+_SPEC.loader.exec_module(sync)
+
+
+def _write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _entry(source_id: str, content_sha256: str, *, status: str = "active") -> dict:
+    return {"source": {"source_id": source_id, "status": status, "content_sha256": content_sha256}}
+
+
+def test_a_file_already_in_the_library_is_skipped(tmp_path: Path) -> None:
+    path = _write(tmp_path / "knowledge" / "default-credentials.md", "generic material\n")
+    digest = sync.hashlib.sha256(path.read_bytes()).hexdigest()
+
+    plan = sync.plan_sync((path,), (_entry("some.other.id", digest),))
+
+    assert plan[0]["action"] == "skip", plan
+    assert plan[0]["why"] == "already in the library (same content)"
+
+
+def test_a_new_file_is_ingested(tmp_path: Path) -> None:
+    """Non-vacuous: the sync must actually upload something it has not seen."""
+
+    path = _write(tmp_path / "knowledge" / "new-thing.md", "brand new\n")
+
+    plan = sync.plan_sync((path,), (_entry("cwe.top25.2023", "0" * 64),))
+
+    assert plan[0]["action"] == "new", plan
+    assert plan[0]["source_id"] == "new.thing"
+
+
+def test_changed_content_becomes_a_new_version_of_the_same_id(tmp_path: Path) -> None:
+    path = _write(tmp_path / "knowledge" / "new-thing.md", "changed\n")
+
+    plan = sync.plan_sync((path,), (_entry("new.thing", "1" * 64),))
+
+    assert plan[0]["action"] == "version", plan
+
+
+def test_a_file_under_an_excluded_directory_is_not_a_source(tmp_path: Path) -> None:
+    _write(tmp_path / "knowledge" / "objects" / "derived" / "copy.md", "archive copy\n")
+    kept = _write(tmp_path / "knowledge" / "cwe-top25.md", "weaknesses\n")
+
+    files = sync.repo_knowledge_files(tmp_path)
+
+    assert files == (kept,), files
+
+
+def test_the_repository_itself_offers_its_sources() -> None:
+    """The deploy reads the real tree, so the real tree has to have something to ingest."""
+
+    files = sync.repo_knowledge_files(ROOT)
+    names = {path.name for path in files}
+    assert "cwe-top25.md" in names
+    assert "default-credentials.md" in names
