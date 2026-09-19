@@ -13740,7 +13740,10 @@ def _materialize_host_stages_after_graph_run(
                 actor_id=request.actor_id,
                 include_completed=False,
                 include_terminal_nodes=True,
-                reason=f"production graph run {graph_response.graph_run.run_id} reached Host stage", runtime=runtime
+                # A control reason is what the runtime did, not a sentence to show a
+                # person: the console phrases the code, the run the reason belongs to is
+                # the one the panel is already about, and the raw text stays in the event.
+                reason="production_graph_reached_host_stage", runtime=runtime
             )
         )
     return tuple(materializations)
@@ -14278,7 +14281,7 @@ def _materialize_asm_depth_after_graph_run_impl(
         return _materialize_asm_depth_runtime_task(
             engagement_id=engagement_id,
             actor_id=request.actor_id,
-            reason=f"production graph run {graph_response.graph_run.run_id} reached the ASM depth node",
+            reason="production_graph_reached_asm_depth",
             runtime=runtime,
         )
     except Exception as exc:  # noqa: BLE001 - depth work must not break the graph result
@@ -20540,7 +20543,7 @@ def create_app(
                 existing = _initialize_prepared_host_graph(
                     existing,
                     actor_id=request.actor_id,
-                    reason=f"initialize prepared Host Mission graph for {existing.run_id}",
+                    reason="initialize_prepared_host_mission_graph",
                     start_runtime=start_runtime, runtime=runtime
                 )
                 context_file = runtime.active_host_scheduler.context_envelope_path(existing.run_id)
@@ -20612,7 +20615,7 @@ def create_app(
             record = _initialize_prepared_host_graph(
                 record,
                 actor_id=request.actor_id,
-                reason=f"initialize Host Mission graph for {record.run_id}",
+                reason="initialize_host_mission_graph",
                 start_runtime=start_runtime, runtime=runtime
             )
             host_runs[-1] = record

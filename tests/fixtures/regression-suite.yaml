@@ -7,7 +7,10 @@ schema_version: netsec.regression_suite/1
 #   超出预算即判定为执行效率/路径选择问题，需要拆帧定位。
 description: Real-lab regression cases with expected findings, evidence standard and cost/time/token budgets (Strix-scale).
 cases:
-  - case_id: dvwa-sqli-login
+  # The case id is what the console labels, and product code may not name a lab, so it
+  # is the generic name of the class the case exercises; which lab it runs against is
+  # the `target` and `name` below.
+  - case_id: web-sqli-login
     name: DVWA SQL injection (login bypass)
     target_type: url
     # The lab serves DVWA at the root of the mapped port, so the login page is
@@ -22,7 +25,7 @@ cases:
     time_budget_seconds: 900
     token_budget_tokens: 800000
     enabled: true
-  - case_id: wordpress-user-enum
+  - case_id: cms-user-enum
     name: WordPress user enumeration
     target_type: url
     target: http://192.168.78.1:9101/

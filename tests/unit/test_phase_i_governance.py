@@ -140,21 +140,24 @@ def test_g55_playbook_defaults_and_run_via_api(tmp_path) -> None:
 
 def test_g56_regression_suite_loads_and_summarizes() -> None:
     cases = load_regression_suite(ROOT / "tests" / "fixtures" / "regression-suite.yaml")
-    assert any(case.case_id == "dvwa-sqli-login" for case in cases)
+    assert any(case.case_id == "web-sqli-login" for case in cases)
     events = (
-        SimpleNamespace(event_type="regression.run_started", payload={"case_id": "dvwa-sqli-login"}),
+        SimpleNamespace(event_type="regression.run_started", payload={"case_id": "web-sqli-login"}),
         SimpleNamespace(
             event_type="regression.case_completed",
-            payload={"case_id": "dvwa-sqli-login", "cost_usd": 0.4},
+            payload={"case_id": "web-sqli-login", "cost_usd": 0.4},
         ),
         SimpleNamespace(
             event_type="regression.case_failed",
-            payload={"case_id": "wordpress-user-enum"},
+            payload={"case_id": "cms-user-enum"},
         ),
     )
     summary = summarize_regression_runs(events)
-    assert summary["runs"][0]["success_rate"] == 1.0
-    assert summary["runs"][1]["success_rate"] == 0.0
+    # Read by case id: the rows come back sorted, and this test is about which case
+    # passed, not about where its id happens to fall in the alphabet.
+    by_case = {row["case_id"]: row for row in summary["runs"]}
+    assert by_case["web-sqli-login"]["success_rate"] == 1.0
+    assert by_case["cms-user-enum"]["success_rate"] == 0.0
 
 
 def test_g57_notification_rules_dedupe_and_audit(tmp_path) -> None:

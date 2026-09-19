@@ -214,6 +214,30 @@ export function channelKindLabel(L: Localizer, value: string): string {
 }
 
 /**
+ * Why the runtime last took control of a run.
+ *
+ * The runtime records a code; the console phrases it.  The producers used to write the
+ * sentence themselves, with the run's identifier inside it ("initialize Host Mission
+ * graph for host_asset_url_..._handoff_..."), so a Chinese console carried an English
+ * sentence and an internal namespace.  An unknown value (an operator's own note, or an
+ * event recorded before the codes existed) returns nothing here and the caller shows the
+ * text with its identifiers masked.
+ */
+const CONTROL_REASON_LABELS: Record<string, string> = {
+  production_graph_reached_host_stage: "host.recovery.reason.reachedHostStage",
+  production_graph_reached_asm_depth: "host.recovery.reason.reachedMappingDepth",
+  initialize_host_mission_graph: "host.recovery.reason.initializeHostMission",
+  initialize_prepared_host_mission_graph: "host.recovery.reason.initializePreparedHostMission",
+  activate_host_mission_graph: "host.recovery.reason.activateHostMission",
+  resume_host_mission_from_checkpoint: "host.recovery.reason.resumeFromCheckpoint",
+};
+
+export function controlReasonLabel(L: Localizer, value: string): string {
+  const key = CONTROL_REASON_LABELS[String(value || "").trim().toLowerCase()];
+  return key ? L(key) : "";
+}
+
+/**
  * A class as a reader should see it.
  *
  * Known classes get their phrase.  Anything else is shown as the producer wrote it, with

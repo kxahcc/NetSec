@@ -150,7 +150,10 @@ for (const kind of channelKinds) {
 const labelKeys = new Set(
   [...vocabulary.matchAll(/"([a-z][A-Za-z0-9.]*\.[A-Za-z0-9.]+)"/g)]
     .map((match) => match[1])
-    .filter((key) => key.startsWith("obligations.") || key.startsWith("channel.")),
+    .filter(
+      (key) =>
+        key.startsWith("obligations.") || key.startsWith("channel.") || key.startsWith("host.recovery.reason."),
+    ),
 );
 
 if (labelKeys.size < 20) {
@@ -217,6 +220,26 @@ for (const [key, where] of namedThings) {
   if (!reviewEn.has(key)) {
     failures.push(`${key} (${where}): no English label`);
   }
+}
+
+// A control reason is a code the console phrases.  A sentence assembled here, with the
+// run's identifier inside it, reaches the console as English prose carrying an internal
+// namespace -- and the reader is told what the runtime did in words nobody chose for them.
+const controlReasonOffenders = [];
+for (const file of fs.readdirSync(controlPlane)) {
+  if (!file.endsWith(".py")) continue;
+  const source = fs.readFileSync(path.join(controlPlane, file), "utf8");
+  for (const match of source.matchAll(/reason=f"([^"\n]*)"/g)) {
+    if (/\{[^}]*\b(id|run_id|graph_run|host_run)\b[^}]*\}/i.test(match[1])) {
+      controlReasonOffenders.push(`${file}: reason=f"${match[1]}"`);
+    }
+  }
+}
+if (controlReasonOffenders.length) {
+  failures.push(
+    "a control reason interpolates a run identifier; publish a code and let the console phrase it: " +
+      controlReasonOffenders.join(" | "),
+  );
 }
 
 /** Surfaces that show the run's vocabulary, and what they must do instead of guessing. */

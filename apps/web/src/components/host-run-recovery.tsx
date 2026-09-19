@@ -19,6 +19,7 @@ import {
   routeSourceLabel,
 } from "./host-run-readings";
 import { eventTypeLabel } from "./agent-conversation-labels";
+import { controlReasonLabel } from "../product/run-vocabulary";
 import type { HostRunRecord, HostRunRecoveryResponse } from "../types";
 import type { RunAction } from "../app/useRunAction";
 
@@ -64,6 +65,8 @@ const INTERNAL_ID_PATTERN = /(host_asset_url_[0-9a-z_]+|handoff_[0-9a-f]{8,}|age
 function controlReasonText(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const raw = String(value || "").trim();
   if (!raw) return "";
+  const phrased = controlReasonLabel(L, raw);
+  if (phrased) return phrased;
   const masked = raw.replace(new RegExp(INTERNAL_ID_PATTERN.source, "gi"), L("host.recovery.controlReasonRef"));
   return compact(masked, 80);
 }

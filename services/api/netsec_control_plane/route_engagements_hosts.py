@@ -249,7 +249,7 @@ def register_engagement_host_routes(
             record = _initialize_prepared_host_graph(
                 record,
                 actor_id=request.actor_id,
-                reason=f"activate Host Mission graph for {run_id}",
+                reason="activate_host_mission_graph",
                 start_runtime=True,
             )
         return HostRunStartResponse(engagement_id=engagement_id, host_run=record)
@@ -287,7 +287,7 @@ def register_engagement_host_routes(
         record = _initialize_prepared_host_graph(
             record,
             actor_id=request.actor_id,
-            reason=f"resume Host Mission {run_id} from durable checkpoint",
+            reason="resume_host_mission_from_checkpoint",
         )
         recovery = build_host_run_recovery_response(
             engagement_id,
