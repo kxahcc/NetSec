@@ -50,57 +50,43 @@ def test_markdown_export_works_before_finalization() -> None:
     assert response.headers["x-netsec-report-lifecycle"]
 
 
-def test_no_report_table_header_is_a_field_name() -> None:
-    """A header is read by the operator: `snapshot_id` is the platform's schema, not a word.
+def test_the_platform_no_longer_renders_the_report_or_its_tables() -> None:
+    """The report body -- and its tables -- are the model's; the platform publishes facts only.
 
-    Measured on r22's report.md: 28 distinct snake_case headers (`snapshot_id`,
-    `exposure_signals`, `credential_ref_count`, ...).  The label map in `reporting` turns a
-    field into words.  The rule is "every header is a word the label map produces", not "no
-    underscore": measuring the rendered report again on 2026-09-19 found **14 headers that are
-    field names without an underscore** (`title`, `type`, `cdn`, `waf`, `claims`, `metric`,
-    `observation`, `priority`, `recommendation`, `sample`, `units`, `detail`, `driver`,
-    `endpoint`) which the underscore rule could not see.
+    This used to scan the exported Markdown's table headers and require each one to be a word the
+    label map produces, which caught real leaks (28 snake_case headers on r22, then 14 field names
+    without an underscore).  The guard moved with the mechanism: the platform stopped rendering the
+    document at all (review 16 §7.20 -- "就不该有平台自己静态拼接渲染报告"), so the tables the
+    operator reads are now either the model's own or the console's (rendered from the sections
+    through the front-end label maps).  What is left to pin here is that the export fabricates
+    nothing: no platform-authored body, therefore no platform-authored tables.
     """
 
-    from netsec_control_plane.reporting import REPORT_HEADER_WORDS, _FIELD_LABELS, _FIELD_LABELS_ZH
+    from netsec_control_plane.reporting import _FIELD_LABELS, _FIELD_LABELS_ZH
 
     client = _client()
     eng_id = "eng-report-export-headers"
     _seed(client, eng_id)
-    divider = re.compile(r"^\|[\s\-:|]+\|$")
-
-    def _headers(markdown: str) -> list[str]:
-        lines = markdown.splitlines()
-        found: list[str] = []
-        for previous, line in zip(lines, lines[1:]):
-            if previous.startswith("|") and divider.match(line):
-                found.extend(cell.strip() for cell in previous.strip("|").split("|"))
-        return found
-
-    # Both documents, not just the results report: the audit report kept 31 field-name headers
-    # (`llm_total_tokens`, `cached_prompt_tokens`, `snapshot_ok`, …) because this guard only ever
-    # rendered the results one (measured 2026-09-19).
     for kind in ("results", "audit"):
         for language in ("en-US", "zh-CN"):
-            headers = _headers(
-                client.get(
-                    f"/engagements/{eng_id}/report.md?language={language}&kind={kind}"
-                ).text
+            exported = client.get(
+                f"/engagements/{eng_id}/report.md?language={language}&kind={kind}"
+            ).text
+            assert ("# No report yet" in exported) or ("# 报告尚未生成" in exported), (
+                kind,
+                language,
+                exported[:200],
             )
-            assert headers, f"the report must render at least one table ({kind}/{language})"
-            unknown = sorted({header for header in headers if header not in REPORT_HEADER_WORDS})
-            assert unknown == [], (kind, language, unknown)
+            assert "|---" not in exported, (
+                "the platform must not render tables into the deliverable",
+                kind,
+                language,
+            )
 
-    # A Chinese report must not carry the English label map (measured 2026-09-19: it did).
+    # The maps are still the words the console renders the machine view with, so the property
+    # that they differ per language stays checked (measured 2026-09-19: zh carried the en words).
     english_only = sorted(set(_FIELD_LABELS.values()) - set(_FIELD_LABELS_ZH.values()))
     assert english_only, "the two maps must differ, or this check is vacuous"
-    for kind in ("results", "audit"):
-        zh_headers = _headers(
-            client.get(f"/engagements/{eng_id}/report.md?language=zh-CN&kind={kind}").text
-        )
-        assert [header for header in zh_headers if header in english_only] == [], kind
-
-
 def test_evidence_is_cited_by_number_and_the_index_keeps_the_platform_reference() -> None:
     """One number space: a 90-character platform id belongs in the appendix, not in a sentence."""
 

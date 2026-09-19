@@ -26,6 +26,10 @@ from fastapi.testclient import TestClient  # noqa: E402
 from netsec_control_plane.app import create_app  # noqa: E402
 from netsec_control_plane.engagements import EngagementCreateRequest  # noqa: E402
 from netsec_control_plane.server import ServerSettings  # noqa: E402
+from netsec_control_plane.report_export import (  # noqa: E402
+    markdown_export,
+    missing_narrative_notice,
+)
 from netsec_control_plane.store import InMemoryControlPlaneStore  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
     AssetType,
@@ -152,9 +156,13 @@ def test_a_paused_run_still_yields_a_report_marked_partial() -> None:
     assert report.is_partial is True, "a paused run cannot produce a final report"
     assert "paused" in report.partial_reason
     assert report.covered_event_count == len(store.list_events(engagement_id))
-    # The document itself says so, so an exported .md/.pdf cannot be mistaken
-    # for a finished report.
-    assert "Partial report" in report.markdown or "部分报告" in report.markdown
+    # The body belongs to the model (review 16 §7.20): the platform authors no report body, so
+    # the partial state has to travel where the reader actually meets it -- the file the export
+    # serves while there is no model-written body yet.
+    assert report.markdown == "", "the platform does not author the report body"
+    notice = markdown_export(report, fallback=missing_narrative_notice(report, language="en-US"))
+    assert "No report yet" in notice
+    assert "has not finished" in notice and "paused" in notice
 
 
 def test_a_finished_run_is_not_marked_partial() -> None:

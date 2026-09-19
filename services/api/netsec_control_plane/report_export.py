@@ -216,3 +216,65 @@ def markdown_export(report: Any, *, fallback: str = "") -> str:
     if markdown.strip():
         return markdown
     return str(fallback or "")
+
+
+def missing_narrative_notice(report: Any, *, language: str = "en-US") -> str:
+    """What the export says when there is no model-authored report to deliver.
+
+    The export used to fabricate a document from the report's sections
+    (``_sections_markdown_fallback``), which made a platform-assembled file the deliverable --
+    while the operator's decision (2026-09-19) is that **the report is what the model wrote**:
+    "肯定得是模型生成的要有意义，就不该有平台自己静态拼接渲染报告".  The platform's job is to
+    feed the model the facts and check the result, so when no model body exists the file says
+    exactly that -- with the counts it does have -- instead of authoring one.
+    """
+
+    metrics = getattr(report, "metrics", None)
+    metrics = metrics if isinstance(metrics, Mapping) else {}
+    partial = bool(getattr(report, "is_partial", False))
+    partial_reason = str(getattr(report, "partial_reason", "") or "")
+
+    def _count(key: str) -> int:
+        try:
+            return int(metrics.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    if str(language or "").lower().startswith("zh"):
+        return "\n".join(
+            (
+                "# 报告尚未生成",
+                "",
+                "本次运行还没有**模型撰写的报告正文**，因此目前没有可交付的报告文件。",
+                "",
+                f"- 平台已有的读数：已确认 {_count('confirmed_finding_count')} 条、"
+                f"候选 {_count('candidate_finding_count')} 条、"
+                f"观测 {_count('observation_row_count')} 条。",
+                *(
+                    [f"- 本次运行尚未结束：{partial_reason or '报告只覆盖到目前为止的记录'}。"]
+                    if partial
+                    else []
+                ),
+                "- 这些读数和分节在控制台的「报告与证据」页可以看到；那是**机器视图**，不是交付物。",
+                "- 报告正文由模型撰写并归档后，这里导出的才是交付物。",
+            )
+        )
+    return "\n".join(
+        (
+            "# No report yet",
+            "",
+            "This run has no **model-authored report body** yet, so there is no deliverable to download.",
+            "",
+            f"- What the platform has: {_count('confirmed_finding_count')} confirmed, "
+            f"{_count('candidate_finding_count')} candidate, "
+            f"{_count('observation_row_count')} observation row(s).",
+            *(
+                [f"- The run has not finished: {partial_reason or 'this report covers only the record so far'}."]
+                if partial
+                else []
+            ),
+            "- Those readings and sections are visible on the console's Reports page; they are a "
+            "**machine view**, not the deliverable.",
+            "- The deliverable exists once the model has written and archived the report body.",
+        )
+    )

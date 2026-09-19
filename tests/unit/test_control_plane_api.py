@@ -5055,7 +5055,9 @@ def test_control_plane_api_worker_pool_is_maintenance_only_and_cannot_compete_wi
     assert report_payload["metrics"]["latest_runtime_dispatch_decision_severity"] in {"ok", "idle", "review"}
     assert "runtime_dispatch_decisions" in {section["section_id"] for section in report_payload["sections"]}
     audit = client.get("/engagements/eng-agent-runtime-worker-pool-1/report?kind=audit")
-    assert "Worker Pool dispatch decisions" in audit.json()["markdown"]
+    # The dispatch decisions are a machine-view section (the body belongs to the model).
+    audit_section_ids = {section["section_id"] for section in audit.json()["sections"]}
+    assert "runtime_dispatch_decisions" in audit_section_ids, sorted(audit_section_ids)
     assert paused["desired_state"] == "paused"
     assert paused_tick["executed"] is False
     assert paused_tick["skipped_reason"] == "worker_pool_paused"
@@ -5251,7 +5253,12 @@ def test_control_plane_api_readiness_and_report_include_worker_pool_runner_state
     assert runner_online_check["metadata"]["online_runner_ids"] == ["kali-readiness-runner-1"]
     assert heartbeat_event["payload"]["runner_id"] == "kali-readiness-runner-1"
     assert report.status_code == 200
-    assert "Worker pool runners" not in report.json()["markdown"]
+    # The platform authors no report body (review 16 §7.20): the reader-facing document is the
+    # model's, so the platform's own plumbing cannot leak into it; the sections are the machine
+    # view, and the results report must still not carry the worker-pool table there.
+    body = report.json()
+    assert body["markdown"] == "", "the platform does not author the report body"
+    assert "Worker pool runners" not in json.dumps(body["sections"], ensure_ascii=False)
 
 
 def test_control_plane_api_creates_agent_action_from_blocked_runtime_worker_report() -> None:
@@ -5332,8 +5339,14 @@ def test_control_plane_api_creates_agent_action_from_blocked_runtime_worker_repo
     assert report.json()["metrics"]["agent_action_count"] == 1
     assert report.json()["metrics"]["runtime_worker_action_count"] == 1
     audit = client.get("/engagements/eng-agent-runtime-report-action-1/report?kind=audit")
-    assert "## Agent action queue" in audit.json()["markdown"]
-    assert "repair_runtime_environment" in audit.json()["markdown"]
+    # The audit report's machine view carries the queue as rows; its body is the model's.
+    audit_sections = {section["section_id"]: section for section in audit.json()["sections"]}
+    actions_section = audit_sections.get("agent_actions") or {"items": []}
+    assert actions_section["items"], sorted(audit_sections)
+    assert any(
+        "repair_runtime_environment" in json.dumps(item, ensure_ascii=False)
+        for item in actions_section["items"]
+    )
     assert readiness.status_code == 200
     assert readiness.json()["metrics"]["open_agent_action_count"] == 1
     assert readiness.json()["metrics"]["open_runtime_worker_action_count"] == 1
@@ -7369,13 +7382,17 @@ def test_control_plane_api_syncs_host_evidence_into_evidence_and_report() -> Non
         assert sync_history_filtered.json()["syncs"][0]["artifacts"]
         assert any(ref["stage"] == "host_pentest" for ref in evidence.json()["evidence_refs"])
         audit = client.get(f"/engagements/{engagement.engagement_id}/report?kind=audit")
-        assert "## Host evidence sync" in audit.json()["markdown"]
+        audit_sections = {section["section_id"]: section for section in audit.json()["sections"]}
+        sync_section = audit_sections.get("host_evidence") or {"items": []}
+        assert sync_section["items"], sorted(audit_sections)
         # The report connects the synced evidence to the run it came from.  This used to assert
         # the token `host_pentest`, which reached the document only through the Host Tool Runtime
         # table's plumbing columns (`phase` / `mode`) -- those left the report on 2026-09-19
         # because the reader is there for the tool counts, not for the platform's own field
         # values.
-        assert "host-evidence-1" in audit.json()["markdown"]
+        assert any(
+            "host-evidence-1" in json.dumps(item, ensure_ascii=False) for item in sync_section["items"]
+        )
 
 
 def test_host_evidence_sync_collects_observation_evidence_without_accepted_claim() -> None:
@@ -8634,18 +8651,21 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
         assert response.json()["lifecycle_status"] == "live_summary"
         assert response.json()["revision"] == 0
         assert len(response.json()["source_sha256"]) == 64
-        assert response.json()["markdown_sha256"] == hashlib.sha256(response.json()["markdown"].encode("utf-8")).hexdigest()
-        assert "## Executive summary" in response.json()["markdown"]
-        assert "## Safety boundary" in response.json()["markdown"]
-        assert "## Web attack surface" in response.json()["markdown"]
-        assert "## Vulnerability findings" in response.json()["markdown"]
-        assert "## Host Pentest handoff and runs" not in response.json()["markdown"]
-        assert "## Flow state and gate guidance" not in response.json()["markdown"]
-        assert "## Conformance and implementation gaps" not in response.json()["markdown"]
+        # The preview is the machine view: sections and metrics, no platform-authored body
+        # (review 16 §7.20).  The document the operator reads is the model's, and the preview
+        # must not invent one.
+        body = response.json()
+        assert body["markdown"] == "", "the platform does not author the report body"
+        assert body["markdown_sha256"] == ""
+        section_ids = {section["section_id"] for section in body["sections"]}
+        assert {"summary", "web_surface", "vulnerability_findings"} <= section_ids, sorted(section_ids)
+        assert "host_runs" not in section_ids
         assert response.json()["metrics"]["conformance_overall_status"] == "unavailable"
         assert response.json()["metrics"]["conformance_alignment_score"] >= 0
         assert "secret-from-web" not in response.text
-        assert "report-model" in response.json()["markdown"]
+        # The model route is a platform fact about the run, published in the machine view -- not
+        # something the platform writes into a report body of its own (review 16 §7.20).
+        assert "report-model" in json.dumps(response.json()["metrics"], ensure_ascii=False)
 
         # Raw Markdown export now serves the report the operator is actually
         # reading.  It used to require a finalized document, which meant the
@@ -8708,18 +8728,19 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
         assert zh_response.status_code == 200
         assert zh_response.json()["response_language"] == "zh-CN"
         assert zh_response.json()["title"] == f"{project_title} 测试报告"
-        assert "## 执行摘要" in zh_response.json()["markdown"]
-        assert "## 安全边界" in zh_response.json()["markdown"]
-        assert "## Web 攻击面" in zh_response.json()["markdown"]
-        assert "核对目标、Scope、模型供应商和风险模式后" in zh_response.json()["markdown"]
-        assert "Start prepared Host runs" not in zh_response.json()["markdown"]
+        # The Chinese response is the machine view in Chinese: sections exist, the body does not
+        # (review 16 §7.20 -- the platform authors no report body).
+        zh_body = zh_response.json()
+        zh_sections = {section["section_id"] for section in zh_body["sections"]}
+        assert {"summary", "scope", "web_surface"} <= zh_sections, sorted(zh_sections)
+        assert zh_body["markdown"] == ""
         assert "secret-from-web" not in zh_response.text
 
         assert zh_response.json()["document_id"] != response.json()["document_id"]
         zh_markdown = client.get("/engagements/eng-report-api-1/report.md?language=zh-CN")
         assert zh_markdown.status_code == 200
         assert zh_markdown.headers["x-netsec-report-lifecycle"] == "live_summary"
-        assert "## 执行摘要" in zh_markdown.text
+        assert "# 报告尚未生成" in zh_markdown.text
         assert "secret-from-web" not in zh_markdown.text
 
         stage1_mission = next(
@@ -10302,7 +10323,7 @@ def test_control_plane_api_reports_engagement_readiness_without_returning_secret
 
         assert report.status_code == 200
         assert "## Readiness and Kali validation" not in report.json()["markdown"]
-        assert "readiness-model" in report.json()["markdown"]
+        assert "readiness-model" in json.dumps(report.json()["metrics"], ensure_ascii=False)
         assert "secret-from-web" not in report.text
 
 

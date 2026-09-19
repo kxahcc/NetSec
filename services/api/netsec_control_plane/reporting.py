@@ -1169,13 +1169,13 @@ def build_engagement_report(
         markdown="",
         **_report_partial_state(host_runs, events),
     )
-    markdown = _markdown_report(response)
-    return response.model_copy(
-        update={
-            "markdown": markdown,
-            "markdown_sha256": hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
-        }
-    )
+    # The platform does not author the report body.  This used to render the sections into a
+    # full Markdown document, which made a platform-assembled file the report -- and every
+    # stage-boundary draft copied it, so the operator's deliverable was written by templates
+    # rather than by the model.  The operator's decision (2026-09-19): "肯定得是模型生成的要有
+    # 意义，就不该有平台自己静态拼接渲染报告".  The sections and metrics below stay: they are
+    # the machine view the console reads.  The body exists once the Report Writer has written it.
+    return response
 
 
 def apply_report_narrative(report: EngagementReportResponse, narrative: str) -> EngagementReportResponse:

@@ -27,7 +27,13 @@ from .reporting import (
     EngagementReportResponse,
     markdown_report_filename,
 )
-from .report_export import export_filename, findings_csv, findings_for_level, markdown_export
+from .report_export import (
+    export_filename,
+    findings_csv,
+    findings_for_level,
+    markdown_export,
+    missing_narrative_notice,
+)
 from .report_pdf import ReportPdfUnavailable, pdf_for_report
 from .app_helpers import (
     _build_flow_state,
@@ -421,12 +427,13 @@ def register_engagement_report_routes(
             report_kind=kind,
         )
         report = _resolve_report_view(live, view=effective_view)
-        # The deterministic section rendering lives next to the report writer;
-        # importing it here keeps the module graph acyclic (app.py imports this
-        # router at start-up).
-        from .app import _sections_markdown_fallback
-
-        markdown = markdown_export(report, fallback=_sections_markdown_fallback(report))
+        # No model-authored body means there is no deliverable.  The export used to fabricate
+        # one from the sections, which made a platform-assembled file the report -- the
+        # inversion the operator rejected (review 16 §7.20).  The notice says so, with the
+        # counts the platform does have; the console's readings stay where they belong (UI).
+        markdown = markdown_export(
+            report, fallback=missing_narrative_notice(report, language=language)
+        )
         if not markdown.strip():
             raise ContractViolation("report markdown export is empty: no report content is available yet")
         return PlainTextResponse(
@@ -495,9 +502,9 @@ def register_engagement_report_routes(
             report_kind=kind,
         )
         report = _resolve_report_view(live, view=view)
-        from .app import _sections_markdown_fallback  # noqa: PLC0415 - app imports this router
-
-        body = markdown_export(report, fallback=_sections_markdown_fallback(report))
+        body = markdown_export(
+            report, fallback=missing_narrative_notice(report, language=language)
+        )
         try:
             payload = pdf_for_report(
                 report,
