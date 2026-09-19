@@ -145,3 +145,32 @@ def apply_self_review_gate(
         }
         gated.append(item)
     return gated, report
+
+
+def merge_self_review_reports(*reports: Mapping[str, Any]) -> dict[str, Any]:
+    """One reading for a gate that had to run over two dialects of the same rows.
+
+    The ledger reads a verdict from the ``evidence_judgements`` rows *or* from the
+    ``channel_verdicts`` journal the host node contract asks for (C.72d).  Gating one
+    spelling and not the other meant the same decision was asked for its counter-
+    hypothesis or not depending on how the model wrote it, so both passes run and the
+    reading they return is their sum.  Summing is what keeps the two from drifting
+    apart again: a caller that reads ``checked`` cannot tell which spelling produced it.
+    """
+
+    merged: dict[str, Any] = {
+        "checked": 0,
+        "reviewed": 0,
+        SELF_REVIEW_MISSING: 0,
+        COUNTER_HYPOTHESIS_UNRESOLVED: 0,
+        "rows_without_review": [],
+        "rows_unresolved": [],
+    }
+    for report in reports:
+        if not isinstance(report, Mapping):
+            continue
+        for key in ("checked", "reviewed", SELF_REVIEW_MISSING, COUNTER_HYPOTHESIS_UNRESOLVED):
+            merged[key] += int(report.get(key) or 0)
+        for key in ("rows_without_review", "rows_unresolved"):
+            merged[key].extend(str(item) for item in (report.get(key) or ()))
+    return merged

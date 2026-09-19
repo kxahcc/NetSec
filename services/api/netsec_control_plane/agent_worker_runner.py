@@ -56,7 +56,7 @@ from .evidence_replay import (
     verify_judgements,
     verify_verdicts,
 )
-from .judgement_self_review import apply_self_review_gate
+from .judgement_self_review import apply_self_review_gate, merge_self_review_reports
 from .degradation import degradation_strategy_for
 from .provider_capabilities import probe_provider_capabilities
 from .tool_capabilities import (
@@ -2639,9 +2639,7 @@ def _run_claimed_task_impl(
             # carry a counter-hypothesis it ruled out; a missing review is
             # recoverable (one bounded re-ask) and an unexcluded alternative is not
             # an acceptance at all.  This gate can only downgrade.
-            normalized["evidence_judgements"], self_review_report = apply_self_review_gate(
-                normalized.get("evidence_judgements") or ()
-            )
+            self_review_report = _gate_self_review(normalized)
             unreviewed_rows = tuple(self_review_report.get("rows_without_review") or ())
             if unreviewed_rows:
                 normalized = _note_rows_without_self_review(normalized, unreviewed_rows)
@@ -5841,6 +5839,30 @@ def _gate_judge_acceptances(
     )
     metadata["channel_verdicts"] = verdicts
     return merge_replay_reports(judgements_report, verdicts_report)
+
+
+def _gate_self_review(normalized: dict[str, Any]) -> dict[str, Any]:
+    """Run the acceptance-side self-review over *both* verdict dialects (F12 / C.72d).
+
+    The judge states its decision in one of two spellings -- the ``evidence_judgements``
+    rows, or the ``channel_verdicts`` journal the host node contract asks for -- and the
+    ledger reads both onto the same record.  Gating only the first meant one spelling had
+    to answer "what else could explain these bytes?" while the other did not, so the same
+    decision was reviewed or not depending on how the model wrote it.  Both passes run
+    here and their readings are summed, the shape the replay gate already uses for the
+    same reason.
+    """
+
+    judgements, report = apply_self_review_gate(normalized.get("evidence_judgements") or ())
+    normalized["evidence_judgements"] = judgements
+    reports = [report]
+    metadata = normalized.get("metadata")
+    verdict_rows = metadata.get("channel_verdicts") if isinstance(metadata, dict) else None
+    if isinstance(verdict_rows, list) and verdict_rows:
+        gated_verdicts, verdict_report = apply_self_review_gate(verdict_rows)
+        metadata["channel_verdicts"] = gated_verdicts
+        reports.append(verdict_report)
+    return merge_self_review_reports(*reports)
 
 
 def _note_unread_citations(
