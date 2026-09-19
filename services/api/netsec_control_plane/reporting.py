@@ -638,6 +638,15 @@ def build_engagement_report(
     _ledger_summary = summarize_judgement_ledger(_ledger)
     metrics["judgement_ledger_claim_count"] = _ledger_summary["claim_count"]
     metrics["judgement_ledger_accepted_claim_count"] = _ledger_summary["accepted_claim_count"]
+    # The diagnostic chain for "why does the report confirm nothing":
+    # how many claims the model made about a *vulnerability class*, how many of
+    # those the judge accepted, and how many of the accepted ones the report had
+    # to drop for being unbound.  Any one of the three alone reads as "0", and
+    # those zeros mean very different things.
+    metrics["judgement_ledger_finding_claim_count"] = _ledger_summary["finding_claim_count"]
+    metrics["judgement_ledger_accepted_finding_claim_count"] = _ledger_summary[
+        "accepted_finding_claim_count"
+    ]
     metrics["judgement_ledger_missing_reasons"] = ", ".join(
         f"{reason}={count}"
         for reason, count in (_ledger_summary["missing_reasons"] or {}).items()
