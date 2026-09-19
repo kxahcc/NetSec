@@ -578,7 +578,17 @@ def obligations_from_judgements(
             # open, carrying the ledger's own reason.
             retry_open = True
         elif (
-            status in {STATUS_INCONCLUSIVE, STATUS_NOT_ATTEMPTED}
+            # The *effective* status is what matters: ``_record_from_item``
+            # downgrades a refutation that arrived without its counterexample to
+            # ``inconclusive``, and that downgrade is a request for the missing
+            # half, not a conclusion.  Measured on eng_probe_20260918_s18: three
+            # of the loop's own verdicts were ``refuted`` with no counterexample,
+            # landed as terminal ``inconclusive``, and the model was never asked
+            # for the half that would have settled them.
+            (
+                status in {STATUS_INCONCLUSIVE, STATUS_NOT_ATTEMPTED}
+                or (status == STATUS_REFUTED and not getattr(record, "counterexample", None))
+            )
             and str(claim_id).startswith(OBLIGATION_CLAIM_PREFIX)
             and MISSING_VERDICT_RETRY_BUDGET_EXHAUSTED not in missing_of_record
         ):

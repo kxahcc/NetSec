@@ -332,6 +332,46 @@ def test_a_later_source_does_not_close_the_retry_window() -> None:
     assert merge_records(spent, later_source).terminal is True
 
 
+def test_a_refutation_without_its_counterexample_stays_in_the_retry_window() -> None:
+    """The downgrade is a request for the missing half, not a conclusion.
+
+    ``refuted`` without a counterexample lands as ``inconclusive`` (not-reproduced
+    is not refutation).  Measured on eng_probe_20260918_s18: three of the loop's
+    own verdicts had exactly that shape, became terminal on the spot, and the model
+    was never asked for the half that would have settled them -- which is the
+    "judged, but no counterexample" half of the r22 reading.
+    """
+
+    from netsec_control_plane.judgement_ledger import (
+        CLAIM_KIND_FINDING,
+        STATUS_REFUTED,
+        JudgementLedger,
+        JudgementRecord,
+    )
+
+    ledger = obligations_from_judgements(
+        JudgementLedger(
+            records={
+                "obligation:web:endpoint:x::::sqli": JudgementRecord(
+                    claim_id="obligation:web:endpoint:x::::sqli",
+                    claim_kind=CLAIM_KIND_FINDING,
+                    claim_class="sqli",
+                    target=UNIT,
+                    status=STATUS_REFUTED,
+                    evidence_refs=(EVIDENCE_REF,),
+                    counterexample=None,
+                    source="agent_runtime.evidence_judgement_recorded:event",
+                )
+            }
+        )
+    )
+
+    record = next(iter(ledger.records.values()))
+    assert record.status == "inconclusive", "the downgrade itself is the design"
+    assert record.terminal is False
+    assert ledger.summarize()["open_obligation_count"] == 1
+
+
 def test_verdict_attempts_are_counted_per_obligation() -> None:
     """The backstop that stops the loop has to be able to see the attempts."""
 
