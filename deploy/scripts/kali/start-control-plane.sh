@@ -78,7 +78,17 @@ for _ in $(seq 1 10); do
 done
 source .venv/bin/activate
 BIND_HOST="${NETSEC_CALLBACK_BIND_HOST:-0.0.0.0}"
-PUBLIC_URL="${NETSEC_CALLBACK_PUBLIC_URL:-http://192.168.78.129:19090}"
+# The callback URL is what the *target* dials back, so a hard-coded address is wrong the
+# first time this host moves (it did: the checkout was moved to a server and every OOB
+# callback would have pointed at the old laptop).  Default to this host's own primary
+# address, print what was chosen, and keep the override for NAT setups.
+if [ -n "${NETSEC_CALLBACK_PUBLIC_URL:-}" ]; then
+  PUBLIC_URL="$NETSEC_CALLBACK_PUBLIC_URL"
+else
+  HOST_ADDR="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  PUBLIC_URL="http://${HOST_ADDR:-127.0.0.1}:19090"
+  echo "callback public URL defaulted to ${PUBLIC_URL} (override with NETSEC_CALLBACK_PUBLIC_URL)" >&2
+fi
 LDAP_PORT="${NETSEC_CALLBACK_LDAP_PORT:-1389}"
 nohup python -m netsec_control_plane --host 127.0.0.1 --port 8000 \
   --interaction-callback-host "$BIND_HOST" \
