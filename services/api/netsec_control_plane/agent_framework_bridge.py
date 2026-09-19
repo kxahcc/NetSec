@@ -1613,6 +1613,20 @@ def _verdict_attempts_by_obligation(events: Sequence[Any]) -> dict[str, int]:
     return counts
 
 
+def _verdict_answer(verdict: Mapping[str, Any]) -> tuple[str, tuple[str, ...]]:
+    """What a verdict decided, for "did this pass decide anything new".
+
+    Status plus the named gaps.  The references are deliberately *not* part of it: the
+    platform fills one in from the obligation's latest experiment when the model cites
+    none, so comparing them would make every pass look like a new answer.
+    """
+
+    return (
+        str(verdict.get("status") or "").strip().lower(),
+        tuple(sorted(str(item) for item in (verdict.get("missing") or ()) if str(item).strip())),
+    )
+
+
 def _previous_verdict_for_obligation(
     events: Sequence[Any], obligation_id: str
 ) -> dict[str, Any]:
@@ -1964,6 +1978,23 @@ def _verify_one_obligation(
                     **verdict,
                     "missing": [*_missing, MISSING_VERDICT_RETRY_BUDGET_EXHAUSTED],
                 }
+    # An answer that is the same answer is not a second look.  With a verdict that settles
+    # the obligation this never fires (the ledger closes it and the loop stops selecting
+    # it); it fires while the obligation is still open and the loop keeps coming back with
+    # the same conclusion -- measured on eng_accept_20260919_dvwa_full_r23: one obligation
+    # collected **47** verdicts in eleven minutes, accepted and inconclusive alternating.
+    # Writing the same verdict again changes nothing a reader can see and spends the
+    # attempt budget that the *next* look needs.
+    if previous and _verdict_answer(previous) == _verdict_answer(verdict):
+        return {
+            "obligation_id": str(record.obligation_id),
+            "recorded": 0,
+            "reason": "verdict_unchanged",
+            "note": (
+                "This verify pass reached the same answer as the previous one; nothing new "
+                "was decided, so no verdict is written and no attempt is spent."
+            ),
+        }
     written = _record_obligation_verdict(
         store=store,
         engagement_id=engagement_id,

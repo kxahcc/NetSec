@@ -544,6 +544,88 @@ def test_a_verdict_is_not_recorded_while_the_obligations_lane_is_still_running()
     assert store.events == [], "the lane's obligation must stay open"
 
 
+def test_the_same_answer_twice_is_not_written_twice() -> None:
+    """The wiring, not just the comparison: two passes, one judgement event."""
+
+    from types import SimpleNamespace
+
+    from netsec_control_plane.agent_framework_bridge import _verify_one_obligation
+
+    store = _Store()
+    ledger = _obligation_ledger()
+    record = next(iter(ledger.records.values()))
+    store.events.append(
+        {
+            "event_type": "agent_runtime.obligation_experiment",
+            "payload": {
+                "obligation_id": record.obligation_id,
+                "evidence_refs": ["netsec://obligation-experiment/x/1"],
+                "plan": {"method": "POST", "url": UNIT},
+                "observation": {"ok": True, "status": 200},
+            },
+            "created_at": "2026-09-19T00:00:00Z",
+        }
+    )
+    answer = {"status": "inconclusive", "missing": ["counterexample"], "reason": "same look"}
+    hook = lambda *_args: dict(answer)  # noqa: E731 - a fixed model answer, by design
+
+    first = _verify_one_obligation(
+        store=store, engagement_id="eng", ledger=ledger,
+        global_state=SimpleNamespace(metadata={}), verdict_hook=hook, actor="test",
+    )
+    second = _verify_one_obligation(
+        store=store, engagement_id="eng", ledger=ledger,
+        global_state=SimpleNamespace(metadata={}), verdict_hook=hook, actor="test",
+    )
+
+    assert first["recorded"] == 1
+    assert second["recorded"] == 0 and second["reason"] == "verdict_unchanged"
+    written = [e for e in store.events if e["event_type"] == "agent_runtime.evidence_judgement_recorded"]
+    assert len(written) == 1, "the same answer must not be written twice"
+
+
+def test_the_answer_comparison_compares_gaps_and_references() -> None:
+    """The thrash: one obligation collected 47 verdicts in eleven minutes.
+
+    Measured on ``eng_accept_20260919_dvwa_full_r23`` -- accepted and inconclusive
+    alternating, a few seconds apart.  A pass that reaches the answer the obligation
+    already has decided nothing a reader can see, and it spends the attempt budget the
+    next look needs.
+    """
+
+    from netsec_control_plane.agent_framework_bridge import (
+        _previous_verdict_for_obligation,
+        _verdict_answer,
+    )
+
+    record = next(iter(_obligation_ledger().records.values()))
+    stored = {
+        "status": "inconclusive",
+        "missing": ["counterexample"],
+        "evidence_refs": [EVIDENCE_REF],
+    }
+    events = [
+        {
+            "event_type": "agent_runtime.evidence_judgement_recorded",
+            "payload": {
+                "evidence_judgements": [
+                    {"claim_id": record.obligation_id, "class": "sqli", **stored}
+                ]
+            },
+            "created_at": "2026-09-19T00:00:00Z",
+        }
+    ]
+    previous = _previous_verdict_for_obligation(events, record.obligation_id)
+
+    assert _verdict_answer(previous) == _verdict_answer(dict(stored))
+    # A different gap, or a different status, IS a new answer and must be written.
+    assert _verdict_answer(previous) != _verdict_answer({**stored, "missing": ["reason"]})
+    assert _verdict_answer(previous) != _verdict_answer({**stored, "status": "refuted"})
+    # A reference is evidence, not a decision: the platform adds one from the experiment
+    # when the model cites none, so it cannot be part of "is this the same answer".
+    assert _verdict_answer(previous) == _verdict_answer({**stored, "evidence_refs": []})
+
+
 def test_a_verdict_is_not_recorded_before_any_experiment_has_run() -> None:
     """Nothing observed, nothing to judge -- and it must not spend an attempt.
 
@@ -561,7 +643,6 @@ def test_a_verdict_is_not_recorded_before_any_experiment_has_run() -> None:
 
     store = _Store()
     ledger = _obligation_ledger()
-    record = next(iter(ledger.records.values()))
 
     reading = _verify_one_obligation(
         store=store,
