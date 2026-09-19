@@ -4,7 +4,7 @@ import { CodeHighlighter, FileCard, Sources, Think, ThoughtChain } from "@ant-de
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-import { statusLabel } from "./agent-conversation-labels";
+import { statusLabel, toolInputSummary } from "./agent-conversation-labels";
 import { toolLabel } from "../product/tool-labels";
 
 export type PartLocalizer = (key: string, params?: Record<string, string | number | boolean>) => string;
