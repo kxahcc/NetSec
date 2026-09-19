@@ -164,3 +164,26 @@ def test_the_recorded_reading_carries_the_obligation_and_the_miss() -> None:
     assert payload["hit_count"] == 0
     assert payload["miss"] == "no_match"
     assert payload["hit_ids"] == []
+
+def test_the_consultation_records_how_good_the_hits_were() -> None:
+    """Five weak neighbours and five real answers read the same without the score.
+
+    Measured 2026-09-19 on the first full acceptance run: an access-control question was
+    answered with compliance documents and a mobile-platform tactic, and the recorded
+    consultation carried only their ids -- nothing said the library had nothing on the
+    question, so the run looked like a library that answered it.
+    """
+
+    registry = _SkillRegistry(
+        [
+            (_Skill("weak", title="Compliance programme management"), 1, ["title"]),
+            (_Skill("strong", title="Access control testing"), 9, ["title"]),
+        ]
+    )
+
+    reading = consult(kind="skill", query="access control", skill_registry=registry)
+    recorded = consultation_reading(reading, obligation_id="obligation:a")
+
+    assert recorded["hit_ids"] == ["weak", "strong"]
+    assert recorded["hit_scores"] == [1, 9]
+    assert recorded["best_score"] == 9

@@ -577,6 +577,10 @@ def run_prove_loop(
                             "id": str(row.get("id") or ""),
                             "title": str(row.get("title") or ""),
                             "summary": str(row.get("summary") or ""),
+                            # The ranking signal travels with the row: the model can tell a
+                            # library that answered it from one that returned its nearest
+                            # neighbours because there was nothing closer.
+                            "score": int(row.get("score") or 0),
                         }
                         for row in (reading.get("hits") or ())
                         if isinstance(row, Mapping)

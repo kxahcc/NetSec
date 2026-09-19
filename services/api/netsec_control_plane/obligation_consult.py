@@ -130,6 +130,8 @@ def _knowledge_hits(registry: Any, query: str, *, limit: int) -> list[dict[str, 
 def consultation_reading(reading: Mapping[str, Any], *, obligation_id: str) -> dict[str, Any]:
     """The recorded event payload for one consultation (attribution: I3)."""
 
+    hits = [row for row in (reading.get("hits") or ()) if isinstance(row, Mapping)]
+    scores = [int(row.get("score") or 0) for row in hits]
     return {
         "schema_version": "netsec.obligation_consultation/1",
         "obligation_id": str(obligation_id or ""),
@@ -137,9 +139,14 @@ def consultation_reading(reading: Mapping[str, Any], *, obligation_id: str) -> d
         "query": str(reading.get("query") or ""),
         "hit_count": int(reading.get("hit_count") or 0),
         "hit_ids": [
-            str(row.get("id") or "")
-            for row in (reading.get("hits") or ())
-            if isinstance(row, Mapping)
+            str(row.get("id") or "") for row in hits
         ],
+        # How *good* the hits were, not only how many: five weak matches and five strong
+        # ones read the same otherwise, and a run whose library had nothing on the
+        # question looked like a run whose library answered it (measured 2026-09-19: an
+        # access-control question returned compliance and mobile-platform documents, and
+        # the recorded reading could not say they were weak).
+        "hit_scores": scores,
+        "best_score": max(scores) if scores else 0,
         "miss": str(reading.get("miss") or ""),
     }
