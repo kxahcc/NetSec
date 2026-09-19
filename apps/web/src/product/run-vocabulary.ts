@@ -52,8 +52,18 @@ const UNIT_KIND_LABELS: Record<string, string> = {
 };
 
 /**
- * Display names for the classes this build knows how to phrase.  Deliberately partial:
- * an entry here is a translation, not a judgement about what the class is.
+ * Display names for the platform's *protocol* class vocabulary.
+ *
+ * Two kinds of token reach this table and they need opposite treatment.  A token from the
+ * platform's own fixed vocabulary (`class_vocabulary.VULNERABILITY_CLASS_VOCABULARY`,
+ * the mapping layer's `CLASS_*` facts) is a name the platform chose: having no phrase for
+ * it is our bug, and the console reading "command injection" in a Chinese page is that
+ * bug.  A token the *model* invented is a name we must not overrule -- showing it as the
+ * producer wrote it is honest, and re-labelling it "unclassified" would let the platform
+ * decide that a class it has no phrase for is no class at all.
+ *
+ * So the table is complete for the first kind (a contract check enforces it against the
+ * backend vocabulary) and falls through for the second.
  */
 const CLASS_LABELS: Record<string, string> = {
   sqli: "obligations.class.sqli",
@@ -61,16 +71,76 @@ const CLASS_LABELS: Record<string, string> = {
   csrf: "obligations.class.csrf",
   ssrf: "obligations.class.ssrf",
   command_execution: "obligations.class.commandExecution",
+  command_injection: "obligations.class.commandInjection",
+  cmdi: "obligations.class.commandInjection",
+  os_command_injection: "obligations.class.commandInjection",
+  rce: "obligations.class.rce",
   file_upload: "obligations.class.fileUpload",
   unrestricted_file_upload: "obligations.class.fileUpload",
+  upload: "obligations.class.fileUpload",
   path_traversal: "obligations.class.pathTraversal",
+  directory_traversal: "obligations.class.pathTraversal",
   lfi: "obligations.class.pathTraversal",
+  file_inclusion: "obligations.class.pathTraversal",
   info_disclosure: "obligations.class.infoDisclosure",
   security_misconfiguration: "obligations.class.misconfiguration",
   open_redirect: "obligations.class.openRedirect",
   access_control: "obligations.class.accessControl",
   auth: "obligations.class.auth",
   session: "obligations.class.session",
+  brute_force: "obligations.class.bruteForce",
+  default_credentials: "obligations.class.defaultCredentials",
+  known_cve: "obligations.class.knownCve",
+  autoindex: "obligations.class.autoindex",
+  captcha: "obligations.class.captcha",
+  setup_unauth: "obligations.class.setupUnauth",
+  weak_session: "obligations.class.weakSession",
+  session_fixation: "obligations.class.sessionFixation",
+  idor: "obligations.class.idor",
+  bola: "obligations.class.bola",
+  bopla: "obligations.class.bopla",
+  ssti: "obligations.class.ssti",
+  xxe: "obligations.class.xxe",
+  deserialization: "obligations.class.deserialization",
+  jwt: "obligations.class.jwt",
+  jwt_none: "obligations.class.jwt",
+  business_logic: "obligations.class.businessLogic",
+  cors_misconfiguration: "obligations.class.corsMisconfiguration",
+  clickjacking: "obligations.class.clickjacking",
+  subdomain_takeover: "obligations.class.subdomainTakeover",
+  secret_leak: "obligations.class.secretLeak",
+  mass_assignment: "obligations.class.massAssignment",
+  race_condition: "obligations.class.raceCondition",
+  blind_sql_injection: "obligations.class.sqli",
+  blind_sqli: "obligations.class.sqli",
+  sql_injection: "obligations.class.sqli",
+  dom_xss: "obligations.class.xss",
+  reflected_xss: "obligations.class.xss",
+  stored_xss: "obligations.class.xss",
+  // The surface pseudo-classes.  They are inventory, not a vulnerability: the label says
+  // what was *seen*, which is why they read as nouns rather than as weaknesses.
+  technology: "obligations.class.technology",
+  waf: "obligations.class.waf",
+  cdn: "obligations.class.cdn",
+  service: "obligations.class.serviceFact",
+  port: "obligations.class.portFact",
+  tls: "obligations.class.tls",
+  headers: "obligations.class.headers",
+  asset: "obligations.class.assetFact",
+  endpoint: "obligations.class.endpointFact",
+  url: "obligations.class.urlFact",
+  content_discovery: "obligations.class.contentDiscovery",
+  version: "obligations.class.versionFact",
+  version_disclosure: "obligations.class.versionFact",
+  exposure_signal: "obligations.class.exposureSignal",
+  login_interface: "obligations.class.loginInterface",
+  admin_interface: "obligations.class.adminInterface",
+  api_endpoint: "obligations.class.apiEndpoint",
+  info: "obligations.class.infoFact",
+  unverified: "obligations.class.unverified",
+  unknown: "obligations.class.unknownClass",
+  unclassified: "obligations.class.unclassifiedClass",
+  other: "obligations.class.otherClass",
   // The mapping phase's own facts about the surface (recon_obligations.CLASS_*).  They used to
   // fall through to the spaced-out token, so a Chinese console read "input exists".
   endpoint_exists: "obligations.class.endpointExists",
@@ -127,14 +197,48 @@ export function classLabel(L: Localizer, token: string): string {
 /**
  * Why an obligation has no evidence yet.
  *
- * The mapping layer records codes like `observation_not_recorded`; the board printed the code.
- * The phrases live here with the rest of the ledger vocabulary.
+ * Every code the *platform* can write must have a phrase here -- they are the ledger's own
+ * vocabulary (`MISSING_*` in the control plane), and a missing phrase used to reach the
+ * operator as the raw token ("platform judgement" in a Chinese console).  A contract check
+ * compares this table against the backend's own constants, so a new code cannot ship
+ * unlabelled.  A code that came from somewhere else still falls through to its own words,
+ * which is the honest rendering for a name the platform did not choose.
  */
 const GAP_LABELS: Record<string, string> = {
   observation_not_recorded: "obligations.gap.observationNotRecorded",
   evidence_missing: "obligations.gap.evidenceMissing",
   not_attempted: "obligations.gap.notAttempted",
   blocked: "obligations.gap.blocked",
+  platform_judgement: "obligations.gap.platformJudgement",
+  class_unstated: "obligations.gap.classUnstated",
+  reason_unstated: "obligations.gap.reasonUnstated",
+  reason: "obligations.gap.reason",
+  evidence_ref: "obligations.gap.evidenceRef",
+  target_bound_ref: "obligations.gap.targetBoundRef",
+  counterexample: "obligations.gap.counterexample",
+  baseline_pair: "obligations.gap.baselinePair",
+  evidence_shape_unstated: "obligations.gap.evidenceShapeUnstated",
+  evidence_shape_unrecognized: "obligations.gap.evidenceShapeUnrecognized",
+  insufficient_evidence_shape: "obligations.gap.insufficientEvidenceShape",
+  standards_table_unavailable: "obligations.gap.standardsTableUnavailable",
+  sensitivity_rationale: "obligations.gap.sensitivityRationale",
+  verdict_retry_budget_exhausted: "obligations.gap.verdictRetryBudgetExhausted",
+  applicability_unreviewed: "obligations.gap.applicabilityUnreviewed",
+  no_capability: "obligations.gap.noCapability",
+  budget: "obligations.gap.budget",
+  authorization: "obligations.gap.authorization",
+  authenticated_variant: "obligations.gap.authenticatedVariant",
+  raw_artifact: "obligations.gap.rawArtifact",
+  state_change_readback: "obligations.gap.stateChangeReadback",
+  write_forbidden: "obligations.gap.writeForbidden",
+  input_point: "obligations.gap.inputPoint",
+  counter_identity: "obligations.gap.counterIdentity",
+  identity_pair: "obligations.gap.identityPair",
+  narrowing_basis: "obligations.gap.narrowingBasis",
+  narrowing_reason: "obligations.gap.narrowingReason",
+  recommendation_basis: "obligations.gap.recommendationBasis",
+  rejection_reason: "obligations.gap.rejectionReason",
+  canary_registration: "obligations.gap.canaryRegistration",
 };
 
 export function gapLabel(L: Localizer, token: string): string {

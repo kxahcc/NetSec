@@ -10,6 +10,13 @@
  * 1. every token the vocabulary can render has a label in BOTH locales; and
  * 2. the surfaces that show those tokens render them through the module instead of
  *    printing the token (or a dictionary dump) themselves.
+ * 3. the vocabulary *covers the platform's own vocabulary*.  Rule 1 only checked that
+ *    whatever the module names has copy, so a table with four entries passed while the
+ *    backend could write thirty codes -- and the four the table did not know reached the
+ *    operator as raw tokens ("platform judgement" in a Chinese console, `command
+ *    injection` in a Chinese table).  The platform's protocol vocabulary is a fixed list
+ *    it owns (`MISSING_*`, the class vocabulary, the mapping layer's surface facts), so
+ *    the table is checked against that list directly.
  *
  * It is deliberately a small rule about a small set of files: a guard that tries to
  * read the whole UI becomes a guard nobody can satisfy honestly.
@@ -35,6 +42,71 @@ function localeKeys(startMarker, endMarker) {
 
 const zh = localeKeys("export const GENERATED_ZH", "export const GENERATED_EN");
 const en = localeKeys("export const GENERATED_EN", "");
+
+const repoRoot = path.resolve(webRoot, "..", "..");
+const controlPlane = path.join(repoRoot, "services", "api", "netsec_control_plane");
+
+/** The keys of one `const NAME: Record<string, string> = { ... };` table. */
+function tableKeys(marker) {
+  const start = vocabulary.indexOf(marker);
+  if (start < 0) return new Set();
+  const end = vocabulary.indexOf("};", start);
+  const block = vocabulary.slice(start, end < 0 ? vocabulary.length : end);
+  return new Set([...block.matchAll(/^\s*([a-z0-9_]+)\s*:/gm)].map((match) => match[1]));
+}
+
+const gapLabels = tableKeys("const GAP_LABELS");
+const classLabels = tableKeys("const CLASS_LABELS");
+
+/** Every code the control plane can write, read from its own constants. */
+function pythonMissingCodes() {
+  const codes = new Set();
+  for (const file of fs.readdirSync(controlPlane)) {
+    if (!file.endsWith(".py")) continue;
+    const source = fs.readFileSync(path.join(controlPlane, file), "utf8");
+    for (const match of source.matchAll(/^MISSING_[A-Z0-9_]+\s*=\s*"([a-z0-9_]+)"/gm)) {
+      codes.add(match[1]);
+    }
+  }
+  return codes;
+}
+
+/** Every class token the control plane declares, from the one vocabulary module. */
+function pythonClassTokens() {
+  const source = fs.readFileSync(path.join(controlPlane, "class_vocabulary.py"), "utf8");
+  const tokens = new Set();
+  for (const table of ["OBSERVATION_CATEGORIES", "VULNERABILITY_CLASS_VOCABULARY"]) {
+    const start = source.indexOf(`${table}:`);
+    if (start < 0) continue;
+    const block = source.slice(start, source.indexOf("\n)", start));
+    for (const match of block.matchAll(/"([a-z0-9_]+)"/g)) tokens.add(match[1]);
+  }
+  const recon = fs.readFileSync(path.join(controlPlane, "recon_obligations.py"), "utf8");
+  for (const match of recon.matchAll(/^CLASS_[A-Z0-9_]+\s*=\s*"([a-z0-9_]+)"/gm)) {
+    tokens.add(match[1]);
+  }
+  return tokens;
+}
+
+const missingCodes = pythonMissingCodes();
+const classTokens = pythonClassTokens();
+
+if (missingCodes.size < 20) {
+  failures.push(`read only ${missingCodes.size} MISSING_* code(s) from the control plane; this check would pass vacuously`);
+}
+if (classTokens.size < 30) {
+  failures.push(`read only ${classTokens.size} class token(s) from the control plane; this check would pass vacuously`);
+}
+for (const code of missingCodes) {
+  if (!gapLabels.has(code)) {
+    failures.push(`GAP_LABELS has no entry for the control plane's "${code}"; it would reach the operator as a raw token`);
+  }
+}
+for (const token of classTokens) {
+  if (!classLabels.has(token)) {
+    failures.push(`CLASS_LABELS has no entry for the control plane's "${token}"; it would reach the operator as a raw token`);
+  }
+}
 
 // Every label key the vocabulary names, from all of its tables.
 const labelKeys = new Set(
