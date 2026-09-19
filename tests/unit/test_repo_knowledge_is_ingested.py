@@ -33,14 +33,32 @@ def _entry(source_id: str, content_sha256: str, *, status: str = "active") -> di
     return {"source": {"source_id": source_id, "status": status, "content_sha256": content_sha256}}
 
 
+def _real_entry(source_id: str, raw_sha256: str, *, extracted: str, status: str = "active") -> dict:
+    """The shape the catalog actually publishes: raw hash under metadata, derived under source."""
+
+    return {
+        "source": {
+            "source_id": source_id,
+            "status": status,
+            "content_sha256": extracted,
+            "uri": f"cas://raw/sha256/{raw_sha256}",
+            "metadata": {"original_object_sha256": raw_sha256},
+        }
+    }
+
+
 def test_a_file_already_in_the_library_is_skipped(tmp_path: Path) -> None:
     path = _write(tmp_path / "knowledge" / "default-credentials.md", "generic material\n")
     digest = sync.hashlib.sha256(path.read_bytes()).hexdigest()
 
-    plan = sync.plan_sync((path,), (_entry("some.other.id", digest),))
+    # The catalog publishes the *derived* markdown hash beside the raw one: the sync has to
+    # match the raw hash, or every deploy re-ingests the same file.  Measured 2026-09-19 --
+    # the first version matched `content_sha256` and created two duplicate sources.
+    plan = sync.plan_sync((path,), (_real_entry("some.other.id", digest, extracted="f" * 64),))
 
     assert plan[0]["action"] == "skip", plan
     assert plan[0]["why"] == "already in the library (same content)"
+    assert _entry("some.other.id", "f" * 64)["source"]["content_sha256"] == "f" * 64
 
 
 def test_a_new_file_is_ingested(tmp_path: Path) -> None:

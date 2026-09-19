@@ -84,8 +84,11 @@ def plan_sync(
         source_id = str(source.get("source_id") or "")
         if source_id:
             by_id[source_id] = source
-        digest = str(source.get("content_sha256") or "")
-        if digest:
+        # The file's own hash, not the extracted markdown's.  ``content_sha256`` is the
+        # hash of the *derived* markdown (the parser's output), so comparing a repository
+        # file against it never matches -- measured 2026-09-19: the first version of this
+        # sync re-ingested all three sources as duplicates because of exactly that.
+        for digest in _raw_digests(source):
             shas.add(digest)
 
     rows: list[dict[str, Any]] = []
@@ -110,6 +113,23 @@ def plan_sync(
             }
         )
     return tuple(rows)
+
+
+def _raw_digests(source: Mapping[str, Any]) -> tuple[str, ...]:
+    """Every hash this entry records for the *original* object."""
+
+    found: list[str] = []
+    metadata = source.get("metadata")
+    if isinstance(metadata, Mapping):
+        for key in ("original_object_sha256", "sha256", "source_sha256"):
+            digest = str(metadata.get(key) or "")
+            if digest:
+                found.append(digest)
+    uri = str(source.get("uri") or "")
+    marker = "cas://raw/sha256/"
+    if uri.startswith(marker):
+        found.append(uri[len(marker) :])
+    return tuple(dict.fromkeys(found))
 
 
 def _multipart(fields: Mapping[str, str], file_field: str, filename: str, data: bytes) -> tuple[bytes, str]:
