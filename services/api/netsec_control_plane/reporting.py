@@ -648,6 +648,17 @@ def build_engagement_report(
     metrics["judgement_ledger_accepted_finding_claim_count"] = _ledger_summary[
         "accepted_finding_claim_count"
     ]
+    # Openings (review 01 decision 5): every channel the orchestrator opens gets a
+    # ledger record at birth, so "opened and never adjudicated" is a count.  The
+    # ledger has published both numbers since then; the report did not, which is
+    # why a run could show "0 confirmed" without saying that channels were
+    # waiting for a verdict nobody ever wrote.
+    metrics["judgement_ledger_registration_claim_count"] = _ledger_summary[
+        "registration_claim_count"
+    ]
+    metrics["judgement_ledger_registered_unjudged_claim_count"] = _ledger_summary[
+        "registered_unjudged_claim_count"
+    ]
     metrics["judgement_ledger_missing_reasons"] = ", ".join(
         f"{reason}={count}"
         for reason, count in (_ledger_summary["missing_reasons"] or {}).items()
