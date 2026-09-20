@@ -8,8 +8,9 @@ record of what the model decided.  Two kinds of value in one field is what made 
 substring rules necessary and always incomplete (ledger C.150, domain D1).
 
 The platform's own values are codes now.  This guard reads the literals the task producers
-assign to `next_action` and fails when one is neither a code nor named in the console
-vocabulary -- a code with no phrase would reach the operator as the code itself.
+assign to `next_action` -- as a constructor argument, a module fallback constant, a table the
+Host-run helper returns, and a task-update dict -- and fails when one is neither a code nor named
+in the console vocabulary: a code with no phrase would reach the operator as the code itself.
 """
 
 from __future__ import annotations
@@ -21,6 +22,21 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRODUCERS = (
     REPO_ROOT / "services" / "api" / "netsec_control_plane" / "agent_runtime.py",
+)
+#: Functions that write the field into a task update dict: ``{"next_action": <value>}``.
+UPDATE_PRODUCERS = (
+    (
+        REPO_ROOT / "services" / "api" / "netsec_control_plane" / "app.py",
+        "_cancel_host_runtime_tasks",
+    ),
+    (
+        REPO_ROOT / "services" / "api" / "netsec_control_plane" / "app.py",
+        "_cancel_superseded_stage1_tasks",
+    ),
+    (
+        REPO_ROOT / "services" / "api" / "netsec_control_plane" / "agent_worker_daemon.py",
+        "_watch_undrivable_closure_tasks",
+    ),
 )
 CONSOLE_TABLES = (
     REPO_ROOT / "apps" / "web" / "src" / "product" / "task-messages.ts",
@@ -104,13 +120,42 @@ def _function_next_actions(path: Path) -> list[str]:
     return [head.split(":")[0] for head in heads if head]
 
 
+def _update_dict_codes(path: Path, function: str) -> list[str]:
+    """Literals a function writes into ``{"next_action": ...}`` inside an update payload."""
+
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef) or node.name != function:
+            continue
+        codes: list[str] = []
+        for child in ast.walk(node):
+            if not isinstance(child, ast.Dict):
+                continue
+            for key, value in zip(child.keys, child.values, strict=False):
+                if not isinstance(key, ast.Constant) or key.value != FIELD:
+                    continue
+                for literal in ast.walk(value):
+                    if isinstance(literal, ast.Constant) and isinstance(literal.value, str):
+                        if literal.value:
+                            codes.append(literal.value)
+        return codes
+    raise AssertionError(f"{path.name}::{function} moved; update this guard with it")
+
+
+def _update_codes() -> set[str]:
+    codes: set[str] = set()
+    for path, function in UPDATE_PRODUCERS:
+        codes |= set(_update_dict_codes(path, function))
+    return codes
+
+
 def _assigned_codes() -> set[str]:
     codes: set[str] = set()
     for path in PRODUCERS:
         codes |= set(_literal_next_actions(path))
         codes |= set(_constant_next_actions(path))
         codes |= set(_function_next_actions(path))
-    return codes
+    return codes | _update_codes()
 
 
 def _prose_offenders() -> list[str]:
@@ -119,6 +164,7 @@ def _prose_offenders() -> list[str]:
         values = _literal_next_actions(path) + _constant_next_actions(path)
         offenders.extend(value for value in values if not CODE.match(value))
         offenders.extend(head for head in _function_next_actions(path) if not CODE.match(head))
+    offenders.extend(code for code in _update_codes() if not CODE.match(code))
     return sorted(offenders)
 
 

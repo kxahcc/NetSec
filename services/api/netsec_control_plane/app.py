@@ -8960,7 +8960,9 @@ def _cancel_host_runtime_tasks(
                 "task_id": task.task_id,
                 "update": {
                     "status": "cancelled",
-                    "next_action": "Host Mission was cancelled; this task will not be executed.",
+                    # A code the console phrases: the blocker above already names why it was
+                    # cancelled, so the platform does not need to narrate it in English.
+                    "next_action": "host_mission_cancelled",
                     "blockers": [blocker],
                     "metadata": {
                         "host_runtime_start_rejected": blocker == "operator_rejected_host_runtime_start",
@@ -9026,9 +9028,9 @@ def _cancel_superseded_stage1_tasks(
                 "update": {
                     "status": "cancelled",
                     "next_action": (
-                        "Superseded by Stage 2 Host run preparation before a worker claimed it."
+                        "superseded_by_stage2_before_claim"
                         if never_executed
-                        else "Superseded by Stage 2 Host run preparation."
+                        else "superseded_by_stage2"
                     ),
                     "metadata": {
                         "superseded_by_stage2": True,

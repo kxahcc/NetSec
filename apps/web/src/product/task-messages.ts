@@ -30,6 +30,12 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   sync_host_run_evidence: "task.next.syncHostRunEvidence",
   inspect_host_run_recovery: "task.next.inspectHostRunRecovery",
   prepare_host_run: "task.next.prepareHostRun",
+  // Terminal/administrative task states the platform used to narrate in English.
+  host_mission_cancelled: "task.next.hostMissionCancelled",
+  superseded_by_stage2_before_claim: "task.next.supersededBeforeClaim",
+  superseded_by_stage2: "task.next.superseded",
+  awaiting_worker_pool_driver: "task.next.awaitingWorkerPool",
+  worker_pool_driver_blocked: "task.next.workerPoolDriverBlocked",
 };
 
 /** The task records' next-step codes, for the shared next-action vocabulary. */

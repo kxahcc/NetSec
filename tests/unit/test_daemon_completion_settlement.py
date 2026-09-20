@@ -469,7 +469,7 @@ def test_an_undrivable_closure_task_is_named_instead_of_left_pending() -> None:
     assert len(client.posts) == 1
     path, payload = client.posts[0]
     assert path.endswith("host_report_recovery:update")
-    assert "Awaiting a driver" in payload["next_action"]
+    assert payload["next_action"] == "awaiting_worker_pool_driver"
 
     # Second observation: one bounded automatic attempt, not a silent wait.
     daemon._watch_undrivable_closure_tasks(client, engagement_id="eng-14", tasks=tasks)

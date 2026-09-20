@@ -2537,11 +2537,9 @@ class AgentWorkerDaemon:
                         {
                             "actor_id": "embedded_agent_worker",
                             "status": None,
-                            "next_action": (
-                                "Awaiting a driver: the completion chain runs inside the worker "
-                                "loop, so resume the worker pool (or run this closure node "
-                                "explicitly) to finish it."
-                            ),
+                            # A code the console phrases; the daemon's own log line above keeps
+                            # the diagnosis for the operator who is reading logs.
+                            "next_action": "awaiting_worker_pool_driver",
                         },
                     )
                     stages[task_id] = "annotated"
@@ -2609,11 +2607,9 @@ class AgentWorkerDaemon:
                         "actor_id": "embedded_agent_worker",
                         "status": "blocked",
                         "blockers": ["awaiting_driver_after_retry"],
-                        "next_action": (
-                            "Blocked: the closure chain has no driver (worker pool is "
-                            "disabled/paused) and one automatic retry did not unblock it. "
-                            "Resume the pool or run this closure node explicitly."
-                        ),
+                        # Same shape as the annotation above: the blocker names the state, the
+                        # console says what to do about it.
+                        "next_action": "worker_pool_driver_blocked",
                     },
                 )
             except Exception:  # noqa: BLE001
