@@ -546,6 +546,61 @@ tools:
     output_parser: json_output_parser
     notes: Register a PoC contract with explicit success criteria (canary/status/regex/length/OOB) before exploit validation.
 
+  # The canary registry is the platform's anti-false-positive core: a finding only reaches
+  # "confirmed" when a unique value the platform minted comes back from the target.  The
+  # prompts already told the model to prove L4/L5 with "a unique canary/OOB" and
+  # `poc_contract_create` already accepted a `canary_id`, but the model had no way to obtain
+  # one -- measured 2026-09-21: every recent run held zero canaries, and the registry's only
+  # writers were the operator's own HTTP routes.
+  - id: canary_create
+    binary: netsec-control-plane
+    category: poc_validation
+    phases: [l3_safe_validation, poc_strategy_selection, command_primitive_verification, l4_control_validation, l5_impact_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 15
+    max_timeout_seconds: 60
+    input_schema:
+      kind: optional_enum_parameter_header_cookie_file_url_oob_storage_other
+      target: optional_string
+      channel_id: optional_string
+      purpose: optional_string
+      expected_locations: optional_string_array
+      ttl_seconds: optional_integer
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Mint a unique canary value to inject into the authorized target, and return its id and value. A contract that names this canary only passes when the exact value comes back; two independent channels (or an out-of-band callback) make it confirmed, a single inline echo stays "seen".
+
+  - id: canary_observe
+    binary: netsec-control-plane
+    category: poc_validation
+    phases: [command_primitive_verification, l4_control_validation, l5_impact_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 15
+    max_timeout_seconds: 60
+    input_schema:
+      canary_id: optional_string
+      location: optional_enum_response_oob_storage_error_log
+      evidence_ref_id: optional_string
+      text: optional_string
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Report where a canary value was seen (the response, an out-of-band callback, storage, an error page or a log) and what text carried it. The registry decides the status; the caller never declares a hit.
+
+  - id: canary_list
+    binary: netsec-control-plane
+    category: poc_validation
+    phases: [l3_safe_validation, command_primitive_verification, l4_control_validation, l5_impact_validation]
+    min_mode: safe_mode
+    risk_level: low
+    timeout_seconds: 10
+    max_timeout_seconds: 30
+    input_schema:
+      reason: optional_string
+    output_parser: json_output_parser
+    notes: Read back the canaries this project has minted, their status and where each was seen. Use it after a context compaction, or before claiming a canary-backed L4/L5, so the id you cite is one this run actually minted.
+
   - id: poc_contract_verify
     binary: netsec-control-plane
     category: poc_validation

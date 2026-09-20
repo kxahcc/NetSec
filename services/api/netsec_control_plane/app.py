@@ -4584,6 +4584,8 @@ def _host_stage_guidance(
         feedback_lines.append(
             "提示（供你决策）：L4 需要同一通道在两个不同输入下产生可区分响应（或唯一 canary/OOB）；"
             "L5 需要目标可观察影响证据（canary 回显、文件内容、数据库行、OOB 回调、before/after 差异对）。"
+            "需要唯一值时用 canary_create 注入（它给你 canary_id 与取值），观测到后用 canary_observe 记录位置与原文；"
+            "单条内联回显只算 seen，两条独立通道或 OOB 回调才算 confirmed——判定由登记处做，不要自己宣布命中。"
             "**如果该通道已经产生可区分响应/canary/OOB/报错差异，必须输出 l4_control_refs / l5_impact_refs "
             "声明 confirmed，不得降级。** 降级仅适用于信息泄露/配置/默认凭据/缺失安全头这类反馈控制或影响证明"
             "本无意义的通道，且必须在 repair_actions 中携带理由："

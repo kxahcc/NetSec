@@ -1901,6 +1901,162 @@ class _PocToolMixin:
             request_arguments=arguments,
         )
 
+class _CanaryToolMixin:
+    """Mint a canary, report where it was seen, read the registry back.
+
+    A canary is the platform's anti-false-positive core: a unique value injected into the
+    authorized target, which only counts when the exact value comes back.  The prompts have
+    always asked for it ("L4 需要…唯一 canary/OOB") and ``poc_contract_create`` has always
+    accepted a ``canary_id`` -- but the registry's only writers were the operator's own HTTP
+    routes, so the criterion could never pass and the registry stayed empty (measured
+    2026-09-21: zero canaries in every recent run).
+
+    The registry decides the status, never the caller: an inline echo on one channel is
+    ``seen`` (a strong candidate for the judge), two independent channels or an out-of-band
+    callback is ``confirmed``.  These calls hand over what the caller observed; they do not
+    let it declare a hit.
+    """
+
+    def _call_canary_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        base = f"/engagements/{quote(self.config.engagement_id, safe='')}/canaries"
+        if tool_id == "canary_list":
+            try:
+                response = self.client.get_json(base)
+            except Exception as exc:  # noqa: BLE001
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="failed",
+                    summary=f"canary_list failed: {type(exc).__name__}: {exc}",
+                    stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                    stderr=str(exc),
+                    command=("control-plane", "canaries", "list"),
+                    request_arguments=arguments,
+                )
+            canaries = [
+                {
+                    "canary_id": record.get("canary_id"),
+                    "kind": record.get("kind"),
+                    "status": record.get("status"),
+                    "target": record.get("target"),
+                    "channel_id": record.get("channel_id"),
+                    "seen_channels": list(record.get("seen_channels") or ()),
+                }
+                for record in (response.get("canaries") or ())
+                if isinstance(record, dict)
+            ]
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="success",
+                summary=f"{len(canaries)} canary(ies) recorded for this project.",
+                stdout={"canaries": canaries, "count": len(canaries)},
+                stderr="",
+                command=("control-plane", "canaries", "list"),
+                request_arguments=arguments,
+            )
+        if tool_id == "canary_create":
+            locations = [
+                str(item).strip()
+                for item in (arguments.get("expected_locations") or ())
+                if str(item).strip()
+            ]
+            try:
+                ttl_seconds = max(60, min(30 * 24 * 3600, int(arguments.get("ttl_seconds") or 24 * 3600)))
+            except (TypeError, ValueError):
+                ttl_seconds = 24 * 3600
+            payload: dict[str, Any] = {
+                "actor_id": self.config.actor_id,
+                "kind": str(arguments.get("kind") or "parameter"),
+                "target": str(arguments.get("target") or ""),
+                "channel_id": str(arguments.get("channel_id") or ""),
+                "purpose": str(arguments.get("purpose") or arguments.get("reason") or ""),
+                "expected_locations": locations or ["response"],
+                "ttl_seconds": ttl_seconds,
+            }
+            try:
+                response = self.client.post_json(base + ":create", payload)
+            except Exception as exc:  # noqa: BLE001
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="failed",
+                    summary=f"canary_create failed: {type(exc).__name__}: {exc}",
+                    stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                    stderr=str(exc),
+                    command=("control-plane", "canaries", "create"),
+                    request_arguments=arguments,
+                )
+            record = response.get("canary") if isinstance(response.get("canary"), dict) else {}
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="success",
+                summary=(
+                    f"canary {response.get('canary_id')} minted for "
+                    f"{record.get('target') or payload['target'] or 'the current channel'}; "
+                    "inject this exact value and report where it appears with canary_observe."
+                ),
+                stdout={
+                    "canary_id": response.get("canary_id"),
+                    "value": record.get("value"),
+                    "kind": record.get("kind"),
+                    "target": record.get("target"),
+                    "channel_id": record.get("channel_id"),
+                    "expected_locations": list(record.get("expected_locations") or ()),
+                    "status": response.get("status") or record.get("status"),
+                    "expires_at": record.get("expires_at"),
+                },
+                stderr="",
+                command=("control-plane", "canaries", "create"),
+                request_arguments=arguments,
+            )
+        if tool_id == "canary_observe":
+            payload = {
+                "actor_id": self.config.actor_id,
+                "canary_id": str(arguments.get("canary_id") or ""),
+                "location": str(arguments.get("location") or "response"),
+                "evidence_ref_id": str(arguments.get("evidence_ref_id") or ""),
+                "text": str(arguments.get("text") or ""),
+                "reason": str(arguments.get("reason") or ""),
+            }
+            try:
+                response = self.client.post_json(base + ":observe", payload)
+            except Exception as exc:  # noqa: BLE001
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="failed",
+                    summary=f"canary_observe failed: {type(exc).__name__}: {exc}",
+                    stdout={"error_type": type(exc).__name__, "error": str(exc)},
+                    stderr=str(exc),
+                    command=("control-plane", "canaries", "observe"),
+                    request_arguments=arguments,
+                )
+            record = response.get("canary") if isinstance(response.get("canary"), dict) else {}
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="success",
+                summary=(
+                    f"canary {response.get('canary_id')} is {response.get('status')} "
+                    f"(locations: {', '.join(str(item) for item in (record.get('seen_channels') or ())) or '-'})"
+                ),
+                stdout={
+                    "canary_id": response.get("canary_id"),
+                    "status": response.get("status"),
+                    "seen_channels": list(record.get("seen_channels") or ()),
+                    "first_seen_location": record.get("first_seen_location"),
+                },
+                stderr="",
+                command=("control-plane", "canaries", "observe"),
+                request_arguments=arguments,
+            )
+        return self._synthetic_result(
+            tool_id=tool_id,
+            status="failed",
+            summary=f"unknown canary tool {tool_id}",
+            stdout={"error": "unknown_canary_tool"},
+            stderr="unknown_canary_tool",
+            command=("control-plane", "canaries", "unknown"),
+            request_arguments=arguments,
+        )
+
+
 class _RunHistoryToolMixin:
     def _call_run_history_search(self, arguments: dict[str, Any]) -> Any:
         """Read the run's own recorded turns: what it tried, what it proved, what it cited.

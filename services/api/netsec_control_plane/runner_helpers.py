@@ -55,6 +55,7 @@ __all__ = [
     'API_CONTRACT_TOOL_IDS',
     'ATTACK_CHAIN_TOOL_IDS',
     'BROWSER_SESSION_TOOL_IDS',
+    'CANARY_TOOL_IDS',
     'CVE_TOOL_IDS',
     'DIRECT_TOOL_PREFERRED',
     'GOVERNANCE_TOOL_IDS',
@@ -248,6 +249,11 @@ POC_TOOL_IDS = frozenset(
         "poc_contract_list",
     }
 )
+#: The canary registry, as tools.  The prompts already ask the model to prove L4/L5 with "a
+#: unique canary/OOB" and ``poc_contract_create`` already accepts ``canary_id``; without a way
+#: to mint one the criterion could never pass, and the registry stayed empty (measured
+#: 2026-09-21: zero canaries in every recent run).
+CANARY_TOOL_IDS = frozenset({"canary_create", "canary_observe", "canary_list"})
 CVE_TOOL_IDS = frozenset({"cve_lookup"})
 
 #: Tools that read the run's own recorded history rather than the target.
