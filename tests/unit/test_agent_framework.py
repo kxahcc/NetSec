@@ -7564,6 +7564,234 @@ def test_llm_stream_chunks_reassemble_without_leaking_reasoning_into_result() ->
     assert "plan the probe" not in json.dumps(result.raw, ensure_ascii=False)
 
 
+def _engagement_budget_replay(tmp_path: Path, *, name: str) -> Path:
+    """Two provider turns: the first spends a lot, the second must be optional."""
+
+    replay_path = tmp_path / f"{name}.json"
+    replay_path.write_text(
+        json.dumps(
+            {
+                "turns": [
+                    {
+                        "match": {"worker_kind": "web_surface"},
+                        "content": "Read the compact current context once.",
+                        "tool_calls": [
+                            {
+                                "id": "engagement-budget-context-read",
+                                "tool_id": "resource_read",
+                                "arguments": {
+                                    "uri": "netsec://current-context",
+                                    "mode": "head",
+                                    "max_chars": 800,
+                                },
+                            }
+                        ],
+                        # The ledger counts uncached as prompt-cache misses plus
+                        # completion, so the fixture states the miss explicitly.
+                        "usage": {
+                            "prompt_tokens": 49_000,
+                            "uncached_prompt_tokens": 49_000,
+                            "completion_tokens": 500,
+                            "total_tokens": 49_500,
+                        },
+                    },
+                    {
+                        "match": {"worker_kind": "web_surface"},
+                        "content": "This provider turn is only reachable while the budget lasts.",
+                        "tool_calls": [
+                            {
+                                "id": "engagement-budget-second-call",
+                                "tool_id": "tool_call",
+                                "arguments": {
+                                    "tool_id": "local_file_read",
+                                    "arguments": {"path": "README.md"},
+                                },
+                            }
+                        ],
+                        "usage": {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110},
+                    },
+                    {
+                        "match": {"worker_kind": "web_surface"},
+                        "content": "Nothing further to try in this fixture.",
+                        "tool_calls": [],
+                        "usage": {"prompt_tokens": 60, "completion_tokens": 6, "total_tokens": 66},
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    return replay_path
+
+
+def _engagement_budget_model_store(tmp_path: Path, *, uncached_budget: int) -> LocalModelConfigStore:
+    model_store = LocalModelConfigStore(
+        ModelProviderDefaults(),
+        config_path=tmp_path / "config" / "model-provider.json",
+        secret_path=tmp_path / "secrets" / "model-provider.env",
+        environ={},
+    )
+    model_store.update(
+        ModelProviderUpdate(global_uncached_token_budget=uncached_budget, actor_id="test")
+    )
+    return model_store
+
+
+def _run_engagement_budget_worker(
+    *,
+    client: TestClient,
+    engagement_id: str,
+    replay_path: Path,
+) -> tuple[object, dict, str]:
+    created = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "Engagement budget worker",
+            "objective": "Stop at the project's uncached-token budget, not at the end of the task.",
+            "actor_id": "operator",
+        },
+    )
+    task_id = created.json()["task"]["task_id"]
+    http = _RoleBudgetJsonHttp(
+        client,
+        role="web_asset_intelligence",
+        # Deliberately far above the engagement cap: only the engagement budget
+        # can stop this run, so the reading proves which gate fired.
+        per_run_token_budget=5_000_000,
+        max_tool_calls=4,
+    )
+    summary = run_agent_worker_runner(
+        AgentWorkerRunnerConfig(
+            control_plane_url="http://testserver",
+            engagement_id=engagement_id,
+            runner_id="unit-engagement-budget-runner",
+            config_path=str(ROOT / "configs" / "runtime.defaults.yaml"),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+            max_tasks=1,
+            max_turns_per_task=3,
+            execute_tools=True,
+            dry_run_llm=False,
+            recorded_llm_path=str(replay_path),
+            interval_seconds=0,
+            heartbeat_enabled=False,
+        ),
+        client=http,
+    )
+    history = client.get(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-loop"
+    ).json()
+    return summary, history, task_id
+
+
+def test_a_run_stops_at_the_engagement_budget_before_another_provider_call(tmp_path: Path) -> None:
+    """The pool gate can only stop *new* claims; an in-flight one has to stop itself.
+
+    Measured in a real run on 2026-09-20: after the daemon paused the pool on
+    ``uncached 292774 >= 150000`` the run still made 30 more model calls, because
+    the claim that was already running only knew its own per-task budget.  The
+    claim is now told how much of the engagement budget is left, and stops at the
+    first turn boundary after that is spent.
+    """
+
+    store = InMemoryControlPlaneStore()
+    model_store = _engagement_budget_model_store(tmp_path, uncached_budget=40_000)
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+            model_config_store=model_store,
+        )
+    )
+    engagement_id = "eng-engagement-budget-1"
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id=engagement_id, root_domains=("example.test",))
+    )
+    replay_path = _engagement_budget_replay(tmp_path, name="engagement-budget")
+
+    summary, history, task_id = _run_engagement_budget_worker(
+        client=client, engagement_id=engagement_id, replay_path=replay_path
+    )
+
+    # The claim's first call spent 49,500 uncached tokens against a 40,000 budget,
+    # so the second provider turn must never be consumed.
+    assert summary.tasks[0].status == "failed"
+    assert summary.tasks[0].blocker == "engagement_uncached_budget_exhausted"
+    assert summary.tasks[0].tool_call_count == 1
+    assert history["metrics"]["turn_count"] == 2
+    assert history["metrics"]["tool_call_count"] == 1
+    assert history["turns"][1]["status"] == "failed"
+    assert history["turns"][1]["metadata"]["request_skipped"] is True
+    assert history["turns"][1]["failure_attribution"]["blockers"] == [
+        "engagement_uncached_budget_exhausted"
+    ]
+    # Two independent readings of the same stop: what the claim was told its
+    # project had left, and what its first call actually cost.
+    envelope_events = [
+        event
+        for event in store.list_events(engagement_id)
+        if event.event_type == "agent_runtime.task_execution_envelope_loaded"
+    ]
+    assert envelope_events
+    assert (
+        (envelope_events[-1].payload.get("execution_envelope") or {}).get("budget") or {}
+    ).get("engagement_uncached_remaining") == 40_000
+    assert history["turns"][0]["metadata"]["usage"]["uncached_prompt_tokens"] == 49_000
+    final_task = next(
+        task
+        for task in client.get(f"/engagements/{engagement_id}/agent-runtime").json()["tasks"]
+        if task["task_id"] == task_id
+    )
+    assert final_task["status"] == "failed"
+    assert "engagement_uncached_budget_exhausted" in final_task["blockers"]
+    assert final_task["lease"]["status"] == "released"
+
+
+def test_an_uncapped_run_is_not_stopped_by_a_missing_engagement_budget(tmp_path: Path) -> None:
+    """Counterexample: no published budget must not read as "the budget is spent".
+
+    ``global_uncached_token_budget = 0`` means unlimited, and the envelope then
+    publishes no remainder at all.  The same replay that stops in the capped case
+    has to keep working here -- otherwise the platform invented a cap the operator
+    never set.
+    """
+
+    store = InMemoryControlPlaneStore()
+    model_store = _engagement_budget_model_store(tmp_path, uncached_budget=0)
+    client = TestClient(
+        create_app(
+            store=store,
+            settings=ServerSettings(host="127.0.0.1", port=8000),
+            model_config_store=model_store,
+        )
+    )
+    engagement_id = "eng-engagement-budget-2"
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id=engagement_id, root_domains=("example.test",))
+    )
+    replay_path = _engagement_budget_replay(tmp_path, name="engagement-budget-open")
+
+    summary, history, _task_id = _run_engagement_budget_worker(
+        client=client, engagement_id=engagement_id, replay_path=replay_path
+    )
+
+    assert summary.tasks[0].blocker != "engagement_uncached_budget_exhausted"
+    # Both provider turns of the fixture were consumed: the run kept its work.
+    assert history["metrics"]["turn_count"] == 3
+    assert history["metrics"]["tool_call_count"] >= 2
+    assert history["turns"][1]["metadata"].get("request_skipped") is not True
+    envelope_events = [
+        event
+        for event in store.list_events(engagement_id)
+        if event.event_type == "agent_runtime.task_execution_envelope_loaded"
+    ]
+    assert envelope_events
+    for event in envelope_events:
+        budget = (event.payload.get("execution_envelope") or {}).get("budget") or {}
+        assert "engagement_uncached_remaining" not in budget
+
+
 def test_agent_worker_stops_before_second_provider_call_when_token_budget_is_exhausted(tmp_path: Path) -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(create_app(store=store, settings=ServerSettings(host="127.0.0.1", port=8000)))

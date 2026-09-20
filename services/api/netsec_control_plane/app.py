@@ -388,6 +388,7 @@ from .app_helpers import (
     _ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS,
     _EXPLICIT_RUNTIME_DISPATCH_WORKERS,
     _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS,
+    _llm_usage_from_ledger,
     _mission_projection_cache,
     _PASSIVE_DISCOVERY_GRAPH_CONTINUE_COOLDOWN_SECONDS,
     _READINESS_CACHE_MAX_AGE_SECONDS,
@@ -20405,6 +20406,29 @@ def create_app(
         "(model-config document is authoritative over CLI/env defaults)",
         flush=True,
     )
+
+    def _engagement_uncached_remaining(engagement_id: str) -> int | None:
+        """Unspent part of this engagement's uncached-token budget, or ``None``.
+
+        ``None`` means "publish no number": either no cap is armed (0 means
+        unlimited, matching the daemon) or the usage ledger could not be read.
+        Absence and zero are different values on purpose -- a Worker that read a
+        missing number as zero would stop a run the operator never capped.
+
+        One budget, one reading: this is the same ledger sum the daemon's pool
+        gate and the engagement metrics already use.
+        """
+
+        if _effective_uncached_budget <= 0:
+            return None
+        try:
+            _total_tokens, uncached_tokens, _cost = _llm_usage_from_ledger(
+                active_store.list_model_usage(engagement_id)
+            )
+        except Exception:  # noqa: BLE001 - a budget reading must never fail a claim.
+            return None
+        return max(0, int(_effective_uncached_budget) - int(uncached_tokens))
+
     agent_worker_daemon = (
         AgentWorkerDaemon(
             AgentWorkerDaemonConfig(
@@ -23200,6 +23224,7 @@ def create_app(
         _dispatch_governance=partial(_dispatch_governance, active_hook_registry=active_hook_registry, active_notification_outbox=active_notification_outbox, active_notification_registry=active_notification_registry, active_store=active_store),
         _dispatch_host_handoff_worker=partial(_dispatch_host_handoff_worker, runtime=runtime),
         _dispatch_single_runtime_task=partial(_dispatch_single_runtime_task, runtime=runtime),
+        _engagement_uncached_remaining=_engagement_uncached_remaining,
         _host_stage_tool_loop_worker_report_projection=_host_stage_tool_loop_worker_report_projection,
         _maybe_run_auto_retention=partial(_maybe_run_auto_retention, active_store=active_store, _retention_state=_retention_state),
         _model_stream_tail=partial(_model_stream_tail, model_stream_lock=model_stream_lock, model_stream_store=model_stream_store),

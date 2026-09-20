@@ -1007,6 +1007,39 @@ export function failureCategoryLabel(value: string, L: (keyOrZh: string, params?
   return labels[normalized] || normalized.replace(/_/g, " ");
 }
 
+/**
+ * The one reader for a blocker code.
+ *
+ * These codes are the platform's own names for "here is why this step stopped"
+ * (task failure attribution, stage-1 result gaps, runtime budgets).  A known code
+ * gets words; an unknown one is rendered as its own words rather than as a raw
+ * snake_case token, because a token the operator cannot read is not a reading.
+ */
+export function blockerLabel(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const normalized = String(value || "").trim().toLowerCase();
+  const known: Record<string, string> = {
+    missing_model_provider: "generated.missingModelProvider",
+    missing_host_model: "generated.missingHostAgentModel",
+    waiting_operator: "generated.waitingForOperator.2c71d14c",
+    waiting_user: "generated.waitingForOperator.2c71d14c",
+    no_approved_assets: "generated.noApprovedAsset",
+    no_host_run: "generated.noHostRun",
+    evidence_insufficient: "generated.evidenceInsufficient.e0e0056f",
+    tool_unavailable: "generated.toolUnavailable",
+    budget_exhausted: "generated.budgetExhausted",
+    llm_token_budget_exhausted: "generated.budgetExhausted",
+    token_budget_exhausted: "generated.budgetExhausted",
+    tool_budget_exhausted: "generated.budgetExhausted",
+    engagement_uncached_budget_exhausted: "generated.budgetExhausted",
+    max_nodes_reached: "generated.stepBudgetReached",
+  };
+  const key = known[normalized];
+  if (key) return L(key);
+  const raw = String(value || "").trim();
+  if (!raw) return "-";
+  return raw.replace(/[_-]+/g, " ").slice(0, 120);
+}
+
 export function roleTitle(role: ConversationTurnView["role"], L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   if (role === "operator") return L("generated.you");
   if (role === "tool") return L("generated.tool");

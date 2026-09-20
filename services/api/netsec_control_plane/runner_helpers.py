@@ -7788,6 +7788,45 @@ def _usage_total_tokens(usage: dict[str, int]) -> int:
         0,
         int(usage.get("completion_tokens") or 0),
     )
+
+
+def _usage_uncached_tokens(usage: dict[str, int]) -> int:
+    """The part of one model call a prompt cache cannot discount.
+
+    Same rule as the durable ledger and the engagement metrics
+    (``prompt_cache_miss + completion``), so a Worker deciding "is the
+    engagement's budget spent" adds up the same number the gate that paused the
+    pool did.  A provider that reports no cache accounting contributes its whole
+    call, which is the conservative reading.
+    """
+
+    uncached_prompt = max(0, int(usage.get("uncached_prompt_tokens") or 0)) or max(
+        0, int(usage.get("prompt_cache_miss_tokens") or 0)
+    )
+    completion = max(0, int(usage.get("completion_tokens") or 0)) or max(
+        0, int(usage.get("completion") or 0)
+    )
+    return uncached_prompt + completion
+
+
+def _engagement_uncached_remaining_from_envelope(envelope: dict[str, Any]) -> int | None:
+    """The engagement's unspent uncached-token budget, as published with this claim.
+
+    ``None`` means the platform published no number -- either no cap is armed or
+    the usage ledger could not be read when the claim was built.  It is
+    deliberately not zero: a missing reading must never stop a run the operator
+    never capped, which is a different fact from "the budget is spent".
+    """
+
+    budget = envelope.get("budget") if isinstance(envelope.get("budget"), dict) else {}
+    raw = budget.get("engagement_uncached_remaining")
+    if raw is None:
+        return None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value >= 0 else None
 def _looks_like_local_artifact(uri: str) -> bool:
     parsed = urlparse(uri)
     return not parsed.scheme or (len(parsed.scheme) == 1 and ":" in uri[:3])

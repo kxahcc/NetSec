@@ -311,6 +311,7 @@ def register_engagement_agent_runtime_routes(
     _dispatch_governance: Any,
     _dispatch_host_handoff_worker: Any,
     _dispatch_single_runtime_task: Any,
+    _engagement_uncached_remaining: Any,
     _host_stage_tool_loop_worker_report_projection: Any,
     _maybe_run_auto_retention: Any,
     _model_stream_tail: Any,
@@ -1353,6 +1354,23 @@ def register_engagement_agent_runtime_routes(
                 },
             )
             raise
+        # The cached envelope is the immutable task-attempt context; the
+        # engagement's remaining budget is not immutable -- it moves with every
+        # completed model call.  So the remainder is merged onto a copy *after*
+        # the cache, never stored in it.  A claim that already started can then
+        # stop at the cap instead of spending the rest of its own per-task budget
+        # first: the pool gate can only stop new claims (measured 2026-09-20: 30
+        # extra model calls after the gate fired).
+        uncached_remaining = _engagement_uncached_remaining(engagement_id)
+        if uncached_remaining is not None:
+            existing_budget = envelope_payload.get("budget")
+            envelope_payload = {
+                **envelope_payload,
+                "budget": {
+                    **(existing_budget if isinstance(existing_budget, dict) else {}),
+                    "engagement_uncached_remaining": uncached_remaining,
+                },
+            }
         event = active_store.append_event(
             engagement_id,
             event_type="agent_runtime.task_execution_envelope_loaded",

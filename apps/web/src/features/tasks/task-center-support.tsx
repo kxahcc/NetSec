@@ -345,24 +345,6 @@ export function runtimeNextActionLabel(value: string | undefined, L: (keyOrZh: s
   return compact(raw.replace(/_/g, " "), 160);
 }
 
-export function blockerLabel(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
-  const normalized = String(value || "").trim().toLowerCase();
-  const known: Record<string, string> = {
-    missing_model_provider: "generated.missingModelProvider",
-    missing_host_model: "generated.missingHostAgentModel",
-    waiting_operator: "generated.waitingForOperator.2c71d14c",
-    waiting_user: "generated.waitingForOperator.2c71d14c",
-    no_approved_assets: "generated.noApprovedAsset",
-    no_host_run: "generated.noHostRun",
-    evidence_insufficient: "generated.evidenceInsufficient.e0e0056f",
-    tool_unavailable: "generated.toolUnavailable",
-    budget_exhausted: "generated.budgetExhausted",
-  };
-  const label = known[normalized];
-  if (label) return L(label);
-  return compact(String(value).replace(/_/g, " "), 120);
-}
-
 export function taskResultWorkspace(task: AgentRuntimeTask): WorkspaceTarget {
   const probe = `${task.phase || ""} ${task.worker_kind || ""} ${task.agent_role || ""} ${task.next_action || ""}`.toLowerCase();
   if (probe.includes("host") || task.host_run_id) return "host";

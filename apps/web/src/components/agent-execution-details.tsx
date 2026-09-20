@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import type { AgentToolLoopTurnRecord } from "../types";
 import { compact, runtimeTaskTone } from "../ui-format";
 import {
+  blockerLabel,
   cleanText,
   failureCategoryLabel,
   maskInternalId,
@@ -410,7 +411,10 @@ export function Stage1ResultDetails({
               title: workerLabel(String(item.worker_kind || "worker"), L),
               detail: String(item.summary || item.next_action || item.status || ""),
             })),
-            ...blockers.map((item) => ({ title: L("conversation.stage1.blocker"), detail: item })),
+            ...blockers.map((item) => ({
+              title: L("conversation.stage1.blocker"),
+              detail: blockerLabel(item, L),
+            })),
           ]}
           renderItem={(item) => <List.Item><List.Item.Meta title={item.title} description={item.detail} /></List.Item>}
         />

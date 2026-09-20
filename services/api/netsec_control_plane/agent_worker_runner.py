@@ -173,6 +173,8 @@ from .runner_helpers import (
     _tool_result_is_error,
     _tool_schema_fingerprint,
     _usage_total_tokens,
+    _usage_uncached_tokens,
+    _engagement_uncached_remaining_from_envelope,
     _use_text_tool_protocol,
     _worker_error_is_retryable,
     _worker_failure_recovery,
@@ -1544,6 +1546,12 @@ def _run_claimed_task_impl(
     total_tool_seconds = 0.0
     total_envelopes = 0
     total_llm_tokens = 0
+    # What this claim has spent in the part of the usage a prompt cache cannot
+    # discount, so the engagement-wide cap can be enforced from inside the loop.
+    engagement_uncached_tokens = 0
+    # ``None`` means the platform published no number for this claim: no cap is
+    # armed, or the reading was unavailable.  Never read that as zero.
+    engagement_uncached_remaining = _engagement_uncached_remaining_from_envelope(envelope)
     turns_since_progress = 0
     # evidence id -> recorded artifact, accumulated as tool batches run, so
     # the final judgement can be replayed against the artifact it cites.
@@ -1860,7 +1868,19 @@ def _run_claimed_task_impl(
         estimated_request_tokens = _estimate_llm_request_tokens(
             messages, tools, max_output_tokens=max_output_tokens
         )
+        # Two budgets can forbid the next provider request, and the operator needs
+        # to be told which one. The per-task budget is this role's allowance for one
+        # claim; the engagement budget is the project's, and the pool gate that
+        # enforces it can only stop *new* claims -- a claim already in flight would
+        # otherwise spend its whole per-task allowance first (measured 2026-09-20:
+        # 30 extra model calls past the gate). So it stops here too.
+        engagement_budget_stop = (
+            engagement_uncached_remaining is not None
+            and engagement_uncached_tokens >= engagement_uncached_remaining
+        )
         if token_budget > 0 and total_llm_tokens + estimated_request_tokens > token_budget:
+            messages = None
+        elif engagement_budget_stop:
             messages = None
         else:
             messages, estimated_request_tokens, context_compacted = _compact_message_history_for_budget(
@@ -1871,18 +1891,41 @@ def _run_claimed_task_impl(
                 max_output_tokens=max_output_tokens,
             )
         if messages is None:
+            if engagement_budget_stop:
+                final_summary = _localized(
+                    envelope,
+                    "这个项目本次的未命中 token 额度已用完，Agent 在发起下一次模型请求前停下。",
+                    "This run has spent the project's uncached-token budget; the Agent stopped before its next model request.",
+                )
+                final_next_action = _localized(
+                    envelope,
+                    "提高这个项目的额度后继续这个会话，或缩小任务范围。",
+                    "Raise this project's budget and continue the session, or narrow the work.",
+                )
+                final_blocker = "engagement_uncached_budget_exhausted"
+                failure_attribution = {
+                    "category": "token_budget_exhausted",
+                    "blockers": (final_blocker,),
+                }
+                repair_actions = ("adjust_runtime_quota", "retry_runtime_task")
+            else:
+                final_summary = _localized(
+                    envelope,
+                    "Agent worker 在发起下一次模型请求前停止，因为剩余 token 预算不足。",
+                    "Agent worker stopped before the next model request because the remaining token budget was insufficient.",
+                )
+                final_next_action = _localized(
+                    envelope,
+                    "缩小任务上下文，或明确提高该角色的单任务 token 预算后重试。",
+                    "Narrow the task context or explicitly raise the role's per-task token budget before retrying.",
+                )
+                final_blocker = "llm_token_budget_exhausted"
+                failure_attribution = {
+                    "category": "token_budget_exhausted",
+                    "blockers": (final_blocker,),
+                }
+                repair_actions = ("narrow_context_or_raise_token_budget",)
             final_status = "failed"
-            final_summary = _localized(
-                envelope,
-                "Agent worker 在发起下一次模型请求前停止，因为剩余 token 预算不足。",
-                "Agent worker stopped before the next model request because the remaining token budget was insufficient.",
-            )
-            final_next_action = _localized(
-                envelope,
-                "缩小任务上下文，或明确提高该角色的单任务 token 预算后重试。",
-                "Narrow the task context or explicitly raise the role's per-task token budget before retrying.",
-            )
-            final_blocker = "llm_token_budget_exhausted"
             _post_tool_loop_turn(
                 client,
                 config,
@@ -1897,11 +1940,8 @@ def _run_claimed_task_impl(
                 status=final_status,
                 summary=final_summary,
                 next_action=final_next_action,
-                failure_attribution={
-                    "category": "token_budget_exhausted",
-                    "blockers": (final_blocker,),
-                },
-                repair_actions=("narrow_context_or_raise_token_budget",),
+                failure_attribution=failure_attribution,
+                repair_actions=repair_actions,
                 update_task=True,
                 release_lease=True,
                 metadata={
@@ -2497,6 +2537,7 @@ def _run_claimed_task_impl(
             ),
         )
         total_llm_tokens += _usage_total_tokens(usage)
+        engagement_uncached_tokens += _usage_uncached_tokens(usage)
         # Provider accounting is authoritative. The preflight estimate protects
         # against an obviously oversized request, while this postflight guard
         # prevents a provider response from silently taking the run over its

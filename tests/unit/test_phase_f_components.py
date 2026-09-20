@@ -18,11 +18,13 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _apply_subagent_budget_to_config,
     _apply_subagent_token_budget,
     _build_parent_context,
+    _engagement_uncached_remaining_from_envelope,
     _enforce_fingerprint_cve_step,
     _initial_messages,
     _normalize_final_agent_response,
     _stable_ref,
     _subagent_budget_explicit,
+    _usage_uncached_tokens,
 )
 from netsec_control_plane.mcp_config import LocalMCPConnectorConfigStore  # noqa: E402
 
@@ -472,6 +474,64 @@ def test_subagent_budget_materializes_runner_caps() -> None:
     plain = _apply_subagent_budget_to_config(base, {"metadata": {}})
     assert plain.max_turns_per_task == base.max_turns_per_task
     assert _subagent_budget_explicit({"metadata": {}}) is False
+
+
+def test_uncached_usage_is_counted_the_way_the_ledger_counts_it() -> None:
+    """The Worker and the gate that paused the pool must add up the same number.
+
+    The ledger stores ``uncached_prompt_tokens + completion_tokens``
+    (``store.py`` reads the miss counter, never the whole prompt).  A provider
+    that reports no cache accounting therefore contributes its completion only,
+    and one that reports a hit counter contributes the miss plus the completion.
+    """
+
+    assert (
+        _usage_uncached_tokens(
+            {
+                "prompt_tokens": 1000,
+                "cached_prompt_tokens": 800,
+                "uncached_prompt_tokens": 200,
+                "completion_tokens": 50,
+            }
+        )
+        == 250
+    )
+    # The other spelling of the same number that providers use.
+    assert _usage_uncached_tokens({"prompt_cache_miss_tokens": 300, "completion_tokens": 20}) == 320
+    # No cache accounting: the prompt is not counted as a miss by the ledger either.
+    assert _usage_uncached_tokens({"prompt_tokens": 1000, "completion_tokens": 50}) == 50
+
+
+def test_a_missing_engagement_budget_is_not_read_as_zero() -> None:
+    """Absence ("no cap armed") and zero ("the cap is spent") are different facts.
+
+    Reading a missing number as zero would stop a run the operator never capped,
+    which is why the envelope publishes nothing at all in that case.
+    """
+
+    assert _engagement_uncached_remaining_from_envelope({}) is None
+    assert _engagement_uncached_remaining_from_envelope({"budget": {}}) is None
+    assert (
+        _engagement_uncached_remaining_from_envelope({"budget": {"engagement_uncached_remaining": None}})
+        is None
+    )
+    assert (
+        _engagement_uncached_remaining_from_envelope({"budget": {"engagement_uncached_remaining": -5}})
+        is None
+    )
+    assert (
+        _engagement_uncached_remaining_from_envelope(
+            {"budget": {"engagement_uncached_remaining": "not a number"}}
+        )
+        is None
+    )
+    assert (
+        _engagement_uncached_remaining_from_envelope({"budget": {"engagement_uncached_remaining": 0}}) == 0
+    )
+    assert (
+        _engagement_uncached_remaining_from_envelope({"budget": {"engagement_uncached_remaining": "12000"}})
+        == 12_000
+    )
 
 
 def test_subagent_profile_budget_surfaces_in_spawn_and_settings() -> None:
