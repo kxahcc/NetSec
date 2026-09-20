@@ -260,7 +260,10 @@ export function HostRunRecoveryPanel(props: HostRunRecoveryPanelProps) {
                 </p>
                 {hostRunRecovery.tool_runtime_manifest?.top_native_tools?.length ? (
                   <p>
-                    {L("generated.availableTools")}{" "}
+                    {/* These are the tools the run called, in the order the ledger first saw
+                        them -- the same set the count above names.  The label used to say
+                        "available tools", which reads as the catalog the run was handed. */}
+                    {L("host.toolRuntime.calledToolsList")}{" "}
                     {hostRunRecovery.tool_runtime_manifest.top_native_tools.slice(0, 5).map((tool: any) => (
                       <Tooltip title={tool} key={tool}>
                         <span className="badge">{toolLabel(String(tool), L)}</span>
