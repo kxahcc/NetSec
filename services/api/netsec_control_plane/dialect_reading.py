@@ -86,6 +86,17 @@ def summarize_dialect(events: Iterable[Any]) -> dict[str, Any]:
 
     events = tuple(events or ())
     rows = list(_iter_rows(events))
+    # A row the ledger does not read as a judgement is not an unreadable judgement.  The
+    # workers write observations into the same list ("Live HTTP service with DVWA v1.10 on
+    # Apache 2.4.25/PHP", shape + evidence refs, no verdict) -- the ledger skips them by the
+    # `is_judgement` rule, and this reading counted them illegal because they carry no id or
+    # status: measured on the second acceptance run, 82 of 97 "illegal" rows were exactly
+    # that shape.  One predicate for both readers keeps "we could not read it" apart from
+    # "it was not a verdict".
+    try:
+        from .judgement_ledger import is_judgement as _is_judgement
+    except Exception:  # noqa: BLE001 - the reading must survive on its own
+        _is_judgement = None
     # the ledger resolves a row's class from the *declaration* of the
     # same claim id when the verdict does not restate it ("identity is one space;
     # the class travels with it").  This reading counted those rows as
@@ -104,6 +115,7 @@ def summarize_dialect(events: Iterable[Any]) -> dict[str, Any]:
         for field, _canonical, _keys in FIELD_KEYS
     }
     rows_illegal = 0
+    rows_not_judgements = 0
     used_aliases: dict[str, int] = {}
     class_values = {
         "known": 0,
@@ -188,6 +200,31 @@ def summarize_dialect(events: Iterable[Any]) -> dict[str, Any]:
     for row in rows:
         illegal = False
         _class_value(row)
+        # A row that states no verdict *and* claims no class is an observation the producer
+        # wrote into the judgements list ("Live HTTP service with DVWA v1.10 on Apache
+        # 2.4.25/PHP", shape + evidence refs).  Its fields are still counted, but a missing
+        # id/status does not make it an unreadable verdict -- measured on the second
+        # acceptance run, 82 of 97 "illegal" rows were exactly that shape.  A row that does
+        # claim a class and states no verdict stays illegal: that one really is a finding
+        # nobody adjudicated.
+        has_status = any(
+            str(row.get(key) or "").strip()
+            for key in ("status", "decision", "verdict", "judgement_status", "result")
+        )
+        claims_class = any(
+            str(row.get(key) or "").strip()
+            for key in ("class", "category", "vulnerability_class", "vulnerability_type", "cwe")
+        )
+        # The observation form is an observation *statement*: it names the shape of what was
+        # seen and cites the artifact it was seen in.  A row with none of that -- only a
+        # reason, say -- is a row nobody can read, and stays illegal.
+        states_an_observation = any(
+            row.get(key)
+            for key in ("shape", "evidence_shape", "evidence_refs", "evidence_ref", "bound_to", "observation")
+        )
+        is_verdict = bool(has_status or claims_class or not states_an_observation)
+        if not is_verdict:
+            rows_not_judgements += 1
         for field, canonical, keys in FIELD_KEYS:
             carrier = ""
             for key in keys:
@@ -246,7 +283,7 @@ def summarize_dialect(events: Iterable[Any]) -> dict[str, Any]:
                     per_field[field]["not_applicable"] += 1
                     continue
                 per_field[field]["missing"] += 1
-                if field in {"id", "status"}:
+                if field in {"id", "status"} and is_verdict:
                     illegal = True
                 continue
             if carrier == canonical:
@@ -278,6 +315,8 @@ def summarize_dialect(events: Iterable[Any]) -> dict[str, Any]:
         },
         "dialect_aliases_used": dict(sorted(used_aliases.items(), key=lambda item: (-item[1], item[0]))),
         "dialect_rows_illegal": rows_illegal,
+        #: Rows in the same list that are not verdicts at all (the ledger skips them too).
+        "dialect_rows_not_judgements": rows_not_judgements,
         "dialect_illegal_rate": round(rows_illegal / rows_seen, 4) if rows_seen else 0.0,
         "dialect_readable": (
             f"rows={rows_seen} illegal={rows_illegal} "

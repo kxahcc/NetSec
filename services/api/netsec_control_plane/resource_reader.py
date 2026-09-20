@@ -472,6 +472,20 @@ def _read_virtual_resource(
                 warnings=(f"event {event_id} was not found in engagement event history",),
             )
         return _virtual_json_response(request, event.model_dump(mode="json"))
+    if route in {"event", "events"} and not path_parts:
+        # The bare route answers with the ids that exist, the way the asset list does.
+        # Measured on the second acceptance run: the model asked for ``netsec://event``
+        # (no id) and spent a turn on "unsupported netsec resource uri" plus the route
+        # table -- a wrong guess that could have taught the address space instead.
+        recent = list(index.event_by_id.keys())[-50:]
+        return _virtual_json_response(
+            request,
+            {
+                "event_count": len(index.event_by_id),
+                "recent_event_ids": recent,
+                "hint": "netsec://event/<event_id> reads one recorded event",
+            },
+        )
     if route in {"evidence", "evidence-ref"} and path_parts:
         evidence_id = path_parts[0]
         ref = index.evidence_by_id.get(evidence_id)
@@ -521,6 +535,25 @@ def _read_virtual_resource(
                 warnings=(f"runtime task {path_parts[0]} was not found in engagement event history",),
             )
         return _virtual_json_response(request, payload)
+    if route == "context" and not path_parts:
+        # Same teaching for the task-context route: the ids, not just a refusal.
+        task_ids: list[str] = []
+        for event in events:
+            event_payload = event.payload if isinstance(event.payload, dict) else {}
+            candidate = event_payload.get("task") if isinstance(event_payload.get("task"), dict) else {}
+            task_id = str(
+                candidate.get("task_id") or event_payload.get("task_id") or ""
+            ).strip()
+            if task_id and task_id not in task_ids:
+                task_ids.append(task_id)
+        return _virtual_json_response(
+            request,
+            {
+                "task_count": len(task_ids),
+                "task_ids": task_ids[-50:],
+                "hint": "netsec://context/<task_id> reads one runtime task's context",
+            },
+        )
     if virtual_resource_loader is not None:
         payload = virtual_resource_loader(request.uri)
         if payload is not None:
