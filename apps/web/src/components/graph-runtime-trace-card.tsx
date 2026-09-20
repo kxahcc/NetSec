@@ -101,7 +101,8 @@ export function GraphRuntimeTraceCard({
             <span>{L("generated.checkpointer")}: {checkpointerActive ? compact(checkpointerType || "active", 24) : L("generated.inactive")}</span>
             {checkpointIds.length > 1 && !compactMode ? (
               <span className="graph-runtime-checkpoint-picker">
-                {L("generated.checkpoint")}
+                {/* The select *is* the checkpoint field; repeating its name beside it read
+                    "检查点 检查点 8 · 最新 · …". */}
                 <Select
                   size="small"
                   value={selectedCheckpointId || undefined}
@@ -109,10 +110,9 @@ export function GraphRuntimeTraceCard({
                   popupMatchSelectWidth={false}
                   options={checkpointIds.map((checkpointId, index) => ({
                     value: checkpointId,
-                    label:
-                      index === checkpointIds.length - 1
-                        ? `${L("generated.checkpoint")} ${index + 1} · ${L("generated.latest")} · ${compact(checkpointId, 12)}`
-                        : `${L("generated.checkpoint")} ${index + 1} · ${compact(checkpointId, 12)}`,
+                    label: `${L("generated.checkpointNumber", { value1: index + 1 })}${
+                      index === checkpointIds.length - 1 ? ` · ${L("generated.latest")}` : ""
+                    } · ${compact(checkpointId, 12)}`,
                   }))}
                 />
               </span>
