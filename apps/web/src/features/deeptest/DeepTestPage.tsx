@@ -1287,13 +1287,17 @@ function ChannelGraph({ nodes, edges }: { nodes: GraphNode[]; edges: GraphEdge[]
     });
 
     /**
-     * The layout is computed once, when the graph is built, and ``fit`` frames it to the
-     * container *at that moment*.  The container is inside a grid panel whose width is not
-     * known until the surrounding panels have laid out, so the first frame was fitted to a
-     * narrower box: measured on r25, `zoom` was 0.888 for a 847px canvas while the content
-     * needed about 1.31 -- the graph sat in the left two thirds with dead space beside it,
-     * and the labels were packed at the old scale.  A resize has to refit, not just resize
-     * the canvas.  Once the operator has zoomed or panned, their view is theirs to keep.
+     * ``fit`` frames the graph once, when it is built, and ``resize`` only resizes the canvas
+     * -- it keeps the zoom the graph was fitted at.  So a later change to the panel's size
+     * (a window resize, the sidebar) leaves the graph framed for the old box.  Refitting on
+     * resize is what keeps the framing true; once the operator has zoomed or panned, their
+     * view is theirs to keep.
+     *
+     * Measured on r25 (2026-09-21) while checking whether the *first* frame was mis-sized: it
+     * was not.  ``zoom`` was 0.888 and the fit arithmetic for the rendered canvas gives the
+     * same number -- ``min(767/587, 340/383) = 0.888``.  The graph is framed by its height,
+     * because a seventeen-node star is about as wide as it is tall while this panel is twice
+     * as wide as it is high; the empty space either side is the aspect ratio, not a stale fit.
      */
     let operatorAdjusted = false;
     graph.on("userzoom userpan", () => {
