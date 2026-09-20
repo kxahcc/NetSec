@@ -818,7 +818,14 @@ def _run_langgraph_execution(
             state = _patch_state(
                 state,
                 blockers=(*state.blockers, "max_nodes_reached"),
-                next_action="Increase max_nodes or inspect graph loop.",
+                # Operator-facing: the internal step limit is not a parameter the operator
+                # sets from this surface, and naming it here told a reader to tune a knob
+                # instead of saying what happened (r26, 2026-09-20: this text reached the
+                # console's graph notice).
+                next_action=(
+                    "This advance used its whole step budget before the work finished; "
+                    "the run resumes from here on the next advance."
+                ),
             )
             break
     else:
@@ -913,7 +920,14 @@ def _run_spec_dry(request: AgentGraphRunRequest) -> AgentGraphRunResponse:
             break
     else:
         status = "blocked"
-        state = _patch_state(state, blockers=(*state.blockers, "max_nodes_reached"), next_action="Increase max_nodes or inspect graph loop.")
+        state = _patch_state(
+            state,
+            blockers=(*state.blockers, "max_nodes_reached"),
+            next_action=(
+                "This advance used its whole step budget before the work finished; "
+                "the run resumes from here on the next advance."
+            ),
+        )
 
     return AgentGraphRunResponse(
         run_id=_run_id(),
