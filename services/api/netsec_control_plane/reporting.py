@@ -1463,7 +1463,7 @@ def _executive_summary(
             f"当前阶段为 {phase_label}。"
             f"本次任务包含 {len(assets)} 个资产、{approved_count} 个已批准资产、"
             f"{url_count} 个已观测 Web URL、{finding_count} 个非破坏性 Web 候选发现、"
-            f"{len(host_runs)} 条 Host Agent run 记录、{len(host_evidence_syncs)} 个已同步 Host 证据包，"
+            f"{len(host_runs)} 条主机深测任务记录、{len(host_evidence_syncs)} 个已同步的主机深测证据包，"
             f"以及 {open_action_count} 个等待修复、重试、审批或恢复的 Agent 动作。{suffix}"
         )
     return (
@@ -1524,10 +1524,10 @@ def _en_flow_phase(value: str) -> str:
 def _safety_boundary(response_language: ResponseLanguage) -> tuple[str, ...]:
     if response_language == "zh-CN":
         return (
-            "核对目标、Scope、模型供应商和风险模式后，系统才会把 Web/ASM 结果交接到隔离的 Host Agent run。",
+            "核对目标、授权范围、模型供应商和风险模式后，系统才会把 Web/ASM 结果交接到隔离的主机深测任务。",
             "Stage 1 Web Asset Intelligence 默认只执行非破坏性分析与验证，发现结果进入候选证据。",
             "Stage 2 handoff 需要已批准且适合深测的资产；Web/域名资产需要 Web surface 覆盖，用户明确给出的 IP/service 可直接进入 Host review。",
-            "Host Agent 的 RCE、L4 和 L5 动作仍由 ScopeGuard、PolicyEngine 与 Human Gate 控制。",
+            "主机深测的 RCE、L4 与 L5 动作仍由范围校验、策略检查与人工确认把关。",
             "同步的 Host 证据必须绑定目标，并引用 run artifact，不在报告中嵌入原始敏感输出。",
             "报告引用目标侧证据 artifact，不嵌入原始工具长输出或 secret。",
         )
@@ -1544,14 +1544,18 @@ _ZH_SECTION_TEXT: dict[str, tuple[str, str]] = {
     "summary": ("测试结论", "确认发现、候选发现、最高风险等级与阶段进度。"),
     "scope": ("授权范围与边界", "Stage 1 和 Stage 2 共用的不可变授权快照。"),
     "assets": ("资产清单", "当前 Engagement 中发现、归一化和审批后的资产。"),
-    "web_surface": ("Web 攻击面", "Web Asset Intelligence Agent 发现的 URL、技术栈、WAF/CDN 与入口信号。"),
+    # The platform's own component names stay out of a reader-facing string: the report-writer
+    # prompt forbids internal ids and field names in the prose, and the same rule applies to the
+    # section headers the platform writes itself (measured 2026-09-21: r23's Chinese report
+    # carried "Web Asset Intelligence Agent" and a section titled "Host Pentest Run").
+    "web_surface": ("Web 攻击面", "测绘阶段发现的 URL、技术栈、WAF/CDN 与入口信号。"),
     "web_findings": ("候选安全发现", "非破坏性验证得到的 Web 暴露面、弱配置或漏洞候选。"),
     "evidence": ("证据引用", "所有结论引用的目标绑定证据、artifact、session 或 readback 指针。"),
-    "host_runs": ("Host Pentest Run", "已准备或执行的 Host Pentest Agent 深测 run。"),
-    "host_tool_runtime": ("Host 工具运行时", "Host Agent 的工具 manifest、上下文包和本地执行桥接状态。"),
-    "host_evidence": ("Host 证据同步", "从 Host Agent run 同步回平台的证据包。"),
+    "host_runs": ("主机深测任务", "已准备或执行的主机深测任务。"),
+    "host_tool_runtime": ("主机深测工具运行时", "主机深测 Agent 的工具清单、上下文包与本地执行桥接状态。"),
+    "host_evidence": ("主机深测证据同步", "从主机深测任务同步回平台的证据包。"),
     "agent_actions": ("Agent 动作队列", "等待用户审批、重试、修复或恢复的 Agent 动作。"),
-    "runtime_dispatch_decisions": ("运行时调度决策", "Agent Runtime dispatcher 对任务、阻塞点和重试机会的结构化判断。"),
+    "runtime_dispatch_decisions": ("运行时调度决策", "任务调度器对任务、阻塞点与重试机会的结构化判断。"),
     "remediation": ("修复建议汇总", "基于当前候选发现、证据和流程状态生成的修复与下一步建议。"),
     "flow_state": ("流程状态", "两阶段 Agent 流程的当前阶段、阻塞点和推荐动作。"),
     "readiness": ("就绪度", "迁移到 Kali 或进入真实工具/模型执行前的就绪检查。"),
@@ -5131,7 +5135,7 @@ def _remediation_section(
                 {
                     "priority": _finding_priority(finding.severity_signal),
                     "driver": finding.category,
-                    "recommendation": _finding_remediation(finding),
+                    "recommendation": _model_text(finding, "remediation"),
                     "evidence_ids": [ref.evidence_id for ref in finding.evidence_refs],
                 }
             )
@@ -5141,7 +5145,6 @@ def _remediation_section(
                 {
                     "priority": "high",
                     "driver": "exposure_signals",
-                    "recommendation": "Remove public debug/config/backup endpoints, validate that no secrets were exposed, and keep artifact refs for owner follow-up.",
                     "sample": list(surface.exposure_signals[:5]),
                 }
             )
@@ -5150,7 +5153,6 @@ def _remediation_section(
                 {
                     "priority": "medium",
                     "driver": "admin_interfaces",
-                    "recommendation": "Require authentication, MFA where applicable, source restrictions, and explicit owner approval before deeper testing.",
                     "sample": list(surface.admin_interfaces[:5]),
                 }
             )
@@ -5159,7 +5161,6 @@ def _remediation_section(
                 {
                     "priority": "medium",
                     "driver": "login_interfaces",
-                    "recommendation": "Review auth flow, rate limiting, lockout, session cookie settings, and credential-testing policy before any active validation.",
                     "sample": list(surface.login_interfaces[:5]),
                 }
             )
@@ -5168,7 +5169,6 @@ def _remediation_section(
                 {
                     "priority": "medium",
                     "driver": "api_endpoints",
-                    "recommendation": "Inventory API schemas and authorization boundaries; prefer safe contract checks before vulnerability-specific tests.",
                     "sample": list(surface.api_endpoints[:5]),
                 }
             )
@@ -5177,7 +5177,6 @@ def _remediation_section(
                 {
                     "priority": "boundary",
                     "driver": "cdn_waf_origin",
-                    "recommendation": "Confirm origin ownership and avoid direct shared-IP Host handoff unless the exact host/service is approved.",
                     "cdn": surface.cdn,
                     "waf": surface.waf,
                 }
@@ -5204,12 +5203,12 @@ def _localized_workflow_action(value: str, response_language: ResponseLanguage) 
         return value
     normalized = value.strip().lower()
     translations = (
-        (("start prepared host runs", "keep prepared host missions scheduled"), "Host Mission 已进入调度队列，Agent Runtime 将自动激活并推进。"),
-        (("monitor host runs",), "监控 Host run、审计事件和目标绑定证据。"),
-        (("configure the model provider",), "配置模型供应商和 API Key 后再开始真实 Host Agent 执行。"),
+        (("start prepared host runs", "keep prepared host missions scheduled"), "主机深测任务已进入调度队列，运行时将自动激活并推进。"),
+        (("monitor host runs",), "监控主机深测任务、审计事件与目标绑定证据。"),
+        (("configure the model provider",), "配置模型供应商与 API Key 后再开始真实的主机深测执行。"),
         (("ownership/risk", "approve in-scope assets"), "复核资产归属与风险标记，并批准范围内资产或拒绝范围外资产。"),
         (("web surface probe",), "对尚未覆盖的已批准 Web/域名资产执行 Web 攻击面探测。"),
-        (("preview handoff",), "预览交接包并核对 Scope、模型与命令，再准备隔离的 Host Agent run。"),
+        (("preview handoff",), "预览交接包并核对授权范围、模型与命令，再准备隔离的主机深测任务。"),
         (("passive discovery", "ingest candidate assets"), "在授权根范围内执行被动发现或导入候选资产。"),
         (("web security candidates",), "复核 Web 安全候选，并选择与技术栈和漏洞族匹配的 Skills。"),
     )
@@ -5269,82 +5268,6 @@ def _finding_priority(severity: str) -> str:
     return "review"
 
 
-def _finding_remediation(finding: Any) -> str:
-    category = str(getattr(finding, "category", "") or "").strip().lower()
-    title = str(getattr(finding, "title", "") or "").lower()
-    haystack = f"{category} {title}".lower()
-    rules = (
-        (
-            lambda h, c: c == "sqli" or "sql injection" in h,
-            (
-            "Use parameterized queries/prepared statements for all database access; validate and "
-            "strictly encode user input; apply least-privilege database accounts; deploy WAF rules for "
-            "SQLi payloads and re-test with a bounded sqlmap/request-pair probe after the fix."
-            ),
-        ),
-        (
-            lambda h, c: c == "command_injection" or "command injection" in h,
-            (
-            "Never concatenate user input into shell commands; use allow-lists, argument-array APIs "
-            "(no shell), sandboxed execution, and input validation; re-test the affected endpoint with "
-            "a bounded command-injection request pair."
-            ),
-        ),
-        (
-            lambda h, c: c == "xss" or "cross-site scripting" in h,
-            (
-            "Apply context-aware output encoding, a strict Content-Security-Policy, HttpOnly/Secure "
-            "cookie flags, and input validation at every reflection point; re-test with a bounded XSS "
-            "request pair."
-            ),
-        ),
-        (
-            lambda h, c: c in {"auth", "authentication"} and any(token in h for token in ("default", "credential", "password", "login")),
-            (
-            "Disable default accounts, force credential rotation and MFA, and enforce account lockout "
-            "and rate limiting on the authentication flow; re-test the login chain after rotation."
-            ),
-        ),
-        (
-            lambda h, c: c == "security_misconfiguration" and any(token in h for token in ("setup", "install", "debug", "phpinfo", "status")),
-            (
-            "Remove or gate setup/status/debug endpoints behind authentication and trusted networks; "
-            "disable verbose errors and version banners in production."
-            ),
-        ),
-        (
-            lambda h, c: any(token in h for token in ("env", "secret", "credential", "token", "key")),
-            "Remove public secret/config exposure, rotate potentially exposed credentials, and add automated checks for future deployments.",
-        ),
-        (
-            lambda h, c: any(token in h for token in ("git", "svn", "backup", "dump", "bak", "autoindex", "listing")),
-            "Block source/archive/database dump and directory-listing exposure at the web tier; verify deployment packaging excludes sensitive files.",
-        ),
-        (
-            lambda h, c: any(token in h for token in ("debug", "actuator", "phpinfo", "server-status", "trace")),
-            "Disable debug/status endpoints in production or restrict them to trusted administrative networks.",
-        ),
-        (
-            lambda h, c: any(token in h for token in ("admin", "panel", "console", "dashboard", "manager")),
-            "Protect management interfaces with strong authentication, MFA and source restrictions; log owner approval before deeper tests.",
-        ),
-        (
-            lambda h, c: any(token in h for token in ("swagger", "openapi", "graphql", "api")),
-            "Review API authentication and object-level authorization, then run safe schema-aware checks before exploit-level validation.",
-        ),
-        (
-            lambda h, c: any(token in h for token in ("cors", "header", "hsts", "tls", "ssl")),
-            "Harden web/TLS security headers (HSTS, CSP, X-Frame-Options, X-Content-Type-Options) and cookie flags (Secure, HttpOnly); verify with a repeat safe-template assessment.",
-        ),
-        (
-            lambda h, c: c in {"info_disclosure", "information_disclosure"} or "version disclosure" in h,
-            "Suppress version banners and directory listings; remove development artifacts from production; re-test with a fingerprint probe.",
-        ),
-    )
-    for condition, remediation in rules:
-        if condition(haystack, category):
-            return remediation
-    return "Triage the candidate with its evidence refs, assign an owner, and require higher-grade proof before treating it as compromise."
 
 
 def _host_run_target(run: HostRunRecord) -> str:

@@ -3705,7 +3705,7 @@ def _replay_approved_tool_actions(
             summary=(
                 _localized(
                     runtime.envelope,
-                    "持久化的单次批准未能被消费，系统已记录新的 Human Gate。",
+                    "持久化的单次批准未能被消费，系统已记录新的人工确认。",
                     "The durable single-use approval could not be consumed; a renewed Human Gate was recorded.",
                 )
                 if waiting_user

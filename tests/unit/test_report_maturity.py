@@ -691,7 +691,48 @@ def test_report_metrics_type_list_keeps_float() -> None:
     assert float in getattr(value_type, "__args__", ()), annotation
 
 
+def test_the_remediation_section_publishes_facts_not_advice() -> None:
+    """The remediation section publishes facts, not advice.
+
+    Measured 2026-09-21: `_finding_remediation` matched words in a finding's own title to pick one
+    of nine English remediation sentences, the five surface-signal items carried five more, and
+    the console kept a second table translating those sentences back into Chinese.  Two
+    implementations of one deliverable, both decided by keywords -- while the report prompt asks
+    the *model* for the remediation.  The section now names which items are open; the advice comes
+    from the model (or stays a named gap).
+    """
+
+    from netsec_v2_contracts import CandidateFinding
+
+    from netsec_control_plane.reporting import WebAssessmentRecord, _remediation_section
+
+    assessment = WebAssessmentRecord(
+        engagement_id="eng-1",
+        candidate_findings=(
+            CandidateFinding(
+                finding_id="finding-1",
+                title="SQL injection at the login form",
+                category="sqli",
+                severity_signal="high",
+            ),
+        ),
+    )
+    section = _remediation_section(assessment, {})
+    finding_items = [item for item in section.items if item.get("driver") == "sqli"]
+
+    assert finding_items, "the open finding must be listed"
+    assert not finding_items[0].get("recommendation"), (
+        "the platform must not write the remediation: the report prompt asks the model for it, and "
+        "a keyword table deciding it is the defect this replaced"
+    )
+    assert all(
+        "Triage the candidate with its evidence refs" not in str(item.get("recommendation") or "")
+        for item in section.items
+    )
+
+
 def test_the_summary_fact_pack_names_the_risk_level_in_the_reports_language() -> None:
+
     """A raw enum token in the fact pack is how a finished report said "最高风险为 none。".
 
     The report writer reads this line and is told not to invent wording; handing it the

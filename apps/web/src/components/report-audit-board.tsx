@@ -24,6 +24,7 @@ import {
 import { ReportReadings } from "./report-readings";
 import { observedText, replaceNothingObserved } from "../product/observed-value";
 import { toolLabel } from "../product/tool-labels";
+import { classLabel } from "../product/run-vocabulary";
 import type { AgentEvent, EvidenceReference, ReportResponse } from "../types";
 
 type EventFeedTransport = "websocket" | "sse" | "poll";
@@ -547,20 +548,33 @@ function localizedNarrative(
 function remediationText(item: Record<string, unknown>, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const driver = String(item.driver || "").toLowerCase();
   const recommendation = String(item.recommendation || "").trim();
+  /**
+   * The platform names the open item; the model writes the advice.
+   *
+   * This table used to hold a remediation *paragraph* per driver -- the console's half of a rule
+   * table in `reporting.py` that matched words in a finding's title to pick an English sentence
+   * (and the console then translated it back).  Two implementations of one deliverable, decided
+   * by keywords.  What the platform knows is *which* item is open, so that is all this table
+   * says now; the report body's remediation chapter is the model's, and an item whose model
+   * advice exists carries it as `recommendation`.
+   */
   const labels: Record<string, string> = {
-    stage1_missing: "generated.completeWebSurfaceAssessmentForApprovedAssetsBeforeRemediationOrHostHandoff",
-    exposure_signals: "generated.removePublicDebugConfigurationOrBackupEndpointsVerifyThatNoSecretsLeaked",
-    admin_interfaces: "generated.protectAdminInterfacesWithStrongAuthenticationMfaAndSourceRestrictionsObtainExplicit",
-    login_interfaces: "generated.reviewAuthenticationFlowRateLimitingLockoutSessionCookiesAndCredentialTestingPolicy",
-    api_endpoints: "generated.inventoryApiSchemasAndAuthorizationBoundariesPreferNonDestructiveContractAndAccess",
-    cdn_waf_origin: "generated.confirmOriginOwnershipAndAvoidDirectSharedCdnWafIpHandoffUntil",
+    stage1_missing: "generated.remediationItem.webSurfaceAssessment",
+    exposure_signals: "generated.remediationItem.exposureSignals",
+    admin_interfaces: "generated.remediationItem.adminInterfaces",
+    login_interfaces: "generated.remediationItem.loginInterfaces",
+    api_endpoints: "generated.remediationItem.apiEndpoints",
+    cdn_waf_origin: "generated.remediationItem.cdnWafOrigin",
   };
   const label = labels[driver];
+  if (recommendation) return `${label ? `${L(label)}：` : ""}${recommendation}`;
   if (label) return L(label);
-  if (recommendation === "Triage the candidate with its evidence refs, assign an owner, and require higher-grade proof before treating it as compromise.") {
-    return L("generated.collectAdditionalEvidenceAndReviewTheNextStep");
-  }
-  return recommendation || L("generated.collectAdditionalEvidenceAndReviewTheNextStep");
+  // A finding's driver is its class, not a platform code: name the class and how much evidence
+  // stands behind it, and leave the advice to the report the model wrote.
+  return L("generated.remediationItem.openFinding", {
+    value1: classLabel(L, driver),
+    value2: Array.isArray(item.evidence_ids) ? item.evidence_ids.length : 0,
+  });
 }
 
 export function AuditEventsPanel({
