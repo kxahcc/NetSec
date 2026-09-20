@@ -209,12 +209,11 @@ def load_skill_by_name(
             **summary,
             "kind": "agent_loaded_skill_v2",
             "manifest": skill.model_dump(mode="json"),
-            "guidance": skill.body[:max_chars],
             "resources": list(active_registry.list_resources(skill.name)),
-            "resource_uri": f"netsec://skills/{skill.name}",
-            "resource_loading": (
-                "SKILL.md is loaded now. Read referenced package files on demand with "
-                "resource_read(netsec://skills/<name>/<relative-path>)."
+            **_loaded_body_payload(
+                skill.body,
+                resource_uri=f"netsec://skills/{skill.name}",
+                max_chars=max_chars,
             ),
         }
 
@@ -237,9 +236,55 @@ def load_skill_by_name(
             **summary,
             "kind": "agent_loaded_skill_v1",
             "manifest": manifest,
-            "guidance": markdown[:max_chars],
+            **_loaded_body_payload(
+                markdown,
+                resource_uri=f"netsec://skills/{name}",
+                max_chars=max_chars,
+            ),
         }
     raise FileNotFoundError(f"Skill not found: {name}")
+
+
+def _loaded_body_payload(
+    body: str,
+    *,
+    resource_uri: str,
+    max_chars: int,
+) -> dict[str, Any]:
+    """What the model gets of a Skill body, with the part it did **not** get named.
+
+    A silent cut is a reading that lies.  Measured 2026-09-20 on ``wstg-inpv-05``: SKILL.md is
+    17,238 characters, ``guidance`` carried 6,000 of them, and the payload said "SKILL.md is
+    loaded now" -- so a model that followed the procedure had no way to know a third of it was
+    missing, and no pointer to the rest (the control plane *does* resolve
+    ``netsec://skills/<name>`` to the real file, so the pointer works).  The first N characters
+    are unchanged; what is added is the counts, the flag, and the way to the remainder.
+    """
+
+    text = str(body or "")
+    budget = max(0, int(max_chars))
+    kept = text[:budget]
+    truncated = len(kept) < len(text)
+    payload: dict[str, Any] = {
+        "guidance": kept,
+        "body_chars": len(text),
+        "guidance_chars": len(kept),
+        "truncated": truncated,
+        "resource_uri": resource_uri,
+    }
+    if truncated:
+        payload["resource_loading"] = (
+            f"SKILL.md is {len(text)} characters; the guidance above is its first {len(kept)}. "
+            f"Read the rest with resource_read({resource_uri}) before acting on a step you have "
+            "not seen. Referenced package files load on demand with "
+            "resource_read(netsec://skills/<name>/<relative-path>)."
+        )
+    else:
+        payload["resource_loading"] = (
+            "SKILL.md is loaded in full. Read referenced package files on demand with "
+            "resource_read(netsec://skills/<name>/<relative-path>)."
+        )
+    return payload
 
 
 def _candidate_skill_dirs(root: Path, name: str) -> list[Path]:
