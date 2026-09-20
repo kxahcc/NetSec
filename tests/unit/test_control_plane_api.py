@@ -11040,3 +11040,44 @@ def test_the_platform_can_record_its_own_gap_but_never_a_conclusion() -> None:
         json={"obligation_id": "obligation:web:endpoint:http://nope/x::::sqli", "reason": "x"},
     )
     assert unknown.status_code == 404
+
+
+def test_evidence_material_index_answers_with_the_tool_behind_each_evidence() -> None:
+    """The route handed no store to a helper that needs one, so every call was a 500.
+
+    Measured against r25 (2026-09-21): `GET /engagements/{id}/evidence:material-index`
+    returned "Internal Server Error", and the log carried
+    ``TypeError: _build_evidence_material_index() missing 1 required keyword-only
+    argument: 'active_store'``.  The console swallowed the failure, so the evidence
+    explorer quietly lost the tool, method and URL of every row and titled each one by
+    its evidence type instead -- which is how a Chinese console came to list rows
+    headed "raw output".
+    """
+
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    engagement_id = "eng-evidence-material-index-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.tool_loop_turn_recorded",
+        actor="host_worker",
+        payload={
+            "tool_result_envelopes": [
+                {
+                    "envelope_id": "env-evidence-material-1",
+                    "tool_id": "curl_http_probe",
+                    "summary": "200 OK on the login page",
+                    "request_arguments": {"method": "GET", "url": "https://example.test/login?id=1"},
+                    "evidence_refs": [{"evidence_id": "ev_tool_material_1"}],
+                }
+            ]
+        },
+    )
+
+    response = client.get(f"/engagements/{engagement_id}/evidence:material-index")
+
+    assert response.status_code == 200
+    entries = response.json()["entries"]
+    assert entries["ev_tool_material_1"]["tool_id"] == "curl_http_probe"
+    assert entries["ev_tool_material_1"]["url"] == "https://example.test/login?id=1"

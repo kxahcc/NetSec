@@ -426,6 +426,64 @@ if (!fs.readFileSync(deepTestPage, "utf8").includes("isPlatformLoopNote(")) {
   );
 }
 
+/**
+ * Evidence types, named by the console.
+ *
+ * The evidence explorer's own table named two types the contract does not have and missed
+ * three it does, so the most common row of all -- `raw_output` -- was titled with its own
+ * token: measured on r25 (2026-09-21), a Chinese console listed rows headed "raw output".
+ * The contract declares the closed set; this compares the table against it, in both
+ * directions, and requires copy for every label it names.
+ */
+function contractEvidenceTypes() {
+  const modelsPath = path.join(
+    repoRoot,
+    "packages",
+    "contracts",
+    "netsec_v2_contracts",
+    "models.py",
+  );
+  if (!fs.existsSync(modelsPath)) return new Set();
+  const source = fs.readFileSync(modelsPath, "utf8");
+  const start = source.indexOf("class EvidenceType(StrEnum):");
+  if (start < 0) return new Set();
+  // The block ends at the next class: a blank-line scan depends on the file's line endings,
+  // and reading past the enum's end silently pulled in the approval decisions beside it.
+  const tail = source.slice(start);
+  const end = tail.search(/\r?\nclass /);
+  const block = tail.slice(0, end < 0 ? tail.length : end);
+  return new Set([...block.matchAll(/=\s*"([a-z0-9_]+)"/g)].map((match) => match[1]));
+}
+
+const evidenceTypeTable = (() => {
+  const boardPath = path.join(webRoot, "src", "components", "report-audit-board.tsx");
+  const source = fs.readFileSync(boardPath, "utf8");
+  const start = source.indexOf("function evidenceTypeLabel");
+  if (start < 0) return new Map();
+  const end = source.indexOf("\n}", start);
+  const block = source.slice(start, end < 0 ? source.length : end);
+  return new Map(
+    [...block.matchAll(/^\s*([a-z0-9_]+):\s*"([^"]+)"/gm)].map((match) => [match[1], match[2]]),
+  );
+})();
+
+const contractTypes = contractEvidenceTypes();
+if (contractTypes.size < 8) {
+  failures.push(`read only ${contractTypes.size} evidence type(s) from the contract; this check would pass vacuously`);
+}
+for (const type of contractTypes) {
+  if (!evidenceTypeTable.has(type)) {
+    failures.push(`evidenceTypeLabel has no entry for the contract's "${type}"; the row would be titled with the token`);
+  }
+}
+for (const [type, labelKey] of evidenceTypeTable) {
+  if (!contractTypes.has(type)) {
+    failures.push(`evidenceTypeLabel names "${type}", which the contract's EvidenceType does not declare`);
+  }
+  if (!zh.has(labelKey)) failures.push(`${labelKey} (for evidence type ${type}): missing from GENERATED_ZH`);
+  if (!en.has(labelKey)) failures.push(`${labelKey} (for evidence type ${type}): missing from GENERATED_EN`);
+}
+
 for (const [file, source] of controlPlaneSources) {
   for (const sentence of legacySentences) {
     if (source.includes(sentence)) {

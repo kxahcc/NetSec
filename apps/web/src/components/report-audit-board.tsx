@@ -1170,14 +1170,20 @@ function stageLabel(value: string | null | undefined, L: (keyOrZh: string, param
 
 function evidenceTypeLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const normalized = String(value || "").toLowerCase();
+  // The contract's EvidenceType, one label each.  The table used to name two keys the
+  // contract does not have (tool_output, http_response) and miss three it does, so an
+  // evidence row of the most common type was titled with its own token: measured on r25
+  // (2026-09-21), every card read "raw output" in a Chinese console.  A guard compares this
+  // table against the enum, so a type cannot reach the operator unnamed.
   const labels: Record<string, string> = {
-    tool_output: "generated.toolOutput",
+    raw_output: "generated.evidenceTypeRawOutput",
     callback: "generated.callback",
     readback: "generated.targetReadback",
     session: "generated.session.6aaea388",
     screenshot: "generated.screenshot",
-    http_response: "generated.httpResponse",
     before_after: "generated.beforeAfter",
+    operator_decision: "generated.evidenceTypeOperatorDecision",
+    report_fragment: "generated.evidenceTypeReportFragment",
   };
   const label = labels[normalized];
   return label ? L(label) : String(value || L("generated.evidence.fe46ceba")).replace(/_/g, " ");

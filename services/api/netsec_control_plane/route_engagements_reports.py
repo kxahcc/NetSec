@@ -256,7 +256,12 @@ def register_engagement_report_routes(
         active_store.get_engagement(engagement_id)
         return {
             "engagement_id": engagement_id,
-            "entries": _build_evidence_material_index(engagement_id),
+            # The helper reads the engagement's tool envelopes, so it needs the store; the
+            # route called it without one and raised on every request (measured 2026-09-21:
+            # HTTP 500, "missing 1 required keyword-only argument: 'active_store'"). The
+            # console swallowed the failure, so the evidence explorer quietly lost the
+            # tool/method/URL of every row and titled them by their type instead.
+            "entries": _build_evidence_material_index(engagement_id, active_store=active_store),
         }
     @app.get("/engagements/{engagement_id}/web-assessment", response_model=WebAssessmentResponse)
     def get_web_assessment(engagement_id: str) -> WebAssessmentResponse:
