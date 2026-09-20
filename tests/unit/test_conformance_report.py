@@ -110,26 +110,3 @@ def test_conformance_report_can_skip_offline_eval() -> None:
     assert payload["metrics"]["offline_eval_status"] == "not_run"
     assert capabilities["cap.offline_eval_replay"]["status"] == "needs_runtime_validation"
 
-
-def test_finding_remediation_is_vulnerability_specific() -> None:
-    from types import SimpleNamespace
-    from netsec_control_plane.reporting import _finding_remediation
-
-    sqli = _finding_remediation(SimpleNamespace(category="sqli", title="DVWA SQL injection module"))
-    assert "parameterized queries" in sqli and "least-privilege" in sqli
-
-    ci = _finding_remediation(SimpleNamespace(category="command_injection", title="DVWA command injection module"))
-    assert "shell commands" in ci and "allow-lists" in ci
-
-    creds = _finding_remediation(SimpleNamespace(category="auth", title="DVWA default credentials login wall"))
-    assert "Default accounts" in creds or "default accounts" in creds
-
-    disclosure = _finding_remediation(SimpleNamespace(category="info_disclosure", title="DVWA version disclosure"))
-    assert "banners" in disclosure or "banner" in disclosure
-
-    headers = _finding_remediation(SimpleNamespace(category="security_misconfiguration", title="Missing security headers"))
-    assert "HSTS" in headers
-
-    # old generic fallback stays for unknown families
-    generic = _finding_remediation(SimpleNamespace(category="other", title="unusual observation"))
-    assert "Triage" in generic

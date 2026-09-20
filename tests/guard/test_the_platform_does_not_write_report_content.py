@@ -25,6 +25,10 @@ FORBIDDEN = (
     "_cwe_for_category",
     "_impact_for_category",
     "_remediation_for_category",
+    # The per-class remediation table the report row used to fill in (deleted with C.70c).
+    # Its unit test was left behind and kept importing it; that is what this entry fixes: the
+    # deletion is now pinned by a guard instead of by a test nobody ran.
+    "_finding_remediation",
     "_REPORT_CVSS_REFERENCE",
     "_cvss_reference_for_category",
     "_cvss_reference_for_finding",
