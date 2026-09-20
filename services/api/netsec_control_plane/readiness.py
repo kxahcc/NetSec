@@ -84,6 +84,11 @@ READINESS_SUMMARY_CODES: tuple[str, ...] = (
     "readiness_historical_event_without_decision",
     "readiness_checks_summary",
     "readiness_knowledge_schema_available",
+    "readiness_tool_bootstrap_summary",
+    "readiness_no_tool_catalog",
+    "readiness_callable_tools_summary",
+    "readiness_missing_tools_summary",
+    "readiness_no_missing_tools_summary",
 )
 
 import shutil
@@ -931,18 +936,17 @@ def _agent_tool_catalog_status(catalogs: tuple[Any, ...]) -> dict[str, Any]:
         "callable_tool_count": len(callable_tool_ids),
         "missing_tool_count": len(missing_tool_ids),
         "bootstrap_summary": (
-            f"{len(bootstrap_tool_ids)} Tool Runtime discovery function(s) visible: {', '.join(bootstrap_tool_ids[:6]) or '-'}."
+            f"readiness_tool_bootstrap_summary:{len(bootstrap_tool_ids)}|{', '.join(bootstrap_tool_ids[:6]) or '-'}"
             if catalogs
-            else "No Agent tool catalog was built for this readiness run."
+            else "readiness_no_tool_catalog"
         ),
         "callable_summary": (
-            f"{len(callable_tool_ids)} phase-scoped callable tool(s) across {len(catalogs)} catalog(s): "
-            f"{', '.join(callable_tool_ids[:8]) or '-'}."
+            f"readiness_callable_tools_summary:{len(callable_tool_ids)}|{len(catalogs)}|{', '.join(callable_tool_ids[:8]) or '-'}"
         ),
         "missing_summary": (
-            f"{len(missing_tool_ids)} missing registered tool(s): {', '.join(missing_tool_ids[:8])}."
+            f"readiness_missing_tools_summary:{len(missing_tool_ids)}|{', '.join(missing_tool_ids[:8])}"
             if missing_tool_ids
-            else "No missing Agent-visible registered tool was detected."
+            else "readiness_no_missing_tools_summary"
         ),
         "bootstrap_metadata": {
             "roles": roles,

@@ -66,6 +66,15 @@ def _published() -> list[tuple[str, int, str]]:
     tree = ast.parse(READINESS.read_text(encoding="utf-8"))
     rows: list[tuple[str, int, str]] = []
     for node in ast.walk(tree):
+        # A readiness payload also carries `*_summary` values (`bootstrap_summary`, ...): the
+        # same reader, one more shape.
+        if isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values, strict=False):
+                if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
+                    continue
+                if key.value == "summary" or key.value.endswith("_summary"):
+                    for code in _value_codes(value):
+                        rows.append((key.value, int(getattr(value, "lineno", node.lineno)), code))
         if not isinstance(node, ast.Call):
             continue
         func = node.func

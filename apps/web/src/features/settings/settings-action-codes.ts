@@ -55,6 +55,11 @@ export const SETTINGS_ACTION_LABELS: Record<string, string> = {
   readiness_materialize_tasks_or_approve_assets:
     "settings.remediation.MaterializeTasksOrApproveAssets",
   readiness_review_worker_pool_decision: "settings.remediation.ReviewWorkerPoolDecision",
+  readiness_tool_bootstrap_summary: "settings.remediation.ToolBootstrapSummary",
+  readiness_no_tool_catalog: "settings.remediation.NoToolCatalog",
+  readiness_callable_tools_summary: "settings.remediation.CallableToolsSummary",
+  readiness_missing_tools_summary: "settings.remediation.MissingToolsSummary",
+  readiness_no_missing_tools_summary: "settings.remediation.NoMissingToolsSummary",
   readiness_bind_with_auth: "settings.remediation.BindWithAuth",
   readiness_bind_without_auth: "settings.remediation.BindWithoutAuth",
   readiness_sql_store_configured: "settings.remediation.SqlStoreConfigured",
