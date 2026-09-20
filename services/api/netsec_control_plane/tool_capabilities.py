@@ -160,6 +160,14 @@ _HOST_PENTEST_REQUIRED_CATALOG_IDS = frozenset(
         "hydra_configured_credential_check",
         "hydra_wordlist_brute",
         "knowledge_search",
+        # The L4/L5 hint tells the model to prove control/impact with a unique canary and
+        # names these tools ("需要唯一值时用 canary_create 注入…观测到后用 canary_observe
+        # 记录").  The catalog caps at 64 rows for this role, so a tool that is only
+        # phase-relevant loses its slot to the scanning core -- and an instruction naming a
+        # tool the payload does not hold is advice the model cannot take (C.124).
+        "canary_create",
+        "canary_observe",
+        "canary_list",
     }
 )
 
