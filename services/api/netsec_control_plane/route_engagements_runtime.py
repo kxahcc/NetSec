@@ -1517,7 +1517,7 @@ def register_engagement_agent_runtime_routes(
                 "task_id": task_id,
                 "update": {
                     "status": "waiting_user",
-                    "next_action": "Review the pending tool action in the Agent conversation.",
+                    "next_action": "review_pending_action",
                     "blockers": [f"tool_gate:{action_request.action_request_id}"],
                     "metadata": {
                         "pending_tool_gate_id": action_request.action_request_id,

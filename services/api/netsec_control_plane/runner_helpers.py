@@ -6945,7 +6945,7 @@ def _enforce_fingerprint_cve_step(
         **normalized,
         "status": "deferred",
         "summary": "Fingerprints were produced without a cve_lookup step.",
-        "next_action": "Run cve_lookup for the observed technologies/versions (or state why the version is not affected) and retry.",
+        "next_action": "run_cve_lookup_for_versions",
         "blocker": "cve_lookup_required",
         "failure_attribution": {
             **dict(normalized.get("failure_attribution") or {}),

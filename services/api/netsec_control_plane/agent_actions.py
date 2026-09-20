@@ -206,10 +206,7 @@ def append_runtime_worker_report_action_candidates(
                         "update": {
                             "status": "ready",
                             "next_action": (
-                                f"Platform auto-retry {used_retries + 1}/"
-                                f"{MAX_RUNTIME_AUTO_RETRIES} after {category}; "
-                                "correct the approach from the recorded failure "
-                                "attribution and continue the same task."
+                                f"platform_auto_retry:{used_retries + 1}/{MAX_RUNTIME_AUTO_RETRIES}"
                             ),
                             "blockers": [],
                             "evidence_refs": list(task.evidence_refs),

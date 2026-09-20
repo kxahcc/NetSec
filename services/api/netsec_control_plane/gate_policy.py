@@ -152,7 +152,7 @@ def decide_host_high_risk_gate(
                 "High-risk gate is already satisfied by an accepted judgement at "
                 "Command-Primitive depth or deeper."
             ),
-            next_action="Continue to Command Primitive/L4/L5 evidence calibration.",
+            next_action="continue_to_command_primitive",
             resolved_gate_ids=("host_high_risk_action",),
         )
 
@@ -160,7 +160,7 @@ def decide_host_high_risk_gate(
         return GateDecision(
             status="completed",
             summary="Open mode does not require an additional high-risk Host action gate inside the approved scope.",
-            next_action="Continue to Command Primitive verification; success still requires callback/readback/session proof.",
+            next_action="continue_command_primitive_with_proof",
             resolved_gate_ids=("host_high_risk_action",),
         )
 
@@ -176,7 +176,7 @@ def decide_host_high_risk_gate(
                     else ""
                 )
             ),
-            next_action="Continue to Command Primitive verification; the Host runtime must still produce proof evidence before success is claimed.",
+            next_action="continue_command_primitive_with_proof",
             resolved_gate_ids=("host_high_risk_action",),
         )
 
@@ -184,7 +184,7 @@ def decide_host_high_risk_gate(
         return GateDecision(
             status="waiting_user",
             summary="High-risk Host action proposal is waiting for operator decision.",
-            next_action="Approve, modify, reject or fork the proposed Host action before execution.",
+            next_action="decide_proposed_host_action",
             blockers=("host_high_risk_action_requires_operator_decision",),
             requires_user_confirmation=True,
             pending_gate_ids=("host_high_risk_action",),
@@ -201,7 +201,7 @@ def decide_host_high_risk_gate(
                 "Open mode has automatic high-risk approval disabled for this run; "
                 "the proposed Host action is waiting for an operator decision."
             ),
-            next_action="Approve or reject the proposed Host action, or re-enable automatic approval for this run.",
+            next_action="decide_or_reenable_auto_approval",
             blockers=("host_high_risk_action_requires_operator_decision",),
             requires_user_confirmation=True,
             pending_gate_ids=("host_high_risk_action",),
@@ -211,7 +211,7 @@ def decide_host_high_risk_gate(
     return GateDecision(
         status="blocked",
         summary="High-risk Host action is outside safe_mode execution.",
-        next_action="Switch the task to manual_review or open_mode only if this target and action are authorized.",
+        next_action="switch_risk_mode_before_command_primitive",
         blockers=("host_high_risk_action_blocked_by_safe_mode",),
         failure_category="risk_mode_block",
     )

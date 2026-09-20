@@ -11904,7 +11904,7 @@ def _runtime_dispatch_decision(
             return AgentRuntimeDispatchDecision(
                 severity="blocked",
                 summary=f"Dispatch {dispatch_id} did not execute because requested worker kinds are not registered for the explicit maintenance dispatcher: {filtered}.",
-                next_action="Use the Agent Worker for normal production execution, or explicitly select supported maintenance worker kinds for diagnostics.",
+                next_action="use_agent_worker_or_diagnostics",
                 stop_reason_hint="unsafe_worker_filtered",
                 requires_user_attention=True,
                 problem_count=len(filtered_worker_kinds),
@@ -11915,13 +11915,13 @@ def _runtime_dispatch_decision(
             return AgentRuntimeDispatchDecision(
                 severity="idle",
                 summary=f"Dispatch {dispatch_id} found no claimable explicit maintenance worker tasks.",
-                next_action="Use the Agent Worker for normal production execution, or adjust explicit maintenance dispatch filters before the next tick.",
+                next_action="adjust_maintenance_filters",
                 stop_reason_hint="no_claimable_safe_worker",
             )
         return AgentRuntimeDispatchDecision(
             severity="review",
             summary=f"Dispatch {dispatch_id} claimed tasks but returned no worker results.",
-            next_action="Inspect leases and runner heartbeat; release stale leases or wait for workers to report.",
+            next_action="inspect_leases_and_heartbeat",
             stop_reason_hint="claimed_without_report",
             requires_user_attention=True,
             problem_count=len(claimed_task_ids),
@@ -12067,7 +12067,7 @@ def _runtime_dispatch_loop_decision(
         return AgentRuntimeDispatchDecision(
             severity="idle",
             summary=f"Dispatch loop {loop_id} did not run any dispatch round.",
-            next_action="Check worker-pool policy and run a manual tick after safe worker tasks are materialized.",
+            next_action="tick_pool_after_materialize",
             stop_reason_hint=stop_reason or "no_dispatch_round",
         )
     severity_order = {"ok": 0, "idle": 1, "review": 2, "action_required": 3, "blocked": 4}
@@ -12388,13 +12388,13 @@ def _runtime_dispatch_decision_from_payload(payload: dict[str, Any]) -> AgentRun
         return AgentRuntimeDispatchDecision(
             severity="ok",
             summary=f"Historical dispatch event reported {task_result_count} result(s), claimed={claimed_count}, executed={executed_count}.",
-            next_action="Continue with the next Agent Worker tick, or inspect worker reports if progress stalls.",
+            next_action="tick_worker_or_inspect_reports",
             stop_reason_hint="historical_event",
         )
     return AgentRuntimeDispatchDecision(
         severity="idle",
         summary="Historical dispatch event did not include decision details.",
-        next_action="Run a new dispatch to generate structured decision metadata.",
+        next_action="run_new_dispatch",
         stop_reason_hint="historical_event_without_decision",
     )
 

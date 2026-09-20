@@ -2849,7 +2849,7 @@ class AgentWorkerDaemon:
                         "actor_id": "embedded_agent_worker",
                         "status": "cancelled",
                         "next_action": (
-                            "closed because the engagement settled: nothing will drive this task"
+                            "engagement_settled_task_closed"
                         ),
                         "metadata": {
                             "terminal_closure": True,

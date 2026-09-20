@@ -20,12 +20,19 @@ import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PRODUCERS = (
-    REPO_ROOT / "services" / "api" / "netsec_control_plane" / "agent_runtime.py",
-    # The whole module is migrated: a prose literal anywhere in it is the defect this guard
-    # exists for, so the file is the unit, not one function at a time.
-    REPO_ROOT / "services" / "api" / "netsec_control_plane" / "app.py",
-)
+#: The whole package is migrated, so the package is the unit: any file that writes this field
+#: must write a code.  A prose literal anywhere under here is the defect this guard exists for.
+PRODUCER_PACKAGE = REPO_ROOT / "services" / "api" / "netsec_control_plane"
+
+
+def _producer_files() -> tuple[Path, ...]:
+    return tuple(
+        sorted(
+            path
+            for path in PRODUCER_PACKAGE.rglob("*.py")
+            if not path.name.startswith("test_")
+        )
+    )
 #: Functions that write the field into a task update dict: ``{"next_action": <value>}``.
 UPDATE_PRODUCERS = (
     (
@@ -219,7 +226,7 @@ def _update_codes() -> set[str]:
 
 def _assigned_codes() -> set[str]:
     codes: set[str] = set()
-    for path in PRODUCERS:
+    for path in _producer_files():
         codes |= set(_literal_next_actions(path))
         codes |= set(_constant_next_actions(path))
         codes |= set(_function_next_actions(path))
@@ -228,7 +235,7 @@ def _assigned_codes() -> set[str]:
 
 def _prose_offenders() -> list[str]:
     offenders: list[str] = []
-    for path in PRODUCERS:
+    for path in _producer_files():
         values = _literal_next_actions(path) + _constant_next_actions(path)
         offenders.extend(value for value in values if not CODE.match(value))
         offenders.extend(head for head in _function_next_actions(path) if not CODE.match(head))

@@ -699,7 +699,7 @@ def _latest_runtime_dispatch_decision(events: tuple[AgentEvent, ...]) -> dict[st
             {
                 "severity": "idle",
                 "summary": f"Historical {event.event_type} event has no structured dispatch decision.",
-                "next_action": "Run a new Worker Pool tick to generate structured dispatch decision metadata.",
+                "next_action": "run_new_dispatch",
                 "stop_reason_hint": str(payload.get("stop_reason") or "historical_event_without_decision"),
             },
             event=event,
@@ -708,7 +708,7 @@ def _latest_runtime_dispatch_decision(events: tuple[AgentEvent, ...]) -> dict[st
         {
             "severity": "idle",
             "summary": "No Worker Pool dispatch decision has been recorded yet.",
-            "next_action": "Materialize a worker plan and run a safe Worker Pool tick when ready.",
+            "next_action": "materialize_plan_and_tick",
             "stop_reason_hint": "no_dispatch_decision",
         },
         event=None,

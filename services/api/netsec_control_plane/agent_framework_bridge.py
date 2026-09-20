@@ -3159,8 +3159,7 @@ def _eval_retry_spec_for_node(
         status="ready",
         priority=86,
         next_action=(
-            f"Previous eval_report verdict={latest.get('verdict')} was not accepted; "
-            f"apply repair_hint and re-emit eval_report (round {rounds_used + 1}/{_EVAL_MAX_ROUNDS})."
+            "eval_report_not_accepted"
         ),
         metadata={
             "eval_retry": True,
@@ -3374,7 +3373,7 @@ def _ensure_graph_runtime_task_locked(
         update={
             "status": spec.status,
             "next_action": spec.next_action
-            or "Lease this task from Agent Runtime and return structured facts, evidence refs and repair actions.",
+            or "claim_task_and_return_facts",
             "blockers": spec.blockers,
             "evidence_refs": tuple(global_state.evidence_refs)
             if spec.worker_kind in {"evidence_judge", "skill_distiller", "host_pentest"}

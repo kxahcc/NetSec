@@ -4991,7 +4991,7 @@ def _runtime_dispatch_decisions(events: tuple[AgentEvent, ...], *, limit: int = 
                 {
                     "severity": "idle",
                     "summary": f"Historical {event.event_type} event has no structured dispatch decision.",
-                    "next_action": "Run a new Worker Pool dispatch to produce structured decision metadata.",
+                    "next_action": "run_new_dispatch",
                     "stop_reason_hint": str(payload.get("stop_reason") or "historical_event_without_decision"),
                 },
                 event=event,

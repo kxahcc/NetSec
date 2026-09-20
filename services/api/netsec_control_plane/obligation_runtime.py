@@ -520,7 +520,7 @@ def decide_patch(
         "selected_obligation_ids": selected,
         "current_obligation_id": selected[0] if selected else "",
         "next_action": (
-            f"Work obligation {selected[0]}." if selected else "Nothing to work; look for more surface."
+            f"work_selected_obligation:{selected[0]}" if selected else "no_work_look_for_more_surface"
         ),
         "metadata": {
             "obligation_batch": {

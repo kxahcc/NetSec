@@ -475,8 +475,7 @@ class HostRunScheduler:
                     "update": {
                         "status": "cancelled",
                         "next_action": (
-                            f"closed because host run {run_id} reached its terminal state "
-                            f"({reason})"
+                            "host_run_terminal_task_closed"
                         ),
                         "metadata": {
                             "terminal_closure": True,

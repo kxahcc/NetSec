@@ -622,7 +622,7 @@ def register_engagement_agent_graph_routes(
                             "task_id": task.task_id,
                             "update": {
                                 "status": "waiting_agent",
-                                "next_action": "Agent is parked waiting for messages from other agents.",
+                                "next_action": "agent_parked_waiting_for_messages",
                                 "blockers": [],
                                 "evidence_refs": [],
                                 "summary": str(request.reason or "Agent parked waiting for messages."),
@@ -959,7 +959,7 @@ def register_engagement_agent_graph_routes(
                         "task_id": task.task_id,
                         "update": {
                             "status": "cancelled",
-                            "next_action": "Agent was stopped by another agent or the operator.",
+                            "next_action": "agent_stopped_by_peer_or_operator",
                             "blockers": ["agent_stopped"],
                             "evidence_refs": [],
                             "summary": str(request.reason or "Agent subtree stopped."),

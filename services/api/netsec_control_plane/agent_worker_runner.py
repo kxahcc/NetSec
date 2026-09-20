@@ -1348,7 +1348,7 @@ def _assemble_claimed_task_messages_and_tools(
             llm_message={"role": "assistant", "content": "Tool catalog instability detected."},
             status="running",
             summary="Stable tool catalog changed between calls in one run.",
-            next_action="Investigate node-scoped tool filtering before continuing; the run is no longer prefix-cache stable.",
+            next_action="investigate_tool_filtering_cache",
             update_task=False,
             release_lease=False,
             metadata={
@@ -1377,7 +1377,7 @@ def _assemble_claimed_task_messages_and_tools(
             llm_message={"role": "assistant", "content": "Tool catalog refreshed."},
             status="running",
             summary="Tool catalog manifest changed; direct schemas were rebuilt.",
-            next_action="Continue with the refreshed tool schemas; re-check tool_detail for changed tools.",
+            next_action="continue_with_refreshed_tool_schemas",
             update_task=True,
             release_lease=False,
             metadata={
@@ -3010,7 +3010,7 @@ def _run_claimed_task_impl(
                 tool_calls=skipped_repair_calls,
                 status="running",
                 summary="Contract repair mode suppressed tool requests; the model must emit the final JSON contract.",
-                next_action="Emit the complete final JSON contract without tool calls.",
+                next_action="emit_final_json_contract",
                 update_task=False,
                 release_lease=False,
                 metadata={
@@ -4540,7 +4540,7 @@ class _DryRunLLMProvider:
         content = {
             "status": "completed",
             "summary": summary,
-            "next_action": "Switch dry_run_llm off and enable approved native tool execution on Kali for live validation.",
+            "next_action": "enable_native_tool_execution",
             "failure_attribution": {},
             "repair_actions": [],
             "evidence_judgements": [],
