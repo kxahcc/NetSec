@@ -24,7 +24,11 @@ export function SkillsPage({
         title={L("skills.page.title")}
         description={L("skills.page.description")}
         metrics={[
-          { label: L("skills.kind.plugin"), value: String(pluginCount) },
+          // The header counts the curated catalogue the panel opens with, not the whole
+          // library (the panel's own line says "全库共 7670 个技能；默认展示精选目录").  Two
+          // readings of "how many skills" 139 and 7670 apart need to say which set they
+          // count, or the reader has to reconcile them.
+          { label: L("skills.metric.curatedPlugins"), value: String(pluginCount) },
           { label: L("skills.kind.experience"), value: String(experienceCount) },
           { label: L("skills.tab.drafts"), value: String(draftCount) },
           { label: L("skills.metric.currentMission"), value: String(selectedCount) },
