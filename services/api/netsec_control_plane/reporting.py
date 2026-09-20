@@ -5764,7 +5764,9 @@ def _markdown_section(
         lines.extend([
             f"- 确认发现：{row.get('confirmed_finding_count', 0)} 项",
             f"- 候选发现：{row.get('candidate_finding_count', 0)} 项",
-            f"- 最高风险等级：{row.get('highest_risk_level', 'none')}",
+            # The fact pack is read by the report writer, which writes Chinese here: handing
+            # it the enum's raw token is how a finished report came to say "最高风险为 none。"
+            f"- 最高风险等级：{_zh_risk_label(str(row.get('highest_risk_level') or 'none'))}",
             f"- Stage 1 ASM 已完成：{'是' if row.get('stage1_asm_completed') else '否'}",
             f"- Stage 2 Host 已启动：{'是' if row.get('stage2_host_started') else '否'}",
             "",

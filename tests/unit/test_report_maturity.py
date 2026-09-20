@@ -691,6 +691,52 @@ def test_report_metrics_type_list_keeps_float() -> None:
     assert float in getattr(value_type, "__args__", ()), annotation
 
 
+def test_the_summary_fact_pack_names_the_risk_level_in_the_reports_language() -> None:
+    """A raw enum token in the fact pack is how a finished report said "最高风险为 none。".
+
+    The report writer reads this line and is told not to invent wording; handing it the
+    platform's own token leaves it nothing to translate with.  The Chinese fact pack names
+    the level in Chinese ("无" when nothing was confirmed).
+    """
+
+    from netsec_control_plane.reporting import ReportSection, _markdown_section
+
+    section = ReportSection(
+        section_id="summary",
+        title="测试结论",
+        summary="",
+        items=[
+            {
+                "confirmed_finding_count": 0,
+                "candidate_finding_count": 2,
+                "highest_risk_level": "none",
+                "stage1_asm_completed": True,
+                "stage2_host_started": False,
+            }
+        ],
+    )
+    text = "\n".join(_markdown_section(section, response_language="zh-CN"))
+    assert "最高风险等级：无" in text
+    assert "none" not in text
+
+    stated = section.model_copy(
+        update={"items": [{**section.items[0], "highest_risk_level": "high"}]}
+    )
+    stated_text = "\n".join(_markdown_section(stated, response_language="zh-CN"))
+    assert "最高风险等级：高" in stated_text
+    assert "high" not in stated_text
+
+
+def test_report_metrics_type_list_keeps_float_marker() -> None:
+    """Kept separate so the type check above stays the one it was."""
+
+    from netsec_control_plane.reporting import EngagementReportResponse
+
+    annotation = EngagementReportResponse.model_fields["metrics"].annotation
+    value_type = getattr(annotation, "__args__", ())[-1]
+    assert float in getattr(value_type, "__args__", ()), annotation
+
+
 def test_report_header_states_the_deduped_category_count() -> None:
     """P5: the header must state the category count *after* dedup."""
 

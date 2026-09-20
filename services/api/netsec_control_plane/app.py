@@ -8049,7 +8049,11 @@ def _report_writer_full_markdown(
             f"事实上下文中共有 {confirmed_total} 条已确认发现、{candidate_total} 条未确认发现"
             "（候选，或已绑定证据但尚未定级），必须全部写入，"
             "不得合并、省略或降级。每条发现请包含完整字段：\n"
-            "```\n#### <序号>. <标题>\n- **风险等级**：<critical/high/medium/low/info>\n- **CVSS 3.1**：<分数>（<向量>；这是你依据证据与影响自己给出的评分。事实上下文里若该行已有你先前声明的 cvss_score / cvss_vector 与风险等级，就沿用它；若标为“未声明”，依据证据补上，不要凭空编造。风险等级应与 CVSS 一致：critical≥9.0 / high≥7.0 / medium≥4.0 / low≥0.1 / else info）\n"
+                # The level is written in the report's own language: the enum is the
+                # platform's internal vocabulary, and requiring it in the prompt is how a
+                # finished Chinese report came to carry a "critical/high/medium/low/info"
+                # risk table and the sentence "最高风险为 none。"
+                "```\n#### <序号>. <标题>\n- **风险等级**：<严重/高/中/低/信息>\n- **CVSS 3.1**：<分数>（<向量>；这是你依据证据与影响自己给出的评分。事实上下文里若该行已有你先前声明的 cvss_score / cvss_vector 与风险等级，就沿用它；若标为“未声明”，依据证据补上，不要凭空编造。风险等级应与 CVSS 一致：严重≥9.0 / 高≥7.0 / 中≥4.0 / 低≥0.1 / 其余为信息）\n"
             "- **类别**：<类别中文>\n- **CWE**：CWE-xxx\n- **目标**：<URL>\n"
             "- **参数**：<参数或 ->\n- **方法**：<GET/POST/...>\n"
             "- **影响/描述**：<2-4 句专业中文说明，基于事实>\n- **PoC**：<请求/命令要点>\n"
@@ -8070,7 +8074,8 @@ def _report_writer_full_markdown(
             "auto_approve_candidates、open_mode、safe_mode 等一律改写为中文说法"
             "（例如“风险模式：完全放开模式”“未设置拒绝模式”“凭据：0 条”“被动候选资产上限 10000”）；"
             "事实上下文里没给出名字的东西，就写“未提供/未记录”，不要打印字段名；\n"
-            "- 执行摘要需包含风险统计（critical/high/medium/low/info）与最重要的结论；\n"
+            "- 执行摘要需包含风险统计（严重/高/中/低/信息）与最重要的结论；"
+            "风险等级一律用中文写（严重/高/中/低/信息），不要写 critical/high/medium/low/info；\n"
             "- 判定反馈：配置了证明通道则说明提交记录与判定结果；未配置时明确写“未配置证明通道，无提交记录”。"
         )
         user = "完整事实上下文（请据此生成完整测试结果报告，不要遗漏任何发现）：\n" + _json_dumps_readable(_readable_results_dossier(dossier))
