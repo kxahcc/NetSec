@@ -497,6 +497,7 @@ def run_prove_loop(
     http_fn: Callable[..., Any] | None = None,
     login_runner: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
     consult_runner: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
+    login_recorder: Callable[[Mapping[str, Any], Mapping[str, Any]], Any] | None = None,
     max_actions: int = MAX_EXPERIMENTS,
 ) -> dict[str, Any]:
     """Work one obligation as a bounded loop of model-chosen actions.
@@ -587,6 +588,27 @@ def run_prove_loop(
             )
             if session_refresh is not None:
                 current_session = dict(session_refresh() or {})
+            # A login that established a session is the proof of some classes -- the class
+            # standard for ``default_credentials`` and ``brute_force`` is literally
+            # ``credential_accepted``.  Leaving it in the transcript only meant the judge
+            # never saw it: measured on r25 (2026-09-20), the platform established a session
+            # with a shipped default pair three times (``post_login_url`` /index.php,
+            # cookies PHPSESSID+security) while every one of the obligation's 18 recorded
+            # experiments was a GET readback -- and the verdict for ``default_credentials``
+            # came back "no credential pair was ever submitted", which was true of the
+            # evidence it was shown and false of the run.
+            if login_recorder is not None:
+                try:
+                    login_recorder(action, sweep)
+                except Exception as exc:  # noqa: BLE001 - the reading says so, the loop goes on
+                    transcript.append(
+                        {
+                            "turn": turn,
+                            "action": "login",
+                            "outcome": "not_recorded",
+                            "reason": f"login_recording_failed:{type(exc).__name__}",
+                        }
+                    )
             continue
         if action["action"] == "consult":
             if consult_runner is None:
@@ -617,7 +639,9 @@ def run_prove_loop(
                             "summary": str(row.get("summary") or ""),
                             # The ranking signal travels with the row: the model can tell a
                             # library that answered it from one that returned its nearest
-                            # neighbours because there was nothing closer.
+                            # neighbours because there was nothing closer.  Rank is inside
+                            # this one query; the scores are not comparable across queries.
+                            "rank": int(row.get("rank") or 0),
                             "score": int(row.get("score") or 0),
                         }
                         for row in (reading.get("hits") or ())

@@ -1432,6 +1432,74 @@ def _prove_obligation_by_experiment(
         )
         return reading
 
+    def _login_recorder(action: Mapping[str, Any], sweep: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Record the login attempt as this obligation's own observation.
+
+        The class standard for ``default_credentials`` and ``brute_force`` is
+        ``credential_accepted``: the proof is that the target accepted the credential.  The
+        platform's bounded form-login already produces exactly that reading (outcome,
+        landing URL, session cookies, which usernames were tried and why) -- but it only
+        reached the *transcript*, which the next proof turn reads and the judge does not.
+        So the obligation's evidence said "a GET read back the login form" while the run had
+        an accepted credential, and the verdict honestly answered "no credential pair was
+        ever submitted" (r25, 2026-09-20).
+
+        The password is never recorded: the reading names the credential by username and by
+        the caller's own reason for believing in it, which is also what the standard
+        requires.
+        """
+
+        attempted = [
+            {
+                "username": str(item.get("username") or ""),
+                "why": str(item.get("why") or ""),
+                "outcome": str(item.get("outcome") or ""),
+                "reason": str(item.get("reason") or ""),
+            }
+            for item in (sweep.get("attempted") or ())
+            if isinstance(item, Mapping)
+        ]
+        outcome = str(sweep.get("outcome") or "")
+        established = outcome == "established"
+        facts = {
+            "outcome": outcome,
+            "reason": str(sweep.get("reason") or ""),
+            "attempts_used": sweep.get("attempts_used"),
+            "attempts_allowed": sweep.get("attempts_allowed"),
+            "attempted": attempted,
+            "post_login_url": str(sweep.get("post_login_url") or ""),
+            "cookie_names": [str(item) for item in (sweep.get("cookie_names") or ())],
+        }
+        recorded = record_experiment(
+            store=store,
+            engagement_id=engagement_id,
+            obligation=obligation,
+            plan={
+                "method": "POST",
+                "url": str(action.get("url") or ""),
+                # The keys say a credential was submitted; the values are never kept.
+                "data": {"username": "", "password": ""},
+                "expectation": (
+                    "the target accepts this credential and answers with its authenticated "
+                    "view instead of the login form"
+                ),
+                "rationale": str(action.get("rationale") or ""),
+                "evidence_shape": "credential_accepted",
+                "planned_by": "model",
+            },
+            observation={
+                "ok": established,
+                "reason": "" if established else str(sweep.get("reason") or outcome),
+                "status": None,
+                "observation": json.dumps(facts, ensure_ascii=False, sort_keys=True)[:1500],
+                "session_state": "session_present" if established else "no_session",
+                "session_id": str(sweep.get("session_id") or ""),
+                "login": facts,
+            },
+            actor=actor,
+        )
+        return recorded
+
     loop = run_prove_loop(
         model_hook=model_hook,
         obligation=obligation,
@@ -1439,6 +1507,7 @@ def _prove_obligation_by_experiment(
         session_refresh=_session_refresh,
         login_runner=_login_runner,
         consult_runner=_consult_runner,
+        login_recorder=_login_recorder,
     )
     plan = loop.get("plan") or {}
     observation = loop.get("observation") or {}

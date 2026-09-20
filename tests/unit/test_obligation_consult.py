@@ -184,6 +184,20 @@ def test_the_consultation_records_how_good_the_hits_were() -> None:
     reading = consult(kind="skill", query="access control", skill_registry=registry)
     recorded = consultation_reading(reading, obligation_id="obligation:a")
 
-    assert recorded["hit_ids"] == ["weak", "strong"]
-    assert recorded["hit_scores"] == [1, 9]
+    # Rank travels with the row (the corpus's own numbers are not comparable across
+    # queries, and a raw integer is not a reading anybody can act on), and the recorded
+    # event carries the same spread so a later reader can tell an answered question from
+    # nearest neighbours.
+    assert [row["rank"] for row in reading["hits"]] == [1, 2]
+    assert reading["hits"][0]["id"] == "strong", "rank 1 is the strongest row"
+    assert reading["top_score"] == 9 and reading["last_score"] == 1
+    assert "not comparable across queries" in reading["score_note"]
+    assert recorded["top_score"] == 9 and recorded["last_score"] == 1
+    assert recorded["score_note"] == reading["score_note"]
+
+    # Strongest first, in the rows and in the recording: the corpus returned its rows in
+    # the order it was handed them, and a reader seeing rank 1 last would be reading a
+    # list that does not match its own ranks.
+    assert recorded["hit_ids"] == ["strong", "weak"]
+    assert recorded["hit_scores"] == [9, 1]
     assert recorded["best_score"] == 9

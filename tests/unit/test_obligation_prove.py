@@ -719,3 +719,130 @@ def test_the_flat_shape_still_reads() -> None:
         obligation=_obligation(),
     )
     assert login["ok"] is True and login["action"] == "login"
+
+
+def test_an_established_login_is_recorded_as_the_obligation_s_own_observation() -> None:
+    """r25 (2026-09-20): the platform logged in with a default pair three times and the
+    judge never saw it.
+
+    The class standard for ``default_credentials`` is literally ``credential_accepted``: the
+    proof is that the target accepted the credential.  The login action's result used to
+    reach the transcript only -- which the next *proof* turn reads and the *judge* does not
+    -- so all 18 of the obligation's recorded experiments were GET readbacks and the verdict
+    answered "no credential pair was ever submitted".
+    """
+
+    from netsec_control_plane.obligation_prove import run_prove_loop
+
+    recorded: list[tuple[dict, dict]] = []
+    answers = [
+        {"action": "login", "url": "/login.php", "credentials": [
+            {"username": "admin", "password": "hunter2", "why": "shipped default"}]},
+        {"action": "conclude", "reason": "nothing else to try", "missing": []},
+    ]
+
+    def hook(_carried):  # noqa: ANN001, ANN202
+        return answers.pop(0) if answers else {"action": "conclude", "reason": "done"}
+
+    sweep = {
+        "outcome": "established",
+        "reason": "",
+        "attempts_used": 1,
+        "attempts_allowed": 6,
+        "attempted": [{"username": "admin", "why": "shipped default", "outcome": "established", "reason": ""}],
+        "post_login_url": "http://h/index.php",
+        "cookie_names": ["PHPSESSID", "security"],
+        "session_id": "bs-1",
+    }
+    reading = run_prove_loop(
+        model_hook=hook,
+        obligation=_obligation(),
+        login_runner=lambda _action: sweep,
+        login_recorder=lambda action, result: recorded.append((dict(action), dict(result))),
+    )
+
+    assert len(recorded) == 1, "the login attempt must reach the evidence, not just the transcript"
+    action, result = recorded[0]
+    assert action["action"] == "login" and result["outcome"] == "established"
+    assert reading["transcript"][0]["outcome"] == "established"
+
+
+def test_the_recorded_login_observation_is_credential_accepted_and_keeps_no_password() -> None:
+    """The three things the standard needs, and the one thing it forbids.
+
+    ``credential_accepted`` is the shape the class standard accepts; the landing URL and the
+    session cookies are what make the reading checkable; the password is never written.
+    """
+
+    import json as _json
+    from types import SimpleNamespace
+
+    from netsec_control_plane import agent_framework_bridge as bridge
+    from netsec_control_plane import web_login_service
+
+    class _Store:
+        def __init__(self) -> None:
+            self.events: list[dict] = []
+
+        def append_event(self, engagement_id, *, event_type, actor, payload, **kwargs):  # noqa: ANN001, ANN202, ARG002
+            self.events.append({"event_type": event_type, "payload": payload, "actor": actor})
+
+        def list_events(self, _engagement_id: str):  # noqa: ANN202
+            return list(self.events)
+
+    sweep = {
+        "outcome": "established",
+        "reason": "",
+        "attempts_used": 1,
+        "attempts_allowed": 6,
+        "attempted": [
+            {
+                "username": "admin",
+                "why": "shipped default",
+                "outcome": "established",
+                "reason": "",
+                "session_id": "bs-1",
+            }
+        ],
+        "post_login_url": "http://h/index.php",
+        "cookie_names": ["PHPSESSID", "security"],
+        "session_id": "bs-1",
+        "observations": [],
+    }
+    original = web_login_service.run_form_login
+    web_login_service.run_form_login = lambda **_kwargs: dict(sweep)  # type: ignore[assignment]
+    answers = [
+        {"action": "login", "url": "/login.php", "credentials": [
+            {"username": "admin", "password": "hunter2", "why": "shipped default"}]},
+        {"action": "conclude", "reason": "done"},
+    ]
+    try:
+        store = _Store()
+        bridge._prove_obligation_by_experiment(
+            store=store,
+            engagement_id="eng-login-1",
+            obligation=_obligation(),
+            model_hook=lambda _carried: answers.pop(0),
+            actor="test",
+        )
+    finally:
+        web_login_service.run_form_login = original  # type: ignore[assignment]
+
+    experiments = [
+        event["payload"]
+        for event in store.events
+        if event["event_type"] == "agent_runtime.obligation_experiment"
+    ]
+    assert experiments, "the login attempt must be recorded as this obligation's experiment"
+    payload = experiments[0]
+    assert payload["plan"]["method"] == "POST"
+    assert payload["plan"]["evidence_shape"] == "credential_accepted"
+    assert payload["observation"]["login"]["outcome"] == "established"
+    assert payload["observation"]["login"]["post_login_url"] == "http://h/index.php"
+    assert payload["observation"]["login"]["cookie_names"] == ["PHPSESSID", "security"]
+    assert payload["observation"]["session_id"] == "bs-1"
+    assert payload["observation"]["ok"] is True
+    # The password is never recorded -- only the username and the caller's own reason.
+    blob = _json.dumps(store.events, ensure_ascii=False, default=str)
+    assert "hunter2" not in blob
+    assert payload["observation"]["login"]["attempted"][0]["username"] == "admin"

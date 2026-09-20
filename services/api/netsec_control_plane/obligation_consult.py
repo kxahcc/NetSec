@@ -69,6 +69,30 @@ def consult(
     reading["hit_count"] = len(reading["hits"])
     if not reading["hits"]:
         reading["miss"] = "no_match"
+        return reading
+    # The raw scores are the corpus's own ranking numbers (the knowledge library returns
+    # values in the tens of thousands, the skill catalogue returns small ones).  Handing
+    # them over as-is left the model and the operator with a number nobody can read:
+    # measured on r25 (2026-09-20), every consultation recorded `best_score: 33787` while
+    # all five rows were chunks of the one document that answered the question -- and on
+    # r23 the same field read ~200 on a query the library had nothing for.  Rank and the
+    # spread say the two apart without inventing a threshold: a ranked list where the last
+    # row is as strong as the first is a corpus saying "nothing here", and one with a clear
+    # winner is a corpus that answered.
+    order = sorted(reading["hits"], key=lambda row: int(row.get("score") or 0), reverse=True)
+    for position, row in enumerate(order, start=1):
+        row["rank"] = position
+    # Strongest first: the row the corpus actually matched should be the one the model
+    # reads first, and the rank a reader sees should match the order they see.
+    reading["hits"] = order
+    top = int(order[0].get("score") or 0)
+    last = int(order[-1].get("score") or 0)
+    reading["top_score"] = top
+    reading["last_score"] = last
+    reading["score_note"] = (
+        "scores rank the rows inside this one query only; they are not a confidence and "
+        "are not comparable across queries"
+    )
     return reading
 
 
@@ -148,5 +172,11 @@ def consultation_reading(reading: Mapping[str, Any], *, obligation_id: str) -> d
         # the recorded reading could not say they were weak).
         "hit_scores": scores,
         "best_score": max(scores) if scores else 0,
+        # The spread, and the rule for reading it: the recorded reading has to be able to
+        # say "the library answered this" or "these were its nearest neighbours" as well as
+        # the live one does -- that was the whole complaint about the raw score.
+        "top_score": int(reading.get("top_score") or (max(scores) if scores else 0)),
+        "last_score": int(reading.get("last_score") or (min(scores) if scores else 0)),
+        "score_note": str(reading.get("score_note") or ""),
         "miss": str(reading.get("miss") or ""),
     }
