@@ -296,7 +296,8 @@ def test_the_applicability_ask_never_defers_a_turn() -> None:
     blockers = (decider.get("failure_attribution") or {}).get("blockers") or []
     assert decider["status"] == "completed"
     assert "applicability_records_missing" not in blockers
-    assert decider["metadata"]["applicability_gap"]["unreviewed_unit_count"] == 1
+    # The gap is counted by the coverage reading, not by a per-turn copy of it.
+    assert "applicability_gap" not in decider["metadata"]
 
     proof_loop = _run("host_pentest", "l4_control_validation")
     blockers = (proof_loop.get("failure_attribution") or {}).get("blockers") or []

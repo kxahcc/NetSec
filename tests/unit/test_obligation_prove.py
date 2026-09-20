@@ -55,6 +55,38 @@ def test_both_spellings_of_a_payload_are_read() -> None:
     assert obligation_class(ledger_payload) == obligation_class(hypothesis_payload) == "sqli"
 
 
+def test_the_proof_loop_hands_the_model_the_judge_s_last_verdict() -> None:
+    """The feedback edge that was missing (r25, 2026-09-20).
+
+    The judge's verdict is the most specific instruction the model can get; without it the
+    proof loop can only repeat what it already tried.  This pins the wiring: whatever the
+    bridge puts on the obligation as ``judge_verdict`` reaches the model's own turn.
+    """
+
+    seen: list[dict] = []
+
+    def hook(carried):  # noqa: ANN001, ANN202
+        seen.append(dict(carried))
+        return {"action": "conclude", "reason": "the judge's gap says what is missing"}
+
+    verdict = {
+        "status": "inconclusive",
+        "missing": ["a recorded login attempt (POST of username/password)"],
+        "reason": "no credential pair was ever submitted",
+    }
+    reading = run_prove_loop(
+        model_hook=hook,
+        obligation={**_obligation(), "judge_verdict": verdict},
+    )
+
+    assert seen and seen[0]["judge_verdict"] == verdict
+    # ``conclude`` is a legal move that produces no evidence, so the loop ends with the
+    # model's own words as the reason and stops asking -- it does not spin.
+    assert reading["ok"] is False
+    assert reading["reason"] == "the judge's gap says what is missing"
+    assert reading["turns"] == 1
+
+
 def test_a_plan_outside_the_units_origin_is_refused() -> None:
     """The scope guard is the platform's (I2): another host is not this unit's proof."""
 

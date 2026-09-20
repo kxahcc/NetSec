@@ -1296,8 +1296,18 @@ class AgentWorkerDaemon:
                 # re-run LangGraph.  Once the runtime snapshot is cleanly
                 # terminal, latch it so later polls skip the whole worker loop
                 # for a long interval.
+                #
+                # One exception, and it is the ledger's: "structurally finished" is a
+                # statement about the runtime snapshot, not about the work.  When the
+                # obligation ledger still owes conclusions, the graph is the only driver
+                # that can open their prove/verify work, so retiring the pool there leaves
+                # them with nobody to work them (see ``_engagement_may_retire``).
+                ledger_owes_work = self._ledger_owes_work(client, engagement_id)
+                retired = self._engagement_may_retire(
+                    structurally_finished=True, ledger_owes_work=ledger_owes_work
+                )
                 clean = _runtime_tasks_cleanly_terminal(poll_tasks)
-                if clean:
+                if clean and retired:
                     self._finished_engagements[engagement_id] = time.monotonic()
                     self._idle_streak[engagement_id] = 0
                 # The settle carries its own guards (no real ready task, no
@@ -1313,10 +1323,11 @@ class AgentWorkerDaemon:
                 )
                 self._engagement_poll_interval[engagement_id] = (
                     self._FINISHED_ENGAGEMENT_RECHECK_INTERVAL
-                    if clean
+                    if clean and retired
                     else self._ENGAGEMENT_IDLE_POLL_INTERVAL
                 )
             else:
+                retired = False
                 had_work = self._engagement_has_active_work(engagement_id, poll_tasks)
                 phase = str(row.get("current_phase") or "")
                 if had_work or phase in _ACTIVE_PHASES:
@@ -1333,7 +1344,9 @@ class AgentWorkerDaemon:
                 failed_count=self._state_value("failed_count") + sum(item.failed_count for item in summaries),
             )
             with self._graph_advance_lock:
-                if not structurally_finished:
+                # A run the ledger still owes obligations cannot retire, so it keeps being
+                # driven: the graph is what opens the prove/verify work for them.
+                if not retired:
                     # Reuse the poll client so graph continuation goes through
                     # the same configured HTTP boundary (and is testable with a
                     # fake client). A separate client here previously bypassed
@@ -2624,6 +2637,31 @@ class AgentWorkerDaemon:
         if not isinstance(summary, Mapping):
             return 0, "obligations_unreadable:no_summary"
         return int(summary.get("open_obligation_count") or 0), ""
+
+    def _ledger_owes_work(self, client: Any, engagement_id: str) -> bool:
+        """True when the obligation ledger still owes conclusions for this engagement.
+
+        This is the authority on "is this run finished" -- the same projection the console
+        and the acceptance readings use.  An unreadable ledger answers ``False``: a reading
+        nobody can take must not be the reason a pool never retires.
+        """
+
+        return self._open_obligation_count(client, engagement_id)[0] > 0
+
+    def _engagement_may_retire(
+        self, *, structurally_finished: bool, ledger_owes_work: bool
+    ) -> bool:
+        """Whether nothing more will be driven for this engagement.
+
+        Both halves are required.  "Structurally finished" describes the runtime snapshot
+        (every Host run terminal, the graph at its terminal role); it says nothing about the
+        work.  Retiring on it alone leaves obligations nobody will ever drive -- measured on
+        r25 (2026-09-20): the pool stayed enabled with 12 open obligations, re-read them on
+        every poll, and the daemon logged "the pool keeps driving" while driving nothing,
+        because the structurally-finished branch is also the branch that skips the graph.
+        """
+
+        return bool(structurally_finished) and not ledger_owes_work
 
     def _settle_completed_engagement_pool(
         self,

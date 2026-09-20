@@ -131,3 +131,41 @@ def test_a_prompt_without_a_transcript_says_nothing_about_one() -> None:
     prompt = obligation_experiment_prompt(unit="http://h/item", claim_class="sqli")
 
     assert "already tried" not in prompt
+
+
+def test_the_proof_prompt_carries_the_judge_s_verdict_on_the_last_evidence() -> None:
+    """r25 (2026-09-20): the judge's named gap never reached the role that does the work.
+
+    ``_previous_verdict_for_obligation`` already existed and its own docstring says a retry
+    asked blind gets the same answer -- but it was handed only to the *judge*, never to the
+    proof loop.  So one obligation collected 15 experiments and three identical verdicts,
+    and 10 of the run's 13 graph advances ended at ``decide`` with nothing decided.  The
+    judge's ``missing`` list is the most specific instruction the model can be given; it has
+    to travel to the next proof turn.
+    """
+
+    prompt = obligation_experiment_prompt(
+        unit="http://h/login.php",
+        claim_class="default_credentials",
+        session_state="session_present",
+        transcript=[{"turn": 1, "action": "request", "status": 200}],
+        judge_verdict={
+            "status": "inconclusive",
+            "missing": ["a recorded login attempt (POST of username/password)"],
+            "reason": "no credential pair was ever submitted",
+        },
+    )
+
+    assert "already been judged" in prompt
+    assert "inconclusive" in prompt
+    assert "a recorded login attempt (POST of username/password)" in prompt
+    assert "The same observation will be judged the same way" in prompt
+    assert "Do not repeat the request" in prompt
+    # The repair is still the model's to choose: this is an instruction, not a gate.
+    assert "`conclude`" in prompt
+
+
+def test_a_first_proof_turn_is_not_told_about_a_verdict_that_does_not_exist() -> None:
+    prompt = obligation_experiment_prompt(unit="http://h/item", claim_class="sqli")
+
+    assert "already been judged" not in prompt

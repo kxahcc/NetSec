@@ -491,3 +491,64 @@ def test_an_undrivable_closure_task_is_named_instead_of_left_pending() -> None:
     daemon._last_pool_policy["eng-14"] = (True, False, 0.0)
     daemon._watch_undrivable_closure_tasks(client, engagement_id="eng-14", tasks=tasks)
     assert len(client.posts) == 3
+
+
+class _ObligationClient(_RecordingClient):
+    """A client whose obligation projection reports a fixed open count."""
+
+    def __init__(self, open_obligations: int, *, unreadable: bool = False) -> None:
+        super().__init__()
+        self._open = open_obligations
+        self._unreadable = unreadable
+
+    def get_json(self, path: str) -> dict[str, object]:
+        if self._unreadable:
+            raise RuntimeError("control plane unreachable")
+        if path.endswith("/obligations"):
+            return {"summary": {"open_obligation_count": self._open}}
+        return {}
+
+
+def test_a_run_the_ledger_still_owes_cannot_retire() -> None:
+    """r25 (2026-09-20): a structurally finished run is not a finished run.
+
+    The pool stayed enabled with 12 open obligations and re-read them on every poll while
+    the daemon logged "the pool keeps driving" and drove nothing -- because the
+    structurally-finished branch is also the branch that skips the graph, so the one driver
+    that could open their prove/verify work was switched off by the reading that said the
+    snapshot was terminal.
+    """
+
+    daemon = _daemon()
+
+    assert daemon._ledger_owes_work(_ObligationClient(12), "eng-r25") is True
+    assert daemon._ledger_owes_work(_ObligationClient(0), "eng-clean") is False
+    # A reading nobody can take must not be the reason a pool never retires.
+    assert daemon._ledger_owes_work(_ObligationClient(0, unreadable=True), "eng-x") is False
+
+    # Both halves are required: the snapshot alone, or a clean ledger alone, is not enough.
+    assert daemon._engagement_may_retire(
+        structurally_finished=True, ledger_owes_work=False
+    ) is True
+    assert daemon._engagement_may_retire(
+        structurally_finished=True, ledger_owes_work=True
+    ) is False
+    assert daemon._engagement_may_retire(
+        structurally_finished=False, ledger_owes_work=False
+    ) is False
+
+
+def test_the_retire_rule_is_the_only_thing_that_stops_the_graph() -> None:
+    """The two call sites read the same rule, so a fix cannot land in one and not the other."""
+
+    import inspect
+
+    from netsec_control_plane import agent_worker_daemon
+
+    source = inspect.getsource(agent_worker_daemon.AgentWorkerDaemon._process_engagement_once)
+
+    assert "if not retired:" in source, "the graph must advance whenever the run cannot retire"
+    assert "ledger_owes_work = self._ledger_owes_work(" in source
+    assert "not structurally_finished" not in source, (
+        "the snapshot alone must not decide whether the graph is driven"
+    )

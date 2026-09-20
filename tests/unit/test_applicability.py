@@ -335,10 +335,11 @@ def test_a_turn_that_ignores_the_asked_applicability_units_leaves_a_named_gap() 
     read the same source.
 
     The omission is a *reading*, not a failed contract.  r25 (2026-09-20) made it a
-    hard one: the Stage-1 Web surface turn answered its own contract and was deferred
-    nine times for the one missing field, each retry a model call forbidden from
-    gathering anything.  The units stay counted as unreviewed, which is what the
-    coverage reading already publishes.
+    hard one: 9 turns carried that blocker for the one missing field -- 7 of them the
+    Stage-1 Web surface task, which had answered its own contract -- and each retry was a
+    model call forbidden from gathering anything.  The units stay counted as unreviewed,
+    which is what the coverage reading (`unreviewed_unit_count` and the unit list beside
+    it) already publishes.
     """
 
     from netsec_control_plane.runner_helpers import _normalize_final_agent_response
@@ -368,9 +369,10 @@ def test_a_turn_that_ignores_the_asked_applicability_units_leaves_a_named_gap() 
     assert "applicability_records_missing" not in (
         ignored["failure_attribution"].get("blockers") or []
     )
-    gap = ignored["metadata"]["applicability_gap"]
-    assert gap["unreviewed_unit_count"] == 2
-    assert gap["reason"] == "no_applicability_records_in_turn"
+    assert "applicability_gap" not in ignored["metadata"], (
+        "the unreviewed count is already published by the coverage reading; a second "
+        "per-turn copy would be a field with no reader"
+    )
 
     answered = _normalize_final_agent_response(
         {

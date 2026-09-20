@@ -5990,33 +5990,20 @@ def _normalize_final_agent_response(
     # in the coverage reading the console and the acceptance pack both show; making it
     # also a hard failure is the platform substituting its own gate for work the model may
     # simply have had a reason not to do.
-    coverage = _coverage_gaps_from_task(task)
-    unreviewed_units = coverage.get("unreviewed_units") if isinstance(coverage, dict) else None
-    # Applicability is the *category decider's* deliverable:
-    # the turn that decides which classes a unit can carry.  Asking every host
-    # node for the records made the same gap fail 60 contract retries in r20 and
-    # still produced nothing, because the proof-loop turns are not where classes
-    # are decided.  Non-owner turns keep the guidance (it is useful context) but
-    # are not deferred for it; the unreviewed count stays the honest reading.
-    applicability_owner = (
-        str(task.get("worker_kind") or "") in {"web_surface", "safe_validation", "attack_correlator"}
-        or node_id in {"web_attack_channel_review", "asm_depth_assessment", "web_surface_assessment"}
-    )
-    if (
-        applicability_owner
-        and isinstance(unreviewed_units, list)
-        and unreviewed_units
-        and not metadata.get("applicability_records")
-    ):
-        # The honest reading: this turn decided no classes for the units it was shown.
-        # Kept as metadata so the console can count it, and deliberately *not* written
-        # into the blockers -- a blocker means the turn failed, and this turn may have
-        # succeeded at everything else it was asked to do.
-        metadata["applicability_gap"] = {
-            "schema_version": "netsec.applicability_gap/1",
-            "unreviewed_unit_count": len(unreviewed_units),
-            "reason": "no_applicability_records_in_turn",
-        }
+    # Applicability: the prompt asks the category decider to judge the units nobody has
+    # judged, and the answer is optional.  There is deliberately nothing here.
+    #
+    # It used to defer the whole turn (``applicability_records_missing`` ->
+    # structured_output_invalid retry).  Measured on r25 (2026-09-20): 9 turns carried that
+    # blocker -- 7 of them the Stage-1 Web surface task, which had answered its own contract
+    # and written its assessment, and 2 the host stage run agent.  Each retry is a model
+    # call whose only permitted work is re-emitting JSON
+    # (``contract_repair_allow_tools=False``), so the turn's findings were replaced by a
+    # correction pass that could not gather anything.  A judgement nobody wrote is already
+    # counted, by name, in the coverage reading (``unreviewed_unit_count`` and the unit
+    # list beside it) that the console and the acceptance pack both publish; a second,
+    # per-turn copy of that count would be one more field with no reader, which is its own
+    # kind of lie about what the platform knows.
     failure_blockers = _strings(state.failure_attribution.get("blockers"))
     if not state.blocker and failure_blockers:
         state.blocker = failure_blockers[0]

@@ -1355,6 +1355,19 @@ def _prove_obligation_by_experiment(
     from .obligation_prove import record_experiment, run_prove_loop
     from .web_login_service import run_form_login
 
+    # What the judge said about the last evidence this obligation produced.  Without it the
+    # proof loop was asked blind the second time: it saw its own transcript, but not the
+    # verdict that came back, so nothing told it that repeating the same request would get
+    # the same answer.  Measured on r25 (2026-09-20): one obligation collected 15
+    # experiments and three identical verdicts, and 10 of the run's 13 graph advances ended
+    # at ``decide`` with nothing decided.  The judge's own named gap is the most specific
+    # instruction the model can be given, so it travels with the obligation.
+    previous_verdict = _previous_verdict_for_obligation(
+        tuple(store.list_events(engagement_id)), str(obligation.get("obligation_id") or "")
+    )
+    if previous_verdict:
+        obligation = {**dict(obligation), "judge_verdict": previous_verdict}
+
     session = _session_for_obligation_unit(
         store=store,
         engagement_id=engagement_id,

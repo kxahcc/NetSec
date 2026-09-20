@@ -14867,6 +14867,7 @@ def _build_llm_obligation_experiment_from_model_config(
             transcript=obligation.get("transcript"),
             previous_answer=obligation.get("previous_answer"),
             validation_error=str(obligation.get("validation_error") or ""),
+            judge_verdict=obligation.get("judge_verdict"),
         )
         try:
             payload = base_router(prompt, schema_hint) or {}
@@ -14885,6 +14886,7 @@ def obligation_experiment_prompt(
     transcript: Any = None,
     previous_answer: Any = None,
     validation_error: str = "",
+    judge_verdict: Any = None,
 ) -> str:
     """The prompt for one step of the proof loop, including everything tried so far.
 
@@ -14972,6 +14974,26 @@ def obligation_experiment_prompt(
                 + json.dumps(previous_answer, ensure_ascii=False, sort_keys=True, default=str),
                 "Answer again, and make sure the answer carries a path or url on the "
                 "unit's own origin.",
+            ]
+        )
+    if judge_verdict:
+        # The judge looked at the evidence this obligation already produced.  Its answer and
+        # its named gap are the most specific instruction available, and a proof loop that
+        # does not see them can only repeat itself: r25 (2026-09-20) ran 15 experiments on
+        # one obligation and collected the same inconclusive verdict three times, because
+        # nothing ever told the model that its last observation had been judged and what the
+        # judge still needed.
+        parts.extend(
+            [
+                "",
+                "Your last evidence for this obligation has already been judged.",
+                "verdict: "
+                + json.dumps(judge_verdict, ensure_ascii=False, sort_keys=True, default=str),
+                "The same observation will be judged the same way. Do not repeat the request "
+                "that produced it: either run something that shows the class's own effect "
+                "differently (another parameter, another input point, the authenticated "
+                "variant, a differential against a baseline), or `conclude` and say what this "
+                "unit still needs -- the judge's named gap is the list of what is missing.",
             ]
         )
     return "\n".join(parts) + "\n"
@@ -15103,6 +15125,10 @@ def obligation_verdict_prompt(
             "  `other:<your name for the mechanism>` and say in `reason` why that mechanism",
             "  proves this class on this unit. Naming your own mechanism is allowed; the",
             "  point is that the name has to be checkable by whoever reads the verdict.",
+            "- Some classes have their own burden of proof, and the platform applies it to the",
+            "  shape you name -- so pick the shape that describes the evidence you actually",
+            "  have. If it does not carry this class, the answer comes back naming the shapes",
+            "  that would: change the evidence, not the word.",
         ]
     )
     if previous_answer is not None or validation_error:
