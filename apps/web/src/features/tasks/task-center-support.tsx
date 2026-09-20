@@ -2,6 +2,7 @@ import { BranchesOutlined, MessageOutlined, PauseOutlined, PlayCircleOutlined } 
 import { Button, Space } from "antd";
 
 import type { WorkspaceId } from "../../product/workspaces";
+import { TASK_NEXT_ACTION_CODE_KEYS } from "../../product/task-messages";
 import { formatTimestamp } from "../../product/time-format";
 import type { AgentRuntimeSnapshot, AgentRuntimeTask } from "../../types";
 import { compact } from "../../ui-format";
@@ -312,6 +313,9 @@ export function runtimeNextActionLabel(value: string | undefined, L: (keyOrZh: s
     poc_strategy_selection: "generated.selectPocStrategy",
     host_high_risk_gate: "generated.waitingForHighRiskApproval",
     command_primitive: "generated.validateCommandPrimitive",
+    // Task records publish the same next-action codes as the flow does (ledger C.150
+    // domain D1); the words live in product/task-messages.ts.
+    ...TASK_NEXT_ACTION_CODE_KEYS,
   };
   if (known[normalized]) return L(known[normalized]);
   if (normalized.includes("ownership/risk") || normalized.includes("approve in-scope assets")) {

@@ -1,5 +1,6 @@
 import type { ConversationTurnView } from "./agent-conversation-turns";
 import { FLOW_RECOMMENDATION_KEYS } from "../product/flow-messages";
+import { TASK_NEXT_ACTION_CODE_KEYS } from "../product/task-messages";
 import { formatTimestamp } from "../product/time-format";
 
 export function numberField(payload: Record<string, unknown>, ...keys: string[]): number {
@@ -589,6 +590,12 @@ export function decisionSpaceLabel(value: string, L: (keyOrZh: string, params?: 
 }
 
 export function nextActionLabel(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  // Code -> phrase key.  Two producers publish codes into this one field: the project flow and
+  // the task records (ledger C.150 domains D1); every next-action renderer reads them here.
+  const codeKeys: Record<string, string> = {
+    ...FLOW_RECOMMENDATION_KEYS,
+    ...TASK_NEXT_ACTION_CODE_KEYS,
+  };
   const labels: Record<string, string> = {
     "operator_intake:commit": L("generated.confirmAndCreateTask"),
     "passive-discovery:run": L("generated.runAssetDiscovery"),
@@ -596,13 +603,17 @@ export function nextActionLabel(value: string, L: (keyOrZh: string, params?: Rec
     "web-surface:probe": L("generated.runWebSafeProbe"),
     "handoffs:preview": L("generated.previewHostHandoff"),
     "host-runs:prepare": L("generated.prepareHostRun"),
-    // The flow projection publishes recommendation codes; their words live in
-    // product/flow-messages.ts, and this map is where every next-action renderer reads them.
-    ...Object.fromEntries(
-      Object.entries(FLOW_RECOMMENDATION_KEYS).map(([code, key]) => [code, L(key)]),
-    ),
+    ...Object.fromEntries(Object.entries(codeKeys).map(([code, key]) => [code, L(key)])),
   };
   if (labels[value]) return labels[value];
+  // A code may carry a fact its words need, written after a colon the way the flow's blockers
+  // do (`monitor_host_run:host_run_x`): the head picks the phrase, the tail is the value.
+  const [head, ...detail] = String(value || "").split(":");
+  const headKey = codeKeys[head];
+  if (detail.length && headKey) {
+    const rest = detail.join(":").trim();
+    return rest ? L(headKey, { value1: rest }) : L(headKey);
+  }
   const normalized = cleanText(value).toLowerCase();
   if (normalized.includes("wait for passive discovery") && normalized.includes("ownership analysis")) {
     return L("conversation.stage1.waitDiscovery");

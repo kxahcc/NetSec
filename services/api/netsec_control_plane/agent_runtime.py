@@ -16,6 +16,11 @@ from .mission_identity import graph_run_id_for, mission_id_for, runtime_conversa
 
 _MISSING = object()
 
+#: The step a derived task reports when the flow has no recommendation of its own.  It is a code
+#: the console phrases, not a platform-written sentence (ledger C.150 domain D1); the model gets
+#: a stable identifier, and the operator gets words in the language they picked.
+DEFAULT_TASK_NEXT_ACTION = "continue_current_phase"
+
 
 AgentRuntimeRole = Literal[
     "supervisor",
@@ -749,7 +754,9 @@ def task_from_create_request(
         context_fingerprint=request.context_fingerprint,
         session_id=session_id,
         priority=request.priority,
-        next_action="Schedule this task when dependencies, scope, and resource budget are ready.",
+        # A task's next step is a code the console phrases, not a sentence: the model gets a
+        # stable identifier to reason about and the operator gets words in their own language.
+        next_action="await_dependencies_and_budget",
         metadata={
             "execution_owner": "agent_worker",
             **(
@@ -2035,7 +2042,7 @@ def _default_workers(
             owns_attack_tools=False,
             input_contract="Operator intent + FlowState + RuntimeSnapshot",
             output_contract="AgentRuntimeTask routing + user confirmation requests",
-            next_action="Route the engagement through Web/ASM, approval, Host handoff, and evidence/report convergence.",
+            next_action="route_engagement_through_stages",
         ),
         AgentRuntimeWorkerDescriptor(
             worker_id=_task_id("worker", "web", "passive", engagement_id),
@@ -2051,7 +2058,7 @@ def _default_workers(
             target_asset_ids=candidate_ids,
             input_contract="Domain/CIDR/ASN roots + ScopePolicySnapshot",
             output_contract="candidate Asset records + source references + boundary hints",
-            next_action="Run or refresh passive discovery when candidate coverage is thin.",
+            next_action="run_passive_discovery_or_ingest_candidates",
         ),
         AgentRuntimeWorkerDescriptor(
             worker_id=_task_id("worker", "web", "dns_ownership", engagement_id),
@@ -2071,7 +2078,7 @@ def _default_workers(
             target_asset_ids=(*candidate_ids, *approved_ids),
             input_contract="candidate assets + DNS/cert/CDN/WAF/cloud signals",
             output_contract="ownership confidence + scope confirmation cards",
-            next_action="Present ownership/scope confidence before active target-facing probes.",
+            next_action="review_ownership_before_active_probes",
         ),
         AgentRuntimeWorkerDescriptor(
             worker_id=_task_id("worker", "web", "surface", engagement_id),
@@ -2083,7 +2090,7 @@ def _default_workers(
             target_asset_ids=web_missing_ids or web_candidate_ids,
             input_contract="approved assets + quotas + tool catalog",
             output_contract="WebSurface + service observations + evidence refs",
-            next_action="Probe approved Web/domain assets for HTTP/Web/API/admin/login/exposure surface when the Supervisor selects the Web path.",
+            next_action="probe_unmeasured_assets",
         ),
         AgentRuntimeWorkerDescriptor(
             worker_id=_task_id("worker", "web", "safe_validation", engagement_id),
@@ -2095,7 +2102,7 @@ def _default_workers(
             target_asset_ids=assessed_ids,
             input_contract="WebSurface + technology/WAF context + safe template policy",
             output_contract="candidate findings capped at Stage 1/L3-pre evidence",
-            next_action="Keep Web findings as candidates until Host handoff or stronger target-bound proof.",
+            next_action="keep_web_findings_as_candidates",
         ),
         AgentRuntimeWorkerDescriptor(
             worker_id=_task_id("worker", "host", "handoff", engagement_id),
@@ -2107,7 +2114,7 @@ def _default_workers(
             target_asset_ids=host_ready_ids,
             input_contract="approved Stage2-ready assets + model/tool/runtime profile",
             output_contract="PentestHandoff preview + isolated HostRunRecord preparation",
-            next_action="Prepare direct Host or Web-covered target handoff when the Supervisor selects Stage 2.",
+            next_action="preview_handoff_and_prepare_host_runs",
         ),
         *(
             AgentRuntimeWorkerDescriptor(
@@ -2134,7 +2141,7 @@ def _default_workers(
             owns_attack_tools=False,
             input_contract="query metadata + scope-safe online/knowledge policy",
             output_contract="cited KnowledgeSearchHit records",
-            next_action="Retrieve cited knowledge and avoid injecting uncited raw web content into executable commands.",
+            next_action="retrieve_cited_knowledge",
         ),
         AgentRuntimeWorkerDescriptor(
             worker_id=_task_id("worker", "skill", "loader", engagement_id),
@@ -2145,7 +2152,7 @@ def _default_workers(
             owns_attack_tools=False,
             input_contract="technology/service/vulnerability context + success level",
             output_contract="approved Skill recommendations or reviewed draft",
-            next_action="Recommend approved Skills before execution; distill successful evidence-backed paths after runs.",
+            next_action="recommend_skills_and_distill",
         ),
         AgentRuntimeWorkerDescriptor(
             worker_id=_task_id("worker", "evidence", "judge", engagement_id),
@@ -2156,7 +2163,7 @@ def _default_workers(
             owns_attack_tools=False,
             input_contract="evidence refs + raw artifact pointers + claimed level",
             output_contract="stage/confidence judgement + report-ready evidence binding",
-            next_action="Keep attempted, candidate, vulnerability, command primitive, L4 and L5 claims distinct.",
+            next_action="keep_claim_levels_distinct",
         ),
     )
 
@@ -2213,7 +2220,7 @@ def _derived_tasks(
             session_id=root_session_id,
             context_fingerprint=_context_hash(context_window),
             priority=100,
-            next_action=str((flow.get("recommended_actions") or ["Continue according to current phase."])[0]),
+            next_action=str((flow.get("recommended_actions") or [DEFAULT_TASK_NEXT_ACTION])[0]),
             metadata={"source": "derived_projection", "execution_owner": "projection_only"},
         )
     ]
@@ -2953,7 +2960,7 @@ def _context_worker_plan(
                 target_asset_ids=target_asset_ids,
                 input_contract="approved assets + context pack + safe probe profile",
                 output_contract="WebSurface + CandidateFinding + EvidenceReference",
-                next_action="Probe and classify Web/API/admin/login/exposure surface without destructive validation.",
+                next_action="probe_web_surface_safely",
             ),
             AgentRuntimeWorkerDescriptor(
                 worker_id=_task_id("context_worker", "web", "validation", engagement_id),
@@ -2965,7 +2972,7 @@ def _context_worker_plan(
                 target_asset_ids=target_asset_ids,
                 input_contract="WebSurface + technology/WAF hints + safe templates",
                 output_contract="candidate Web findings only",
-                next_action="Use safe templates and evidence refs; hand off high-risk ideas to Host.",
+                next_action="use_safe_templates_and_hand_off",
             ),
         )
     if agent_role == "host_pentest":
@@ -2980,8 +2987,8 @@ def _context_worker_plan(
                 target_asset_ids=target_asset_ids,
                 host_run_id=host_run_id,
                 input_contract="PentestHandoff + V2 context + native Tool Runtime catalog",
-                    output_contract="Unified Host checkpoint/evidence sync + proof-layer transitions",
-                next_action="Continue evidence-driven proof loop with tool catalog, Skills, Knowledge and budget controls.",
+                output_contract="Unified Host checkpoint/evidence sync + proof-layer transitions",
+                next_action="continue_evidence_driven_proof_loop",
             ),
         )
     return (
@@ -2995,7 +3002,7 @@ def _context_worker_plan(
             target_asset_ids=target_asset_ids,
             input_contract="operator goal + flow state + runtime board",
             output_contract="task routing + user confirmations + handoff decisions",
-            next_action="Route the next phase and ask for user choice only at material gates.",
+            next_action="route_next_phase_ask_at_gates",
         ),
     )
 
@@ -3268,17 +3275,24 @@ def _host_worker_status(run: Any) -> AgentRuntimeTaskStatus:
 
 
 def _host_worker_next_action(run: Any) -> str:
+    """The next step for a Host-run-backed task, as a code the console phrases.
+
+    The run id travels after a colon -- the same shape the flow's blockers already use
+    (`snapshot_check_failed:reason`) -- so the console can name the run itself instead of the
+    platform narrating it in English (ledger C.150 domain D1).
+    """
+
     status = str(getattr(_field(run, "status"), "value", _field(run, "status", "")) or "")
     run_id = str(_field(run, "run_id") or "")
     if status == "prepared":
-        return f"Keep Host Mission {run_id} scheduled while the shared Agent runtime activates or resumes it automatically."
+        return f"keep_scheduled_host_mission:{run_id}"
     if status == "running":
-        return f"Monitor Host run {run_id}, sync evidence, and keep high-risk gates serial."
+        return f"monitor_host_run:{run_id}"
     if status == "succeeded":
-        return f"Sync and judge evidence from Host run {run_id}; distill approved Skills if the path succeeded."
+        return f"sync_host_run_evidence:{run_id}"
     if status in {"failed", "cancelled"}:
-        return f"Inspect recovery/checkpoints for Host run {run_id} and create a resume branch if useful."
-    return f"Prepare or refresh Host run {run_id}."
+        return f"inspect_host_run_recovery:{run_id}"
+    return f"prepare_host_run:{run_id}"
 
 
 def _role_profile(role_profiles: tuple[Any, ...], role: str) -> Any | None:

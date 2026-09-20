@@ -1,0 +1,173 @@
+"""A task's next step is a code the console phrases, not a sentence the platform writes.
+
+`AgentRuntimeTask.next_action` used to carry platform-authored English prose ("Schedule this
+task when dependencies, scope, and resource budget are ready.").  The console rendered that
+string verbatim, so a Chinese screen showed English, and the same field also carries the
+*model's* own next step -- which must stay exactly as the model wrote it, because it is the
+record of what the model decided.  Two kinds of value in one field is what made the console's
+substring rules necessary and always incomplete (ledger C.150, domain D1).
+
+The platform's own values are codes now.  This guard reads the literals the task producers
+assign to `next_action` and fails when one is neither a code nor named in the console
+vocabulary -- a code with no phrase would reach the operator as the code itself.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PRODUCERS = (
+    REPO_ROOT / "services" / "api" / "netsec_control_plane" / "agent_runtime.py",
+)
+CONSOLE_TABLES = (
+    REPO_ROOT / "apps" / "web" / "src" / "product" / "task-messages.ts",
+    REPO_ROOT / "apps" / "web" / "src" / "product" / "flow-messages.ts",
+)
+FIELD = "next_action"
+#: A module constant whose name ends like this carries a fallback code the producers use.
+CONSTANT_SUFFIX = "_NEXT_ACTION"
+#: A function that returns this field's value from a conditional table.
+FUNCTIONS = ("_host_worker_next_action",)
+#: The shape a platform-authored value has: a lowercase identifier, never a sentence.
+CODE = re.compile(r"^[a-z][a-z0-9_]*$")
+PROSE = re.compile(r"[A-Za-z][A-Za-z'-]*(?:\s+[A-Za-z][A-Za-z'-]*){3,}")
+
+
+def _literal_next_actions(path: Path) -> list[str]:
+    """Every *literal* value assigned to the field (dynamic expressions are skipped)."""
+
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    values: list[str] = []
+    for node in ast.walk(tree):
+        candidates: list[ast.AST] = []
+        if isinstance(node, ast.keyword) and node.arg == FIELD:
+            candidates.append(node.value)
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant):
+                    if target.slice.value == FIELD:
+                        candidates.append(node.value)
+                elif isinstance(target, ast.Name) and target.id == FIELD:
+                    candidates.append(node.value)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            if node.target.id == FIELD and node.value is not None:
+                candidates.append(node.value)
+        for candidate in candidates:
+            if isinstance(candidate, ast.Constant) and isinstance(candidate.value, str):
+                values.append(candidate.value)
+    # Pydantic field defaults (`next_action: str = ""`) are not published values.
+    return [value for value in values if value]
+
+
+def _constant_next_actions(path: Path) -> list[str]:
+    """Module constants the producers read as fallbacks (`DEFAULT_TASK_NEXT_ACTION`)."""
+
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    values: list[str] = []
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+        elif isinstance(node, ast.AnnAssign):
+            target = node.target
+        else:
+            continue
+        if not isinstance(target, ast.Name) or not target.id.endswith(CONSTANT_SUFFIX):
+            continue
+        value = node.value
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            values.append(value.value)
+    return values
+
+
+def _function_next_actions(path: Path) -> list[str]:
+    """The heads the Host-run table returns, each written ``code:run_id``."""
+
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    heads: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef) or node.name not in FUNCTIONS:
+            continue
+        for child in ast.walk(node):
+            if not isinstance(child, ast.Return) or child.value is None:
+                continue
+            for literal in ast.walk(child.value):
+                if isinstance(literal, ast.Constant) and isinstance(literal.value, str):
+                    heads.append(literal.value)
+                elif isinstance(literal, ast.JoinedStr):
+                    for part in literal.values:
+                        if isinstance(part, ast.Constant) and isinstance(part.value, str):
+                            heads.append(part.value)
+    # A ``code:run_id`` return contributes its head; the run id is a value, not vocabulary.
+    return [head.split(":")[0] for head in heads if head]
+
+
+def _assigned_codes() -> set[str]:
+    codes: set[str] = set()
+    for path in PRODUCERS:
+        codes |= set(_literal_next_actions(path))
+        codes |= set(_constant_next_actions(path))
+        codes |= set(_function_next_actions(path))
+    return codes
+
+
+def _prose_offenders() -> list[str]:
+    offenders: list[str] = []
+    for path in PRODUCERS:
+        values = _literal_next_actions(path) + _constant_next_actions(path)
+        offenders.extend(value for value in values if not CODE.match(value))
+        offenders.extend(head for head in _function_next_actions(path) if not CODE.match(head))
+    return sorted(offenders)
+
+
+#: A vocabulary entry: a two-space-indented `code: "phrase.key"` inside a table.
+_ENTRY = re.compile(r"^  ([a-z0-9_]+): \"", re.M)
+
+
+def _table_codes(path: Path) -> set[str]:
+    return set(_ENTRY.findall(path.read_text(encoding="utf-8")))
+
+
+def _named_codes() -> set[str]:
+    codes: set[str] = set()
+    for path in CONSOLE_TABLES:
+        codes |= _table_codes(path)
+    return codes
+
+
+def test_the_task_producers_publish_codes_not_sentences() -> None:
+    offenders = _prose_offenders()
+    assert offenders == [], (
+        "these next_action values are sentences, not codes: " + "; ".join(offenders)
+    )
+
+
+def test_every_published_code_is_named() -> None:
+    published = _assigned_codes()
+    assert len(published) >= 10, f"read only {len(published)} code(s); the guard is vacuous"
+    missing = sorted(published - _named_codes())
+    assert missing == [], (
+        "a task's next_action can publish these codes and the console has no phrase for them: "
+        + ", ".join(missing)
+    )
+
+
+def test_the_task_table_has_no_orphan_codes() -> None:
+    """A phrase nothing publishes is a second source for a fact that no longer exists."""
+
+    named = _table_codes(CONSOLE_TABLES[0])
+    assert named, "the task vocabulary is empty; the guard is vacuous"
+    orphans = sorted(named - _assigned_codes())
+    assert orphans == [], (
+        "product/task-messages.ts names codes no producer publishes: " + ", ".join(orphans)
+    )
+
+
+def test_the_guard_is_not_vacuous() -> None:
+    published = _assigned_codes()
+    assert "continue_current_phase" in published
+    assert "continue_current_phase" in _named_codes()
+    # ...and the prose detector really does flag the shape this replaced.
+    assert PROSE.search("Schedule this task when dependencies, scope and budget are ready.")
