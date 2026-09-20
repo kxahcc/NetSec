@@ -277,6 +277,23 @@ export function settingsActionLabel(value: string, L: Localizer) {
   const code = String(value || "").trim().toLowerCase();
   const codeKey = SETTINGS_ACTION_LABELS[code];
   if (codeKey) return L(codeKey);
+  // A code may carry detail after a colon, and the detail may be several facts (`|`-separated)
+  // or even another code the console knows words for -- a readiness line like
+  // `readiness_model_provider_status:...|readiness_model_key_ready|DEEPSEEK_API_KEY` says the
+  // inner code's phrase, not the code (ledger C.177).  One level, by construction.
+  const [head, ...rest] = String(value || "").split(":");
+  const headKey = SETTINGS_ACTION_LABELS[head.trim().toLowerCase()];
+  if (headKey) {
+    const detail = rest.join(":").trim();
+    if (!detail) return L(headKey);
+    const params: Record<string, string> = {};
+    detail.split("|").forEach((part, index) => {
+      const piece = part.trim();
+      const nestedKey = SETTINGS_ACTION_LABELS[piece.toLowerCase()];
+      params[`value${index + 1}`] = nestedKey ? L(nestedKey) : piece;
+    });
+    return L(headKey, params);
+  }
   // The system-status recommendations and the readiness remediations are codes now (see the
   // table above and `check-settings-actions.mjs`), so their sentence rules are gone rather
   // than kept as a second way to say the same thing.  What remains below is runtime-config

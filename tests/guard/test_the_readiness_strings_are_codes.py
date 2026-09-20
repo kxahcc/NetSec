@@ -16,9 +16,15 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 READINESS = REPO_ROOT / "services" / "api" / "netsec_control_plane" / "readiness.py"
 CODE = re.compile(r"^[a-z][a-z0-9_]*$")
-TUPLE_NAMES = ("READINESS_REMEDIATION_CODES", "READINESS_SUMMARY_CODES")
+TUPLE_NAMES = (
+    "READINESS_REMEDIATION_CODES",
+    "READINESS_SUMMARY_CODES",
+    "READINESS_TITLE_CODES",
+)
 CHECK_FUNCTION = "_check"
 SUMMARY_INDEX = 3
+TITLE_INDEX = 1
+CATEGORY_FUNCTION = "_category"
 
 
 def _value_codes(node: ast.AST) -> list[str]:
@@ -78,7 +84,12 @@ def _published() -> list[tuple[str, int, str]]:
         if not isinstance(node, ast.Call):
             continue
         func = node.func
-        if not (isinstance(func, ast.Name) and func.id == CHECK_FUNCTION):
+        if not isinstance(func, ast.Name):
+            continue
+        if func.id in {CHECK_FUNCTION, CATEGORY_FUNCTION} and len(node.args) > TITLE_INDEX:
+            for code in _value_codes(node.args[TITLE_INDEX]):
+                rows.append(("title", int(node.args[TITLE_INDEX].lineno), code))
+        if func.id != CHECK_FUNCTION:
             continue
         if len(node.args) > SUMMARY_INDEX:
             for code in _value_codes(node.args[SUMMARY_INDEX]):
@@ -120,4 +131,5 @@ def test_both_halves_are_really_covered() -> None:
     rows = _published()
     assert any(field == "summary" for field, _, _ in rows), "no summary value was read"
     assert any(field == "remediation" for field, _, _ in rows), "no remediation value was read"
+    assert any(field == "title" for field, _, _ in rows), "no title value was read"
     assert not CODE.match("Persistent SQL store is configured.")

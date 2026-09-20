@@ -315,7 +315,7 @@ function readinessPhrased(
 ): Record<string, unknown> {
   if (sectionId !== "readiness") return item;
   const phrased: Record<string, unknown> = { ...item };
-  for (const field of ["summary", "remediation"] as const) {
+  for (const field of ["title", "summary", "remediation"] as const) {
     const raw = String(item[field] ?? "").trim();
     if (!raw) continue;
     phrased[field] = settingsActionLabel(raw, L);

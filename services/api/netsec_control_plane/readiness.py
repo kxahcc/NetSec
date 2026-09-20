@@ -89,6 +89,61 @@ READINESS_SUMMARY_CODES: tuple[str, ...] = (
     "readiness_callable_tools_summary",
     "readiness_missing_tools_summary",
     "readiness_no_missing_tools_summary",
+    "readiness_dispatch_decision_ok",
+    "readiness_dispatch_decision_idle",
+    "readiness_dispatch_decision_review",
+    "readiness_dispatch_decision_action_required",
+    "readiness_model_config_invalid",
+    "readiness_model_status_unavailable",
+    "readiness_model_provider_status",
+    "readiness_model_key_ready",
+    "readiness_model_key_missing",
+    "readiness_tool_presence",
+)
+
+#: The titles of the readiness categories and checks: the console words them the same
+#: way, and they are positional arguments too (`_check`/`_category` argument 1).
+READINESS_TITLE_CODES: tuple[str, ...] = (
+    "readiness_title_control_plane_safety",
+    "readiness_title_model_provider",
+    "readiness_title_kali_toolchain",
+    "readiness_title_agent_visible_tool_catalog",
+    "readiness_title_two_stage_engagement_flow",
+    "readiness_title_knowledge_and_skill_substrate",
+    "readiness_title_agent_action_queue",
+    "readiness_title_worker_pool_runners",
+    "readiness_title_worker_pool_dispatch_decision",
+    "readiness_title_evidence_recovery_and_reporting",
+    "readiness_title_loopback_auth_bind_policy",
+    "readiness_title_control_plane_persistence",
+    "readiness_title_provider_and_key_readiness",
+    "readiness_title_role_model_profiles",
+    "readiness_title_passive_discovery_tools",
+    "readiness_title_web_surface_tools",
+    "readiness_title_host_stage_helper_tools",
+    "readiness_title_tool_runtime_discovery_functions",
+    "readiness_title_phase_scoped_callable_tools",
+    "readiness_title_missing_agent_visible_tools",
+    "readiness_title_immutable_scope_snapshot",
+    "readiness_title_asset_discovery_and_approval",
+    "readiness_title_web_domain_surface_coverage",
+    "readiness_title_stage_2_handoff_readiness",
+    "readiness_title_knowledge_catalog",
+    "readiness_title_knowledge_sql_schema",
+    "readiness_title_local_hybrid_retrieval_dependency",
+    "readiness_title_approved_skill_registry",
+    "readiness_title_skill_draft_pipeline",
+    "readiness_title_open_repair_approval_and_retry_actions",
+    "readiness_title_runtime_worker_blocker_actions",
+    "readiness_title_external_runner_heartbeat_visibility",
+    "readiness_title_online_runner_state",
+    "readiness_title_runner_error_state",
+    "readiness_title_latest_safe_worker_dispatch_decision",
+    "readiness_title_dispatch_tool_runtime_repair_cues",
+    "readiness_title_dispatch_knowledge_skill_evidence_context_lanes",
+    "readiness_title_target_bound_evidence_refs",
+    "readiness_title_host_run_recovery_surface",
+    "readiness_title_completed_host_evidence_sync_gap",
 )
 
 import shutil
@@ -238,11 +293,11 @@ def build_readiness_summary(
     categories = (
         _category(
             "control_plane",
-            "Control plane safety",
+            "readiness_title_control_plane_safety",
             (
                 _check(
                     "bind_policy",
-                    "Loopback/auth bind policy",
+                    "readiness_title_loopback_auth_bind_policy",
                     "ok" if safe_bind else "blocked",
                     (
                         (f"readiness_bind_with_auth:{settings.host}:{settings.port}" if settings.auth_enabled else f"readiness_bind_without_auth:{settings.host}:{settings.port}")
@@ -256,7 +311,7 @@ def build_readiness_summary(
                 ),
                 _check(
                     "database_persistence",
-                    "Control-plane persistence",
+                    "readiness_title_control_plane_persistence",
                     "ok" if settings.database_url else "warn",
                     (
                         "readiness_sql_store_configured"
@@ -272,11 +327,11 @@ def build_readiness_summary(
         ),
         _category(
             "model_provider",
-            "Model provider",
+            "readiness_title_model_provider",
             (
                 _check(
                     "model_config",
-                    "Provider and key readiness",
+                    "readiness_title_provider_and_key_readiness",
                     "blocked" if model_provider_error else ("ok" if model_configured else "warn"),
                     _model_summary(model_provider=model_provider, error=model_provider_error),
                     remediation=(
@@ -295,7 +350,7 @@ def build_readiness_summary(
                 ),
                 _check(
                     "role_model_profiles",
-                    "Role model profiles",
+                    "readiness_title_role_model_profiles",
                     "ok" if role_profiles and role_ready_count == role_count else ("warn" if role_profiles else "pending"),
                     (
                         f"readiness_role_profiles_ready:{role_ready_count}/{role_count}"
@@ -325,18 +380,18 @@ def build_readiness_summary(
         ),
         _category(
             "kali_tools",
-            "Kali toolchain",
+            "readiness_title_kali_toolchain",
             (
                 _check(
                     "passive_tools",
-                    "Passive discovery tools",
+                    "readiness_title_passive_discovery_tools",
                     "ok" if _any_present(tool_hints, ("subfinder", "amass")) else "warn",
                     _tool_summary(tool_hints, ("subfinder", "amass")),
                     remediation="readiness_install_discovery_connector",
                 ),
                 _check(
                     "web_surface_tools",
-                    "Web surface tools",
+                    "readiness_title_web_surface_tools",
                     "ok" if not missing_core_tools else "warn",
                     _tool_summary(tool_hints, ("pd-httpx", "tlsx", "wafw00f", "cdncheck", "katana", "nuclei", "naabu", "nmap")),
                     remediation="readiness_install_web_tools",
@@ -344,7 +399,7 @@ def build_readiness_summary(
                 ),
                 _check(
                     "host_tools",
-                    "Host-stage helper tools",
+                    "readiness_title_host_stage_helper_tools",
                     "ok" if _any_present(host_tool_hints, ("msfconsole", "whatweb", "rustscan", "fscan")) else "warn",
                     _tool_summary(host_tool_hints, ("rustscan", "fscan", "masscan", "whatweb", "msfconsole")),
                     remediation="readiness_install_host_helpers",
@@ -353,11 +408,11 @@ def build_readiness_summary(
         ),
         _category(
             "agent_tool_catalog",
-            "Agent-visible tool catalog",
+            "readiness_title_agent_visible_tool_catalog",
             (
                 _check(
                     "tool_runtime_discovery",
-                    "Tool Runtime discovery functions",
+                    "readiness_title_tool_runtime_discovery_functions",
                     "ok" if agent_tool_catalog_check["bootstrap_tool_count"] else "warn",
                     agent_tool_catalog_check["bootstrap_summary"],
                     remediation="readiness_expose_dynamic_tool_routing",
@@ -365,7 +420,7 @@ def build_readiness_summary(
                 ),
                 _check(
                     "phase_tool_envelope",
-                    "Phase-scoped callable tools",
+                    "readiness_title_phase_scoped_callable_tools",
                     "ok" if agent_tool_catalog_check["callable_tool_count"] else "warn",
                     agent_tool_catalog_check["callable_summary"],
                     remediation="readiness_refresh_tool_registry",
@@ -373,7 +428,7 @@ def build_readiness_summary(
                 ),
                 _check(
                     "missing_agent_tools",
-                    "Missing Agent-visible tools",
+                    "readiness_title_missing_agent_visible_tools",
                     "warn" if agent_tool_catalog_check["missing_tool_count"] else "ok",
                     agent_tool_catalog_check["missing_summary"],
                     remediation="readiness_use_tool_catalog_repair_hints",
@@ -383,25 +438,25 @@ def build_readiness_summary(
         ),
         _category(
             "engagement_flow",
-            "Two-stage engagement flow",
+            "readiness_title_two_stage_engagement_flow",
             (
                 _check(
                     "scope_snapshot",
-                    "Immutable scope snapshot",
+                    "readiness_title_immutable_scope_snapshot",
                     "ok",
                     f"readiness_scope_snapshot:{engagement.scope_snapshot.snapshot_id}|{len(engagement.scope_snapshot.allowed_roots)}",
                     metadata={"risk_mode": engagement.scope_snapshot.risk_mode.value},
                 ),
                 _check(
                     "asset_inventory",
-                    "Asset discovery and approval",
+                    "readiness_title_asset_discovery_and_approval",
                     "ok" if approved_assets else ("pending" if assets else "pending"),
                     f"readiness_asset_counts:{len(assets)}|{len(candidate_assets)}|{len(approved_assets)}",
                     remediation="readiness_run_discovery_then_approve",
                 ),
                 _check(
                     "web_surface_coverage",
-                    "Web/domain surface coverage",
+                    "readiness_title_web_domain_surface_coverage",
                     "ok" if approved_assessed else ("pending" if approved_assets else "pending"),
                     (
                         f"readiness_stage2_ready_counts:{len(approved_assessed)}|{len(approved_unassessed)}"
@@ -414,7 +469,7 @@ def build_readiness_summary(
                 ),
                 _check(
                     "stage2_handoff",
-                    "Stage 2 handoff readiness",
+                    "readiness_title_stage_2_handoff_readiness",
                     "ok" if approved_assessed and model_configured else "pending",
                     (
                         "readiness_stage2_targets_ready"
@@ -427,11 +482,11 @@ def build_readiness_summary(
         ),
         _category(
             "knowledge_skills",
-            "Knowledge and Skill substrate",
+            "readiness_title_knowledge_and_skill_substrate",
             (
                 _check(
                     "knowledge_sources",
-                    "Knowledge catalog",
+                    "readiness_title_knowledge_catalog",
                     "ok" if knowledge_source_count else "warn",
                     f"readiness_knowledge_sources:{knowledge_source_count}",
                     remediation="readiness_import_knowledge_sources",
@@ -439,7 +494,7 @@ def build_readiness_summary(
                 ),
                 _check(
                     "knowledge_sql_schema",
-                    "Knowledge SQL schema",
+                    "readiness_title_knowledge_sql_schema",
                     knowledge_schema_check["status"],
                     knowledge_schema_check["summary"],
                     remediation=knowledge_schema_check["remediation"],
@@ -447,7 +502,7 @@ def build_readiness_summary(
                 ),
                 _check(
                     "hybrid_retrieval_dependency",
-                    "Local hybrid retrieval dependency",
+                    "readiness_title_local_hybrid_retrieval_dependency",
                     "ok" if hybrid_retrieval_ready else "warn",
                     (
                         "readiness_reranker_available"
@@ -459,7 +514,7 @@ def build_readiness_summary(
                 ),
                 _check(
                     "approved_skills",
-                    "Approved Skill registry",
+                    "readiness_title_approved_skill_registry",
                     "ok" if approved_skill_count else "pending",
                     f"readiness_skill_counts:{approved_skill_count}|{skill_draft_count}",
                     remediation="readiness_generate_and_approve_skills",
@@ -470,7 +525,7 @@ def build_readiness_summary(
                 ),
                 _check(
                     "skill_drafts",
-                    "Skill draft pipeline",
+                    "readiness_title_skill_draft_pipeline",
                     "ok" if skill_draft_count else "pending",
                     f"readiness_skill_drafts:{skill_draft_count}",
                     remediation="readiness_run_real_probes_then_review_skills",
@@ -479,11 +534,11 @@ def build_readiness_summary(
         ),
         _category(
             "agent_actions",
-            "Agent action queue",
+            "readiness_title_agent_action_queue",
             (
                 _check(
                     "open_agent_actions",
-                    "Open repair, approval and retry actions",
+                    "readiness_title_open_repair_approval_and_retry_actions",
                     "warn" if open_agent_actions else "ok",
                     (
                         f"readiness_agent_actions:{len(open_agent_actions)}|{len(awaiting_user_actions)}|{len(ready_retry_actions)}"
@@ -499,7 +554,7 @@ def build_readiness_summary(
                 ),
                 _check(
                     "runtime_worker_action_queue",
-                    "Runtime worker blocker actions",
+                    "readiness_title_runtime_worker_blocker_actions",
                     "warn" if open_runtime_worker_actions else "ok",
                     (
                         f"readiness_worker_actions_open:{len(open_runtime_worker_actions)}"
@@ -516,11 +571,11 @@ def build_readiness_summary(
         ),
         _category(
             "worker_pool_runners",
-            "Worker pool runners",
+            "readiness_title_worker_pool_runners",
             (
                 _check(
                     "runner_heartbeat_visibility",
-                    "External runner heartbeat visibility",
+                    "readiness_title_external_runner_heartbeat_visibility",
                     "ok" if worker_pool_runners["runner_count"] else "pending",
                     (
                         f"readiness_runners_reported:{worker_pool_runners['runner_count']}"
@@ -534,7 +589,7 @@ def build_readiness_summary(
                 ),
                 _check(
                     "runner_online_state",
-                    "Online runner state",
+                    "readiness_title_online_runner_state",
                     "ok"
                     if worker_pool_runners["online_runner_count"]
                     else ("warn" if worker_pool_runners["runner_count"] else "pending"),
@@ -549,7 +604,7 @@ def build_readiness_summary(
                 ),
                 _check(
                     "runner_error_state",
-                    "Runner error state",
+                    "readiness_title_runner_error_state",
                     "warn" if worker_pool_runners["error_runner_count"] else "ok",
                     (
                         f"readiness_runner_errors:{worker_pool_runners['error_runner_count']}"
@@ -563,11 +618,11 @@ def build_readiness_summary(
         ),
         _category(
             "worker_pool_decision",
-            "Worker pool dispatch decision",
+            "readiness_title_worker_pool_dispatch_decision",
             (
                 _check(
                     "latest_dispatch_decision",
-                    "Latest safe-worker dispatch decision",
+                    "readiness_title_latest_safe_worker_dispatch_decision",
                     _dispatch_decision_status(latest_dispatch_decision),
                     _dispatch_decision_summary(latest_dispatch_decision),
                     remediation=_dispatch_decision_remediation(latest_dispatch_decision),
@@ -575,7 +630,7 @@ def build_readiness_summary(
                 ),
                 _check(
                     "dispatch_missing_tools",
-                    "Dispatch Tool Runtime repair cues",
+                    "readiness_title_dispatch_tool_runtime_repair_cues",
                     "warn" if latest_dispatch_decision["missing_required_tool_ids"] else "ok",
                     (
                         f"readiness_missing_tools:{len(latest_dispatch_decision['missing_required_tool_ids'])}|{', '.join(latest_dispatch_decision['missing_required_tool_ids'][:8])}"
@@ -590,7 +645,7 @@ def build_readiness_summary(
                 ),
                 _check(
                     "dispatch_context_lanes",
-                    "Dispatch Knowledge/Skill/Evidence context lanes",
+                    "readiness_title_dispatch_knowledge_skill_evidence_context_lanes",
                     "warn" if latest_dispatch_decision["deferred_lanes"] else "ok",
                     (
                         f"readiness_deferred_lanes:{len(latest_dispatch_decision['deferred_lanes'])}|{', '.join(latest_dispatch_decision['deferred_lanes'][:8])}"
@@ -608,18 +663,18 @@ def build_readiness_summary(
         ),
         _category(
             "evidence_recovery",
-            "Evidence, recovery and reporting",
+            "readiness_title_evidence_recovery_and_reporting",
             (
                 _check(
                     "evidence_refs",
-                    "Target-bound evidence refs",
+                    "readiness_title_target_bound_evidence_refs",
                     "ok" if evidence_ref_count + host_evidence_ref_count else "pending",
                     f"readiness_evidence_refs:{evidence_ref_count}|{host_evidence_ref_count}",
                     remediation="readiness_prefer_real_probes",
                 ),
                 _check(
                     "host_recovery",
-                    "Host run recovery surface",
+                    "readiness_title_host_run_recovery_surface",
                     "ok" if syncs else ("pending" if host_runs else "pending"),
                     (
                         f"readiness_host_runs:{len(host_runs)}|{len(prepared_runs)}|{len(running_runs)}|{len(syncs)}"
@@ -629,7 +684,7 @@ def build_readiness_summary(
                 ),
                 _check(
                     "completed_sync_gap",
-                    "Completed Host evidence sync gap",
+                    "readiness_title_completed_host_evidence_sync_gap",
                     "warn" if completed_unsynced_runs else "ok",
                     (
                         f"readiness_unsynced_host_runs:{len(completed_unsynced_runs)}"
@@ -853,7 +908,15 @@ def _dispatch_decision_summary(decision: dict[str, Any]) -> str:
     severity = str(decision.get("severity") or "idle")
     problem_count = _int(decision.get("problem_count"))
     summary = str(decision.get("summary") or "")
-    return f"{severity}: {summary} ({problem_count} problem cue(s))."
+    # The severity is a code of its own, and the nested summary is one too: the console phrases
+    # the outer code and resolves the inner one before it says the line.
+    severity_code = {
+        "ok": "readiness_dispatch_decision_ok",
+        "idle": "readiness_dispatch_decision_idle",
+        "review": "readiness_dispatch_decision_review",
+        "action_required": "readiness_dispatch_decision_action_required",
+    }.get(severity, "readiness_dispatch_decision_idle")
+    return f"{severity_code}:{problem_count}|{summary}"
 
 
 def _dispatch_decision_remediation(decision: dict[str, Any]) -> str:
@@ -1011,13 +1074,14 @@ def _rollup_status(statuses: Any) -> ReadinessStatus:
 
 def _model_summary(*, model_provider: ModelProviderStatus | None, error: str | None) -> str:
     if error:
-        return f"Model provider config is invalid: {error}"
+        return f"readiness_model_config_invalid:{error}"
     if model_provider is None:
-        return "Model provider status is unavailable."
-    key_state = "key ready" if model_provider.configured else "key missing"
+        return "readiness_model_status_unavailable"
+    key_state = "readiness_model_key_ready" if model_provider.configured else "readiness_model_key_missing"
     return (
-        f"{model_provider.resolved_backend}:{model_provider.provider}/{model_provider.model}; "
-        f"{key_state}; auth env {model_provider.auth_env or 'none'}."
+        f"readiness_model_provider_status:{model_provider.resolved_backend}:"
+        f"{model_provider.provider}/{model_provider.model}|{key_state}"
+        f"|{model_provider.auth_env or 'none'}"
     )
 
 
@@ -1075,7 +1139,7 @@ def _tool_summary(hints: tuple[ReadinessInstallHint, ...], names: tuple[str, ...
     selected = [hint for hint in hints if hint.tool in set(names)]
     present = [hint.tool for hint in selected if hint.present]
     missing = [hint.tool for hint in selected if not hint.present]
-    return f"present: {', '.join(present) or '-'}; missing: {', '.join(missing) or '-'}."
+    return f"readiness_tool_presence:{', '.join(present) or '-'}|{', '.join(missing) or '-'}"
 
 
 def _python_package_available(module_name: str) -> bool:

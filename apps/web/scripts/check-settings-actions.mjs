@@ -63,10 +63,12 @@ function readinessDeclaredCodes(constName) {
 const systemCodes = declaredCodes();
 const readinessCodes = readinessDeclaredCodes("READINESS_REMEDIATION_CODES");
 const readinessSummaryCodes = readinessDeclaredCodes("READINESS_SUMMARY_CODES");
+const readinessTitleCodes = readinessDeclaredCodes("READINESS_TITLE_CODES");
 const codes = new Set([
   ...(systemCodes ?? []),
   ...(readinessCodes ?? []),
   ...(readinessSummaryCodes ?? []),
+  ...(readinessTitleCodes ?? []),
 ]);
 if (!systemCodes || systemCodes.size === 0) {
   failures.push("app_helpers.py declares no SYSTEM_STATUS_ACTION_CODES");
@@ -78,6 +80,9 @@ if (!readinessSummaryCodes || readinessSummaryCodes.size === 0) {
   // The summary half is written positionally, so its *values* are checked by
   // tests/guard/test_the_readiness_strings_are_codes.py; here the declaration is what counts.
   failures.push("readiness.py declares no READINESS_SUMMARY_CODES");
+}
+if (!readinessTitleCodes || readinessTitleCodes.size === 0) {
+  failures.push("readiness.py declares no READINESS_TITLE_CODES");
 }
 
 /** Every `remediation="..."` literal readiness.py writes must be one of its declared codes. */
