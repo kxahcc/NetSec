@@ -36,6 +36,11 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   superseded_by_stage2: "task.next.superseded",
   awaiting_worker_pool_driver: "task.next.awaitingWorkerPool",
   worker_pool_driver_blocked: "task.next.workerPoolDriverBlocked",
+  // The framework bridge's own worker lanes (ledger C.150 domain D1).
+  correlate_attack_paths: "task.next.correlateAttackPaths",
+  load_host_skills: "task.next.loadHostSkills",
+  judge_evidence_levels: "task.next.judgeEvidenceLevels",
+  draft_skill_for_review: "task.next.draftSkillForReview",
 };
 
 /** The task records' next-step codes, for the shared next-action vocabulary. */

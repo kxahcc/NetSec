@@ -37,10 +37,17 @@ UPDATE_PRODUCERS = (
         REPO_ROOT / "services" / "api" / "netsec_control_plane" / "agent_worker_daemon.py",
         "_watch_undrivable_closure_tasks",
     ),
+    (
+        REPO_ROOT / "services" / "api" / "netsec_control_plane" / "agent_framework_bridge.py",
+        "_task_specs_for_graph_node",
+    ),
 )
 CONSOLE_TABLES = (
     REPO_ROOT / "apps" / "web" / "src" / "product" / "task-messages.ts",
     REPO_ROOT / "apps" / "web" / "src" / "product" / "flow-messages.ts",
+    # The Host node ids and the two non-node Host states share this vocabulary; the console
+    # merges all three tables into the one next-action renderer.
+    REPO_ROOT / "apps" / "web" / "src" / "product" / "host-node-actions.ts",
 )
 FIELD = "next_action"
 #: A module constant whose name ends like this carries a fallback code the producers use.
@@ -120,8 +127,12 @@ def _function_next_actions(path: Path) -> list[str]:
     return [head.split(":")[0] for head in heads if head]
 
 
-def _update_dict_codes(path: Path, function: str) -> list[str]:
-    """Literals a function writes into ``{"next_action": ...}`` inside an update payload."""
+def _update_field_codes(path: Path, function: str) -> list[str]:
+    """Literals a function writes into the field: a task-update dict or a spec's keyword arg.
+
+    The lifecycle writers build ``{"next_action": ...}`` payloads, while the framework bridge
+    passes ``next_action=...`` to the task-spec constructor.  Both are the same output point.
+    """
 
     tree = ast.parse(path.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
@@ -129,6 +140,11 @@ def _update_dict_codes(path: Path, function: str) -> list[str]:
             continue
         codes: list[str] = []
         for child in ast.walk(node):
+            if isinstance(child, ast.keyword) and child.arg == FIELD:
+                for literal in ast.walk(child.value):
+                    if isinstance(literal, ast.Constant) and isinstance(literal.value, str):
+                        if literal.value:
+                            codes.append(literal.value)
             if not isinstance(child, ast.Dict):
                 continue
             for key, value in zip(child.keys, child.values, strict=False):
@@ -145,7 +161,7 @@ def _update_dict_codes(path: Path, function: str) -> list[str]:
 def _update_codes() -> set[str]:
     codes: set[str] = set()
     for path, function in UPDATE_PRODUCERS:
-        codes |= set(_update_dict_codes(path, function))
+        codes |= set(_update_field_codes(path, function))
     return codes
 
 

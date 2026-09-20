@@ -2844,7 +2844,7 @@ def _task_specs_for_graph_node(
                     ),
                     status="ready",
                     priority=82,
-                    next_action="Lease the Passive Recon worker and ingest discovered candidates as candidate assets.",
+                    next_action="run_passive_discovery_or_ingest_candidates",
                     metadata={"scope_snapshot_id": global_state.scope_snapshot_id},
                 )
             )
@@ -2861,7 +2861,7 @@ def _task_specs_for_graph_node(
                     target_asset_ids=candidate_or_approved_ids,
                     status="ready",
                     priority=78,
-                    next_action="Lease DNS/Ownership worker and update boundary evidence for operator scope review.",
+                    next_action="review_ownership_before_active_probes",
                     metadata={"candidate_asset_count": len(global_state.candidate_asset_ids)},
                 )
             )
@@ -2900,7 +2900,7 @@ def _task_specs_for_graph_node(
                     target_asset_ids=llm_web_target_ids,
                     status="ready",
                     priority=86,
-                    next_action="Lease the single Stage1 Web surface agent and record target-bound WebAssessmentRecord.",
+                    next_action="probe_unmeasured_assets",
                 )
             )
 
@@ -2924,7 +2924,7 @@ def _task_specs_for_graph_node(
                     target_asset_ids=global_state.approved_asset_ids,
                     status="ready",
                     priority=90,
-                    next_action="Lease Attack Correlator worker and emit structured attack_paths.",
+                    next_action="correlate_attack_paths",
                     metadata={"web_assessment_id": global_state.web_assessment_id},
                 )
             )
@@ -2950,7 +2950,7 @@ def _task_specs_for_graph_node(
                             host_run_id=host_run_id,
                             status="ready",
                             priority=76,
-                            next_action="Refresh RAG context before the Host Agent proof-loop advances.",
+                            next_action="retrieve_cited_knowledge",
                         ),
                         _RuntimeTaskSpec(
                             agent_role="host_pentest",
@@ -2964,7 +2964,7 @@ def _task_specs_for_graph_node(
                             host_run_id=host_run_id,
                             status="ready",
                             priority=74,
-                            next_action="Attach approved Host Skills to the next Host Agent model turn.",
+                            next_action="load_host_skills",
                         ),
                     )
                 )
@@ -2982,9 +2982,9 @@ def _task_specs_for_graph_node(
                         status="waiting_user" if requires_start else "ready",
                         priority=92,
                         next_action=(
-                            "Approve the Host runtime start request, then resume the unified LangGraph Host proof-loop."
+                            "await_host_runtime_start"
                             if requires_start
-                            else "Drive the next ready Host LangGraph node as the persistent run agent; only risk-dependent actions may interrupt for review."
+                            else "continue_evidence_driven_proof_loop"
                         ),
                         blockers=("host_runtime_start_required",) if requires_start else (),
                         metadata={
@@ -3016,7 +3016,7 @@ def _task_specs_for_graph_node(
                     host_run_id=_single_host_run_id(global_state.host_run_ids),
                     status="ready",
                     priority=82,
-                    next_action="Run Evidence Judge and return blockers or promotion-ready evidence refs.",
+                    next_action="judge_evidence_levels",
                     metadata={
                         "evidence_ref_count": len(eligible_evidence_refs),
                         "input_evidence_refs": list(eligible_evidence_refs),
@@ -3040,7 +3040,7 @@ def _task_specs_for_graph_node(
                     host_run_id=_single_host_run_id(global_state.host_run_ids),
                     status="ready",
                     priority=70,
-                    next_action="Create a Skill draft for Web UI review; publication remains a Human Gate decision.",
+                    next_action="draft_skill_for_review",
                     metadata={
                         "input_evidence_refs": list(accepted_evidence_refs[:24]),
                         "information_source": "observation",
