@@ -23,6 +23,7 @@ import {
 } from "./report-display";
 import { ReportReadings } from "./report-readings";
 import { observedText, replaceNothingObserved } from "../product/observed-value";
+import { toolLabel } from "../product/tool-labels";
 import type { AgentEvent, EvidenceReference, ReportResponse } from "../types";
 
 type EventFeedTransport = "websocket" | "sse" | "poll";
@@ -963,7 +964,12 @@ export function EvidenceExplorerPanel({
                 <strong>
                   {(() => {
                     const meta = evidenceMeta.get(ref.evidence_id);
-                    return meta?.tool_id || evidenceTypeLabel(ref.evidence_type, L);
+                    // The tool's name, not its id: this is the card's title, and the console
+                    // names tools in one place (measured: rows headed "kali_bash_exec" and
+                    // "resource_read" beside Chinese copy).
+                    return meta?.tool_id
+                      ? toolLabel(meta.tool_id, L) || evidenceTypeLabel(ref.evidence_type, L)
+                      : evidenceTypeLabel(ref.evidence_type, L);
                   })()}
                 </strong>
                 <small>
