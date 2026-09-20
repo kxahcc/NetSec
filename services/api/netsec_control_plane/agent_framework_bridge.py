@@ -2869,11 +2869,18 @@ def _task_specs_for_graph_node(
         if web_target_ids:
             # The deterministic probe covers every approved asset; the LLM
             # workers get a prioritized subset so large scopes stay cheap and
-            # focused on the highest-attention targets.
-            llm_web_target_ids = _prioritized_web_target_ids(
+            # focused on the highest-attention targets.  What the subset left
+            # out is named to the model below: a batch that does not say it is a
+            # subset is read as "these are the approved Web targets".
+            llm_web_target_ids, omitted_web_target_ids = _web_target_batch(
                 web_target_ids,
                 store,
                 global_state.engagement_id,
+            )
+            omitted_note = _stage1_target_batch_note(
+                offered=llm_web_target_ids,
+                omitted=omitted_web_target_ids,
+                approved=web_target_ids,
             )
             specs.append(
                 _RuntimeTaskSpec(
@@ -2888,6 +2895,7 @@ def _task_specs_for_graph_node(
                         "worth testing, say high/medium/low, why, which evidence ids support that, and how you would "
                         "validate it. The console publishes your priority as the model decision; if you do not record "
                         "one, it can only publish the platform's rule ordering and will label it as such."
+                        f"{omitted_note}"
                     ),
                     target_asset_ids=llm_web_target_ids,
                     status="ready",
@@ -3518,14 +3526,43 @@ def _prioritized_web_target_ids(
     *,
     cap: int = 24,
 ) -> tuple[str, ...]:
-    """Return a bounded, attention-prioritized subset for LLM Web workers."""
+    """Return a bounded, attention-prioritized subset for LLM Web workers.
+
+    Kept for callers that only need the batch; a caller that hands the batch to a model should
+    use :func:`_web_target_batch` instead, because a batch without its remainder leaves the model
+    unable to tell "these are the approved Web targets" from "these are the ones the platform
+    chose to show me" (measured 2026-09-20).
+    """
+
+    kept, _omitted = _web_target_batch(
+        web_target_ids, store, engagement_id, cap=cap
+    )
+    return kept
+
+
+def _web_target_batch(
+    web_target_ids: tuple[str, ...],
+    store: ControlPlaneStore,
+    engagement_id: str,
+    *,
+    cap: int = 24,
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """``(offered, omitted)`` for one Stage-1 Web batch.
+
+    The cap keeps the worker's payload bounded, and the platform's risk-flag ordering is a
+    *hint* for which of them to send first -- but a target that is never offered cannot be
+    mapped, and "the batch was capped" used to be nowhere: neither the worker nor any reading
+    said how many approved targets the batch left out.  The caller now names the remainder to
+    the model, so "the run covered what it was shown" and "the run covered every approved Web
+    target" stop reading the same.
+    """
 
     if len(web_target_ids) <= cap:
-        return web_target_ids
+        return web_target_ids, ()
     try:
         assets = {asset.asset_id: asset for asset in store.list_assets(engagement_id)}
     except Exception:  # noqa: BLE001 - fall back to deterministic ordering.
-        return web_target_ids[:cap]
+        return web_target_ids[:cap], web_target_ids[cap:]
 
     def sort_key(asset_id: str) -> tuple[int, str]:
         asset = assets.get(asset_id)
@@ -3538,7 +3575,40 @@ def _prioritized_web_target_ids(
         )
         return (-score, asset.value)
 
-    return tuple(sorted(web_target_ids, key=sort_key)[:cap])
+    ordered = tuple(sorted(web_target_ids, key=sort_key))
+    return ordered[:cap], ordered[cap:]
+
+
+#: How many omitted target ids a batch note names before it switches to a count.
+_STAGE1_TARGET_NOTE_IDS = 20
+
+
+def _stage1_target_batch_note(
+    *,
+    offered: tuple[str, ...],
+    omitted: tuple[str, ...],
+    approved: tuple[str, ...],
+) -> str:
+    """The sentence that stops a capped batch from reading as "these are the approved targets".
+
+    Empty when nothing was left out -- a batch that is the whole set needs no disclaimer, and a
+    note on every batch would train the reader to ignore it.
+    """
+
+    if not omitted:
+        return ""
+    shown = ", ".join(omitted[:_STAGE1_TARGET_NOTE_IDS])
+    extra = (
+        ""
+        if len(omitted) <= _STAGE1_TARGET_NOTE_IDS
+        else f" (+{len(omitted) - _STAGE1_TARGET_NOTE_IDS} more)"
+    )
+    return (
+        f"\nThis batch carries {len(offered)} of {len(approved)} approved Web targets; the "
+        "platform ordered the batch by risk-flag weight, so these are not in front of you: "
+        f"{shown}{extra}. If this batch cannot cover the run's scope, say which of them you want "
+        "next instead of concluding that coverage is complete."
+    )
 
 
 def _runtime_generation_status(
