@@ -4145,7 +4145,23 @@ class _TaskToolRuntime(
             return "host"
         return None
 
-    def _call_tool_runtime(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+    def _call_first_party_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any | None:
+        """Every tool id this runtime implements itself; ``None`` means "not one of ours".
+
+        Both entry points -- a direct call and the ``tool_call`` bootstrap wrapper the run
+        instructions tell the model to use -- dispatch through here.  They used to carry two
+        copies of this chain, and the copies had drifted apart: the nested one was missing the
+        id-based handlers (``stage1_prioritisation``, ``test_identity_*``, ``tool_search`` /
+        ``tool_detail``, ``online_search``, ``resource_read``), so a model that followed the
+        instructions was told "No executor adapter implemented yet for stage1_prioritisation."
+        about a tool the platform had just advertised to it.
+
+        Measured 2026-09-21: r25 and r26 each called ``stage1_prioritisation`` twice; all four
+        calls came back ``not_implemented`` with that sentence, so the model's own prioritisation
+        never landed and the console fell back to the rules it was meant to replace (C.46).
+        """
+
+
         if tool_id in AGENT_GRAPH_TOOL_IDS:
             return self._call_agent_graph_tool(tool_id, arguments)
         if tool_id in INTERACTION_TOOL_IDS:
@@ -4198,6 +4214,13 @@ class _TaskToolRuntime(
                     command=("tool-runtime", "resource_read", str(arguments.get("uri") or "")),
                     request_arguments=arguments,
                 )
+        return None
+
+
+    def _call_tool_runtime(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        handled = self._call_first_party_tool(tool_id, arguments)
+        if handled is not None:
+            return handled
         if tool_id == "tool_call":
             nested_tool_id = str(arguments.get("tool_id") or arguments.get("tool") or arguments.get("name") or "").strip()
             nested_arguments = arguments.get("arguments") if isinstance(arguments.get("arguments"), dict) else {}
@@ -4234,36 +4257,11 @@ class _TaskToolRuntime(
                     else {}
                 ),
             }
-            if tool_id in AGENT_GRAPH_TOOL_IDS:
-                return self._call_agent_graph_tool(tool_id, arguments)
-            if tool_id in INTERACTION_TOOL_IDS:
-                return self._call_interaction_tool(tool_id, arguments)
-            if tool_id in ATTACK_CHAIN_TOOL_IDS:
-                return self._call_attack_chain_tool(tool_id, arguments)
-            if tool_id in WEB_TRAFFIC_TOOL_IDS:
-                return self._call_web_traffic_tool(tool_id, arguments)
-            if tool_id in BROWSER_SESSION_TOOL_IDS:
-                return self._call_browser_session_tool(tool_id, arguments)
-            if tool_id in POC_TOOL_IDS:
-                return self._call_poc_tool(tool_id, arguments)
-            if tool_id in CANARY_TOOL_IDS:
-                return self._call_canary_tool(tool_id, arguments)
-            if tool_id in CVE_TOOL_IDS:
-                return self._call_cve_lookup(arguments)
-            if tool_id in HISTORY_TOOL_IDS:
-                return self._call_run_history_search(arguments)
-            if tool_id in GOVERNANCE_TOOL_IDS:
-                return self._call_governance_tool(tool_id, arguments)
-            if tool_id in SPA_SNAPSHOT_TOOL_IDS:
-                return self._call_spa_snapshot_tool(tool_id, arguments)
-            if tool_id in ZAP_TOOL_IDS:
-                return self._call_zap_tool(tool_id, arguments)
-            if tool_id in API_CONTRACT_TOOL_IDS:
-                return self._call_api_contract_tool(tool_id, arguments)
-            if tool_id in SELF_BUILT_TOOL_IDS:
-                return self._call_self_built_tool(tool_id, arguments)
         else:
             confirmed = self._consume_tool_gate(tool_id, arguments)
+        handled = self._call_first_party_tool(tool_id, arguments)
+        if handled is not None:
+            return handled
         tool_id = _canonical_knowledge_tool_id(tool_id)
         if tool_id in NATIVE_KNOWLEDGE_TOOL_IDS:
             return self._call_knowledge_gateway(tool_id, arguments)
