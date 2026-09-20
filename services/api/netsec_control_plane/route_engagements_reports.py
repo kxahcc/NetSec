@@ -415,9 +415,9 @@ def register_engagement_report_routes(
         live report -- the one the operator is reading -- could not be
         downloaded at all.  It now serves the same view the report endpoint
         serves (``latest`` by default, which is the persisted revision when one
-        exists and the live report otherwise), and falls back to the
-        deterministic section rendering when a report has no narrative yet, so
-        the file is never silently empty.
+        exists and the live report otherwise).  When the model has not written a
+        body yet the download is the notice that says so, not a document the
+        platform assembled from the sections.
         """
 
         effective_view = "latest" if allow_unfinalized else view

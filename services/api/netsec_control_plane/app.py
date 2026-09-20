@@ -297,7 +297,6 @@ from .reporting import (
     EngagementReportResponse,
     apply_report_narrative,
     apply_report_finding_texts,
-    build_deterministic_narrative,
     build_engagement_report,
     build_report_writer_workspace_context,
     create_report_draft,
@@ -1720,21 +1719,10 @@ def _report_writer_batches(
         tuple(rows[index : index + size]) for index in range(0, len(rows), size)
     ]
     return batches or [()]
-#: Fact-bundle keys that exist for the *writer model* only.  The deterministic
-#: fallback takes the narrative facts; handing it the model-only bundle would make
-#: the fallback path fail exactly when it is needed most.
-_WRITER_ONLY_FACT_KEYS = frozenset({"findings"})
-
-
-def _deterministic_report_narrative(
-    report: EngagementReportResponse, facts: dict[str, Any]
-) -> str:
-    """The narrative used when the writer model is unavailable or disabled."""
-
-    return build_deterministic_narrative(
-        response_language=report.response_language,
-        **{key: value for key, value in facts.items() if key not in _WRITER_ONLY_FACT_KEYS},
-    )
+#: How many times the report writer is asked for the narrative in one draft pass.
+#: Bounded on purpose: the answer to "the model did not say it" is to ask the model
+#: again, and a writer that keeps failing must not turn the platform into the author.
+_REPORT_NARRATIVE_ATTEMPTS = 2
 
 
 def _report_writer_findings(by_id: dict[str, Any]) -> list[dict[str, Any]]:
@@ -5899,18 +5887,19 @@ def build_current_engagement_agent_runtime(
     )
 
 def _with_report_narrative(live_report: EngagementReportResponse, *, active_model_config_store) -> EngagementReportResponse:
-    """Attach a factual LLM findings-narrative to a report before persisting.
+    """Attach the model's own findings-narrative to a report before persisting it.
 
-    The LLM is allowed to rephrase facts but not to invent vulnerabilities,
-    severities, PoCs or results; any failure falls back to deterministic
-    fact-only prose so report creation never blocks or fabricates.
+    The body of a report is the model's: the platform hands it the facts and checks the
+    result, and when the writer gives back nothing it asks again (bounded) instead of
+    writing the prose itself.  A writer that still gives back nothing leaves the draft
+    with no body at all -- which is the honest state the console already names
+    ("报告正文尚未生成") and the export repeats ("报告尚未生成"), and it is the same policy
+    the full report writer follows, where a kind whose model call produced nothing
+    persists nothing.  ``NETSEC_REPORT_NARRATIVE=0`` means "do not ask the model".
     """
     facts = _report_narrative_facts(live_report)
     if os.environ.get("NETSEC_REPORT_NARRATIVE") == "0":
-        return apply_report_narrative(
-            live_report,
-            _deterministic_report_narrative(live_report, facts),
-        )
+        return live_report
     try:
         status = active_model_config_store.get_role_status("host_pentest")
         if not getattr(status, "configured", False):
@@ -5954,14 +5943,45 @@ def _with_report_narrative(live_report: EngagementReportResponse, *, active_mode
         # stays unbacked is **dropped** rather than published (r21 shipped text
         # nobody could trace because this loop did not exist).
         def _call_model(prompt: str) -> str:
-            result = provider.chat(
-                [
-                    {"role": "system", "content": f"{system_narrative}\n{language_instruction}"},
-                    {"role": "user", "content": prompt},
-                ],
-                temperature=0.1,
+            """Ask the writer, and ask again while its answer is empty or raises.
+
+            The operator's rule for "the model did not say it" is to let the model try
+            again with the same facts, never to have the platform supply the prose.  This
+            is the bound on those tries; when they are used up the exception travels out
+            and the draft is persisted with no body.
+            """
+
+            last_error = "no attempt was made"
+            for _attempt in range(1, _REPORT_NARRATIVE_ATTEMPTS + 1):
+                try:
+                    result = provider.chat(
+                        [
+                            {"role": "system", "content": f"{system_narrative}\n{language_instruction}"},
+                            {"role": "user", "content": prompt},
+                        ],
+                        temperature=0.1,
+                    )
+                except Exception as exc:  # noqa: BLE001 - the retry loop owns this.
+                    last_error = f"{type(exc).__name__}: {exc}"
+                    print(
+                        f"[report-narrative] writer attempt {_attempt}/{_REPORT_NARRATIVE_ATTEMPTS} "
+                        f"failed: {last_error}",
+                        flush=True,
+                    )
+                    continue
+                text = str((result.message or {}).get("content") or "")
+                if text.strip():
+                    return text
+                last_error = "empty answer"
+                print(
+                    f"[report-narrative] writer attempt {_attempt}/{_REPORT_NARRATIVE_ATTEMPTS} "
+                    "returned nothing; asking again",
+                    flush=True,
+                )
+            raise RuntimeError(
+                f"the report writer produced no narrative in {_REPORT_NARRATIVE_ATTEMPTS} "
+                f"attempt(s): {last_error}"
             )
-            return str((result.message or {}).get("content") or "")
 
         # F90 (2026-09-17 external review): the row half used to be asked once and
         # truncated to the first REPORT_WRITER_FINDING_LIMIT rows, so every row
@@ -6039,12 +6059,16 @@ def _with_report_narrative(live_report: EngagementReportResponse, *, active_mode
             flush=True,
         )
         return apply_report_narrative(report_with_text, text)
-    except Exception as exc:  # noqa: BLE001 - narrative must never break report creation
-        print(f"[report-narrative] fallback: {type(exc).__name__}: {exc}", flush=True)
-        return apply_report_narrative(
-            live_report,
-            _deterministic_report_narrative(live_report, facts),
+    except Exception as exc:  # noqa: BLE001 - a missing body must never break report creation
+        # No model body -> no body.  The report is the model's to write; the platform's
+        # contribution is the facts it is given.  The draft stays bodyless until a writer
+        # succeeds, and every reader of a bodyless report says so in words.
+        print(
+            f"[report-narrative] no model-authored narrative for {live_report.engagement_id} "
+            f"({live_report.report_kind}); the draft keeps no body: {type(exc).__name__}: {exc}",
+            flush=True,
         )
+        return live_report
 
 def _write_report_markdown(report: EngagementReportResponse, *, active_settings) -> None:
     """Archive the report markdown to disk for delivery/audit.

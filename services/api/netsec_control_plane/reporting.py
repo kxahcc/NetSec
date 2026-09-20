@@ -1312,7 +1312,13 @@ def create_report_draft(
         if report.response_language == "zh-CN"
         else f"> **Draft · revision {revision}** — This document has not completed review and is not a final conclusion."
     )
-    markdown = f"{watermark}\n\n{report.markdown}".strip()
+    # A revision with no model-authored body has no document to watermark: the watermark on
+    # its own became a file the export served as the deliverable (96 characters, no body),
+    # while "there is no body yet" already has a name of its own -- the console's
+    # "报告正文尚未生成" and the export's "报告尚未生成".  So the watermark is only prepended
+    # to a body that exists.
+    body = str(report.markdown or "")
+    markdown = f"{watermark}\n\n{body}".strip() if body.strip() else ""
     draft = report.model_copy(
         update={
             "report_id": report_id,
@@ -1622,66 +1628,6 @@ def _finding_description(finding: Any, response_language: ResponseLanguage = "en
     if detail:
         text += f" Detail: {_compact_text(detail, 300)}"
     return text
-
-
-def build_deterministic_narrative(
-    *,
-    response_language: ResponseLanguage = "en-US",
-    target_label: str = "",
-    confirmed_count: int = 0,
-    candidate_count: int = 0,
-    highest_risk: str = "none",
-    top_findings: tuple[dict[str, Any], ...] = (),
-    evidence_count: int = 0,
-    host_run_count: int = 0,
-    completed_host_run_count: int = 0,
-    confirmed_rows_vs_ledger: Mapping[str, Any] | None = None,
-) -> str:
-    """Fact-only fallback narrative used when the LLM narrative is disabled or unavailable."""
-    zh = response_language == "zh-CN"
-    if zh:
-        lines = [
-            f"目标 {target_label or '未命名'} 的本次评估已完成："
-            f"确认发现 {confirmed_count} 项，候选发现 {candidate_count} 项，"
-            f"最高风险等级为 {highest_risk or 'none'}。"
-            f"共引用 {evidence_count} 条目标绑定证据，"
-            f"Host run 完成 {completed_host_run_count}/{host_run_count} 个。"
-        ]
-        if top_findings:
-            names = "；".join(
-                f"{item.get('title') or '未命名发现'}(风险{item.get('risk_level') or 'info'})"
-                for item in top_findings[:5]
-            )
-            lines.append(f"主要发现：{names}。")
-        if isinstance(confirmed_rows_vs_ledger, Mapping) and not confirmed_rows_vs_ledger.get("consistent", True):
-            lines.append(
-                f"注意：确认行（{confirmed_rows_vs_ledger.get('confirmed_row_count', 0)}）与判定台账的"
-                f"已接受发现（{confirmed_rows_vs_ledger.get('ledger_accepted_finding_count', 0)}）**尚不一致**"
-                f"（未匹配行 {confirmed_rows_vs_ledger.get('unmatched_row_count', 0)}，台账独有 "
-                f"{confirmed_rows_vs_ledger.get('ledger_only_claim_count', 0)}）——引用确认总数时须说明差异来源。"
-            )
-        return " ".join(lines)
-    lines = [
-        f"The assessment of {target_label or 'the target'} completed with {confirmed_count} confirmed "
-        f"and {candidate_count} candidate finding(s); the highest risk level is {highest_risk or 'none'}. "
-        f"The report references {evidence_count} target-bound evidence record(s); "
-        f"{completed_host_run_count} of {host_run_count} Host run(s) completed."
-    ]
-    if top_findings:
-        names = "; ".join(
-            f"{item.get('title') or 'unnamed finding'} ({item.get('risk_level') or 'info'})"
-            for item in top_findings[:5]
-        )
-        lines.append(f"Key findings: {names}.")
-    if isinstance(confirmed_rows_vs_ledger, Mapping) and not confirmed_rows_vs_ledger.get("consistent", True):
-        lines.append(
-            f"Note: the confirmed rows ({confirmed_rows_vs_ledger.get('confirmed_row_count', 0)}) and the "
-            f"ledger's accepted findings ({confirmed_rows_vs_ledger.get('ledger_accepted_finding_count', 0)}) "
-            f"do not agree yet (unmatched rows {confirmed_rows_vs_ledger.get('unmatched_row_count', 0)}, "
-            f"ledger-only claims {confirmed_rows_vs_ledger.get('ledger_only_claim_count', 0)}); state the "
-            "source of the difference whenever a confirmed total is quoted."
-        )
-    return " ".join(lines)
 
 
 #: The scope block's own *values*, in words.  The header map fixed the table's headers (C.70);

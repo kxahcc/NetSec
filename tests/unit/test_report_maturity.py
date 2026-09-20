@@ -232,7 +232,15 @@ def test_capability_usage_summary_counts_enhancement_events() -> None:
     assert summary["cve_lookup_count"] == 1
 
 
-def test_project_report_stage_rollup_and_narrative_fallback(monkeypatch) -> None:
+def test_project_report_stage_rollup_keeps_no_body_when_the_writer_is_off(monkeypatch) -> None:
+    """The rollup readings reach the report; the body stays empty without a model.
+
+    ``NETSEC_REPORT_NARRATIVE=0`` means "do not ask the writer", so there is no body --
+    and, since 2026-09-20, no platform-authored substitute either: the draft is persisted
+    with an empty narrative and no markdown, which is the state the console already words
+    as "报告正文尚未生成" and the export repeats as "报告尚未生成".
+    """
+
     monkeypatch.setenv("NETSEC_REPORT_NARRATIVE", "0")
     client = TestClient(create_app())
     eng_id = "eng-report-maturity-1"
@@ -277,8 +285,8 @@ def test_project_report_stage_rollup_and_narrative_fallback(monkeypatch) -> None
     assert draft.status_code == 200, draft.text
     draft_payload = draft.json()
     assert draft_payload["lifecycle_status"] == "draft"
-    assert draft_payload["narrative"]
-    assert "Vulnerability overview" in draft_payload["markdown"]
+    assert draft_payload["narrative"] == ""
+    assert draft_payload["markdown"] == ""
 
 
 

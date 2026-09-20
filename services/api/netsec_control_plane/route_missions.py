@@ -342,9 +342,9 @@ def register_missions_routes(
         """Download the mission-scope report markdown.
 
         Same contract as the engagement route: ``latest`` by default (which is
-        the persisted revision when one exists and the live report otherwise)
-        and the deterministic section rendering when no narrative exists yet,
-        so the file is never silently empty even before finalization.
+        the persisted revision when one exists and the live report otherwise).
+        A report whose body the model has not written yet downloads as the
+        notice that says so, never as a platform-assembled document.
         """
 
         effective_view = "latest" if allow_unfinalized else view

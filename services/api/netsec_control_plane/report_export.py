@@ -6,9 +6,10 @@ third party.  Both exports are therefore derived from the *same*
 downloaded file can never disagree with the screen:
 
 * **Markdown** is the canonical narrative document (byte-identical to the
-  stored revision, hash reported in the response headers).  When a report has
-  no narrative yet the deterministic section rendering is used instead of
-  shipping an empty file.
+  stored revision, hash reported in the response headers).  A report whose body
+  the model has not written yet has no markdown at all, and the export says so
+  (:func:`missing_narrative_notice`) instead of assembling a document the
+  platform wrote.
 * **CSV** is the machine-readable handoff: one row per **confirmed** finding by
   default (candidates and pure surface observations are excluded), with the
   evidence ids, the verdict provenance and the remediation so the row is

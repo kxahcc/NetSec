@@ -121,19 +121,24 @@ def pytest_sessionfinish() -> None:
 def _suite_does_not_use_a_model_provider(request, monkeypatch) -> None:
     """F8: no test reaches a model provider unless it says so.
 
-    Measured 2026-09-17: five tests walked far enough to reach the report writer,
-    which tries the LLM narrative first and only then falls back -- so they made a
-    real outbound call, waited for its timeout, and would have behaved differently
-    with a reachable provider.  A suite whose result depends on the network is not
-    a suite.
+    Measured 2026-09-17: five tests walked far enough to reach the report writer, which
+    asks the model for the report body -- so they made a real outbound call, waited for
+    its timeout, and would have behaved differently with a reachable provider.  A suite
+    whose result depends on the network is not a suite.
 
     The narrative switch goes off (a supported product switch, see
-    ``_with_report_narrative``) and the provider factories become tripwires.  A
-    test that genuinely wants a provider either patches its own fake (that patch
-    runs after this fixture and wins) or marks itself ``allow_model_provider``.
+    ``_with_report_narrative``: it means "do not ask the model"), so the drafts those tests
+    touch are persisted with no body -- the platform does not write one for them.  The
+    provider factories become tripwires.  A test that genuinely wants a provider either
+    patches its own fake (that patch runs after this fixture and wins) or marks itself
+    ``allow_model_provider``.
     """
 
     if "allow_model_provider" in request.keywords:
+        # The marker is the documented escape hatch; a generator fixture has to yield
+        # even on the branch that installs no tripwire, or the test errors instead of
+        # running (measured 2026-09-20: the hatch had never been used).
+        yield
         return
     monkeypatch.setenv("NETSEC_REPORT_NARRATIVE", "0")
 
