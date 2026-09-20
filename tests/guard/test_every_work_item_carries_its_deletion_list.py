@@ -50,7 +50,12 @@ def _rows() -> list[tuple[str, str]]:
         if column is None or not line.startswith("| C"):
             continue
         row_id = cells[0]
-        if not row_id[1:].isdigit():
+        # The ledger numbers work items two ways and both are live: the design-phase series
+        # writes ``C31``, the problem log writes ``C.107``.  Reading only the first form made
+        # this guard see zero rows in the rebuilt ledger and call it "truncated" (2026-09-20,
+        # the ledger was rebuilt after an incident) -- while the rule it enforces (a work item
+        # must name what it deletes) applies to both.
+        if not row_id[1:].lstrip(".").isdigit() or not row_id.startswith("C"):
             continue
         deletion = cells[column] if column < len(cells) else ""
         found.append((row_id, deletion))
