@@ -544,8 +544,14 @@ def test_a_verdict_is_not_recorded_while_the_obligations_lane_is_still_running()
     assert store.events == [], "the lane's obligation must stay open"
 
 
-def test_the_same_answer_twice_is_not_written_twice() -> None:
-    """The wiring, not just the comparison: two passes, one judgement event."""
+def test_the_same_answer_twice_is_recorded_once_but_still_spends_an_attempt() -> None:
+    """The wiring, not just the comparison: two passes, one judgement row.
+
+    The repeat is still an attempt.  Leaving it uncounted is what made an obligation
+    whose observations stopped changing unclosable -- r25 (2026-09-20) cycled
+    ``decide -> prove -> verify`` on the same answer nine times, each advance ending at
+    ``decide`` with nothing decided, until the node budget cut the graph off.
+    """
 
     from types import SimpleNamespace
 
@@ -582,6 +588,71 @@ def test_the_same_answer_twice_is_not_written_twice() -> None:
     assert second["recorded"] == 0 and second["reason"] == "verdict_unchanged"
     written = [e for e in store.events if e["event_type"] == "agent_runtime.evidence_judgement_recorded"]
     assert len(written) == 1, "the same answer must not be written twice"
+    repeats = [
+        e for e in store.events if e["event_type"] == "agent_runtime.obligation_verdict_repeated"
+    ]
+    assert len(repeats) == 1, "the repeat has to be visible to the attempt budget"
+    assert repeats[0]["payload"]["obligation_id"] == record.obligation_id
+
+
+def test_a_repeated_answer_still_reaches_the_close_out() -> None:
+    """Three attempts, then the pass that writes the terminal gap.
+
+    Without the repeat counting, the budget never fills and the loop has no exit for an
+    obligation whose observations stopped changing.
+    """
+
+    from types import SimpleNamespace
+
+    from netsec_control_plane.agent_framework_bridge import _verify_one_obligation
+
+    store = _Store()
+    ledger = _obligation_ledger()
+    record = next(iter(ledger.records.values()))
+    store.events.append(
+        {
+            "event_type": "agent_runtime.obligation_experiment",
+            "payload": {
+                "obligation_id": record.obligation_id,
+                "evidence_refs": ["netsec://obligation-experiment/x/1"],
+                "plan": {"method": "POST", "url": UNIT},
+                "observation": {"ok": True, "status": 200},
+            },
+            "created_at": "2026-09-19T00:00:00Z",
+        }
+    )
+    answer = {"status": "inconclusive", "missing": ["counterexample"], "reason": "same look"}
+
+    def hook(*_args):  # noqa: ANN002, ANN202
+        # The close-out pass tells the model there is no further attempt, so a different
+        # answer is what a settled run looks like; the loop must have got there by then.
+        return dict(answer)
+
+    readings = [
+        _verify_one_obligation(
+            store=store,
+            engagement_id="eng",
+            ledger=ledger,
+            global_state=SimpleNamespace(metadata={}),
+            verdict_hook=hook,
+            actor="test",
+        )
+        for _ in range(4)
+    ]
+
+    assert readings[0]["recorded"] == 1
+    assert [item["reason"] for item in readings[1:3]] == [
+        "verdict_unchanged",
+        "verdict_unchanged",
+    ]
+    # The fourth pass has spent the budget, so it asks as a close-out and writes the
+    # terminal state with the named gap instead of asking the same question again.
+    assert readings[3]["recorded"] == 1
+    written = [
+        e for e in store.events if e["event_type"] == "agent_runtime.evidence_judgement_recorded"
+    ]
+    assert len(written) == 2, "one verdict row per decision, and the close-out is one"
+    assert "verdict_retry_budget_exhausted" in written[-1]["payload"]["evidence_judgements"][0]["missing"]
 
 
 def test_the_answer_comparison_compares_gaps_and_references() -> None:

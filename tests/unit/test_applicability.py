@@ -329,11 +329,16 @@ def test_the_platform_records_what_it_loaded_even_without_a_model_contract() -> 
     assert model_out["metadata"]["skill_contract"]["decided_by"] == "model"
 
 
-def test_a_turn_that_ignores_the_asked_applicability_units_is_an_incomplete_contract() -> None:
+def test_a_turn_that_ignores_the_asked_applicability_units_leaves_a_named_gap() -> None:
     """r12/r13/r14 (2026-09-16): the prompt asked for applicability_records and
-    the reading stayed 0/46 because nothing checked.  The ask and the check now
-    read the same source, and an omission is an incomplete contract that the
-    existing automatic retry repairs -- not a silent zero.
+    the reading stayed 0/46 because nothing checked; the ask and the check now
+    read the same source.
+
+    The omission is a *reading*, not a failed contract.  r25 (2026-09-20) made it a
+    hard one: the Stage-1 Web surface turn answered its own contract and was deferred
+    nine times for the one missing field, each retry a model call forbidden from
+    gathering anything.  The units stay counted as unreviewed, which is what the
+    coverage reading already publishes.
     """
 
     from netsec_control_plane.runner_helpers import _normalize_final_agent_response
@@ -359,11 +364,13 @@ def test_a_turn_that_ignores_the_asked_applicability_units_is_an_incomplete_cont
         envelope={"response_language": "en-US"},
         task=task,
     )
-    assert ignored["status"] == "deferred"
-    assert ignored["failure_attribution"]["category"] == "structured_output_invalid"
-    assert "applicability_records_missing" in ignored["failure_attribution"]["blockers"]
-    assert "emit_applicability_records" in ignored["repair_actions"]
-    assert "2 unit(s)" in ignored["next_action"]
+    assert ignored["status"] == "completed", "a missing record is not a failed turn"
+    assert "applicability_records_missing" not in (
+        ignored["failure_attribution"].get("blockers") or []
+    )
+    gap = ignored["metadata"]["applicability_gap"]
+    assert gap["unreviewed_unit_count"] == 2
+    assert gap["reason"] == "no_applicability_records_in_turn"
 
     answered = _normalize_final_agent_response(
         {
@@ -421,8 +428,9 @@ def test_the_applicability_ask_is_part_of_the_turn_s_output_contract() -> None:
         str(item.get("content") or "") for item in (*messages, *dynamic_messages)
     )
 
-    assert "本轮输出契约追加字段（必填）" in blob
+    assert "本轮输出契约可选字段" in blob
     assert "`applicability_records`" in blob
+    assert "不会让本轮失败" in blob
 
 
 def test_a_target_without_unreviewed_units_is_not_asked() -> None:
@@ -446,4 +454,4 @@ def test_a_target_without_unreviewed_units_is_not_asked() -> None:
         str(item.get("content") or "") for item in (*messages, *dynamic_messages)
     )
 
-    assert "本轮输出契约追加字段" not in blob
+    assert "本轮输出契约可选字段" not in blob

@@ -205,8 +205,10 @@ def test_a_login_action_is_handed_to_the_platforms_login_capability() -> None:
     assert [entry["username"] for entry in calls[0]["credentials"]] == ["admin", "gordonb"]
     assert calls[0]["credentials"][0]["why"] == "product default"
     assert refreshed, "the session the login established has to be picked up before the request"
-    # The second turn is told the session is now authenticated: that is the loop.
-    assert turns[1]["session_state"].startswith("authenticated")
+    # The second turn is told a session is now carried: that is the loop.  It is not
+    # told the origin "is authenticated" -- the platform holds a cookie jar, and
+    # whether the unit accepted it is what the response has to show.
+    assert turns[1]["session_state"].startswith("session_present")
     assert reading["transcript"][0]["action"] == "login"
     assert reading["transcript"][0]["outcome"] == "established"
 
@@ -371,7 +373,7 @@ def test_an_experiment_says_which_session_produced_its_answer() -> None:
             "reason": "no recorded browser session with cookies matches this target",
         },
     )
-    assert anonymous["session_state"] == "unauthenticated"
+    assert anonymous["session_state"] == "no_session"
     assert "no recorded browser session" in anonymous["session_reason"]
     assert jars[-1] is None, "without a session the request must not invent one"
 
@@ -385,7 +387,7 @@ def test_an_experiment_says_which_session_produced_its_answer() -> None:
             "reason": "",
         },
     )
-    assert authenticated["session_state"] == "authenticated"
+    assert authenticated["session_state"] == "session_present"
     assert authenticated["session_id"] == "bs-1"
     sent = jars[-1]
     assert sent is not None, "the recorded session must reach the request"
@@ -425,7 +427,7 @@ def test_the_recorded_experiment_carries_the_session_it_ran_with() -> None:
         observation=observation,
     )
     recorded = store.events[0]["payload"]["observation"]
-    assert recorded["session_state"] == "unauthenticated"
+    assert recorded["session_state"] == "no_session"
     assert recorded["session_reason"] == "no session"
     assert store.events[0]["event_type"] == EXPERIMENT_EVENT_TYPE
 

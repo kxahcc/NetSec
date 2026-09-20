@@ -1509,7 +1509,16 @@ def _session_for_obligation_unit(
     binding = session_binding_for_origin(
         engagement_id, origin, browser_session_store=session_store
     )
-    binding["session_state"] = "authenticated" if binding.get("session_id") else "unauthenticated"
+    # ``authenticated`` used to be written here whenever a session id existed, which is a
+    # conclusion the platform is not entitled to: a recorded cookie jar says the request
+    # will carry a session, not that the origin accepted anyone.  Measured on r25
+    # (2026-09-20): the experiment that read the target's own login form back reported
+    # ``session_state: authenticated``, the verdict model repeated that as fact ("the page
+    # is the target's answer and not a login page"), and the observations no longer showed
+    # whether the unit had been reached at all.  The reading now states what the platform
+    # holds -- a session for this origin, and how it came to exist -- and leaves "was this
+    # the target answering" to the reader.
+    binding["session_state"] = "session_present" if binding.get("session_id") else "no_session"
     return binding
 
 #: How many verdict attempts one obligation may collect before the platform records the
@@ -1518,6 +1527,12 @@ def _session_for_obligation_unit(
 #: to it), and this only stops a loop that cannot leave -- an obligation that keeps
 #: coming back unaccepted must still end as a named, honest state.
 _MAX_VERDICT_ATTEMPTS_PER_OBLIGATION = 3
+
+#: A verify pass that reached the answer the obligation already had.  It is recorded as
+#: its own event rather than a second verdict row: the reader must not see one decision
+#: written twice (an r23 run collected 47 verdicts on one obligation that way), but the
+#: attempt was still spent and the budget has to see it.
+OBLIGATION_VERDICT_REPEATED_EVENT = "agent_runtime.obligation_verdict_repeated"
 
 
 def _obligation_event_type(event: Any) -> str:
@@ -1594,11 +1609,29 @@ def _obligation_id_from_claim_id(claim_id: str) -> str:
 
 
 def _verdict_attempts_by_obligation(events: Sequence[Any]) -> dict[str, int]:
-    """How many verdicts each obligation already collected, by obligation id."""
+    """How many verdict attempts each obligation has spent, by obligation id.
+
+    A pass that reached the answer the obligation already had counts.  It is the same
+    question answered again, and *that* is what the attempt budget measures -- leaving it
+    uncounted made the budget unreachable for an obligation whose observations stopped
+    changing, so the graph cycled ``decide -> prove -> verify`` against the same answer
+    until the node budget cut it off: measured on r25 (2026-09-20), every one of the
+    run's last nine graph advances ended at ``decide`` with ``node_runs=8`` and nothing
+    decided, on the same checkpoint, because the repeated answers never spent an attempt.
+    """
 
     counts: dict[str, int] = {}
     for event in events:
-        if _obligation_event_type(event) != "agent_runtime.evidence_judgement_recorded":
+        event_type = _obligation_event_type(event)
+        if event_type == OBLIGATION_VERDICT_REPEATED_EVENT:
+            payload = _obligation_event_payload(event)
+            obligation_id = _obligation_id_from_claim_id(
+                str(payload.get("obligation_id") or payload.get("claim_id") or "")
+            )
+            if obligation_id:
+                counts[obligation_id] = counts.get(obligation_id, 0) + 1
+            continue
+        if event_type != "agent_runtime.evidence_judgement_recorded":
             continue
         payload = _obligation_event_payload(event)
         rows = payload.get("evidence_judgements")
@@ -1983,16 +2016,37 @@ def _verify_one_obligation(
     # it); it fires while the obligation is still open and the loop keeps coming back with
     # the same conclusion -- measured on eng_accept_20260919_dvwa_full_r23: one obligation
     # collected **47** verdicts in eleven minutes, accepted and inconclusive alternating.
-    # Writing the same verdict again changes nothing a reader can see and spends the
-    # attempt budget that the *next* look needs.
+    # Writing the same verdict again changes nothing a reader can see.
+    #
+    # It is still an attempt.  Not spending one made the budget unreachable exactly where
+    # it is the only way out -- an obligation whose observations stopped changing -- and
+    # the graph then cycled ``decide -> prove -> verify`` on the same answer until its node
+    # budget cut it off (r25: nine advances, each ending at ``decide`` with nothing
+    # decided).  The repeat is recorded as its own event so the reader still sees one
+    # verdict row per decision, and the third attempt is followed by the close-out pass
+    # that writes the terminal state with its named gap.
     if previous and _verdict_answer(previous) == _verdict_answer(verdict):
+        store.append_event(
+            engagement_id,
+            event_type=OBLIGATION_VERDICT_REPEATED_EVENT,
+            actor=actor,
+            payload={
+                "schema_version": "netsec.obligation_verdict_repeat/1",
+                "obligation_id": str(record.obligation_id),
+                "status": str(verdict.get("status") or ""),
+                "missing": list(_verdict_answer(verdict)[1]),
+                "attempt": attempts.get(str(record.obligation_id), 0) + 1,
+                "reason": "verdict_unchanged",
+            },
+        )
         return {
             "obligation_id": str(record.obligation_id),
             "recorded": 0,
             "reason": "verdict_unchanged",
             "note": (
                 "This verify pass reached the same answer as the previous one; nothing new "
-                "was decided, so no verdict is written and no attempt is spent."
+                "was decided, so no verdict is written -- but the attempt is spent, which "
+                "is what lets the loop reach its close-out and end with a named gap."
             ),
         }
     written = _record_obligation_verdict(

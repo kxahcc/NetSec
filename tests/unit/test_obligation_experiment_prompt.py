@@ -58,7 +58,7 @@ def test_the_model_is_told_what_concluding_actually_does() -> None:
         assert word in prompt
 
 
-def test_an_unauthenticated_experiment_is_told_which_answer_is_the_gate() -> None:
+def test_an_experiment_without_a_session_is_told_which_answer_is_the_gate() -> None:
     """C57: the platform knows whether it holds a session, so it says so.
 
     Without this the model planned a POST to ``/vulnerabilities/exec/`` on a DVWA it
@@ -71,25 +71,30 @@ def test_an_unauthenticated_experiment_is_told_which_answer_is_the_gate() -> Non
         unit="http://h/vulnerabilities/exec",
         claim_class="command_execution",
         session_state=(
-            "unauthenticated (no recorded browser session with cookies matches this target)"
+            "no_session (no recorded browser session with cookies matches this target)"
         ),
     )
 
-    assert "session: unauthenticated" in prompt
+    assert "session: no_session" in prompt
     assert "no recorded browser session" in prompt
     assert "login" in prompt
     assert "not the unit's own behaviour" in prompt
 
 
-def test_an_authenticated_experiment_is_not_warned_about_the_gate() -> None:
+def test_a_recorded_session_is_reported_as_a_fact_not_as_authentication() -> None:
+    """r25 (2026-09-20): "session_state: authenticated" was written whenever a session id
+    existed, and the verdict model repeated it as fact while the response was DVWA's own
+    login form.  The prompt now says what the platform holds and no more."""
+
     prompt = obligation_experiment_prompt(
         unit="http://h/vulnerabilities/exec",
         claim_class="command_execution",
-        session_state="authenticated",
+        session_state="session_present",
     )
 
-    assert "session: authenticated" in prompt
+    assert "session: session_present" in prompt
     assert "No session is available" not in prompt
+    assert "says nothing about whether the origin accepted the session" in prompt
 
 
 def test_the_prompt_offers_the_three_actions_and_hands_back_the_transcript() -> None:
@@ -102,7 +107,7 @@ def test_the_prompt_offers_the_three_actions_and_hands_back_the_transcript() -> 
     prompt = obligation_experiment_prompt(
         unit="http://h/vulnerabilities/sqli",
         claim_class="sqli",
-        session_state="unauthenticated (no session)",
+        session_state="no_session (no session)",
         transcript=[
             {
                 "turn": 1,

@@ -310,3 +310,53 @@ def test_shapes_the_model_was_told_about_are_not_rejected() -> None:
     assert unexplained_record is not None
     assert unexplained_record.status == STATUS_NEEDS_EVIDENCE
     assert MISSING_EVIDENCE_SHAPE_UNRECOGNIZED in unexplained_record.missing
+
+
+def test_the_verdict_contract_offers_the_vocabulary_the_judge_checks() -> None:
+    """r25 (2026-09-20): the verdict prompt carried its *own* shape list, including
+    ``error_signature``, which the judge's table does not know and which the vocabulary
+    has no name for.
+
+    The model then accepted SQL injection from exactly the evidence that class asks for
+    -- the response echoed the database's own parse error for its injected quote, the
+    class's effect read back from the unit -- named it with the word the prompt had given
+    it, and the judge downgraded the acceptance to ``needs_evidence``
+    (``missing=[evidence_shape_unrecognized, insufficient_evidence_shape]``).  The run
+    ended with zero accepted class conclusions and a real finding behind it.  A contract
+    the platform enforces has to be the contract it sends.
+    """
+
+    from netsec_control_plane.app_helpers import (  # noqa: PLC0415
+        EVIDENCE_SHAPE_CHOICES,
+        obligation_verdict_prompt,
+    )
+    from netsec_control_plane.evidence_standard import (  # noqa: PLC0415
+        EVIDENCE_SHAPE_VOCABULARY,
+    )
+
+    assert EVIDENCE_SHAPE_CHOICES == " | ".join(EVIDENCE_SHAPE_VOCABULARY)
+    assert "error_signature" not in EVIDENCE_SHAPE_CHOICES, (
+        "a name the judge cannot check must not be offered"
+    )
+
+    prompt = obligation_verdict_prompt(
+        unit="http://h/vulnerabilities/sqli",
+        claim_class="sqli",
+        experiments=[
+            {
+                "plan": {"url": "http://h/vulnerabilities/sqli/?id=1%27", "method": "GET"},
+                "observation": {
+                    "ok": True,
+                    "status": 200,
+                    "excerpt": "You have an error in your SQL syntax ... near ''1''' at line 1",
+                },
+            }
+        ],
+    )
+
+    for shape in EVIDENCE_SHAPE_VOCABULARY:
+        assert shape in prompt, shape
+    assert "other:<your name for the mechanism>" in prompt, (
+        "the escape hatch has to be reachable from the prompt that is graded by it"
+    )
+    assert "error_signature" not in prompt

@@ -3326,8 +3326,8 @@ def _initial_messages_parts_with_trim(
 
                 guidance_lines.append(
                     f"未判读单元：{coverage_gaps['unreviewed_unit_count']} 个输入单元还没有适用性判读。"
-                    "**请对下面列出的每一个单元逐条给出 applicability_records（同一 endpoint/method/location/name 逐字回显），"
-                    "给出多少条就要覆盖多少单元；只判读一部分会被判为契约未完成并重试。**"
+                    "**请对下面列出的每一个单元逐条给出 applicability_records（同一 endpoint/method/location/name 逐字回显）；"
+                    "判了哪几个单元就写哪几条，没写到的单元会继续留在未判读清单里。**"
                     + str(coverage_gaps.get("request") or "")
                 )
                 unreviewed = coverage_gaps.get("unreviewed_units") or []
@@ -3340,16 +3340,19 @@ def _initial_messages_parts_with_trim(
                 # turn's declared output contract never named the field, so the
                 # model kept answering the contract it was given and the run
                 # burned 35 "applicability_records_missing" deferrals / 24
-                # re-asks without ever producing one record.  A requirement the
-                # platform enforces has to be part of the contract it sends.
+                # re-asks without ever producing one record.  A requirement a
+                # prompt asks for has to be part of the contract it sends -- and
+                # the contract is an *ask*: the missing records are counted as
+                # unreviewed units, they do not fail the turn.
                 guidance_lines.append(
-                    "**本轮输出契约追加字段（必填）**：`applicability_records` —— 对上列每个单元一条，"
+                    "**本轮输出契约可选字段**：`applicability_records` —— 对上列每个单元一条，"
                     "字段 endpoint/method/location/name（逐字回显）/classes/basis/narrowed/reason。"
                     "如果你要收窄（`narrowed` 非空），必须同时给出 `reason` 与 `basis`，"
                     "且 `basis` 里至少一条是你**实际观察到的证据/事实引用**（例如你读过的证据 id 或"
                     "该单元在响应里的具体表现）；只有措辞、没有引用，这一条会被记成**未判读**"
                     "（判据是结构，不看你用哪种语言写）。"
-                    "缺这个字段＝本轮契约未完成，会被自动重试。"
+                    "没写这个字段不会让本轮失败；这些单元会留在未判读清单里，"
+                    "后续轮次还会被再次列出。"
                 )
             # the run's own open hypotheses are the most specific work still
             # on the table -- each already names the evidence that would settle
@@ -5973,10 +5976,19 @@ def _normalize_final_agent_response(
         state.failure_attribution["category"] = "no_progress"
     if state.repair_actions:
         state.metadata["repair_actions"] = list(_dedupe_strings(state.repair_actions))
-    # Applicability: the platform listed the units nobody judged, so a turn that
-    # silently omits the records is an *incomplete contract*, not a shrug.  This
-    # reuses the existing automatic contract retry (structured_output_invalid ->
-    # re-queue with a corrective instruction) instead of inventing a second path.
+    # Applicability: the platform listed the units nobody judged, and a turn that omits
+    # the records leaves them unreviewed.  That is a *reading*, not a failed contract.
+    #
+    # This used to defer the whole turn (``applicability_records_missing`` ->
+    # structured_output_invalid retry).  Measured on r25 (2026-09-20): the Stage-1 Web
+    # surface turn answered its own contract, wrote its assessment, and was deferred nine
+    # times for the one field it had not produced.  Each retry is a model call whose only
+    # permitted work is re-emitting JSON (``contract_repair_allow_tools=False``), so the
+    # turn's findings were replaced by a correction pass that could not gather anything --
+    # and the run spent its calls re-asking instead of testing.  A judgement nobody wrote
+    # is already counted, by name, in the coverage reading the console and the acceptance
+    # pack both show; making it also a hard failure is the platform substituting its own
+    # gate for work the model may simply have had a reason not to do.
     coverage = _coverage_gaps_from_task(task)
     unreviewed_units = coverage.get("unreviewed_units") if isinstance(coverage, dict) else None
     # Applicability is the *category decider's* deliverable:
@@ -5991,38 +6003,19 @@ def _normalize_final_agent_response(
     )
     if (
         applicability_owner
-        and
-        coverage.get("request")
         and isinstance(unreviewed_units, list)
         and unreviewed_units
         and not metadata.get("applicability_records")
     ):
-        sample = ", ".join(
-            str(item.get("name") or item.get("endpoint") or "")
-            for item in unreviewed_units[:5]
-            if isinstance(item, dict)
-        )
-        state.failure_attribution = {
-            **state.failure_attribution,
-            "category": (
-                state.failure_attribution.get("category") or "structured_output_invalid"
-            ),
-            "blockers": _dedupe_strings(
-                (
-                    *_strings(state.failure_attribution.get("blockers")),
-                    "applicability_records_missing",
-                )
-            ),
+        # The honest reading: this turn decided no classes for the units it was shown.
+        # Kept as metadata so the console can count it, and deliberately *not* written
+        # into the blockers -- a blocker means the turn failed, and this turn may have
+        # succeeded at everything else it was asked to do.
+        metadata["applicability_gap"] = {
+            "schema_version": "netsec.applicability_gap/1",
+            "unreviewed_unit_count": len(unreviewed_units),
+            "reason": "no_applicability_records_in_turn",
         }
-        state.repair_actions = list(
-            _dedupe_strings((*state.repair_actions, "emit_applicability_records"))
-        )
-        if state.status == "completed":
-            state.status = "deferred"
-        state.next_action = (
-            f"Emit applicability_records for the {len(unreviewed_units)} unit(s) this turn "
-            f"was asked to judge (e.g. {sample}); a judgement nobody wrote cannot be counted."
-        )
     failure_blockers = _strings(state.failure_attribution.get("blockers"))
     if not state.blocker and failure_blockers:
         state.blocker = failure_blockers[0]

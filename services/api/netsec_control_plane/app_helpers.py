@@ -72,6 +72,24 @@ from netsec_agent_framework.langchain_adapters import AgentFrameworkDependencyEr
 
 from netsec_skill_service import NetSecSkill, SkillRegistry, SkillStatus
 from .engagement_lifecycle import engagement_cancelled
+from .evidence_standard import EVIDENCE_SHAPE_VOCABULARY
+
+#: The shapes a proof may be *stated* in, rendered from the one list the judge
+#: checks (``shape_vocabulary`` via ``evidence_standard``).
+#:
+#: Both obligation prompts used to carry a hand-written set of their own -- the plan
+#: hook offered ``readback | differential | error_signature | state_change |
+#: counterexample`` and the verdict hook offered a near-copy with
+#: ``version_association``.  ``error_signature`` is in neither the vocabulary nor the
+#: judge's table, so a model that followed the prompt it was handed named a shape the
+#: judge could not check: measured on r25 (2026-09-20), the model accepted SQL injection
+#: because the response echoed the database's own parse error for its injected quote --
+#: the class's own effect, read back from the unit -- wrote ``error_signature`` as the
+#: shape, and the judge downgraded the acceptance to ``needs_evidence`` for the name
+#: alone (``missing=[evidence_shape_unrecognized, insufficient_evidence_shape]``).  The
+#: finding was real and the run still closed the run with zero accepted class
+#: conclusions.  A contract the platform enforces has to be the contract it sends.
+EVIDENCE_SHAPE_CHOICES = " | ".join(EVIDENCE_SHAPE_VOCABULARY)
 
 from netsec_skill_service.registry import reset_skill_user_overlay, set_skill_user_overlay
 
@@ -2562,6 +2580,8 @@ def session_binding_for_origin(
             "headers": (),
             "session_id": "",
             "origin": "",
+            "source": "",
+            "verified_at": "",
             "reason": "no origin to bind a session to",
         }
     if browser_session_store is None:
@@ -2570,6 +2590,8 @@ def session_binding_for_origin(
             "headers": (),
             "session_id": "",
             "origin": origin,
+            "source": "",
+            "verified_at": "",
             "reason": "browser session store is unavailable",
         }
     try:
@@ -2580,6 +2602,8 @@ def session_binding_for_origin(
             "headers": (),
             "session_id": "",
             "origin": origin,
+            "source": "",
+            "verified_at": "",
             "reason": f"browser session lookup failed: {exc}",
         }
     for session in sessions:
@@ -2594,6 +2618,11 @@ def session_binding_for_origin(
                 ),
                 "session_id": str(getattr(session, "session_id", "") or ""),
                 "origin": origin,
+                # How the session came to exist is part of the reading: a replay of a
+                # cookie jar and a completed form login are not the same evidence, and
+                # a reader that only sees "a session exists" cannot tell them apart.
+                "source": str(getattr(session, "source", "") or ""),
+                "verified_at": str(getattr(session, "last_verified_at", "") or ""),
                 "reason": "",
             }
     return {
@@ -2601,6 +2630,8 @@ def session_binding_for_origin(
         "headers": (),
         "session_id": "",
         "origin": origin,
+        "source": "",
+        "verified_at": "",
         "reason": "no recorded browser session with cookies matches this target",
     }
 
@@ -14810,7 +14841,7 @@ def _build_llm_obligation_experiment_from_model_config(
                 "data": {"field": "value"},
                 "expectation": "what you expect to see if the class is really there",
                 "rationale": "one sentence: why this experiment decides it",
-                "evidence_shape": "readback | differential | error_signature | state_change | counterexample",
+                "evidence_shape": EVIDENCE_SHAPE_CHOICES,
             },
             "login": {
                 "url": "/login (same origin as the unit)",
@@ -14915,13 +14946,21 @@ def obligation_experiment_prompt(
         # what stops a login page from being read as the unit's own answer.  The model
         # still chooses the request -- it just cannot mistake the gate for the target.
         parts.append(f"session: {session_state}")
-        if session_state.startswith("unauthenticated"):
+        if session_state.startswith("no_session"):
             parts.append(
                 "No session is available for this origin: a login page, a redirect to "
                 "login, or a 401 returned here is the gate answering, not the unit's own "
                 "behaviour. If you can get through the gate, answer with a `login` action "
                 "and then a `request` once the session is established; if you cannot, say "
                 "so with `conclude` instead of planning a request that reads the gate back."
+            )
+        else:
+            parts.append(
+                "A recorded session for this origin will be carried into your request. That "
+                "means the request is not anonymous -- it says nothing about whether the "
+                "origin accepted the session. A login form or a redirect returned with it is "
+                "still the gate answering: read the body you get back before treating the "
+                "response as the unit's own behaviour."
             )
     if previous_answer is not None or validation_error:
         parts.extend(
@@ -14977,10 +15016,7 @@ def _build_llm_obligation_verdict_from_model_config(
         schema_hint = {
             "status": "accepted | refuted | inconclusive | not_attempted",
             "reason": "why the cited observation does or does not settle this class here",
-            "evidence_shape": (
-                "readback | differential | error_signature | state_change | "
-                "counterexample | version_association"
-            ),
+            "evidence_shape": EVIDENCE_SHAPE_CHOICES,
             "evidence_ref": "the reference of the observation you are judging",
             "missing": ["what the observation still lacks, when it is not accepted"],
             "counterexample": (
@@ -15045,8 +15081,9 @@ def obligation_verdict_prompt(
             "",
             "Rules of evidence:",
             "- accepted: a recorded observation reads this class's own effect back from this",
-            "  unit. Cite that observation's reference. An association with a version or a",
-            "  product name is not an observation of the class.",
+            "  unit. Cite that observation's reference, and name how it is demonstrated in",
+            "  `evidence_shape`. An association with a version or a product name is not an",
+            "  observation of the class.",
             "- refuted: state the counterexample that would have appeared if the class were",
             "  present, and say that it did not. Put it in the counterexample field; a",
             "  refutation without one is read as inconclusive.",
@@ -15056,6 +15093,16 @@ def obligation_verdict_prompt(
             "- A login page or a redirect answering 200 is not an observation of the unit's",
             "  own behaviour: when the session is missing, say so instead of reading the",
             "  returned page as the target's answer.",
+            "",
+            "How the effect has to be demonstrated (`evidence_shape`), pick one:",
+            f"  {EVIDENCE_SHAPE_CHOICES}",
+            "- Choose the shape that describes what the recorded observation actually shows,",
+            "  not the one that sounds strongest. `readback` is the class's own effect read",
+            "  back from this unit; `differential` is a stable difference against a baseline.",
+            "- If the mechanism you are relying on has no name in that list, write",
+            "  `other:<your name for the mechanism>` and say in `reason` why that mechanism",
+            "  proves this class on this unit. Naming your own mechanism is allowed; the",
+            "  point is that the name has to be checkable by whoever reads the verdict.",
         ]
     )
     if previous_answer is not None or validation_error:

@@ -351,7 +351,11 @@ def run_experiment(
     cookies = tuple(session.get("cookies") or ())
     session_id = str(session.get("session_id") or "")
     session_reason = str(session.get("reason") or "")
-    session_state = "authenticated" if session_id else "unauthenticated"
+    # What the platform can attest is that a session will be carried, and how that
+    # session came to exist -- never that the origin accepted it.  Reading "a session
+    # exists" as "we are authenticated" is how a login form served with a stale cookie
+    # jar became an observation of the unit itself (measured on r25, 2026-09-20).
+    session_state = "session_present" if session_id else "no_session"
     data = plan.get("data") or None
     try:
         status, _headers, _cookies, body = http_fn(
@@ -369,6 +373,8 @@ def run_experiment(
             "method": str(plan.get("method") or ""),
             "session_state": session_state,
             "session_reason": session_reason,
+            "session_source": str(session.get("source") or ""),
+            "session_verified_at": str(session.get("verified_at") or ""),
         }
     text = str(body or "")
     return {
@@ -383,6 +389,8 @@ def run_experiment(
         "session_state": session_state,
         "session_id": session_id,
         "session_reason": session_reason,
+        "session_source": str(session.get("source") or ""),
+        "session_verified_at": str(session.get("verified_at") or ""),
     }
 
 
@@ -673,11 +681,16 @@ def _loop_reading(
 def _session_line(session: Mapping[str, Any]) -> str:
     """The one line the model is told about the session its next action will use."""
 
-    state = str(session.get("session_id") or "").strip()
-    if state:
-        return f"authenticated (session {state})"
+    session_id = str(session.get("session_id") or "").strip()
+    if session_id:
+        # "authenticated" claimed more than the platform knows: it holds a cookie jar
+        # for this origin, and whether the origin accepted it is what the model is
+        # there to find out.  The source of the session is a fact the platform does
+        # have, so it travels instead.
+        source = str(session.get("source") or "").strip()
+        return f"session_present ({session_id}{', ' + source if source else ''})"
     reason = str(session.get("reason") or "").strip()
-    return f"unauthenticated ({reason})" if reason else "unauthenticated"
+    return f"no_session ({reason})" if reason else "no_session"
 
 
 def _readable(answer: Any) -> Any:

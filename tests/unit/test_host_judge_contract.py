@@ -251,15 +251,14 @@ def test_the_judge_is_asked_for_the_shape_and_the_sensitivity_basis() -> None:
     )
 
 
-def test_applicability_is_asked_of_the_category_deciders_only() -> None:
+def test_the_applicability_ask_never_defers_a_turn() -> None:
     """r20: the ask hit every host node and failed 60 contract retries without producing a record.
+    r25 (2026-09-20): narrowing it to the category deciders was not enough -- the
+    decider itself answered its own contract and was deferred nine times for the
+    missing field, each retry a model call that could not gather anything.
 
-    Applicability is the category decider's deliverable; a proof-loop turn that
-    is asked for the same records cannot answer them, so it just defers until
-    the retry budget is gone.  The enforcement now fires for the deciders
-    (Stage-1 web_surface / safe_validation / attack_correlator, and the host's
-    web_attack_channel_review), while every other turn keeps the guidance as
-    context and is not deferred for it.
+    The ask stays in the prompt (it is a real reading of what nobody judged) and never
+    appears in the blockers: "no applicability records" is counted, not enforced.
     """
 
     from netsec_control_plane.runner_helpers import _normalize_final_agent_response
@@ -295,7 +294,9 @@ def test_applicability_is_asked_of_the_category_deciders_only() -> None:
 
     decider = _run("web_surface", "web_surface_assessment")
     blockers = (decider.get("failure_attribution") or {}).get("blockers") or []
-    assert decider["status"] == "deferred" and "applicability_records_missing" in blockers
+    assert decider["status"] == "completed"
+    assert "applicability_records_missing" not in blockers
+    assert decider["metadata"]["applicability_gap"]["unreviewed_unit_count"] == 1
 
     proof_loop = _run("host_pentest", "l4_control_validation")
     blockers = (proof_loop.get("failure_attribution") or {}).get("blockers") or []
