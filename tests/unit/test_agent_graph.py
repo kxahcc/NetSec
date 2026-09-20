@@ -575,3 +575,43 @@ def test_a_blocked_subagent_reports_to_its_parent_and_stops() -> None:
         "needs_browser",
         "re_dispatch_channel_validation",
     ]
+
+
+def test_a_generation_that_spends_its_step_budget_says_so_instead_of_blocked() -> None:
+    """C.120 (r26, 2026-09-20): the step budget running out is not "blocked".
+
+    ``blocked`` reads as "something is in the way"; the fact is "this advance used its
+    whole step budget while work remained".  A reader -- this session's own monitor was
+    one -- took the old word for "stuck" and mis-diagnosed a working budget gate.  The
+    machine reading stays in the blocker (``max_nodes_reached``); the status gets its own
+    word.
+
+    The second half is the one that would fail silently: ``missions._graph_event_status``
+    falls back to ``PLANNED`` for anything it does not know, so a new status without a
+    mapping entry would file "unfinished, parked" as "not started" and nothing would
+    raise.
+    """
+
+    import sys
+    from pathlib import Path
+    from typing import get_args
+
+    from netsec_agent_framework.runtime import GraphRunStatus as GraphRunStatusLiteral
+    from netsec_v2_contracts.models import GraphRunStatus as MissionGraphRunStatus
+
+    assert "step_budget_reached" in get_args(GraphRunStatusLiteral), (
+        "the vocabulary one advance can end in must name the step-budget case"
+    )
+
+    sources_root = Path(__file__).resolve().parents[2] / "services" / "api"
+    if str(sources_root) not in sys.path:
+        sys.path.insert(0, str(sources_root))
+    from netsec_control_plane import missions  # noqa: PLC0415
+
+    mapped = missions._graph_event_status("step_budget_reached")
+    assert mapped is MissionGraphRunStatus.PAUSED, (
+        "an advance that spent its budget is unfinished, not stuck"
+    )
+    assert mapped is not MissionGraphRunStatus.PLANNED, (
+        "the dict's default would file it as not-started; that is the silent failure"
+    )

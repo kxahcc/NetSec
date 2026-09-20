@@ -480,6 +480,7 @@ export function statusLabel(value: string | null | undefined, L: (keyOrZh: strin
     awaiting_user: L("generated.waitingForOperator"),
     waiting_operator: L("generated.waitingForOperator"),
     blocked: L("generated.blocked"),
+    step_budget_reached: L("generated.stepBudgetReached"),
     deferred: L("generated.deferred"),
     completed: L("generated.completed"),
     succeeded: L("generated.succeeded"),

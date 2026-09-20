@@ -966,6 +966,11 @@ def _graph_event_status(status: str) -> GraphRunStatus:
         "completed": GraphRunStatus.COMPLETED,
         "interrupted": GraphRunStatus.INTERRUPTED,
         "blocked": GraphRunStatus.PAUSED,
+        # An advance that spent its whole step budget is unfinished, not stuck -- the
+        # same mission reading as ``blocked``.  Without this entry the dict's default
+        # would silently file it as PLANNED ("not started"), which is the one thing it
+        # is not (2026-09-20, C.120).
+        "step_budget_reached": GraphRunStatus.PAUSED,
         "failed": GraphRunStatus.FAILED,
     }.get(status, GraphRunStatus.PLANNED)
 

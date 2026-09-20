@@ -26,7 +26,11 @@ from .state import AgentFrameworkHumanInterrupt, NetSecAgentGlobalState
 
 
 GraphRunBackend = Literal["langgraph", "spec_dry_run", "dependency_missing"]
-GraphRunStatus = Literal["completed", "interrupted", "blocked", "failed"]
+#: The vocabulary one advance can end in.  ``step_budget_reached`` is its own word
+#: because "this advance used its whole step budget before the work finished" is not
+#: "something is in the way": measured on r26 (2026-09-20), a reader (and this session's
+#: own monitor) took ``blocked`` for "stuck" and mis-diagnosed a working budget gate.
+GraphRunStatus = Literal["completed", "interrupted", "blocked", "failed", "step_budget_reached"]
 GraphNodeRunStatus = Literal["completed", "interrupted", "skipped"]
 GraphRuntimeMode = Literal["dry_run", "production_plan", "production_runtime"]
 
@@ -919,7 +923,9 @@ def _run_spec_dry(request: AgentGraphRunRequest) -> AgentGraphRunResponse:
             )
             break
     else:
-        status = "blocked"
+        # Its own word, not ``blocked``: the step budget for this advance ran out while
+        # work remained.  The blocker below carries the machine reading.
+        status = "step_budget_reached"
         state = _patch_state(
             state,
             blockers=(*state.blockers, "max_nodes_reached"),
