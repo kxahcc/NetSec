@@ -933,18 +933,59 @@ def _bound_persisted_turns(
         return turns
     if _estimate_llm_request_tokens(turns, [], max_output_tokens=0) <= max_tokens:
         return turns
-    target = max(1, int(max_tokens * max(0.1, min(1.0, compact_to_ratio))))
+    # The notice that tells the model its history was trimmed is part of the prompt, so its
+    # cost comes out of the budget the kept turns may use -- otherwise the "bounded" promise
+    # would be broken by the sentence that admits the bounding.
+    notice_tokens = _estimate_llm_request_tokens(
+        [_transcript_compaction_notice(0, 0)], [], max_output_tokens=0
+    )
+    usable_tokens = max(1, max_tokens - notice_tokens)
+    target = max(1, int(usable_tokens * max(0.1, min(1.0, compact_to_ratio))))
     current = turns
     # Never drop the most recent turns: a compaction that empties the transcript
     # would restart the run's context, which is worse than a cold start.  Keep at
     # least the last assistant/tool pair.
     min_keep = 2
+    original = list(turns)
+    dropped = 0
     while (
         len(current) > min_keep
         and _estimate_llm_request_tokens(current, [], max_output_tokens=0) > target
     ):
         current = current[2:]
-    return current if _estimate_llm_request_tokens(current, [], max_output_tokens=0) <= max_tokens else []
+        dropped += 2
+    if not current:
+        # An empty transcript restarts the run's context, which is worse than a cold start, so
+        # the last turns are kept even when the ceiling is tight.
+        current = original[-min_keep:]
+        dropped = max(0, len(original) - len(current))
+    if _estimate_llm_request_tokens(current, [], max_output_tokens=0) > usable_tokens:
+        current = current[-min_keep:]
+        dropped = max(0, len(original) - len(current))
+    if not dropped:
+        return current
+    # The model has to know its own history was trimmed: a bounded prompt that drops the oldest
+    # turns in silence leaves it believing the run only did what it can see.  (The in-claim
+    # compaction already says so; this path -- the transcript that survives claim boundaries --
+    # did not, measured 2026-09-20.)
+    return [_transcript_compaction_notice(dropped, len(current)), *current]
+
+
+def _transcript_compaction_notice(dropped: int, kept: int) -> dict[str, Any]:
+    """The one message that tells the model its own earlier turns are no longer in front of it."""
+
+    return {
+        "role": "user",
+        "content": (
+            f"== Earlier history trimmed ({dropped} message(s) dropped, {kept} kept) ==\n"
+            "The prompt is bounded, so the oldest turns of this run are no longer in front of "
+            "you. They are recorded: call run_history_search(query=…) to read what was already "
+            "tried, what it proved and which evidence ids came back, and "
+            "resource_read(netsec://tool-result-envelope/<envelope_id>) for a folded tool "
+            "observation. Do not assume the run only did what you can see.\n"
+            "== End trimmed history =="
+        ),
+    }
 
 
 def _persist_run_agent_transcript(

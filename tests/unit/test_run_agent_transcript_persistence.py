@@ -115,8 +115,12 @@ def test_bound_persisted_turns_drops_oldest_pairs() -> None:
     ]
     pair = _estimate_llm_request_tokens(turns[2:], [], max_output_tokens=0)
     bounded = _bound_persisted_turns(turns, max_tokens=pair + 1)
-    assert len(bounded) == 2
-    assert bounded[1]["tool_call_id"] == "c1"
+    # The kept tail is the newest pair, and the model is told (in one message at the front) that
+    # the oldest turns were dropped and how to read them back.
+    assert bounded[0]["role"] == "user"
+    assert "Earlier history trimmed" in bounded[0]["content"]
+    assert bounded[-2:] == turns[2:]
+    assert bounded[-1]["tool_call_id"] == "c1"
 
 
 def test_is_run_agent_task() -> None:
