@@ -2426,7 +2426,7 @@ def _runtime_session_cockpit_operations(
             reason="Cooperatively pause open tasks in this long-running Agent session.",
             request_template={
                 "actor_id": "operator",
-                "reason": "operator paused runtime session from cockpit",
+                "reason": "operator_paused_runtime_session",
                 "include_child_tasks": True,
                 "worker_pool_control": "pause",
             },
@@ -2444,7 +2444,7 @@ def _runtime_session_cockpit_operations(
             reason="Return paused or waiting tasks to the runnable queue.",
             request_template={
                 "actor_id": "operator",
-                "reason": "operator continued runtime session from cockpit",
+                "reason": "operator_continued_runtime_session",
                 "include_child_tasks": True,
                 "worker_pool_control": "resume",
             },
@@ -2464,7 +2464,7 @@ def _runtime_session_cockpit_operations(
             reason="Create an independent Conversation and LangGraph thread from a durable checkpoint.",
             request_template={
                 "actor_id": "operator",
-                "reason": "operator forked runtime session from cockpit",
+                "reason": "operator_forked_runtime_session",
                 "include_child_tasks": True,
                 "source_task_id": focus_task.task_id,
                 "worker_pool_control": "unchanged",
@@ -20870,7 +20870,7 @@ def create_app(
                 title=f"Fork: {source.title}",
                 objective=source.objective,
                 next_action=request.reason
-                or "Forked runtime session; review inherited context and continue along the alternate path.",
+                or "operator_forked_runtime_session",
                 reason=request.reason or f"fork runtime session {session.session_id}",
                 actor_id=request.actor_id,
                 metadata={

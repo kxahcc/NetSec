@@ -234,6 +234,26 @@ const CONTROL_REASON_LABELS: Record<string, string> = {
   resume_host_mission_from_checkpoint: "host.recovery.reason.resumeFromCheckpoint",
 };
 
+/**
+ * The console's own default reason for a session control action.
+ *
+ * The console used to POST an English sentence ("operator paused runtime session from Web
+ * console"), the platform recorded it as the task's next step and the pause card's reason, and
+ * two console surfaces then guessed it back with substring rules -- the console writing prose to
+ * itself and translating it (ledger C.150, domain D1).  It sends a code now.
+ */
+export const SESSION_CONTROL_REASON_LABELS: Record<string, string> = {
+  operator_paused_runtime_session: "session.control.pauseReason",
+  operator_continued_runtime_session: "session.control.continueReason",
+  operator_forked_runtime_session: "session.control.forkReason",
+};
+
+/** The words for a session-control code, or "" when the value is the operator's own text. */
+export function sessionControlReasonLabel(L: Localizer, value: string): string {
+  const key = SESSION_CONTROL_REASON_LABELS[String(value || "").trim().toLowerCase()];
+  return key ? L(key) : "";
+}
+
 export function controlReasonLabel(L: Localizer, value: string): string {
   const key = CONTROL_REASON_LABELS[String(value || "").trim().toLowerCase()];
   return key ? L(key) : "";

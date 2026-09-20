@@ -1,6 +1,7 @@
 import type { ConversationTurnView } from "./agent-conversation-turns";
 import { FLOW_RECOMMENDATION_KEYS } from "../product/flow-messages";
 import { HOST_NEXT_ACTION_KEYS } from "../product/host-node-actions";
+import { SESSION_CONTROL_REASON_LABELS } from "../product/run-vocabulary";
 import { TASK_NEXT_ACTION_CODE_KEYS } from "../product/task-messages";
 import { formatTimestamp } from "../product/time-format";
 
@@ -597,6 +598,7 @@ export function nextActionLabel(value: string, L: (keyOrZh: string, params?: Rec
     ...FLOW_RECOMMENDATION_KEYS,
     ...TASK_NEXT_ACTION_CODE_KEYS,
     ...HOST_NEXT_ACTION_KEYS,
+    ...SESSION_CONTROL_REASON_LABELS,
   };
   const labels: Record<string, string> = {
     "operator_intake:commit": L("generated.confirmAndCreateTask"),
@@ -691,15 +693,8 @@ export function nextActionLabel(value: string, L: (keyOrZh: string, params?: Rec
   if (normalized.includes("configure the model provider")) {
     return L("generated.configureTheModelProviderAndApiKeyBeforeRealHostAgentExecution");
   }
-  if (normalized.includes("operator forked runtime session")) {
-    return L("generated.anIndependentBranchWasCreatedFromTheCurrentCheckpointTheOriginalRemains");
-  }
-  if (normalized.includes("operator paused runtime session")) {
-    return L("generated.theSessionIsPausedAndCanBeContinuedWhenReady");
-  }
-  if (normalized.includes("operator continued runtime session")) {
-    return L("generated.theSessionHasResumedFromItsSavedState");
-  }
+  // The operator's own session-control sentences used to be guessed back here; the console
+  // sends codes now (`product/run-vocabulary.ts`), which the shared table above phrases.
   // Platform-authored loop bookkeeping (not model output): the control plane
   // writes this sentence on every tool-loop turn, so the console renders the
   // localized form instead of the raw English payload.

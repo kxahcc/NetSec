@@ -3,6 +3,7 @@ import { Button, Select, Space, Typography } from "antd";
 
 import { Badge } from "./ui";
 import { compact, runtimeTaskTone } from "../ui-format";
+import { sessionControlReasonLabel } from "../product/run-vocabulary";
 
 /**
  * Copy for a turn that carries a reflection/repair request.
@@ -208,6 +209,10 @@ function finalizeConversationTurns(turns: ConversationTurnView[]): ConversationT
 function pauseReasonText(reason: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const text = cleanText(reason);
   if (!text) return "";
+  // The console's own default reason for pausing is a code; the operator's typed reason is
+  // theirs and stays exactly as typed.
+  const control = sessionControlReasonLabel(L, text);
+  if (control) return control;
   const budget = /uncached token budget exhausted \(([\d.]+)\s*>=\s*([\d.]+)\)/i.exec(text);
   if (budget) {
     return L("conv.pause.budget", { value1: compact(budget[1], 12), value2: compact(budget[2], 12) });

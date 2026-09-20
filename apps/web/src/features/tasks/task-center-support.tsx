@@ -3,6 +3,7 @@ import { Button, Space } from "antd";
 
 import type { WorkspaceId } from "../../product/workspaces";
 import { HOST_NEXT_ACTION_KEYS } from "../../product/host-node-actions";
+import { SESSION_CONTROL_REASON_LABELS } from "../../product/run-vocabulary";
 import { TASK_NEXT_ACTION_CODE_KEYS } from "../../product/task-messages";
 import { formatTimestamp } from "../../product/time-format";
 import type { AgentRuntimeSnapshot, AgentRuntimeTask } from "../../types";
@@ -319,6 +320,8 @@ export function runtimeNextActionLabel(value: string | undefined, L: (keyOrZh: s
     ...TASK_NEXT_ACTION_CODE_KEYS,
     // A Host graph node's step is published as the node id (product/host-node-actions.ts).
     ...HOST_NEXT_ACTION_KEYS,
+    // The operator's own session control is recorded as a code now.
+    ...SESSION_CONTROL_REASON_LABELS,
   };
   if (known[normalized]) return L(known[normalized]);
   if (normalized.includes("ownership/risk") || normalized.includes("approve in-scope assets")) {
@@ -330,10 +333,7 @@ export function runtimeNextActionLabel(value: string | undefined, L: (keyOrZh: s
   if (
     normalized.includes("start prepared host runs") ||
     normalized.includes("monitor host runs") ||
-    normalized.includes("configure the model provider") ||
-    normalized.includes("operator forked runtime session") ||
-    normalized.includes("operator paused runtime session") ||
-    normalized.includes("operator continued runtime session")
+    normalized.includes("configure the model provider")
   ) {
     return conversationNextActionLabel(String(value), L);
   }

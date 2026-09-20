@@ -506,10 +506,10 @@ export function buildRuntimeSessionControlRequest({
     reason:
       form.reason.trim() ||
       (action === "pause"
-        ? "operator paused runtime session from Web console"
+        ? "operator_paused_runtime_session"
         : action === "continue"
-          ? "operator continued runtime session from Web console"
-          : "operator forked runtime session from Web console"),
+          ? "operator_continued_runtime_session"
+          : "operator_forked_runtime_session"),
     include_child_tasks: form.includeChildTasks,
     source_task_id: sourceTaskId || undefined,
     worker_pool_control:
