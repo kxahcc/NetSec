@@ -128,11 +128,24 @@ for (const value of appended) {
 }
 
 /** code -> label key, from the console's own table. */
-const tableEntries = new Map(
-  [...table.matchAll(/^\s*([a-z0-9_]+):\s*"([^"]+)"/gm)].map((match) => [match[1], match[2]]),
-);
+const tableRows = [...table.matchAll(/^\s*([a-z0-9_]+):\s*"([^"]+)"/gm)].map((match) => [
+  match[1],
+  match[2],
+]);
+const tableEntries = new Map(tableRows);
 if (tableEntries.size === 0) {
   failures.push("settings-action-codes.ts maps no code to a label key");
+}
+/**
+ * One code, one key -- twice in the same object is a second source for one fact, and the
+ * later line silently wins.  (Seen on 2026-09-21: a code added by two slices at once.)
+ */
+if (tableEntries.size !== tableRows.length) {
+  const seen = new Set();
+  for (const [code] of tableRows) {
+    if (seen.has(code)) failures.push(`settings-action-codes.ts lists ${code} twice`);
+    seen.add(code);
+  }
 }
 for (const code of codes ?? []) {
   if (!tableEntries.has(code)) {
@@ -145,16 +158,54 @@ for (const code of tableEntries.keys()) {
   }
 }
 
-function localeKeys(startMarker, endMarker) {
-  const start = labels.indexOf(startMarker);
-  if (start < 0) return new Set();
-  const end = endMarker ? labels.indexOf(endMarker, start) : labels.length;
-  const block = labels.slice(start, end < 0 ? labels.length : end);
-  return new Set([...block.matchAll(/^\s*"([^"]+)"\s*:/gm)].map((match) => match[1]));
+/**
+ * The two locale blocks, sliced from the dictionary that owns them.
+ *
+ * The markers have to be searched *after* `const DICTIONARY`: `"en-US"` also appears in the
+ * `export type Locale` line at the top of the file, and searching from zero made the "en" range
+ * swallow the Chinese block -- which is how a duplicate-key check reports keys that are not
+ * duplicated at all.
+ */
+function localeRange(name) {
+  const dictionary = labels.indexOf("const DICTIONARY: Record<Locale, Record<string, string>>");
+  const start = labels.indexOf(`"${name}": {`, dictionary);
+  if (dictionary < 0 || start < 0) return null;
+  const end = labels.indexOf("\n  },", start);
+  return { start, end: end < 0 ? labels.length : end };
 }
 
-const zh = localeKeys("const DICTIONARY: Record<Locale, Record<string, string>> = {\n  \"zh-CN\"", "\"en-US\"");
-const en = localeKeys("\"en-US\"", "");
+function localeKeyList(name) {
+  const range = localeRange(name);
+  if (!range) return [];
+  const block = labels.slice(range.start, range.end);
+  return [...block.matchAll(/^\s*"([^"]+)"\s*:/gm)].map((match) => match[1]);
+}
+
+function localeKeys(name) {
+  return new Set(localeKeyList(name));
+}
+
+const zhMarker = localeRange("zh-CN");
+const enMarker = localeRange("en-US");
+if (!zhMarker || !enMarker) {
+  failures.push("i18n.tsx does not declare both locale dictionaries");
+}
+for (const [name, keys] of [
+  ["zh", localeKeyList("zh-CN")],
+  ["en", localeKeyList("en-US")],
+]) {
+  const unique = new Set(keys);
+  if (unique.size !== keys.length) {
+    const seen = new Set();
+    for (const key of keys) {
+      if (seen.has(key)) failures.push(`the ${name} dictionary lists ${key} twice`);
+      seen.add(key);
+    }
+  }
+}
+
+const zh = localeKeys("zh-CN");
+const en = localeKeys("en-US");
 for (const key of tableEntries.values()) {
   if (!zh.has(key)) failures.push(`${key}: missing from the zh dictionary`);
   if (!en.has(key)) failures.push(`${key}: missing from the en dictionary`);
