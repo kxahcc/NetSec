@@ -4,7 +4,7 @@ import socket
 import sys
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 from agent.core.common import safe_int, utc_now_iso
 from .agent_worker_runner import (
+    MAX_CONTRACT_AUTO_RETRIES,
     AgentWorkerExecutionError,
     AgentWorkerRunnerConfig,
     _TaskExecutionTrace,
@@ -2134,8 +2135,31 @@ class AgentWorkerDaemon:
         statuses = {str(row.get("status") or "").strip().lower() for row in global_rows}
         terminal = {"completed", "failed", "cancelled", "blocked"}
         if not statuses <= terminal:
-            print(f"[daemon] idle-advance {engagement_id}: non-terminal {sorted(statuses)}", flush=True)
-            return
+            # A task the *model* can still fix must not park the run.  Measured on the third
+            # acceptance run (r25): the Stage-1 worker's final answer omitted the
+            # applicability records the contract asks for, the worker recorded
+            # `structured_output_invalid` and left the task `deferred`, and nothing in the
+            # system ever resumes a deferred task -- so the generation never advanced again.
+            # Re-queue those (bounded by the worker's own retry budget, which recorded the
+            # attempt on the task) and let the pool give them the correction; a deferred task
+            # awaiting an operator gate is left alone.
+            requeued = self._requeue_recoverable_deferred_tasks(
+                client, engagement_id=engagement_id, rows=global_rows
+            )
+            if requeued:
+                print(
+                    f"[daemon] idle-advance {engagement_id}: re-queued {requeued} recoverable "
+                    "deferred task(s) for another turn",
+                    flush=True,
+                )
+            remaining = {
+                str(row.get("status") or "").strip().lower()
+                for row in global_rows
+                if str(row.get("status") or "").strip().lower() not in terminal
+            }
+            if remaining:
+                print(f"[daemon] idle-advance {engagement_id}: non-terminal {sorted(remaining)}", flush=True)
+                return
         # A completed generation only needs an idle graph advance when a
         # worker actually finished in this process recently (the parked-
         # generation window).  Old/completed engagements must never serialize
@@ -2232,6 +2256,68 @@ class AgentWorkerDaemon:
         self._idle_noop_streak[engagement_id] = (
             self._idle_noop_streak.get(engagement_id, 0) + 1 if created <= 0 else 0
         )
+
+    def _requeue_recoverable_deferred_tasks(
+        self,
+        client: Any,
+        *,
+        engagement_id: str,
+        rows: Sequence[Any],
+    ) -> int:
+        """Put deferred tasks the *model* can still fix back on the queue.
+
+        A deferred task is parked: nothing claims it, and the idle continuation waits on it,
+        so a model-recoverable contract failure ended the run's progress (r25).  A task whose
+        failure category is not one of the hard stops, and which still has retry budget, is
+        put back to ``ready`` with the reason it was deferred; the worker then sees the
+        correction.  An operator-gated task is left exactly as it is.
+        """
+
+        hard_stops = {
+            "operator_gate",
+            "human_gate",
+            "gave_up_without_plan",
+            "max_turns_reached",
+            "task_wall_clock",
+            "tool_wall_clock_exceeded",
+            "token_budget_exhausted",
+            "tool_budget_exhausted",
+            "tool_call_budget_exceeded",
+            "subagent_budget_exhausted",
+        }
+        requeued = 0
+        for row in rows or ():
+            if str(row.get("status") or "").strip().lower() != "deferred":
+                continue
+            metadata = row.get("metadata") if isinstance(row.get("metadata"), Mapping) else {}
+            attribution = (
+                metadata.get("failure_attribution")
+                if isinstance(metadata.get("failure_attribution"), Mapping)
+                else {}
+            )
+            category = str(attribution.get("category") or metadata.get("failure_category") or "").strip().lower()
+            if not category or category in hard_stops:
+                continue
+            attempts = safe_int(metadata.get("contract_failure_count"), default=0)
+            if attempts >= MAX_CONTRACT_AUTO_RETRIES:
+                continue
+            task_id = str(row.get("task_id") or "")
+            if not task_id:
+                continue
+            try:
+                client.post_json(
+                    f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/tasks/{quote(task_id, safe='')}:update",
+                    {
+                        "actor_id": "embedded_agent_worker",
+                        "status": "ready",
+                        "next_action": str(metadata.get("contract_retry_summary") or "retry the contract"),
+                        "metadata": {"auto_continue_reason": "structured_output_contract_retry"},
+                    },
+                )
+            except Exception:  # noqa: BLE001 - one failed re-queue must not end the poll
+                continue
+            requeued += 1
+        return requeued
 
     def _graph_advance_in_flight(self, engagement_id: str) -> bool:
         """Whether one graph advance for this engagement is still running.
