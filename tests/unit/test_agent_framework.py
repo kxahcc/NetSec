@@ -4638,6 +4638,13 @@ def test_agent_runtime_records_host_tool_loop_turn_and_rehydrates_tool_envelopes
     assert payload["schema_version"] == "netsec.agent_tool_loop_turn/1"
     assert payload["worker_report"]["task"]["status"] == "completed"
     assert payload["tool_result_envelope_refs"] == [tool_envelope.envelope_id]
+    # The turn's own next action is a fact about the run, not about any channel: it must
+    # not be stamped onto the channels the turn touched.  Measured in a real run
+    # (r25, 2026-09-21): all sixteen channels carried the same tool-loop sentence as
+    # their next step, which told the operator nothing about any of them.
+    journal = client.get("/engagements/eng-host-tool-loop-1/channel-journal").json()
+    for entry in journal["entries"]:
+        assert entry["next_action"] != "Generate L2 hypotheses from service observation."
     state = client.get(f"/engagements/eng-host-tool-loop-1/host-runs/{run_id}/agent-framework/state").json()
     assert tool_envelope.envelope_id in state["state"]["tool_result_envelope_refs"]
     assert any(ref.startswith(f"tool_result:{tool_envelope.envelope_id}:l1:") for ref in state["state"]["service_finding_refs"])

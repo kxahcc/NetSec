@@ -97,7 +97,6 @@ def test_channel_journal_projects_tool_loop_turn_idempotently(tmp_path: Path) ->
         turn_index=3,
         status="running",
         summary="probe executed",
-        next_action="continue validation",
     )
     assert len(touched) == 1
     entry = store.get("eng-1", "https://app.example.test/api/login")
@@ -118,10 +117,104 @@ def test_channel_journal_projects_tool_loop_turn_idempotently(tmp_path: Path) ->
         turn_index=3,
         status="running",
         summary="probe executed",
-        next_action="continue validation",
     )
     entry = store.get("eng-1", "https://app.example.test/api/login")
     assert entry is not None and len(entry.attempts) == 2
+
+
+def test_a_tool_loop_turn_does_not_invent_a_channel_next_action(tmp_path: Path) -> None:
+    """The run's bookkeeping note is not the channel's next step.
+
+    Measured on a real run (r25, 2026-09-21): every one of sixteen channels carried
+    "携带压缩后的观测结果继续 LLM 工具循环。" -- the sentence the runner writes on
+    each tool-loop turn -- because the projection stamped the turn's own
+    ``next_action`` onto every channel it touched.  A per-channel field reading the
+    same run-level sentence on every row tells the operator nothing about the
+    channel, and the sentence was frozen in whatever language the run used.
+
+    What a channel's next action is comes from the model's verdict for that channel
+    (or from an operator's own note); with neither, the channel has none.
+    """
+
+    store = ChannelJournalStore(tmp_path / "channel-journal.json")
+    envelope = {
+        "envelope_id": "env-abc",
+        "tool_id": "curl_http_probe",
+        "status": "completed",
+        "summary": "200 OK",
+        "request_arguments": {"url": "https://app.example.test/api/login"},
+    }
+    touched = store.project_tool_loop_turn(
+        "eng-1",
+        task={"task_id": "task-1", "host_run_id": "hr-1"},
+        metadata={"host_run_id": "hr-1"},
+        tool_result_envelopes=(envelope,),
+        turn_index=1,
+        status="running",
+        summary="loop",
+    )
+    assert len(touched) == 1
+    entry = store.get("eng-1", "https://app.example.test/api/login")
+    assert entry is not None
+    assert len(entry.attempts) == 1
+    assert entry.next_action == ""
+
+
+def test_a_channel_entry_carries_its_attempts_and_no_separate_count(tmp_path: Path) -> None:
+    """One source for "how many attempts": the rows themselves.
+
+    The list route serializes the journal entry, and the console counts the attempts in it.
+    The channel card read an `attempt_count` field the entry never had (only the ranked
+    summary block computes one), so every channel read "尝试 0 次" while the journal held real
+    attempts -- measured on r25 (2026-09-21): 5, 1, 1, ... across sixteen channels, all shown
+    as 0.  A second count field is what made that misreading possible, so this pins the shape
+    rather than leaving the next reader to guess which of the two is real.
+    """
+
+    store = ChannelJournalStore(tmp_path / "channel-journal.json")
+    store.ensure("eng-1", channel_id="https://app.example.test/login", kind="web")
+    for index in range(2):
+        store.append_attempt(
+            "eng-1",
+            "https://app.example.test/login",
+            ChannelAttempt(
+                attempt_id=f"attempt-{index}",
+                turn_index=index,
+                tool_id="curl_http_probe",
+                status="completed",
+                summary="200 OK",
+            ),
+        )
+    entry = store.get("eng-1", "https://app.example.test/login")
+    assert entry is not None
+    payload = entry.model_dump(mode="json")
+    assert len(payload["attempts"]) == 2
+    assert "attempt_count" not in payload
+
+    # The model's own verdict for the channel is still what the field carries.
+    store.project_tool_loop_turn(
+        "eng-1",
+        task={"task_id": "task-1", "host_run_id": "hr-1"},
+        metadata={
+            "host_run_id": "hr-1",
+            "web_assessment_candidate": {
+                "channel_verdicts": [
+                    {
+                        "channel_url": "https://app.example.test/api/login",
+                        "verdict": "unresolved",
+                        "next_action": "replay with an authenticated session",
+                    }
+                ]
+            },
+        },
+        tool_result_envelopes=(),
+        turn_index=2,
+        status="running",
+        summary="loop",
+    )
+    entry = store.get("eng-1", "https://app.example.test/api/login")
+    assert entry is not None
+    assert entry.next_action == "replay with an authenticated session"
 
 
 def test_channel_journal_prune_drops_deleted_engagements_only(tmp_path: Path) -> None:
@@ -176,7 +269,6 @@ def test_channel_journal_does_not_mint_channels_from_internal_task_ids(tmp_path:
             turn_index=1,
             status="running",
             summary="loop",
-            next_action="continue",
         )
         == ()
     )
@@ -190,7 +282,6 @@ def test_channel_journal_does_not_mint_channels_from_internal_task_ids(tmp_path:
         turn_index=2,
         status="running",
         summary="loop",
-        next_action="continue",
     )
     assert [entry.channel_id for entry in touched] == ["hr-1"]
     assert touched[0].kind == "host"

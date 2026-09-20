@@ -434,7 +434,6 @@ class ChannelJournalStore:
         turn_index: int = 0,
         status: str = "running",
         summary: str = "",
-        next_action: str = "",
     ) -> tuple[ChannelEntry, ...]:
         """Project one tool-loop turn into the channel journal.
 
@@ -443,6 +442,14 @@ class ChannelJournalStore:
         ``web_assessment_candidate.channel_verdicts`` block updates verdicts,
         evidence refs and next actions.  Projection is best-effort and
         idempotent: attempts are keyed by envelope id.
+
+        A channel's next action is the one the *model* stated for it, in that
+        verdict, or the one an operator recorded against it.  The turn's own
+        bookkeeping note ("continue the LLM tool loop") is a fact about the run,
+        not about any channel, and stamping it on every touched channel made the
+        channel list read "尝试 N 次 · ... / 携带压缩后的观测结果继续 LLM 工具循环。"
+        sixteen times over -- a per-channel field carrying nothing about the
+        channel, in whatever language the run happened to be in.
         """
 
         touched: dict[str, ChannelEntry] = {}
@@ -526,14 +533,6 @@ class ChannelJournalStore:
             )
             if updated is not None:
                 touched[channel_id] = updated
-        if touched and next_action.strip():
-            for channel_id in tuple(touched):
-                current = self.get(engagement_id, channel_id)
-                if current is None or current.next_action.strip():
-                    continue
-                updated = self.set_next_action(engagement_id, channel_id, next_action)
-                if updated is not None:
-                    touched[channel_id] = updated
         return tuple(touched.values())
 
     def _read(self) -> Any:

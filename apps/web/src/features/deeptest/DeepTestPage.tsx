@@ -16,6 +16,7 @@ import {
 } from "../../components/agent-conversation-labels";
 import { channelKindLabel, tractabilityLabel } from "../../product/run-vocabulary";
 import { formatTimestamp } from "../../product/time-format";
+import { formatCount } from "../../product/number-format";
 import "./deeptest.css";
 
 type Localizer = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
@@ -27,7 +28,14 @@ type ChannelRow = {
   kind?: string;
   status?: string;
   verdict?: string;
-  attempt_count?: number;
+  /**
+   * The channel's own attempt rows.  The list endpoint serializes the journal entry, which
+   * carries the attempts themselves; the count the card shows is their length.  The card read
+   * a `attempt_count` field the entry does not have (only the ranked summary block computes
+   * one), so every channel read "尝试 0 次" while the journal held real attempts -- measured
+   * on r25: 5, 1, 1, ... across sixteen channels, all displayed as 0.
+   */
+  attempts?: unknown[];
   dominant_failure_mode?: string;
   correlation_group?: string;
   next_action?: string;
@@ -521,7 +529,9 @@ export function DeepTestPage({
           { value: String(exchanges.length), label: L("generated.deepTestMetricsExchanges") },
           { value: String(intruderRuns.length), label: L("generated.deepTestMetricsIntruderRuns") },
           { value: String(nodes.length), label: L("generated.deepTestMetricsGraphNodes") },
-          { value: String(llm?.total_tokens || 0), label: L("generated.deepTestTotalTokens") },
+          // The panel below prints the same fact through the same formatter; the row used a
+          // bare String() and the two readings of one number disagreed on the same page.
+          { value: formatCount(llm?.total_tokens || 0), label: L("generated.deepTestTotalTokens") },
         ]}
         actions={
           <Button icon={<ReloadOutlined />} loading={loading} onClick={() => setRefreshToken((value) => value + 1)}>
@@ -774,7 +784,7 @@ export function DeepTestPage({
                   </div>
                   <div className="muted">
                     {L("generated.deepTestChannelSummary", {
-                      attempts: channel.attempt_count ?? 0,
+                      attempts: channel.attempts?.length ?? 0,
                       failure: failureCategoryLabel(channel.dominant_failure_mode || "-", L),
                       // The group is a value, not a vocabulary token: it is the shared
                       // host/technology the channels were correlated on, so it is shown
@@ -1151,6 +1161,13 @@ function shortNodeLabel(label: string): string {
 function ChannelGraph({ nodes, edges }: { nodes: GraphNode[]; edges: GraphEdge[] }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const graphRef = useRef<cytoscape.Core | null>(null);
+  /**
+   * Labels are the part that turns a graph into a wall of text: sixteen channel names under
+   * sixteen dots at once is unreadable at any zoom that fits them all.  A small graph can
+   * afford them; a larger one names the shared target hub and shows a name when the operator
+   * points at a node (the full label is in the tooltip either way).
+   */
+  const labelEveryNode = nodes.length <= 8;
   const elements = useMemo(
     () => [
       ...nodes.map((node) => ({
@@ -1192,17 +1209,21 @@ function ChannelGraph({ nodes, edges }: { nodes: GraphNode[]; edges: GraphEdge[]
             "border-color": "#ffffff",
             "border-width": 2,
             color: "#172033",
-            label: "data(label)",
+            label: labelEveryNode ? "data(label)" : "",
             "font-size": 10,
             "text-background-color": "#ffffff",
             "text-background-opacity": 0.88,
             "text-background-padding": "3px",
             "text-margin-y": 8,
             "text-valign": "bottom",
+            // Below this the label is a smudge rather than a name; zooming in brings it back.
+            "min-zoomed-font-size": 8,
             width: 30,
             height: 30,
           },
         },
+        // Pointing at a node names it, whatever the zoom.
+        { selector: "node.hovered", style: { label: "data(label)", "font-size": 11, "z-index": 20 } },
         { selector: 'node[kind = "channel"]', style: { "background-color": "#1677ff" } },
         { selector: 'node[kind = "chain"]', style: { "background-color": "#722ed1", shape: "round-rectangle" } },
         { selector: 'node[kind = "agent"]', style: { "background-color": "#13a8a8" } },
@@ -1216,21 +1237,26 @@ function ChannelGraph({ nodes, edges }: { nodes: GraphNode[]; edges: GraphEdge[]
             width: 22,
             height: 22,
             "font-weight": "bold",
+            // The hub is the one node whose name is worth reading at any size: it is what the
+            // channels were correlated on.
+            label: "data(label)",
+            "font-size": 11,
           },
         },
         {
           selector: "edge",
           style: {
-            width: 1.5,
-            "line-color": "#a8b2c2",
-            "target-arrow-color": "#a8b2c2",
+            // #cbd5e1 at 1.5px rendered as a hairline nobody could see on white; the graph
+            // read as a cloud of dots with no relations at all.
+            width: 2,
+            "line-color": "#94a3b8",
+            "target-arrow-color": "#94a3b8",
             "target-arrow-shape": "triangle",
             "curve-style": "bezier",
             "line-style": "solid",
           },
         },
         { selector: 'edge[kind = "evidence_link"]', style: { "line-style": "dashed" } },
-        { selector: 'edge[kind = "same_target"]', style: { "line-color": "#cbd5e1" } },
         { selector: ":selected", style: { "border-color": "#111827", "border-width": 3, "line-color": "#111827" } },
       ],
       layout: {
@@ -1243,11 +1269,41 @@ function ChannelGraph({ nodes, edges }: { nodes: GraphNode[]; edges: GraphEdge[]
       },
     });
     graphRef.current = graph;
-    const observer = new ResizeObserver(() => {
-      graph.resize();
+    // Name the node the operator is pointing at, and keep the label while the pointer is on
+    // it.  Fading a node changes its style, so it carries a class rather than an inline style.
+    let hovered: cytoscape.NodeSingular | null = null;
+    graph.on("mouseover", "node", (event) => {
+      hovered = event.target as cytoscape.NodeSingular;
+      hovered.addClass("hovered");
     });
+    graph.on("mouseout", "node", () => {
+      hovered?.removeClass("hovered");
+      hovered = null;
+    });
+
+    /**
+     * The layout is computed once, when the graph is built, and ``fit`` frames it to the
+     * container *at that moment*.  The container is inside a grid panel whose width is not
+     * known until the surrounding panels have laid out, so the first frame was fitted to a
+     * narrower box: measured on r25, `zoom` was 0.888 for a 847px canvas while the content
+     * needed about 1.31 -- the graph sat in the left two thirds with dead space beside it,
+     * and the labels were packed at the old scale.  A resize has to refit, not just resize
+     * the canvas.  Once the operator has zoomed or panned, their view is theirs to keep.
+     */
+    let operatorAdjusted = false;
+    graph.on("userzoom userpan", () => {
+      operatorAdjusted = true;
+    });
+    const refit = () => {
+      graph.resize();
+      if (!operatorAdjusted) graph.fit(undefined, 40);
+    };
+    refit();
+    const frame = requestAnimationFrame(refit);
+    const observer = new ResizeObserver(refit);
     observer.observe(containerRef.current);
     return () => {
+      cancelAnimationFrame(frame);
       observer.disconnect();
       graph.destroy();
     };

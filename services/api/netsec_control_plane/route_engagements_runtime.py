@@ -1925,7 +1925,6 @@ def register_engagement_agent_runtime_routes(
                 turn_index=request.turn_index,
                 status=request.status,
                 summary=request.summary or request.thought_summary or request.chosen_action,
-                next_action=request.next_action,
             )
         except Exception:
             # Journaling is an observability/planning aid, not a consistency

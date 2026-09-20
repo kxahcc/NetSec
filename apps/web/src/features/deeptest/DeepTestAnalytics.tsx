@@ -4,6 +4,7 @@ import type { ColumnsType } from "antd/es/table";
 
 import type { LlmUsage, ToolCostRow } from "./DeepTestPage";
 import { toolLabel, workerLabel } from "../../components/agent-conversation-labels";
+import { formatCount } from "../../product/number-format";
 
 type DeepTestAnalyticsProps = {
   L: (key: string, params?: Record<string, string | number | boolean>) => string;
@@ -131,7 +132,7 @@ export function DeepTestAnalytics({ L, llm, toolCosts }: DeepTestAnalyticsProps)
         const value = llmValue(row);
         const suffix = llmMetric === "cost" ? " USD" : llmMetric === "duration" ? " s" : "";
         return (
-          <Tooltip title={`${Math.round(value).toLocaleString("en-US")}${suffix}`}>
+          <Tooltip title={`${formatCount(Math.round(value))}${suffix}`}>
             <Progress percent={barPercent(value, maxModel)} showInfo={false} strokeColor="#1677ff" />
           </Tooltip>
         );
@@ -180,7 +181,7 @@ export function DeepTestAnalytics({ L, llm, toolCosts }: DeepTestAnalyticsProps)
       title: L("generated.deepTestMetricTokens"),
       dataIndex: "total_tokens",
       render: (value: number) => (
-        <Tooltip title={`${value.toLocaleString("en-US")} tokens`}>
+        <Tooltip title={`${formatCount(value)} tokens`}>
           <Progress percent={barPercent(value, maxPeriod)} showInfo={false} strokeColor="#13c2c2" />
         </Tooltip>
       ),

@@ -1,4 +1,5 @@
 import { PRODUCT_WORKSPACES, WORKSPACE_ID_BY_PATH, type WorkspaceId } from "./product/workspaces";
+import { formatCount } from "./product/number-format";
 import type {
   AgentActionCandidate,
   AgentEvent,
@@ -234,7 +235,7 @@ export function numberValue(value: unknown, fallback = 0): number {
 
 export function tokenText(value: unknown): string {
   const number = numberValue(value, -1);
-  return number >= 0 ? number.toLocaleString("en-US") : "-";
+  return number >= 0 ? formatCount(number) : "-";
 }
 
 export function blankToNull(value: string): string | null {
