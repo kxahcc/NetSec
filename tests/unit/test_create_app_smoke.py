@@ -36,7 +36,12 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # (`/engagements/{id}/agent-history`, added with `run_history_search`).  It was not moved
 # with it: the alarm was red on HEAD from that commit on, and stayed unseen for the same
 # reason as the third one -- only related subsets were run.
-_EXPECTED_ROUTE_COUNT = 420
+# The sixth is the platform's own gap writer (`/engagements/{id}/obligations:record-gap`,
+# C.114): the narrow door that lets the platform record a *named gap* for an obligation it
+# cannot drive to a model verdict, while still refusing to write a conclusion.  It was not
+# moved with it either, so the alarm was red on HEAD from that commit on -- verified
+# 2026-09-20 by re-running this test with the day's changes stashed.
+_EXPECTED_ROUTE_COUNT = 421
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure
@@ -59,6 +64,8 @@ _CRITICAL_PATHS = (
     # The project-level stop and its way back.
     "/engagements/{engagement_id}/lifecycle:cancel",
     "/engagements/{engagement_id}/lifecycle:restore",
+    # The platform's own gap writer: never a conclusion, always a named gap.
+    "/engagements/{engagement_id}/obligations:record-gap",
 )
 
 
