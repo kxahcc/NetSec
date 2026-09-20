@@ -1,6 +1,7 @@
 import type { Dispatch, SetStateAction } from "react";
 
 import { api } from "../api";
+import { statusLabel } from "../components/agent-conversation-labels";
 import { buildConversationMemoryQuery } from "./requestBuilders";
 import { compact } from "../ui-format";
 import { csv, splitListText } from "../app-support";
@@ -141,7 +142,7 @@ export function useAgentSupportActions({
       })) as ToolResourceReadResponse;
       setResourceReadResult(payload);
       setAgentContextNotice(
-        L("generated.resourceBytes", { value1: payload.status, value2: mode, value3: compact(uri, 54), value4: payload.returned_line_start || "-", value5: payload.returned_line_end || "-", value6: payload.byte_count }),
+        L("generated.resourceBytes", { value1: statusLabel(payload.status, L), value2: mode, value3: compact(uri, 54), value4: payload.returned_line_start || "-", value5: payload.returned_line_end || "-", value6: payload.byte_count }),
       );
     } finally {
       setResourceReadBusyUri("");
