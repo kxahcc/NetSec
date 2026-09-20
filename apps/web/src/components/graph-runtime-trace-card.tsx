@@ -1,4 +1,5 @@
-import { Button, Space } from "antd";
+import { Button, Select, Space } from "antd";
+import { useEffect, useState } from "react";
 
 import { Badge, Empty } from "./ui";
 import { AdvancedSection } from "./product-workspace";
@@ -41,6 +42,26 @@ export function GraphRuntimeTraceCard({
   const checkpointerType = stringValue(trace.checkpointer_type);
   const runtimeMode = latestRun?.graph_runtime_mode || stringValue(trace.mode) || "-";
 
+  /**
+   * Which checkpoint the reader is looking at.
+   *
+   * The card named only the run's latest checkpoint, so "查看 LangGraph 检查点" led to a single
+   * id and no way to see the others (the operator's words: "说是加载检查点，但也没可选的
+   * 检查点").  The run record carries the ids it wrote; they are listed here and the one the
+   * reader picks is the one 复制检查点 hands over.  Resuming or forking from it still happens
+   * in the recovery panel (分支/检查点), which owns those controls.
+   */
+  const [selectedCheckpointId, setSelectedCheckpointId] = useState("");
+  useEffect(() => {
+    const fallback = lastCheckpointId || checkpointIds.at(-1) || "";
+    setSelectedCheckpointId((current) =>
+      current && checkpointIds.includes(current) ? current : fallback,
+    );
+    // `checkpointIds` is a fresh array on every render; the join is what actually changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [checkpointIds.join("|"), lastCheckpointId]);
+  const selectedCheckpoint = selectedCheckpointId || lastCheckpointId;
+
   return (
     <section className={`inspector-card graph-runtime-trace-card ${compactMode ? "compact" : ""}`}>
       <div className="inspector-head">
@@ -78,13 +99,32 @@ export function GraphRuntimeTraceCard({
             <span>{L("generated.mode")}: {compact(runtimeMode, 24)}</span>
             <span>{L("generated.backend")}: {latestRun.backend || "-"}</span>
             <span>{L("generated.checkpointer")}: {checkpointerActive ? compact(checkpointerType || "active", 24) : L("generated.inactive")}</span>
-            {lastCheckpointId ? <span>{L("generated.latest")}: {compact(lastCheckpointId, 24)}</span> : null}
+            {checkpointIds.length > 1 && !compactMode ? (
+              <span className="graph-runtime-checkpoint-picker">
+                {L("generated.checkpoint")}
+                <Select
+                  size="small"
+                  value={selectedCheckpointId || undefined}
+                  onChange={(value) => setSelectedCheckpointId(String(value))}
+                  popupMatchSelectWidth={false}
+                  options={checkpointIds.map((checkpointId, index) => ({
+                    value: checkpointId,
+                    label:
+                      index === checkpointIds.length - 1
+                        ? `${L("generated.checkpoint")} ${index + 1} · ${L("generated.latest")} · ${compact(checkpointId, 12)}`
+                        : `${L("generated.checkpoint")} ${index + 1} · ${compact(checkpointId, 12)}`,
+                  }))}
+                />
+              </span>
+            ) : lastCheckpointId ? (
+              <span>{L("generated.latest")}: {compact(lastCheckpointId, 24)}</span>
+            ) : null}
           </div>
 
-          {lastCheckpointId || pendingInterruptIds.length ? (
+          {selectedCheckpoint || pendingInterruptIds.length ? (
             <Space className="button-row graph-runtime-actions" wrap>
-              {lastCheckpointId ? (
-                <Button size="small" onClick={() => copyCheckpoint(lastCheckpointId, onCopyCheckpoint)}>
+              {selectedCheckpoint ? (
+                <Button size="small" onClick={() => copyCheckpoint(selectedCheckpoint, onCopyCheckpoint)}>
                   {L("generated.copyCheckpoint")}
                 </Button>
               ) : null}

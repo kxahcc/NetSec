@@ -762,15 +762,25 @@ export function platformSummaryLabel(
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
 ): string {
   const text = String(value || "").trim();
+  // Two shapes: the current one (no identifier in the sentence) and the one recorded before
+  // 2026-09-21 (which carried the platform's report id in a user-visible line).
   const reportRecovery =
-    /^Host report\/recovery summarized report=([^,]+),\s*checkpoint_count=(\d+),\s*evidence_refs=(\d+)\.$/i.exec(
+    /^Host report\/recovery summarized with (\d+) checkpoints and (\d+) evidence references\.$/i.exec(
       text,
     );
   if (reportRecovery) {
     return L("runtime.recovery.reportRecoverySummary", {
-      report: reportRecovery[1].trim(),
-      checkpoints: reportRecovery[2],
-      evidence: reportRecovery[3],
+      checkpoints: reportRecovery[1],
+      evidence: reportRecovery[2],
+    });
+  }
+  const legacy = /^Host report\/recovery summarized report=([^,]+),\s*checkpoint_count=(\d+),\s*evidence_refs=(\d+)\.$/i.exec(
+    text,
+  );
+  if (legacy) {
+    return L("runtime.recovery.reportRecoverySummary", {
+      checkpoints: legacy[2],
+      evidence: legacy[3],
     });
   }
   return text;

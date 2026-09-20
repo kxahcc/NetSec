@@ -484,6 +484,51 @@ for (const [type, labelKey] of evidenceTypeTable) {
   if (!en.has(labelKey)) failures.push(`${labelKey} (for evidence type ${type}): missing from GENERATED_EN`);
 }
 
+/**
+ * The worker pool's desired state, as the console names it.
+ *
+ * `disabled` was missing from the table, so the maintenance badge read "维护执行 disabled" in
+ * a Chinese console (measured 2026-09-21); the table also carried three states this field
+ * cannot hold.  The control plane declares the closed set as a Literal.
+ */
+function workerPoolStates() {
+  const modelsPath = path.join(repoRoot, "services", "api", "netsec_control_plane", "app_models.py");
+  if (!fs.existsSync(modelsPath)) return new Set();
+  const source = fs.readFileSync(modelsPath, "utf8");
+  const match = source.match(/desired_state:\s*Literal\[([^\]]+)\]/);
+  if (!match) return new Set();
+  return new Set([...match[1].matchAll(/"([a-z0-9_]+)"/g)].map((entry) => entry[1]));
+}
+
+const workerPoolStateTable = (() => {
+  const cockpitPath = path.join(webRoot, "src", "components", "session-cockpit.tsx");
+  const source = fs.readFileSync(cockpitPath, "utf8");
+  const start = source.indexOf("function executionStateLabel");
+  if (start < 0) return new Map();
+  const end = source.indexOf("\n}", start);
+  const block = source.slice(start, end < 0 ? source.length : end);
+  return new Map(
+    [...block.matchAll(/^\s*([a-z0-9_]+):\s*"([^"]+)"/gm)].map((match) => [match[1], match[2]]),
+  );
+})();
+
+const poolStates = workerPoolStates();
+if (poolStates.size < 3) {
+  failures.push(`read only ${poolStates.size} worker-pool state(s); this check would pass vacuously`);
+}
+for (const state of poolStates) {
+  if (!workerPoolStateTable.has(state)) {
+    failures.push(`executionStateLabel has no entry for the worker pool's "${state}"; the badge would print the token`);
+  }
+}
+for (const [state, labelKey] of workerPoolStateTable) {
+  if (!poolStates.has(state)) {
+    failures.push(`executionStateLabel names "${state}", which desired_state cannot hold`);
+  }
+  if (!zh.has(labelKey)) failures.push(`${labelKey} (for worker-pool state ${state}): missing from GENERATED_ZH`);
+  if (!en.has(labelKey)) failures.push(`${labelKey} (for worker-pool state ${state}): missing from GENERATED_EN`);
+}
+
 for (const [file, source] of controlPlaneSources) {
   for (const sentence of legacySentences) {
     if (source.includes(sentence)) {

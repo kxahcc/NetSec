@@ -15542,8 +15542,12 @@ def _host_stage_report_recovery(
         actor_id=actor_id,
         status="completed",
         summary=(
-            f"Host report/recovery summarized report={report.report_id}, "
-            f"checkpoint_count={recovery.flow.checkpoint_count}, evidence_refs={len(stage_state.evidence_refs)}."
+            # No report id in the sentence: it is the platform's own identifier, and a
+            # user-visible line that carries it is the shape the report-writer prompt
+            # explicitly forbids in a report ("禁止写 ... reportdoc_、rpt_").  The id stays
+            # where it belongs -- ``metadata.report_id`` and the console's report row.
+            f"Host report/recovery summarized with {recovery.flow.checkpoint_count} checkpoints "
+            f"and {len(stage_state.evidence_refs)} evidence references."
         ),
         next_action="Review report, recovery branches and Skill draft candidates in the Web console.",
         evidence_refs=stage_state.evidence_refs,

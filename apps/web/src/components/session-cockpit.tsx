@@ -118,7 +118,17 @@ export function SessionCockpitCard({
         <span>
           {onlineRunners}/{cockpit.runners.length} {L("generated.runnerOnline")}
         </span>
-        <span>{L("generated.report.f5cb81dc")} {compact(cockpit.report_id || L("generated.current.d9a5ede4"), 20)}</span>
+        <span>
+          {/* The report's identity is the platform's own id: a technical value, so it is
+              marked as one and carries its full form on hover instead of being cut off where
+              nobody can read or copy it. */}
+          {L("generated.report.f5cb81dc")}{" "}
+          {cockpit.report_id ? (
+            <code title={cockpit.report_id}>{compact(cockpit.report_id, 28)}</code>
+          ) : (
+            L("generated.current.d9a5ede4")
+          )}
+        </span>
         <span>{cockpit.event_count} {L("generated.events")}</span>
       </div>
       {cockpit.worker_pool.recovery_recommendations?.length ? (
@@ -493,14 +503,16 @@ function recommendedViewLabel(value: string | null | undefined, L: (keyOrZh: str
 }
 
 function executionStateLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  // The worker pool's own closed set (`agent_worker.worker_pool.desired_state`).  `disabled`
+  // was missing, so a Chinese console read "维护执行 disabled"; `idle`/`stopped`/`manual`
+  // were here but are not states this field can hold.  A guard compares the table against
+  // the control plane's Literal.
   const labels: Record<string, string> = {
     running: "generated.running.145ef09c",
-    idle: "generated.idle.0431e020",
     paused: "generated.paused.f159f702",
-    stopped: "generated.stopped",
-    manual: "generated.manual.5886fb97",
+    disabled: "generated.disabled",
   };
-  const normalized = String(value || "manual").toLowerCase();
+  const normalized = String(value || "disabled").toLowerCase();
   const label = labels[normalized];
   return label ? L(label) : normalized.replace(/_/g, " ");
 }

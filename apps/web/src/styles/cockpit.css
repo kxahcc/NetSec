@@ -1594,6 +1594,18 @@
   margin-bottom: 0;
 }
 
+/* The checkpoint picker sits in the summary strip beside the mode/backend chips: same weight
+   of type, and wide enough for "检查点 3 · 最新 · 1f1b4dca-6251". */
+.graph-runtime-checkpoint-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.graph-runtime-checkpoint-picker .ant-select {
+  min-width: 190px;
+}
+
 .graph-runtime-actions {
   margin-top: 0.55rem;
   justify-content: flex-end;
