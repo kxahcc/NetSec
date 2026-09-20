@@ -59,6 +59,10 @@ export function HostPage({
         missionTypes={["host_pentest"]}
         onSelectEngagement={onSelectEngagement}
       />
+      {/* The four numbers below are read from the mission selected above, not from the whole
+          project: with a Recon mission selected the row read "Host 运行 0" beside a project that
+          has host runs (seen in a real browser, 2026-09-20).  The number is right; the scope has
+          to be said out loud, so a reader does not take it for a project total. */}
       <WorkspaceOverview
         eyebrow={L("generated.stage2.59053351")}
         title={L("generated.hostPentestAndProofLoop")}
@@ -69,6 +73,7 @@ export function HostPage({
           { label: L("generated.evidencePackages"), value: String(evidenceSyncCount) },
           { label: L("generated.model"), value: hostModelReady ? L("generated.ready.557e044f") : L("generated.missing.6ff3317a") },
         ]}
+        children={<p className="muted overview-metric-scope">{L("generated.metricsAreForTheSelectedMission")}</p>}
         actions={
           <Space wrap>
             <Button icon={<PlusOutlined />} disabled={!canCreateFromAssets} onClick={onCreateFromAssets}>
