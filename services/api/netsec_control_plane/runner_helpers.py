@@ -5980,15 +5980,16 @@ def _normalize_final_agent_response(
     # the records leaves them unreviewed.  That is a *reading*, not a failed contract.
     #
     # This used to defer the whole turn (``applicability_records_missing`` ->
-    # structured_output_invalid retry).  Measured on r25 (2026-09-20): the Stage-1 Web
-    # surface turn answered its own contract, wrote its assessment, and was deferred nine
-    # times for the one field it had not produced.  Each retry is a model call whose only
-    # permitted work is re-emitting JSON (``contract_repair_allow_tools=False``), so the
-    # turn's findings were replaced by a correction pass that could not gather anything --
-    # and the run spent its calls re-asking instead of testing.  A judgement nobody wrote
-    # is already counted, by name, in the coverage reading the console and the acceptance
-    # pack both show; making it also a hard failure is the platform substituting its own
-    # gate for work the model may simply have had a reason not to do.
+    # structured_output_invalid retry).  Measured on r25 (2026-09-20): 9 turns carried
+    # that blocker -- 7 of them the Stage-1 Web surface task, which had answered its own
+    # contract and written its assessment, and 2 the host stage run agent.  Each retry is
+    # a model call whose only permitted work is re-emitting JSON
+    # (``contract_repair_allow_tools=False``), so the turn's findings were replaced by a
+    # correction pass that could not gather anything -- and the run spent its calls
+    # re-asking instead of testing.  A judgement nobody wrote is already counted, by name,
+    # in the coverage reading the console and the acceptance pack both show; making it
+    # also a hard failure is the platform substituting its own gate for work the model may
+    # simply have had a reason not to do.
     coverage = _coverage_gaps_from_task(task)
     unreviewed_units = coverage.get("unreviewed_units") if isinstance(coverage, dict) else None
     # Applicability is the *category decider's* deliverable:

@@ -548,9 +548,9 @@ def test_the_same_answer_twice_is_recorded_once_but_still_spends_an_attempt() ->
     """The wiring, not just the comparison: two passes, one judgement row.
 
     The repeat is still an attempt.  Leaving it uncounted is what made an obligation
-    whose observations stopped changing unclosable -- r25 (2026-09-20) cycled
-    ``decide -> prove -> verify`` on the same answer nine times, each advance ending at
-    ``decide`` with nothing decided, until the node budget cut the graph off.
+    whose observations stopped changing unclosable -- r25 (2026-09-20): 10 of its 13
+    graph advances ended at ``decide`` with ``node_runs=8`` and nothing decided, until the
+    node budget cut the graph off.
     """
 
     from types import SimpleNamespace

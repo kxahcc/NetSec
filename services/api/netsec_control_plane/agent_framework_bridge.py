@@ -1615,9 +1615,9 @@ def _verdict_attempts_by_obligation(events: Sequence[Any]) -> dict[str, int]:
     question answered again, and *that* is what the attempt budget measures -- leaving it
     uncounted made the budget unreachable for an obligation whose observations stopped
     changing, so the graph cycled ``decide -> prove -> verify`` against the same answer
-    until the node budget cut it off: measured on r25 (2026-09-20), every one of the
-    run's last nine graph advances ended at ``decide`` with ``node_runs=8`` and nothing
-    decided, on the same checkpoint, because the repeated answers never spent an attempt.
+    until the node budget cut it off: measured on r25 (2026-09-20), 10 of the run's 13
+    graph advances ended at ``decide`` with ``node_runs=8`` and nothing decided, seven of
+    them re-running from a checkpoint an earlier advance had already reached.
     """
 
     counts: dict[str, int] = {}
