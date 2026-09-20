@@ -614,3 +614,74 @@ def test_the_consult_action_is_validated_by_name() -> None:
         validate_action({"action": "consult", "kind": "skill"}, obligation=_obligation())["reason"]
         == "consult_without_a_query"
     )
+
+
+def test_the_documented_nested_action_shape_is_read() -> None:
+    """The prompt's own schema hint nests the arguments; the validator has to read that.
+
+    Measured on the second acceptance run (r24): 59 obligations recorded a plan reading, 48
+    of them ``action_budget_exhausted`` -- six refusals each -- while the answers were exactly
+    the shape the hint documents:
+    ``{"action": "login", "login": {"url": "/login.php", "credentials": [...]}}`` was read as
+    ``login_missing_credentials`` (the validator looked for a top-level ``credentials``),
+    ``{"consult": {"kind": "knowledge", "query": "..."}}`` as ``consult_unknown_corpus:empty``,
+    and ``{"request": {"method": "GET", "path": "/login.php", ...}}`` as
+    ``plan_has_no_target``.
+    """
+
+    login = validate_action(
+        {
+            "action": "login",
+            "login": {
+                "url": "/login.php",
+                "username_field": "username",
+                "password_field": "password",
+                "credentials": [{"username": "admin", "password": "password", "why": "documented default"}],
+            },
+        },
+        obligation=_obligation(),
+    )
+    consult = validate_action(
+        {"action": "consult", "consult": {"kind": "knowledge", "query": "generic default credentials"}},
+        obligation=_obligation(),
+    )
+    request = validate_action(
+        {
+            "action": "request",
+            "request": {
+                "method": "GET",
+                "path": "/vulnerabilities/sqli/?id=1'",
+                "expectation": "a database error appears",
+                "evidence_shape": "error_signature",
+            },
+        },
+        obligation=_obligation(),
+    )
+    conclude = validate_action(
+        {"action": "conclude", "conclude": {"reason": "no session is available", "missing": ["a session"]}},
+        obligation=_obligation(),
+    )
+
+    assert login["ok"] is True and login["action"] == "login", login
+    assert login["url"] == "http://h/login.php"
+    assert [entry["username"] for entry in login["credentials"]] == ["admin"]
+    assert consult["ok"] is True and consult["kind"] == "knowledge", consult
+    assert request["ok"] is True and request["url"] == "http://h/vulnerabilities/sqli/?id=1'", request
+    assert conclude["ok"] is True and conclude["action"] == "conclude", conclude
+    assert conclude["missing"] == ["a session"]
+
+
+def test_the_flat_shape_still_reads() -> None:
+    """The older spelling must keep working: one reader, two accepted shapes."""
+
+    plan = validate_action(
+        {"action": "request", "path": "/x", "method": "GET", "expectation": "the page comes back"},
+        obligation=_obligation(),
+    )
+    assert plan["ok"] is True and plan["url"] == "http://h/x"
+
+    login = validate_action(
+        {"action": "login", "url": "/login.php", "username": "admin", "password": "password"},
+        obligation=_obligation(),
+    )
+    assert login["ok"] is True and login["action"] == "login"

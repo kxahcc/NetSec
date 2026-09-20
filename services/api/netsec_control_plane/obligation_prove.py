@@ -239,6 +239,26 @@ _CONCLUDE_WORDS = frozenset({"conclude", "stop", "give_up", "done"})
 _CONSULT_WORDS = frozenset({"consult", "lookup", "read"})
 
 
+def _with_action_payload(answer: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The action's arguments, whether they are nested under its name or spread flat.
+
+    The prompt documents the nested form; older answers use the flat one.  One reader for
+    both keeps "the model did not answer" and "the platform read a different key" apart.
+    """
+
+    action = str(answer.get("action") or "").strip().lower()
+    if not action:
+        return answer
+    nested = answer.get(action)
+    if not isinstance(nested, Mapping):
+        return answer
+    merged = {**answer, **nested}
+    # The nested block is the same fact said once; keeping the wrapper would only make the
+    # merged answer carry an empty ``login``/``request`` key beside its own arguments.
+    merged.pop(action, None)
+    return merged
+
+
 def validate_action(answer: Any, *, obligation: Mapping[str, Any]) -> dict[str, Any]:
     """Read one model answer as a prove-loop action, or say why it is not one.
 
@@ -246,10 +266,20 @@ def validate_action(answer: Any, *, obligation: Mapping[str, Any]) -> dict[str, 
     unit's origin.  An answer with no ``action`` is read as a ``request``, because that is
     what the first version of this loop asked for and a plan that omits the word should
     not become a refusal.
+
+    Two shapes are accepted for the action's arguments, and the prompt is why: its schema
+    hint shows them nested under the action's own name (``{"action": "login", "login":
+    {"url": ..., "credentials": [...]}}``), while older answers put them flat on the object.
+    Reading only the flat form refused every answer the documented shape describes --
+    measured on the second acceptance run, 48 of 59 obligations ended
+    ``action_budget_exhausted`` after six refusals each (``login_missing_credentials``,
+    ``plan_has_no_target``, ``consult_unknown_corpus:empty``) while the answers were exactly
+    what the hint asked for.
     """
 
     if not isinstance(answer, Mapping):
         return {"ok": False, "reason": "answer_not_an_object"}
+    answer = _with_action_payload(answer)
     action = str(answer.get("action") or "").strip().lower()
     if not action or action == "request":
         return validate_plan(answer, obligation=obligation)

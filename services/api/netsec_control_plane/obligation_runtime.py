@@ -27,6 +27,9 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 from .obligations import (
     ObligationLedger,
     ObligationRecord,
+    ObligationKey,
+    STATUS_PENDING,
+    obligation_id as build_obligation_id,
     merge_records,
     obligations_from_hypotheses,
     obligations_from_judgements,
@@ -55,6 +58,79 @@ def merge_ledgers(*ledgers: ObligationLedger) -> ObligationLedger:
                 merge_records(previous, record) if previous is not None else record
             )
     return merged
+
+
+def _event_body(event: Any) -> Mapping[str, Any]:
+    """An event's own payload, whether it arrives as a record or as a stored document."""
+
+    payload = (
+        event.get("payload") if isinstance(event, Mapping) else getattr(event, "payload", None)
+    )
+    if not isinstance(payload, Mapping):
+        return {}
+    inner = payload.get("payload")
+    return inner if isinstance(inner, Mapping) else payload
+
+
+def obligations_from_applicability_records(events: Sequence[Any]) -> ObligationLedger:
+    """The model's per-unit applicability calls, as work on the table.
+
+    Measured on the second acceptance run (r24): the model wrote **158** applicability
+    records -- per unit, which classes can apply with a basis, or which it narrowed away and
+    why -- and **not one of them became an obligation**.  The ledger's classes came from the
+    mapping lane's facts and the model's hypotheses only, so "sqli applies to this input
+    point" never turned into "decide sqli on this input point": the coverage reading said 52
+    of 54 input points were never tested in a run that had just judged every one of them.
+
+    A record that names classes opens one obligation per unit x class.  A record that only
+    *narrows* classes away opens nothing: "this does not apply here" is a decision, and the
+    record itself is where a reader finds it.
+    """
+
+    ledger = ObligationLedger()
+    for event in events or ():
+        body = _event_body(event)
+        if not body:
+            continue
+        metadata = body.get("metadata") if isinstance(body.get("metadata"), Mapping) else {}
+        for holder in (body, metadata):
+            for row in holder.get("applicability_records") or ():
+                if not isinstance(row, Mapping):
+                    continue
+                endpoint = str(
+                    row.get("endpoint") or row.get("url") or row.get("target") or ""
+                ).strip()
+                classes = [
+                    str(item).strip() for item in (row.get("classes") or ()) if str(item).strip()
+                ]
+                if not endpoint or not classes:
+                    continue
+                location = str(row.get("location") or "").strip()
+                name = str(row.get("name") or "").strip()
+                method = str(row.get("method") or "GET").strip().upper() or "GET"
+                for claim_class in classes:
+                    key = ObligationKey.build(
+                        domain=str(row.get("domain") or "web"),
+                        unit_kind="input" if (name or location) else "endpoint",
+                        claim_class=claim_class,
+                        endpoint=endpoint,
+                        method=method,
+                        location=location or ("query" if name else ""),
+                        name=name,
+                    )
+                    record = ObligationRecord(
+                        obligation_id=build_obligation_id(key),
+                        key=key,
+                        status=STATUS_PENDING,
+                        origin="applicability",
+                        reason=str(row.get("reason") or "")[:400],
+                        evidence_refs=tuple(
+                            str(item) for item in (row.get("basis") or ()) if str(item).strip()
+                        ),
+                        missing=("prove",),
+                    )
+                    ledger.records.setdefault(record.obligation_id, record)
+    return ledger
 
 
 def build_obligations_for_run(
@@ -99,7 +175,12 @@ def build_obligations_for_run(
         extra_inputs=tuple(extra_inputs),
         risk_by_unit=unit_ratings_from_events(events) if events else None,
     )
-    return merge_ledgers(recon, from_judgements, from_hypotheses, from_intel)
+    # The model's own per-unit calls (r24): 158 applicability records decided which classes
+    # apply to which input points, and until now they opened no work at all.
+    from_applicability = obligations_from_applicability_records(events) if events else None
+    return merge_ledgers(
+        recon, from_judgements, from_hypotheses, from_intel, from_applicability
+    )
 
 
 def open_obligations(ledger: ObligationLedger) -> tuple[ObligationRecord, ...]:

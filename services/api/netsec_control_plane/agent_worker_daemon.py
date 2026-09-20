@@ -4,6 +4,7 @@ import socket
 import sys
 import threading
 import time
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -34,6 +35,13 @@ _ACTIVE_PHASES = {
 #: daemon stacked more of them on the same ledger.  A smaller batch finishes inside the
 #: timeout and the cadence drives the rest.
 _GRAPH_ADVANCE_MAX_NODES = 8
+
+#: How many advances in a row may create no work at all before a pool with open obligations
+#: is allowed to settle.  The ledger is the run's completion criterion (see
+#: ``_settle_completed_engagement_pool``), so "no work created" is the reading that says the
+#: loop cannot make progress; the settle then names the gap it left instead of hiding it
+#: behind "every Host run is terminal".
+_SETTLE_AFTER_NOOP_STREAK = 6
 
 
 @dataclass(frozen=True)
@@ -363,6 +371,8 @@ class AgentWorkerDaemon:
         self._last_progress_watchdog_at: dict[str, float] = {}
         self._last_idle_failed_advance_at: dict[str, float] = {}
         self._last_idle_graph_advance_noop: dict[str, bool] = {}
+        #: Advances in a row that created no work (see _SETTLE_AFTER_NOOP_STREAK).
+        self._idle_noop_streak: dict[str, int] = {}
         # Structurally finished engagements (every Host run terminal) are
         # short-circuited out of the worker loop for a long interval.  They
         # must never be auto-advanced, auto-retried or re-probed after the
@@ -2217,6 +2227,11 @@ class AgentWorkerDaemon:
         # that keeps "executing" already-completed nodes is a no-op and must
         # fall back to the long cooldown instead of spinning every 15s.
         self._last_idle_graph_advance_noop[engagement_id] = created <= 0
+        # The streak is what lets a pool with open obligations settle: one no-op advance is
+        # noise, six in a row say the loop cannot make progress on what is left.
+        self._idle_noop_streak[engagement_id] = (
+            self._idle_noop_streak.get(engagement_id, 0) + 1 if created <= 0 else 0
+        )
 
     def _graph_advance_in_flight(self, engagement_id: str) -> bool:
         """Whether one graph advance for this engagement is still running.
@@ -2506,6 +2521,24 @@ class AgentWorkerDaemon:
                 continue
             stages[task_id] = "blocked"
 
+    def _open_obligation_count(self, client: Any, engagement_id: str) -> tuple[int, str]:
+        """How many obligations the ledger still owes, and why it could not be read.
+
+        Read from the projection the console and the acceptance readings use, so "the run is
+        finished" has one source: the ledger, not the task board.
+        """
+
+        try:
+            view = client.get_json(
+                f"/engagements/{quote(engagement_id, safe='')}/obligations"
+            )
+        except Exception as exc:  # noqa: BLE001 - an unreadable ledger must not block a settle
+            return 0, f"obligations_unreadable:{type(exc).__name__}"
+        summary = view.get("summary") if isinstance(view, Mapping) else None
+        if not isinstance(summary, Mapping):
+            return 0, "obligations_unreadable:no_summary"
+        return int(summary.get("open_obligation_count") or 0), ""
+
     def _settle_completed_engagement_pool(
         self,
         client: Any,
@@ -2528,6 +2561,22 @@ class AgentWorkerDaemon:
             return
         rows = _rows_of(tasks)
         if any(_is_real_ready_task(row) for row in rows):
+            return
+        # The ledger decides whether the run is finished, not the task board.  Measured on
+        # the second acceptance run (r24): the pool settled "every Host run is terminal and
+        # no claimable task remains" while **13 obligations were still open** -- the graph
+        # had been stopped at its node budget, and once the pool was off nothing drove it
+        # again, so those units were never decided.  Keeping the pool alive while the ledger
+        # still owes work lets the idle continuation advance the graph; a stretch of advances
+        # that creates no work at all is the evidence that it cannot make progress, and the
+        # settle then names the gap instead of hiding it.
+        open_obligations, obligation_note = self._open_obligation_count(client, engagement_id)
+        if open_obligations and self._idle_noop_streak.get(engagement_id, 0) < _SETTLE_AFTER_NOOP_STREAK:
+            print(
+                f"[daemon] settle {engagement_id}: {open_obligations} obligation(s) still open "
+                f"({obligation_note or 'open_obligations'}); the pool keeps driving",
+                flush=True,
+            )
             return
         pending_statuses = {"planned", "ready", "running", "waiting_user", "deferred", "blocked"}
         if any(
