@@ -772,8 +772,8 @@ def _plausible_probe_url(url: str, origins: Iterable[str] | None = None) -> bool
     text = str(url or "").strip()
     if not text.startswith(("http://", "https://")):
         return False
-    split = urllib.parse.urlsplit(text)
-    if not split.netloc or ":" in split.path:
+    split = _urlsplit(text)
+    if split is None or not split.netloc or ":" in split.path:
         return False
     if any(ch in text for ch in (" ", "<", ">", '"', "'", "|")):
         return False
@@ -816,10 +816,27 @@ def discover_class_urls_for_origins(
 _PAGE_SUFFIXES = (".php", ".html", ".htm", ".asp", ".aspx", ".jsp", ".jspx", ".do", ".action")
 
 
+def _urlsplit(value: str) -> Any | None:
+    """``urllib.parse.urlsplit`` that answers None instead of raising.
+
+    A target the model wrote that Python cannot read (an unbracketed IPv6 literal, a stray
+    bracket) raised ``ValueError: Invalid IPv6 URL`` -- measured on the third acceptance run,
+    where it skipped a whole host capability-probe pass and, through the same path, the
+    report-writer's learning pass.  "This is not a URL I can read" is a fact the caller can
+    act on; an exception out of a parser is not.
+    """
+
+    try:
+        return urllib.parse.urlsplit(value)
+    except ValueError:
+        return None
+
+
 def _is_page_url(url: str) -> bool:
     """True when a URL looks like a browsable document rather than an asset."""
 
-    path = urllib.parse.urlsplit(url).path.casefold()
+    parsed = _urlsplit(url)
+    path = parsed.path.casefold() if parsed is not None else ""
     if not path or path.endswith("/"):
         return True
     last = path.rsplit("/", 1)[-1]
@@ -873,7 +890,8 @@ def discover_spec_urls(
         url = match.group(0).rstrip(".,;:)]}>")
         if not _plausible_probe_url(url, origins):
             continue
-        path = urllib.parse.urlsplit(url).path.casefold().strip("/")
+        parsed = _urlsplit(url)
+        path = parsed.path.casefold().strip("/") if parsed is not None else ""
         if observed_pages and _is_page_url(url):
             if url not in found:
                 found.append(url)

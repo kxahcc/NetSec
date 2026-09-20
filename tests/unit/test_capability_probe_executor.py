@@ -127,3 +127,27 @@ def test_discover_credentials_parses_default_credential_evidence():
     ]
     pairs = discover_credentials(events)
     assert any(u == "admin" and p == "password" for u, p in pairs)
+
+
+def test_a_malformed_ipv6_target_does_not_crash_the_probe_pass() -> None:
+    """`ValueError: Invalid IPv6 URL` skipped a whole pass; a parser must not raise.
+
+    Measured on the third acceptance run: the host capability-probe pass (and, through the
+    same path, the report-writer's learning pass) failed with `Invalid IPv6 URL` because the
+    target the model wrote had an unclosed bracket -- `urlsplit("http://[::1/x")` raises in
+    Python, while `urlsplit("http://::1/x")` does not.
+    """
+
+    from netsec_control_plane.capability_probe_executor import (
+        _is_page_url,
+        _plausible_probe_url,
+        _urlsplit,
+    )
+
+    for value in ("http://[::1/x", "http://[::1", "http://]", "http://["):
+        assert _urlsplit(value) is None, value
+        # The callers treat "not a URL I can read" as "not a usable target" instead of dying.
+        assert _plausible_probe_url(value, ()) is False, value
+        _is_page_url(value)
+
+    assert _urlsplit("http://[::1]:9100/x") is not None
