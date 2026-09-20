@@ -257,8 +257,28 @@ const RUN_SUMMARY_LABELS: Record<string, string> = {
   startup_context_failed: "run.summary.startupContextFailed",
 };
 
+/**
+ * The sentences the platform wrote itself before these codes existed.
+ *
+ * The event ledger is append-only, so runs recorded before the change still carry English
+ * prose -- and that prose is the platform's own, not the model's, so it is the platform's to
+ * say again in the reader's language.  The set is closed and the guard below fails if the
+ * control plane starts writing any of these sentences again: a new one has to be a code, so
+ * this shim cannot grow with every event the platform invents.
+ */
+const RUN_SUMMARY_LEGACY_SENTENCES: Record<string, string> = {
+  "Worker claimed the task and is assembling bounded startup context.":
+    "run.summary.startupContextAssembling",
+  "Startup context reused and the Worker can proceed to the model call.":
+    "run.summary.startupContextReused",
+  "Startup context is ready and the Worker can proceed to the model call.":
+    "run.summary.startupContextReady",
+  "Startup context assembly failed before the first model call.": "run.summary.startupContextFailed",
+};
+
 export function runSummaryLabel(L: Localizer, value: string): string {
-  const key = RUN_SUMMARY_LABELS[String(value || "").trim().toLowerCase()];
+  const raw = String(value || "").trim();
+  const key = RUN_SUMMARY_LABELS[raw.toLowerCase()] || RUN_SUMMARY_LEGACY_SENTENCES[raw];
   return key ? L(key) : "";
 }
 

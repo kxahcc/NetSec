@@ -362,6 +362,38 @@ for (const code of runSummaryCodes) {
   }
 }
 
+/**
+ * The console keeps a shim for the English sentences the platform wrote before these codes
+ * existed, so a run recorded back then does not read as English in a Chinese console.  The
+ * shim is closed: a sentence that comes back into the control plane is a regression, and the
+ * fix is to publish a code rather than to add another translation.
+ */
+function legacySummarySentences() {
+  const start = vocabulary.indexOf("const RUN_SUMMARY_LEGACY_SENTENCES");
+  if (start < 0) return [];
+  const end = vocabulary.indexOf("\n};", start);
+  const block = vocabulary.slice(start, end < 0 ? vocabulary.length : end);
+  return [...block.matchAll(/^\s*"((?:\\.|[^"\\])+)"\s*:/gm)].map((match) =>
+    JSON.parse(`"${match[1]}"`),
+  );
+}
+
+const legacySentences = legacySummarySentences();
+if (legacySentences.length < 3) {
+  failures.push(
+    `read only ${legacySentences.length} legacy summary sentence(s); this check would pass vacuously`,
+  );
+}
+for (const [file, source] of controlPlaneSources) {
+  for (const sentence of legacySentences) {
+    if (source.includes(sentence)) {
+      failures.push(
+        `${file} writes the summary sentence "${sentence}" again; publish a summary code and let the console phrase it`,
+      );
+    }
+  }
+}
+
 /** Surfaces that show the run's vocabulary, and what they must do instead of guessing. */
 // One map for tool names, too.  `agent-conversation-labels` kept a second table, so a tool
 // could be named two ways: the deep-test trace printed the id title-cased ("Ffuf Content
