@@ -1,5 +1,3 @@
-import { nextActionLabel } from "./agent-conversation-labels";
-
 export function hostNextActionTitle(
   state: {
     selectedHostRun: any;
@@ -291,69 +289,6 @@ export function checkpointDisplayLabel(
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
 ): string {
   return L("generated.checkpointNumber", { value1: index });
-}
-
-export function hostNextActionSummary(value: string | null | undefined, nodeId: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
-  const text = String(value || "");
-  const normalized = text.toLowerCase();
-  const normalizedNodeId = String(nodeId || "").toLowerCase();
-  const nodeMessageKeys: Record<string, string> = {
-    host_context_bootstrap: "host.nextAction.host_context_bootstrap",
-    l1_service_recheck: "host.nextAction.l1_service_recheck",
-    l2_hypothesis_generation: "host.nextAction.l2_hypothesis_generation",
-    l3_safe_validation: "host.nextAction.l3_safe_validation",
-    poc_strategy_selection: "host.nextAction.poc_strategy_selection",
-    host_high_risk_gate: "host.nextAction.host_high_risk_gate",
-    command_primitive_verification: "host.nextAction.command_primitive_verification",
-    l4_control_validation: "host.nextAction.l4_control_validation",
-    l5_impact_validation: "host.nextAction.l5_impact_validation",
-    host_evidence_judge: "host.nextAction.host_evidence_judge",
-    host_repair_reflection: "host.nextAction.host_repair_reflection",
-    host_checkpoint_resume: "host.nextAction.host_checkpoint_resume",
-    host_report_recovery: "host.nextAction.host_report_recovery",
-    web_attack_channel_review: "host.nextAction.web_attack_channel_review",
-    web_existence_validation: "host.nextAction.web_existence_validation",
-    web_access_validation: "host.nextAction.web_access_validation",
-  };
-  if (nodeMessageKeys[normalizedNodeId]) {
-    return L(nodeMessageKeys[normalizedNodeId]);
-  }
-  if (normalized.includes("continue host stage node")) {
-    return L("generated.continueWithKnowledgeSkillsAndTargetBoundEvidence", { value1: hostPhaseLabel(nodeId, L) });
-  }
-  if (normalized.includes("start or resume the host runtime")) {
-    return L("generated.confirmStartingOrResumingTheHostRuntimeFirst");
-  }
-  if (normalized.includes("keep this node planned until prerequisite")) {
-    return L("generated.keepPlannedUntilPrerequisiteFactsAndEvidenceAreAvailable");
-  }
-  if (normalized.includes("ask the operator to approve")) {
-    return L("generated.askTheOperatorToReviewTheActionTargetAndRiskBeforeContinuing");
-  }
-  if (
-    normalized.includes("continue evidence-driven proof loop") ||
-    normalized.includes("continue host proof-loop") ||
-    normalized.includes("continue the host proof-loop")
-  ) {
-    return L("generated.continueWithKnowledgeSkillsAndTargetBoundEvidence", { value1: hostPhaseLabel(nodeId, L) });
-  }
-  if (normalized.includes("run evidence judge") || normalized.includes("ask evidence judge")) {
-    return L("generated.reviewEvidenceAndReport");
-  }
-  if (normalized.includes("stop active testing") || normalized.includes("generate report")) {
-    return L("generated.reviewEvidenceAndReport");
-  }
-  // Stage-1 hands the run to target selection with a model-authored sentence.
-  // Without a rule it fell through to the raw text, so the right-hand panel read
-  // English next to an otherwise Chinese page.
-  if (normalized.includes("web security candidates") && normalized.includes("skills")) {
-    return L("generated.reviewWebSecurityCandidatesAndSelectSkills");
-  }
-  // Anything else the platform or the model wrote goes through the shared
-  // next-action table before falling back to the raw sentence, so the Host
-  // surfaces cannot print English platform text that another surface already
-  // knows how to localize.
-  return compact(nextActionLabel(text, L), 150);
 }
 
 export function artifactKindLabel(

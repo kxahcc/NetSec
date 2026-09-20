@@ -11147,22 +11147,20 @@ def _host_stage_node_priority(node_id: str, status: str) -> int:
     return base
 
 def _host_stage_node_next_action(node_id: str, state: HostPentestStageState, status: str) -> str:
+    """The next step for one Host graph node, as a code the console phrases.
+
+    A node's step *is* the node: anyone who knows the node id can name it, and the console
+    already keeps that node -> words table (`apps/web/src/product/host-node-actions.ts`).  This
+    function used to keep a second table of English sentences for the same fact, which reached a
+    Chinese screen as raw English (ledger C.150 domain D1).  The two states that are not a node
+    keep codes of their own.
+    """
+
     if _host_stage_node_waits_for_runtime_start(state, node_id):
-        return "Review the Host runtime start request, then resume this Host Mission from the same conversation checkpoint."
-    node_actions = {
-        "web_attack_channel_review": "Bind every handed-off web attack channel into a validation work order before running probes.",
-        "web_existence_validation": "Run bounded existence probes (nuclei-safe/ffuf/curl request pairs) and record response-delta evidence per channel.",
-        "web_access_validation": "Run access/authorization, sensitive-data and injection validation pairs, then route validated candidates toward PoC strategy.",
-        "host_high_risk_gate": "Ask the operator to approve, modify, fork or reject the high-risk Host action proposal.",
-        "host_evidence_judge": "Compare evidence refs against required proof level and route repair if evidence is incomplete.",
-        "host_repair_reflection": "Analyze blockers/failures and emit concrete repair_actions or checkpoint resume/fork plan refs.",
-        "host_checkpoint_resume": "Review checkpoint resume/fork plan, then approve prepare-resume or keep the branch paused.",
-    }
-    if node_id in node_actions:
-        return node_actions[node_id]
+        return "await_host_runtime_start"
     if status == "planned":
-        return "Keep this node planned until prerequisite Host stage facts are available."
-    return f"Continue Host stage node {node_id} with cited Knowledge/Skill context and target-bound evidence."
+        return "keep_node_planned_for_prerequisites"
+    return node_id
 
 def _host_stage_interrupt_spec(
     *,

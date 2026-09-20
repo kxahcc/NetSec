@@ -2,6 +2,7 @@ import { BranchesOutlined, MessageOutlined, PauseOutlined, PlayCircleOutlined } 
 import { Button, Space } from "antd";
 
 import type { WorkspaceId } from "../../product/workspaces";
+import { HOST_NEXT_ACTION_KEYS } from "../../product/host-node-actions";
 import { TASK_NEXT_ACTION_CODE_KEYS } from "../../product/task-messages";
 import { formatTimestamp } from "../../product/time-format";
 import type { AgentRuntimeSnapshot, AgentRuntimeTask } from "../../types";
@@ -316,6 +317,8 @@ export function runtimeNextActionLabel(value: string | undefined, L: (keyOrZh: s
     // Task records publish the same next-action codes as the flow does (ledger C.150
     // domain D1); the words live in product/task-messages.ts.
     ...TASK_NEXT_ACTION_CODE_KEYS,
+    // A Host graph node's step is published as the node id (product/host-node-actions.ts).
+    ...HOST_NEXT_ACTION_KEYS,
   };
   if (known[normalized]) return L(known[normalized]);
   if (normalized.includes("ownership/risk") || normalized.includes("approve in-scope assets")) {

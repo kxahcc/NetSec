@@ -1,5 +1,6 @@
 import type { ConversationTurnView } from "./agent-conversation-turns";
 import { FLOW_RECOMMENDATION_KEYS } from "../product/flow-messages";
+import { HOST_NEXT_ACTION_KEYS } from "../product/host-node-actions";
 import { TASK_NEXT_ACTION_CODE_KEYS } from "../product/task-messages";
 import { formatTimestamp } from "../product/time-format";
 
@@ -595,6 +596,7 @@ export function nextActionLabel(value: string, L: (keyOrZh: string, params?: Rec
   const codeKeys: Record<string, string> = {
     ...FLOW_RECOMMENDATION_KEYS,
     ...TASK_NEXT_ACTION_CODE_KEYS,
+    ...HOST_NEXT_ACTION_KEYS,
   };
   const labels: Record<string, string> = {
     "operator_intake:commit": L("generated.confirmAndCreateTask"),
