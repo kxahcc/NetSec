@@ -25,7 +25,13 @@ def test_discovered_parameters_without_a_request_are_untested() -> None:
     assert coverage["tested_count"] == 1
     assert coverage["untested_count"] == 1
     assert coverage["untested"][0]["param"] == "name"
-    assert coverage["untested_reason"] == "not_attempted"
+    # There is no `untested_reason` reading.  The field used to be the constant string
+    # "not_attempted", published as if it were measured: the console rendered it under
+    # "未测原因" (the reason these inputs are untested) and it said the same thing on every
+    # run, whatever the run did.  The reason is not recorded anywhere, and the honest
+    # reading for a gap with no record is the console's own "not recorded" -- so the field
+    # is gone rather than filled in.
+    assert "untested_reason" not in coverage
 
 
 def test_probe_output_counts_as_a_request() -> None:

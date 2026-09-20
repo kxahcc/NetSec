@@ -17,3 +17,20 @@ export function formatCount(value: unknown): string {
   if (!Number.isFinite(number)) return "-";
   return number.toLocaleString("en-US");
 }
+
+/**
+ * A fraction of a whole, written as a percentage.
+ *
+ * The platform publishes rates as fractions (`artifact_read_resolvable_ratio: 1.0`), and the
+ * readings panel printed them with the same code path as its counts: measured 2026-09-21,
+ * "读取可解析率 1" sat directly beside "读取成功 4" and "读取失败 0" -- a 100% success rate
+ * that reads as one read.  A rate is not a count and must not be written like one.
+ */
+export function formatPercent(value: unknown, fractionDigits = 1): string {
+  const number =
+    typeof value === "number" ? value : Number(String(value ?? "").trim() || "NaN");
+  if (!Number.isFinite(number)) return "-";
+  const percent = number * 100;
+  const rounded = Number.isInteger(percent) ? percent : Number(percent.toFixed(fractionDigits));
+  return `${formatCount(rounded)}%`;
+}

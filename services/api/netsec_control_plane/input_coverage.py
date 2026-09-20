@@ -189,5 +189,4 @@ def build_input_coverage(
         "discovered_truncated": max(0, len(discovered) - MAX_LISTED),
         "untested": rows,
         "untested_truncated": max(0, len(untested) - len(rows)),
-        "untested_reason": "not_attempted",
     }

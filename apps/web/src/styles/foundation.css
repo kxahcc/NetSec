@@ -1731,13 +1731,20 @@ h3 {
 
 .report-readings-groups {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 0.6rem 1.2rem;
+  /* Four groups of two narrow columns put eight label columns across one panel: every label
+     wrapped to two or three lines and the numbers stopped being scannable (measured in a
+     real browser, 2026-09-21).  Fewer, wider groups read as sections instead of columns. */
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 0.9rem 1.8rem;
 }
 
 .report-readings-group-title {
   font-weight: 600;
-  margin-bottom: 0.25rem;
+  font-size: 0.86rem;
+  letter-spacing: 0.01em;
+  margin-bottom: 0.45rem;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid var(--line);
   color: var(--ink);
 }
 
@@ -1747,22 +1754,23 @@ h3 {
   list-style: none;
 }
 
-/* One reading, one tile: the label above, the number in its own weight underneath.  A
-   column of `label value` rows reads as a wall; tiles give the eye a place to land and
-   keep the numbers aligned down the grid. */
+/* One reading, one tile: the number first and large, the label under it.  The number is what
+   the reader came for, and putting it first lets the eye scan a column of values instead of
+   reading a list of sentences.  A column of `label value` rows reads as a wall; tiles give
+   the eye a place to land. */
 .report-readings-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
-  gap: 0.35rem 0.45rem;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0.4rem 0.5rem;
 }
 
 .report-readings-tile {
   display: flex;
   flex-direction: column;
-  gap: 0.15rem;
-  padding: 0.35rem 0.5rem;
+  gap: 0.2rem;
+  padding: 0.45rem 0.6rem;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--panel);
 }
 
@@ -1778,17 +1786,19 @@ h3 {
 }
 
 .report-readings-label {
-  color: #4b5563;
-  font-size: 0.78rem;
-  line-height: 1.25;
+  color: #62707c;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  order: 2;
 }
 
 .report-readings-value {
   color: var(--ink);
   font-variant-numeric: tabular-nums;
-  font-size: 1.02rem;
+  font-size: 1.2rem;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.15;
+  order: 1;
 }
 
 /* The raw table's value column keeps the plain reading: it is a list of numbers, not a

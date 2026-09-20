@@ -94,6 +94,42 @@ if (/report-readings-label[^>]*>\s*\{(key|metricKey)\}/.test(component)) {
   failures.push("the panel renders a raw metric key as a curated label");
 }
 
+/**
+ * A reading is written in the shape the reading is.
+ *
+ * Measured 2026-09-21: the panel printed "总 token 1563914" while the deep-test board printed
+ * the same fact as "1,563,914", and it printed "读取可解析率 1" right beside "读取成功 4" --
+ * a 100% rate that reads as a count of one.  Both came from one `String(value)` on the number.
+ * So: a curated key ending in `_ratio` goes through the percentage formatter, a count goes
+ * through the console's count formatter, and a bare `String(value)` on a number is refused.
+ */
+const ratioKeys = [...labels.keys()].filter((key) => key.endsWith("_ratio"));
+if (ratioKeys.length < 2) {
+  failures.push(`only ${ratioKeys.length} curated ratio reading(s); this check would pass vacuously`);
+}
+if (!/key\.endsWith\("_ratio"\)/.test(component)) {
+  failures.push("a curated `*_ratio` reading must be rendered as a percentage, not as its fraction");
+}
+if (!/formatPercent\(/.test(component)) {
+  failures.push("the panel must use product/number-format's percentage formatter for ratios");
+}
+if (!/formatCount\(/.test(component)) {
+  failures.push("the panel must use product/number-format's count formatter for counts");
+}
+// Only the curated formatter is checked: the raw table deliberately prints the published
+// value (that is what "raw" means there), and it is the curated tile that must not.
+const metricFormatter = (() => {
+  const start = component.indexOf("function formatMetricValue");
+  if (start < 0) return "";
+  const end = component.indexOf("\n}", start);
+  return component.slice(start, end < 0 ? component.length : end);
+})();
+if (!metricFormatter) {
+  failures.push("the curated reading formatter is gone");
+} else if (/String\(\s*value\s*\)/.test(metricFormatter)) {
+  failures.push("formatMetricValue prints a number with String(value): a rate then reads as a count");
+}
+
 if (failures.length) {
   console.error("readings-panel contract FAILED:");
   for (const failure of failures) console.error(`  - ${failure}`);

@@ -20,6 +20,7 @@ import type { ColumnsType } from "antd/es/table";
 import { AdvancedSection } from "./product-workspace";
 import { useI18n } from "../i18n";
 import { usePaging } from "../product/table-paging";
+import { formatCount, formatPercent } from "../product/number-format";
 
 type MetricValue = string | number | boolean;
 type Metrics = Record<string, MetricValue>;
@@ -176,11 +177,47 @@ export const READING_GROUPS: { titleKey: string; keys: string[] }[] = [
   },
 ];
 
-function formatValue(value: MetricValue, L: (key: string) => string): string {
+/**
+ * One curated reading, in the shape the reading is.
+ *
+ * A count and a rate are both numbers in the payload and neither reads right as a bare
+ * number here: measured 2026-09-21, the panel printed "总 token 1563914" (unlike the same
+ * fact on the deep-test board, which groups it) and "读取可解析率 1" beside "读取成功 4" --
+ * a 100% rate reading as a count of one.  The key says which shape it is, so the rendering
+ * follows the key rather than guessing.
+ */
+function formatMetricValue(key: string, value: MetricValue, L: (key: string) => string): string {
   if (typeof value === "boolean") return value ? L("readings.yes") : L("readings.no");
+  if (typeof value === "number") {
+    if (key.endsWith("_ratio")) return formatPercent(value);
+    // Everything else the panel shows as a number is a count (or a small score); the count
+    // formatter groups whole numbers and leaves a fractional one exactly as it is.
+    return formatCount(value);
+  }
+  return formatTokenText(value, L("readings.notRecorded"), L);
+}
+
+/**
+ * A raw reading, as the platform published it.
+ *
+ * The raw table exists so a support question ("what is this number, and what is it called?")
+ * can be answered from the console: the key is the export's key and the value is the
+ * export's value.  So this path deliberately does not re-shape numbers -- the curated tiles
+ * above are where a reading is written for a reader.
+ */
+function formatRawValue(value: MetricValue, L: (key: string) => string): string {
+  if (typeof value === "boolean") return value ? "true" : "false";
   if (typeof value === "number") return String(value);
+  return formatTokenText(value, "", L);
+}
+
+function formatTokenText(
+  value: MetricValue,
+  whenEmpty: string,
+  L: (key: string) => string,
+): string {
   const text = String(value ?? "").trim();
-  if (!text) return L("readings.notRecorded");
+  if (!text) return whenEmpty;
   // Some readings are protocol tokens rather than numbers ("untested reason:
   // not_attempted").  A token under a human label is still a token to the reader, so the
   // ones the platform publishes as values get words too.
@@ -235,7 +272,7 @@ export function ReportReadings({
     .sort();
   const needle = rawQuery.trim().toLowerCase();
   const rawRows = (needle ? rawKeys.filter((key) => key.toLowerCase().includes(needle)) : rawKeys).map(
-    (key) => ({ key, value: formatValue(values[key], L) }),
+    (key) => ({ key, value: formatRawValue(values[key], L) }),
   );
   const rawColumns: ColumnsType<{ key: string; value: string }> = [
     {
@@ -274,7 +311,7 @@ export function ReportReadings({
                 <div className="report-readings-tile" key={key}>
                   <span className="report-readings-label">{L(READING_LABEL_KEYS[key])}</span>
                   <span className="report-readings-value">
-                    {key in values ? formatValue(values[key], L) : L("readings.notRecorded")}
+                    {key in values ? formatMetricValue(key, values[key], L) : L("readings.notRecorded")}
                   </span>
                 </div>
               ))}

@@ -732,7 +732,6 @@ def build_engagement_report(
     metrics["input_discovered_count"] = _input_coverage["discovered_count"]
     metrics["input_tested_count"] = _input_coverage["tested_count"]
     metrics["input_untested_count"] = _input_coverage["untested_count"]
-    metrics["input_untested_reason"] = _input_coverage["untested_reason"]
     metrics["class_coverage_class_count"] = _class_coverage["class_count"]
     metrics["class_coverage_unit_count"] = _class_coverage["unit_count"]
     metrics["class_coverage_without_any_claim"] = _class_coverage["classes_without_any_claim"]
