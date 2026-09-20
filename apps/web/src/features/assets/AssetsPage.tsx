@@ -2985,15 +2985,26 @@ function graphNodeLabel(
 
 function graphNodeValue(node: GraphExpandNode): string {
   const props = node.properties || {};
-  // Readable properties only: an id is an identity, not a name, and printing ids is how the
-  // chip row read "websvc_53873b2979d47d7f7e0a".
+  /**
+   * Readable properties only, and the one that identifies *this* node.
+   *
+   * An id is an identity, not a name, and printing ids is how the chip row read
+   * "websvc_53873b2979d47d7f7e0a".  But the opposite mistake is just as confusing: measured on
+   * r25 (2026-09-21) the 服务 group listed `127.0.0.1` three times -- the `host` alone -- for
+   * ports 22, 5432 and 8081, and a service that has a URL was labelled with its page title
+   * instead.  The edge beside them named the same node `127.0.0.1:5432`, so one node had two
+   * names on one screen.  Host and port together are the identity a reader can use.
+   */
+  const host = String(props.host || "").trim();
+  const port = props.port === undefined || props.port === null ? "" : String(props.port).trim();
+  const hostPort = host && port ? `${host}:${port}` : host;
   const raw =
     props.name ||
     props.value ||
-    props.title ||
     props.url ||
+    hostPort ||
     props.chunk_key ||
-    props.host ||
+    props.title ||
     "";
   const value = String(raw);
   return value.length > 42 ? `${value.slice(0, 41)}…` : value;
