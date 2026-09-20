@@ -277,19 +277,16 @@ export function settingsActionLabel(value: string, L: Localizer) {
   const code = String(value || "").trim().toLowerCase();
   const codeKey = SETTINGS_ACTION_LABELS[code];
   if (codeKey) return L(codeKey);
-  // The five system-status recommendations are codes now (see the table above), so their
-  // sentence rules are gone rather than kept as a second way to say the same thing.  What
-  // remains below are the producers that still write a sentence: runtime-config validation
-  // (LiteLLM, provider route, recorded fixture) and deployment/readiness remediation.
+  // The system-status recommendations and the readiness remediations are codes now (see the
+  // table above and `check-settings-actions.mjs`), so their sentence rules are gone rather
+  // than kept as a second way to say the same thing.  What remains below is runtime-config
+  // validation, which still publishes sentences.
   if (/litellm_dependency_unavailable_using_compatible_backend/i.test(value)) return L("settings.action.litellmFallback");
   if (/litellm_dependency_unavailable/i.test(value)) return L("settings.action.litellmMissing");
   if (/LiteLLM backend selected but the Python package is not importable/i.test(value)) return L("settings.action.litellmMissing");
   if (/Provider route is not configured/i.test(value)) return L("settings.action.providerRouteMissing");
   if (/Recorded replay fixture is not configured|selected file does not exist/i.test(value)) {
     return L("settings.action.recordedFixtureMissing");
-  }
-  if (/Install .*Kali tools/i.test(value) || /missing .*tools/i.test(value) || /native Kali tools/i.test(value)) {
-    return L("settings.action.installKaliTools");
   }
   return value;
 }

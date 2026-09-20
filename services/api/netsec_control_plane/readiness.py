@@ -1,5 +1,42 @@
 from __future__ import annotations
 
+#: The remediation codes this module publishes.  The console owns their words
+#: (`apps/web/src/features/settings/settings-action-codes.ts`), and
+#: `apps/web/scripts/check-settings-actions.mjs` holds the two ends together.
+READINESS_REMEDIATION_CODES: tuple[str, ...] = (
+    "readiness_bind_loopback_or_auth",
+    "readiness_dev_sqlite_for_alpha",
+    "readiness_fix_provider_config",
+    "readiness_configure_provider_before_host_runs",
+    "readiness_configure_role_policies",
+    "readiness_install_discovery_connector",
+    "readiness_install_web_tools",
+    "readiness_install_host_helpers",
+    "readiness_expose_dynamic_tool_routing",
+    "readiness_refresh_tool_registry",
+    "readiness_use_tool_catalog_repair_hints",
+    "readiness_run_discovery_then_approve",
+    "readiness_probe_web_surface_or_host_review",
+    "readiness_preview_handoff_before_host",
+    "readiness_import_knowledge_sources",
+    "readiness_install_requirements",
+    "readiness_generate_and_approve_skills",
+    "readiness_run_real_probes_then_review_skills",
+    "readiness_open_agent_actions",
+    "readiness_resolve_worker_blockers",
+    "readiness_start_worker_pool_runner",
+    "readiness_restart_worker_pool_runner",
+    "readiness_inspect_runner_journal",
+    "readiness_install_tools_then_preflight",
+    "readiness_feed_deferred_workers",
+    "readiness_prefer_real_probes",
+    "readiness_sync_evidence_before_resume",
+    "readiness_sync_evidence_or_audit",
+    "readiness_configure_database_url",
+    "readiness_keep_knowledge_schema_migrated",
+    "readiness_rerun_knowledge_schema_init",
+)
+
 import shutil
 import sys
 import importlib.util
@@ -157,7 +194,7 @@ def build_readiness_summary(
                         f"API is bound to {settings.host}:{settings.port}; auth is "
                         f"{'enabled' if settings.auth_enabled else 'disabled'}."
                     ),
-                    remediation="Bind to 127.0.0.1 for local Kali use, or enable authentication before non-loopback access.",
+                    remediation="readiness_bind_loopback_or_auth",
                     metadata={
                         "host": settings.host,
                         "port": settings.port,
@@ -174,8 +211,7 @@ def build_readiness_summary(
                         else "In-memory store is active; restart recovery needs a database URL."
                     ),
                     remediation=(
-                        "Use --database-url sqlite+pysqlite:///artifacts/dev/control-plane.sqlite3 for alpha restart tests; "
-                        "move to PostgreSQL/pgvector for production Knowledge later."
+                        "readiness_dev_sqlite_for_alpha"
                     ),
                     metadata={"database_configured": bool(settings.database_url)},
                 ),
@@ -191,9 +227,9 @@ def build_readiness_summary(
                     "blocked" if model_provider_error else ("ok" if model_configured else "warn"),
                     _model_summary(model_provider=model_provider, error=model_provider_error),
                     remediation=(
-                        "Fix the local model-provider config file."
+                        "readiness_fix_provider_config"
                         if model_provider_error
-                        else "Configure provider/model/base URL/API path/auth env/key from the Web console before real Host runs."
+                        else "readiness_configure_provider_before_host_runs"
                     ),
                     metadata={
                         "provider": model_provider.provider if model_provider else "invalid",
@@ -213,7 +249,7 @@ def build_readiness_summary(
                         if role_profiles
                         else "Role-level model profiles are not available in this readiness run."
                     ),
-                    remediation="Configure role-level provider/model/budget/fallback policies from the Web console before multi-Agent beta runs.",
+                    remediation="readiness_configure_role_policies",
                     metadata={
                         "role_count": role_count,
                         "role_ready_count": role_ready_count,
@@ -243,14 +279,14 @@ def build_readiness_summary(
                     "Passive discovery tools",
                     "ok" if _any_present(tool_hints, ("subfinder", "amass")) else "warn",
                     _tool_summary(tool_hints, ("subfinder", "amass")),
-                    remediation="Install at least one passive discovery connector such as subfinder or amass for real domain discovery.",
+                    remediation="readiness_install_discovery_connector",
                 ),
                 _check(
                     "web_surface_tools",
                     "Web surface tools",
                     "ok" if not missing_core_tools else "warn",
                     _tool_summary(tool_hints, ("pd-httpx", "tlsx", "wafw00f", "cdncheck", "katana", "nuclei", "naabu", "nmap")),
-                    remediation="Install ProjectDiscovery/Kali Web tools before disabling dry-run for Web surface probing.",
+                    remediation="readiness_install_web_tools",
                     metadata={"missing_core_tools": list(missing_core_tools)},
                 ),
                 _check(
@@ -258,7 +294,7 @@ def build_readiness_summary(
                     "Host-stage helper tools",
                     "ok" if _any_present(host_tool_hints, ("msfconsole", "whatweb", "rustscan", "fscan")) else "warn",
                     _tool_summary(host_tool_hints, ("rustscan", "fscan", "masscan", "whatweb", "msfconsole")),
-                    remediation="Install Host-stage discovery/fingerprinting helpers before real Host Agent validation.",
+                    remediation="readiness_install_host_helpers",
                 ),
             ),
         ),
@@ -271,7 +307,7 @@ def build_readiness_summary(
                     "Tool Runtime discovery functions",
                     "ok" if agent_tool_catalog_check["bootstrap_tool_count"] else "warn",
                     agent_tool_catalog_check["bootstrap_summary"],
-                    remediation="Expose tool_search/tool_detail/resource_read/prompt_get/online_search/tool_call before relying on dynamic native Tool Runtime routing.",
+                    remediation="readiness_expose_dynamic_tool_routing",
                     metadata=agent_tool_catalog_check["bootstrap_metadata"],
                 ),
                 _check(
@@ -279,7 +315,7 @@ def build_readiness_summary(
                     "Phase-scoped callable tools",
                     "ok" if agent_tool_catalog_check["callable_tool_count"] else "warn",
                     agent_tool_catalog_check["callable_summary"],
-                    remediation="Refresh configs/tool-registry.yaml, install missing Kali tools, or adjust the active Agent phase/safety envelope.",
+                    remediation="readiness_refresh_tool_registry",
                     metadata=agent_tool_catalog_check["callable_metadata"],
                 ),
                 _check(
@@ -287,7 +323,7 @@ def build_readiness_summary(
                     "Missing Agent-visible tools",
                     "warn" if agent_tool_catalog_check["missing_tool_count"] else "ok",
                     agent_tool_catalog_check["missing_summary"],
-                    remediation="Use the Agent Guidance tool catalog repair hints before real Kali execution.",
+                    remediation="readiness_use_tool_catalog_repair_hints",
                     metadata=agent_tool_catalog_check["missing_metadata"],
                 ),
             ),
@@ -308,7 +344,7 @@ def build_readiness_summary(
                     "Asset discovery and approval",
                     "ok" if approved_assets else ("pending" if assets else "pending"),
                     f"{len(assets)} asset(s), {len(candidate_assets)} candidate, {len(approved_assets)} approved.",
-                    remediation="Run passive discovery or ingest candidates, then approve only owned/in-scope assets.",
+                    remediation="readiness_run_discovery_then_approve",
                 ),
                 _check(
                     "web_surface_coverage",
@@ -318,7 +354,7 @@ def build_readiness_summary(
                         f"{len(approved_assessed)} approved asset(s) are Stage2-ready; "
                         f"{len(approved_unassessed)} approved Web/domain asset(s) still need Stage 1 assessment."
                     ),
-                    remediation="Run Web surface probe for approved Web/domain assets; explicit IP/service targets can proceed through direct Host review.",
+                    remediation="readiness_probe_web_surface_or_host_review",
                     metadata={
                         "candidate_finding_count": len(assessment.candidate_findings) if assessment else 0,
                         "web_url_count": len(assessment.web_surface.urls) if assessment else 0,
@@ -333,7 +369,7 @@ def build_readiness_summary(
                         if approved_assessed and model_configured
                         else "Stage 2 requires approved Stage2-ready assets and model provider readiness."
                     ),
-                    remediation="Preview handoff, verify target/scope/model, then prepare isolated Host Agent runs.",
+                    remediation="readiness_preview_handoff_before_host",
                 ),
             ),
         ),
@@ -346,7 +382,7 @@ def build_readiness_summary(
                     "Knowledge catalog",
                     "ok" if knowledge_source_count else "warn",
                     f"{knowledge_source_count} active or managed knowledge source(s) are visible to the gateway.",
-                    remediation="Import or enable reviewed knowledge sources before relying on RAG-guided planning.",
+                    remediation="readiness_import_knowledge_sources",
                     metadata={"knowledge_source_count": knowledge_source_count},
                 ),
                 _check(
@@ -366,7 +402,7 @@ def build_readiness_summary(
                         if hybrid_retrieval_ready
                         else "scikit-learn is not importable; Knowledge Gateway falls back to lexical/metadata ranking."
                     ),
-                    remediation="Run python -m pip install -r requirements.txt inside the Kali virtualenv.",
+                    remediation="readiness_install_requirements",
                     metadata={"package": "sklearn", "available": hybrid_retrieval_ready},
                 ),
                 _check(
@@ -374,7 +410,7 @@ def build_readiness_summary(
                     "Approved Skill registry",
                     "ok" if approved_skill_count else "pending",
                     f"{approved_skill_count} approved Skill(s), {skill_draft_count} draft(s).",
-                    remediation="Generate and approve Skills from successful paths so fresh runs can reuse audited experience.",
+                    remediation="readiness_generate_and_approve_skills",
                     metadata={
                         "approved_skill_count": approved_skill_count,
                         "skill_draft_count": skill_draft_count,
@@ -385,7 +421,7 @@ def build_readiness_summary(
                     "Skill draft pipeline",
                     "ok" if skill_draft_count else "pending",
                     f"{skill_draft_count} Skill draft(s) are awaiting or available for review.",
-                    remediation="Run real evidence-backed probes or Host runs, then review generated Skill drafts.",
+                    remediation="readiness_run_real_probes_then_review_skills",
                 ),
             ),
         ),
@@ -403,7 +439,7 @@ def build_readiness_summary(
                         if open_agent_actions
                         else "No open Agent Action candidates are currently blocking the operator workflow."
                     ),
-                    remediation="Open Agent Actions in the Operator Console, then approve/reject/complete or run the explicit retry path.",
+                    remediation="readiness_open_agent_actions",
                     metadata={
                         "open_action_ids": [action.action_id for action in open_agent_actions[:8]],
                         "awaiting_user_count": len(awaiting_user_actions),
@@ -419,7 +455,7 @@ def build_readiness_summary(
                         if open_runtime_worker_actions
                         else "No runtime worker report is currently projected into an open action."
                     ),
-                    remediation="Resolve runtime worker blockers, then create a runtime retry/fork from the Action Queue when appropriate.",
+                    remediation="readiness_resolve_worker_blockers",
                     metadata={
                         "runtime_worker_action_count": len(runtime_worker_actions),
                         "open_runtime_worker_action_ids": [action.action_id for action in open_runtime_worker_actions[:8]],
@@ -441,7 +477,7 @@ def build_readiness_summary(
                         else "No external worker-pool runner heartbeat has been observed yet."
                     ),
                     remediation=(
-                        "Start python -m netsec_control_plane --worker-pool-run <ENGAGEMENT_ID> from Kali and verify External runners in the Web console."
+                        "readiness_start_worker_pool_runner"
                     ),
                     metadata=worker_pool_runners,
                 ),
@@ -455,7 +491,7 @@ def build_readiness_summary(
                         f"{worker_pool_runners['online_runner_count']} online runner(s), "
                         f"{worker_pool_runners['stale_runner_count']} stale/stopped runner(s)."
                     ),
-                    remediation="If all runners are stale or stopped, restart the Kali worker-pool runner or unpause Worker Pool Control.",
+                    remediation="readiness_restart_worker_pool_runner",
                     metadata={
                         "online_runner_ids": worker_pool_runners["online_runner_ids"],
                         "stale_runner_ids": worker_pool_runners["stale_runner_ids"],
@@ -470,7 +506,7 @@ def build_readiness_summary(
                         if worker_pool_runners["error_runner_count"]
                         else "No runner heartbeat currently reports error status."
                     ),
-                    remediation="Inspect the runner terminal/systemd journal and the latest worker-pool tick event before retrying.",
+                    remediation="readiness_inspect_runner_journal",
                     metadata={"error_runner_ids": worker_pool_runners["error_runner_ids"]},
                 ),
             ),
@@ -497,7 +533,7 @@ def build_readiness_summary(
                         if latest_dispatch_decision["missing_required_tool_ids"]
                         else "Latest dispatch decision does not report missing required Tool Runtime tools."
                     ),
-                    remediation="Install or configure the missing native Kali tools, then rerun Agent Context preflight or Worker Pool tick.",
+                    remediation="readiness_install_tools_then_preflight",
                     metadata={
                         "missing_required_tool_ids": latest_dispatch_decision["missing_required_tool_ids"],
                         "gated_tool_ids": latest_dispatch_decision["gated_tool_ids"],
@@ -513,7 +549,7 @@ def build_readiness_summary(
                         if latest_dispatch_decision["deferred_lanes"]
                         else "Latest dispatch decision does not report deferred Knowledge/Skill/conversation lanes."
                     ),
-                    remediation="Import/reindex Knowledge, approve matching Skills, or collect target-bound evidence before retrying deferred workers.",
+                    remediation="readiness_feed_deferred_workers",
                     metadata={
                         "deferred_lanes": latest_dispatch_decision["deferred_lanes"],
                         "blocker_categories": latest_dispatch_decision["blocker_categories"],
@@ -531,7 +567,7 @@ def build_readiness_summary(
                     "Target-bound evidence refs",
                     "ok" if evidence_ref_count + host_evidence_ref_count else "pending",
                     f"{evidence_ref_count} Stage 1 evidence ref(s), {host_evidence_ref_count} synced Host evidence ref(s).",
-                    remediation="Prefer real safe probes and Host evidence syncs when moving beyond dry-run validation.",
+                    remediation="readiness_prefer_real_probes",
                 ),
                 _check(
                     "host_recovery",
@@ -541,7 +577,7 @@ def build_readiness_summary(
                         f"{len(host_runs)} Host run(s), {len(prepared_runs)} prepared, {len(running_runs)} running, "
                         f"{len(syncs)} evidence sync package(s)."
                     ),
-                    remediation="After Host run completion, sync evidence and inspect Run Recovery before branching/resuming.",
+                    remediation="readiness_sync_evidence_before_resume",
                     metadata={"completed_unsynced_run_count": len(completed_unsynced_runs)},
                 ),
                 _check(
@@ -553,7 +589,7 @@ def build_readiness_summary(
                         if completed_unsynced_runs
                         else "No completed Host run is missing a synced evidence package."
                     ),
-                    remediation="Use Sync evidence or inspect host_run.evidence_sync_failed/skipped audit events.",
+                    remediation="readiness_sync_evidence_or_audit",
                 ),
             ),
         ),
@@ -1016,7 +1052,7 @@ def _knowledge_schema_status(knowledge_schema_status: dict[str, Any] | None) -> 
         return {
             "status": "pending",
             "summary": "SQL-backed Knowledge schema is not initialized in this run; the file-backed catalog remains active.",
-            "remediation": "Configure a database_url to persist Knowledge sources, chunks and index runs in SQL.",
+            "remediation": "readiness_configure_database_url",
             "metadata": {"configured": False},
         }
 
@@ -1036,9 +1072,9 @@ def _knowledge_schema_status(knowledge_schema_status: dict[str, Any] | None) -> 
         else "SQL-backed Knowledge schema metadata is unavailable."
     )
     remediation = (
-        "Keep the knowledge schema migrated and reindex after Knowledge imports."
+        "readiness_keep_knowledge_schema_migrated"
         if status == "ok"
-        else "Re-run Knowledge schema initialization and verify the pgvector extension helper."
+        else "readiness_rerun_knowledge_schema_init"
     )
     return {
         "status": status,

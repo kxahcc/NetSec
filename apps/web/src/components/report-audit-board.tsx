@@ -16,6 +16,7 @@ import { Badge, Empty, Panel } from "./ui";
 import { AdvancedSection } from "./product-workspace";
 import { useI18n } from "../i18n";
 import { compact } from "../ui-format";
+import { settingsActionLabel } from "../features/settings/settings-support";
 import {
   evidenceCitationNumber,
   linkEvidenceCitations,
@@ -264,7 +265,10 @@ function auditSectionMarkdown(
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
 ): string {
   if (sectionId === "flow_state" || sectionId === "readiness") {
-    return items.slice(0, 20).map((item) => auditObjectList(item, L)).join("\n");
+    return items
+      .slice(0, 20)
+      .map((item) => auditObjectList(readinessPhrased(item, sectionId, L), L))
+      .join("\n");
   }
   const columns = genericColumns(items);
   if (!columns.length) return `- ${L("generated.noItems")}`;
@@ -295,6 +299,26 @@ function auditObjectList(
   return entries
     .map(([key, value]) => `- **${mdCell(auditFieldLabel(key))}**: ${mdCell(compact(String(value ?? ""), 240))}`)
     .join("\n");
+}
+
+/**
+ * A readiness item's `remediation` is a code the console phrases.
+ *
+ * The deployment checks publish codes (`readiness_install_web_tools`) and the words live in the
+ * settings vocabulary; the audit list shows the reader's language instead of the code (ledger
+ * C.150, domain D2).
+ */
+function readinessPhrased(
+  item: Record<string, unknown>,
+  sectionId: string,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): Record<string, unknown> {
+  if (sectionId !== "readiness") return item;
+  const remediation = String(item.remediation ?? "").trim();
+  const phrased = remediation ? settingsActionLabel(remediation, L) : "";
+  return phrased === remediation && !/^[a-z][a-z0-9_]*$/.test(remediation)
+    ? item
+    : { ...item, remediation: phrased };
 }
 
 function auditFieldLabel(key: string): string {

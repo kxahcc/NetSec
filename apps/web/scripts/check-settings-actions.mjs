@@ -20,11 +20,13 @@ import path from "node:path";
 const webRoot = process.cwd();
 const repoRoot = path.resolve(webRoot, "..", "..");
 const producerPath = path.join(repoRoot, "services", "api", "netsec_control_plane", "app_helpers.py");
+const readinessPath = path.join(repoRoot, "services", "api", "netsec_control_plane", "readiness.py");
 const tablePath = path.join(webRoot, "src", "features", "settings", "settings-action-codes.ts");
 const labelsPath = path.join(webRoot, "src", "i18n.tsx");
 
 const failures = [];
 const producer = fs.readFileSync(producerPath, "utf8");
+const readiness = fs.readFileSync(readinessPath, "utf8").replace(/\r\n/g, "\n");
 const table = fs.readFileSync(tablePath, "utf8");
 // Line endings are not a fact about this contract: a CRLF checkout must pass the same
 // check as an LF one.
@@ -38,9 +40,43 @@ function declaredCodes() {
   return new Set([...block.matchAll(/"([a-z0-9_]+)"/g)].map((match) => match[1]));
 }
 
-const codes = declaredCodes();
-if (!codes || codes.size === 0) {
+/**
+ * The readiness module's own remediation codes, declared next to the checks that use them.
+ * Its `remediation="..."` values are the other producer this table serves: deployment advice
+ * about the platform itself, shown in the readiness and audit surfaces.
+ */
+function readinessDeclaredCodes() {
+  const start = readiness.indexOf("READINESS_REMEDIATION_CODES");
+  if (start < 0) return null;
+  const end = readiness.indexOf(")", readiness.indexOf("= (", start));
+  const block = readiness.slice(start, end < 0 ? readiness.length : end);
+  return new Set([...block.matchAll(/"([a-z0-9_]+)"/g)].map((match) => match[1]));
+}
+
+const systemCodes = declaredCodes();
+const readinessCodes = readinessDeclaredCodes();
+const codes = new Set([...(systemCodes ?? []), ...(readinessCodes ?? [])]);
+if (!systemCodes || systemCodes.size === 0) {
   failures.push("app_helpers.py declares no SYSTEM_STATUS_ACTION_CODES");
+}
+if (!readinessCodes || readinessCodes.size === 0) {
+  failures.push("readiness.py declares no READINESS_REMEDIATION_CODES");
+}
+
+/** Every `remediation="..."` literal readiness.py writes must be one of its declared codes. */
+const readinessLiterals = [...readiness.matchAll(/remediation=\(?\s*"([^"]*)"\s*\)?/g)].map(
+  (match) => match[1],
+);
+if (readinessLiterals.length === 0) {
+  failures.push("readiness.py publishes no remediation literal -- the scan would be vacuous");
+}
+for (const value of readinessLiterals) {
+  if (!readinessCodes?.has(value)) {
+    failures.push(`readiness.py publishes ${JSON.stringify(value)}, which it does not declare`);
+  }
+  if (value.includes(" ") || value !== value.trim()) {
+    failures.push(`readiness.py publishes a sentence, not a code: ${JSON.stringify(value)}`);
+  }
 }
 
 /**
@@ -111,5 +147,5 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(
-  `settings-actions contract: ok (${codes?.size ?? 0} codes, ${tableEntries.size} label key(s), zh+en)`,
+  `settings-actions contract: ok (${codes.size} codes from 2 producers, ${tableEntries.size} label key(s), zh+en)`,
 );
