@@ -82,7 +82,7 @@ export function useAgentFrameworkActions({
           ) })
       : "";
     setAgentFrameworkNotice(
-      L("generated.productionGraph", { value1: payload.graph_run.status, value2: payload.graph_run.final_state.current_node, value3: compact(
+      L("generated.productionGraph", { value3: compact(
           payload.graph_run.final_state.next_action,
           120,
         ), value4: hostStageSummary }),
