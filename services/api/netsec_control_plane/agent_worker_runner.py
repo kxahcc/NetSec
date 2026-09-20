@@ -99,7 +99,6 @@ from .runner_helpers import (
     _bounded_model_tool_call,
     _bounded_stage1_turn_cap,
     _bounded_text,
-    _bounded_summary_text,
     _budget_from_context,
     _build_envelope_for_result,
     _canonical_knowledge_tool_id,
@@ -108,10 +107,7 @@ from .runner_helpers import (
     _classify_model_call_failure,
     _compact_context_plan,
     _compact_message_history_for_budget,
-    _compact_model_facing_list,
-    MODEL_FACT_KEYS,
-    MODEL_FINDING_KEYS,
-    MODEL_HINT_KEYS,
+    _model_facing_tool_result,
     _default_runner_id,
     _direct_model_tools,
     _direct_tool_names,
@@ -3996,48 +3992,12 @@ class _TaskToolRuntime(
             "tool_call_id": call_id,
             "name": tool_id,
             "content": json.dumps(
-                {
-                    "tool_id": tool_id,
-                    "status": output.status,
-                    # Bound the per-turn new content tightly: every new token
-                    # is a cache miss, and long summaries dominated the misses.
-                    "summary": _bounded_summary_text(str(output.summary or "")),
-                    "envelope_id": envelope.envelope_id,
-                    "information_source": envelope.information_source,
-                    "observation_evidence_refs": [
-                        ref.evidence_id for ref in envelope.evidence_refs[:6]
-                    ],
-                    # R2 measured every appended token as a cache miss; the full
-                    # envelopes stay in the evidence store, the transcript keeps
-                    # only the decision-relevant projection.
-                    "resource_hints": _compact_model_facing_list(
-                        [
-                            hint.model_dump(mode="json") if hasattr(hint, "model_dump") else hint
-                            for hint in envelope.resource_hints[:2]
-                        ],
-                        keys=MODEL_HINT_KEYS,
-                        limit=2,
-                        text_chars=220,
-                    ),
-                    "key_facts": _compact_model_facing_list(
-                        [
-                            fact.model_dump(mode="json") if hasattr(fact, "model_dump") else fact
-                            for fact in envelope.key_facts[:5]
-                        ],
-                        keys=MODEL_FACT_KEYS,
-                        limit=4,
-                    ),
-                    "parsed_findings_preview": _compact_model_facing_list(
-                        [
-                            finding.model_dump(mode="json") if hasattr(finding, "model_dump") else finding
-                            for finding in envelope.parsed_findings_preview[:4]
-                        ],
-                        keys=MODEL_FINDING_KEYS,
-                        limit=2,
-                    ),
-                    "failure_class": envelope.failure_class,
-                    "warnings": list(envelope.warnings)[:3],
-                },
+                _model_facing_tool_result(
+                    tool_id=tool_id,
+                    status=str(output.status or ""),
+                    summary=str(output.summary or ""),
+                    envelope=envelope,
+                ),
                 ensure_ascii=False,
                 default=str,
             ),

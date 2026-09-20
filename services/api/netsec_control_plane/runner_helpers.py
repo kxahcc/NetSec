@@ -4310,6 +4310,102 @@ def _bounded_summary_text(value: Any, *, head: int = MODEL_SUMMARY_HEAD_CHARS, t
     return f"{text[:head]} … {text[-tail:]}"
 
 
+def _model_facing_tool_result(
+    *,
+    tool_id: str,
+    status: str,
+    summary: str,
+    envelope: Any,
+) -> dict[str, Any]:
+    """The tool result the model reads: a projection that **names what it dropped**.
+
+    The projection is deliberate -- the recorded envelope stays in the evidence store and every
+    appended token is a cache miss, so the transcript keeps the decision-relevant slice.  What
+    was missing (measured 2026-09-20) is the disclosure: a tool that produced 9 key facts handed
+    the model 4 and nothing said so, which makes "the tool found four things" and "I can see four
+    of twelve" read identically to the reader deciding the next move.  So the counts, the flag and
+    the way to the whole envelope travel with the projection; the caps themselves are unchanged.
+    """
+
+    evidence_refs = tuple(getattr(envelope, "evidence_refs", ()) or ())
+    hints = tuple(getattr(envelope, "resource_hints", ()) or ())
+    facts = tuple(getattr(envelope, "key_facts", ()) or ())
+    findings = tuple(getattr(envelope, "parsed_findings_preview", ()) or ())
+    warnings = tuple(getattr(envelope, "warnings", ()) or ())
+    raw_summary = str(summary or "")
+
+    projected: dict[str, Any] = {
+        "tool_id": tool_id,
+        "status": status,
+        # Bound the per-turn new content tightly: every new token is a cache miss, and long
+        # summaries dominated the misses.
+        "summary": _bounded_summary_text(raw_summary),
+        "envelope_id": str(getattr(envelope, "envelope_id", "") or ""),
+        "information_source": str(getattr(envelope, "information_source", "") or ""),
+        "observation_evidence_refs": [getattr(ref, "evidence_id", "") for ref in evidence_refs[:6]],
+        "resource_hints": _compact_model_facing_list(
+            [
+                hint.model_dump(mode="json") if hasattr(hint, "model_dump") else hint
+                for hint in hints[:2]
+            ],
+            keys=MODEL_HINT_KEYS,
+            limit=2,
+            text_chars=220,
+        ),
+        "key_facts": _compact_model_facing_list(
+            [
+                fact.model_dump(mode="json") if hasattr(fact, "model_dump") else fact
+                for fact in facts[:5]
+            ],
+            keys=MODEL_FACT_KEYS,
+            limit=4,
+        ),
+        "parsed_findings_preview": _compact_model_facing_list(
+            [
+                finding.model_dump(mode="json") if hasattr(finding, "model_dump") else finding
+                for finding in findings[:4]
+            ],
+            keys=MODEL_FINDING_KEYS,
+            limit=2,
+        ),
+        "failure_class": str(getattr(envelope, "failure_class", "") or ""),
+        "warnings": list(warnings[:3]),
+    }
+    counts = {
+        "evidence_refs": len(evidence_refs),
+        "resource_hints": len(hints),
+        "key_facts": len(facts),
+        "parsed_findings": len(findings),
+        "warnings": len(warnings),
+    }
+    projected["counts"] = counts
+    projected["truncated"] = bool(
+        counts["evidence_refs"] > len(projected["observation_evidence_refs"])
+        or counts["resource_hints"] > len(projected["resource_hints"])
+        or counts["key_facts"] > len(projected["key_facts"])
+        or counts["parsed_findings"] > len(projected["parsed_findings_preview"])
+        or counts["warnings"] > len(projected["warnings"])
+        or len(raw_summary) > len(projected["summary"])
+    )
+    if projected["truncated"]:
+        envelope_uri = (
+            f"netsec://tool-result-envelope/{projected['envelope_id']}"
+            if projected["envelope_id"]
+            else ""
+        )
+        projected["full_envelope_uri"] = envelope_uri
+        projected["note"] = (
+            "The lists above are projections; the counts say how many the tool actually "
+            "produced. "
+            + (
+                f"Read the whole envelope with resource_read({envelope_uri})."
+                if envelope_uri
+                else "The envelope has no id, so the full record is not addressable from here."
+            )
+        )
+    return projected
+
+
 def _compact_model_facing_mapping(
     value: Any,
     *,
