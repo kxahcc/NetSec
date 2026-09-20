@@ -103,17 +103,51 @@ def number_facts(
 
     ``label`` is the name the writer sees for the fact; ``key`` is kept beside it so the
     self-check can refuse a paragraph that prints the platform's own name.
+
+    Two properties this used to lack, both measured 2026-09-20 (the same "platform said one
+    thing, delivered another" family as the report body and the tool-result projection):
+
+    * **scalars are never crowded out by the row list.**  ``findings`` expands to one fact per
+      row and can reach ``MAX_FACTS`` on its own, so a target with sixty rows lost the counts,
+      the risk level and the report/ledger consistency block entirely -- the very facts the
+      narrative has to state.  Scalar facts are numbered first, list-valued ones after.
+    * **a bound is named.**  When the block stops expanding, the writer is handed one more fact
+      saying how many items were not shown and which keys they belonged to, and a value that
+      was cut carries its true length in its label.  Silent bounds are how a report ends up
+      confident about a run it only partly saw.
     """
 
     numbered: list[dict[str, str]] = []
+    omitted: list[str] = []
+
+    def _leaf(label: str, value: Any) -> None:
+        text = str(value)
+        cut_note = ""
+        if len(text) > MAX_FACT_VALUE_CHARS:
+            cut_note = f" · cut {MAX_FACT_VALUE_CHARS}/{len(text)} chars"
+            text = text[:MAX_FACT_VALUE_CHARS]
+        base = fact_label(label, language=language)
+        room = max(0, 80 - len(cut_note))
+        numbered.append(
+            {
+                "id": f"F{len(numbered) + 1}",
+                "label": f"{base[:room]}{cut_note}",
+                "key": str(label)[:80],
+                "value": text,
+            }
+        )
 
     def _add(label: str, value: Any) -> None:
         if len(numbered) >= MAX_FACTS:
+            omitted.append(str(label))
             return
         if value is None or value == "" or value == () or value == [] or value == {}:
             return
         if isinstance(value, (list, tuple)):
             for index, item in enumerate(value):
+                if len(numbered) >= MAX_FACTS:
+                    omitted.append(f"{label}[{index}..{len(value) - 1}]")
+                    return
                 if isinstance(item, Mapping):
                     detail = "; ".join(
                         f"{key}={str(item[key])[:80]}" for key in item if str(item.get(key) or "")
@@ -122,19 +156,31 @@ def number_facts(
                     detail = str(item)
                 _add(f"{label}[{index}]", detail)
             return
-        numbered.append(
-            {
-                "id": f"F{len(numbered) + 1}",
-                "label": fact_label(label, language=language)[:80],
-                "key": str(label)[:80],
-                "value": str(value)[:MAX_FACT_VALUE_CHARS],
-            }
-        )
+        _leaf(label, value)
 
-    for key in sorted((facts or {}).keys()):
+    keys = [str(key) for key in (facts or {}) if str(key) != "target_label"]
+    scalars = [key for key in sorted(keys) if not isinstance((facts or {})[key], (list, tuple))]
+    lists = [key for key in sorted(keys) if isinstance((facts or {})[key], (list, tuple))]
+    for key in (*scalars, *lists):
         if key == "target_label":
             continue
         _add(str(key), (facts or {})[key])
+    if omitted:
+        # The disclosure costs one slot: drop the last numbered fact rather than admit a bound
+        # that the writer cannot act on.
+        if len(numbered) >= MAX_FACTS:
+            numbered.pop()
+        numbered.append(
+            {
+                "id": f"F{len(numbered) + 1}",
+                "label": "facts the context budget did not show you",
+                "key": "facts_omitted",
+                "value": (
+                    f"{len(omitted)} item(s) were not shown because the facts block is limited "
+                    f"to {MAX_FACTS}: " + ", ".join(omitted[:12])
+                )[:MAX_FACT_VALUE_CHARS],
+            }
+        )
     return numbered
 
 
