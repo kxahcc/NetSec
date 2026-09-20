@@ -285,6 +285,7 @@ const GAP_LABELS: Record<string, string> = {
   standards_table_unavailable: "obligations.gap.standardsTableUnavailable",
   sensitivity_rationale: "obligations.gap.sensitivityRationale",
   verdict_retry_budget_exhausted: "obligations.gap.verdictRetryBudgetExhausted",
+  no_driver_at_retirement: "obligations.gap.noDriverAtRetirement",
   applicability_unreviewed: "obligations.gap.applicabilityUnreviewed",
   no_capability: "obligations.gap.noCapability",
   budget: "obligations.gap.budget",

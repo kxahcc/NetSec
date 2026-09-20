@@ -337,8 +337,10 @@ export function ObligationBoard({
             <dd>{selected.created_from || "-"}</dd>
             <dt>{L("obligations.detail.gap")}</dt>
             <dd>{selected.missing?.length ? selected.missing.map((gap) => gapLabel(L, gap)).join("、") : "-"}</dd>
-            <dt>{L("obligations.detail.reason")}</dt>
-            <dd>{selected.reason || "-"}</dd>
+          <dt>{L("obligations.detail.reason")}</dt>
+          {/* A platform-written reason is a code (the console words it); the model's own
+              reason is a sentence and is shown as written. */}
+          <dd>{selected.reason ? (isGapCode(selected.reason) ? gapLabel(L, selected.reason) : selected.reason) : "-"}</dd>
             <dt>{L("obligations.detail.evidence")}</dt>
             <dd>{selected.evidence_refs?.length ? selected.evidence_refs.join(", ") : "-"}</dd>
           </dl>

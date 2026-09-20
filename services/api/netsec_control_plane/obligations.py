@@ -56,6 +56,13 @@ MISSING_VERDICT_RETRY_BUDGET_EXHAUSTED = "verdict_retry_budget_exhausted"
 #: for it -- and the host page showed a bare `verdict` in the gap column.
 MISSING_VERDICT = "verdict"
 
+#: Why an obligation is closing without a conclusion: the engagement was retired while it
+#: was still open, so nothing was left to drive it.  Written by the platform's own
+#: ``obligations:record-gap`` door (never by a verdict), and named as a code because the
+#: console words it -- a platform that wrote a sentence here would put English prose in a
+#: Chinese console, which is the leak this vocabulary exists to close.
+MISSING_NO_DRIVER_AT_RETIREMENT = "no_driver_at_retirement"
+
 #: The only statuses.  Four are terminal; ``pending`` is not.
 OBLIGATION_STATUSES: tuple[str, ...] = (
     STATUS_PENDING,

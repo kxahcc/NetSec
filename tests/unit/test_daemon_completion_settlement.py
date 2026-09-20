@@ -593,13 +593,15 @@ def test_retiring_the_pool_writes_a_named_gap_for_every_unsettled_obligation() -
     payloads = [payload for _path, payload in client.posts]
     # The platform states what happened, never what was found.
     assert {payload["status"] for payload in payloads} == {"not_attempted"}
-    assert all(str(payload["reason"]).strip() for payload in payloads)
+    # A code, not a sentence: the console words platform gaps, and a platform that wrote
+    # prose here would put English in a Chinese console.
+    assert {payload["reason"] for payload in payloads} == {"no_driver_at_retirement"}
     # The obligation id travels in the body: its own ``://`` and ``/`` make it unusable as
     # a path segment.
     assert payloads[0]["obligation_id"] == "obligation:web:endpoint:http://h/login.php::::sqli"
-    assert payloads[0]["missing"] == ["verdict"]
+    assert payloads[0]["missing"] == ["verdict", "no_driver_at_retirement"]
     assert payloads[1]["missing"] == ["no_driver_at_retirement"], (
-        "an obligation with no named gap still needs one that says why it is closing"
+        "an obligation must always say why it is closing without a conclusion"
     )
 
 

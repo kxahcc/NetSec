@@ -2670,6 +2670,8 @@ class AgentWorkerDaemon:
         rows = view.get("obligations") if isinstance(view, Mapping) else None
         if not isinstance(rows, list):
             return 0
+        from .obligations import MISSING_NO_DRIVER_AT_RETIREMENT  # noqa: PLC0415
+
         written = 0
         for row in rows:
             if not isinstance(row, Mapping) or row.get("terminal"):
@@ -2685,11 +2687,10 @@ class AgentWorkerDaemon:
                         "actor_id": "embedded_agent_worker",
                         "obligation_id": obligation_id,
                         "status": "not_attempted",
-                        "reason": (
-                            "the engagement was retired while this obligation was still "
-                            "open and nothing was left to drive it"
-                        ),
-                        "missing": missing or ["no_driver_at_retirement"],
+                        # A code, not a sentence: the console words it, and a platform
+                        # writing prose here would put English in a Chinese console.
+                        "reason": MISSING_NO_DRIVER_AT_RETIREMENT,
+                        "missing": [*missing, MISSING_NO_DRIVER_AT_RETIREMENT],
                     },
                 )
             except Exception as exc:  # noqa: BLE001 - one bad row must not stop the rest
