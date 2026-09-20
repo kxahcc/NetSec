@@ -391,7 +391,12 @@ export function HostRunRecoveryPanel(props: HostRunRecoveryPanelProps) {
                             <Tooltip title={checkpoint.checkpoint_id}>
                               <strong>{checkpointDisplayLabel(index + 1, L)}</strong>
                             </Tooltip>
-                            {checkpoint.is_latest && <Badge tone="ready">{L("generated.latest.73438282")}</Badge>}
+                            {checkpoint.is_latest ? (
+                              <>
+                                {" "}
+                                <Badge tone="ready">{L("generated.latest.73438282")}</Badge>
+                              </>
+                            ) : null}
                             <div>
                               <Button size="small" onClick={() => setRecoveryCheckpointInput(checkpoint.checkpoint_id)}>
                                 {L("generated.use")}
@@ -399,7 +404,7 @@ export function HostRunRecoveryPanel(props: HostRunRecoveryPanelProps) {
                             </div>
                           </td>
                           <td>
-                            {hostPhaseLabel(checkpoint.phase, L)} · {hostStepLabel(checkpoint.step_index, checkpoint.phase, L)}
+                            {transcriptPlacement(checkpoint, checkpoint.step_index ?? null, L)}
                             <div className="muted">{eventTypeLabel(checkpoint.event || "checkpoint", L)}</div>
                           </td>
                           <td>{checkpoint.pending_actions.map((action: string) => controlActionLabel(action, L)).join(", ") || "-"}</td>
