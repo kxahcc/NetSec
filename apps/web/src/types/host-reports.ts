@@ -112,11 +112,9 @@ export interface HostRunToolRuntimeManifestSummary {
   mode: string;
   bootstrap_tool_count: number;
   registered_native_tool_count: number;
-  missing_native_tool_count: number;
   gated_native_tool_count: number;
   external_mcp_tool_count: number;
   top_native_tools: string[];
-  missing_native_tools: string[];
   warnings: string[];
 }
 

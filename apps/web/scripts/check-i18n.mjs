@@ -52,6 +52,68 @@ for (const [file, source] of localeSources) {
   }
 }
 
+/**
+ * One key, one text.
+ *
+ * The console holds the copy in two places: the generated catalogue and the inline
+ * dictionary, which is spread *after* the catalogue and therefore wins silently.  Twelve keys
+ * had drifted apart, and the drift is invisible from both sides -- editing the catalogue copy
+ * changes nothing on screen, and reading the catalogue tells you the wrong sentence.  One of
+ * the twelve had a live consequence: `generated.loadedSkills` is used with a `{value1}`
+ * placeholder in the inline table and as a bare label in `app-support.ts`, so the handoff
+ * summary the operator reads said "已加载技能 {value1}: ...".
+ */
+function inlineDictionaryBlock(source, name, nextName) {
+  const start = source.indexOf(`"${name}": {`);
+  if (start < 0) return "";
+  const end = nextName ? source.indexOf(`"${nextName}": {`, start) : -1;
+  return source.slice(start, end < 0 ? source.length : end);
+}
+
+function literalEntries(block) {
+  const entries = new Map();
+  for (const match of block.matchAll(/^\s*"([^"]+)"\s*:\s*"((?:\\.|[^"\\])*)"/gm)) {
+    entries.set(match[1], match[2]);
+  }
+  return entries;
+}
+
+const inlineZh = literalEntries(inlineDictionaryBlock(i18nSource, "zh-CN", "en-US"));
+const inlineEn = literalEntries(inlineDictionaryBlock(i18nSource, "en-US", null));
+/** The catalogues the inline dictionary overrides, read as the two locale blocks they are. */
+function generatedBlocks() {
+  const file = path.join(localesRoot, "generated.ts");
+  const source = localeSources.get(file);
+  if (!source) return { zh: new Map(), en: new Map() };
+  const zhStart = source.indexOf("export const GENERATED_ZH");
+  const enStart = source.indexOf("export const GENERATED_EN");
+  return {
+    zh: literalEntries(source.slice(zhStart, enStart)),
+    en: literalEntries(source.slice(enStart)),
+  };
+}
+
+const generated = generatedBlocks();
+let compared = 0;
+for (const [label, inline, catalogue] of [
+  ["zh", inlineZh, generated.zh],
+  ["en", inlineEn, generated.en],
+]) {
+  for (const [key, value] of inline) {
+    if (!catalogue.has(key)) continue;
+    compared += 1;
+    const catalogued = catalogue.get(key);
+    if (JSON.parse(`"${value}"`) !== JSON.parse(`"${catalogued}"`)) {
+      failures.push(
+        `${key} (${label}): the inline dictionary says "${value}" and the generated catalogue says "${catalogued}"`,
+      );
+    }
+  }
+}
+if (compared < 8) {
+  failures.push(`compared only ${compared} shared key(s); this check would pass vacuously`);
+}
+
 if (failures.length) {
   console.error(`i18n contract check failed (${failures.length})`);
   for (const failure of failures.slice(0, 100)) console.error(`- ${failure}`);

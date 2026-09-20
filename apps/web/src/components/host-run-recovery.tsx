@@ -244,9 +244,13 @@ export function HostRunRecoveryPanel(props: HostRunRecoveryPanelProps) {
                     <>
                       {L("generated.runtimeMode")}:{" "}
                       {runtimeModelLabel(hostRunRecovery.tool_runtime_manifest.runtime_model, L)}
-                      {" · "}{L("generated.registeredTools")} {hostRunRecovery.tool_runtime_manifest.registered_native_tool_count}
-                      {" · "}{L("generated.missingTools")}{" "}
-                      {hostRunRecovery.tool_runtime_manifest.missing_native_tool_count}
+                      {/* The count is what the run's tool loop called, not the size of the
+                          catalog it was handed.  The old label said "available built-in
+                          tools", which the number never was; a "missing tools" figure sat
+                          beside it and was always zero, which is not a reading. */}
+                      {" · "}
+                      {L("host.toolRuntime.calledTools")}{" "}
+                      {hostRunRecovery.tool_runtime_manifest.registered_native_tool_count}
                       {" · "}{L("generated.externalToolConnections")}{" "}
                       {hostRunRecovery.tool_runtime_manifest.external_mcp_tool_count}
                     </>

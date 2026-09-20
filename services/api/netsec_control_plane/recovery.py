@@ -118,12 +118,13 @@ class HostRunToolRuntimeManifestSummary(BaseModel):
     phase: str = ""
     mode: str = ""
     bootstrap_tool_count: int = 0
+    #: Distinct built-in tool ids this run's tool loop actually called.  It is not the size
+    #: of the catalog the run was handed (that lives in the runtime's own manifest, which the
+    #: event ledger does not carry), so nothing here is called "available".
     registered_native_tool_count: int = 0
-    missing_native_tool_count: int = 0
     gated_native_tool_count: int = 0
     external_mcp_tool_count: int = 0
     top_native_tools: tuple[str, ...] = Field(default_factory=tuple)
-    missing_native_tools: tuple[str, ...] = Field(default_factory=tuple)
     warnings: tuple[str, ...] = Field(default_factory=tuple)
 
 

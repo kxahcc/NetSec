@@ -747,7 +747,7 @@ export function summarizeHandoffPackage(value: unknown, L: (keyOrZh: string, par
     `- ${L("generated.handoffs")}: ${handoffs.length}`,
     `- ${L("generated.hostRuns")}: ${hostRuns.length || L("generated.notCreatedYet")}`,
     `- ${L("generated.executionBackend")}: ${executionPlans[0]?.execution_backend || "langgraph_agent_worker"}`,
-    `- ${L("generated.loadedSkills")}: ${skillRefs.length ? skillRefs.join(", ") : "-"}`,
+    `- ${L("generated.loadedSkillsLabel")}: ${skillRefs.length ? skillRefs.join(", ") : "-"}`,
     `- ${L("generated.modelRoute")}: ${payload.model_provider?.provider || "-"}/${payload.model_provider?.model || "-"}`,
     `- ${L("generated.nextStep")}: ${L("generated.createHostRunsInTheWebUiAndContinueStage2From")}`,
   ];
