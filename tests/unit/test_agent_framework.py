@@ -433,7 +433,22 @@ def test_stage1_validation_plans_and_correlations() -> None:
     enriched = _with_validation_plans((finding,))
     assert enriched[0].validation_plan is not None
     assert enriched[0].validation_plan["tool"] == "sqlmap_safe_probe"
-    assert enriched[0].validation_plan["gate"] == "manual_review"
+    # The plan suggests a probe; it does not rule on the run's gate.  The template used to carry
+    # "gate": "manual_review" for every class, which put 「人工审核模式」 on every candidate path of
+    # a finished open-mode run (measured 2026-09-20 in a real browser).
+    assert "gate" not in enriched[0].validation_plan
+
+    # A legacy record is the interesting case: plans stored before this fix still carry that
+    # invented gate, and the read side must not surface it either.
+    legacy = enriched[0].model_copy(
+        update={
+            "finding_id": "finding-legacy-gate",
+            "validation_plan": {
+                **enriched[0].validation_plan,
+                "gate": "manual_review",
+            },
+        }
+    )
 
     store = InMemoryControlPlaneStore()
     store.create_engagement(EngagementCreateRequest(engagement_id="eng-corr-1", root_domains=("example.test",)))
@@ -471,7 +486,7 @@ def test_stage1_validation_plans_and_correlations() -> None:
             ),
         ),
         asset_ids=(a_id, b_id),
-        candidate_findings=(enriched[0],),
+        candidate_findings=(enriched[0], legacy),
         actor="probe",
     )
     correlation = _build_stage1_correlations(store, "eng-corr-1")
@@ -479,6 +494,9 @@ def test_stage1_validation_plans_and_correlations() -> None:
     assert ("shared_ip", "1.2.3.4") in cluster_types
     assert ("shared_tech", "openresty") in cluster_types
     assert any(path.channel_type == "sqli" and path.validation_tool == "sqlmap_safe_probe" for path in correlation.candidate_paths)
+    assert all(not str(path.gate or "").strip() for path in correlation.candidate_paths), (
+        "a gate the platform invented must not reach the console, not even from a stored plan"
+    )
 
 
 def test_stage2_attack_chain_assignments_and_scheduler_ordering() -> None:

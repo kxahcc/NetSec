@@ -1799,7 +1799,12 @@ def _build_stage1_correlations(
                         if decided is not None and decided.validation_tools
                         else str(plan.get("tool") or "")
                     ),
-                    gate=(decided.validation_gate if decided is not None and decided.validation_gate else str(plan.get("gate") or "")),
+                    # The gate is the mapping agent's decision, and nothing else.  Reading it back
+                    # from the stored plan kept a platform constant alive in old records: the
+                    # template used to write "manual_review" for every class, so a finished
+                    # open-mode run showed 「人工审核模式」 on every candidate path (measured
+                    # 2026-09-20 in a real browser).
+                    gate=(decided.validation_gate if decided is not None else ""),
                     attention_score=_asset_attention_score(asset),
                     source="model" if decided is not None else "rule-fallback",
                     validation_rationale=(decided.validation_rationale if decided is not None else ""),
