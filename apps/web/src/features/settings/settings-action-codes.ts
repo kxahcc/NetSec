@@ -50,8 +50,6 @@ export const SETTINGS_ACTION_LABELS: Record<string, string> = {
   readiness_configure_database_url: "settings.remediation.ConfigureDatabaseUrl",
   readiness_keep_knowledge_schema_migrated: "settings.remediation.KeepKnowledgeSchemaMigrated",
   readiness_rerun_knowledge_schema_init: "settings.remediation.RerunKnowledgeSchemaInit",
-  readiness_install_tools_then_preflight: "settings.remediation.InstallToolsThenPreflight",
-  readiness_feed_deferred_workers: "settings.remediation.FeedDeferredWorkers",
   readiness_collect_proof_or_downgrade: "settings.remediation.CollectProofOrDowngrade",
   readiness_resolve_operator_gate: "settings.remediation.ResolveOperatorGate",
   readiness_materialize_tasks_or_approve_assets:
