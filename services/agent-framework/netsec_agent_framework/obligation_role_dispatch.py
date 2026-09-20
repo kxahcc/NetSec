@@ -47,10 +47,6 @@ LEGACY_NODE_FOR_ROLE: dict[str, str] = {
 }
 
 
-def is_obligation_role(node_id: str) -> bool:
-    return str(node_id or "").strip() in LEGACY_NODE_FOR_ROLE
-
-
 def dispatch_target(node_id: str, netsec_service: str = "") -> tuple[str, str]:
     """The ``(node_id, netsec_service)`` the bridge should receive.
 

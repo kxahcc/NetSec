@@ -24,7 +24,6 @@ from netsec_agent_framework.obligation_graph_spec import (  # noqa: E402
 from netsec_agent_framework.obligation_role_dispatch import (  # noqa: E402
     LEGACY_NODE_FOR_ROLE,
     dispatch_target,
-    is_obligation_role,
 )
 
 
@@ -47,13 +46,6 @@ def test_a_role_dispatches_to_its_legacy_node_and_service() -> None:
         "web_surface_assessment",
         "netsec_web_intel_agent.web_surface",
     )
-
-
-def test_the_seam_is_explicit_about_what_is_a_role() -> None:
-    for role in OBLIGATION_GRAPH_NODES:
-        assert is_obligation_role(role) is True
-    assert is_obligation_role("host_pentest") is False
-    assert is_obligation_role("") is False
 
 
 def test_the_service_handlers_send_the_legacy_node_for_a_role() -> None:
