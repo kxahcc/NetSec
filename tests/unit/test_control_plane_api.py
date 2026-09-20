@@ -10965,3 +10965,78 @@ def test_the_obligation_reading_can_be_scoped_to_one_mission() -> None:
     assert first["obligation_total"] == 1 and first["open_obligation_count"] == 1
     # The sibling's unit is out of this reading, and its request carried an artifact.
     assert second["obligation_total"] == 1 and second["open_obligation_count"] == 0
+
+
+def test_the_platform_can_record_its_own_gap_but_never_a_conclusion() -> None:
+    """C.114: the ledger had one door for terminal states and only the judge could use it.
+
+    So "the run stopped and nobody decided this, because X" had no way of being written: a
+    retired engagement left its obligations ``pending`` forever, which a reader cannot tell
+    apart from work still in flight (r25, 2026-09-20: 12 of them).
+
+    The door is narrow on purpose -- whether a class is present is the model's and the
+    judge's call, so the platform may write only the two unsettled statuses.
+    """
+
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    client.post(
+        "/engagements",
+        json={"engagement_id": "eng-gap-writer-1", "root_domains": ["example.test"]},
+    )
+    store.append_event(
+        "eng-gap-writer-1",
+        event_type="agent_runtime.tool_call_completed",
+        actor="test",
+        payload={"tool_id": "curl_http_probe", "arguments_preview": {"url": "http://example.test/a"}},
+    )
+    obligation_id = "obligation:recon:endpoint:http://example.test/a::::endpoint_exists"
+    before = client.get("/engagements/eng-gap-writer-1/obligations").json()
+    assert before["summary"]["open_obligation_count"] == 1
+    assert obligation_id in {row["obligation_id"] for row in before["obligations"]}
+
+    # The platform may not conclude anything.  The body contract refuses all four statuses
+    # that carry a decision -- only the two unsettled ones exist.
+    for status in ("accepted", "refuted", "proven", "confirmed"):
+        refused = client.post(
+            "/engagements/eng-gap-writer-1/obligations:record-gap",
+            json={"obligation_id": obligation_id, "status": status, "reason": "platform says so"},
+        )
+        assert refused.status_code == 422, status
+
+    recorded = client.post(
+        "/engagements/eng-gap-writer-1/obligations:record-gap",
+        json={
+            "actor_id": "embedded_agent_worker",
+            "obligation_id": obligation_id,
+            "status": "not_attempted",
+            "reason": "the engagement was retired with nothing left to drive this obligation",
+            "missing": ["no_driver_at_retirement"],
+        },
+    )
+    assert recorded.status_code == 200, recorded.text
+    assert recorded.json()["decided_by"] == "platform"
+
+    after = client.get("/engagements/eng-gap-writer-1/obligations").json()
+    assert after["summary"]["open_obligation_count"] == 0, "the gap closes the obligation"
+    row = next(item for item in after["obligations"] if item["obligation_id"] == obligation_id)
+    assert row["status"] == "not_attempted"
+    assert "no_driver_at_retirement" in row["missing"]
+
+    # A terminal obligation cannot be re-written: the gap is a record, not an edit.
+    again = client.post(
+        "/engagements/eng-gap-writer-1/obligations:record-gap",
+        json={
+            "obligation_id": obligation_id,
+            "status": "inconclusive",
+            "reason": "second thoughts",
+        },
+    )
+    assert again.status_code == 409
+
+    # And an unknown obligation is not a place to write anything.
+    unknown = client.post(
+        "/engagements/eng-gap-writer-1/obligations:record-gap",
+        json={"obligation_id": "obligation:web:endpoint:http://nope/x::::sqli", "reason": "x"},
+    )
+    assert unknown.status_code == 404

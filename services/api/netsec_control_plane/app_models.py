@@ -2232,6 +2232,28 @@ class HostRunCancelRequest(BaseModel):
     reason: str = Field(default="operator cancelled Host run", max_length=800)
     terminate_process: bool = True
 
+
+class ObligationGapRequest(BaseModel):
+    """The platform's own named gap on an obligation nobody could settle.
+
+    Only the two unsettled statuses are allowed: whether a class is *present* is the
+    model's and the judge's call, and a platform that could write ``accepted`` would be
+    the platform authoring findings.  This is the door for "the run stopped and nobody
+    decided this, because of X" -- not a second way to conclude anything.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="agent_worker", min_length=1, max_length=120)
+    #: The obligation the gap belongs to.  It travels in the body rather than the path on
+    #: purpose: an obligation id is ``obligation:web:endpoint:http://host/path::::class``,
+    #: and a path segment carrying an encoded ``/`` is a routing argument nobody needs to
+    #: have (this module's neighbours already document a greedy-match bug of that family).
+    obligation_id: str = Field(min_length=1, max_length=400)
+    status: Literal["not_attempted", "inconclusive"] = "not_attempted"
+    reason: str = Field(min_length=1, max_length=800)
+    missing: list[str] = Field(default_factory=list, max_length=32)
+
 class HostRunCancelResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

@@ -2648,6 +2648,65 @@ class AgentWorkerDaemon:
 
         return self._open_obligation_count(client, engagement_id)[0] > 0
 
+    def _record_unfinished_obligation_gaps(self, client: Any, *, engagement_id: str) -> int:
+        """Write the platform's named gap for every obligation nobody settled.
+
+        Called only on the way out, right before the pool is retired: from that moment
+        nothing drives the engagement, so an obligation left ``pending`` would read as work
+        still in flight forever.  Each gap states what happened, not what was found --
+        ``not_attempted`` or ``inconclusive`` with a reason, never an acceptance.
+
+        Returns how many were written, so the pool's own retirement note can say it.
+        """
+
+        try:
+            view = client.get_json(f"/engagements/{quote(engagement_id, safe='')}/obligations")
+        except Exception as exc:  # noqa: BLE001 - a failed write is retried next poll
+            print(
+                f"[daemon] obligation-gap {engagement_id}: read failed: {type(exc).__name__}",
+                flush=True,
+            )
+            return 0
+        rows = view.get("obligations") if isinstance(view, Mapping) else None
+        if not isinstance(rows, list):
+            return 0
+        written = 0
+        for row in rows:
+            if not isinstance(row, Mapping) or row.get("terminal"):
+                continue
+            obligation_id = str(row.get("obligation_id") or "")
+            if not obligation_id:
+                continue
+            missing = [str(item) for item in (row.get("missing") or ()) if str(item).strip()]
+            try:
+                client.post_json(
+                    f"/engagements/{quote(engagement_id, safe='')}/obligations:record-gap",
+                    {
+                        "actor_id": "embedded_agent_worker",
+                        "obligation_id": obligation_id,
+                        "status": "not_attempted",
+                        "reason": (
+                            "the engagement was retired while this obligation was still "
+                            "open and nothing was left to drive it"
+                        ),
+                        "missing": missing or ["no_driver_at_retirement"],
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 - one bad row must not stop the rest
+                print(
+                    f"[daemon] obligation-gap {obligation_id}: {type(exc).__name__}: {exc}",
+                    flush=True,
+                )
+                continue
+            written += 1
+        if written:
+            print(
+                f"[daemon] obligation-gap {engagement_id}: {written} unsettled "
+                "obligation(s) closed with a named gap before retiring the pool",
+                flush=True,
+            )
+        return written
+
     def _engagement_may_retire(
         self, *, structurally_finished: bool, ledger_owes_work: bool
     ) -> bool:
@@ -2709,6 +2768,17 @@ class AgentWorkerDaemon:
             for row in rows
         ):
             return
+        # The other half of C.112a: retiring the pool means *nobody will drive* whatever is
+        # still open, so every obligation still owing a conclusion gets the platform's own
+        # named gap first.  Without this the run ends with obligations left ``pending`` --
+        # no driver, no terminal state, and a reader who cannot tell them from work in
+        # flight (r25, 2026-09-20: 12 of them).  The status is deliberately one of the two
+        # unsettled ones; the platform never authors a finding.
+        gaps_recorded = 0
+        if open_obligations:
+            gaps_recorded = self._record_unfinished_obligation_gaps(
+                client, engagement_id=engagement_id
+            )
         # F66 (I-A at engagement level): a settle means *nobody will drive*
         # whatever is still on the board.  r21 settled its pool while 169 tasks
         # were still ready/deferred/blocked; nothing ever touched them again and
@@ -2738,6 +2808,11 @@ class AgentWorkerDaemon:
                     "reason": (
                         "engagement completed: every Host run is terminal and no "
                         "claimable task remains"
+                        + (
+                            f"; {gaps_recorded} unsettled obligation(s) closed with a named gap"
+                            if gaps_recorded
+                            else ""
+                        )
                     ),
                     "notes": (
                         "Settled automatically. Enable the pool again (or continue a "

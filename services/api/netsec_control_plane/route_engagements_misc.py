@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import unquote, urlparse
 from fastapi import Query, Request
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from netsec_skill_service import SkillStatus
 from netsec_knowledge_service import (
     KnowledgeStatus,
@@ -112,6 +113,7 @@ from .app_models import (
     EngagementSummary,
     HandoffPreviewRequest,
     HandoffPreviewResponse,
+    ObligationGapRequest,
     OperatorIntakeHistoryResponse,
     PassiveDiscoveryRequest,
     PassiveDiscoveryResponse,
@@ -1134,6 +1136,82 @@ def register_engagement_misc_routes(
                 "frozen_gaps": list(frozen.get("gaps") or ()),
             }
         return projection
+
+    @app.post(
+        "/engagements/{engagement_id}/obligations:record-gap",
+        response_model=dict,
+    )
+    def record_obligation_gap(
+        engagement_id: str,
+        body: ObligationGapRequest,
+    ) -> dict[str, Any]:
+        """Let the platform record its own named gap on an obligation nobody settled.
+
+        The obligation ledger has exactly one door for terminal states -- the
+        ``evidence_judgement_recorded`` event, which the judge reads back -- and until now
+        only a role inside the process could walk through it.  So "the run stopped and this
+        unit x class was never decided, because X" had no way of being written: measured on
+        r25 (2026-09-20), 12 obligations stayed ``pending`` after the pool was retired, with
+        no driver and no gap, which is indistinguishable to a reader from work still in
+        flight.
+
+        The door is deliberately narrow.  ``ObligationGapRequest`` accepts only
+        ``not_attempted`` and ``inconclusive``: whether a class is present is the model's
+        and the judge's call, and a platform that could write ``accepted`` here would be
+        the platform authoring findings.
+        """
+
+        active_store.get_engagement(engagement_id)
+        from .agent_framework_bridge import (  # noqa: PLC0415
+            _experiments_for_obligation,
+            _record_obligation_verdict,
+        )
+        from .obligations import MISSING_VERDICT_RETRY_BUDGET_EXHAUSTED  # noqa: PLC0415
+        from .obligation_runtime import obligation_ledger_from_events  # noqa: PLC0415
+
+        events = tuple(active_store.list_recent_events(engagement_id, limit=5000))
+        ledger = obligation_ledger_from_events(events)
+        obligation_id = body.obligation_id
+        record = ledger.records.get(obligation_id)
+        if record is None:
+            raise StarletteHTTPException(status_code=404, detail="unknown obligation")
+        if getattr(record, "terminal", False):
+            raise StarletteHTTPException(
+                status_code=409,
+                detail="this obligation already has a terminal state",
+            )
+        # The ledger keeps an unsettled verdict *open* on purpose, so the loop can take a
+        # second and third look; the marker is what ends it.  A gap written because nothing
+        # will drive the engagement again is exactly the statement that there is no next
+        # look, so it carries the marker -- without it the write would succeed and the
+        # obligation would stay pending, which is the state this door exists to end.
+        missing = [str(item) for item in body.missing if str(item).strip()]
+        if MISSING_VERDICT_RETRY_BUDGET_EXHAUSTED not in missing:
+            missing.append(MISSING_VERDICT_RETRY_BUDGET_EXHAUSTED)
+        written = _record_obligation_verdict(
+            store=active_store,
+            engagement_id=engagement_id,
+            record=record,
+            experiments=_experiments_for_obligation(events, obligation_id),
+            verdict={
+                "decided_by": "platform",
+                "status": body.status,
+                "reason": body.reason,
+                "missing": missing,
+                "evidence_refs": [],
+                "evidence_shape": "",
+            },
+            actor=str(body.actor_id or "agent_worker"),
+        )
+        return {
+            "schema_version": "netsec.obligation_gap_recorded/1",
+            "engagement_id": engagement_id,
+            "obligation_id": obligation_id,
+            "status": written.get("status") or body.status,
+            "decided_by": "platform",
+            "recorded": written.get("recorded", 0),
+        }
+
     @app.get("/engagements/{engagement_id}/channel-graph")
     def channel_graph_snapshot(engagement_id: str) -> dict[str, Any]:
         active_store.get_engagement(engagement_id)

@@ -550,5 +550,70 @@ def test_the_retire_rule_is_the_only_thing_that_stops_the_graph() -> None:
     assert "if not retired:" in source, "the graph must advance whenever the run cannot retire"
     assert "ledger_owes_work = self._ledger_owes_work(" in source
     assert "not structurally_finished" not in source, (
-        "the snapshot alone must not decide whether the graph is driven"
+       "the snapshot alone must not decide whether the graph is driven"
+   )
+
+
+class _ObligationProjectionClient(_RecordingClient):
+    """A client that serves the obligation projection the console and pack read."""
+
+    def __init__(self, rows: tuple[dict[str, object], ...]) -> None:
+        super().__init__()
+        self._rows = rows
+        self.reads = 0
+
+    def get_json(self, path: str) -> dict[str, object]:
+        self.reads += 1
+        return {"obligations": list(self._rows)}
+
+
+def test_retiring_the_pool_writes_a_named_gap_for_every_unsettled_obligation() -> None:
+    """The other half of the retire path (C.112b/C.114).
+
+    Retiring the pool means nobody will drive what is still open.  Until the platform had a
+    write door for its own gap, those obligations simply stayed ``pending`` -- no driver and
+    no terminal state, which a reader cannot tell apart from work still in flight (r25: 12
+    of them, with the pool left enabled for the rest of the engagement's life).
+    """
+
+    daemon = _daemon()
+    client = _ObligationProjectionClient(
+        rows=(
+            {"obligation_id": "obligation:web:endpoint:http://h/login.php::::sqli", "terminal": False, "missing": ["verdict"]},
+            {"obligation_id": "obligation:web:endpoint:http://h/a::::ssrf", "terminal": False, "missing": []},
+            {"obligation_id": "obligation:recon:endpoint:http://h::::endpoint_exists", "terminal": True},
+        )
     )
+
+    written = daemon._record_unfinished_obligation_gaps(client, engagement_id="eng-1")
+
+    assert written == 2, "only the open obligations get a gap"
+    paths = [path for path, _payload in client.posts]
+    assert all(path.endswith("/obligations:record-gap") for path in paths), paths
+    payloads = [payload for _path, payload in client.posts]
+    # The platform states what happened, never what was found.
+    assert {payload["status"] for payload in payloads} == {"not_attempted"}
+    assert all(str(payload["reason"]).strip() for payload in payloads)
+    # The obligation id travels in the body: its own ``://`` and ``/`` make it unusable as
+    # a path segment.
+    assert payloads[0]["obligation_id"] == "obligation:web:endpoint:http://h/login.php::::sqli"
+    assert payloads[0]["missing"] == ["verdict"]
+    assert payloads[1]["missing"] == ["no_driver_at_retirement"], (
+        "an obligation with no named gap still needs one that says why it is closing"
+    )
+
+
+def test_the_settle_records_the_gaps_before_it_retires_the_pool() -> None:
+    """One order matters: the gap is written while the engagement still has a reader."""
+
+    import inspect
+
+    from netsec_control_plane import agent_worker_daemon
+
+    source = inspect.getsource(
+        agent_worker_daemon.AgentWorkerDaemon._settle_completed_engagement_pool
+    )
+
+    assert source.index("_record_unfinished_obligation_gaps") < source.index(
+        "worker-pool"
+    ), "the gaps must be written before the pool is disabled"
