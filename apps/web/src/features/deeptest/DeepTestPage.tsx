@@ -14,7 +14,7 @@ import {
   statusLabel as runtimeStatusLabel,
   toolLabel,
 } from "../../components/agent-conversation-labels";
-import { channelKindLabel, tractabilityLabel } from "../../product/run-vocabulary";
+import { channelKindLabel, isPlatformLoopNote, tractabilityLabel } from "../../product/run-vocabulary";
 import { formatTimestamp } from "../../product/time-format";
 import { formatCount } from "../../product/number-format";
 import "./deeptest.css";
@@ -792,7 +792,12 @@ export function DeepTestPage({
                       group: String(channel.correlation_group || "-"),
                     })}
                   </div>
-                  {channel.next_action ? <div className="muted">{runtimeNextActionLabel(channel.next_action, L)}</div> : null}
+                  {/* The runtime's own loop note is a fact about the run, not about this
+                      channel; the card's subject is one channel, so it says nothing here
+                      (the status tag beside it already says the channel is in progress). */}
+                  {channel.next_action && !isPlatformLoopNote(channel.next_action) ? (
+                    <div className="muted">{runtimeNextActionLabel(channel.next_action, L)}</div>
+                  ) : null}
                 </div>
                 <div className="deeptest-tags">
                   <Tag>{channelKindLabel(L, channel.kind || "")}</Tag>

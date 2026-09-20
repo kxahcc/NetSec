@@ -283,6 +283,29 @@ export function runSummaryLabel(L: Localizer, value: string): string {
 }
 
 /**
+ * The platform's own tool-loop bookkeeping note.
+ *
+ * Every tool-loop turn records what the run does next, and the runtime writes that sentence
+ * in the run's own language ("Continue the LLM tool loop with compact observations." /
+ * "携带压缩后的观测结果继续 LLM 工具循环。").  It is a fact about the *run*, not about any
+ * channel: the loop used to copy it into the ``next_action`` of every channel the turn
+ * touched, so a channel list of sixteen rows read the same sentence sixteen times -- measured
+ * on r25 (2026-09-21) -- while each row's own attempts and verdict differed.
+ *
+ * A surface whose subject is one channel must not present it as that channel's next step.
+ * (The producer no longer copies it there; these are the values already in the journal.)
+ */
+const PLATFORM_LOOP_NOTES: readonly string[] = [
+  "continue the llm tool loop with compact observations.",
+  "携带压缩后的观测结果继续 llm 工具循环。",
+];
+
+export function isPlatformLoopNote(value: string | null | undefined): boolean {
+  const normalized = String(value || "").trim().toLowerCase();
+  return Boolean(normalized) && PLATFORM_LOOP_NOTES.includes(normalized);
+}
+
+/**
  * A class as a reader should see it.
  *
  * Known classes get their phrase.  Anything else is shown as the producer wrote it, with

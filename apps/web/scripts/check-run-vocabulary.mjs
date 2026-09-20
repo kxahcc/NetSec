@@ -384,6 +384,48 @@ if (legacySentences.length < 3) {
     `read only ${legacySentences.length} legacy summary sentence(s); this check would pass vacuously`,
   );
 }
+
+/**
+ * The platform's own tool-loop note, recognized so a per-channel surface can refuse it.
+ *
+ * The note belongs to the run, and the runtime still writes it (that is correct -- the run's
+ * own next action really is "continue the loop").  What must not happen is a *channel* card
+ * presenting it as that channel's next step, which is how sixteen channels came to read the
+ * same sentence.  Two things are checked: the recognized set is not stale (each sentence
+ * still exists in the control plane, so a reworded note fails the build), and the deep-test
+ * channel card asks the predicate instead of deciding for itself.
+ */
+function platformLoopNotes() {
+  const start = vocabulary.indexOf("const PLATFORM_LOOP_NOTES");
+  if (start < 0) return [];
+  const end = vocabulary.indexOf("\n];", start);
+  const block = vocabulary.slice(start, end < 0 ? vocabulary.length : end);
+  return [...block.matchAll(/"((?:\\.|[^"\\])+)"/g)].map((match) => JSON.parse(`"${match[1]}"`));
+}
+
+const loopNotes = platformLoopNotes();
+if (loopNotes.length < 2) {
+  failures.push(
+    `read only ${loopNotes.length} platform loop note(s); this check would pass vacuously`,
+  );
+}
+for (const note of loopNotes) {
+  const known = [...controlPlaneSources.values()].some((source) =>
+    source.toLowerCase().includes(note.toLowerCase()),
+  );
+  if (!known) {
+    failures.push(
+      `PLATFORM_LOOP_NOTES names "${note}", which no control-plane source writes any more; the check is stale`,
+    );
+  }
+}
+const deepTestPage = path.join(webRoot, "src", "features", "deeptest", "DeepTestPage.tsx");
+if (!fs.readFileSync(deepTestPage, "utf8").includes("isPlatformLoopNote(")) {
+  failures.push(
+    "src/features/deeptest/DeepTestPage.tsx must ask product/run-vocabulary whether a channel's next action is the platform's loop note",
+  );
+}
+
 for (const [file, source] of controlPlaneSources) {
   for (const sentence of legacySentences) {
     if (source.includes(sentence)) {
