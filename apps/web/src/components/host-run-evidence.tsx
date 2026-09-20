@@ -18,7 +18,9 @@ import { AdvancedSection } from "./product-workspace";
 import { compact } from "../ui-format";
 import { usePaging } from "../product/table-paging";
 import { artifactKindLabel } from "../product/artifact-kinds";
-import { toolLabel } from "../product/tool-labels";
+import { producerLabel } from "../product/evidence-producers";
+import { formatTimestamp } from "../product/time-format";
+import { hostPhaseLabel } from "./host-run-readings";
 import { Panel } from "./ui";
 import type { HostEvidenceArtifactSummary, HostRunEvidenceSyncRecord, HostRunRecord } from "../types";
 
@@ -74,7 +76,7 @@ export function HostRunEvidencePanel({
       dataIndex: "tool_id",
       key: "tool_id",
       width: 160,
-      render: (value: string) => toolLabel(value, L) || "-",
+      render: (value: string) => producerLabel(value, L) || "-",
     },
     {
       title: L("hostEvidence.column.artifact"),
@@ -91,7 +93,9 @@ export function HostRunEvidencePanel({
       dataIndex: "observed_at",
       key: "observed_at",
       width: 180,
-      render: (value: string) => String(value || "-"),
+      // The raw payload carries an ISO instant; a console cell renders the console's one
+      // timestamp form, the same way the checkpoint trail does.
+      render: (value: string) => formatTimestamp(value),
     },
   ];
 
@@ -101,6 +105,7 @@ export function HostRunEvidencePanel({
       dataIndex: "synced_at",
       key: "synced_at",
       width: 190,
+      render: (value: string) => formatTimestamp(value),
     },
     {
       title: L("hostEvidence.column.checkpoints"),
@@ -124,11 +129,20 @@ export function HostRunEvidencePanel({
       title: L("hostEvidence.column.recap"),
       dataIndex: "latest_recap_headline",
       key: "latest_recap_headline",
-      render: (value: string, row) => (
-        <Tooltip title={row.snapshot_ok ? "" : row.snapshot_reason}>
-          <span>{compact(String(value || row.snapshot_reason || "-"), 80)}</span>
-        </Tooltip>
-      ),
+      // The field holds the run's latest graph node id.  Printing it as-is put a token
+      // ("host_report_recovery") in a column headed "latest recap"; the node ids the
+      // platform declares have names, and this is where they are looked up.
+      render: (value: string, row) => {
+        const headline = String(value || "").trim();
+        const text = headline
+          ? hostPhaseLabel(headline, L)
+          : String(row.snapshot_reason || "").trim() || "-";
+        return (
+          <Tooltip title={row.snapshot_ok ? "" : row.snapshot_reason}>
+            <span>{compact(text, 80)}</span>
+          </Tooltip>
+        );
+      },
     },
     {
       title: "",
@@ -201,7 +215,7 @@ export function HostRunEvidencePanel({
             <strong>{L("hostEvidence.detail")}</strong>
             <dl>
               <dt>{L("hostEvidence.column.syncedAt")}</dt>
-              <dd>{selectedSyncDetail.sync.synced_at || "-"}</dd>
+              <dd>{formatTimestamp(selectedSyncDetail.sync.synced_at)}</dd>
               <dt>{L("hostEvidence.column.checkpoints")}</dt>
               <dd>{selectedSyncDetail.sync.checkpoint_count}</dd>
               <dt>{L("hostEvidence.column.artifacts")}</dt>

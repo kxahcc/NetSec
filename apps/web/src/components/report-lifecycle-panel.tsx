@@ -8,6 +8,7 @@ import { useI18n } from "../i18n";
 import { netsecQueryKeys } from "../product/query-keys";
 import type { ReportLifecycleListResponse, ReportLifecycleRevision, ReportResponse } from "../types";
 import { compact } from "../ui-format";
+import { formatTimestamp } from "../product/time-format";
 import { Badge, Empty, Panel } from "./ui";
 
 type ReportScope = "mission" | "engagement";
@@ -517,7 +518,7 @@ function renderLifecycleRow(
       >
         <span>
           <Typography.Text strong>{L("report.lifecycle.revision", { revision: revision.revision })}</Typography.Text>
-          <Typography.Text type="secondary">{compact(revision.created_at, 19)}</Typography.Text>
+          <Typography.Text type="secondary">{formatTimestamp(revision.created_at)}</Typography.Text>
           <Badge tone="neutral">{revision.response_language}</Badge>
           {revision.review_notes?.includes("Report Writer Agent") ? <Badge tone="ok">{L("report.lifecycle.mature")}</Badge> : null}
         </span>

@@ -20,7 +20,7 @@ import {
   routeSourceLabel,
 } from "./host-run-readings";
 import { eventTypeLabel } from "./agent-conversation-labels";
-import { controlReasonLabel } from "../product/run-vocabulary";
+import { controlReasonLabel, runSummaryLabel } from "../product/run-vocabulary";
 import type { HostRunRecord, HostRunRecoveryResponse } from "../types";
 import type { RunAction } from "../app/useRunAction";
 
@@ -77,6 +77,42 @@ function runtimeModelLabel(value: string | null | undefined, L: (keyOrZh: string
   const key = `host.toolRuntime.model.${normalized}`;
   const label = L(key);
   return label && label !== key ? label : normalized.replace(/[_-]+/g, " ");
+}
+
+/**
+ * What one transcript entry adds beyond its own name.
+ *
+ * The runtime records free text in `summary`, and the platform used to fall back to the
+ * *event type* when a payload carried none -- so the panel printed the protocol name
+ * ("agent_runtime.task_execution_envelope_loaded") under a heading that already said the
+ * same thing in words.  A body identical to the event type carries nothing the heading does
+ * not, so it is dropped rather than shown.
+ */
+function transcriptBody(
+  entry: { event_type?: string; summary?: unknown },
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const summary = String(entry.summary || "").trim();
+  if (!summary || summary === String(entry.event_type || "").trim()) return "";
+  return compact(runSummaryLabel(L, summary) || summary, 132);
+}
+
+/**
+ * The phase and step a transcript entry happened at.
+ *
+ * Both halves are optional: an entry recorded outside a graph node has no phase, and a
+ * phase with no step is still worth one word.  The panel used to print the phase's empty
+ * placeholder anyway ("已装载执行上下文 - · 步骤 10"), which reads as a dash where a fact
+ * should be.
+ */
+function transcriptPlacement(
+  entry: { phase?: string | null },
+  stepIndex: number | null,
+  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
+): string {
+  const phase = String(entry.phase || "").trim();
+  const stepText = stepIndex === null ? "" : `${L("generated.step")} ${stepIndex}`;
+  return [phase ? hostPhaseLabel(phase, L) : "", stepText].filter(Boolean).join(" · ");
 }
 
 /**
@@ -386,13 +422,13 @@ export function HostRunRecoveryPanel(props: HostRunRecoveryPanelProps) {
                 {hostRunRecovery.transcript_tail.length ? (
                     hostRunRecovery.transcript_tail.slice(-6).reverse().map((entry: any) => (
                       <p key={`${entry.timestamp}-${entry.event_type}`}>
-                        <strong>{eventTypeLabel(entry.event_type, L)}</strong> {hostPhaseLabel(entry.phase, L)} ·{" "}
-                        {hostStepLabel(
+                        <strong>{eventTypeLabel(entry.event_type, L)}</strong>{" "}
+                        {transcriptPlacement(
+                          entry,
                           stepAtEntry(entry, hostRunRecovery.checkpoint_summaries),
-                          entry.phase,
                           L,
                         )}
-                      <span>{compact(entry.summary, 132)}</span>
+                        {transcriptBody(entry, L) ? <span>{transcriptBody(entry, L)}</span> : null}
                     </p>
                   ))
                 ) : (

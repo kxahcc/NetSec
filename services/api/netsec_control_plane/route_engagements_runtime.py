@@ -1323,7 +1323,10 @@ def register_engagement_agent_runtime_routes(
                 "agent_role": task.agent_role,
                 "status": "started",
                 "stage": "context_assembly",
-                "summary": "Worker claimed the task and is assembling bounded startup context.",
+                # A code, not a sentence: the console owns the words, in the operator's own
+                # language.  The sentence used to be written here and reached a Chinese
+                # console in English.
+                "summary_code": "startup_context_assembling",
             },
         )
         try:
@@ -1350,7 +1353,7 @@ def register_engagement_agent_runtime_routes(
                     "duration_ms": int((time.monotonic() - started_at) * 1000),
                     "error_type": type(exc).__name__,
                     "error_message": _compact_event_text(exc, 1000),
-                    "summary": "Startup context assembly failed before the first model call.",
+                    "summary_code": "startup_context_failed",
                 },
             )
             raise
@@ -1411,10 +1414,9 @@ def register_engagement_agent_runtime_routes(
                 "cache_hit": cache_hit,
                 "warning_count": len(warnings),
                 "warnings": warnings,
-                "summary": (
-                    "Startup context reused and the Worker can proceed to the model call."
-                    if cache_hit
-                    else "Startup context is ready and the Worker can proceed to the model call."
+                # The fact that varies is on the payload; the console turns it into words.
+                "summary_code": (
+                    "startup_context_reused" if cache_hit else "startup_context_ready"
                 ),
                 "started_event_id": start_event.event_id,
             },

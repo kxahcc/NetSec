@@ -146,13 +146,76 @@ for (const kind of channelKinds) {
   }
 }
 
+/**
+ * A Host checkpoint records the graph node it was taken at, so the console's phase table has
+ * to name every node the platform's graphs declare.  It did not: a run on the obligation
+ * graph was stamped with `decide`, and the checkpoint trail read "decide · 步骤 8" in a
+ * Chinese panel.  The graph publishes its own node list (``OBLIGATION_GRAPH_NODES``), so the
+ * table is checked against that list rather than against a copy that can drift.
+ */
+const phaseTablePath = path.join(webRoot, "src", "components", "host-run-readings.ts");
+const phaseTableSource = fs.readFileSync(phaseTablePath, "utf8");
+
+function hostPhaseKeys() {
+  const start = phaseTableSource.indexOf("const HOST_PHASE_LABELS");
+  if (start < 0) return new Set();
+  const end = phaseTableSource.indexOf("\n};", start);
+  const block = phaseTableSource.slice(start, end < 0 ? phaseTableSource.length : end);
+  return new Set([...block.matchAll(/^\s*([a-z0-9_]+)\s*:/gm)].map((match) => match[1]));
+}
+
+function obligationGraphNodes() {
+  const specPath = path.join(
+    repoRoot,
+    "services",
+    "agent-framework",
+    "netsec_agent_framework",
+    "obligation_graph_spec.py",
+  );
+  if (!fs.existsSync(specPath)) return new Set();
+  const source = fs.readFileSync(specPath, "utf8");
+  // The node list is written with the module's own constants (``ENUMERATE``, ...), so the
+  // names are resolved from their declarations rather than assumed to be literals.
+  const constants = new Map();
+  for (const match of source.matchAll(/^([A-Z][A-Z0-9_]*)\s*=\s*"([a-z0-9_]+)"/gm)) {
+    constants.set(match[1], match[2]);
+  }
+  const match = source.match(/OBLIGATION_GRAPH_NODES[^=]*=\s*\(([^)]*)\)/);
+  if (!match) return new Set();
+  const nodes = new Set();
+  for (const entry of match[1].split(",")) {
+    const name = entry.trim();
+    if (constants.has(name)) nodes.add(constants.get(name));
+  }
+  return nodes;
+}
+
+const hostPhases = hostPhaseKeys();
+const graphNodes = obligationGraphNodes();
+if (hostPhases.size < 20) {
+  failures.push(`read only ${hostPhases.size} Host phase label(s); this check would pass vacuously`);
+}
+if (graphNodes.size < 5) {
+  failures.push(`read only ${graphNodes.size} obligation-graph node(s); this check would pass vacuously`);
+}
+for (const node of graphNodes) {
+  if (!hostPhases.has(node)) {
+    failures.push(
+      `HOST_PHASE_LABELS has no entry for the graph's "${node}"; a checkpoint taken there would print the node id`,
+    );
+  }
+}
+
 // Every label key the vocabulary names, from all of its tables.
 const labelKeys = new Set(
   [...vocabulary.matchAll(/"([a-z][A-Za-z0-9.]*\.[A-Za-z0-9.]+)"/g)]
     .map((match) => match[1])
     .filter(
       (key) =>
-        key.startsWith("obligations.") || key.startsWith("channel.") || key.startsWith("host.recovery.reason."),
+        key.startsWith("obligations.") ||
+        key.startsWith("channel.") ||
+        key.startsWith("host.recovery.reason.") ||
+        key.startsWith("run.summary."),
     ),
 );
 
@@ -226,9 +289,11 @@ for (const [key, where] of namedThings) {
 // run's identifier inside it, reaches the console as English prose carrying an internal
 // namespace -- and the reader is told what the runtime did in words nobody chose for them.
 const controlReasonOffenders = [];
+const controlPlaneSources = new Map();
 for (const file of fs.readdirSync(controlPlane)) {
   if (!file.endsWith(".py")) continue;
   const source = fs.readFileSync(path.join(controlPlane, file), "utf8");
+  controlPlaneSources.set(file, source);
   for (const match of source.matchAll(/reason=f"([^"\n]*)"/g)) {
     if (/\{[^}]*\b(id|run_id|graph_run|host_run)\b[^}]*\}/i.test(match[1])) {
       controlReasonOffenders.push(`${file}: reason=f"${match[1]}"`);
@@ -240,6 +305,61 @@ if (controlReasonOffenders.length) {
     "a control reason interpolates a run identifier; publish a code and let the console phrase it: " +
       controlReasonOffenders.join(" | "),
   );
+}
+
+/**
+ * A ``summary_code`` is an event's own narrative, published as a code for the console to
+ * phrase.  Like the gap vocabulary, the set is the platform's own, so the console's table is
+ * compared against what the control plane actually writes: a code with no phrase would reach
+ * the operator as a raw token under their own event's heading.
+ */
+const runSummaryCodes = new Set();
+for (const [file, source] of controlPlaneSources) {
+  let cursor = source.indexOf('"summary_code"');
+  while (cursor >= 0) {
+    // Walk the value expression so a code written inside a conditional is read too, and stop
+    // at the comma that ends the field rather than at the next key's text.
+    let index = source.indexOf(":", cursor) + 1;
+    let depth = 0;
+    let literal = "";
+    let inString = false;
+    for (; index < source.length; index += 1) {
+      const char = source[index];
+      if (inString) {
+        if (char === "\\") index += 1;
+        else if (char === '"') {
+          if (/^[a-z0-9_]+$/.test(literal)) runSummaryCodes.add(literal);
+          literal = "";
+          inString = false;
+        } else literal += char;
+        continue;
+      }
+      if (char === '"') {
+        inString = true;
+        continue;
+      }
+      if (char === "(" || char === "[" || char === "{") depth += 1;
+      else if (char === ")" || char === "]" || char === "}") depth -= 1;
+      else if (char === "," && depth <= 0) break;
+      else if (char === "\n" && depth <= 0) break;
+    }
+    if (index >= source.length && !literal && !inString) break;
+    cursor = source.indexOf('"summary_code"', index + 1);
+  }
+}
+
+const runSummaryLabels = tableKeys("const RUN_SUMMARY_LABELS");
+if (runSummaryCodes.size < 4) {
+  failures.push(
+    `read only ${runSummaryCodes.size} summary code(s) from the control plane; this check would pass vacuously`,
+  );
+}
+for (const code of runSummaryCodes) {
+  if (!runSummaryLabels.has(code)) {
+    failures.push(
+      `RUN_SUMMARY_LABELS has no entry for the control plane's summary code "${code}"; it would reach the operator as a raw token`,
+    );
+  }
 }
 
 /** Surfaces that show the run's vocabulary, and what they must do instead of guessing. */

@@ -5,6 +5,7 @@ import { Badge, Empty, Panel } from "./ui";
 import { AdvancedSection } from "./product-workspace";
 import { useI18n } from "../i18n";
 import { compact } from "../ui-format";
+import { formatTimestamp } from "../product/time-format";
 import type {
   EngagementKnowledgeOnlineSearchResponse,
   KnowledgeCatalogEntry,
@@ -332,7 +333,7 @@ export function KnowledgeGatewayPanel({
               {knowledgeIndexRuns.length ? (
                 knowledgeIndexRuns.slice(0, 5).map((run) => (
                   <tr key={run.index_id}>
-                    <td>{compact(run.created_at, 24)}</td>
+                    <td>{formatTimestamp(run.created_at)}</td>
                     <td>
                       {knowledgeBackendLabel(run.backend, L)}
                       <br />
@@ -521,7 +522,7 @@ export function KnowledgeCatalogPanel({
                         <small>{L("generated.fingerprintKeptInAuditDetails")}</small>
                       </td>
                       <td>{statusLabel(version.status)}</td>
-                      <td>{compact(version.archived_at || version.updated_at || "-", 24)}</td>
+                      <td>{formatTimestamp(version.archived_at || version.updated_at)}</td>
                       <td>
                         {!version.is_current ? (
                           <>

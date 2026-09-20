@@ -201,9 +201,16 @@ export function routeSourceLabel(value: string | null | undefined, L: (keyOrZh: 
   return label ? L(label) : value || "-";
 }
 
-export function hostPhaseLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
-  const normalized = String(value || "").toLowerCase();
-  const labels: Record<string, string> = {
+/**
+ * Every phase a Host run's checkpoint can be stamped with, in the reader's words.
+ *
+ * A checkpoint records the graph node it was taken at, so this table has to cover the node
+ * ids the platform's graphs declare -- and a run on the obligation graph was stamped with
+ * ids this table did not know (`decide`), which is how a Chinese panel came to read
+ * "decide · 步骤 8".  `scripts/check-run-vocabulary.mjs` compares the table against the
+ * graph's own node list so a node id cannot reach the operator unnamed.
+ */
+const HOST_PHASE_LABELS: Record<string, string> = {
     idle: "generated.idle.0431e020",
     host_context_bootstrap: "generated.hostContextBootstrap",
     l1_service_recheck: "generated.l1ServiceRecheck",
@@ -231,8 +238,18 @@ export function hostPhaseLabel(value: string | null | undefined, L: (keyOrZh: st
     web_attack_channel_review: "generated.webAttackChannelReview",
     web_existence_validation: "generated.webExistenceValidation",
     web_access_validation: "generated.webAccessValidation",
-  };
-  const label = labels[normalized];
+    // The obligation graph's five roles (see the agent framework's graph spec): a run on it
+    // records these as its checkpoint phases.
+    enumerate: "hostPhase.enumerate",
+    decide: "hostPhase.decide",
+    prove: "hostPhase.prove",
+    verify: "hostPhase.verify",
+    close: "hostPhase.close",
+};
+
+export function hostPhaseLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const normalized = String(value || "").toLowerCase();
+  const label = HOST_PHASE_LABELS[normalized];
   return label ? L(label) : normalized.replace(/_/g, " ") || "-";
 }
 

@@ -97,13 +97,6 @@ function localizeError(exc: unknown, L: (key: string, vars?: Record<string, stri
   return localizedAuthError(raw, (key) => L(key));
 }
 
-function formatDateTime(value: string | null, L: (key: string, vars?: Record<string, string | number | boolean>) => string): string {
-  if (!value) return L("auth.never");
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "-";
-  return formatTimestamp(value);
-}
-
 export function UserManagementPanel() {
   const { user } = useAuth();
   const { L } = useI18n();
@@ -270,7 +263,7 @@ export function UserManagementPanel() {
       width: 190,
       render: (value: string | null) => (
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          {formatDateTime(value, L)}
+          {value ? formatTimestamp(value) : L("auth.never")}
         </Typography.Text>
       ),
     },
@@ -280,7 +273,7 @@ export function UserManagementPanel() {
       width: 190,
       render: (value: string) => (
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          {formatDateTime(value, L)}
+          {formatTimestamp(value)}
         </Typography.Text>
       ),
     },

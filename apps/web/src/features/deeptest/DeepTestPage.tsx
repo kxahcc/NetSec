@@ -15,6 +15,7 @@ import {
   toolLabel,
 } from "../../components/agent-conversation-labels";
 import { channelKindLabel, tractabilityLabel } from "../../product/run-vocabulary";
+import { formatTimestamp } from "../../product/time-format";
 import "./deeptest.css";
 
 type Localizer = (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
@@ -580,7 +581,9 @@ export function DeepTestPage({
             {judgementEvents.map((row, index) => (
               <div key={`${row.created_at}-${index}`} className="soft-result-card" style={{ padding: "0.55rem 0.7rem" }}>
                 <Space size={8} wrap>
-                  {row.created_at ? <Typography.Text type="secondary" style={{ fontSize: 12 }}>{row.created_at}</Typography.Text> : null}
+                  {row.created_at ? (
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>{formatTimestamp(row.created_at)}</Typography.Text>
+                  ) : null}
                   {row.tool_id ? <Tag title={row.tool_id}>{toolLabel(row.tool_id, L)}</Tag> : null}
                   <Typography.Text style={{ fontSize: 13 }}>{row.summary || "-"}</Typography.Text>
                 </Space>

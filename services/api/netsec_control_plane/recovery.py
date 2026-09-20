@@ -422,12 +422,25 @@ def _event_phase(event: AgentEvent) -> str:
 
 
 def _event_summary(event: AgentEvent) -> str:
+    """What an event says about itself, in the console's hands rather than in prose.
+
+    The platform used to answer the *event type* when a payload carried nothing readable, so
+    the transcript panel printed the protocol name -- measured in a real browser, the line
+    under the heading "已装载执行上下文" repeated ``agent_runtime.task_execution_envelope_loaded``.
+    The event type is not a summary: the console already names the entry from it, and a body
+    that only repeats the heading teaches the reader nothing.  An empty answer is the honest
+    one, and the console shows nothing rather than a token.
+
+    ``summary_code`` comes first: producers that have something to say publish a code the
+    console phrases (one console, two languages), and rows recorded before the codes existed
+    keep the words they were written with.
+    """
     payload = event.payload if isinstance(event.payload, dict) else {}
-    for key in ("summary", "message", "next_action", "reason", "status"):
+    for key in ("summary_code", "summary", "message", "next_action", "reason", "status"):
         value = str(payload.get(key) or "").strip()
         if value:
             return value[:1200]
-    return event.event_type
+    return ""
 
 
 def _llm_usage(

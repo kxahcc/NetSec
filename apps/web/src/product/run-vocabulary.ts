@@ -240,6 +240,29 @@ export function controlReasonLabel(L: Localizer, value: string): string {
 }
 
 /**
+ * What an event's own narrative says.
+ *
+ * A producer that has something to add beyond the event's name publishes a code; the console
+ * phrases it.  The runtime used to write the sentence itself, so a Chinese console carried
+ * English ("Startup context reused and the Worker can proceed to the model call.") under a
+ * Chinese heading.  Rows recorded before the codes existed keep the words they were written
+ * with -- the platform did not choose them, and re-wording them would be inventing an event
+ * that did not happen -- so an unrecognised value returns nothing here and the caller shows
+ * the text as it stands.
+ */
+const RUN_SUMMARY_LABELS: Record<string, string> = {
+  startup_context_assembling: "run.summary.startupContextAssembling",
+  startup_context_reused: "run.summary.startupContextReused",
+  startup_context_ready: "run.summary.startupContextReady",
+  startup_context_failed: "run.summary.startupContextFailed",
+};
+
+export function runSummaryLabel(L: Localizer, value: string): string {
+  const key = RUN_SUMMARY_LABELS[String(value || "").trim().toLowerCase()];
+  return key ? L(key) : "";
+}
+
+/**
  * A class as a reader should see it.
  *
  * Known classes get their phrase.  Anything else is shown as the producer wrote it, with
