@@ -8,6 +8,7 @@ import { Badge, Empty, Panel } from "./ui";
 import { AdvancedSection } from "./product-workspace";
 import { useI18n } from "../i18n";
 import { compact, runtimeTaskTone } from "../ui-format";
+import { formatTimestamp } from "../product/time-format";
 import { toolLabel } from "./agent-conversation-labels";
 import {
   budgetStatusLabel,
@@ -366,7 +367,9 @@ export function HostRunRecoveryPanel(props: HostRunRecoveryPanelProps) {
                             <div className="muted">{eventTypeLabel(checkpoint.event || "checkpoint", L)}</div>
                           </td>
                           <td>{checkpoint.pending_actions.map((action: string) => controlActionLabel(action, L)).join(", ") || "-"}</td>
-                          <td>{compact(checkpoint.created_at, 18)}</td>
+                          {/* Raw ISO truncated to 18 characters read "2026-09-17T04:3…" in a
+                              Chinese panel; the console has one timestamp format now. */}
+                          <td>{formatTimestamp(checkpoint.created_at)}</td>
                         </tr>
                       ))
                     ) : (
