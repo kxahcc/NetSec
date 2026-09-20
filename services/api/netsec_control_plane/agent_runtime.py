@@ -21,6 +21,14 @@ _MISSING = object()
 #: a stable identifier, and the operator gets words in the language they picked.
 DEFAULT_TASK_NEXT_ACTION = "continue_current_phase"
 
+#: The next step of a task branched off another one, by branch mode -- again a code, because the
+#: console says "分叉出来" in the operator's language and never prints the source task id.
+_BRANCH_NEXT_ACTIONS = {
+    "retry": "retried_from_source_task",
+    "resume": "resumed_from_source_task",
+    "fork": "forked_from_source_task",
+}
+
 
 AgentRuntimeRole = Literal[
     "supervisor",
@@ -987,7 +995,8 @@ def task_from_retry_request(
             "graph_run_id": graph_run_id_for(session_id, branch_id),
             "lease": None,
             "next_action": request.next_action.strip()
-            or f"{title_prefix} branch from {source.task_id}; review prior blockers and continue with fresh context.",
+            # The branch mode is the code; the source task id stays out of the operator's copy.
+            or _BRANCH_NEXT_ACTIONS[request.branch_mode],
             "blockers": (),
             "created_at": datetime.now(timezone.utc),
             "updated_at": datetime.now(timezone.utc),

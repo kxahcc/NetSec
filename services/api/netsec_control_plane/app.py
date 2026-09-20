@@ -2706,7 +2706,9 @@ def _host_stage_tool_loop_worker_report_projection(
             status = "deferred"
             blockers = _dedupe_preserve_order((*blockers, missing_blocker))
             summary = f"Host {node_id} completed a tool-loop turn, but did not emit structured {ref_key}."
-            next_action = next_action or f"Run or resume the Host worker and emit {ref_key} before advancing."
+            # A code with the contract field as its detail: the model still sees which reference
+            # the node owes, and the console's words for the code never print the field name.
+            next_action = next_action or f"run_host_worker_and_emit:{ref_key}"
             metadata.update(
                 {
                     "failure_category": "evidence_gap",
@@ -2732,7 +2734,7 @@ def _host_stage_tool_loop_worker_report_projection(
             "Host L2 Agent turn completed tool-loop execution, but did not emit structured hypothesis_refs "
             "or work_order_refs."
         )
-        next_action = next_action or "Run reflection with Knowledge/Skill context and emit bounded hypothesis_refs/work_order_refs."
+        next_action = next_action or "run_reflection_for_hypotheses"
         metadata.update(
             {
                 "failure_category": "knowledge_skill",
@@ -2747,7 +2749,7 @@ def _host_stage_tool_loop_worker_report_projection(
             status = "deferred"
             blockers = _dedupe_preserve_order((*blockers, "host_l3_candidate_refs_missing"))
             summary = "Host L3 Agent turn completed, but did not emit structured l3_candidate_refs."
-            next_action = next_action or "Run bounded validation through Host runtime or import current-run evidence, then emit l3_candidate_refs."
+            next_action = next_action or "run_l3_bounded_validation"
             metadata.update(
                 {
                     "failure_category": "evidence_gap",
@@ -2764,7 +2766,7 @@ def _host_stage_tool_loop_worker_report_projection(
             )
             next_action = (
                 next_action
-                or "Bind exact output/callback/readback/template evidence, then ask Evidence Judge to re-evaluate."
+                or "bind_exact_evidence_for_rejudge"
             )
             metadata.update(
                 {
@@ -2778,7 +2780,7 @@ def _host_stage_tool_loop_worker_report_projection(
         status = "deferred"
         blockers = _dedupe_preserve_order((*blockers, "host_poc_strategy_refs_missing"))
         summary = "Host PoC Agent turn completed, but did not emit structured poc_strategy_refs."
-        next_action = next_action or "Reflect with L3 evidence plus Knowledge/Skill context, then emit explicit strategy refs."
+        next_action = next_action or "reflect_for_poc_strategy"
         metadata.update(
             {
                 "failure_category": "strategy_selection",
@@ -2817,7 +2819,7 @@ def _host_stage_tool_loop_worker_report_projection(
             status = "deferred"
             blockers = _dedupe_preserve_order((*blockers, f"{ref_key}_missing"))
             summary = f"Host {node_id} completed a tool-loop turn, but did not emit {ref_key}."
-            next_action = next_action or "Continue the Host proof-loop and emit structured proof refs only after target-bound evidence is available."
+            next_action = next_action or "continue_loop_after_target_evidence"
             metadata.update(
                 {
                     "failure_category": "evidence_gap",
@@ -2831,7 +2833,7 @@ def _host_stage_tool_loop_worker_report_projection(
             summary = f"Host {node_id} emitted {ref_key}, but no target-bound EvidenceReference was attached."
             next_action = (
                 next_action
-                or "Bind exact callback/readback/before-after evidence, then ask Evidence Judge to re-evaluate."
+                or "bind_exact_evidence_for_rejudge"
             )
             metadata.update(
                 {
@@ -2860,7 +2862,7 @@ def _host_stage_tool_loop_worker_report_projection(
                 )
                 next_action = (
                     next_action
-                    or "Route to Host repair reflection with the Evidence Judge feedback and bind exact target-side evidence before retrying promotion."
+                    or "repair_with_judge_feedback"
                 )
                 metadata["failure_category"] = metadata.get("failure_category") or "evidence_gap"
                 metadata["stage_completion_projected_from_tool_loop"] = True
@@ -2886,7 +2888,7 @@ def _host_stage_tool_loop_worker_report_projection(
             status = "deferred"
             blockers = _dedupe_preserve_order((*blockers, "host_repair_reflection_output_missing"))
             summary = "Host repair reflection completed, but did not emit failure attribution, repair action or resume plan refs."
-            next_action = next_action or "Reflect on the latest blocker/tool observation and emit structured repair_actions or resume_plan_refs."
+            next_action = next_action or "reflect_on_blocker_or_resume_plan"
             metadata.update(
                 {
                     "failure_category": "repair_reflection",
@@ -2900,7 +2902,7 @@ def _host_stage_tool_loop_worker_report_projection(
             status = "deferred"
             blockers = _dedupe_preserve_order((*blockers, "host_checkpoint_resume_plan_incomplete"))
             summary = "Host checkpoint resume completed, but checkpoint_refs or resume_plan_refs were missing."
-            next_action = next_action or "Select a concrete checkpoint and emit a resume/fork plan before preparing the branch."
+            next_action = next_action or "host_checkpoint_resume"
             metadata.update(
                 {
                     "failure_category": "checkpoint_resume",
@@ -4035,9 +4037,9 @@ def _dispatch_evidence_judge_worker(
             f"and {len(host_runs)} Host run(s)."
         ),
         next_action=(
-            "Collect target-bound evidence for Web candidates or keep them as unverified candidates."
+            "collect_target_bound_evidence"
             if stage1_candidate_without_refs
-            else "Keep attempted/candidate/success levels separate and cite evidence refs before reporting conclusions."
+            else "keep_claim_levels_distinct"
         ),
         blockers=(
             tuple(
@@ -4114,9 +4116,9 @@ def _dispatch_safe_validation_worker(
             f"and {len(assessment.evidence_refs)} Stage 1 evidence reference(s)."
         ),
         next_action=(
-            "Collect target-bound evidence refs for candidate findings or downgrade them before handoff."
+            "collect_target_bound_evidence"
             if candidate_without_evidence
-            else "Keep Web results capped as candidates unless Host handoff or stronger evidence proves a higher level."
+            else "keep_web_findings_as_candidates"
         ),
         blockers=blockers,
         evidence_refs=tuple(ref.evidence_id for ref in assessment.evidence_refs),
@@ -4165,9 +4167,9 @@ def _dispatch_dns_ownership_worker(
             f"and {len(approved_assets)} approved asset(s)."
         ),
         next_action=(
-            "Approve owned assets or reject out-of-scope/CDN/shared/SaaS assets before active probing."
+            "review_ownership_before_active_probes"
             if candidate_assets
-            else "Continue to Web surface assessment for approved assets."
+            else "probe_unmeasured_assets"
         ),
         blockers=blockers,
         metrics={
@@ -4204,7 +4206,7 @@ def _dispatch_passive_recon_worker(
             f"Passive recon {'planned' if profile.dry_run else 'executed'} "
             f"{len(response.run.planned_commands)} command(s), found {len(response.run.discoveries)} candidate(s)."
         ),
-        next_action="Review candidate assets and confirm scope before active Web probing.",
+        next_action="review_candidate_assets",
         blockers=response.run.warnings if failed else (),
         metrics={
             "dry_run": profile.dry_run,
@@ -5096,7 +5098,7 @@ def _dispatch_skill_loader_worker(
             f"Skill catalog ready: {context.skill_catalog_total} approved Skills exposed as metadata; "
             "the model loads selected SKILL.md bodies on demand."
         ),
-        next_action="Use skill_search/skill_load from the Agent context when a body is needed.",
+        next_action="load_skill_body_when_needed",
         blockers=(),
         artifact_refs=(),
         context_fingerprint=context.context_fingerprint,
@@ -5140,7 +5142,7 @@ def _dispatch_knowledge_retriever_worker(
         return AgentRuntimeDispatchExecution(
             status="completed",
             summary="Knowledge retrieval disabled for this task; Skills, MCP and native tools remain available.",
-            next_action="Enable knowledge on this task or in Agent runtime config to resume retrieval.",
+            next_action="enable_knowledge_for_task",
             blockers=(),
             context_fingerprint=context.context_fingerprint,
             context_plan_summary=_runtime_task_context_plan_summary(context),
@@ -5184,9 +5186,9 @@ def _dispatch_knowledge_retriever_worker(
         status=status,
         summary=f"Knowledge retriever loaded {len(context.knowledge_hits)} cited hit(s) for current runtime context.",
         next_action=(
-            "Import/update Knowledge or enable online Knowledge Gateway search, then retry retrieval."
+            "import_knowledge_or_enable_online_search"
             if not context.knowledge_hits
-            else "Use cited Knowledge hits as planning context only; do not turn untrusted retrieved text directly into commands."
+            else "cited_knowledge_is_context_only"
         ),
         blockers=blockers,
         artifact_refs=tuple(hit.source.source_id for hit in context.knowledge_hits),
@@ -5226,7 +5228,7 @@ def _dispatch_technology_waf_worker(
         return AgentRuntimeDispatchExecution(
             status="deferred",
             summary="Technology/WAF worker is waiting for a Web surface assessment before building fingerprints.",
-            next_action="Run Web surface assessment first, then retry Technology/WAF context building.",
+            next_action="run_web_surface_before_fingerprint",
             blockers=("Web assessment is not available for the selected approved assets.",),
             context_fingerprint=context.context_fingerprint,
             context_plan_summary=_runtime_task_context_plan_summary(context),
@@ -5317,8 +5319,7 @@ def _dispatch_technology_waf_worker(
             f"{len(services)} service hint(s), WAF={surface.waf or 'unknown'}, CDN={surface.cdn or 'unknown'}."
         ),
         next_action=(
-            "Use these fingerprints to bias Knowledge/Skill retrieval and let the LLM choose safe Web validation "
-            "or Stage 2 handoff strategy within the approved target boundary."
+            "use_fingerprints_for_retrieval"
         ),
         evidence_refs=tuple(evidence_refs),
         artifact_refs=tuple(ref.artifact_uri for ref in (*assessment.evidence_refs, *surface.screenshots) if ref.artifact_uri),
@@ -8463,7 +8464,7 @@ def _runtime_worker_pool_status(engagement_id: str, *, active_model_config_store
     desired_state: Literal["disabled", "paused", "running"]
     if not policy.enabled:
         desired_state = "disabled"
-        next_action = "Enable the worker pool after confirming scope, quotas and safe worker policy."
+        next_action = "enable_worker_pool"
     elif policy.paused:
         desired_state = "paused"
         # Name the pending work: "paused" with tasks queued is a different
@@ -8472,17 +8473,16 @@ def _runtime_worker_pool_status(engagement_id: str, *, active_model_config_store
         # deferred closure task looked like an idle project.
         waiting_tasks = len(open_tasks) if open_tasks else 0
         next_action = (
-            f"Paused: {waiting_tasks} task(s) are waiting for a driver. Resume the worker "
-            "pool (or run a forced manual tick) to continue them."
+            f"paused_tasks_waiting_for_driver:{waiting_tasks}"
             if waiting_tasks
-            else "Resume the worker pool or run a forced manual tick after reviewing pending blockers."
+            else "resume_pool_after_blockers"
         )
     elif expired_lease_count:
         desired_state = "running"
-        next_action = "Run a worker-pool tick to auto-reap expired leases, then retry/resume affected tasks from the Session Cockpit."
+        next_action = "tick_pool_to_reap_leases"
     elif stale_runner_count and not active_lease_count:
         desired_state = "running"
-        next_action = "Start or restart the background worker runner; latest runner heartbeat is stale."
+        next_action = "restart_background_runner"
     elif not active_lease_count and not open_tasks:
         # Enabled, unpaused, and yet nothing a worker could take.  Telling the
         # operator to "run the next worker-pool tick" here is what made a
@@ -8496,21 +8496,18 @@ def _runtime_worker_pool_status(engagement_id: str, *, active_model_config_store
             # difference between "the console is lying" and "the console is telling you it
             # is your turn".
             next_action = (
-                "Nothing to claim, and this run has reached its terminal state (the graph "
-                "closed): nothing here will advance it. Stop the pool -- a run that is "
-                "re-enabled after it settled is the operator's to stop."
+                "pool_idle_run_closed"
             )
         else:
             next_action = (
-                "Nothing to claim: 0 open task(s) and 0 lease, so the run is not waiting on a "
-                "worker. The pool disables itself once the run reaches a terminal state."
+                "pool_idle_nothing_to_claim"
             )
     else:
         desired_state = "running"
         next_action = (
-            "Run the next worker-pool tick, or let a future background worker process consume this policy."
+            "tick_pool_or_wait_for_runner"
             if not active_lease_count
-            else "Wait for active leases to report or expire before increasing concurrency."
+            else "wait_for_leases_before_concurrency"
         )
     # "no dispatch job recorded yet" used to be printed for an idle pool, which
     # read as "something is waiting and nobody ran it" (r9: a finished run with
@@ -8593,7 +8590,7 @@ def _deliver_agent_inbox(
                     "task_id": task.task_id,
                     "update": {
                         "status": task.status,
-                        "next_action": "Agent inbox has new messages; process them on the next claim.",
+                        "next_action": "process_agent_inbox",
                         "blockers": list(task.blockers),
                         "evidence_refs": list(task.evidence_refs),
                         "metadata": {
@@ -8616,7 +8613,7 @@ def _deliver_agent_inbox(
                     "task_id": task.task_id,
                     "update": {
                         "status": "ready",
-                        "next_action": "Agent inbox has new messages; continue the task and process them.",
+                        "next_action": "process_agent_inbox",
                         "blockers": [],
                         "evidence_refs": [],
                         "summary": "Agent was parked and has been woken by an agent message.",
@@ -8641,8 +8638,7 @@ def _deliver_agent_inbox(
                 "update": {
                     "status": "running",
                     "next_action": (
-                        "Agent message arrived during execution; the current model call "
-                        "will be interrupted and the inbox processed next."
+                        "agent_message_interrupts_call"
                     ),
                     "blockers": [],
                     "evidence_refs": list(task.evidence_refs),
@@ -9088,10 +9084,9 @@ def _complete_host_runtime_start_coordination_tasks(
                     "update": {
                         "status": next_status,
                         "next_action": (
-                            "Host runtime is active; drive the next LangGraph node as the persistent run agent and "
-                            "surface only evidence-dependent Human Gates."
+                            "drive_host_graph_node"
                             if is_coordination
-                            else "Host runtime started; execute this Stage 2 node against the approved target."
+                            else "execute_stage2_node"
                         ),
                         "blockers": [],
                         "metadata": {
@@ -9175,8 +9170,7 @@ def _release_gate_blocked_tasks(engagement_id: str, request_id: str, *, active_m
                 "update": {
                     "status": "ready",
                     "next_action": (
-                        "Gate was auto-rejected by the timeout policy; "
-                        "resume with an alternative approach or a new proposal."
+                        "gate_timed_out_alternative_needed"
                     ),
                     "blockers": [],
                     "summary": "Gate timeout auto-rejected and task released.",
@@ -9628,9 +9622,9 @@ def _dispatch_web_surface_worker(
             f"{len(response.run.candidate_findings)} candidate finding(s)."
         ),
         next_action=(
-            "Repair Web tool failures from Agent Actions, then retry this runtime task."
+            "repair_web_tool_failures"
             if failures
-            else "Review Web security candidates and select assessed targets for Stage 2 handoff."
+            else "preview_handoff_and_prepare_host_runs"
         ),
         blockers=tuple(f"{failure.tool_name}: {failure.failure_reason}" for failure in failures),
         evidence_refs=evidence_refs,
@@ -9980,8 +9974,7 @@ def _release_host_stage_node_to_agent_worker(
             "update": {
                 "status": "ready",
                 "next_action": (
-                    "Run this graph-released Host node through the production Agent Worker "
-                    "and retain its structured tool-loop observation."
+                    "run_released_host_node"
                 ),
                 "blockers": [],
                 "metadata": {
@@ -11502,7 +11495,7 @@ def _process_skill_intelligence_report(
                         "success_level": str(task.metadata.get("success_level") or "l3_candidate"),
                     },
                 ),
-            ).model_copy(update={"status": "ready", "next_action": "Run the independent LLM Skill Reviewer, then expose the verdict to the Human Gate."})
+            ).model_copy(update={"status": "ready", "next_action": "run_skill_reviewer"})
             generated.append(
                 runtime.active_store.append_event(
                     engagement_id,
@@ -14054,7 +14047,7 @@ def _materialize_asm_depth_runtime_task(
                 "update": {
                     "status": "cancelled",
                     "blockers": ["superseded_asm_run_agent_generation"],
-                    "next_action": "Superseded by a newer ASM run-agent generation.",
+                    "next_action": "superseded_by_newer_asm_generation",
                 },
             },
         )
@@ -15338,7 +15331,7 @@ def _dispatch_skill_distiller_worker(
         return AgentRuntimeDispatchExecution(
             status="deferred",
             summary="Skill Distiller is waiting for a WebAssessmentRecord with evidence-backed context.",
-            next_action="Run Web surface/safe validation or sync Host evidence before distilling a reusable Skill draft.",
+            next_action="gather_evidence_before_skill_draft",
             blockers=("skill_distiller_missing_web_assessment",),
             context_fingerprint=context.context_fingerprint,
             context_plan_summary=_runtime_task_context_plan_summary(context),
@@ -15389,8 +15382,7 @@ def _dispatch_skill_distiller_worker(
                     "claim(s) as a reviewable draft (no confirmed evidence in this run)."
                 ),
                 next_action=(
-                    "Review the negative-experience draft on the Skills page; it documents what "
-                    "each attempt lacked and must not be used as proof."
+                    "review_negative_experience_draft"
                 ),
                 blockers=(),
                 context_fingerprint=context.context_fingerprint,
@@ -15412,7 +15404,7 @@ def _dispatch_skill_distiller_worker(
         return AgentRuntimeDispatchExecution(
             status="deferred",
             summary="Skill Distiller did not create a draft because no target-bound evidence refs are available.",
-            next_action="Collect or sync evidence first; Skill drafts must come from evidence-backed paths.",
+            next_action="gather_evidence_before_skill_draft",
             blockers=("skill_distiller_evidence_refs_missing",),
             context_fingerprint=context.context_fingerprint,
             context_plan_summary=_runtime_task_context_plan_summary(context),
@@ -15449,9 +15441,9 @@ def _dispatch_skill_distiller_worker(
             f"ready_for_review={response.result.ready_for_review} checks={len(response.result.checks)}."
         ),
         next_action=(
-            "Open Skill draft review, inspect redaction/evidence checks, then approve or edit before cross-run reuse."
+            "review_skill_draft"
             if response.result.ready_for_review
-            else "Fix blocker checks before publishing or reusing this Skill."
+            else "fix_skill_blockers"
         ),
         blockers=tuple(check.detail for check in blocker_checks),
         evidence_refs=evidence_refs,
@@ -15553,7 +15545,7 @@ def _host_stage_report_recovery(
             f"Host report/recovery summarized with {recovery.flow.checkpoint_count} checkpoints "
             f"and {len(stage_state.evidence_refs)} evidence references."
         ),
-        next_action="Review report, recovery branches and Skill draft candidates in the Web console.",
+        next_action="review_report_recovery_and_skill_drafts",
         evidence_refs=stage_state.evidence_refs,
         artifact_refs=(f"report:{report_id}",),
         metrics={**context_summary, "report_evidence_ref_count": len(stage_state.evidence_refs)},
@@ -15603,7 +15595,7 @@ def _host_report_recovery_completion_gate(
             actor_id=actor_id,
             status="deferred",
             summary="Workspace completion projection failed; Host finalize is blocked until the projection is repaired.",
-            next_action="Inspect event projection and completion advisory before retrying Host report recovery.",
+            next_action="inspect_projection_before_report_recovery",
             blockers=("workspace_completion_projection_failed",),
             evidence_refs=stage_state.evidence_refs,
             metrics=context_summary,
@@ -15617,7 +15609,7 @@ def _host_report_recovery_completion_gate(
             actor_id=actor_id,
             status="deferred",
             summary="Model registered a channel without an identity/evidence ref; resolve the phantom channel before finalizing.",
-            next_action="Remove or bind the model-registered channel to a target URL/param/finding before retrying Host finalize.",
+            next_action="bind_or_drop_model_channel",
             blockers=("model_channel_without_identity",),
             evidence_refs=stage_state.evidence_refs,
             metrics={**context_summary, "registration_problem_count": len(advisory["registration_problems"])},
@@ -15666,7 +15658,7 @@ def _host_report_recovery_completion_gate(
             actor_id=actor_id,
             status="deferred",
             summary="Channels without a terminal state block the Host finalize.",
-            next_action="Give every opened channel a confirmed/refuted/unresolved verdict with its reason.",
+            next_action="give_every_channel_a_verdict",
             blockers=("channel_terminal_state_missing",),
             evidence_refs=stage_state.evidence_refs,
             metrics={
@@ -15708,7 +15700,7 @@ def _host_report_recovery_completion_gate(
             actor_id=actor_id,
             status="deferred",
             summary="Host coverage is empty; report recovery cannot finalize until an attack surface is produced.",
-            next_action="Return to Host discovery/hypothesis generation and produce non-empty attack channels.",
+            next_action="produce_attack_channels",
             blockers=("coverage_empty",),
             evidence_refs=stage_state.evidence_refs,
             metrics={**context_summary, "completion_blocker_count": len(advisory["blockers"])},
@@ -15734,7 +15726,7 @@ def _host_report_recovery_completion_gate(
         actor_id=actor_id,
         status="deferred",
         summary="Host completion invariant not met: unadjudicated channels remain before finalize.",
-        next_action="Route to Host evidence judge / repair reflection to resolve the remaining channels before finalizing.",
+        next_action="resolve_channels_before_finalize",
         blockers=("completion_invariant_not_met",),
         evidence_refs=stage_state.evidence_refs,
         metrics={**context_summary, "completion_blocker_count": len(advisory["blockers"])},
@@ -17749,7 +17741,7 @@ def _dispatch_host_stage_worker(
         return AgentRuntimeDispatchExecution(
             status="completed",
             summary="Host Pentest coordination task is active; executable work is owned by materialized Host LangGraph node tasks.",
-            next_action="Dispatch the next ready Host proof-loop node and surface only risk-dependent Human Gates.",
+            next_action="drive_host_graph_node",
             context_fingerprint=context.context_fingerprint,
             context_plan_summary=_runtime_task_context_plan_summary(context),
             context_recommended_actions=context.context_plan.recommended_actions,
@@ -17907,7 +17899,7 @@ def _dispatch_host_handoff_worker(
                 f"Host handoff found {len(existing_runs)} existing prepared Host run(s); "
                 f"refreshed {len(materialized_task_ids)} Host proof-loop task ref(s)."
             ),
-            next_action="Continue the active Host Mission and respond only if a risk-dependent Human Gate is raised.",
+            next_action="drive_host_graph_node",
             artifact_refs=(*tuple(run.run_id for run in existing_runs), *agent_context_files, *stage_context_files),
             context_fingerprint=context.context_fingerprint,
             context_plan_summary=_runtime_task_context_plan_summary(context),
@@ -18008,7 +18000,7 @@ def _dispatch_host_handoff_worker(
             f"Host handoff prepared {len(host_run_ids)} Host run(s) for {len(missing_asset_ids)} target asset(s); "
             "each isolated Host Mission is now active in the shared Agent runtime."
         ),
-        next_action="Open the Host Mission conversation to monitor the proof loop and respond to any Human Gate.",
+        next_action="monitor_host_runs",
         evidence_refs=evidence_refs,
         artifact_refs=(*host_run_ids, *context_files, *refreshed_context_files, *host_stage_context_files),
         context_fingerprint=context.context_fingerprint,
@@ -18170,7 +18162,7 @@ def _dispatch_single_runtime_task(
             status="blocked",
             summary=f"{task.worker_kind} dispatcher blocked: {exc}",
             blockers=(str(exc),),
-            next_action="Review the blocker in Agent Actions, repair the environment or adjust scope, then retry/fork the runtime task.",
+            next_action="repair_then_retry_task",
             metrics={"dispatch_exception": True},
         )
     if not execution.context_fingerprint or not execution.context_plan_summary or not execution.framework_context_assembly_summary:
@@ -18875,7 +18867,7 @@ def _run_host_stage_framework(
                         node_title=nodes_by_id.get(interrupt_node_id).title if nodes_by_id.get(interrupt_node_id) else interrupt_node_id,
                         status="waiting_user",
                         summary=action_request.proposed_action,
-                        next_action="Review the pending action in the conversation or task center.",
+                        next_action="review_pending_action",
                         event_ids=tuple(
                             event.event_id for event in (action_event, gate_task_event) if event is not None
                         ),
@@ -18945,7 +18937,7 @@ def _run_host_stage_framework(
                     task_id=task.task_id if task else "",
                     status=execution.status if execution is not None else "failed",
                     summary=execution.summary if execution is not None else "Host stage node did not return execution output.",
-                    next_action=execution.next_action if execution is not None else "Inspect Host stage graph handler.",
+                    next_action=execution.next_action if execution is not None else "inspect_host_graph_handler",
                     blockers=execution.blockers if execution is not None else ("host_stage_handler_missing_result",),
                     evidence_refs=execution.evidence_refs if execution is not None else (),
                     artifact_refs=execution.artifact_refs if execution is not None else (),
@@ -19924,9 +19916,9 @@ def _decide_action_request(
                         "update": {
                             "status": "ready" if request.decision.value == "approve" else "blocked",
                             "next_action": (
-                                "Resume the Agent tool loop with the approved single-use tool gate."
+                                "resume_tool_loop_after_approval"
                                 if request.decision.value == "approve"
-                                else "Replan without the rejected tool action or ask the operator for a different path."
+                                else "replan_after_rejection"
                             ),
                             "blockers": [] if request.decision.value == "approve" else ["operator_rejected_tool_action"],
                             "metadata": {
@@ -21398,8 +21390,7 @@ def create_app(
                     "Normal production execution is owned by the Agent Worker LLM tool loop."
                 ),
                 next_action=(
-                    "Use the Agent Cockpit / embedded Agent Worker for normal task execution, or select explicit "
-                    "maintenance worker kinds from advanced diagnostics."
+                    "use_agent_worker_or_diagnostics"
                 ),
                 stop_reason_hint="maintenance_worker_kinds_required",
             )

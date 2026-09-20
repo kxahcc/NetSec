@@ -22,6 +22,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRODUCERS = (
     REPO_ROOT / "services" / "api" / "netsec_control_plane" / "agent_runtime.py",
+    # The whole module is migrated: a prose literal anywhere in it is the defect this guard
+    # exists for, so the file is the unit, not one function at a time.
+    REPO_ROOT / "services" / "api" / "netsec_control_plane" / "app.py",
 )
 #: Functions that write the field into a task update dict: ``{"next_action": <value>}``.
 UPDATE_PRODUCERS = (
@@ -41,10 +44,6 @@ UPDATE_PRODUCERS = (
         REPO_ROOT / "services" / "api" / "netsec_control_plane" / "agent_framework_bridge.py",
         "_task_specs_for_graph_node",
     ),
-    (
-        REPO_ROOT / "services" / "api" / "netsec_control_plane" / "app.py",
-        "_evaluate_host_stage_node",
-    ),
 )
 CONSOLE_TABLES = (
     REPO_ROOT / "apps" / "web" / "src" / "product" / "task-messages.ts",
@@ -52,10 +51,15 @@ CONSOLE_TABLES = (
     # The Host node ids and the two non-node Host states share this vocabulary; the console
     # merges all three tables into the one next-action renderer.
     REPO_ROOT / "apps" / "web" / "src" / "product" / "host-node-actions.ts",
+    # Session control (pause / continue / fork / cancel / retry / pool) publishes codes into the
+    # same renderer too.
+    REPO_ROOT / "apps" / "web" / "src" / "product" / "run-vocabulary.ts",
 )
 FIELD = "next_action"
 #: A module constant whose name ends like this carries a fallback code the producers use.
 CONSTANT_SUFFIX = "_NEXT_ACTION"
+#: ...and one that ends like this is a small mode -> code table for the same field.
+CONSTANT_TABLE_SUFFIX = "_NEXT_ACTIONS"
 #: A function that returns this field's value from a conditional table.
 FUNCTIONS = ("_host_worker_next_action",)
 #: The shape a platform-authored value has: a lowercase identifier, never a sentence.
@@ -82,15 +86,24 @@ def _literal_next_actions(path: Path) -> list[str]:
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
             if node.target.id == FIELD and node.value is not None:
                 candidates.append(node.value)
+        elif isinstance(node, ast.Dict):
+            # A task-update payload carries the field as a dict entry; at file level that is the
+            # same output point as a constructor argument.
+            for key, value in zip(node.keys, node.values, strict=False):
+                if isinstance(key, ast.Constant) and key.value == FIELD:
+                    candidates.append(value)
         for candidate in candidates:
-            if isinstance(candidate, ast.Constant) and isinstance(candidate.value, str):
-                values.append(candidate.value)
+            values.extend(_value_constants(candidate))
     # Pydantic field defaults (`next_action: str = ""`) are not published values.
     return [value for value in values if value]
 
 
 def _constant_next_actions(path: Path) -> list[str]:
-    """Module constants the producers read as fallbacks (`DEFAULT_TASK_NEXT_ACTION`)."""
+    """Module constants the producers read for this field.
+
+    ``DEFAULT_TASK_NEXT_ACTION`` is one fallback code; ``_BRANCH_NEXT_ACTIONS`` is a small
+    mode -> code table (fork / retry / resume).  Both are output points the guard must read.
+    """
 
     tree = ast.parse(path.read_text(encoding="utf-8"))
     values: list[str] = []
@@ -102,6 +115,13 @@ def _constant_next_actions(path: Path) -> list[str]:
         else:
             continue
         if not isinstance(target, ast.Name) or not target.id.endswith(CONSTANT_SUFFIX):
+            if not isinstance(target, ast.Name) or not target.id.endswith(CONSTANT_TABLE_SUFFIX):
+                continue
+            if isinstance(node.value, ast.Dict):
+                for value in node.value.values:
+                    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                        if value.value:
+                            values.append(value.value)
             continue
         value = node.value
         if isinstance(value, ast.Constant) and isinstance(value.value, str):
@@ -159,7 +179,11 @@ def _update_field_codes(path: Path, function: str) -> list[str]:
 
 
 def _value_constants(node: ast.AST) -> list[str]:
-    """The string constants that can be the value: branches, not conditions."""
+    """The codes a value can be: branches, not conditions; an f-string contributes its head.
+
+    An f-string value is ``code:detail`` -- the head must be a code and the tail is a fact the
+    words may use.  Its literal fragments are not values on their own.
+    """
 
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return [node.value] if node.value else []
@@ -171,11 +195,18 @@ def _value_constants(node: ast.AST) -> list[str]:
             found.extend(_value_constants(item))
         return found
     if isinstance(node, ast.JoinedStr):
-        return [
-            part.value
-            for part in node.values
-            if isinstance(part, ast.Constant) and isinstance(part.value, str) and part.value
-        ]
+        head = next(
+            (
+                part.value
+                for part in node.values
+                if isinstance(part, ast.Constant) and isinstance(part.value, str) and part.value
+            ),
+            "",
+        )
+        # Something must come before the first interpolation, or there is no code to read.
+        if not head.strip():
+            return ["<f-string with no leading code>"]
+        return [head.split(":")[0].strip() or "<f-string with no leading code>"]
     return []
 
 
