@@ -301,10 +301,31 @@ _RESIDENT_CORE_IDS: dict[str, tuple[str, ...]] = {
 }
 
 
+#: Tools the harness instruction itself names, held by **every** role.
+#:
+#: The run-agent system prompt says to discover with ``skill_search``/``skill_suggest``/
+#: ``skill_chain`` before ``skill_load`` and to unload optional bodies afterwards, and the
+#: platform built ``run_history_search`` so a worker can read back the oldest turns that
+#: prompt-cost compaction dropped.  Measured 2026-09-20 on the resident payload an ordinary
+#: run agent actually gets: ``skill_suggest``, ``skill_chain``, ``skill_unload`` and
+#: ``run_history_search`` were **not in it**, for all three roles, while the instruction
+#: told the model to call them -- and r25/r26 called no skill tool at all.  That is the same
+#: defect the resident workhorses were added for ("An advice that names a tool the model
+#: does not hold is advice it cannot take"), so the named family lives here, once, instead
+#: of in each role's tuple.
+_NAMED_HARNESS_TOOL_IDS: tuple[str, ...] = (
+    "skill_suggest",
+    "skill_chain",
+    "skill_unload",
+    "run_history_search",
+)
+
+
 def resident_core_tool_ids(agent_role: str) -> tuple[str, ...]:
     """The ids a role keeps in the payload (see :data:`_RESIDENT_CORE_IDS`)."""
 
-    return _RESIDENT_CORE_IDS.get(str(agent_role or "").strip(), _RESIDENT_CORE_IDS["subagent"])
+    core = _RESIDENT_CORE_IDS.get(str(agent_role or "").strip(), _RESIDENT_CORE_IDS["subagent"])
+    return tuple(dict.fromkeys((*core, *_NAMED_HARNESS_TOOL_IDS)))
 
 
 _HOST_ENUMERATION_PHASE_TOOL_IDS = frozenset(
