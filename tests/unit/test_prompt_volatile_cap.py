@@ -464,9 +464,9 @@ def test_the_trim_reading_travels_with_the_claim() -> None:
         "response_contract": {},
         "node_id": "web_existence_validation",
         "objective": "assess the approved target",
-        "context_refs": {
-            "tool_selection_hints": {f"hint_{index}": "h" * 900 for index in range(9)}
-        },
+        # The biggest *trimmable* key, whatever its name: the reading names what was
+        # summarised and by how much, and which key that is depends on the sizes.
+        "context_refs": {f"hint_{index}": "h" * 900 for index in range(9)},
     }
     task = {"worker_kind": "web_surface", "task_id": "task.web.surface.trim-reading"}
 
@@ -474,8 +474,8 @@ def test_the_trim_reading_travels_with_the_claim() -> None:
 
     assert stable and dynamic
     assert trim["budget_chars"] == _VOLATILE_NON_CONTRACT_BUDGET_CHARS
-    assert "tool_selection_hints" in trim["omitted_chars"], trim
-    assert trim["omitted_chars"]["tool_selection_hints"] > 0
+    assert trim["omitted_chars"], trim
+    assert all(chars > 0 for chars in trim["omitted_chars"].values()), trim
     assert trim["dynamic_chars"] > 0
 
 
@@ -526,3 +526,25 @@ def test_the_per_unit_ask_reaches_the_prompt() -> None:
     assert "逐单元判读" in text
     assert '"name": "id"' in text
     assert "applicability_records" in text
+
+
+def test_the_tool_routing_advice_survives_the_volatile_budget() -> None:
+    """Advice the trimmer summarises first is advice the model never reads.
+
+    The volatile trimmer ranks `tool_selection_hints` first (guidance before the task's own
+    inputs), so an oversized block is replaced by a stub on every call -- measured on the
+    second acceptance run: 187k characters summarised across 37 calls, i.e. the routing advice
+    reached the model as a list of key names.  The block has to stay well inside the budget,
+    and this pins its size so it cannot grow back into being stubbed.
+    """
+
+    import json
+
+    from netsec_control_plane.runner_helpers import TOOL_SELECTION_HINTS
+
+    size = len(json.dumps(TOOL_SELECTION_HINTS, ensure_ascii=False))
+
+    assert size <= 3600, f"the routing advice is {size} characters; it will be summarised away"
+    # The two that matter for coverage are readable prose, not a pointer.
+    assert "sqlmap_safe_probe" in TOOL_SELECTION_HINTS["specialized_tools"]
+    assert "every module" in TOOL_SELECTION_HINTS["indexed_surface_coverage"]

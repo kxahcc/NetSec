@@ -544,6 +544,8 @@ from .app_helpers import (
     _write_json_file,
     _live_report_cache,
     web_probe_session_binding,
+    hook_model_call_sink as _hook_sink,
+
 )
 from .app_models import (
     ActionRequestProposalRequest,
@@ -4858,7 +4860,8 @@ def _auto_sync_host_run_evidence(
                     events=tuple(active_store.list_events(engagement_id)),
                     actor_id=actor_id,
                     payload_extractor=_build_llm_payload_extractor_from_model_config(
-                        model_config_store
+                        model_config_store,
+                        usage_sink=_hook_sink(active_store, engagement_id, actor_id),
                     )
                     if model_config_store is not None
                     else None,
@@ -12304,7 +12307,8 @@ def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenera
                 events=tuple(runtime.active_store.list_events(engagement_id)),
                 actor_id=actor_id,
                 payload_extractor=_build_llm_payload_extractor_from_model_config(
-                    runtime.active_model_config_store
+                    runtime.active_model_config_store,
+                    usage_sink=_hook_sink(runtime.active_store, engagement_id, actor_id),
                 ),
             )
             _process_proposed_probe_spec_pass(
@@ -14302,6 +14306,7 @@ def _execute_engagement_agent_graph(
 
     app_config = getattr(runtime, "active_app_config", None)
     model_routing_enabled = bool(getattr(getattr(app_config, "run", None), "model_routing", False))
+
     graph_response = run_engagement_agent_graph(
         runtime.active_store,
         engagement_id,
@@ -14328,23 +14333,27 @@ def _execute_engagement_agent_graph(
         # The order of work is the model's decision: hand it the open obligations and
         # check the answer against the ledger (a non-answer is a recorded fallback).
         obligation_selector_fn=_build_llm_obligation_selector_from_model_config(
-            runtime.active_model_config_store
+            runtime.active_model_config_store,
+            usage_sink=_hook_sink(runtime.active_store, engagement_id, request.actor_id),
         ),
         # The second legal source of obligations: leads the model raises over the
         # observed surface (a ledger of mapping facts alone finishes without work).
         hypothesis_proposer_fn=_build_llm_hypothesis_proposer_from_model_config(
-            runtime.active_model_config_store
+            runtime.active_model_config_store,
+            usage_sink=_hook_sink(runtime.active_store, engagement_id, request.actor_id),
         ),
         # The proof role's experiment: the model chooses the request, the platform runs
         # it inside the unit's origin and keeps the raw answer as evidence.
         obligation_experiment_fn=_build_llm_obligation_experiment_from_model_config(
-            runtime.active_model_config_store
+            runtime.active_model_config_store,
+            usage_sink=_hook_sink(runtime.active_store, engagement_id, request.actor_id),
         ),
         # The verify role's verdict: the observation was already recorded by the proof
         # role, so this hands the model the unit, the class and the raw answer and asks
         # for the terminal state. The judgement ledger keeps the enforcement.
         obligation_verdict_fn=_build_llm_obligation_verdict_from_model_config(
-            runtime.active_model_config_store
+            runtime.active_model_config_store,
+            usage_sink=_hook_sink(runtime.active_store, engagement_id, request.actor_id),
         ),
         # C57: an obligation experiment binds the same recorded browser session the
         # deterministic Web probe binds, and says which session produced its answer.

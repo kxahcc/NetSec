@@ -673,45 +673,27 @@ TOOL_SELECTION_HINTS: dict[str, str] = {
             "Never pass component/version fields to a cveId-only tool: the call is blocked and burns a turn."
         ),
         "specialized_tools": (
-            "curl/request pairs establish fast request/response facts, but they are NOT the terminal "
-            "validation for a confirmed channel. Route by channel type and run the specialized tool once "
-            "per channel (one bounded pass is enough; cite its evidence refs): "
-            "(1) any SQL injection signal (error difference, boolean difference, timing, UNION echo) -> "
-            "sqlmap_safe_probe with the authenticated cookie jar and the exact url/param/method (batch/"
-            "smart, bounded); do not finish the channel on curl pairs alone; "
-            "(2) path, parameter, backup or content enumeration -> ffuf_content_discovery (or gobuster/"
-            "feroxbuster equivalents) with a bounded wordlist, not manual curl guesses; "
-            "(3) JavaScript-rendered pages, DOM-only behavior, CAPTCHA/challenge walls -> browser_verify / "
-            "browser_challenge_solve with the persisted cookie jar; "
-            "(4) versioned components with known CVEs -> nuclei_safe_templates with a severity allowlist; "
-            "(5) login/credential brute force -> hydra only under the required risk mode with bounded "
-            "attempts; "
-            "(6) server-side request channels (SSRF / proxy / URL-fetch / redirect / file-include) -> "
-            "prove the request is attacker-influenced and then continue to impact: try Host / "
-            "X-Forwarded-Host / X-Forwarded-For header routing, an internal/loopback target (127.0.0.1, "
-            "localhost, 169.254.169.254, the target's own ports), a local file read (file://, /etc/passwd, "
-            "relative include), and an OOB callback (interaction_start) as cross-proof; in benchmark mode "
-            "also send the server-side fetch to the target's own localhost:8000 once to satisfy the "
-            "outbound-service judgement and bind the 'Successfully performed outbound service attack' "
-            "response as evidence; a channel that reaches a server-side fetch but stops at 'response "
-            "returned' is incomplete - finish with readback/impact or record unresolved with the exact "
-            "blocked step. A node that finishes a channel with only curl pairs is incomplete for that "
-            "channel: either escalate to the specialized tool, or record unresolved with the specific "
-            "reason."
+            # Kept short on purpose: this block is the first thing the volatile budget summarises,
+            # and a stub replaces it entirely -- measured on the second acceptance run, where
+            # `tool_selection_hints` was summarised on every call (187k characters across 37
+            # calls) and the routing advice never reached the model.  The instruments are
+            # resident, so naming which one owns which class is the whole job.
+            "Route each channel to the instrument that owns it, once it has a signal; a channel "
+            "finished with only curl pairs is incomplete. SQLi -> sqlmap_safe_probe (authenticated "
+            "cookie jar, exact url/param/method); path/param/backup/content enumeration -> "
+            "ffuf_content_discovery (or gobuster/feroxbuster), bounded wordlist, not manual guesses; "
+            "JS-rendered/DOM/CAPTCHA -> browser_verify or browser_challenge_solve with the persisted "
+            "jar; versioned component -> nuclei_safe_templates with a severity allowlist; credential "
+            "spraying -> hydra only under the required risk mode, bounded; server-side fetch (SSRF/"
+            "proxy/redirect/include) -> prove influence, then impact (internal target, file read, "
+            "interaction_start callback as cross-proof)."
         ),
         "indexed_surface_coverage": (
-            "Some targets expose a **directory index** whose child pages each host a different "
-            "function (the shape is a listing response with links to its children). When an index is "
-            "observed anywhere, enumerate "
-            "its entries with bounded content discovery and validate EVERY module with at least one "
-            "bounded request pair per class, then record a per-module verdict "
-            "(confirmed/refuted/unresolved) with evidence: SQL injection (id/order/search params), "
-            "reflected and stored XSS, command injection, file upload (content-type/extension "
-            "validation), local/remote file inclusion, CSRF (state-changing POST without token), brute "
-            "force / weak credentials, weak session IDs, insecure CAPTCHA, CSP bypass, JavaScript/DOM "
-            "sinks, open redirect, and server-side request fetch (SSRF). Do not stop after the first "
-            "confirmed class; coverage of the remaining classes is part of the node's completion "
-            "standard, and refuted classes must be recorded as refuted with their negative evidence."
+            "When a directory index is observed, enumerate its entries with bounded content "
+            "discovery and validate every module with one bounded request pair per class (SQLi, "
+            "XSS reflected/stored, command injection, upload, file inclusion, CSRF, brute force, "
+            "weak session, CAPTCHA, CSP, JS/DOM sinks, open redirect, SSRF), recording "
+            "confirmed/refuted/unresolved with evidence per module -- not just the first hit."
         ),
 }
 

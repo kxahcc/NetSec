@@ -14317,6 +14317,46 @@ _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS = 60.0
 _COVERAGE_DECIDING_WORKER_KINDS = frozenset({"web_surface", "safe_validation", "attack_correlator"})
 
 
+def hook_model_call_sink(store: Any, engagement_id: str, actor: str) -> Any:
+    """A sink that records one control-plane hook's provider call as a model call.
+
+    The hooks -- batch selection, hypotheses, experiment planning, verdict, payload
+    extraction -- run inside the control plane, so the worker's model-call events never saw
+    them: the second acceptance run recorded 37 calls while the hooks had made 56 batch
+    selections plus experiment and verdict calls on top, so every usage/cost reading was an
+    undercount.  One event per call, in the same shape the worker writes, keeps the cost,
+    token and participation readings honest.
+    """
+
+    def _sink(call: Mapping[str, Any]) -> None:
+        try:
+            store.append_event(
+                engagement_id,
+                event_type="agent_runtime.model_call_completed",
+                actor=actor or "control_plane",
+                payload={
+                    "schema_version": "netsec.agent_model_call_event/1",
+                    "task_id": f"control_plane_hook.{call.get('purpose') or 'hook'}",
+                    "status": "completed",
+                    "provider": str(call.get("provider") or ""),
+                    "model": str(call.get("model") or ""),
+                    "route": "control_plane_hook",
+                    "duration_ms": 0,
+                    "cache_status": "unknown",
+                    "usage": dict(call.get("usage") or {}),
+                    "failure_stage": "",
+                    "error_type": "",
+                    "error_message": "",
+                    "retryable": False,
+                    "summary": f"control-plane hook: {call.get('purpose') or 'hook'}",
+                },
+            )
+        except Exception:  # noqa: BLE001 - the reading must never break the run
+            pass
+
+    return _sink
+
+
 def _claimed_task_with_coverage_guidance(store: Any, engagement_id: str, task: Any) -> Any:
     """The claimed task, with the coverage guidance recomputed for this claim.
 
@@ -14476,6 +14516,8 @@ def _build_llm_intake_router_from_model_config(
     stream_id: str | None = None,
     stream_store: dict[str, deque[dict[str, Any]]] | None = None,
     stream_lock: Any | None = None,
+    usage_sink: Callable[[Mapping[str, Any]], None] | None = None,
+    purpose: str = "intake_router",
 ) -> LLMIntakeRouter | None:
     try:
         role = model_config_store.get_role_status("supervisor")
@@ -14521,6 +14563,24 @@ def _build_llm_intake_router_from_model_config(
                 messages=_intake_messages(prompt, schema_hint),
                 temperature=role.temperature if role.temperature is not None else 0.1,
             )
+        if usage_sink is not None:
+            # A hook's provider call is a model call like any other.  Without this the run's
+            # usage/cost readings counted only the worker's calls -- measured on the second
+            # acceptance run: 37 recorded calls while the control plane's own hooks had made
+            # 56 batch selections plus experiment and verdict calls on top.
+            try:
+                from agent.llm.base import usage_from_result
+
+                usage_sink(
+                    {
+                        "provider": str(role.provider or ""),
+                        "model": str(role.model or ""),
+                        "usage": usage_from_result(result),
+                        "purpose": str(purpose or "control_plane_hook"),
+                    }
+                )
+            except Exception:  # noqa: BLE001 - the reading must never break the call
+                pass
         content = str(result.message.get("content") or "")
         return _load_json_object_from_model_content(content)
 
@@ -14585,6 +14645,7 @@ def _build_llm_intake_router_from_model_config(
 
 def _build_llm_payload_extractor_from_model_config(
     model_config_store: LocalModelConfigStore,
+    usage_sink: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> Callable[[Mapping[str, Any]], Any] | None:
     """Ask the model which value in a recorded proof was the payload.
 
@@ -14595,7 +14656,11 @@ def _build_llm_payload_extractor_from_model_config(
     platform's part is the structural check in ``evidence_learning``.
     """
 
-    base_router = _build_llm_intake_router_from_model_config(model_config_store)
+    base_router = _build_llm_intake_router_from_model_config(
+        model_config_store,
+        usage_sink=usage_sink,
+        purpose="payload_extractor",
+    )
     if base_router is None:
         return None
 
@@ -14624,6 +14689,7 @@ def _build_llm_payload_extractor_from_model_config(
 
 def _build_llm_hypothesis_proposer_from_model_config(
     model_config_store: LocalModelConfigStore,
+    usage_sink: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> Callable[[Mapping[str, Any]], dict[str, Any]] | None:
     """Ask the model what is worth testing on the surface the run has observed.
 
@@ -14634,7 +14700,11 @@ def _build_llm_hypothesis_proposer_from_model_config(
     it actually observed and a class from the protocol vocabulary.
     """
 
-    base_router = _build_llm_intake_router_from_model_config(model_config_store)
+    base_router = _build_llm_intake_router_from_model_config(
+        model_config_store,
+        usage_sink=usage_sink,
+        purpose="hypothesis_proposer",
+    )
     if base_router is None:
         return None
 
@@ -14700,6 +14770,7 @@ def _build_llm_hypothesis_proposer_from_model_config(
 
 def _build_llm_obligation_experiment_from_model_config(
     model_config_store: LocalModelConfigStore,
+    usage_sink: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> Callable[[Mapping[str, Any]], dict[str, Any]] | None:
     """Ask the model for the experiment that would decide one obligation.
 
@@ -14709,7 +14780,11 @@ def _build_llm_obligation_experiment_from_model_config(
     verdict.
     """
 
-    base_router = _build_llm_intake_router_from_model_config(model_config_store)
+    base_router = _build_llm_intake_router_from_model_config(
+        model_config_store,
+        usage_sink=usage_sink,
+        purpose="obligation_experiment",
+    )
     if base_router is None:
         return None
 
@@ -14865,6 +14940,7 @@ def obligation_experiment_prompt(
 
 def _build_llm_obligation_verdict_from_model_config(
     model_config_store: LocalModelConfigStore,
+    usage_sink: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> (
     Callable[[Mapping[str, Any], Sequence[Mapping[str, Any]]], dict[str, Any]] | None
 ):
@@ -14877,7 +14953,11 @@ def _build_llm_obligation_verdict_from_model_config(
     evidence cannot carry comes back as a named gap instead of an acceptance.
     """
 
-    base_router = _build_llm_intake_router_from_model_config(model_config_store)
+    base_router = _build_llm_intake_router_from_model_config(
+        model_config_store,
+        usage_sink=usage_sink,
+        purpose="obligation_verdict",
+    )
     if base_router is None:
         return None
 
@@ -15005,6 +15085,7 @@ def obligation_verdict_prompt(
 
 def _build_llm_obligation_selector_from_model_config(
     model_config_store: LocalModelConfigStore,
+    usage_sink: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> Callable[[Sequence[Mapping[str, Any]]], dict[str, Any]] | None:
     """Ask the supervisor model which obligations to work next.
 
@@ -15015,7 +15096,11 @@ def _build_llm_obligation_selector_from_model_config(
     the model's choice.
     """
 
-    base_router = _build_llm_intake_router_from_model_config(model_config_store)
+    base_router = _build_llm_intake_router_from_model_config(
+        model_config_store,
+        usage_sink=usage_sink,
+        purpose="obligation_selector",
+    )
     if base_router is None:
         return None
 

@@ -200,6 +200,12 @@ class PolicyEngine:
             for value in values:
                 host = _extract_host(str(value))
                 if not host:
+                    # A value that names a target but cannot be read is not a value to skip:
+                    # skipping it would fail open on the one check that keeps a tool inside
+                    # the engagement's scope.
+                    text = str(value).strip()
+                    if "://" in text:
+                        errors.append(f"Target {text[:120]} is not a readable URL.")
                     continue
                 if host in self.scope.denied_hosts:
                     errors.append(f"Target {host} is explicitly denied.")
@@ -509,10 +515,22 @@ def _tool_needs_gate_for_mode(tool: ToolSpec, mode: str) -> bool:
 
 
 def _extract_host(value: str) -> str | None:
+    """The host of a target value, or None when it cannot be read.
+
+    ``urlparse`` raises ``ValueError("Invalid IPv6 URL")`` on a malformed address form --
+    measured on the second acceptance run, where a ``kali_bash_exec`` call carrying one
+    failed the whole tool call with ``ValueError`` instead of being refused with a name.  A
+    target the platform cannot read is a target it cannot authorise, and the caller says so;
+    nothing here may raise.
+    """
+
     if "FUZZ" in value:
         value = value.replace("FUZZ", "")
     if "://" in value:
-        parsed = urlparse(value)
+        try:
+            parsed = urlparse(value)
+        except ValueError:
+            return None
         return parsed.hostname
     if "/" in value:
         # CIDR targets are only allowed when the scope explicitly allows subnet targets.

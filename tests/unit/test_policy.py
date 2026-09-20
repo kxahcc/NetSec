@@ -323,3 +323,27 @@ def test_target_shell_impact_follows_manual_and_open_modes() -> None:
     assert gated.decision == "require_confirmation"
     assert allowed.decision == "allow"
     assert open_mode.decision == "allow"
+
+
+def test_a_malformed_url_target_is_refused_not_raised() -> None:
+    """`ValueError: Invalid IPv6 URL` must be a named refusal, not a crashed tool call.
+
+    Measured on the second acceptance run: a `kali_bash_exec` call carrying a target that
+    `urlparse` cannot read failed the whole call with `ValueError` -- and the scope check that
+    ran into it was the one check that keeps a tool inside the engagement.
+    """
+
+    from agent.core.policy import _extract_host
+
+    assert _extract_host("http://::1/x") is None
+    assert _extract_host("http://[::1/x") is None
+    assert _extract_host("http://[::1]/x") == "::1"
+
+    policy = PolicyEngine(Scope(allowed_hosts=("192.168.78.130",)), mode="safe_mode")
+    decision = policy.evaluate(
+        _tool("nmap_service_scan"),
+        ToolCall(tool_id="nmap_service_scan", arguments={"target": "http://::1/x"}),
+    )
+
+    assert decision.decision == "block"
+    assert "not a readable URL" in decision.reasons[0]

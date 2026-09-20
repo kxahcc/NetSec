@@ -87,8 +87,8 @@ def summarize_dialect(events: Iterable[Any]) -> dict[str, Any]:
     events = tuple(events or ())
     rows = list(_iter_rows(events))
     # A row the ledger does not read as a judgement is not an unreadable judgement.  The
-    # workers write observations into the same list ("Live HTTP service with DVWA v1.10 on
-    # Apache 2.4.25/PHP", shape + evidence refs, no verdict) -- the ledger skips them by the
+    # workers write observations into the same list (a live-service statement with its shape
+    # and evidence refs, no verdict) -- the ledger skips them by the
     # `is_judgement` rule, and this reading counted them illegal because they carry no id or
     # status: measured on the second acceptance run, 82 of 97 "illegal" rows were exactly
     # that shape.  One predicate for both readers keeps "we could not read it" apart from
@@ -201,8 +201,8 @@ def summarize_dialect(events: Iterable[Any]) -> dict[str, Any]:
         illegal = False
         _class_value(row)
         # A row that states no verdict *and* claims no class is an observation the producer
-        # wrote into the judgements list ("Live HTTP service with DVWA v1.10 on Apache
-        # 2.4.25/PHP", shape + evidence refs).  Its fields are still counted, but a missing
+        # wrote into the judgements list (a live-service statement with shape and evidence
+        # refs).  Its fields are still counted, but a missing
         # id/status does not make it an unreadable verdict -- measured on the second
         # acceptance run, 82 of 97 "illegal" rows were exactly that shape.  A row that does
         # claim a class and states no verdict stays illegal: that one really is a finding
