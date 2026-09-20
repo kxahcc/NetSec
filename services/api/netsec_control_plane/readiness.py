@@ -35,6 +35,12 @@ READINESS_REMEDIATION_CODES: tuple[str, ...] = (
     "readiness_configure_database_url",
     "readiness_keep_knowledge_schema_migrated",
     "readiness_rerun_knowledge_schema_init",
+    "readiness_install_tools_then_preflight",
+    "readiness_feed_deferred_workers",
+    "readiness_collect_proof_or_downgrade",
+    "readiness_resolve_operator_gate",
+    "readiness_materialize_tasks_or_approve_assets",
+    "readiness_review_worker_pool_decision",
 )
 
 import shutil
@@ -814,16 +820,16 @@ def _dispatch_decision_remediation(decision: dict[str, Any]) -> str:
     categories = set(_string_list(decision.get("blocker_categories")))
     lanes = _string_list(decision.get("deferred_lanes"))
     if missing:
-        return "Install/configure missing native Kali tools, then rerun Worker Pool service preflight or a safe Worker Pool tick."
+        return "readiness_install_tools_then_preflight"
     if "knowledge_skill" in categories or any(lane.startswith(("knowledge:", "skill:")) for lane in lanes):
-        return "Update Knowledge/Skill sources, rebuild retrieval, approve matching Skills, then retry the deferred worker."
+        return "readiness_feed_deferred_workers"
     if "evidence_gap" in categories:
-        return "Open Evidence Explorer, collect target-bound proof, or downgrade the claim before retrying."
+        return "readiness_collect_proof_or_downgrade"
     if "operator_gate" in categories:
-        return "Resolve the operator gate in the Web console; keep Host/RCE/L4/L5 on explicit Human Gate paths."
+        return "readiness_resolve_operator_gate"
     if str(decision.get("severity") or "") == "idle":
-        return "Materialize safe runtime tasks or approve Stage 1 assets before expecting Worker Pool progress."
-    return str(decision.get("next_action") or "Review latest Worker Pool decision before continuing.")
+        return "readiness_materialize_tasks_or_approve_assets"
+    return str(decision.get("next_action") or "readiness_review_worker_pool_decision")
 
 
 def _dispatch_decision_metadata(decision: dict[str, Any]) -> dict[str, Any]:

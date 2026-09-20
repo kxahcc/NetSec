@@ -80,6 +80,25 @@ for (const value of readinessLiterals) {
 }
 
 /**
+ * The dispatch-decision helper returns the value its caller records as `remediation`, so its
+ * literals are the same output point -- a return statement is not less of a producer than a
+ * keyword argument (that gap is exactly how one sentence survived the first pass).
+ */
+const helperStart = readiness.indexOf("def _dispatch_decision_remediation(");
+const helperEnd = readiness.indexOf("\ndef ", helperStart + 1);
+const helperBody =
+  helperStart < 0 ? "" : readiness.slice(helperStart, helperEnd < 0 ? readiness.length : helperEnd);
+if (!helperBody) {
+  failures.push("_dispatch_decision_remediation was not found in readiness.py");
+}
+for (const match of helperBody.matchAll(/return\s+(?:str\([^)]*\)\s*or\s+)?"([^"]*)"/g)) {
+  const value = match[1];
+  if (!readinessCodes?.has(value)) {
+    failures.push(`the dispatch decision returns ${JSON.stringify(value)}, which is not declared`);
+  }
+}
+
+/**
  * The literals *this* producer appends, so a sentence cannot slip back in.  Scoped to the
  * one function: other producers in the same module append sentences on purpose (a repair
  * hint the operator reads in the failure card), and a whole-file scan would report them.
