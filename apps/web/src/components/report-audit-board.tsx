@@ -302,11 +302,11 @@ function auditObjectList(
 }
 
 /**
- * A readiness item's `remediation` is a code the console phrases.
+ * A readiness item's `summary` and `remediation` are codes the console phrases.
  *
- * The deployment checks publish codes (`readiness_install_web_tools`) and the words live in the
- * settings vocabulary; the audit list shows the reader's language instead of the code (ledger
- * C.150, domain D2).
+ * The deployment checks publish codes (`readiness_install_web_tools`,
+ * `readiness_runner_online_counts:2/3`) and the words live in the settings vocabulary; the audit
+ * list shows the reader's language instead of the code (ledger C.150, domain D2).
  */
 function readinessPhrased(
   item: Record<string, unknown>,
@@ -314,11 +314,13 @@ function readinessPhrased(
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
 ): Record<string, unknown> {
   if (sectionId !== "readiness") return item;
-  const remediation = String(item.remediation ?? "").trim();
-  const phrased = remediation ? settingsActionLabel(remediation, L) : "";
-  return phrased === remediation && !/^[a-z][a-z0-9_]*$/.test(remediation)
-    ? item
-    : { ...item, remediation: phrased };
+  const phrased: Record<string, unknown> = { ...item };
+  for (const field of ["summary", "remediation"] as const) {
+    const raw = String(item[field] ?? "").trim();
+    if (!raw) continue;
+    phrased[field] = settingsActionLabel(raw, L);
+  }
+  return phrased;
 }
 
 function auditFieldLabel(key: string): string {

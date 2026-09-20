@@ -45,22 +45,39 @@ function declaredCodes() {
  * Its `remediation="..."` values are the other producer this table serves: deployment advice
  * about the platform itself, shown in the readiness and audit surfaces.
  */
-function readinessDeclaredCodes() {
-  const start = readiness.indexOf("READINESS_REMEDIATION_CODES");
+function readinessDeclaredCodes(constName) {
+  const start = readiness.indexOf(constName);
   if (start < 0) return null;
   const end = readiness.indexOf(")", readiness.indexOf("= (", start));
   const block = readiness.slice(start, end < 0 ? readiness.length : end);
-  return new Set([...block.matchAll(/"([a-z0-9_]+)"/g)].map((match) => match[1]));
+  const declared = [...block.matchAll(/"([a-z0-9_]+)"/g)].map((match) => match[1]);
+  // One code, one entry: a tuple listed twice hides behind the set this builds.
+  const seen = new Set();
+  for (const code of declared) {
+    if (seen.has(code)) failures.push(`readiness.py declares ${code} twice in ${constName}`);
+    seen.add(code);
+  }
+  return seen;
 }
 
 const systemCodes = declaredCodes();
-const readinessCodes = readinessDeclaredCodes();
-const codes = new Set([...(systemCodes ?? []), ...(readinessCodes ?? [])]);
+const readinessCodes = readinessDeclaredCodes("READINESS_REMEDIATION_CODES");
+const readinessSummaryCodes = readinessDeclaredCodes("READINESS_SUMMARY_CODES");
+const codes = new Set([
+  ...(systemCodes ?? []),
+  ...(readinessCodes ?? []),
+  ...(readinessSummaryCodes ?? []),
+]);
 if (!systemCodes || systemCodes.size === 0) {
   failures.push("app_helpers.py declares no SYSTEM_STATUS_ACTION_CODES");
 }
 if (!readinessCodes || readinessCodes.size === 0) {
   failures.push("readiness.py declares no READINESS_REMEDIATION_CODES");
+}
+if (!readinessSummaryCodes || readinessSummaryCodes.size === 0) {
+  // The summary half is written positionally, so its *values* are checked by
+  // tests/guard/test_the_readiness_strings_are_codes.py; here the declaration is what counts.
+  failures.push("readiness.py declares no READINESS_SUMMARY_CODES");
 }
 
 /** Every `remediation="..."` literal readiness.py writes must be one of its declared codes. */

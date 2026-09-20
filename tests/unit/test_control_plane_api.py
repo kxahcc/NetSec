@@ -5350,7 +5350,10 @@ def test_control_plane_api_creates_agent_action_from_blocked_runtime_worker_repo
     assert readiness.status_code == 200
     assert readiness.json()["metrics"]["open_agent_action_count"] == 1
     assert readiness.json()["metrics"]["open_runtime_worker_action_count"] == 1
-    assert any("open Agent Action" in item for item in readiness.json()["warnings"])
+    # The warning is a code the console phrases now, not a sentence the platform wrote.
+    assert any(
+        item.startswith("readiness_agent_actions") for item in readiness.json()["warnings"]
+    )
 
 
 def test_control_plane_api_classifies_nested_worker_file_error_as_local_environment() -> None:

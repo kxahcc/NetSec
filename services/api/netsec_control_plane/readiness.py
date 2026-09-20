@@ -35,12 +35,55 @@ READINESS_REMEDIATION_CODES: tuple[str, ...] = (
     "readiness_configure_database_url",
     "readiness_keep_knowledge_schema_migrated",
     "readiness_rerun_knowledge_schema_init",
-    "readiness_install_tools_then_preflight",
-    "readiness_feed_deferred_workers",
     "readiness_collect_proof_or_downgrade",
     "readiness_resolve_operator_gate",
     "readiness_materialize_tasks_or_approve_assets",
     "readiness_review_worker_pool_decision",
+)
+
+#: The `summary` codes for the same checks: what each check observed, in the reader's language.
+#: `tests/guard/test_the_readiness_strings_are_codes.py` reads them positionally (the summary is
+#: `_check`'s fourth argument) and requires every one of them to be declared here.
+READINESS_SUMMARY_CODES: tuple[str, ...] = (
+    "readiness_bind_with_auth",
+    "readiness_bind_without_auth",
+    "readiness_sql_store_configured",
+    "readiness_in_memory_store",
+    "readiness_role_profiles_ready",
+    "readiness_role_profiles_unavailable",
+    "readiness_scope_snapshot",
+    "readiness_asset_counts",
+    "readiness_stage2_ready_counts",
+    "readiness_stage2_targets_ready",
+    "readiness_stage2_requires_assets_and_model",
+    "readiness_knowledge_sources",
+    "readiness_reranker_available",
+    "readiness_reranker_unavailable",
+    "readiness_skill_counts",
+    "readiness_skill_drafts",
+    "readiness_agent_actions",
+    "readiness_no_open_actions",
+    "readiness_worker_actions_open",
+    "readiness_no_worker_actions",
+    "readiness_runners_reported",
+    "readiness_no_runner_heartbeat",
+    "readiness_runner_online_counts",
+    "readiness_runner_errors",
+    "readiness_no_runner_errors",
+    "readiness_missing_tools",
+    "readiness_no_missing_tools",
+    "readiness_deferred_lanes",
+    "readiness_no_deferred_lanes",
+    "readiness_evidence_refs",
+    "readiness_host_runs",
+    "readiness_unsynced_host_runs",
+    "readiness_all_host_runs_synced",
+    "readiness_knowledge_schema_not_initialized",
+    "readiness_knowledge_schema_unavailable",
+    "readiness_no_dispatch_decision_yet",
+    "readiness_historical_event_without_decision",
+    "readiness_checks_summary",
+    "readiness_knowledge_schema_available",
 )
 
 import shutil
@@ -197,8 +240,7 @@ def build_readiness_summary(
                     "Loopback/auth bind policy",
                     "ok" if safe_bind else "blocked",
                     (
-                        f"API is bound to {settings.host}:{settings.port}; auth is "
-                        f"{'enabled' if settings.auth_enabled else 'disabled'}."
+                        (f"readiness_bind_with_auth:{settings.host}:{settings.port}" if settings.auth_enabled else f"readiness_bind_without_auth:{settings.host}:{settings.port}")
                     ),
                     remediation="readiness_bind_loopback_or_auth",
                     metadata={
@@ -212,9 +254,9 @@ def build_readiness_summary(
                     "Control-plane persistence",
                     "ok" if settings.database_url else "warn",
                     (
-                        "Persistent SQL store is configured."
+                        "readiness_sql_store_configured"
                         if settings.database_url
-                        else "In-memory store is active; restart recovery needs a database URL."
+                        else "readiness_in_memory_store"
                     ),
                     remediation=(
                         "readiness_dev_sqlite_for_alpha"
@@ -251,9 +293,9 @@ def build_readiness_summary(
                     "Role model profiles",
                     "ok" if role_profiles and role_ready_count == role_count else ("warn" if role_profiles else "pending"),
                     (
-                        f"{role_ready_count}/{role_count} role model profile(s) have a configured primary or fallback route."
+                        f"readiness_role_profiles_ready:{role_ready_count}/{role_count}"
                         if role_profiles
-                        else "Role-level model profiles are not available in this readiness run."
+                        else "readiness_role_profiles_unavailable"
                     ),
                     remediation="readiness_configure_role_policies",
                     metadata={
@@ -342,14 +384,14 @@ def build_readiness_summary(
                     "scope_snapshot",
                     "Immutable scope snapshot",
                     "ok",
-                    f"Scope snapshot {engagement.scope_snapshot.snapshot_id} protects {len(engagement.scope_snapshot.allowed_roots)} allowed root(s).",
+                    f"readiness_scope_snapshot:{engagement.scope_snapshot.snapshot_id}|{len(engagement.scope_snapshot.allowed_roots)}",
                     metadata={"risk_mode": engagement.scope_snapshot.risk_mode.value},
                 ),
                 _check(
                     "asset_inventory",
                     "Asset discovery and approval",
                     "ok" if approved_assets else ("pending" if assets else "pending"),
-                    f"{len(assets)} asset(s), {len(candidate_assets)} candidate, {len(approved_assets)} approved.",
+                    f"readiness_asset_counts:{len(assets)}|{len(candidate_assets)}|{len(approved_assets)}",
                     remediation="readiness_run_discovery_then_approve",
                 ),
                 _check(
@@ -357,8 +399,7 @@ def build_readiness_summary(
                     "Web/domain surface coverage",
                     "ok" if approved_assessed else ("pending" if approved_assets else "pending"),
                     (
-                        f"{len(approved_assessed)} approved asset(s) are Stage2-ready; "
-                        f"{len(approved_unassessed)} approved Web/domain asset(s) still need Stage 1 assessment."
+                        f"readiness_stage2_ready_counts:{len(approved_assessed)}|{len(approved_unassessed)}"
                     ),
                     remediation="readiness_probe_web_surface_or_host_review",
                     metadata={
@@ -371,9 +412,9 @@ def build_readiness_summary(
                     "Stage 2 handoff readiness",
                     "ok" if approved_assessed and model_configured else "pending",
                     (
-                        "Approved Stage2-ready targets can prepare Host Agent runs."
+                        "readiness_stage2_targets_ready"
                         if approved_assessed and model_configured
-                        else "Stage 2 requires approved Stage2-ready assets and model provider readiness."
+                        else "readiness_stage2_requires_assets_and_model"
                     ),
                     remediation="readiness_preview_handoff_before_host",
                 ),
@@ -387,7 +428,7 @@ def build_readiness_summary(
                     "knowledge_sources",
                     "Knowledge catalog",
                     "ok" if knowledge_source_count else "warn",
-                    f"{knowledge_source_count} active or managed knowledge source(s) are visible to the gateway.",
+                    f"readiness_knowledge_sources:{knowledge_source_count}",
                     remediation="readiness_import_knowledge_sources",
                     metadata={"knowledge_source_count": knowledge_source_count},
                 ),
@@ -404,9 +445,9 @@ def build_readiness_summary(
                     "Local hybrid retrieval dependency",
                     "ok" if hybrid_retrieval_ready else "warn",
                     (
-                        "scikit-learn is available for TF-IDF semantic rerank."
+                        "readiness_reranker_available"
                         if hybrid_retrieval_ready
-                        else "scikit-learn is not importable; Knowledge Gateway falls back to lexical/metadata ranking."
+                        else "readiness_reranker_unavailable"
                     ),
                     remediation="readiness_install_requirements",
                     metadata={"package": "sklearn", "available": hybrid_retrieval_ready},
@@ -415,7 +456,7 @@ def build_readiness_summary(
                     "approved_skills",
                     "Approved Skill registry",
                     "ok" if approved_skill_count else "pending",
-                    f"{approved_skill_count} approved Skill(s), {skill_draft_count} draft(s).",
+                    f"readiness_skill_counts:{approved_skill_count}|{skill_draft_count}",
                     remediation="readiness_generate_and_approve_skills",
                     metadata={
                         "approved_skill_count": approved_skill_count,
@@ -426,7 +467,7 @@ def build_readiness_summary(
                     "skill_drafts",
                     "Skill draft pipeline",
                     "ok" if skill_draft_count else "pending",
-                    f"{skill_draft_count} Skill draft(s) are awaiting or available for review.",
+                    f"readiness_skill_drafts:{skill_draft_count}",
                     remediation="readiness_run_real_probes_then_review_skills",
                 ),
             ),
@@ -440,10 +481,9 @@ def build_readiness_summary(
                     "Open repair, approval and retry actions",
                     "warn" if open_agent_actions else "ok",
                     (
-                        f"{len(open_agent_actions)} open Agent Action candidate(s): "
-                        f"{len(awaiting_user_actions)} awaiting user, {len(ready_retry_actions)} ready for retry."
+                        f"readiness_agent_actions:{len(open_agent_actions)}|{len(awaiting_user_actions)}|{len(ready_retry_actions)}"
                         if open_agent_actions
-                        else "No open Agent Action candidates are currently blocking the operator workflow."
+                        else "readiness_no_open_actions"
                     ),
                     remediation="readiness_open_agent_actions",
                     metadata={
@@ -457,9 +497,9 @@ def build_readiness_summary(
                     "Runtime worker blocker actions",
                     "warn" if open_runtime_worker_actions else "ok",
                     (
-                        f"{len(open_runtime_worker_actions)} runtime worker action(s) remain open."
+                        f"readiness_worker_actions_open:{len(open_runtime_worker_actions)}"
                         if open_runtime_worker_actions
-                        else "No runtime worker report is currently projected into an open action."
+                        else "readiness_no_worker_actions"
                     ),
                     remediation="readiness_resolve_worker_blockers",
                     metadata={
@@ -478,9 +518,9 @@ def build_readiness_summary(
                     "External runner heartbeat visibility",
                     "ok" if worker_pool_runners["runner_count"] else "pending",
                     (
-                        f"{worker_pool_runners['runner_count']} worker-pool runner(s) have reported heartbeat events."
+                        f"readiness_runners_reported:{worker_pool_runners['runner_count']}"
                         if worker_pool_runners["runner_count"]
-                        else "No external worker-pool runner heartbeat has been observed yet."
+                        else "readiness_no_runner_heartbeat"
                     ),
                     remediation=(
                         "readiness_start_worker_pool_runner"
@@ -494,8 +534,7 @@ def build_readiness_summary(
                     if worker_pool_runners["online_runner_count"]
                     else ("warn" if worker_pool_runners["runner_count"] else "pending"),
                     (
-                        f"{worker_pool_runners['online_runner_count']} online runner(s), "
-                        f"{worker_pool_runners['stale_runner_count']} stale/stopped runner(s)."
+                        f"readiness_runner_online_counts:{worker_pool_runners['online_runner_count']}|{worker_pool_runners['stale_runner_count']}"
                     ),
                     remediation="readiness_restart_worker_pool_runner",
                     metadata={
@@ -508,9 +547,9 @@ def build_readiness_summary(
                     "Runner error state",
                     "warn" if worker_pool_runners["error_runner_count"] else "ok",
                     (
-                        f"{worker_pool_runners['error_runner_count']} runner(s) reported error status."
+                        f"readiness_runner_errors:{worker_pool_runners['error_runner_count']}"
                         if worker_pool_runners["error_runner_count"]
-                        else "No runner heartbeat currently reports error status."
+                        else "readiness_no_runner_errors"
                     ),
                     remediation="readiness_inspect_runner_journal",
                     metadata={"error_runner_ids": worker_pool_runners["error_runner_ids"]},
@@ -534,10 +573,9 @@ def build_readiness_summary(
                     "Dispatch Tool Runtime repair cues",
                     "warn" if latest_dispatch_decision["missing_required_tool_ids"] else "ok",
                     (
-                        f"{len(latest_dispatch_decision['missing_required_tool_ids'])} missing tool(s) were observed in the latest dispatch context: "
-                        f"{', '.join(latest_dispatch_decision['missing_required_tool_ids'][:8])}."
+                        f"readiness_missing_tools:{len(latest_dispatch_decision['missing_required_tool_ids'])}|{', '.join(latest_dispatch_decision['missing_required_tool_ids'][:8])}"
                         if latest_dispatch_decision["missing_required_tool_ids"]
-                        else "Latest dispatch decision does not report missing required Tool Runtime tools."
+                        else "readiness_no_missing_tools"
                     ),
                     remediation="readiness_install_tools_then_preflight",
                     metadata={
@@ -550,10 +588,9 @@ def build_readiness_summary(
                     "Dispatch Knowledge/Skill/Evidence context lanes",
                     "warn" if latest_dispatch_decision["deferred_lanes"] else "ok",
                     (
-                        f"{len(latest_dispatch_decision['deferred_lanes'])} context lane(s) need review: "
-                        f"{', '.join(latest_dispatch_decision['deferred_lanes'][:8])}."
+                        f"readiness_deferred_lanes:{len(latest_dispatch_decision['deferred_lanes'])}|{', '.join(latest_dispatch_decision['deferred_lanes'][:8])}"
                         if latest_dispatch_decision["deferred_lanes"]
-                        else "Latest dispatch decision does not report deferred Knowledge/Skill/conversation lanes."
+                        else "readiness_no_deferred_lanes"
                     ),
                     remediation="readiness_feed_deferred_workers",
                     metadata={
@@ -572,7 +609,7 @@ def build_readiness_summary(
                     "evidence_refs",
                     "Target-bound evidence refs",
                     "ok" if evidence_ref_count + host_evidence_ref_count else "pending",
-                    f"{evidence_ref_count} Stage 1 evidence ref(s), {host_evidence_ref_count} synced Host evidence ref(s).",
+                    f"readiness_evidence_refs:{evidence_ref_count}|{host_evidence_ref_count}",
                     remediation="readiness_prefer_real_probes",
                 ),
                 _check(
@@ -580,8 +617,7 @@ def build_readiness_summary(
                     "Host run recovery surface",
                     "ok" if syncs else ("pending" if host_runs else "pending"),
                     (
-                        f"{len(host_runs)} Host run(s), {len(prepared_runs)} prepared, {len(running_runs)} running, "
-                        f"{len(syncs)} evidence sync package(s)."
+                        f"readiness_host_runs:{len(host_runs)}|{len(prepared_runs)}|{len(running_runs)}|{len(syncs)}"
                     ),
                     remediation="readiness_sync_evidence_before_resume",
                     metadata={"completed_unsynced_run_count": len(completed_unsynced_runs)},
@@ -591,9 +627,9 @@ def build_readiness_summary(
                     "Completed Host evidence sync gap",
                     "warn" if completed_unsynced_runs else "ok",
                     (
-                        f"{len(completed_unsynced_runs)} completed Host run(s) do not have a synced evidence package."
+                        f"readiness_unsynced_host_runs:{len(completed_unsynced_runs)}"
                         if completed_unsynced_runs
-                        else "No completed Host run is missing a synced evidence package."
+                        else "readiness_all_host_runs_synced"
                     ),
                     remediation="readiness_sync_evidence_or_audit",
                 ),
@@ -740,7 +776,7 @@ def _latest_runtime_dispatch_decision(events: tuple[AgentEvent, ...]) -> dict[st
         return _normalize_dispatch_decision(
             {
                 "severity": "idle",
-                "summary": f"Historical {event.event_type} event has no structured dispatch decision.",
+                "summary": f"readiness_historical_event_without_decision:{event.event_type}",
                 "next_action": "run_new_dispatch",
                 "stop_reason_hint": str(payload.get("stop_reason") or "historical_event_without_decision"),
             },
@@ -749,7 +785,7 @@ def _latest_runtime_dispatch_decision(events: tuple[AgentEvent, ...]) -> dict[st
     return _normalize_dispatch_decision(
         {
             "severity": "idle",
-            "summary": "No Worker Pool dispatch decision has been recorded yet.",
+            "summary": "readiness_no_dispatch_decision_yet",
             "next_action": "materialize_plan_and_tick",
             "stop_reason_hint": "no_dispatch_decision",
         },
@@ -932,7 +968,7 @@ def _category(category_id: str, title: str, checks: tuple[ReadinessCheck, ...]) 
         category_id=category_id,
         title=title,
         status=status,
-        summary=f"{ok_count}/{len(checks)} check(s) are ok.",
+        summary=f"readiness_checks_summary:{ok_count}/{len(checks)}",
         checks=checks,
     )
 
@@ -1057,7 +1093,7 @@ def _knowledge_schema_status(knowledge_schema_status: dict[str, Any] | None) -> 
     if not knowledge_schema_status:
         return {
             "status": "pending",
-            "summary": "SQL-backed Knowledge schema is not initialized in this run; the file-backed catalog remains active.",
+            "summary": "readiness_knowledge_schema_not_initialized",
             "remediation": "readiness_configure_database_url",
             "metadata": {"configured": False},
         }
@@ -1071,11 +1107,10 @@ def _knowledge_schema_status(knowledge_schema_status: dict[str, Any] | None) -> 
     status = "ok" if schema_version == KNOWLEDGE_SQL_SCHEMA_VERSION and configured else "warn"
     summary = (
         (
-            f"SQL-backed Knowledge schema {schema_version or 'unknown'} is available with {len(tables)} table(s); "
-            f"{index_run_count} index run(s) recorded."
+            f"readiness_knowledge_schema_available:{schema_version or 'unknown'}|{len(tables)}|{index_run_count}"
         )
         if configured
-        else "SQL-backed Knowledge schema metadata is unavailable."
+        else "readiness_knowledge_schema_unavailable"
     )
     remediation = (
         "readiness_keep_knowledge_schema_migrated"
