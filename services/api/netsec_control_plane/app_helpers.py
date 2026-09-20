@@ -15063,6 +15063,82 @@ def _build_llm_obligation_verdict_from_model_config(
     return decide
 
 
+#: How much of one recorded observation the judge reads, per free-text field.  The block used
+#: to be ``json.dumps(entry)[:4000]``: cutting the *serialised* text can hand the model
+#: malformed JSON, and a readback longer than the cut simply stopped with nothing saying so
+#: (measured 2026-09-20 -- the same "platform said one thing, delivered another" family as the
+#: report body, the skill body and the tool-result projection).
+_JUDGE_OBSERVATION_FIELD_CHARS = 1200
+#: How much of the observation block the judge reads in total; entries are dropped by name
+#: when this bites, never silently.
+_JUDGE_OBSERVATION_BUDGET_CHARS = 24000
+#: Lists inside one observation are projected, and the projection says how long the list was.
+_JUDGE_OBSERVATION_LIST_ITEMS = 8
+
+
+def _judge_experiment_digest(
+    entry: Mapping[str, Any],
+    *,
+    _path: str = "",
+    _cut: dict[str, int] | None = None,
+    _lists: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    """One recorded experiment for the judge: bounded field by field, honest about the bound.
+
+    The shape is preserved (``plan`` / ``observation`` / ``evidence_ref``), the JSON stays valid,
+    and every value that was cut is collected with its true length so the caller can say so.
+    Nothing is summarised or rephrased: the judge sees what the run recorded.
+    """
+
+    cut = {} if _cut is None else _cut
+    lists = {} if _lists is None else _lists
+    digest: dict[str, Any] = {}
+    for key, value in (entry or {}).items():
+        name = f"{_path}.{key}" if _path else str(key)
+        if isinstance(value, Mapping):
+            digest[str(key)] = _judge_experiment_digest(
+                value, _path=name, _cut=cut, _lists=lists
+            )
+        elif isinstance(value, (list, tuple)):
+            items = [
+                _judge_experiment_digest(item, _path=f"{name}[]", _cut=cut, _lists=lists)
+                if isinstance(item, Mapping)
+                else item
+                for item in list(value)[: _JUDGE_OBSERVATION_LIST_ITEMS]
+            ]
+            digest[str(key)] = items
+            if len(value) > len(items):
+                lists[name] = len(value)
+        elif isinstance(value, str) and len(value) > _JUDGE_OBSERVATION_FIELD_CHARS:
+            digest[str(key)] = value[: _JUDGE_OBSERVATION_FIELD_CHARS]
+            cut[name] = len(value)
+        else:
+            digest[str(key)] = value
+    return digest
+
+
+def _judge_experiment_block(entry: Mapping[str, Any]) -> dict[str, Any]:
+    """The digest plus, when anything was cut, the names of what was cut and where to read it."""
+
+    cut: dict[str, int] = {}
+    lists: dict[str, int] = {}
+    digest = _judge_experiment_digest(entry, _cut=cut, _lists=lists)
+    if not cut and not lists:
+        return digest
+    reference = str((entry or {}).get("evidence_ref") or "").strip()
+    digest["truncated_fields"] = cut
+    digest["truncated_lists"] = lists
+    digest["full_reading"] = reference or "the run's own record (run_history_search)"
+    digest["truncated_note"] = (
+        f"Free text above is cut to {_JUDGE_OBSERVATION_FIELD_CHARS} characters per field and "
+        "lists to "
+        f"{_JUDGE_OBSERVATION_LIST_ITEMS} items; the recorded lengths are in "
+        "truncated_fields/truncated_lists. Read the whole reading from full_reading before "
+        "deciding on an effect the cut could hide."
+    )
+    return digest
+
+
 def obligation_verdict_prompt(
     *,
     unit: str,
@@ -15092,9 +15168,38 @@ def obligation_verdict_prompt(
         "observations already recorded for this obligation:",
     ]
     if experiments:
-        for entry in experiments:
+        budget = _JUDGE_OBSERVATION_BUDGET_CHARS
+        # Newest first, but never drop an entry that carries the evidence reference a verdict
+        # could cite: the decisive reading is older than the chatter on most obligations
+        # (r25's accepted login evidence was recorded before a dozen inconclusive probes).
+        ordered = sorted(
+            range(len(experiments)),
+            key=lambda index: (
+                0 if str((experiments[index] or {}).get("evidence_ref") or "").strip() else 1,
+                -index,
+            ),
+        )
+        shown: list[int] = []
+        encoded: dict[int, str] = {}
+        for index in ordered:
+            digest = _judge_experiment_block(experiments[index])
+            text = json.dumps(digest, ensure_ascii=False, sort_keys=True, default=str)
+            if shown and budget - len(text) < 0:
+                continue
+            shown.append(index)
+            encoded[index] = text
+            budget -= len(text)
+        omitted = sorted(index for index in range(len(experiments)) if index not in encoded)
+        for index in sorted(shown):
+            parts.append(encoded[index])
+        if omitted:
             parts.append(
-                json.dumps(entry, ensure_ascii=False, sort_keys=True, default=str)[:4000]
+                "… "
+                + f"{len(omitted)} older observation(s) omitted to keep this prompt bounded: "
+                + ", ".join(f"#{index + 1}" for index in omitted)
+                + ". They are in the run's record -- read them with run_history_search or the "
+                "evidence references you already hold -- before deciding, instead of judging "
+                "from the part you can see."
             )
     else:
         parts.append("(none -- nothing has been tried on this unit yet)")
