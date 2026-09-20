@@ -92,3 +92,19 @@ def test_the_published_suggestion_carries_no_platform_prose() -> None:
         for value in plan.values():
             text = str(value)
             assert not any("\u4e00" <= char <= "\u9fff" for char in text), (class_token, text)
+
+
+def test_a_suggested_plan_never_invents_a_gate() -> None:
+    """A candidate path must not claim a gate the run is not under.
+
+    The template used to carry ``"gate": "manual_review"`` for every class, so an operator
+    reading a project in 完全放开模式 saw 「人工审核模式」 on every candidate path -- a platform
+    constant standing where the run's own mode (and the model's plan, when it made one) belongs.
+    The gate column is now empty unless the mapping agent recorded one for that unit.
+    """
+
+    for class_token in _CLASS_VALIDATION_CANDIDATES:
+        plan = _validation_plan_for_finding(_finding(class_token)) or {}
+        assert not str(plan.get("gate") or "").strip(), (
+            f"{class_token}: the platform invented a gate {plan.get('gate')!r}"
+        )

@@ -1449,7 +1449,6 @@ def _validation_plan_for_finding(finding: CandidateFinding) -> dict[str, Any] | 
     base: dict[str, Any] = {
         "channel_type": channel or category,
         "phase": "l3_validation",
-        "gate": "manual_review",
     }
     if channel in {"sqli"} or category in {"sqli"}:
         return {
