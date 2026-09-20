@@ -564,7 +564,7 @@ const DICTIONARY: Record<Locale, Record<string, string>> = {
     "knowledge.documents.purgeReplicaPending": "来源已从主索引移除，但外部副本清理仍需在后端恢复后再次重建索引",
     "knowledge.documents.purgeFailed": "来源移除失败",
     "knowledge.documents.orphansTitle": "待接管来源",
-    "knowledge.documents.orphansDescription": "这些运行时来源可被检索，但不在当前文档生命周期数据库中。可将保留原文或现有 Markdown 快照接管为正式文档，也可确认后清理。",
+    "knowledge.documents.orphansDescription": "这些运行时来源可被检索，但不在当前文档生命周期数据库中。可将保留的原文或现有 Markdown 快照接管为正式文档，也可确认后清理。",
     "knowledge.documents.orphanMode": "接管依据",
     "knowledge.documents.orphanMode.raw_object": "保留的原始对象",
     "knowledge.documents.orphanMode.markdown_snapshot": "现有 Markdown 快照",
