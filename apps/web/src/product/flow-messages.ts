@@ -23,6 +23,7 @@ const RECOMMENDATION_KEYS: Record<string, string> = {
   run_passive_discovery_or_ingest_candidates: "flow.next.runPassiveDiscovery",
   wait_for_passive_discovery: "flow.next.waitForPassiveDiscovery",
   review_candidate_assets: "flow.next.reviewCandidateAssets",
+  confirm_root_scope: "flow.next.confirmRootScope",
   probe_unmeasured_assets: "flow.next.probeUnmeasuredAssets",
   review_web_candidates_and_choose_skills: "flow.next.reviewWebCandidates",
   preview_handoff_and_prepare_host_runs: "flow.next.previewHandoff",
@@ -30,6 +31,12 @@ const RECOMMENDATION_KEYS: Record<string, string> = {
   keep_prepared_host_missions: "flow.next.keepPreparedHostMissions",
   monitor_host_runs: "flow.next.monitorHostRuns",
   configure_model_provider: "flow.next.configureModelProvider",
+  // The flow's own `next_action` used to be an English sentence keyed by the node it stopped
+  // at; it publishes the node's code now (ledger C.150), and these are the four codes that
+  // only that field needs.
+  review_stage1_coverage: "flow.next.reviewStage1Coverage",
+  review_evidence_and_next_steps: "flow.next.reviewEvidence",
+  review_report_and_conformance: "flow.next.reviewReport",
 };
 
 /** The recommendation codes, for the shared next-action vocabulary (`nextActionLabel`). */

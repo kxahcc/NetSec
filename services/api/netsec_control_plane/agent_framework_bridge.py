@@ -286,7 +286,7 @@ def build_engagement_agent_framework_state(
         conversation_memory_refs=tuple(item.memory_id for item in memory.retained_items),
         context_cache_key=memory.cache.cache_key,
         blockers=blockers,
-        next_action=_next_action(current_node, blockers, assessment, host_runs),
+        next_action=_next_action_code(current_node, blockers, assessment, host_runs),
         metrics=metrics,
         metadata={
             "source": "control_plane_event_sourced_bridge",
@@ -4940,33 +4940,48 @@ def _derive_blockers(
     return tuple(blockers)
 
 
-def _next_action(
+def _next_action_code(
     current_node: str,
     blockers: tuple[str, ...],
     assessment: WebAssessmentRecord | None,
     host_runs: tuple[HostRunRecord, ...],
 ) -> str:
+    """The flow's next step, as a code the console phrases.
+
+    This used to return an English sentence ("Run passive discovery and ownership analysis,
+    then present discovered assets for review."), which travelled straight onto a Chinese
+    screen -- and the console kept a substring table to translate those sentences back, so one
+    fact had two implementations and a reworded sentence silently fell through to English
+    (ledger C.150).  `flow_state.recommended_actions` already publishes codes (C.53c) and the
+    console already names them (`product/flow-messages.ts`); this is the same field's other
+    half.  `tests/guard/test_the_flow_next_action_codes_are_named.py` fails when a code this
+    function can return is missing from that table.
+    """
+
     if blockers:
         if "approved_assets_missing_web_assessment_coverage" in blockers:
-            return "Probe approved Web/domain assets missing latest Web assessment coverage, or choose explicit IP/service targets for direct Host review."
+            # "approved assets have no fresh Web assessment" is work for the Web agent: probe
+            # them, or hand over explicit IP/service targets.
+            return "probe_unmeasured_assets"
     node_actions = {
-        "operator_intake": "Plan or commit an operator intake request, then discover candidate assets.",
-        "scope_confirmation": "Confirm the immutable root scope, risk mode and quotas.",
-        "asset_review": "Review candidate ownership and approve or reject every discovered asset.",
-        "web_asset_discovery": "Run passive discovery and ownership analysis, then present discovered assets for review.",
-        "web_surface_assessment": "Assess approved Web/API targets and calibrate coverage, evidence, Knowledge and Skill use.",
-        "stage1_summary": "Review the Stage 1 coverage summary and decide whether a Host handoff is justified.",
-        "evidence_judge": "Calibrate evidence levels, generate Skill drafts, and decide report/recovery next steps.",
+        "operator_intake": "run_passive_discovery_or_ingest_candidates",
+        "scope_confirmation": "confirm_root_scope",
+        "asset_review": "review_candidate_assets",
+        "web_asset_discovery": "run_passive_discovery_or_ingest_candidates",
+        "web_surface_assessment": "probe_unmeasured_assets",
+        "stage1_summary": "review_stage1_coverage",
+        "evidence_judge": "review_evidence_and_next_steps",
     }
     if current_node in node_actions:
         return node_actions[current_node]
     if current_node == "target_selection":
-        finding_count = len(assessment.candidate_findings) if assessment else 0
-        return f"Select Stage 2 targets after reviewing Web surface and {finding_count} candidate finding(s)."
+        return "preview_handoff_and_prepare_host_runs"
     if current_node == "host_pentest":
         running = [run.run_id for run in host_runs if run.status.value == "running"]
-        return "Monitor running Host run(s): " + ", ".join(running) if running else "Start or resume prepared Host Agent runs."
-    return "Review report, recovery state and remaining conformance gaps."
+        return "monitor_host_runs" if running else "prepare_direct_host_run"
+    return "review_report_and_conformance"
+
+
 
 
 def _metrics(
