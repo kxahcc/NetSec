@@ -704,9 +704,8 @@ export function nextActionLabel(value: string, L: (keyOrZh: string, params?: Rec
   if (normalized.includes("continue the session") && normalized.includes("operator")) {
     return L("generated.continueTheCurrentSessionWhenReadyOrForkItToExploreAn");
   }
-  if (normalized.includes("continue to l1 service recheck") && normalized.includes("host runtime")) {
-    return L("conversation.runtime.continueHostL1");
-  }
+  // ("continue to L1 service recheck …" used to be guessed here; the control plane publishes
+  // `continue_from_l1_service_recheck`, which the shared table above already phrases.)
   if (
     normalized.includes("host runtime is active") ||
     normalized.includes("follow the materialized langgraph node tasks") ||

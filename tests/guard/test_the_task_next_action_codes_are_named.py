@@ -41,6 +41,10 @@ UPDATE_PRODUCERS = (
         REPO_ROOT / "services" / "api" / "netsec_control_plane" / "agent_framework_bridge.py",
         "_task_specs_for_graph_node",
     ),
+    (
+        REPO_ROOT / "services" / "api" / "netsec_control_plane" / "app.py",
+        "_evaluate_host_stage_node",
+    ),
 )
 CONSOLE_TABLES = (
     REPO_ROOT / "apps" / "web" / "src" / "product" / "task-messages.ts",
@@ -132,6 +136,8 @@ def _update_field_codes(path: Path, function: str) -> list[str]:
 
     The lifecycle writers build ``{"next_action": ...}`` payloads, while the framework bridge
     passes ``next_action=...`` to the task-spec constructor.  Both are the same output point.
+    Only the constants that can *be* the value count: a conditional's branches do, its test
+    (``"manual_review" in state.risk_mode``) does not -- that is a comparison, not a next step.
     """
 
     tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -141,21 +147,36 @@ def _update_field_codes(path: Path, function: str) -> list[str]:
         codes: list[str] = []
         for child in ast.walk(node):
             if isinstance(child, ast.keyword) and child.arg == FIELD:
-                for literal in ast.walk(child.value):
-                    if isinstance(literal, ast.Constant) and isinstance(literal.value, str):
-                        if literal.value:
-                            codes.append(literal.value)
+                codes.extend(_value_constants(child.value))
             if not isinstance(child, ast.Dict):
                 continue
             for key, value in zip(child.keys, child.values, strict=False):
                 if not isinstance(key, ast.Constant) or key.value != FIELD:
                     continue
-                for literal in ast.walk(value):
-                    if isinstance(literal, ast.Constant) and isinstance(literal.value, str):
-                        if literal.value:
-                            codes.append(literal.value)
+                codes.extend(_value_constants(value))
         return codes
     raise AssertionError(f"{path.name}::{function} moved; update this guard with it")
+
+
+def _value_constants(node: ast.AST) -> list[str]:
+    """The string constants that can be the value: branches, not conditions."""
+
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value] if node.value else []
+    if isinstance(node, ast.IfExp):
+        return _value_constants(node.body) + _value_constants(node.orelse)
+    if isinstance(node, ast.BoolOp):
+        found: list[str] = []
+        for item in node.values:
+            found.extend(_value_constants(item))
+        return found
+    if isinstance(node, ast.JoinedStr):
+        return [
+            part.value
+            for part in node.values
+            if isinstance(part, ast.Constant) and isinstance(part.value, str) and part.value
+        ]
+    return []
 
 
 def _update_codes() -> set[str]:

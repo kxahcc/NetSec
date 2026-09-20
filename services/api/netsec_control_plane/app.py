@@ -16066,7 +16066,7 @@ def _evaluate_host_stage_node(
                 actor_id=actor_id,
                 status="completed",
                 summary=f"Host {node_id} coverage fan-out exceeded its convergence budget; downgrading coverage.",
-                next_action="Route to Host Evidence Judge and report at the downgraded evidence level.",
+                next_action="route_to_evidence_judge_downgraded",
                 blockers=("coverage_downgraded",),
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "coverage_downgraded": True, "fanout_stalled": True},
@@ -16081,7 +16081,7 @@ def _evaluate_host_stage_node(
             actor_id=actor_id,
             status="waiting_worker",
             summary=f"Host {node_id} is waiting for coverage fan-out subagents to reach a terminal state.",
-            next_action="Wait for all coverage-fanout subagents to report verdicts before continuing this Host node.",
+            next_action="wait_for_subagent_verdicts",
             metrics={**context_summary, "waiting_for_fanout_subagents": True},
             metadata={"awaiting_fanout_subagents": True},
             extra_events=(),
@@ -16116,7 +16116,7 @@ def _evaluate_host_stage_node(
             actor_id=actor_id,
             status="completed",
             summary=f"Host {node_id} stalled without observable progress; downgrading coverage.",
-            next_action="Route to Host Evidence Judge and report at the downgraded evidence level.",
+            next_action="route_to_evidence_judge_downgraded",
             blockers=("coverage_downgraded",),
             evidence_refs=stage_state.evidence_refs,
             metrics={**context_summary, "coverage_downgraded": True, "stalled_no_progress": True},
@@ -16142,7 +16142,7 @@ def _evaluate_host_stage_node(
             actor_id=actor_id,
             status="completed",
             summary=f"Host {node_id} reached its proof repair budget; channels downgraded to attempted/evidence_only.",
-            next_action="Route to Host Evidence Judge and report at the downgraded evidence level.",
+            next_action="route_to_evidence_judge_downgraded",
             blockers=("coverage_downgraded",),
             evidence_refs=stage_state.evidence_refs,
             metrics={**context_summary, "coverage_downgraded": True, "proof_repair_visits": _host_stage_node_repair_visits(engagement_id, run_id, node_id, runtime.active_store.list_events(engagement_id))},
@@ -16172,7 +16172,7 @@ def _evaluate_host_stage_node(
             actor_id=actor_id,
             status="completed",
             summary="Host Evidence Judge reached its repair budget; closing with unresolved channels recorded for the report.",
-            next_action="Route to Host report/recovery and record unresolved coverage in the report.",
+            next_action="route_to_report_recovery_with_gaps",
             blockers=("repair_budget_exhausted",),
             evidence_refs=stage_state.evidence_refs,
             metrics={**context_summary, "repair_budget_exhausted": True, "evidence_judge_visits": _host_stage_node_repair_visits(engagement_id, run_id, node_id, runtime.active_store.list_events(engagement_id))},
@@ -16241,9 +16241,9 @@ def _evaluate_host_stage_node(
                 )
             ),
             next_action=(
-                "Route to Host report/recovery and record unresolved coverage in the report."
+                "route_to_report_recovery_with_gaps"
                 if judge_node
-                else "Route to Host Evidence Judge and report at the downgraded evidence level."
+                else "route_to_evidence_judge_downgraded"
             ),
             blockers=("repair_budget_exhausted",) if judge_node else ("coverage_downgraded",),
             evidence_refs=stage_state.evidence_refs,
@@ -16296,8 +16296,7 @@ def _evaluate_host_stage_node(
                 "LangGraph is waiting for its real Tool Loop observation."
             ),
             next_action=(
-                "Wait for the current Agent Worker node to report its structured tool result, then resume the Host graph "
-                "from this checkpoint."
+                "wait_for_worker_result_then_resume"
             ),
             metrics={
                 **context_summary,
@@ -16521,10 +16520,9 @@ def _evaluate_host_stage_node(
                 )
             ),
             next_action=(
-                "Generate Host-owned attack channels through L1 service recheck and L2 hypothesis generation, "
-                "then validate them."
+                "generate_host_attack_channels"
                 if handoff_channels_empty
-                else "Continue to L1 service recheck or start/resume Host runtime if target-facing facts are required."
+                else "continue_from_l1_service_recheck"
             ),
             evidence_refs=stage_state.evidence_refs,
             artifact_refs=(context_file, stage_context_file),
@@ -16581,7 +16579,7 @@ def _evaluate_host_stage_node(
             actor_id=actor_id,
             status="blocked",
             summary=f"Host stage node {node_id} cannot advance because Host run is {host_run.status.value}.",
-            next_action="Inspect recovery, sync evidence if available, then prepare resume or fork from checkpoint.",
+            next_action="inspect_recovery_then_resume_or_fork",
             blockers=(f"host_runtime_{host_run.status.value}",),
             evidence_refs=stage_state.evidence_refs,
             metrics=context_summary,
@@ -16604,8 +16602,7 @@ def _evaluate_host_stage_node(
                 f"{node_id} is waiting for the operator-approved runtime start gate."
             ),
             next_action=(
-                "Approve the Host runtime start request in the conversation or task center, "
-                "then resume the LangGraph Host proof-loop from the same checkpoint."
+                "await_host_runtime_start"
             ),
             blockers=("host_runtime_start_required",),
             evidence_refs=stage_state.evidence_refs,
@@ -16650,7 +16647,7 @@ def _evaluate_host_stage_node(
                 actor_id=actor_id,
                 status="completed",
                 summary=f"Web attack channel review produced {len(work_order_refs)} model-authored work order ref(s) over {len(channels)} handed-off channel(s).",
-                next_action="Proceed to Web existence validation (nuclei-safe/ffuf/curl request pairs) for each channel work order.",
+                next_action="web_existence_validation",
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "web_attack_channel_count": len(channels), "work_order_ref_count": len(work_order_refs)},
                 metadata={
@@ -16675,7 +16672,7 @@ def _evaluate_host_stage_node(
             actor_id=actor_id,
             status="deferred",
             summary="Web attack channel review has not produced model-authored work order refs yet.",
-            next_action="Let the Host Web channel worker bind handed-off attack channels into explicit work_order_refs before validation.",
+            next_action="web_attack_channel_review",
             blockers=("repair_web_review_work_orders_missing",),
             evidence_refs=stage_state.evidence_refs,
             metrics={**context_summary, "web_attack_channel_count": len(channels)},
@@ -16701,7 +16698,7 @@ def _evaluate_host_stage_node(
                 actor_id=actor_id,
                 status="completed",
                 summary=f"{web_prefix} validation could not be proven after the repair budget; channels downgraded to attempted/evidence_only.",
-                next_action="Route to Host Evidence Judge and report at the downgraded evidence level.",
+                next_action="route_to_evidence_judge_downgraded",
                 blockers=("coverage_downgraded",),
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "coverage_downgraded": True, "web_repair_visits": web_repair_budget_exceeded},
@@ -16720,7 +16717,7 @@ def _evaluate_host_stage_node(
                 status="completed",
                 summary=f"{web_prefix} validation produced {len(web_refs)} ref(s); continuing the Web-led proof-loop.",
                 next_action=(
-                    "Route validated channels toward access validation / PoC strategy, or judge evidence gaps."
+                    "route_channels_to_access_validation"
                 ),
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "web_validation_ref_count": len(web_refs)},
@@ -16738,7 +16735,7 @@ def _evaluate_host_stage_node(
             actor_id=actor_id,
             status="deferred",
             summary=f"{web_prefix} validation is queued for the Host runtime worker.",
-            next_action="Let the Host runtime execute bounded validation probes for the handed-off channels, then sync evidence refs.",
+            next_action="run_bounded_channel_validation",
             blockers=(f"{node_id}_worker_pending",),
             evidence_refs=stage_state.evidence_refs,
             metrics=context_summary,
@@ -16760,7 +16757,7 @@ def _evaluate_host_stage_node(
                 actor_id=actor_id,
                 status="completed",
                 summary=f"L1 service recheck bound {len(service_refs)} service finding reference(s) to this Host run.",
-                next_action="Use L1 service facts plus cited Knowledge/Skills for hypothesis generation.",
+                next_action="generate_hypotheses_from_l1_facts",
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "service_finding_ref_count": len(service_refs)},
                 metadata={
@@ -16777,7 +16774,7 @@ def _evaluate_host_stage_node(
             actor_id=actor_id,
             status="deferred",
             summary="L1 service recheck has no service observations yet.",
-            next_action="Let the Host runtime perform bounded service recheck, then sync SessionStore/EvidenceStore artifacts.",
+            next_action="run_bounded_service_recheck",
             blockers=("host_l1_service_observation_missing",),
             metrics=context_summary,
             metadata={"failure_category": "evidence_gap", "tool_names": ["nmap", "tool_runtime"]},
@@ -16795,7 +16792,7 @@ def _evaluate_host_stage_node(
                     actor_id=actor_id,
                     status="deferred",
                     summary="L2 has hypothesis references but no model-authored attack work order references.",
-                    next_action="Let the Host L2 Agent compare hypotheses and emit explicit bounded work_order_refs.",
+                    next_action="compare_hypotheses_emit_work_orders",
                     blockers=("repair_l2_work_order_refs_missing",),
                     evidence_refs=stage_state.evidence_refs,
                     metrics={**context_summary, "hypothesis_ref_count": len(hypothesis_refs)},
@@ -16812,7 +16809,7 @@ def _evaluate_host_stage_node(
                 actor_id=actor_id,
                 status="completed",
                 summary=f"L2 generated or bound {len(hypothesis_refs)} vulnerability/TTP hypothesis reference(s).",
-                next_action="Validate hypotheses safely before selecting PoC, Metasploit module or helper strategy.",
+                next_action="validate_hypotheses_before_strategy",
                 evidence_refs=stage_state.evidence_refs,
                 metrics={
                     **context_summary,
@@ -16838,7 +16835,7 @@ def _evaluate_host_stage_node(
                 "L2 hypothesis generation is waiting for a model/tool-loop generated hypothesis or imported work order. "
                 f"Service facts available={bool(stage_state.service_finding_refs or host_run.handoff.target.service)}."
             ),
-            next_action="Run the Host L2 Agent worker with Knowledge/Skill context and write structured hypothesis_refs/work_order_refs.",
+            next_action="run_l2_agent_for_hypotheses",
             blockers=("host_l2_hypothesis_refs_missing",),
             metrics=context_summary,
             metadata={"failure_category": "knowledge_skill", "tool_names": ["knowledge_search", "skill_search"]},
@@ -16858,7 +16855,7 @@ def _evaluate_host_stage_node(
                 actor_id=actor_id,
                 status="completed",
                 summary=f"L3 safe validation produced {len(l3_candidate_refs)} candidate ref(s) and reviewed {len(stage_state.evidence_refs)} target-bound evidence ref(s).",
-                next_action="Select a PoC/tool strategy only for hypotheses that have current-run evidence support.",
+                next_action="select_strategy_for_evidenced_hypotheses",
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "l3_candidate_ref_count": len(l3_candidate_refs), "evidence_ref_count": len(stage_state.evidence_refs)},
                 metadata={
@@ -16879,7 +16876,7 @@ def _evaluate_host_stage_node(
                     f"L3 safe validation produced {len(l3_candidate_refs)} candidate validation ref(s), "
                     "but no target-bound EvidenceReference was attached yet."
                 ),
-                next_action="Ask Evidence Judge or the Host worker to bind exact output/callback/readback/template evidence before PoC strategy selection.",
+                next_action="bind_exact_evidence_before_strategy",
                 blockers=("host_l3_candidate_without_evidence_ref",),
                 metrics={**context_summary, "l3_candidate_ref_count": len(l3_candidate_refs)},
                 metadata={
@@ -16897,7 +16894,7 @@ def _evaluate_host_stage_node(
             actor_id=actor_id,
             status="deferred",
             summary="L3 safe validation needs current-run candidate validation refs and target-bound evidence before PoC strategy selection.",
-            next_action="Run bounded validation through Host runtime or import evidence from the approved Web assessment.",
+            next_action="run_bounded_validation_or_import_web_evidence",
             blockers=("host_l3_evidence_missing",),
             metrics=context_summary,
             metadata={"failure_category": "evidence_gap", "tool_names": ["nuclei", "nmap", "tool_runtime"]},
@@ -16915,9 +16912,9 @@ def _evaluate_host_stage_node(
                 status="completed",
                 summary=f"PoC strategy selection prepared {len(strategy_refs)} strategy reference(s) without executing exploit code.",
                 next_action=(
-                    "Present the strategy, evidence standard and exact tool envelope at the Host high-risk gate."
+                    "present_strategy_at_high_risk_gate"
                     if requires_manual_gate
-                    else "Route the strategy to Command Primitive verification under the active risk mode and evidence standard."
+                    else "route_strategy_to_command_primitive"
                 ),
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "poc_strategy_ref_count": len(strategy_refs)},
@@ -16934,7 +16931,7 @@ def _evaluate_host_stage_node(
             actor_id=actor_id,
             status="deferred",
             summary="PoC strategy selection is waiting for hypotheses or evidence-backed candidates.",
-            next_action="Return to L2/L3 and collect enough facts before selecting a strategy.",
+            next_action="collect_facts_before_strategy",
             blockers=("host_poc_strategy_inputs_missing",),
             metrics=context_summary,
             metadata={"failure_category": "evidence_gap"},
@@ -17005,7 +17002,7 @@ def _evaluate_host_stage_node(
                 actor_id=actor_id,
                 status="completed",
                 summary=f"Command Primitive verification bound {len(stage_state.command_primitive_refs)} proof ref(s).",
-                next_action="Use callback/readback evidence before considering L4/L5.",
+                next_action="require_callback_evidence_before_l4",
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "command_primitive_ref_count": len(stage_state.command_primitive_refs)},
                 metadata={
@@ -17026,12 +17023,12 @@ def _evaluate_host_stage_node(
             ),
             summary="Command Primitive verification requires runtime-produced proof.",
             next_action=(
-                "Approve the Host high-risk gate, then run or resume Host runtime and sync callback/readback evidence."
+                "approve_gate_then_run_runtime"
                 if "host_high_risk_action" in stage_state.pending_gate_ids
                 else (
-                    "Switch to manual_review or open_mode before target-facing Command Primitive execution."
+                    "switch_risk_mode_before_command_primitive"
                     if stage_state.risk_mode == "safe_mode"
-                    else "Run or resume Host runtime, then sync callback/readback evidence before claiming success."
+                    else "run_runtime_then_sync_evidence"
                 )
             ),
             blockers=("command_primitive_evidence_missing",),
@@ -17062,7 +17059,7 @@ def _evaluate_host_stage_node(
                 actor_id=actor_id,
                 status="completed",
                 summary=f"L4 control validation bound {len(stage_state.l4_control_refs)} evidence ref(s).",
-                next_action="Judge L4 evidence and decide whether L5 is allowed by risk mode.",
+                next_action="judge_l4_evidence_for_l5",
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "l4_control_ref_count": len(stage_state.l4_control_refs)},
                 metadata={"l4_control_refs": list(stage_state.l4_control_refs)},
@@ -17086,7 +17083,7 @@ def _evaluate_host_stage_node(
                 actor_id=actor_id,
                 status="completed",
                 summary="L4 control validation could not be proven; channels explicitly downgraded to attempted/evidence_only after repair budget.",
-                next_action="Proceed to L5 only if impact is provable; otherwise route to Evidence Judge and report at the downgraded evidence level.",
+                next_action="proceed_l5_only_if_provable",
                 blockers=("coverage_downgraded",),
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "l4_deferred_count": l4_deferred_count},
@@ -17135,9 +17132,7 @@ def _evaluate_host_stage_node(
                         "channels."
                     ),
                     next_action=(
-                        "For each listed channel emit l4_control_refs with bound before/after or canary/OOB "
-                        "evidence, or refuted_refs with explicit negative evidence; downgrade only "
-                        "config/info/default-credential/missing-header channels."
+                        "emit_l4_control_evidence"
                     ),
                     blockers=("exploit_channels_cannot_downgrade",),
                     evidence_refs=stage_state.evidence_refs,
@@ -17175,7 +17170,7 @@ def _evaluate_host_stage_node(
                         "If the channel already produced a distinguishable response/canary/OOB delta, emit "
                         "l4_control_refs instead."
                     ),
-                    next_action="Re-declare the downgrade with a reason, or emit l4_control_refs for channels with response deltas.",
+                    next_action="redeclare_l4_downgrade",
                     blockers=("downgrade_requires_reason",),
                     evidence_refs=stage_state.evidence_refs,
                     metrics={**context_summary, "l4_downgrade_rejected": True},
@@ -17192,7 +17187,7 @@ def _evaluate_host_stage_node(
                 actor_id=actor_id,
                 status="completed",
                 summary="L4 control validation skipped by model-declared downgrade to evidence_only (with reason).",
-                next_action="Route to Evidence Judge and report the finding at its declared evidence level.",
+                next_action="route_finding_at_declared_level",
                 blockers=(),
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "l4_downgraded": True},
@@ -17225,9 +17220,9 @@ def _evaluate_host_stage_node(
             ),
             summary="L4 control validation is not proven in current evidence.",
             next_action=(
-                "Approve L4 feedback-control validation before execution."
+                "approve_l4_validation"
                 if stage_state.risk_mode == "manual_review" and not l4_gate_approved
-                else "Proceed with scoped L4 validation only when a concrete evidence objective is defined."
+                else "proceed_scoped_l4_validation"
             ),
             blockers=("l4_control_evidence_missing",),
             evidence_refs=stage_state.evidence_refs,
@@ -17258,7 +17253,7 @@ def _evaluate_host_stage_node(
                 actor_id=actor_id,
                 status="completed",
                 summary=f"L5 impact validation bound {len(stage_state.l5_impact_refs)} before/after evidence ref(s).",
-                next_action="Route to Evidence Judge and report impact proof with strict scope notes.",
+                next_action="route_impact_proof_with_scope_notes",
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "l5_impact_ref_count": len(stage_state.l5_impact_refs)},
                 metadata={"l5_impact_refs": list(stage_state.l5_impact_refs)},
@@ -17282,7 +17277,7 @@ def _evaluate_host_stage_node(
                 actor_id=actor_id,
                 status="completed",
                 summary="L5 impact validation could not be proven; channels explicitly downgraded to attempted/evidence_only after repair budget.",
-                next_action="Route to Evidence Judge and report with the downgraded evidence level and explicit scope notes.",
+                next_action="route_with_downgraded_level",
                 blockers=("coverage_downgraded",),
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "l5_deferred_count": l5_deferred_count},
@@ -17331,9 +17326,7 @@ def _evaluate_host_stage_node(
                         "missing-header channels."
                     ),
                     next_action=(
-                        "For each listed channel emit l5_impact_refs with target-observable evidence "
-                        "(canary/file readback/DB rows/OOB), or refuted_refs with explicit negative evidence; "
-                        "downgrade only config/info/default-credential/missing-header channels."
+                        "emit_l5_impact_evidence"
                     ),
                     blockers=("exploit_channels_cannot_downgrade",),
                     evidence_refs=stage_state.evidence_refs,
@@ -17367,7 +17360,7 @@ def _evaluate_host_stage_node(
                         "If the channel already produced target-observable impact evidence (canary readback, "
                         "file content, DB rows, OOB callback, before/after pair), emit l5_impact_refs instead."
                     ),
-                    next_action="Re-declare the downgrade with a reason, or emit l5_impact_refs for channels with impact evidence.",
+                    next_action="redeclare_l5_downgrade",
                     blockers=("downgrade_requires_reason",),
                     evidence_refs=stage_state.evidence_refs,
                     metrics={**context_summary, "l5_downgrade_rejected": True},
@@ -17384,7 +17377,7 @@ def _evaluate_host_stage_node(
                 actor_id=actor_id,
                 status="completed",
                 summary="L5 impact validation skipped by model-declared downgrade to evidence_only (with reason).",
-                next_action="Route to Evidence Judge and report the finding at its declared evidence level.",
+                next_action="route_finding_at_declared_level",
                 blockers=(),
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "l5_downgraded": True},
@@ -17417,9 +17410,9 @@ def _evaluate_host_stage_node(
             ),
             summary="L5 impact validation is not proven in current before/after evidence.",
             next_action=(
-                "Approve L5 impact validation before execution."
+                "approve_l5_validation"
                 if stage_state.risk_mode == "manual_review" and not l5_gate_approved
-                else "Proceed with scoped L5 impact validation only when before/after evidence criteria are explicit."
+                else "proceed_scoped_l5_validation"
             ),
             blockers=("l5_impact_evidence_missing",),
             evidence_refs=stage_state.evidence_refs,
@@ -17462,7 +17455,7 @@ def _evaluate_host_stage_node(
                     "Host Evidence Judge reached its repair budget; closing with unresolved channels "
                     "recorded for the report instead of looping back to L4/L5."
                 ),
-                next_action="Route to Host report/recovery and record unresolved coverage in the report.",
+                next_action="route_to_report_recovery_with_gaps",
                 blockers=("repair_budget_exhausted",),
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "repair_budget_exhausted": True, "evidence_judge_visits": judge_visits},
@@ -17513,9 +17506,9 @@ def _evaluate_host_stage_node(
                 f"session_available={recovery.session_available}."
             ),
             next_action=(
-                "Repair missing proof or route accepted evidence toward Skill distillation/reporting."
+                "repair_missing_proof_or_distill"
                 if evidence_ready
-                else "Sync Host proof evidence or keep Host claims unproven."
+                else "sync_proof_evidence_or_keep_unproven"
             ),
             blockers=() if evidence_ready else ("host_evidence_missing",),
             evidence_refs=stage_state.evidence_refs,
@@ -17577,7 +17570,7 @@ def _evaluate_host_stage_node(
                     f"{len(repair_actions)} repair action(s), and {len(checkpoint_refs)} checkpoint ref(s)."
                 ),
                 next_action=(
-                    "Route the selected repair action, or prepare a checkpoint resume/fork when retrying in place would lose auditability."
+                    "route_repair_action_or_resume"
                 ),
                 blockers=(),
                 evidence_refs=stage_state.evidence_refs,
@@ -17604,7 +17597,7 @@ def _evaluate_host_stage_node(
             actor_id=actor_id,
             status="deferred",
             summary="Host repair reflection has no blocker, repair action or failure attribution to analyze.",
-            next_action="Continue the Host proof-loop until a concrete blocker or evidence gap appears.",
+            next_action="continue_evidence_driven_proof_loop",
             blockers=("host_repair_reflection_inputs_missing",),
             evidence_refs=stage_state.evidence_refs,
             metrics=context_summary,
@@ -17641,7 +17634,7 @@ def _evaluate_host_stage_node(
                 actor_id=actor_id,
                 status="blocked",
                 summary="Host checkpoint resume was requested, but no recoverable checkpoint is available.",
-                next_action="Create a fresh Host run or return to repair reflection with a different strategy.",
+                next_action="create_fresh_run_or_reflect",
                 blockers=("host_checkpoint_unavailable",),
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "checkpoint_ref_count": len(checkpoint_refs)},
@@ -17660,7 +17653,7 @@ def _evaluate_host_stage_node(
                 actor_id=actor_id,
                 status="waiting_user",
                 summary=f"Host checkpoint resume is ready from checkpoint {selected_checkpoint}, waiting for operator decision.",
-                next_action="Approve checkpoint resume/fork, modify the selected checkpoint, or stop this Host branch.",
+                next_action="host_checkpoint_resume",
                 blockers=("host_checkpoint_resume_requires_operator_decision",),
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "checkpoint_ref_count": len(checkpoint_refs), "resume_plan_ref_count": 1},
@@ -17688,7 +17681,7 @@ def _evaluate_host_stage_node(
                 actor_id=actor_id,
                 status="blocked",
                 summary=f"Host checkpoint resume preparation failed: {exc}",
-                next_action="Inspect recovery/checkpoint metadata, then choose another checkpoint or create a fresh Host run.",
+                next_action="inspect_checkpoints_or_fresh_run",
                 blockers=("host_checkpoint_resume_prepare_failed",),
                 evidence_refs=stage_state.evidence_refs,
                 metrics={**context_summary, "checkpoint_ref_count": len(checkpoint_refs)},
@@ -17707,7 +17700,7 @@ def _evaluate_host_stage_node(
             actor_id=actor_id,
             status="completed",
             summary=f"Host checkpoint resume prepared from {selected_checkpoint}; the shared Agent runtime will reactivate the Mission automatically.",
-            next_action="Let the Agent runtime continue the Host Mission from the selected LangGraph checkpoint.",
+            next_action="continue_mission_from_checkpoint",
             evidence_refs=stage_state.evidence_refs,
             artifact_refs=(f"host_run:{resumed_record.run_id}:resume_prepared",),
             metrics={
