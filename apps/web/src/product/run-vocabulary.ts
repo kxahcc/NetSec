@@ -246,6 +246,10 @@ export const SESSION_CONTROL_REASON_LABELS: Record<string, string> = {
   operator_paused_runtime_session: "session.control.pauseReason",
   operator_continued_runtime_session: "session.control.continueReason",
   operator_forked_runtime_session: "session.control.forkReason",
+  operator_cancelled_focus_task: "session.control.cancelTaskReason",
+  operator_retried_focus_task: "session.control.retryTaskReason",
+  operator_resumed_worker_pool: "session.control.resumePoolReason",
+  operator_ticked_worker_pool: "session.control.tickPoolReason",
 };
 
 /** The words for a session-control code, or "" when the value is the operator's own text. */

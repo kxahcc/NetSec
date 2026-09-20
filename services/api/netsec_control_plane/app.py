@@ -2480,7 +2480,7 @@ def _runtime_session_cockpit_operations(
             reason="Stop this task without mutating sibling tasks in the same session.",
             request_template={
                 "actor_id": "operator",
-                "reason": "operator cancelled focus task from cockpit",
+                "reason": "operator_cancelled_focus_task",
                 "metadata": {"controlled_from": "session_cockpit"},
             },
         ),
@@ -2496,7 +2496,7 @@ def _runtime_session_cockpit_operations(
                 "actor_id": "operator",
                 "branch_mode": "retry" if focus_task.status == "failed" else "resume",
                 "status": "ready",
-                "reason": "operator retried focus task from cockpit",
+                "reason": "operator_retried_focus_task",
                 "metadata": {"controlled_from": "session_cockpit"},
             },
         ),
@@ -2512,7 +2512,7 @@ def _runtime_session_cockpit_operations(
                 "actor_id": "operator",
                 "enabled": True,
                 "paused": False,
-                "reason": "operator resumed worker pool from cockpit",
+                "reason": "operator_resumed_worker_pool",
             },
         ),
         AgentRuntimeSessionCockpitOperation(
@@ -2525,7 +2525,7 @@ def _runtime_session_cockpit_operations(
             request_template={
                 "actor_id": "worker_pool",
                 "force": worker_pool_status.desired_state == "paused",
-                "reason": "operator ticked worker pool from cockpit",
+                "reason": "operator_ticked_worker_pool",
             },
         ),
         AgentRuntimeSessionCockpitOperation(
