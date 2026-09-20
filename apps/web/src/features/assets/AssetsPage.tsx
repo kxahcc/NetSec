@@ -1790,8 +1790,16 @@ export function AssetsPage({
                     <li key={index}>
                       <span className="analysis-tag">{graphRelationLabel(edge.type, L)}</span>
                       <span className="muted">
-                        {graphEdgeEndpointValue(edge.start, edge.start_value, graphExpand.nodes, L)} →{" "}
-                        {graphEdgeEndpointValue(edge.end, edge.end_value, graphExpand.nodes, L)}
+                        {(() => {
+                          const start = graphEdgeEndpointValue(edge.start, edge.start_value, graphExpand.nodes, L);
+                          const end = graphEdgeEndpointValue(edge.end, edge.end_value, graphExpand.nodes, L);
+                          // An asset and the service that lives on it can carry the same readable
+                          // value (both are `http://host:port/`), and the row then read
+                          // "A → A" -- as if the graph held a loop.  Two nodes that render the
+                          // same say which kind they are; the mirror already carries the labels.
+                          if (start !== end) return `${start} → ${end}`;
+                          return `${start}（${graphNodeLabel(edge.start_label, L)}） → ${end}（${graphNodeLabel(edge.end_label, L)}）`;
+                        })()}
                       </span>
                     </li>
                   ))}
