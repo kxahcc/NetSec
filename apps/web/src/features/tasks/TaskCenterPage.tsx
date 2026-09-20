@@ -502,7 +502,15 @@ export function TaskCenterPage({
                                 onClick={() => runAction(() => onSelectMission(mission), L("generated.switchMissionFailed"))}
                               >
                                 <Flex align="center" gap={10} wrap>
-                                  <Title level={5}>{compact(missionProductTitle(mission, L), 96)}</Title>
+                                  {/* A long target URL in the title used to wrap at an arbitrary
+                                      point, leaving one orphan character on its own line. Two
+                                      lines with a tooltip keeps the row tidy without hiding the
+                                      value the title carries. */}
+                                  <Tooltip title={missionProductTitle(mission, L)}>
+                                    <Title level={5} className="mission-card-title">
+                                      {compact(missionProductTitle(mission, L), 96)}
+                                    </Title>
+                                  </Tooltip>
                                   <Badge tone={runtimeTaskTone(mission.status)}>{shortStatusLabel(mission.status)}</Badge>
                                   <Badge tone={mission.mission_type === "host_pentest" ? "host" : "asm"}>
                                     {stagePrefixForMissionType(mission.mission_type)}

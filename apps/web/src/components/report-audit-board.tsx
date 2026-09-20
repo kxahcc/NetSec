@@ -1,4 +1,5 @@
 ﻿import ReactMarkdown from "react-markdown";
+import { formatTimestamp } from "../product/time-format";
 import remarkGfm from "remark-gfm";
 import { Alert, Button, Dropdown, Form, Input, Modal, Pagination, Select, Space, Switch, Tag, Typography } from "antd";
 import {
@@ -641,7 +642,7 @@ export function AuditEventsPanel({
         <div className="summary-strip">
           <Badge tone={transportTone}>{transportLabel}</Badge>
           <span>{eventFeedTransport.toUpperCase()}</span>
-          {eventFeedStatus.lastPollAt ? <span>{t("audit.lastUpdate")} {new Date(eventFeedStatus.lastPollAt).toLocaleTimeString()}</span> : null}
+          {eventFeedStatus.lastPollAt ? <span>{t("audit.lastUpdate")} {formatTimestamp(eventFeedStatus.lastPollAt)}</span> : null}
         </div>
         <Form layout="vertical" className="compact-antd-form">
           <Form.Item label={L("generated.eventFeedTransport")}>
@@ -682,7 +683,7 @@ export function AuditEventsPanel({
             <div className="event-row-main">
               <Tag color={eventTone(event.event_type)}>{eventLabel(event.event_type, L)}</Tag>
               <span>{actorLabel(event.actor, L)}</span>
-              <small>{new Date(event.created_at).toLocaleString()}</small>
+              <small>{formatTimestamp(event.created_at)}</small>
               <Button type="link" size="small" onClick={() => setSelectedEvent(event)}>
                 {L("generated.viewDetails")}
               </Button>
@@ -711,7 +712,7 @@ export function AuditEventsPanel({
       >
         <div className="summary-strip">
           <span>{selectedEvent ? actorLabel(selectedEvent.actor, L) : ""}</span>
-          <span>{selectedEvent ? new Date(selectedEvent.created_at).toLocaleString() : ""}</span>
+          <span>{selectedEvent ? formatTimestamp(selectedEvent.created_at) : ""}</span>
           <span>{selectedEvent ? compact(selectedEvent.event_id, 40) : ""}</span>
         </div>
         <pre className="event-detail-json">{selectedEvent ? JSON.stringify(selectedEvent.payload ?? {}, null, 2) : ""}</pre>
@@ -993,7 +994,7 @@ export function EvidenceExplorerPanel({
               <Badge tone="neutral">{evidenceTypeLabel(ref.evidence_type, L)}</Badge>
             </div>
             <div className="evidence-ref-meta muted">
-              <span>{ref.observed_at ? new Date(ref.observed_at).toLocaleString() : "-"}</span>
+              <span>{ref.observed_at ? formatTimestamp(ref.observed_at) : "-"}</span>
               <span title={ref.evidence_id}>
                 {L("generated.evidenceReference")}: {compact(ref.evidence_id, 22)}
               </span>
@@ -1040,7 +1041,7 @@ export function EvidenceExplorerPanel({
             <div className="summary-strip">
               <span>{stageLabel(detail.stage, L)}</span>
               <span>{targetBindingLabel(detail.target_binding, L)}</span>
-              <span>{detail.observed_at ? new Date(detail.observed_at).toLocaleString() : "-"}</span>
+              <span>{detail.observed_at ? formatTimestamp(detail.observed_at) : "-"}</span>
             </div>
             <p className="muted">
               {L("generated.evidenceReference")}: {detail.evidence_id}

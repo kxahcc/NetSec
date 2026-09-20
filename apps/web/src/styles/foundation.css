@@ -624,6 +624,18 @@ h3 {
   white-space: normal;
 }
 
+/* The card title sits inside a wrapping Flex, so the direct-child rule above never reached it:
+   a "Host · <url>" title broke mid-URL and left an orphan character on its own line.  Two lines
+   plus a tooltip (on the element) keeps the row tidy without hiding the value. */
+.mission-card-title {
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.4;
+}
+
 .mission-card-main:hover:not(:disabled) {
   transform: none;
   background: transparent;

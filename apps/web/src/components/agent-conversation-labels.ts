@@ -1,5 +1,6 @@
 import type { ConversationTurnView } from "./agent-conversation-turns";
 import { FLOW_RECOMMENDATION_KEYS } from "../product/flow-messages";
+import { formatTimestamp } from "../product/time-format";
 
 export function numberField(payload: Record<string, unknown>, ...keys: string[]): number {
   for (const key of keys) {
@@ -1074,9 +1075,9 @@ export function toneLabel(tone: string, L: (keyOrZh: string, params?: Record<str
 }
 
 export function formatTime(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString();
+  // Delegates to the console's one timestamp format (see `product/time-format.ts`): this used
+  // the browser's locale, which rendered US-style times in the Chinese console.
+  return formatTimestamp(value);
 }
 
 export function toolName(call: Record<string, unknown>): string {

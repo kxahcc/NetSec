@@ -131,7 +131,7 @@ export function DeepTestAnalytics({ L, llm, toolCosts }: DeepTestAnalyticsProps)
         const value = llmValue(row);
         const suffix = llmMetric === "cost" ? " USD" : llmMetric === "duration" ? " s" : "";
         return (
-          <Tooltip title={`${Math.round(value).toLocaleString()}${suffix}`}>
+          <Tooltip title={`${Math.round(value).toLocaleString("en-US")}${suffix}`}>
             <Progress percent={barPercent(value, maxModel)} showInfo={false} strokeColor="#1677ff" />
           </Tooltip>
         );
@@ -180,7 +180,7 @@ export function DeepTestAnalytics({ L, llm, toolCosts }: DeepTestAnalyticsProps)
       title: L("generated.deepTestMetricTokens"),
       dataIndex: "total_tokens",
       render: (value: number) => (
-        <Tooltip title={`${value.toLocaleString()} tokens`}>
+        <Tooltip title={`${value.toLocaleString("en-US")} tokens`}>
           <Progress percent={barPercent(value, maxPeriod)} showInfo={false} strokeColor="#13c2c2" />
         </Tooltip>
       ),

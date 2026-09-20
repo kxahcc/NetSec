@@ -33,6 +33,7 @@ import {
 import { getAccessToken, localizedAuthError, type AuthUser } from "../../auth";
 import { useI18n } from "../../i18n";
 import { useAuth } from "./auth-context";
+import { formatTimestamp } from "../../product/time-format";
 
 interface UserRow extends AuthUser {
   is_active: boolean;
@@ -100,7 +101,7 @@ function formatDateTime(value: string | null, L: (key: string, vars?: Record<str
   if (!value) return L("auth.never");
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "-";
-  return date.toLocaleString();
+  return formatTimestamp(value);
 }
 
 export function UserManagementPanel() {

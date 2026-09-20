@@ -15,7 +15,8 @@
     "check:observed-values": "node scripts/check-observed-values.mjs",
     "check:settings-actions": "node scripts/check-settings-actions.mjs",
     "check:page-glossary": "node scripts/check-page-glossary.mjs",
-    "build": "npm run check:i18n && npm run check:conversation && npm run check:stage-labels && npm run check:reading-labels && npm run check:run-vocabulary && npm run check:user-copy && npm run check:table-paging && npm run check:project-status && npm run check:observed-values && npm run check:settings-actions && npm run check:page-glossary && vite build",
+    "check:time-format": "node scripts/check-time-format.mjs",
+    "build": "npm run check:i18n && npm run check:conversation && npm run check:stage-labels && npm run check:reading-labels && npm run check:run-vocabulary && npm run check:user-copy && npm run check:table-paging && npm run check:project-status && npm run check:observed-values && npm run check:settings-actions && npm run check:page-glossary && npm run check:time-format && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

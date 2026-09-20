@@ -11,6 +11,7 @@ import { KnowledgeGraphWorkspace } from "./KnowledgeGraphWorkspace";
 import { KnowledgeRetrievalWorkspace } from "./KnowledgeRetrievalWorkspace";
 import type { KnowledgeIndexRunListResponse } from "../../types";
 import "./knowledge.css";
+import { formatTimestamp } from "../../product/time-format";
 
 type KnowledgeGatewayPanelProps = ComponentProps<typeof KnowledgeGatewayPanel>;
 type KnowledgeCatalogPanelProps = ComponentProps<typeof KnowledgeCatalogPanel>;
@@ -137,7 +138,7 @@ export function KnowledgePage({
                 <div className="knowledge-index-run-card-head">
                   <span className="knowledge-index-run-backend">{run.backend}</span>
                   <span className="knowledge-index-run-time">
-                    {run.created_at ? new Date(run.created_at).toLocaleString() : "-"}
+                    {run.created_at ? formatTimestamp(run.created_at) : "-"}
                   </span>
                 </div>
                 <div className="knowledge-index-run-stats">

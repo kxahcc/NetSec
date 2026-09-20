@@ -26,6 +26,7 @@ import { projectStatus, projectStatusLabel } from "../../product/project-status"
 import { projectDisplayTitle, projectTargetLabel } from "../../product/project-presentation";
 import { runtimeTaskTone } from "../../ui-format";
 import type { EngagementSummary, LayeredQuotas, Mission, QuotaStateResponse } from "../../types";
+import { formatTimestamp } from "../../product/time-format";
 
 type EngagementFormState = {
   engagementId: string;
@@ -618,7 +619,7 @@ function splitLines(value: string): string[] {
 function formatCreatedAt(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString();
+  return formatTimestamp(value);
 }
 
 function stripProjectPrefix(value: string): string {

@@ -44,6 +44,7 @@ import { api } from "../../api";
 import { useI18n } from "../../i18n";
 import { netsecQueryKeys } from "../../product/query-keys";
 import { usePaging } from "../../product/table-paging";
+import { formatTimestamp } from "../../product/time-format";
 import type {
   KnowledgeDocumentDetailResponse,
   KnowledgeDocumentListResponse,
@@ -561,7 +562,7 @@ export function KnowledgeDocumentWorkspace() {
         key: "updatedAt",
         width: 180,
         responsive: ["lg" as const],
-        render: (value: string) => new Date(value).toLocaleString(),
+        render: (value: string) => formatTimestamp(value),
       },
       {
         title: t("knowledge.documents.actions"),
@@ -956,7 +957,7 @@ export function KnowledgeDocumentWorkspace() {
               title: t("knowledge.documents.gcModified"),
               dataIndex: "last_modified",
               width: 180,
-              render: (value: string) => new Date(value).toLocaleString(),
+              render: (value: string) => formatTimestamp(value),
             },
           ]}
           locale={{ emptyText: <Empty description={t("knowledge.documents.gcEmpty")} /> }}
@@ -1279,7 +1280,7 @@ function IngestionJobTable({ jobs, t }: { jobs: KnowledgeIngestionJobRecord[]; t
           title: t("knowledge.documents.updatedAt"),
           dataIndex: "updated_at",
           width: 180,
-          render: (value: string) => new Date(value).toLocaleString(),
+          render: (value: string) => formatTimestamp(value),
         },
         {
           title: t("knowledge.documents.error"),

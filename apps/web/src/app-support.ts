@@ -234,7 +234,7 @@ export function numberValue(value: unknown, fallback = 0): number {
 
 export function tokenText(value: unknown): string {
   const number = numberValue(value, -1);
-  return number >= 0 ? number.toLocaleString() : "-";
+  return number >= 0 ? number.toLocaleString("en-US") : "-";
 }
 
 export function blankToNull(value: string): string | null {

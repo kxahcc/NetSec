@@ -2,6 +2,7 @@ import { BranchesOutlined, MessageOutlined, PauseOutlined, PlayCircleOutlined } 
 import { Button, Space } from "antd";
 
 import type { WorkspaceId } from "../../product/workspaces";
+import { formatTimestamp } from "../../product/time-format";
 import type { AgentRuntimeSnapshot, AgentRuntimeTask } from "../../types";
 import { compact } from "../../ui-format";
 import {
@@ -281,10 +282,9 @@ export function phaseLabel(value: string | undefined, L: (keyOrZh: string, param
 }
 
 export function formatTime(value?: string | null): string {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return compact(value, 18);
-  return date.toLocaleString();
+  // One format for the console: the browser's locale used to decide here, which printed US
+  // timestamps beside Chinese copy (see `product/time-format.ts`).
+  return formatTimestamp(value);
 }
 
 export function sessionTitle(session: RuntimeSession, tasks: AgentRuntimeTask[], L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {

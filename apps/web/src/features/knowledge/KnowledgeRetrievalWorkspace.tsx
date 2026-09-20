@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../../api";
 import { useI18n } from "../../i18n";
 import { netsecQueryKeys } from "../../product/query-keys";
+import { formatTimestamp } from "../../product/time-format";
 import type {
   KnowledgeGoldenQueryCase,
   KnowledgeIndexRunListResponse,
@@ -435,7 +436,7 @@ function evaluationColumns(t: (key: string) => string) {
       title: t("knowledge.evaluation.createdAt"),
       dataIndex: "created_at",
       width: 180,
-      render: (value: string) => new Date(value).toLocaleString(),
+      render: (value: string) => formatTimestamp(value),
     },
   ];
 }

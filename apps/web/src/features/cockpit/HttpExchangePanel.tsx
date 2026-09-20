@@ -6,6 +6,7 @@ import { useI18n } from "../../i18n";
 import { AdvancedSection } from "../../components/product-workspace";
 import { statusLabel, toolLabel } from "../../components/agent-conversation-labels";
 import type { HttpExchange } from "../../types";
+import { formatTimestamp } from "../../product/time-format";
 
 function exchangeTone(status: string, returncode?: number | null): "success" | "warning" | "danger" | "secondary" {
   const normalized = String(status || "").toLowerCase();
@@ -113,7 +114,7 @@ export function HttpExchangePanel({
                   </Tooltip>
                 </Space>
                 <div className="http-exchange-summary">
-                  {new Date(exchange.observed_at).toLocaleTimeString()} ·{" "}
+                  {formatTimestamp(exchange.observed_at)} ·{" "}
                   {exchange.summary || exchange.result_preview}
                 </div>
               </div>

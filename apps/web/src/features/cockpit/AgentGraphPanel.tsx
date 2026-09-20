@@ -7,6 +7,7 @@ import { AdvancedSection } from "../../components/product-workspace";
 import { workerLabel } from "../../components/agent-conversation-labels";
 import type { AgentGraphSnapshot } from "../../types";
 import { compact } from "../../ui-format";
+import { formatTimestamp } from "../../product/time-format";
 
 const STATUS_TONE: Record<string, string> = {
   running: "blue",
@@ -143,7 +144,7 @@ export function AgentGraphPanel({
             {agentEvents.length ? (
               agentEvents.map((event, index) => (
                 <div key={`${event.created_at}-${index}`} style={{ fontSize: 11, color: "#bbb", marginBottom: 4 }}>
-                  <span style={{ color: "#888" }}>{new Date(event.created_at).toLocaleTimeString()}</span>{" "}
+                  <span style={{ color: "#888" }}>{formatTimestamp(event.created_at)}</span>{" "}
                   <span>{event.summary}</span>
                 </div>
               ))

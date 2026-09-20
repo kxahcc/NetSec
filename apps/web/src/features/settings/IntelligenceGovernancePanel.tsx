@@ -27,6 +27,7 @@ import {
 } from "@ant-design/icons";
 
 import { api } from "../../api";
+import { formatTimestamp } from "../../product/time-format";
 
 interface LearnedCveEntry {
   entry_id: string;
@@ -158,10 +159,6 @@ function sourceMeta(source: string | undefined): { label: string; color: string 
 
 function statusColor(status: string | undefined): string {
   return (status || "") === "approved" ? "green" : "gold";
-}
-
-function formatTime(value: string | undefined): string {
-  return (value || "").slice(0, 19).replace("T", " ");
 }
 
 type StatusFilterValue = "all" | "candidate" | "approved";
@@ -698,7 +695,7 @@ export function IntelligenceGovernancePanel() {
         render: (v: string) =>
           v ? <Tag color="geekblue">{v}</Tag> : <Typography.Text type="secondary">-</Typography.Text>,
       },
-      { title: L("intel.col.learnedAt"), dataIndex: "learned_at", sorter: (a, b) => (a.learned_at || "").localeCompare(b.learned_at || ""), width: 150, render: (v: string) => formatTime(v) },
+      { title: L("intel.col.learnedAt"), dataIndex: "learned_at", sorter: (a, b) => (a.learned_at || "").localeCompare(b.learned_at || ""), width: 150, render: (v: string) => formatTimestamp(v) },
       {
         title: L("intel.col.actions"),
         key: "actions",
@@ -741,7 +738,7 @@ export function IntelligenceGovernancePanel() {
         render: (v: string) =>
           v ? <Tag color="geekblue">{v}</Tag> : <Typography.Text type="secondary">-</Typography.Text>,
       },
-      { title: L("intel.col.learnedAt"), dataIndex: "learned_at", sorter: (a, b) => (a.learned_at || "").localeCompare(b.learned_at || ""), width: 150, render: (v: string) => formatTime(v) },
+      { title: L("intel.col.learnedAt"), dataIndex: "learned_at", sorter: (a, b) => (a.learned_at || "").localeCompare(b.learned_at || ""), width: 150, render: (v: string) => formatTimestamp(v) },
       {
         title: L("intel.col.actions"),
         key: "actions",
