@@ -1613,8 +1613,30 @@ h3 {
   font-size: 0.88rem;
 }
 
+/* A table cell must clip its own content: the unit column carried a full URL, and with the
+   default `overflow: visible` it widened past its cell (measured in a real browser: 316px of
+   content in a 218px cell) so the tail of the URL landed in the 漏洞类别 column. */
 .obligation-board {
   min-width: 0;
+}
+
+.obligation-unit-cell {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.obligation-unit-cell > * {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.obligation-unit-value {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .obligation-board-head {

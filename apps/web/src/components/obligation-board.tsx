@@ -144,8 +144,13 @@ export function ObligationBoard({
       dataIndex: "unit_id",
       key: "unit_id",
       render: (_value, row) => (
-        <Space direction="vertical" size={0}>
-          <span>{row.unit_id || "-"}</span>
+        <Space direction="vertical" size={0} className="obligation-unit-cell">
+          {/* A long URL used to widen the span past its cell (measured: 316px of content in a
+              218px cell, overflow visible) and the tail landed in the neighbouring column, so a
+              row read "端点存在 ss_r".  Clipped with an ellipsis, full value on hover. */}
+          <Tooltip title={row.unit_id || undefined}>
+            <span className="obligation-unit-value">{row.unit_id || "-"}</span>
+          </Tooltip>
           <span className="muted">
             {unitKindLabel(L, row.unit_kind)}
             {row.name ? ` · ${row.name}` : ""}
