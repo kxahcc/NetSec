@@ -57,7 +57,9 @@ export function useAgentFrameworkActions({
     setLastAgentFrameworkRun(payload);
     setAgentFrameworkState(payload.state);
     setAgentFrameworkNotice(
-      `Graph ${payload.graph_run.status}: ${payload.graph_run.final_state.current_node} / ${compact(payload.graph_run.final_state.next_action, 120)}.`,
+      L("generated.graphDryRunNotice", {
+        value1: compact(payload.graph_run.final_state.next_action, 120),
+      }),
     );
     await refreshEngagement(engagementId, { silent: true });
   }
