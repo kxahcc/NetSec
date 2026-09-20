@@ -37,6 +37,13 @@ const RECOMMENDATION_KEYS: Record<string, string> = {
   review_stage1_coverage: "flow.next.reviewStage1Coverage",
   review_evidence_and_next_steps: "flow.next.reviewEvidence",
   review_report_and_conformance: "flow.next.reviewReport",
+  // The deterministic graph walk's own transitions (`graph_semantics.build_node_patch`), same
+  // vocabulary, same reader.
+  route_from_confirmed_scope: "flow.next.routeFromScope",
+  normalize_discovered_assets: "flow.next.normalizeDiscovery",
+  advance_asm_depth_lanes: "flow.next.advanceAsmDepth",
+  run_host_pentest_stage: "flow.next.runHostPentest",
+  draft_skill_from_evidence: "flow.next.draftSkill",
 };
 
 /** The recommendation codes, for the shared next-action vocabulary (`nextActionLabel`). */

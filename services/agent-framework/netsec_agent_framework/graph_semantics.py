@@ -100,95 +100,66 @@ def build_node_patch(node: AgentGraphNode, state: NetSecAgentGlobalState) -> dic
     this logic shared prevents the deterministic spec runner and the LangGraph
     backend from drifting apart while V2 migrates more Host/Web behavior into
     framework-native nodes.
+
+    ``next_action`` is a *code* the console phrases, not a sentence.  It used to carry an
+    English sentence here *and* in the control-plane bridge's own table, with a substring table
+    in the console translating them back -- one fact, three implementations (ledger C.150).
+    The vocabulary is `product/flow-messages.ts`, and
+    `tests/guard/test_the_flow_next_action_codes_are_named.py` fails when a code either
+    producer can emit has no phrase there.
     """
 
-    if node.node_id == "operator_intake":
-        return {
-            "current_node": node.node_id,
-            "current_phase": "intake",
-            "next_action": "Confirm scope, risk mode and initial asset candidates.",
-        }
-    if node.node_id == "scope_confirmation":
-        return {
-            "current_node": node.node_id,
-            "current_phase": "scope_confirmed",
-            "next_action": (
-                "Let the Supervisor route from confirmed scope: Web/ASM discovery for broad assets, "
-                "or direct Host target selection for LLM-classified explicit IP/service targets."
-            ),
-        }
-    if node.node_id == "web_asset_discovery":
-        return {
-            "current_node": node.node_id,
-            "current_phase": "asset_discovery",
-            "active_worker_ids": append_unique(state.active_worker_ids, "web_asset_discovery"),
-            "next_action": (
-                "Normalize discovered assets and let the Supervisor decide whether more discovery, "
-                "Web surface assessment, or direct Host target selection is the next useful step."
-            ),
-        }
-    if node.node_id == "asset_review":
-        return {
-            "current_node": node.node_id,
-            "current_phase": "asset_review",
-            "next_action": "Review discovered ownership and boundary signals, then approve or reject every candidate asset.",
-        }
-    if node.node_id == "web_surface_assessment":
-        return {
-            "current_node": node.node_id,
-            "current_phase": "web_surface_assessment",
-            "active_worker_ids": append_unique(state.active_worker_ids, "web_surface_assessment"),
-            "blockers": state.blockers,
-            "next_action": (
-                "Use Supervisor judgement to either run Web/API surface assessment for Web/domain assets "
-                "or move explicit IP/service targets toward direct Host selection."
-            ),
-        }
-    if node.node_id == "asm_depth_assessment":
-        return {
-            "current_node": node.node_id,
-            "current_phase": "asm_depth_assessment",
-            "active_worker_ids": append_unique(state.active_worker_ids, "asm_depth_assessment"),
-            "blockers": state.blockers,
-            "next_action": (
-                "Advance the single ASM run-agent's internal state machine: route approved assets into "
-                "domain/web/service-port/cloud-CDN/organisation lanes, then pass the ownership, exposure "
-                "and hypothesis gates with evidence or an explicit skip reason."
-            ),
-        }
-    if node.node_id == "stage1_summary":
-        return {
-            "current_node": node.node_id,
-            "current_phase": "stage1_summary",
-            "next_action": "Summarize Stage 1 coverage and either request Host target selection or finish without handoff.",
-        }
-    if node.node_id == "target_selection":
-        return {
-            "current_node": node.node_id,
-            "current_phase": "target_selection",
-            "next_action": "Prepare isolated Host Pentest runs for selected targets.",
-        }
-    if node.node_id == "host_pentest":
-        return {
-            "current_node": node.node_id,
-            "current_phase": "host_pentest",
-            "active_worker_ids": append_unique(state.active_worker_ids, "host_pentest"),
-            "next_action": "Execute Host Pentest stage through Tool Runtime with evidence-backed progression.",
-        }
-    if node.node_id == "evidence_judge":
-        next_action = "Judge evidence levels and decide whether repair, retry, Skill distillation or reporting is next."
-        return {"current_node": node.node_id, "current_phase": "evidence_judge", "next_action": next_action}
-    if node.node_id == "skill_distiller":
-        return {
-            "current_node": node.node_id,
-            "current_phase": "skill_distillation",
-            "next_action": "Draft or update reusable Skill from accepted evidence-backed path.",
-        }
-    return {
-        "current_node": node.node_id,
-        "current_phase": "reporting",
-        "next_action": "Review report, recovery, conformance gaps and remaining blockers.",
+    node_actions = {
+        "operator_intake": "run_passive_discovery_or_ingest_candidates",
+        "scope_confirmation": "route_from_confirmed_scope",
+        "web_asset_discovery": "normalize_discovered_assets",
+        "asset_review": "review_candidate_assets",
+        "web_surface_assessment": "probe_unmeasured_assets",
+        "asm_depth_assessment": "advance_asm_depth_lanes",
+        "stage1_summary": "review_stage1_coverage",
+        "target_selection": "preview_handoff_and_prepare_host_runs",
+        "host_pentest": "run_host_pentest_stage",
+        "evidence_judge": "review_evidence_and_next_steps",
+        "skill_distiller": "draft_skill_from_evidence",
     }
+    patch: dict[str, Any] = {
+        "current_node": node.node_id,
+        "current_phase": _NODE_PHASES.get(node.node_id, "reporting"),
+        "next_action": node_actions.get(node.node_id, "review_report_and_conformance"),
+    }
+    if node.node_id in _WORKER_NODES:
+        patch["active_worker_ids"] = append_unique(state.active_worker_ids, node.node_id)
+    if node.node_id in _BLOCKER_READING_NODES:
+        patch["blockers"] = state.blockers
+    return patch
+
+
+#: The phase each node's patch reports, in the same shape the old branches returned.
+_NODE_PHASES: dict[str, str] = {
+    "operator_intake": "intake",
+    "scope_confirmation": "scope_confirmed",
+    "web_asset_discovery": "asset_discovery",
+    "asset_review": "asset_review",
+    "web_surface_assessment": "web_surface_assessment",
+    "asm_depth_assessment": "asm_depth_assessment",
+    "stage1_summary": "stage1_summary",
+    "target_selection": "target_selection",
+    "host_pentest": "host_pentest",
+    "evidence_judge": "evidence_judge",
+    "skill_distiller": "skill_distillation",
+}
+
+#: Nodes whose patch also stamps the worker it activated.
+_WORKER_NODES: frozenset[str] = frozenset(
+    {"web_asset_discovery", "web_surface_assessment", "asm_depth_assessment", "host_pentest"}
+)
+
+#: Nodes whose patch carries the state's blockers through.
+_BLOCKER_READING_NODES: frozenset[str] = frozenset(
+    {"web_surface_assessment", "asm_depth_assessment"}
+)
+
+
 
 
 class GraphRoutingError(RuntimeError):
