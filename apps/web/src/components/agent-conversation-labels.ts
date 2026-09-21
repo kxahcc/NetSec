@@ -25,21 +25,74 @@ export function arrayField(value: unknown): string[] {
   return [];
 }
 
+/**
+ * Which of the five journey steps a phase belongs to.
+ *
+ * The chain this replaced matched substrings, and substrings cannot be made
+ * correct: `stage2_handoff` contains "handoff", not "host", so the step shown
+ * while the platform was handing a target to the Host lane was step 1
+ * ("资产发现"); `stage1_summary` matched nothing at all and fell through to the
+ * same step. The phase vocabulary is fixed and known, so it is listed.
+ *
+ * This table is normative: a phase the backend can return but that is missing
+ * here is a defect, and `tests/guard/test_every_phase_has_a_step.py` reads both
+ * sides and fails on it.
+ */
+const JOURNEY_STAGE_BY_PHASE: Record<string, number> = {
+  // 0 -- planning and triage
+  auto: 0,
+  intake: 0,
+  operator_intake: 0,
+  // 1 -- assets and the Web survey
+  asset_discovery: 1,
+  external_asset_discovery: 1,
+  asset_review: 1,
+  passive_recon: 1,
+  dns_ownership: 1,
+  web_surface: 1,
+  technology_waf: 1,
+  safe_validation: 1,
+  web_surface_assessment: 1,
+  web_surface_coverage: 1,
+  // 2 -- the operator reads and releases the survey
+  scope_confirmation: 2,
+  target_selection: 2,
+  stage1_summary: 2,
+  // 3 -- Host handoff and the Host proof loop
+  stage2_handoff: 3,
+  host_handoff: 3,
+  host_pentest: 3,
+  host_pentest_direct_review: 3,
+  host_run_start: 3,
+  host_pentest_running: 3,
+  host_run_review: 3,
+  host_context_bootstrap: 3,
+  host_high_risk_gate: 3,
+  l1_service_recheck: 3,
+  l2_hypothesis_generation: 3,
+  l3_safe_validation: 3,
+  l4_control_validation: 3,
+  l5_impact_validation: 3,
+  poc_strategy_selection: 3,
+  command_primitive: 3,
+  command_primitive_verification: 3,
+  proof_loop: 3,
+  host_evidence_judge: 3,
+  host_repair_reflection: 3,
+  host_checkpoint_resume: 3,
+  host_report_recovery: 3,
+  // 4 -- reporting and reuse
+  report: 4,
+  evidence_judge: 4,
+  knowledge_retriever: 4,
+  skill_loader: 4,
+};
+
 export function journeyStageIndex(phase: string, taskCreated: boolean, hasPlan: boolean): number {
   const normalized = phase.toLowerCase();
-  if (normalized.includes("report") || normalized.includes("skill") || normalized.includes("knowledge_distill")) return 4;
-  if (normalized.includes("host") || normalized.includes("proof") || normalized.includes("command_primitive") || normalized.includes("poc")) return 3;
-  if (normalized.includes("approval") || normalized.includes("review") || normalized.includes("gate") || normalized.includes("scope")) return 2;
-  if (
-    normalized.includes("asset") ||
-    normalized.includes("surface") ||
-    normalized.includes("recon") ||
-    normalized.includes("dns") ||
-    normalized.includes("waf") ||
-    normalized.includes("validation")
-  ) {
-    return 1;
-  }
+  const explicit = JOURNEY_STAGE_BY_PHASE[normalized];
+  if (explicit !== undefined) return explicit;
+  // An unlisted phase keeps the old fallback rather than inventing a step.
   if (taskCreated && !hasPlan) return 1;
   return 0;
 }
