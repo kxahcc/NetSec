@@ -295,6 +295,7 @@ from .reporting import (
     QUOTA_LABELS,
     RISK_MODE_LABELS,
     EngagementReportResponse,
+    readable_report_payload,
     apply_report_narrative,
     apply_report_finding_texts,
     build_engagement_report,
@@ -3805,7 +3806,18 @@ def _events_not_in(engagement_id: str, event_ids: set[str], *, active_store) -> 
 def _event_ids(engagement_id: str, *, active_store) -> set[str]:
     return {event.event_id for event in active_store.list_events(engagement_id)}
 
+
 def _report_snapshot_by_id(report_id: str, *, active_store) -> EngagementReportResponse:
+    """The stored report a report id names, read with the fields older versions wrote.
+
+    ``ReportSection.group`` was removed as dead -- no producer assigned it -- but snapshots
+    written before that carry it, and the model forbids extras, so validating one raised and took
+    both the report page's fetch and the draft flow down with it (measured 2026-09-22 on r22/r25:
+    ``GET /report`` and ``POST /reports:draft`` both answered 500 with thirteen
+    ``sections.N.group`` errors).  Old records are read, never written: the cast below drops the
+    field at the boundary instead of re-adding it to the model.
+    """
+
     scanned = 0
     events_seen = 0
     for engagement in active_store.list_engagements():
@@ -3814,7 +3826,7 @@ def _report_snapshot_by_id(report_id: str, *, active_store) -> EngagementReportR
         events_seen += len(events)
         payload = lifecycle_report_payload(events, report_id)
         if payload is not None:
-            return EngagementReportResponse.model_validate(payload)
+            return EngagementReportResponse.model_validate(readable_report_payload(payload))
     # r22 (2026-09-17) raised this from inside report recovery and the message
     # named only the id: no caller, no scope, so root-causing it meant guessing.
     # The next occurrence must identify itself: which function asked, and how

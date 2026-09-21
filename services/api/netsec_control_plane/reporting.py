@@ -139,6 +139,25 @@ class ReportSection(BaseModel):
     items: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
 
 
+def readable_report_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """A stored report payload, with the fields older versions wrote dropped.
+
+    ``ReportSection.group`` was removed as dead -- no producer assigns it -- while snapshots
+    written before that still carry it, and the model forbids extras: validating such a payload
+    raised, and every reader of a *stored* report went down with it (measured 2026-09-22 on r22
+    and r25: ``GET /report?view=latest`` and ``POST /reports:draft`` both answered 500 with
+    thirteen ``sections.N.group`` errors).  Both readers call this now; the field is dropped at
+    the boundary rather than restored in the model, so nothing new writes it.
+    """
+
+    sections = payload.get("sections")
+    if isinstance(sections, list):
+        for section in sections:
+            if isinstance(section, dict):
+                section.pop("group", None)
+    return payload
+
+
 class EngagementReportResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
