@@ -79,6 +79,8 @@ TRIAGED: dict[str, str] = {
     "services/api/netsec_control_plane/benchmark_oracle.py:key": "oracle",
     "services/api/netsec_control_plane/benchmark_oracle.py:method not allowed": "parse",
     "services/api/netsec_control_plane/endpoint_coverage.py:://": "parse",
+    # the same reading: deciding whether a string is a URI at all
+    "services/api/netsec_control_plane/evidence_replay.py:://": "parse",
     "services/api/netsec_control_plane/intel_obligations.py:://": "parse",
     # the judge's own wording mapped onto the ledger's statuses
     "services/api/netsec_control_plane/judgement_ledger.py:insufficient": "parse",

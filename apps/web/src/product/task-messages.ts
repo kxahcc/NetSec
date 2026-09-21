@@ -34,6 +34,9 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   host_mission_cancelled: "task.next.hostMissionCancelled",
   superseded_by_stage2_before_claim: "task.next.supersededBeforeClaim",
   superseded_by_stage2: "task.next.superseded",
+  // The runtime board closes rows the run never reached; this is the code the
+  // sweep writes, and it had no phrase, so the console printed the raw token.
+  superseded_before_execution: "task.next.supersededBeforeExecution",
   awaiting_worker_pool_driver: "task.next.awaitingWorkerPool",
   worker_pool_driver_blocked: "task.next.workerPoolDriverBlocked",
   // The framework bridge's own worker lanes (ledger C.150 domain D1).
