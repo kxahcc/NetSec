@@ -1469,6 +1469,16 @@ class FlowStateStep(BaseModel):
     detail: str
     action_label: str | None = None
 
+class SelectedTargetRoute(BaseModel):
+    """One target of the last target-selection decision, and why it is in the batch."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    asset_id: str
+    lane: str = ""
+    reason: str = ""
+
+
 class FlowStateResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1476,6 +1486,10 @@ class FlowStateResponse(BaseModel):
     current_phase: str
     ready_for_handoff: bool
     handoff_ready_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
+    #: The batch the last target-selection decision recorded: which target, which disposal
+    #: lane, and which reading chose it.  The record has carried this since C42; the console
+    #: could not show "what is in this batch and why" without it.
+    selected_target_routes: tuple[SelectedTargetRoute, ...] = Field(default_factory=tuple)
     web_coverage_missing_asset_ids: tuple[str, ...] = Field(default_factory=tuple)
     blockers: tuple[str, ...] = Field(default_factory=tuple)
     recommended_actions: tuple[str, ...] = Field(default_factory=tuple)

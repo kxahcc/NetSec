@@ -149,6 +149,24 @@ export function CurrentTaskCard({
                 {L("generated.previewHostHandoff")}
               </Button>
             ) : null}
+            {(flowState?.selected_target_routes || []).length ? (
+              <div className="task-handoff-batch">
+                <p className="task-handoff-batch-title">
+                  {L("generated.handoffBatchTitle", {
+                    count: String((flowState?.selected_target_routes || []).length),
+                  })}
+                </p>
+                <ul>
+                  {(flowState?.selected_target_routes || []).slice(0, 8).map((route) => (
+                    <li key={`${route.asset_id}:${route.lane}`}>
+                      <code>{route.asset_id}</code>
+                      <span>{route.lane ? L(`generated.disposalLane.${route.lane}`) : L("generated.disposalLaneUnrecorded")}</span>
+                      <span>{route.reason || L("generated.disposalReasonUnrecorded")}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
           </div>
           <ol className="task-stage-track" aria-label={L("generated.globalTaskProgress")}>
             {stages.map((stage, index) => (

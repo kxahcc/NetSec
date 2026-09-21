@@ -355,6 +355,7 @@ from .app_models import (
     SkillRecommendationEntry,
     SkillRecommendationRequest,
     SkillRecommendationResponse,
+    SelectedTargetRoute,
     SkillResourceSummary,
     SkillSummary,
     Stage1AssetCluster,
@@ -13088,6 +13089,9 @@ def _build_flow_state(
         current_phase=current_phase,
         ready_for_handoff=bool(handoff_ready_asset_ids),
         handoff_ready_asset_ids=handoff_ready_asset_ids,
+        selected_target_routes=tuple(
+            SelectedTargetRoute(**row) for row in _latest_selected_target_routes(events)
+        ),
         web_coverage_missing_asset_ids=tuple(asset.asset_id for asset in approved_unassessed),
         blockers=tuple(blockers),
         recommended_actions=tuple(recommended_actions),
@@ -13284,6 +13288,44 @@ def _flow_survey_is_open(
     """
 
     return bool(approved_unmeasured) and not approved_assessed
+
+
+def _latest_selected_target_routes(events: tuple[AgentEvent, ...]) -> tuple[dict[str, str], ...]:
+    """The last target-selection decision's batch: each target, its lane, and its reason.
+
+    Read from the recorded decision (the record has carried ``routes`` since C42), never
+    re-derived: "which target, into which lane, because of which reading" is what the operator
+    needs to see before a hand-off, and it is also what makes the decision auditable
+    afterwards.  A selection recorded before ``routes`` existed still names its targets, with
+    an empty lane and reason -- a named gap rather than silence.
+    """
+
+    for event in reversed(events):
+        if str(getattr(event, "event_type", "")) != "targets.selected":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        rows: list[dict[str, str]] = []
+        for route in payload.get("routes") or ():
+            if not isinstance(route, dict):
+                continue
+            asset_id = str(route.get("asset_id") or "").strip()
+            if not asset_id:
+                continue
+            rows.append(
+                {
+                    "asset_id": asset_id,
+                    "lane": str(route.get("lane") or "").strip(),
+                    "reason": str(route.get("reason") or "").strip(),
+                }
+            )
+        if rows:
+            return tuple(rows)
+        return tuple(
+            {"asset_id": str(asset_id), "lane": "", "reason": ""}
+            for asset_id in (payload.get("asset_ids") or ())
+            if str(asset_id).strip()
+        )
+    return ()
 
 def _flow_recommendations(
     *,
