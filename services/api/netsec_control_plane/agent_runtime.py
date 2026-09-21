@@ -2899,6 +2899,12 @@ def _sessions_from_tasks(
             status = "active"
         else:
             status = "planned"
+        session_created_at = _session_began_at(
+            session_events=session_events, session_tasks=session_tasks
+        )
+        session_updated_at = max(
+            [task.updated_at for task in session_tasks] + [session_created_at]
+        )
         sessions.append(
             AgentRuntimeSession(
                 session_id=session_id,
@@ -2920,11 +2926,38 @@ def _sessions_from_tasks(
                 checkpoint_refs=checkpoint_refs,
                 evidence_refs=evidence_refs,
                 budget=_budget(role_profile),
-                created_at=min(task.created_at for task in session_tasks),
-                updated_at=max(task.updated_at for task in session_tasks),
+                created_at=session_created_at,
+                updated_at=session_updated_at,
             )
         )
     return tuple(sessions)
+
+
+def _session_began_at(
+    *,
+    session_events: tuple[AgentEvent, ...],
+    session_tasks: tuple[AgentRuntimeTask, ...],
+) -> datetime:
+    """When this lane began, read from what was recorded.
+
+    ``min(task.created_at)`` is not that reading.  A lane's root task can be
+    *derived* at read time (``derived.supervisor.root…``), so the earliest stamp
+    the session could see was the instant somebody looked.  Measured on the fifth
+    acceptance run: the supervisor lane reported "created 15:53" while its first
+    recorded event was 11:51 — four hours earlier, and later than the Host
+    session it precedes, so the two stages were ordered backwards wherever the
+    console sorts by creation time.
+
+    The lane's own events are the recorded facts, so they decide; a task only
+    answers when the lane recorded none.
+    """
+
+    stamps = [event.created_at for event in session_events if event.created_at]
+    if not stamps:
+        stamps = [task.created_at for task in session_tasks if task.created_at]
+    if not stamps:
+        return datetime.now(timezone.utc)
+    return min(stamps)
 
 
 def _session_is_explicitly_paused(events: tuple[AgentEvent, ...], session_id: str) -> bool:
