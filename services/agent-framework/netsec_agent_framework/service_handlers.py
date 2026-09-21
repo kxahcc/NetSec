@@ -389,11 +389,21 @@ def _apply_progress_refresh(
         blockers.append(f"obligation_progress_unavailable:{type(exc).__name__}")
         patch["blockers"] = blockers
         return patch
-    for key, value in dict(refresh).items():
-        if key == "metadata" and isinstance(value, dict):
-            patch["metadata"] = {**(patch.get("metadata") or {}), **value}
-        else:
-            patch[key] = value
+    refresh = dict(refresh)
+    metadata = dict(patch.get("metadata") or {})
+    nested = refresh.pop("metadata", None)
+    if isinstance(nested, dict):
+        metadata.update(nested)
+    if refresh:
+        # The router reads the run's progress from
+        # ``metadata["obligation_summary"]`` (see ``obligation_graph_spec``).  The refresher
+        # returns exactly that reading, and this used to scatter its keys loose at the top of
+        # the patch -- so the one place the router looks was never refreshed by it.  A router
+        # fed a stale reading sends the same batch back forever, which is what the docstring
+        # above promises to prevent (measured 2026-09-21: a run looped decide<->enumerate 25
+        # times with the platform's own ledger at 77 obligations).
+        metadata["obligation_summary"] = refresh
+    patch["metadata"] = metadata
     return patch
 
 
