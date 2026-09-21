@@ -16,7 +16,6 @@ import { Badge, Empty, Panel } from "./ui";
 import { AdvancedSection } from "./product-workspace";
 import { useI18n } from "../i18n";
 import { compact } from "../ui-format";
-import { settingsActionLabel } from "../features/settings/settings-support";
 import {
   evidenceCitationNumber,
   linkEvidenceCitations,
@@ -240,92 +239,6 @@ export function ReportPanel({
   );
 }
 
-function auditReportMarkdown(report: ReportResponse, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
-  const auditSections = (report.sections || []).filter((section) => section.group === "audit");
-  if (!auditSections.length) {
-    return L("generated.noAuditDetails");
-  }
-  const lines = [`# ${L("generated.reportAuditDetails")}`, ""];
-  for (const section of auditSections) {
-    lines.push(`## ${section.title}`, "");
-    if (section.summary) lines.push(section.summary, "");
-    const items = section.items || [];
-    if (!items.length) {
-      lines.push(`- ${L("generated.noItems")}`, "");
-      continue;
-    }
-    lines.push(auditSectionMarkdown(section.section_id, items, L), "");
-  }
-  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
-}
-
-function auditSectionMarkdown(
-  sectionId: string,
-  items: Record<string, unknown>[],
-  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
-): string {
-  if (sectionId === "flow_state" || sectionId === "readiness") {
-    return items
-      .slice(0, 20)
-      .map((item) => auditObjectList(readinessPhrased(item, sectionId, L), L))
-      .join("\n");
-  }
-  const columns = genericColumns(items);
-  if (!columns.length) return `- ${L("generated.noItems")}`;
-  const header = columns.map((key) => mdCell(auditFieldLabel(key))).join(" | ");
-  const sep = columns.map(() => "---").join(" | ");
-  const rows = items.slice(0, 40).map((item) =>
-    columns.map((key) => mdCell(compact(String(item[key] ?? ""), 180))).join(" | "),
-  );
-  return [`| ${header} |`, `| ${sep} |`, ...rows.map((row) => `| ${row} |`)].join("\n");
-}
-
-function genericColumns(items: Record<string, unknown>[]): string[] {
-  const seen: string[] = [];
-  for (const item of items) {
-    for (const key of Object.keys(item)) {
-      if (!seen.includes(key)) seen.push(key);
-    }
-  }
-  return seen.slice(0, 9);
-}
-
-function auditObjectList(
-  item: Record<string, unknown>,
-  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
-): string {
-  const entries = Object.entries(item).slice(0, 30);
-  if (!entries.length) return `- ${L("generated.noItems")}`;
-  return entries
-    .map(([key, value]) => `- **${mdCell(auditFieldLabel(key))}**: ${mdCell(compact(String(value ?? ""), 240))}`)
-    .join("\n");
-}
-
-/**
- * A readiness item's `summary` and `remediation` are codes the console phrases.
- *
- * The deployment checks publish codes (`readiness_install_web_tools`,
- * `readiness_runner_online_counts:2/3`) and the words live in the settings vocabulary; the audit
- * list shows the reader's language instead of the code (ledger C.150, domain D2).
- */
-function readinessPhrased(
-  item: Record<string, unknown>,
-  sectionId: string,
-  L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string,
-): Record<string, unknown> {
-  if (sectionId !== "readiness") return item;
-  const phrased: Record<string, unknown> = { ...item };
-  for (const field of ["title", "summary", "remediation"] as const) {
-    const raw = String(item[field] ?? "").trim();
-    if (!raw) continue;
-    phrased[field] = settingsActionLabel(raw, L);
-  }
-  return phrased;
-}
-
-function auditFieldLabel(key: string): string {
-  return key.replace(/_/g, " ");
-}
 
 
 function readableReportMarkdown(report: ReportResponse, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {

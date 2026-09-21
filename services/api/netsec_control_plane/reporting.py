@@ -137,7 +137,6 @@ class ReportSection(BaseModel):
     title: str
     summary: str
     items: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
-    group: Literal["report", "audit"] = "report"
 
 
 class EngagementReportResponse(BaseModel):

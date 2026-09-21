@@ -534,7 +534,6 @@ export interface ReportResponse {
     section_id: string;
     title: string;
     summary: string;
-    group?: "report" | "audit";
     items: Array<Record<string, unknown>>;
   }>;
 }
