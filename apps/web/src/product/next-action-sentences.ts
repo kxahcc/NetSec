@@ -55,6 +55,12 @@ export const NEXT_ACTION_SENTENCE_KEYS: Record<string, string> = {
   "the next segment disables tools and only emits the node output contract.": "task.nextSent.nextSegmentEmitsContractOnly",
   "the task is woken automatically when a message arrives; the agent will process its inbox and continue.": "task.next.agentParkedWaitingForMessages",
   "refuted must cite a bounded probe tool evidence_ref plus attempted_alternatives; unresolved must carry repair_actions.": "task.nextSent.refutedAndUnresolvedMustCite",
+  "continue in the conversation or adjust steering and retry.": "task.nextSent.enterSteeringAndContinue",
+  "process the inbox messages and continue the current objective.": "task.next.processAgentInbox",
+  "the task is cancelled; create a new task/branch to continue.": "task.nextSent.taskCancelledCreateBranch",
+  "the task failed; respawn a more focused subagent or raise its budget to continue.": "task.nextSent.respawnFocusedSubagent",
+  "the next claim continues this task from the retained observations.": "task.nextSent.nextClaimContinuesFromObservations",
+  "worker stopped; the task is retained for recovery.": "task.nextSent.workerStoppedTaskRetained",
 };
 
 /**

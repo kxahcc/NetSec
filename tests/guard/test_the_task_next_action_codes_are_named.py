@@ -456,33 +456,66 @@ RUN_LANGUAGE_NEXT_ACTIONS = frozenset(
         "Route to Host repair reflection with the Evidence Judge downgrade/needs-evidence feedback and bind exact target-side evidence before retrying promotion.",
         "The Agent automatically continues this node with existing observations.",
         "The next claim retries with a contract-correction instruction; escalation happens when the **same failure repeats** (no progress) or the backstop of {} attempts / the total turn budget is reached.",
+        "Continue in the conversation or adjust steering and retry.",
+        "Process the inbox messages and continue the current objective.",
+        "The task is cancelled; create a new task/branch to continue.",
+        "The task failed; respawn a more focused subagent or raise its budget to continue.",
+        "The next claim continues this task from the retained observations.",
+        "Worker stopped; the task is retained for recovery.",
         "The next segment disables tools and only emits the node output contract.",
         "The task is woken automatically when a message arrives; the Agent will process its inbox and continue.",
         "refuted must cite a bounded probe tool evidence_ref plus attempted_alternatives; unresolved must carry repair_actions.",
-        "{}",
     }
 )
 
 
-def _english_arm(node: ast.AST) -> str:
-    """The English arm of ``_localized(envelope, zh, en)``, with ``{}`` for each interpolation."""
+def _english_arms(node: ast.AST) -> set[str]:
+    """Every sentence the English arm of ``_localized(envelope, zh, en)`` can be.
+
+    The arm is often a chain of conditional expressions (one sentence per interrupted state), so
+    it is walked rather than read: reading it as one value produced a ``{}`` that was an artifact
+    of the reader, and six real sentences went unrecorded.
+    """
 
     if not isinstance(node, ast.Call) or not ast.unparse(node.func).endswith("_localized"):
-        return ""
+        return set()
     english = (
         node.args[2]
         if len(node.args) >= 3
         else next((item.value for item in node.keywords if item.arg == "en"), None)
     )
-    if english is None:
-        return ""
-    text = ""
-    for part in getattr(english, "values", [english]):
-        if isinstance(part, ast.Constant) and isinstance(part.value, str):
-            text += part.value
-        else:
-            text += "{}"
-    return " ".join(text.split())
+    return _arm_texts(english) if english is not None else set()
+
+
+def _arm_texts(node: ast.AST) -> set[str]:
+    if node is None:
+        return set()
+    if isinstance(node, ast.IfExp):
+        return _arm_texts(node.body) | _arm_texts(node.orelse)
+    if isinstance(node, ast.BoolOp):
+        found: set[str] = set()
+        for item in node.values:
+            found |= _arm_texts(item)
+        return found
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        found = set()
+        for element in node.elts:
+            found |= _arm_texts(element)
+        return found
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        text = " ".join(node.value.split())
+        return {text} if text else set()
+    if isinstance(node, ast.JoinedStr):
+        text = ""
+        for part in node.values:
+            text += (
+                part.value
+                if isinstance(part, ast.Constant) and isinstance(part.value, str)
+                else "{}"
+            )
+        text = " ".join(text.split())
+        return {text} if text else set()
+    return set()
 
 
 def _run_language_sentences(path: Path) -> set[str]:
@@ -493,12 +526,12 @@ def _run_language_sentences(path: Path) -> set[str]:
     for node in ast.walk(tree):
         if not isinstance(node, ast.Assign):
             continue
-        arm = _english_arm(node.value)
-        if not arm:
+        arms = _english_arms(node.value)
+        if not arms:
             continue
         for target in node.targets:
             if isinstance(target, ast.Name):
-                arms_by_name.setdefault(target.id, set()).add(arm)
+                arms_by_name.setdefault(target.id, set()).update(arms)
 
     sentences: set[str] = set()
     for node in ast.walk(tree):
@@ -520,9 +553,9 @@ def _run_language_sentences(path: Path) -> set[str]:
             value = node.value
         if value is None:
             continue
-        arm = _english_arm(value)
-        if arm:
-            sentences.add(arm)
+        arms = _english_arms(value)
+        if arms:
+            sentences |= arms
         elif isinstance(value, ast.Name) and value.id in arms_by_name:
             sentences |= arms_by_name[value.id]
     return sentences
