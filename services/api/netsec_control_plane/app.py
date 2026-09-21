@@ -8388,13 +8388,12 @@ def _host_stage_node_stalled_seconds(
 
     A node whose worker has already reported its result, and which no framework pass has
     consumed yet, is *waiting* -- not stalled -- and reports zero.  Measured on the fourth
-    acceptance run (2026-09-21): the run agent reported "Bootstrap assembled: target
-    fingerprinted as login-walled DVWA on Apache/2.4.25 (Debian)/PHP" at 09:10:53, the pass
-    that could consume it first ran at 09:20:56, and this clock had already crossed its 600s
-    downgrade threshold -- so the node was labelled "stalled without observable progress;
-    downgrading coverage", the router took `no_work_orders`, the validation spine was skipped
-    and 155 obligations were left unworked.  The clock must measure "the framework had a
-    chance and nothing happened", not "wall time since the worker spoke".
+    acceptance run (2026-09-21): the run agent reported the assembled bootstrap at 09:10:53,
+    the pass that could consume it first ran at 09:20:56, and this clock had already crossed
+    its 600s downgrade threshold -- so the node was labelled "stalled without observable
+    progress; downgrading coverage", the router took `no_work_orders`, the validation spine
+    was skipped and 155 obligations were left unworked.  The clock must measure "the
+    framework had a chance and nothing happened", not "wall time since the worker spoke".
     """
     last: datetime | None = None
     last_report: datetime | None = None
