@@ -3589,7 +3589,7 @@ def _host_stage_real_progress_next_action(
 ) -> str:
     if task is not None and task.next_action:
         return task.next_action
-    return str(progress.get("next_action") or "Continue Host proof-loop routing from the latest production worker turn.").strip()
+    return str(progress.get("next_action") or "continue_evidence_driven_proof_loop").strip()
 
 def _host_stage_real_progress_blockers(
     progress: dict[str, Any],

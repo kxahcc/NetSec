@@ -605,6 +605,7 @@ export function nextActionLabel(value: string, L: (keyOrZh: string, params?: Rec
     "passive-discovery:run": L("generated.runAssetDiscovery"),
     "assets:approve_or_reject": L("generated.reviewCandidateAssets"),
     "web-surface:probe": L("generated.runWebSafeProbe"),
+    "skills:selection": L("generated.reviewWebSecurityCandidatesAndSelectSkills"),
     "handoffs:preview": L("generated.previewHostHandoff"),
     "host-runs:prepare": L("generated.prepareHostRun"),
     ...Object.fromEntries(Object.entries(codeKeys).map(([code, key]) => [code, L(key)])),

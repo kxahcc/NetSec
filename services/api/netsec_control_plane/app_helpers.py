@@ -9954,15 +9954,24 @@ def _host_stage_next_action(
     status: str,
     blockers: tuple[str, ...],
 ) -> str:
+    """The Host stage's own next step, as a code the console phrases.
+
+    The stage's next step is a fact about the stage, not a sentence the control plane composes:
+    the console already names every one of these states, and writing the sentence here meant the
+    same step had two sources that drifted apart (the console kept its own substring table for
+    the English, and any state the table missed reached a Chinese screen as English).  The
+    run-scoped codes carry the run id after a colon, the way the Host-run helper's codes do.
+    """
+
     if host_run.status.value in {"prepared", "queued"}:
-        return "Keep the Host Mission scheduled; the shared Agent runtime will activate or resume it automatically."
+        return f"keep_scheduled_host_mission:{host_run.run_id}"
     if status == "blocked":
-        return "Inspect recovery, sync evidence, and prepare resume/fork before continuing the Host proof-loop."
+        return f"inspect_host_run_recovery:{host_run.run_id}"
     if phase == "host_evidence_judge":
-        return "Calibrate Host evidence levels and decide whether to repair L1/L2/L3/PoC/Command/L4/L5 or report accepted proof."
+        return "host_evidence_judge"
     if phase == "command_primitive_verification":
-        return "Verify command primitive with callback or readback evidence before claiming control."
-    return "Continue the Host LangGraph proof-loop from the current phase using bounded context and evidence refs."
+        return "command_primitive_verification"
+    return "continue_evidence_driven_proof_loop"
 
 def _derive_host_command_primitive_refs(
     *,

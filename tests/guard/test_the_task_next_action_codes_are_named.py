@@ -62,15 +62,34 @@ CONSOLE_TABLES = (
     # same renderer too.
     REPO_ROOT / "apps" / "web" / "src" / "product" / "run-vocabulary.ts",
 )
+#: The one renderer every next-action surface reads, which also names the flow's stage:step codes.
+SHARED_RENDERER = (
+    REPO_ROOT / "apps" / "web" / "src" / "components" / "agent-conversation-labels.ts"
+)
 FIELD = "next_action"
 #: A module constant whose name ends like this carries a fallback code the producers use.
 CONSTANT_SUFFIX = "_NEXT_ACTION"
 #: ...and one that ends like this is a small mode -> code table for the same field.
 CONSTANT_TABLE_SUFFIX = "_NEXT_ACTIONS"
-#: A function that returns this field's value from a conditional table.
-FUNCTIONS = ("_host_worker_next_action",)
-#: The shape a platform-authored value has: a lowercase identifier, never a sentence.
-CODE = re.compile(r"^[a-z][a-z0-9_]*$")
+#: Producers that still compose this field's value as an English sentence.
+#:
+#: The guard reads the *returns* of every function whose name names the field, because a helper
+#: that composes a sentence hands it straight to the record and no literal at a call site shows
+#: it: the first pass of this work declared the package free of prose while four such helpers
+#: still narrated.  These four are what is left, and the list is a ratchet -- a new narrating
+#: helper fails the guard, and so does an entry that starts publishing codes, so the list can
+#: only shrink.
+STILL_NARRATING = frozenset(
+    {
+        "_default_next_action",
+        "_runtime_dispatch_next_action",
+        "_runtime_dispatch_result_next_action",
+        "_runtime_session_cockpit_next_action",
+    }
+)
+#: The shape a platform-authored value has: a lowercase identifier, never a sentence.  A code may
+#: carry a step after a colon (`web-surface:probe`): that is one code, not a code plus a value.
+CODE = re.compile(r"^[a-z][a-z0-9_-]*(?::[a-z0-9_]+)*$")
 PROSE = re.compile(r"[A-Za-z][A-Za-z'-]*(?:\s+[A-Za-z][A-Za-z'-]*){3,}")
 
 
@@ -137,25 +156,96 @@ def _constant_next_actions(path: Path) -> list[str]:
 
 
 def _function_next_actions(path: Path) -> list[str]:
-    """The heads the Host-run table returns, each written ``code:run_id``."""
+    """The values every function whose name names this field returns.
+
+    A helper's sentence never appears at the call site, so the returns are the only place the
+    guard can see it.  A ``code:detail`` return contributes its head; the detail is a value, not
+    vocabulary.
+
+    The helpers still on the ratchet are read by their own test instead: their sentences are
+    counted there, and reading them here too would report the same debt twice.
+    """
 
     tree = ast.parse(path.read_text(encoding="utf-8"))
     heads: list[str] = []
     for node in ast.walk(tree):
-        if not isinstance(node, ast.FunctionDef) or node.name not in FUNCTIONS:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        for child in ast.walk(node):
-            if not isinstance(child, ast.Return) or child.value is None:
+        if FIELD not in node.name or node.name in STILL_NARRATING:
+            continue
+        heads.extend(value for value in _returned_values(node) if value != RUN_LANGUAGE)
+    return heads
+
+
+#: A helper that returns ``_localized(envelope, zh, en)`` chooses the run's own language by
+#: construction.  Its two strings are one fact twice, and neither is a code: the marker keeps it
+#: out of the published-code set while still counting as a sentence the guard can see.
+RUN_LANGUAGE = "<the run's own language>"
+
+
+def _returned_values(node: ast.AST) -> list[str]:
+    """What a function's ``return`` statements can be: a code head, or the run's own sentence.
+
+    ``code:detail`` contributes its head -- the detail is a value, not vocabulary.  A call to
+    ``_localized`` contributes the marker instead of its arguments, because those arguments are
+    the same fact in two languages rather than two published values.
+    """
+
+    values: list[str] = []
+    for child in ast.walk(node):
+        if not isinstance(child, ast.Return) or child.value is None:
+            continue
+        values.extend(_value_shapes(child.value))
+    return values
+
+
+def _value_shapes(node: ast.AST) -> list[str]:
+    """The values one return expression can produce.
+
+    A static two-part string is one code the console keys whole (`web-surface:probe`); an
+    interpolated one is `code:<value>`, so only its head is vocabulary -- which is why the
+    f-string is read part by part instead of walking into its constants.
+    """
+
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value] if node.value else []
+    if isinstance(node, ast.JoinedStr):
+        head = next(
+            (
+                part.value
+                for part in node.values
+                if isinstance(part, ast.Constant) and isinstance(part.value, str) and part.value
+            ),
+            "",
+        )
+        return [head.split(":")[0]] if head else []
+    if isinstance(node, ast.Call):
+        return [RUN_LANGUAGE] if ast.unparse(node.func).endswith("_localized") else []
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        return [value for element in node.elts for value in _value_shapes(element)]
+    if isinstance(node, ast.IfExp):
+        return _value_shapes(node.body) + _value_shapes(node.orelse)
+    if isinstance(node, ast.BoolOp):
+        return [value for item in node.values for value in _value_shapes(item)]
+    # Any other call is a value the guard does not model.  Reading its literals would pick up
+    # the fields' own names out of the dict it is handed, so it contributes nothing.
+    return []
+
+
+def _narrating_helpers() -> list[str]:
+    """Every producer helper whose name names the field and whose returns are sentences."""
+
+    narrating: list[str] = []
+    for path in _producer_files():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
-            for literal in ast.walk(child.value):
-                if isinstance(literal, ast.Constant) and isinstance(literal.value, str):
-                    heads.append(literal.value)
-                elif isinstance(literal, ast.JoinedStr):
-                    for part in literal.values:
-                        if isinstance(part, ast.Constant) and isinstance(part.value, str):
-                            heads.append(part.value)
-    # A ``code:run_id`` return contributes its head; the run id is a value, not vocabulary.
-    return [head.split(":")[0] for head in heads if head]
+            if FIELD not in node.name:
+                continue
+            if any(value == RUN_LANGUAGE or not CODE.match(value) for value in _returned_values(node)):
+                narrating.append(node.name)
+    return sorted(narrating)
 
 
 def _update_field_codes(path: Path, function: str) -> list[str]:
@@ -255,6 +345,14 @@ def _named_codes() -> set[str]:
     codes: set[str] = set()
     for path in CONSOLE_TABLES:
         codes |= _table_codes(path)
+    # The stage:step codes the console names in its own map (`web-surface:probe`), which the
+    # shared vocabulary tables do not carry.
+    codes |= set(
+        re.findall(
+            r'"([a-z][a-z0-9_-]*:[a-z0-9_]+)"\s*:',
+            SHARED_RENDERER.read_text(encoding="utf-8"),
+        )
+    )
     return codes
 
 
@@ -262,6 +360,26 @@ def test_the_task_producers_publish_codes_not_sentences() -> None:
     offenders = _prose_offenders()
     assert offenders == [], (
         "these next_action values are sentences, not codes: " + "; ".join(offenders)
+    )
+
+
+def test_no_next_action_helper_composes_a_sentence() -> None:
+    """A helper's sentence never shows at a call site, so the returns are read directly.
+
+    The first pass of this work measured the field's *literal* values and reported the package
+    free of prose while helpers still composed sentences for it.  The ratchet above is what is
+    left; an entry that starts publishing codes fails here too, so the list can only shrink.
+    """
+
+    narrating = set(_narrating_helpers())
+    unexpected = sorted(narrating - STILL_NARRATING)
+    assert unexpected == [], (
+        "these helpers compose a next step as an English sentence: " + ", ".join(unexpected)
+    )
+    cleared = sorted(STILL_NARRATING - narrating)
+    assert cleared == [], (
+        "these helpers publish codes now, so drop them from STILL_NARRATING: "
+        + ", ".join(cleared)
     )
 
 
