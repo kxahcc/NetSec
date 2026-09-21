@@ -355,7 +355,12 @@ def register_engagement_agent_runtime_routes(
         lightweight: bool = Query(default=False),
     ) -> AgentRuntimeSnapshot:
         snapshot = current_engagement_agent_runtime(engagement_id, lightweight=lightweight)
-        return snapshot if lightweight else _bounded_agent_runtime_snapshot_for_web(snapshot)
+        # ``lightweight`` selects how the snapshot is *built* (cheaply, without the
+        # expensive per-task derivation); it never selected what is *sent*.  The
+        # old ternary sent the raw snapshot for ``lightweight=1`` -- the flag the
+        # console passes -- so the interactive board received the largest payload
+        # the API can produce, including the Agent Worker's resume buffers.
+        return _bounded_agent_runtime_snapshot_for_web(snapshot)
     @app.get(
         "/engagements/{engagement_id}/agent-runtime/sessions/{session_id}/cockpit",
         response_model=AgentRuntimeSessionCockpitResponse,

@@ -3085,11 +3085,18 @@ def _actionable_agent_action_candidates(
 def _bounded_agent_runtime_snapshot_for_web(snapshot: AgentRuntimeSnapshot) -> AgentRuntimeSnapshot:
     from .agent_runtime import AgentRuntimeContextWindow
 
-    """Trim per-session context refs for the interactive read model.
+    """Trim the interactive read model to what the board actually renders.
 
     The full snapshot is the authoritative in-process view; the Web board only
     needs bounded ref lists (asset ids and context hints) to render live state.
     The claim/lease logic never reads these lists, so trimming here is safe.
+
+    It also drops the worker's own tool-loop resume buffer from each task.  That
+    buffer is opaque replay state the Agent Worker restores when it re-claims a
+    task (see ``_load_persisted_tool_loop_turns``); nothing in the console reads
+    it.  Measured on the fifth acceptance run it was 420 KB of an 842 KB
+    response -- half the board's payload, on every poll, spent on data no reader
+    asks for.
     """
 
     def bound_window(window: AgentRuntimeContextWindow | None) -> AgentRuntimeContextWindow | None:
@@ -3111,9 +3118,32 @@ def _bounded_agent_runtime_snapshot_for_web(snapshot: AgentRuntimeSnapshot) -> A
             "sessions": tuple(
                 session.model_copy(update={"context_window": bound_window(session.context_window)})
                 for session in snapshot.sessions
-            )
+            ),
+            "tasks": tuple(_task_without_worker_resume_state(task) for task in snapshot.tasks),
         }
     )
+
+
+#: Task metadata written by the Agent Worker for itself.  Each one is opaque
+#: replay state the Worker restores when it re-claims the task; no read model and
+#: no console screen renders them.
+_WORKER_RESUME_METADATA_PREFIXES: tuple[str, ...] = ("persisted_tool_loop_",)
+
+
+def _task_without_worker_resume_state(task: Any) -> Any:
+    """One task with the Agent Worker's private resume buffers removed."""
+
+    metadata = getattr(task, "metadata", None)
+    if not isinstance(metadata, dict) or not metadata:
+        return task
+    trimmed = {
+        key: value
+        for key, value in metadata.items()
+        if not str(key).startswith(_WORKER_RESUME_METADATA_PREFIXES)
+    }
+    if len(trimmed) == len(metadata):
+        return task
+    return task.model_copy(update={"metadata": trimmed})
 
 def _interaction_public_host(public_base_url: str, bind_host: str) -> str:
     """Resolve the host targets should use for OOB callbacks.
