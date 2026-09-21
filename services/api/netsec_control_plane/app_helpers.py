@@ -12230,51 +12230,52 @@ def _runtime_dispatch_next_action(
     gated_tool_ids: tuple[str, ...],
     deferred_lanes: tuple[str, ...],
 ) -> str:
+    """What to do about this dispatch, as codes the console phrases.
+
+    Nine English sentences used to be composed here, and three of them interpolated tool or gate
+    ids into the sentence itself.  The console already names each of these steps for the
+    operator, and the ids have their own fields on the same record, so the classification picks
+    the step and the console says the words.
+    """
+
     rules = (
         (
             lambda: severity == "idle",
-            lambda: "No safe worker is ready; materialize the worker plan or resolve scope/asset prerequisites.",
+            lambda: "materialize_plan_and_tick",
         ),
         (
             lambda: "local_environment" in blocker_categories or bool(missing_required_tool_ids),
-            lambda: (
-                "Repair the native Tool Runtime/Kali environment for "
-                f"{', '.join(missing_required_tool_ids[:5]) or 'worker tool dependencies'}, "
-                "then retry or fork the affected runtime task."
-            ),
+            lambda: "repair_then_retry_task",
         ),
         (
             lambda: "knowledge_skill" in blocker_categories or any(lane.startswith(("knowledge:", "skill:")) for lane in deferred_lanes),
-            lambda: "Import/reindex Knowledge, publish matching Skills, or enable reviewed Knowledge Gateway search before retrying retrieval.",
+            lambda: "import_knowledge_or_enable_online_search",
         ),
         (
             lambda: "evidence_gap" in blocker_categories,
-            lambda: "Open Evidence Explorer, collect target-bound proof, or downgrade the candidate before retrying the worker.",
+            lambda: "collect_target_bound_evidence",
         ),
         (
             lambda: "scope_policy" in blocker_categories,
-            lambda: "Review asset ownership, CDN/WAF/shared-IP state, scope snapshot, and quota before continuing.",
+            lambda: "review_ownership_before_active_probes",
         ),
         (
             lambda: "operator_gate" in blocker_categories or bool(gated_tool_ids),
-            lambda: (
-                f"Resolve the operator gate for {', '.join(gated_tool_ids[:5]) or 'the pending gate'}; "
-                "keep high-risk Host actions on the explicit Start/Human Gate path."
-            ),
+            lambda: "resolve_operator_gate",
         ),
         (
             lambda: severity == "review",
-            lambda: "Review deferred context lanes and worker cues, then retry the same task or fork a better-scoped task.",
+            lambda: "review_deferred_lanes_and_retry",
         ),
         (
             lambda: severity == "blocked",
-            lambda: "Open Agent Actions, repair the highest-confidence blocker, then retry or fork the runtime task.",
+            lambda: "repair_then_retry_task",
         ),
     )
     for condition, message in rules:
         if condition():
             return message()
-    return "Continue with the next safe worker-pool tick, or move to target selection/Host handoff when Stage 1 evidence is sufficient."
+    return "tick_worker_or_inspect_reports"
 
 def _runtime_dispatch_decision_summary(
     *,

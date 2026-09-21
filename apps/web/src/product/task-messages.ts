@@ -116,6 +116,11 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   // The cockpit's own two steps when nothing else names one.
   continue_or_fork_paused_session: "task.next.continueOrForkPausedSession",
   review_profile_updates_then_retry: "task.next.reviewProfileUpdatesThenRetry",
+  // What a dispatch decision or a worker's own default asks for next.
+  resolve_operator_gate: "task.next.resolveOperatorGate",
+  review_deferred_lanes_and_retry: "task.next.reviewDeferredLanesAndRetry",
+  continue_routing_or_judge_evidence: "task.next.continueRoutingOrJudgeEvidence",
+  await_operator_decision: "task.next.awaitOperatorDecision",
   inspect_host_graph_handler: "task.next.inspectHostGraphHandler",
   use_agent_worker_or_diagnostics: "task.next.useAgentWorkerOrDiagnostics",
   run_reflection_for_hypotheses: "task.next.runReflectionForHypotheses",

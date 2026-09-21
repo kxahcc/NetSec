@@ -5811,7 +5811,7 @@ def _normalize_final_agent_response(
         or _message_content(message)
         or _localized(envelope, "Agent 节点未调用工具即已完成。", "Agent node completed without tool calls.")
     )
-    next_action = str(parsed.get("next_action") or _default_next_action(status, envelope=envelope))
+    next_action = str(parsed.get("next_action") or _default_next_action(status))
     blocker = str(parsed.get("blocker") or "")
     failure_attribution = _dict(parsed.get("failure_attribution"))
     repair_actions = list(_strings(parsed.get("repair_actions")))
@@ -6800,27 +6800,23 @@ def _skipped_tool_call_record(raw_call: dict[str, Any], *, reason: str) -> dict[
         "reason": reason[:800],
         "status": "skipped",
     }
-def _default_next_action(status: str, *, envelope: dict[str, Any] | None = None) -> str:
-    envelope = envelope or {}
+def _default_next_action(status: str) -> str:
+    """The step a worker's final response carries when it names none, as a code.
+
+    The default was written as a sentence in the run's own language, which put platform words
+    into a field the console renders for the operator -- and the console cannot tell them apart
+    from the model's own next step.  The status is the platform's own classification, so the
+    classification *is* the code; the console phrases it, and the run's own words stay where the
+    worker writes them (its summary and its blocker).
+    """
+
     if status == "completed":
-        return _localized(
-            envelope,
-            "继续图路由，或对已完成节点的证据进行判断。",
-            "Continue graph routing or judge evidence for the completed node.",
-        )
+        return "continue_routing_or_judge_evidence"
     if status == "waiting_user":
-        return _localized(
-            envelope,
-            "worker 继续前需要操作员决策。",
-            "Operator decision is required before the worker continues.",
-        )
+        return "await_operator_decision"
     if status in {"blocked", "failed", "deferred"}:
-        return _localized(
-            envelope,
-            "请检查失败归因与修复操作，并在适合时重试或 fork。",
-            "Review failure attribution, repair action, and retry/fork if useful.",
-        )
-    return _localized(envelope, "继续 Agent worker 循环。", "Continue the Agent worker loop.")
+        return "repair_then_retry_task"
+    return "continue_current_phase"
 def _key_facts_for_output(output: ToolOutput, *, tool_id: str) -> list[dict[str, Any]]:
     facts: list[dict[str, Any]] = [
         {

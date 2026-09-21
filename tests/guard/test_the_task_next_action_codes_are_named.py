@@ -76,15 +76,9 @@ CONSTANT_TABLE_SUFFIX = "_NEXT_ACTIONS"
 #: The guard reads the *returns* of every function whose name names the field, because a helper
 #: that composes a sentence hands it straight to the record and no literal at a call site shows
 #: it: the first pass of this work declared the package free of prose while four such helpers
-#: still narrated.  These four are what is left, and the list is a ratchet -- a new narrating
-#: helper fails the guard, and so does an entry that starts publishing codes, so the list can
-#: only shrink.
-STILL_NARRATING = frozenset(
-    {
-        "_default_next_action",
-        "_runtime_dispatch_next_action",
-    }
-)
+#: still narrated, and the list took four rounds to empty.  It stays as an empty ratchet -- a new
+#: narrating helper fails the guard, and an entry that stops being needed fails it too.
+STILL_NARRATING: frozenset[str] = frozenset()
 #: The shape a platform-authored value has: a lowercase identifier, never a sentence.  A code may
 #: carry a step after a colon (`web-surface:probe`): that is one code, not a code plus a value.
 CODE = re.compile(r"^[a-z][a-z0-9_-]*(?::[a-z0-9_]+)*$")
@@ -194,6 +188,11 @@ def _returned_values(node: ast.AST) -> list[str]:
         if not isinstance(child, ast.Return) or child.value is None:
             continue
         values.extend(_value_shapes(child.value))
+    # A helper may keep its steps in a table of conditions and messages, returning ``message()``:
+    # the return statement is then a call with no literal, and the values live in the lambdas.
+    for child in ast.walk(node):
+        if isinstance(child, ast.Lambda):
+            values.extend(_value_shapes(child.body))
     return values
 
 
