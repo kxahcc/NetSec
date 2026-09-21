@@ -120,3 +120,44 @@ def test_the_results_prompt_forbids_platform_field_names() -> None:
     block = source[marker : marker + 400]
     for name in ("denied_patterns", "credential_ref_count", "passive_candidates"):
         assert name in block, f"the prompt no longer names {name} among the forbidden field names"
+
+
+def test_the_writer_sees_the_coverage_it_must_state() -> None:
+    """The dossier carried channels and evidence but not what the ledger still owed."""
+
+    workspace = {
+        "phase": "host_run_review",
+        "coverage_depth": "standard",
+        "channel_count": 1,
+        "terminal_channel_count": 0,
+        "candidate_channel_count": 1,
+        "evidence_count": 1,
+        "evidence_judgement_count": 1,
+        "coverage_readings": {
+            "obligation_total": 232,
+            "obligation_open_count": 155,
+            "obligation_terminal_rate": 0.33,
+            "obligation_terminal_by_status": {"accepted": 61, "not_attempted": 12},
+            "host_run_executed_node_count": 5,
+            "host_run_skipped_node_count": 11,
+            "host_run_skipped_nodes": ["l3_safe_validation"],
+            "host_run_open_obligation_count": 155,
+        },
+    }
+
+    readable = _workspace_state_readable(workspace)
+
+    assert readable["覆盖读数"]["未结义务数"] == 155
+    assert readable["覆盖读数"]["主机运行跳过节点数"] == 11
+    assert readable["覆盖读数"]["义务终态率"] == 0.33
+    blob = json.dumps(readable, ensure_ascii=False)
+    assert "obligation_open_count" not in blob, "an internal field name reached the model again"
+
+
+def test_the_prompt_forbids_calling_a_partial_run_complete() -> None:
+    """A writing rule the model needs: 155 undecided obligations is not 'all complete'."""
+
+    source = (ROOT / "services" / "api" / "netsec_control_plane" / "app.py").read_text(encoding="utf-8")
+    marker = source.index("覆盖读数（工作台状态里的")
+    block = source[marker : marker + 400]
+    assert "不得" in block and "全部完成" in block

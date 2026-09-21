@@ -280,6 +280,46 @@ def _enrich_host_validation_with_workspace_state(
     return tuple(enriched)
 
 
+def _writer_coverage_readings(
+    *,
+    ledger: Any,
+    events: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """The coverage facts the writer must be able to state.
+
+    Two families, both cheap: the obligation ledger's terminal distribution, and the newest
+    Host run's own completion reading (what it executed and what it skipped).  A writer that
+    cannot see them writes a clean bill of health for a run that never validated anything.
+    """
+
+    readings: dict[str, Any] = {}
+    try:
+        summary = ledger.summarize() if ledger is not None else {}
+    except Exception:  # noqa: BLE001 - an unreadable ledger contributes nothing.
+        summary = {}
+    if isinstance(summary, Mapping):
+        readings["obligation_total"] = summary.get("obligation_total")
+        readings["obligation_open_count"] = summary.get("open_obligation_count")
+        readings["obligation_terminal_rate"] = summary.get("obligation_terminal_rate")
+        readings["obligation_terminal_by_status"] = summary.get("terminal_by_status")
+    for event in reversed(events):
+        if str(event.get("event_type")) != "agent_runtime.host_stage_run_completed":
+            continue
+        payload = event.get("payload") if isinstance(event.get("payload"), Mapping) else {}
+        executed = payload.get("executed_node_ids")
+        skipped = payload.get("skipped_node_ids")
+        readings["host_run_executed_node_count"] = (
+            len(executed) if isinstance(executed, list) else None
+        )
+        readings["host_run_skipped_node_count"] = (
+            len(skipped) if isinstance(skipped, list) else None
+        )
+        readings["host_run_skipped_nodes"] = list(skipped or [])[:12]
+        readings["host_run_open_obligation_count"] = payload.get("open_obligation_count")
+        break
+    return readings
+
+
 def build_report_writer_workspace_context(
     engagement_id: str,
     events: Sequence[Any],
@@ -345,6 +385,10 @@ def build_report_writer_workspace_context(
         entry for entry in state.journal
         if entry.get("source") == "evidence_judgement_projection"
     ]
+    coverage_readings = _writer_coverage_readings(
+        ledger=ledger_for_events_cached(engagement_id, tuple(event_dicts)),
+        events=event_dicts,
+    )
     return {
         "phase": state.phase,
         "coverage_depth": state.coverage_depth,
@@ -355,6 +399,12 @@ def build_report_writer_workspace_context(
         "completion_advisory": completion_advisory,
         "completion_ready": completion_advisory["ready"],
         "completion_blocker_count": len(completion_advisory["blockers"]),
+        # What the run did *not* decide, in the ledger's terms, plus what the Host run skipped.
+        # The writer's context carried channel counts and evidence but neither of these, so a
+        # run with 155 undecided obligations and a skipped validation spine was written up as
+        # "the run completed, nothing is queued or interrupted, zero findings" (measured on the
+        # fourth acceptance run, 2026-09-21).
+        "coverage_readings": coverage_readings,
         "evidence_count": len(state.evidence),
         "evidence": evidence_rows[:max_evidence],
         "evidence_judgement_count": len(judgement_entries),

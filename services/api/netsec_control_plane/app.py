@@ -1991,6 +1991,23 @@ def _workspace_state_readable(workspace: dict[str, Any], *, include_details: boo
         "证据事实数": int(workspace.get("evidence_count") or 0),
         "证据裁判投影数": int(workspace.get("evidence_judgement_count") or 0),
     }
+    coverage = workspace.get("coverage_readings") if isinstance(workspace.get("coverage_readings"), dict) else {}
+    if coverage:
+        # The ledger's own totals and the Host run's own completion reading, labelled the way
+        # the report writes them.  Without these the writer saw counts of channels and evidence
+        # and concluded "the run completed, nothing is queued" for a run that had skipped its
+        # validation spine and left 155 obligations undecided (measured on the fourth
+        # acceptance run, 2026-09-21).
+        readable["覆盖读数"] = {
+            "义务总数": coverage.get("obligation_total"),
+            "未结义务数": coverage.get("obligation_open_count"),
+            "义务终态率": coverage.get("obligation_terminal_rate"),
+            "义务终态分布": coverage.get("obligation_terminal_by_status") or {},
+            "主机运行已执行节点数": coverage.get("host_run_executed_node_count"),
+            "主机运行跳过节点数": coverage.get("host_run_skipped_node_count"),
+            "主机运行跳过节点": coverage.get("host_run_skipped_nodes") or [],
+            "主机运行完成时未结义务数": coverage.get("host_run_open_obligation_count"),
+        }
     if include_details:
         readable["未裁定渠道"] = workspace.get("unadjudicated_channels") or []
         # Same rule as the scope block: an internal id or field name in the dossier is what the
@@ -8122,6 +8139,11 @@ def _report_writer_full_markdown(
             "事实上下文里没给出名字的东西，就写“未提供/未记录”，不要打印字段名；\n"
             "- 执行摘要需包含风险统计（严重/高/中/低/信息）与最重要的结论；"
             "风险等级一律用中文写（严重/高/中/低/信息），不要写 critical/high/medium/low/info；\n"
+            "- 覆盖读数（工作台状态里的「未结义务数」「主机运行跳过节点数」等）是事实，必须如实"
+            "写进执行摘要与「测试方法与限制」：有未结义务或有被跳过的节点时，**不得**写成"
+            "「本次评估已全部完成」「不存在仍在排队或中断的评估任务」，而应写明哪些范围没有测、"
+            "以及原因（例如验证节点未执行、证据不足以定级）；确认为 0 时同样要说明这是"
+            "「已测范围内没有已确认结论」，不要写成整个目标已经安全；\n"
             "- 判定反馈：配置了证明通道则说明提交记录与判定结果；未配置时明确写“未配置证明通道，无提交记录”。"
         )
         user = "完整事实上下文（请据此生成完整测试结果报告，不要遗漏任何发现）：\n" + _json_dumps_readable(_readable_results_dossier(dossier))
