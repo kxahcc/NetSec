@@ -30,6 +30,15 @@ const MCP_CHECK_KEYS: Record<string, string> = {
   "credential_configuration": "mcp.check.credentialConfiguration",
   "connector_link": "mcp.check.connectorLink",
   "tools_list_shape": "mcp.check.toolsListShape",
+  "external_mcp_explicit_channel": "mcp.check.externalMcpChannel",
+  "external_mcp_catalog_gate": "mcp.check.externalMcpCatalogGate",
+  "external_mcp_risk_mode": "mcp.check.externalMcpRiskMode",
+  "external_mcp_human_gate": "mcp.check.externalMcpHumanGate",
+  "external_mcp_dry_run": "mcp.check.externalMcpDryRun",
+  "external_mcp_argument_contract": "mcp.check.externalMcpArguments",
+  "external_mcp_call_exception": "mcp.check.externalMcpCallException",
+  "external_mcp_resources_list": "mcp.check.externalMcpResourcesList",
+  "external_mcp_resource_read": "mcp.check.externalMcpResourceRead",
 };
 
 const MCP_CHECK_STATUS_KEYS: Record<string, string> = {
@@ -42,6 +51,8 @@ const MCP_CHECK_STATUS_KEYS: Record<string, string> = {
   "input_schema_object:ok": "mcp.check.schemaObjectOk",
   "input_schema_object:blocked": "mcp.check.schemaObjectInvalid",
   "server_approval:blocked": "mcp.check.serverNotApproved",
+  "external_mcp_tools_call:ok": "mcp.check.externalMcpCall",
+  "external_mcp_tools_call:warn": "mcp.check.externalMcpCallError",
 };
 
 export interface MCPCheckView {
