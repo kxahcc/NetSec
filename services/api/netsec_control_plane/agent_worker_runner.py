@@ -225,6 +225,28 @@ class _AgentWorkerStreamInterrupted(Exception):
         super().__init__(f"Agent worker model stream interrupted ({self.reason})")
 
 
+#: Interrupt reasons the daemon sends when the engagement budget gate stops a claim, mapped
+#: to the failure category the operator reads.  Both dimensions that mean "money" share the
+#: token category; the tool dimension gets its own because raising a token budget would not
+#: move it.  ``AgentWorkerDaemon._budget_interrupt_reason`` produces these strings, and a
+#: guard test reads both sides so a rename cannot silently turn a budget stop into an
+#: unclassified interrupt.
+_ENGAGEMENT_BUDGET_INTERRUPT_CATEGORIES: dict[str, str] = {
+    "engagement_uncached_budget_exhausted": "token_budget_exhausted",
+    "engagement_cost_budget_exhausted": "token_budget_exhausted",
+    "engagement_tool_budget_exhausted": "tool_budget_exhausted",
+}
+
+
+def engagement_budget_interrupt(reason: str) -> tuple[str, str] | None:
+    """``(blocker, failure category)`` when a budget gate stopped this claim, else ``None``."""
+
+    category = _ENGAGEMENT_BUDGET_INTERRUPT_CATEGORIES.get(str(reason or ""))
+    if category is None:
+        return None
+    return str(reason), category
+
+
 def _task_wall_clock_exceeded(*, config: AgentWorkerRunnerConfig, claim_started_at: float) -> bool:
     return time.monotonic() - claim_started_at > config.max_task_wall_clock_seconds
 
@@ -2203,8 +2225,18 @@ def _run_claimed_task_impl(
             agent_message_interrupt = interrupt.reason == "agent_message"
             agent_stop_interrupt = interrupt.reason == "agent_stop"
             task_wall_clock_interrupt = interrupt.reason == "task_wall_clock"
+            # The engagement budget gate tells an in-flight claim to stop (see
+            # ``AgentWorkerDaemon._stop_in_flight_claims``).  The reason names the dimension
+            # that ran out, so the blocker and the failure category the operator reads are
+            # the ones they have to act on -- and so the daemon treats it as a hard stop
+            # instead of auto-requeueing a claim that would only spend again.
+            budget_stop = engagement_budget_interrupt(str(interrupt.reason or ""))
+            budget_interrupt = budget_stop is not None
+            budget_interrupt_category = budget_stop[1] if budget_stop else ""
             interrupt_blocker = (
-                "operator_pause"
+                str(interrupt.reason)
+                if budget_interrupt
+                else "operator_pause"
                 if interrupted_by_pause
                 else "agent_message"
                 if agent_message_interrupt
@@ -2226,7 +2258,9 @@ def _run_claimed_task_impl(
                 failure_stage="model_call",
                 error_type="interrupted",
                 error_message=(
-                    "stream interrupted by operator pause"
+                    f"stream interrupted by {interrupt.reason}; the engagement budget gate stopped this claim"
+                    if budget_interrupt
+                    else "stream interrupted by operator pause"
                     if interrupted_by_pause
                     else "stream interrupted by an agent message; inbox will be processed on the next claim"
                     if agent_message_interrupt
@@ -2257,7 +2291,9 @@ def _run_claimed_task_impl(
             final_summary = _localized(
                 envelope,
                 (
-                    "模型调用已被用户中断，Agent 已在安全边界暂停。"
+                    "这个项目本次的额度已经用完，Agent 已在发起下一次模型请求前停下，任务可恢复。"
+                    if budget_interrupt
+                    else "模型调用已被用户中断，Agent 已在安全边界暂停。"
                     if interrupted_by_pause
                     else "收到其他 Agent 的消息，模型调用已安全中断；任务保持可认领，下一轮将处理收件箱。"
                     if agent_message_interrupt
@@ -2270,7 +2306,10 @@ def _run_claimed_task_impl(
                     else "Agent Worker 正在停止，模型调用已安全中断，任务保留待恢复。"
                 ),
                 (
-                    "The model call was interrupted by the operator; the Agent paused at a safe boundary."
+                    f"This run reached the engagement budget ({interrupt.reason}); the Agent stopped before "
+                    "its next model request and the task stays resumable."
+                    if budget_interrupt
+                    else "The model call was interrupted by the operator; the Agent paused at a safe boundary."
                     if interrupted_by_pause
                     else "An agent message arrived; the model call was interrupted safely and the task stays claimable to process the inbox."
                     if agent_message_interrupt
@@ -2286,7 +2325,9 @@ def _run_claimed_task_impl(
             final_next_action = _localized(
                 envelope,
                 (
-                    "在会话中继续或调整指令后重试。"
+                    "提高这个项目的额度后继续这个会话，或缩小任务范围。"
+                    if budget_interrupt
+                    else "在会话中继续或调整指令后重试。"
                     if interrupted_by_pause
                     else "处理收件箱消息后继续当前目标。"
                     if agent_message_interrupt
@@ -2299,7 +2340,9 @@ def _run_claimed_task_impl(
                     else "Worker 停止；任务保留待恢复。"
                 ),
                 (
-                    "Continue in the conversation or adjust steering and retry."
+                    "Raise this project's budget and continue the session, or narrow the work."
+                    if budget_interrupt
+                    else "Continue in the conversation or adjust steering and retry."
                     if interrupted_by_pause
                     else "Process the inbox messages and continue the current objective."
                     if agent_message_interrupt
@@ -2328,7 +2371,9 @@ def _run_claimed_task_impl(
                 next_action=final_next_action,
                 failure_attribution={
                     "category": (
-                        "operator_pause"
+                        budget_interrupt_category
+                        if budget_interrupt
+                        else "operator_pause"
                         if interrupted_by_pause
                         else "agent_message_interrupt"
                         if agent_message_interrupt

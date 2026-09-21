@@ -21,6 +21,7 @@ from .agent_worker_runner import (
     run_agent_worker_runner,
 )
 from .agent_runtime_config import load_agent_runtime_limits
+from .agent_interrupts import signal_agent_task_interrupt
 from .worker_pool_runner import UrlLibJsonHttpClient
 
 
@@ -799,6 +800,16 @@ class AgentWorkerDaemon:
                         client, engagement_id=engagement_id, tasks=leftover_tasks
                     )
                 return [], leftover_tasks
+            if not bool(policy.get("enabled", True)):
+                # Disabled is not "paused": a pause is a resume waiting to happen, a
+                # disabled pool is the statement that nothing will drive this board again.
+                # The branch above only converges a *structurally finished* engagement, and
+                # an engagement whose Host run is merely paused never becomes that -- so its
+                # rows stayed open forever.  Measured 2026-09-21: three engagements disabled
+                # days earlier still carried 27 non-terminal rows between them (r7 alone:
+                # 6 ready + 1 running + 14 planned, report_writer and evidence judge among
+                # them) at zero active leases, and the console read them as work in flight.
+                return [], self._converge_disabled_board(client, engagement_id=engagement_id)
             # Operator paused/disabled the runtime worker pool (e.g. from the
             # cockpit pause control). The embedded daemon honors it: paused
             # sessions/tasks stay queued until resumed.
@@ -1057,6 +1068,56 @@ class AgentWorkerDaemon:
             return ()
         return tuple(item for item in tasks if isinstance(item, dict))
 
+    def _converge_disabled_board(
+        self,
+        client: UrlLibJsonHttpClient,
+        *,
+        engagement_id: str,
+    ) -> tuple[Any, ...]:
+        """Close the rows a *disabled* pool leaves behind and name what the ledger still owes.
+
+        A disabled pool is not a pause: a pause is a resume waiting to happen, so its rows
+        wait, but a disabled pool is the statement that nothing will ever claim this board
+        again.  Only a structurally finished engagement used to converge, and an engagement
+        whose Host run is merely paused never becomes structurally finished -- so its rows
+        stayed open for as long as the project existed.  Measured 2026-09-21: three
+        engagements disabled days earlier still carried 27 non-terminal rows between them
+        (r7 alone: 6 ready + 1 running + 14 planned, report_writer and evidence judge among
+        them) at zero active leases, which the console read as work in flight.
+
+        A row whose lease is active belongs to a worker that is still deciding: it is left
+        exactly as it is.  Whoever asks "what of this is actually covered?" reads the ledger,
+        not the board, so the rows are closed *and* what the ledger still owes gets the
+        platform's own named gap in the same pass.
+        """
+
+        leftover_tasks = self._finished_engagement_leftover_tasks(
+            client, engagement_id=engagement_id
+        )
+        if not leftover_tasks:
+            return ()
+        open_obligations, obligation_note = self._open_obligation_count(client, engagement_id)
+        if open_obligations:
+            gaps = self._record_unfinished_obligation_gaps(client, engagement_id=engagement_id)
+            print(
+                f"[daemon] board-convergence {engagement_id}: {gaps} unsettled obligation(s) "
+                f"closed with a named gap ({obligation_note or 'open_obligations'})",
+                flush=True,
+            )
+        closed = self._supersede_finished_engagement_lane_tasks(
+            client,
+            engagement_id=engagement_id,
+            tasks=leftover_tasks,
+            superseded_by="pool_disabled",
+        )
+        if closed:
+            print(
+                f"[daemon] board-convergence {engagement_id}: closed {closed} row(s) left by a "
+                "disabled worker pool",
+                flush=True,
+            )
+        return leftover_tasks
+
     def _in_flight_worker_count(self) -> int:
         """Number of worker futures currently in flight across engagements."""
         with self._pool_lock:
@@ -1075,6 +1136,7 @@ class AgentWorkerDaemon:
         *,
         engagement_id: str,
         tasks: tuple[Any, ...],
+        superseded_by: str = "engagement_completed",
     ) -> int:
         """Close every open, unattended task on a structurally finished engagement.
 
@@ -1151,7 +1213,30 @@ class AgentWorkerDaemon:
             route_excluded = "host_stage." in task_id.lower()
             status = str(task.get("status") or "")
             blockers = [str(item) for item in (task.get("blockers") or []) if str(item).strip()]
-            if route_excluded:
+            pool_disabled = superseded_by == "pool_disabled"
+            if pool_disabled:
+                # The reason the reader sees has to be the reason that happened: this board
+                # was closed because the pool was switched off, not because the run reached
+                # a terminal Host run (it had not -- that is why the rows outlived it).
+                if closure_task:
+                    summary = (
+                        "Closed with the pool: the runtime worker pool for this engagement was "
+                        f"disabled while this closure task was {status}.  The work it stood for is "
+                        "recorded in the judgement ledger, the coverage readings and the "
+                        "report/recovery state."
+                    )
+                elif blockers:
+                    summary = (
+                        "Superseded: the runtime worker pool was disabled while this task was "
+                        f"{status}. Its {len(blockers)} blocker(s) are preserved as metadata; the "
+                        "unfinished work is recorded in the judgement ledger / coverage readings."
+                    )
+                else:
+                    summary = (
+                        "Superseded: the runtime worker pool for this engagement was disabled, so "
+                        f"nothing drives this task (it was {status})."
+                    )
+            elif route_excluded:
                 summary = (
                     "Not used on this route: the engagement reached a terminal Host run "
                     "without this Host stage node."
@@ -1181,7 +1266,7 @@ class AgentWorkerDaemon:
                         "summary": summary,
                         "actor_id": "embedded_agent_worker",
                         "metadata": {
-                            "superseded_by": "engagement_completed",
+                            "superseded_by": superseded_by,
                             "route_excluded": route_excluded,
                             "closure_task": closure_task,
                             # Nothing is thrown away: the blockers that made the
@@ -3076,6 +3161,61 @@ class AgentWorkerDaemon:
             # A transient failure must not permanently latch the pause; retry
             # on a later poll.
             self._budget_paused_engagements.discard(engagement_id)
+            return
+        self._stop_in_flight_claims(
+            client,
+            engagement_id=engagement_id,
+            reason=_budget_interrupt_reason(reason),
+        )
+
+    def _stop_in_flight_claims(
+        self,
+        client: Any,
+        *,
+        engagement_id: str,
+        reason: str,
+    ) -> int:
+        """Tell workers holding a claim to stop at the next safe boundary.
+
+        The budget gate can only refuse *new* claims, so a claim already in flight keeps
+        calling the model until its own per-task budget runs out.  Measured on the second
+        authorized full run (r28, 2026-09-21): the pool auto-paused at the $0.05 cost gate
+        and the run still spent $0.0417 across 12 more model calls.  The pause is not a
+        reading, it is a statement about spending, so it has to reach the claim that is
+        already running.
+
+        The signal is the same in-process interrupt an operator pause uses.  The worker
+        stops before its next provider request, reports a named blocker, releases the lease
+        and leaves the task deferred -- resumable once the budget is raised.
+        """
+
+        try:
+            snapshot = client.get_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime?lightweight=1"
+            )
+        except Exception:  # noqa: BLE001 - the pause itself already happened.
+            return 0
+        if not isinstance(snapshot, dict):
+            return 0
+        signalled = 0
+        for task in snapshot.get("tasks") or []:
+            if not isinstance(task, dict):
+                continue
+            status = str(task.get("status") or "").strip().lower()
+            if status not in {"running", "leased"}:
+                continue
+            task_id = str(task.get("task_id") or "")
+            if not task_id:
+                continue
+            signal_agent_task_interrupt(engagement_id, task_id, reason=reason)
+            signalled += 1
+        if signalled:
+            print(
+                f"[daemon] budget-stop {engagement_id}: asked {signalled} in-flight claim(s) "
+                f"to stop ({reason})",
+                flush=True,
+            )
+        return signalled
 
 
 def _rows_latest_activity(rows: list[dict[str, Any]]) -> float:
@@ -3089,6 +3229,21 @@ def _rows_latest_activity(rows: list[dict[str, Any]]) -> float:
         except Exception:
             continue
     return latest
+
+
+def _budget_interrupt_reason(gate_reason: str) -> str:
+    """The interrupt reason that matches the gate which tripped.
+
+    The worker reports the reason as its blocker, so naming the wrong dimension would send
+    the operator to raise a budget that was never the wall.
+    """
+
+    lowered = str(gate_reason or "").lower()
+    if "cost" in lowered:
+        return "engagement_cost_budget_exhausted"
+    if "tool" in lowered:
+        return "engagement_tool_budget_exhausted"
+    return "engagement_uncached_budget_exhausted"
 
 
 def _row_structurally_finished(row: dict[str, Any]) -> bool:
