@@ -26,6 +26,7 @@ from .report_lifecycle import (
 )
 from .reporting import (
     EngagementReportResponse,
+    readable_report_payload,
     markdown_report_filename,
 )
 from .report_export import (
@@ -199,7 +200,7 @@ def register_missions_routes(
             if selected is not None:
                 payload = lifecycle_report_payload(events, selected.report_id)
                 if payload is not None:
-                    report = EngagementReportResponse.model_validate(payload)
+                    report = EngagementReportResponse.model_validate(readable_report_payload(payload))
                     is_current = True
                     for event in events:
                         if event.created_at <= report.generated_at:
