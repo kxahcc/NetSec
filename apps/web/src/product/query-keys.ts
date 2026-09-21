@@ -49,7 +49,6 @@ export const netsecQueryKeys = {
     runtimeWorkerPool: (engagementId: string) => ["netsec", "engagement", engagementId, "runtime-worker-pool"] as const,
     runtimeWorkerPoolRunners: (engagementId: string) => ["netsec", "engagement", engagementId, "runtime-worker-pool-runners"] as const,
     conversationMemory: (engagementId: string) => ["netsec", "engagement", engagementId, "conversation-memory"] as const,
-    conformance: (engagementId: string) => ["netsec", "engagement", engagementId, "conformance"] as const,
     hostEvidenceSyncs: (engagementId: string) => ["netsec", "engagement", engagementId, "host-evidence-syncs"] as const,
     hostRuns: (engagementId: string) => ["netsec", "engagement", engagementId, "host-runs"] as const,
     events: (engagementId: string) => ["netsec", "engagement", engagementId, "events"] as const,

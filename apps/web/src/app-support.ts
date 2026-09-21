@@ -539,12 +539,6 @@ export function mcpExternalCallTone(status?: string): string {
   return "neutral";
 }
 
-export function conformanceTone(status?: string): string {
-  if (status === "aligned" || status === "met") return "ok";
-  if (status === "partially_aligned" || status === "partial" || status === "needs_runtime_validation") return "warn";
-  if (status === "at_risk" || status === "missing") return "danger";
-  return "neutral";
-}
 
 export function hostActionCheckpoint(action: AgentActionCandidate): string {
   const checkpoint = action.suggested_profile_updates?.["host_resume.checkpoint"];

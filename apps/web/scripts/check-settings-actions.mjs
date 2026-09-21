@@ -21,12 +21,20 @@ const webRoot = process.cwd();
 const repoRoot = path.resolve(webRoot, "..", "..");
 const producerPath = path.join(repoRoot, "services", "api", "netsec_control_plane", "app_helpers.py");
 const readinessPath = path.join(repoRoot, "services", "api", "netsec_control_plane", "readiness.py");
+const preflightPath = path.join(
+  repoRoot,
+  "services",
+  "api",
+  "netsec_control_plane",
+  "worker_pool_service_preflight.py",
+);
 const tablePath = path.join(webRoot, "src", "features", "settings", "settings-action-codes.ts");
 const labelsPath = path.join(webRoot, "src", "i18n.tsx");
 
 const failures = [];
 const producer = fs.readFileSync(producerPath, "utf8");
 const readiness = fs.readFileSync(readinessPath, "utf8").replace(/\r\n/g, "\n");
+const preflight = fs.readFileSync(preflightPath, "utf8").replace(/\r\n/g, "\n");
 const table = fs.readFileSync(tablePath, "utf8");
 // Line endings are not a fact about this contract: a CRLF checkout must pass the same
 // check as an LF one.
@@ -45,11 +53,11 @@ function declaredCodes() {
  * Its `remediation="..."` values are the other producer this table serves: deployment advice
  * about the platform itself, shown in the readiness and audit surfaces.
  */
-function readinessDeclaredCodes(constName) {
-  const start = readiness.indexOf(constName);
+function declaredCodesIn(source, constName) {
+  const start = source.indexOf(constName);
   if (start < 0) return null;
-  const end = readiness.indexOf(")", readiness.indexOf("= (", start));
-  const block = readiness.slice(start, end < 0 ? readiness.length : end);
+  const end = source.indexOf(")", source.indexOf("= (", start));
+  const block = source.slice(start, end < 0 ? source.length : end);
   const declared = [...block.matchAll(/"([a-z0-9_]+)"/g)].map((match) => match[1]);
   // One code, one entry: a tuple listed twice hides behind the set this builds.
   const seen = new Set();
@@ -61,14 +69,16 @@ function readinessDeclaredCodes(constName) {
 }
 
 const systemCodes = declaredCodes();
-const readinessCodes = readinessDeclaredCodes("READINESS_REMEDIATION_CODES");
-const readinessSummaryCodes = readinessDeclaredCodes("READINESS_SUMMARY_CODES");
-const readinessTitleCodes = readinessDeclaredCodes("READINESS_TITLE_CODES");
+const readinessCodes = declaredCodesIn(readiness, "READINESS_REMEDIATION_CODES");
+const readinessSummaryCodes = declaredCodesIn(readiness, "READINESS_SUMMARY_CODES");
+const readinessTitleCodes = declaredCodesIn(readiness, "READINESS_TITLE_CODES");
+const preflightCodes = declaredCodesIn(preflight, "PREFLIGHT_SERVICE_CODES");
 const codes = new Set([
   ...(systemCodes ?? []),
   ...(readinessCodes ?? []),
   ...(readinessSummaryCodes ?? []),
   ...(readinessTitleCodes ?? []),
+  ...(preflightCodes ?? []),
 ]);
 if (!systemCodes || systemCodes.size === 0) {
   failures.push("app_helpers.py declares no SYSTEM_STATUS_ACTION_CODES");
@@ -83,6 +93,25 @@ if (!readinessSummaryCodes || readinessSummaryCodes.size === 0) {
 }
 if (!readinessTitleCodes || readinessTitleCodes.size === 0) {
   failures.push("readiness.py declares no READINESS_TITLE_CODES");
+}
+if (!preflightCodes || preflightCodes.size === 0) {
+  failures.push("worker_pool_service_preflight.py declares no PREFLIGHT_SERVICE_CODES");
+}
+/**
+ * The preflight writes its facts into check summaries (keyword or dict) and its advice into
+ * `remediation`; every literal of either kind must be one of its declared codes.
+ */
+const preflightLiterals = [
+  ...preflight.matchAll(/(?:summary|remediation)["']?\s*[:=]\s*\(?\s*(?:f)?["']([^"']*)["']/g),
+].map((match) => match[1]);
+if (preflightLiterals.length === 0) {
+  failures.push("worker_pool_service_preflight.py publishes no check literal -- vacuous scan");
+}
+for (const value of preflightLiterals) {
+  const head = value.split(":")[0].trim();
+  if (!preflightCodes?.has(value) && !preflightCodes?.has(head)) {
+    failures.push(`the preflight publishes ${JSON.stringify(value)}, which it does not declare`);
+  }
 }
 
 /** Every `remediation="..."` literal readiness.py writes must be one of its declared codes. */
@@ -239,5 +268,5 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(
-  `settings-actions contract: ok (${codes.size} codes from 2 producers, ${tableEntries.size} label key(s), zh+en)`,
+  `settings-actions contract: ok (${codes.size} codes from 3 producers, ${tableEntries.size} label key(s), zh+en)`,
 );

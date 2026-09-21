@@ -624,7 +624,6 @@ export const api = {
       body: JSON.stringify(body),
     }),
   flowState: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/flow-state`),
-  conformance: (engagementId: string) => requestJson(`/engagements/${encodeURIComponent(engagementId)}/conformance`),
   agentContext: (engagementId: string, body: unknown) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/agent-context`, {
       method: "POST",

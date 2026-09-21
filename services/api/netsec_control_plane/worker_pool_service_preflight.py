@@ -11,6 +11,48 @@ from .worker_pool_runner import JsonHttpClient, UrlLibJsonHttpClient
 
 PreflightStatus = Literal["ok", "warn", "blocked"]
 
+#: The codes this module publishes into a check's `summary`/`remediation`.  The console owns
+#: their words (`apps/web/src/features/settings/settings-action-codes.ts`), and
+#: `apps/web/scripts/check-settings-actions.mjs` holds the two ends together.
+PREFLIGHT_SERVICE_CODES: tuple[str, ...] = (
+    "preflight_source_assets_present",
+    "preflight_source_assets_missing",
+    "preflight_python_runner_present",
+    "preflight_python_runner_missing",
+    "preflight_user_service_installed",
+    "preflight_user_service_missing",
+    "preflight_service_env_present",
+    "preflight_service_env_missing",
+    "preflight_agent_worker_service_installed",
+    "preflight_agent_worker_service_missing",
+    "preflight_agent_worker_env_present",
+    "preflight_agent_worker_env_missing",
+    "preflight_control_plane_reachable",
+    "preflight_control_plane_unreachable",
+    "preflight_worker_pool_reachable",
+    "preflight_worker_pool_unreachable",
+    "preflight_agent_context_ok",
+    "preflight_agent_context_unreachable",
+    "preflight_agent_context_incomplete",
+    "preflight_worker_pool_desired_state",
+    "preflight_runners_online",
+    "preflight_runners_unreachable",
+    "preflight_systemd_status_failed",
+    "preflight_systemd_unit_state",
+    "preflight_transfer_repo_to_kali",
+    "preflight_run_bootstrap",
+    "preflight_install_worker_service",
+    "preflight_rerun_worker_service",
+    "preflight_install_agent_worker_service",
+    "preflight_rerun_agent_worker_service",
+    "preflight_start_control_plane",
+    "preflight_create_engagement",
+    "preflight_rebuild_agent_context",
+    "preflight_enable_worker_pool",
+    "preflight_start_worker_service",
+    "preflight_manage_worker_service",
+)
+
 
 class ServiceStatusProvider(Protocol):
     def __call__(self, unit_name: str) -> dict[str, Any]:
@@ -100,11 +142,11 @@ def run_worker_pool_service_preflight(
             check_id="source_assets",
             status="ok" if not missing_sources else "blocked",
             summary=(
-                "Worker-pool service source assets are present."
+                "preflight_source_assets_present"
                 if not missing_sources
-                else f"Missing source asset(s): {', '.join(missing_sources)}."
+                else f"preflight_source_assets_missing:{', '.join(missing_sources)}"
             ),
-            remediation="Transfer the full tracked repository to Kali and rerun bootstrap before installing the service.",
+            remediation="preflight_transfer_repo_to_kali",
             metadata={name: str(path) for name, path in source_paths.items()},
         )
     )
@@ -112,8 +154,8 @@ def run_worker_pool_service_preflight(
         WorkerPoolServicePreflightCheck(
             check_id="python_venv",
             status="ok" if python_bin.exists() else "blocked",
-            summary=f"Python runner executable {'exists' if python_bin.exists() else 'is missing'}: {python_bin}.",
-            remediation="Run deploy/scripts/kali/bootstrap-v2-control-plane.sh from the repository root.",
+            summary=(f"preflight_python_runner_present:{python_bin}" if python_bin.exists() else f"preflight_python_runner_missing:{python_bin}"),
+            remediation="preflight_run_bootstrap",
             metadata={"python_bin": str(python_bin)},
         )
     )
@@ -127,11 +169,11 @@ def run_worker_pool_service_preflight(
             check_id="user_service_installed",
             status="ok" if installed_service.exists() else "warn",
             summary=(
-                f"User service template is installed at {installed_service}."
+                f"preflight_user_service_installed:{installed_service}"
                 if installed_service.exists()
-                else f"User service template is not installed at {installed_service}."
+                else f"preflight_user_service_missing:{installed_service}"
             ),
-            remediation="Run deploy/scripts/kali/install-worker-pool-user-service.sh <ENGAGEMENT_ID> --repo \"$PWD\".",
+            remediation="preflight_install_worker_service",
             metadata={"service_path": str(installed_service)},
         )
     )
@@ -140,11 +182,11 @@ def run_worker_pool_service_preflight(
             check_id="service_environment",
             status="ok" if env_file.exists() else "warn",
             summary=(
-                f"Per-engagement service environment exists at {env_file}."
+                f"preflight_service_env_present:{env_file}"
                 if env_file.exists()
-                else f"Per-engagement service environment is missing at {env_file}."
+                else f"preflight_service_env_missing:{env_file}"
             ),
-            remediation="Re-run install-worker-pool-user-service.sh for this engagement id.",
+            remediation="preflight_rerun_worker_service",
             metadata={"env_file": str(env_file)},
         )
     )
@@ -153,11 +195,11 @@ def run_worker_pool_service_preflight(
             check_id="agent_worker_service_installed",
             status="ok" if installed_agent_worker.exists() else "warn",
             summary=(
-                f"Agent worker service template is installed at {installed_agent_worker}."
+                f"preflight_agent_worker_service_installed:{installed_agent_worker}"
                 if installed_agent_worker.exists()
-                else f"Agent worker service template is not installed at {installed_agent_worker}."
+                else f"preflight_agent_worker_service_missing:{installed_agent_worker}"
             ),
-            remediation="Run deploy/scripts/kali/install-agent-worker-user-service.sh <ENGAGEMENT_ID> --repo \"$PWD\".",
+            remediation="preflight_install_agent_worker_service",
             metadata={"service_path": str(installed_agent_worker)},
         )
     )
@@ -166,11 +208,11 @@ def run_worker_pool_service_preflight(
             check_id="agent_worker_environment",
             status="ok" if agent_worker_env_file.exists() else "warn",
             summary=(
-                f"Per-engagement Agent worker environment exists at {agent_worker_env_file}."
+                f"preflight_agent_worker_env_present:{agent_worker_env_file}"
                 if agent_worker_env_file.exists()
-                else f"Per-engagement Agent worker environment is missing at {agent_worker_env_file}."
+                else f"preflight_agent_worker_env_missing:{agent_worker_env_file}"
             ),
-            remediation="Re-run install-agent-worker-user-service.sh for this engagement id after configuring model/scope/tool readiness.",
+            remediation="preflight_rerun_agent_worker_service",
             metadata={"env_file": str(agent_worker_env_file)},
         )
     )
@@ -181,11 +223,11 @@ def run_worker_pool_service_preflight(
             check_id="control_plane_health",
             status="ok" if health.ok else "blocked",
             summary=(
-                f"Control plane is reachable at {config.control_plane_url}."
+                f"preflight_control_plane_reachable:{config.control_plane_url}"
                 if health.ok
-                else f"Control plane is not reachable at {config.control_plane_url}: {health.error}"
+                else f"preflight_control_plane_unreachable:{health.error}"
             ),
-            remediation="Start python -m netsec_control_plane on 127.0.0.1:8000 before starting the worker service.",
+            remediation="preflight_start_control_plane",
             metadata={"response": health.data if health.ok else {}, "error": health.error},
         )
     )
@@ -201,11 +243,11 @@ def run_worker_pool_service_preflight(
             check_id="engagement_worker_pool",
             status="ok" if worker_pool.ok else "blocked",
             summary=(
-                f"Engagement worker-pool endpoint is reachable; desired_state={worker_pool.data.get('desired_state')}."
+                f"preflight_worker_pool_reachable:{worker_pool.data.get('desired_state')}"
                 if worker_pool.ok
-                else f"Engagement worker-pool endpoint is not reachable: {worker_pool.error}"
+                else f"preflight_worker_pool_unreachable:{worker_pool.error}"
             ),
-            remediation="Create the Engagement in the Web console, then save Worker Pool Control policy.",
+            remediation="preflight_create_engagement",
             metadata={"response": worker_pool.data if worker_pool.ok else {}, "error": worker_pool.error},
         )
     )
@@ -217,16 +259,16 @@ def run_worker_pool_service_preflight(
             check_id="agent_context_plan",
             status="ok" if agent_context.ok and agent_context_ready else ("blocked" if not agent_context.ok else "warn"),
             summary=(
-                "Agent Context preflight can build context_plan, runtime_context and tool_catalog."
+                "preflight_agent_context_ok"
                 if agent_context.ok and agent_context_ready
                 else (
-                    f"Agent Context preflight endpoint is not reachable: {agent_context.error}"
+                    f"preflight_agent_context_unreachable:{agent_context.error}"
                     if not agent_context.ok
-                    else "Agent Context preflight response is missing one or more required runtime sections."
+                    else "preflight_agent_context_incomplete"
                 )
             ),
             remediation=(
-                "Open the Engagement in Web, confirm scope/assets/model/tool config, then rebuild Agent Context before enabling Worker Pool."
+                "preflight_rebuild_agent_context"
             ),
             metadata={
                 "response_checks": agent_context_checks,
@@ -239,8 +281,8 @@ def run_worker_pool_service_preflight(
         WorkerPoolServicePreflightCheck(
             check_id="worker_pool_policy_state",
             status="ok" if desired_state == "running" else ("warn" if worker_pool.ok else "blocked"),
-            summary=f"Worker Pool Control desired_state is {desired_state}.",
-            remediation="In Web, enable Worker Pool Control and clear Paused before expecting the runner to execute safe workers.",
+            summary=f"preflight_worker_pool_desired_state:{desired_state}",
+            remediation="preflight_enable_worker_pool",
             metadata={"desired_state": desired_state},
         )
     )
@@ -254,11 +296,11 @@ def run_worker_pool_service_preflight(
             check_id="runner_heartbeat",
             status=runner_status if runners.ok else "warn",
             summary=(
-                f"{online_count}/{runner_count} worker-pool runner(s) are online."
+                f"preflight_runners_online:{online_count}/{runner_count}"
                 if runners.ok
-                else f"Runner heartbeat endpoint is not reachable: {runners.error}"
+                else f"preflight_runners_unreachable:{runners.error}"
             ),
-            remediation="Start systemctl --user start netsec-v2-worker-pool@<ENGAGEMENT_ID>.service and refresh External runners.",
+            remediation="preflight_start_worker_service",
             metadata={"response": runners.data if runners.ok else {}, "error": runners.error},
         )
     )
@@ -276,7 +318,7 @@ def run_worker_pool_service_preflight(
                     else ("warn" if service_status.get("available") is True else "warn")
                 ),
                 summary=str(service_status.get("summary") or "systemd user service status is unavailable."),
-                remediation="Use systemctl --user status/start/stop netsec-v2-worker-pool@<ENGAGEMENT_ID>.service on Kali.",
+                remediation="preflight_manage_worker_service",
                 metadata=service_status,
             )
         )
@@ -381,7 +423,7 @@ def _safe_service_status(provider: ServiceStatusProvider, unit_name: str) -> dic
             "available": False,
             "active": False,
             "unit": unit_name,
-            "summary": f"systemd user service status check failed: {exc}",
+            "summary": f"preflight_systemd_status_failed:{exc}",
             "error": str(exc),
         }
 
@@ -401,6 +443,6 @@ def _systemd_user_status(unit_name: str) -> dict[str, Any]:
         "active": probe.returncode == 0,
         "unit": unit_name,
         "state": state,
-        "summary": f"systemd user unit {unit_name} is {state}.",
+        "summary": f"preflight_systemd_unit_state:{unit_name}|{state}",
         "returncode": probe.returncode,
     }
