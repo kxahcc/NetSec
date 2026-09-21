@@ -647,6 +647,41 @@ def _auto_resolve_candidate_assets(
         )
 
 
+def _record_host_lane_gap(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    actor: str,
+    token: str,
+    selected: tuple[str, ...] = (),
+    existing: tuple[str, ...] = (),
+    reason: str = "",
+) -> None:
+    """Write one durable "the disposal lane could not start, and why" record.
+
+    One place, because the token is produced by more than one path: the lane entry's own
+    failing returns, and the open-mode auto-approval when it declines to approve a gate it
+    cannot fill.  A returned token reaches a caller that may drop it; a recorded one
+    survives the caller and is what a reader finds afterwards.
+    """
+
+    try:
+        store.append_event(
+            engagement_id,
+            event_type=HOST_LANE_ENTRY_GAP_EVENT,
+            actor=actor,
+            payload={
+                "schema_version": "netsec.host_lane_entry_gap/1",
+                "token": token,
+                "selected_asset_ids": list(selected),
+                "existing_host_run_ids": list(existing),
+                "reason": reason,
+            },
+        )
+    except Exception:  # noqa: BLE001 - the gap must not mask the failure it names
+        pass
+
+
 def _ensure_host_lane_run(
     *,
     store: ControlPlaneStore,
@@ -699,21 +734,15 @@ def _ensure_host_lane_run(
         token, no gap.  One place records it now, for every failing path.
         """
 
-        try:
-            store.append_event(
-                engagement_id,
-                event_type=HOST_LANE_ENTRY_GAP_EVENT,
-                actor=actor,
-                payload={
-                    "schema_version": "netsec.host_lane_entry_gap/1",
-                    "token": token,
-                    "selected_asset_ids": list(selected),
-                    "existing_host_run_ids": list(existing),
-                    "reason": reason,
-                },
-            )
-        except Exception:  # noqa: BLE001 - the gap must not mask the failure it names
-            pass
+        _record_host_lane_gap(
+            store=store,
+            engagement_id=engagement_id,
+            actor=actor,
+            token=token,
+            selected=selected,
+            existing=existing,
+            reason=reason,
+        )
         return (), token
 
     if handoff_fn is None:
@@ -1049,6 +1078,29 @@ def _auto_resume_open_mode_gates(
         if checkpoint is None or not checkpoint.checkpoint_id:
             break
         interrupt_ids = tuple(item.interrupt_id for item in current.pending_interrupts)
+        if "select_stage2_targets" in interrupt_ids:
+            # The gate declares three decisions -- prepare the Host lane, go back to the
+            # Web assessment, or pause -- and open mode may only take the first one.  It
+            # used to take it unconditionally, so a gate with nothing ready was approved
+            # into an empty selection and the record then read as "the operator chose
+            # these targets".  Approving is now conditional on there being something to
+            # prepare: with no ready target the gate stays parked and the reason is
+            # recorded, which is the honest form of the option this path cannot take.
+            ready, selection_source = _stage2_eligible_selection(
+                store, engagement_id, current.final_state
+            )
+            if not ready:
+                _record_host_lane_gap(
+                    store=store,
+                    engagement_id=engagement_id,
+                    actor="runtime_dispatcher",
+                    token="stage2_no_eligible_targets",
+                    reason=(
+                        "the target-selection gate was not auto-approved: the only reading "
+                        f"that decides eligibility ({selection_source}) names no target"
+                    ),
+                )
+                break
         resume_request = request.model_copy(
             update={
                 "resume_from_checkpoint_id": checkpoint.checkpoint_id,
