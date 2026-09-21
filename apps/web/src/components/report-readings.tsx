@@ -43,7 +43,9 @@ const READING_SUMMARY = (
   return [
     {
       key: "confirmed_finding_count",
-      labelKey: "readings.confirmedFindingCount",
+      // The group tile keeps the full name ("报告里确认的发现数"); the strip is a sentence, so its
+      // four labels are the short forms and read as one line.
+      labelKey: "readings.summary.confirmed",
       tone: "ok",
       ratio: rows ? `${rows}` : "",
     },
