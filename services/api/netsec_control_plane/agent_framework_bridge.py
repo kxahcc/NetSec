@@ -916,21 +916,6 @@ def _stage2_eligible_selection(
     return (), "no_ready_target"
 
 
-#: Which disposal lane proves a target, from the asset's own type.  ``web`` owns
-#: request/response and browser-executed proof on an endpoint; ``host`` owns port,
-#: service, authentication and command-primitive proof.  Types that are neither are not
-#: routed here: the route is left out rather than guessed, and the batch still names them.
-_DISPOSAL_LANE_BY_ASSET_TYPE: dict[AssetType, str] = {
-    AssetType.ROOT_DOMAIN: "web",
-    AssetType.SUBDOMAIN: "web",
-    AssetType.URL: "web",
-    AssetType.SERVICE: "host",
-    AssetType.IP: "host",
-    AssetType.CIDR: "host",
-    AssetType.ASN: "host",
-}
-
-
 def _stage2_selection_routes(
     store: ControlPlaneStore,
     engagement_id: str,
@@ -938,28 +923,11 @@ def _stage2_selection_routes(
     *,
     source: str,
 ) -> tuple[dict[str, str], ...]:
-    """One ``{asset_id, lane, reason}`` row per target, in the selection's own vocabulary."""
+    """The shared builder; ``stage2_selection`` owns the lane table and the row shape."""
 
-    rows: list[dict[str, str]] = []
-    for asset_id in asset_ids:
-        try:
-            asset = store.get_asset(engagement_id, asset_id)
-        except Exception:  # noqa: BLE001 - an unreadable asset keeps its row out, not the batch
-            continue
-        lane = _DISPOSAL_LANE_BY_ASSET_TYPE.get(asset.asset_type, "")
-        if not lane:
-            continue
-        rows.append(
-            {
-                "asset_id": asset_id,
-                "lane": lane,
-                # Why this target is in the batch: which reading chose it.  The lane is
-                # the asset's own type, so a reader can tell a chosen web target from a
-                # chosen host target without re-deriving either.
-                "reason": f"selected by {source}",
-            }
-        )
-    return tuple(rows)
+    from .stage2_selection import selection_routes  # noqa: PLC0415 - one shared builder
+
+    return selection_routes(store, engagement_id, asset_ids, source=source)
 
 
 def _approve_stage2_target_selection(

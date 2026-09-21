@@ -14065,12 +14065,23 @@ def _build_stage2_handoffs(
         selection = _reused_target_selection(store, engagement_id, selected_assets)
         decision_id = selection.decision.decision_id
     else:
+        from .stage2_selection import selection_routes  # noqa: PLC0415 - one shared builder
+
         selection = store.select_targets(
             engagement_id,
             request.asset_ids,
             actor_id=request.actor_id,
             quotas=active_quotas,
             reason=request.reason,
+            # The same rule and the same row shape the graph's gate uses: a selection has
+            # to say which lane each target goes to and which reading chose it, whether an
+            # operator approved it or the graph selected it.
+            routes=selection_routes(
+                store,
+                engagement_id,
+                tuple(request.asset_ids),
+                source="operator_approved_handoff",
+            ),
         )
         selected_assets = selection.selected_assets
         decision_id = selection.decision.decision_id
