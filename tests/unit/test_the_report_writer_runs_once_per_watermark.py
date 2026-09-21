@@ -1,0 +1,102 @@
+"""The report writer is launched once per content watermark, not once per advance.
+
+A parked (``paused``) Host run is one of the states that may publish a report, so every
+advance during the park launched another model pass: measured 2026-09-21, the same facts
+produced "Report Writer Agent generated full mission results report" (and the audit one) on
+advance after advance.  Nothing new on the event stream means nothing new to write.
+
+Two pins, each of which fails without its fix:
+
+1. a second launch at the same watermark is refused;
+2. a new non-report event lets the next launch through.
+"""
+
+from __future__ import annotations
+
+import netsec_control_plane.app as app_module
+
+
+class _Run:
+    def __init__(self, status: str) -> None:
+        self.status = status
+        self.run_id = "run-1"
+
+
+class _Event:
+    def __init__(self, event_type: str, event_id: str, payload: dict | None = None) -> None:
+        self.event_type = event_type
+        self.event_id = event_id
+        self.payload = payload or {}
+
+
+class _Store:
+    def __init__(self) -> None:
+        self.events: list[_Event] = [_Event("agent_runtime.host_run_paused", "ev_1")]
+        self.appended: list[str] = []
+
+    def list_host_runs(self, engagement_id: str):
+        return (_Run("paused"),)
+
+    def list_events(self, engagement_id: str):
+        return tuple(self.events)
+
+    def list_recent_events(self, engagement_id: str, *, limit: int):
+        return tuple(self.events[-limit:])
+
+    def append_event(self, engagement_id: str, *, event_type: str, payload=None, **kwargs):
+        self.appended.append(event_type)
+        self.events.append(_Event(event_type, f"ev_{len(self.events) + 1}", payload))
+        return _Event(event_type, f"ev_{len(self.events)}")
+
+
+class _Runtime:
+    def __init__(self, store: _Store) -> None:
+        self.active_store = store
+        self.report_writer_single_flight: dict[str, object] = {}
+        self.report_writer_single_flight_guard = __import__("threading").Lock()
+
+
+class _ThreadStub:
+    """Records launches instead of running the writer (the writer needs a model)."""
+
+    launched: list[str] = []
+
+    def __init__(self, *, target, name: str, daemon: bool) -> None:
+        self.target = target
+        self.name = name
+
+    def start(self) -> None:
+        _ThreadStub.launched.append(self.name)
+
+
+def test_a_second_launch_at_the_same_watermark_is_refused(monkeypatch) -> None:
+    engagement = "eng-writer"
+    store = _Store()
+    runtime = _Runtime(store)
+    _ThreadStub.launched = []
+    app_module._report_writer_watermarks.pop(engagement, None)
+    monkeypatch.setattr(app_module.threading, "Thread", _ThreadStub)
+
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+    first = len(_ThreadStub.launched)
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+
+    assert first == 1, "the first call must launch the writer"
+    assert len(_ThreadStub.launched) == 1, (
+        "the writer was launched again for an event stream that had not moved"
+    )
+
+
+def test_a_new_event_lets_the_next_launch_through(monkeypatch) -> None:
+    engagement = "eng-writer-2"
+    store = _Store()
+    runtime = _Runtime(store)
+    _ThreadStub.launched = []
+    app_module._report_writer_watermarks.pop(engagement, None)
+    monkeypatch.setattr(app_module.threading, "Thread", _ThreadStub)
+
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+    store.events.append(_Event("agent_runtime.model_call_completed", "ev_2"))
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+
+    assert len(_ThreadStub.launched) == 2, "a new event did not let the writer run again"

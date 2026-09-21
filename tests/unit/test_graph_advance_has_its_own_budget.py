@@ -168,3 +168,57 @@ def test_a_stopped_pool_never_reaches_the_advance_and_a_driving_pool_does() -> N
     assert _advance_calls(enabled=True, paused=False) != [], (
         "the pin would pass even if nothing ever advanced"
     )
+
+
+def test_a_finished_run_with_an_off_pool_does_not_re_run_the_settle() -> None:
+    """A pool that is already off decided this already; re-deciding it spams the log forever."""
+
+    def _settle_calls(*, enabled: bool, paused: bool) -> list[str]:
+        daemon = _daemon()
+        client = _SwitchablePoolClient(enabled=enabled, paused=paused)
+        calls: list[str] = []
+        daemon._release_progress_stalled_tasks = lambda *a, **k: None
+        daemon._watch_unclaimed_ready_tasks = lambda *a, **k: None
+        daemon._watch_undrivable_closure_tasks = lambda *a, **k: None
+        daemon._dispatch_subagent_fanout = lambda *a, **k: None
+        daemon._dispatch_closure_work = lambda *a, **k: None
+        daemon._finished_engagement_leftover_tasks = lambda *a, **k: ()
+        daemon._settle_completed_engagement_pool = lambda *a, **k: calls.append("settle")
+        daemon._reopen_settled_engagement_for_new_work = lambda *a, **k: calls.append("reopen")
+        daemon._process_engagement_once(
+            client,
+            {
+                "engagement_id": "eng-x",
+                "metrics": {"latest_graph_run_status": "completed"},
+                "current_phase": "host_run_review",
+            },
+            global_running_hosts=0,
+        )
+        return calls
+
+    assert "settle" not in _settle_calls(enabled=False, paused=True), (
+        "the settle ran for a pool that is already off"
+    )
+    assert "settle" not in _settle_calls(enabled=True, paused=True), (
+        "the settle ran for a paused pool: its rows wait for the resume, nothing was decided"
+    )
+    assert "settle" in _settle_calls(enabled=True, paused=False), (
+        "the pin would pass even if the settle never ran at all"
+    )
+
+
+def test_an_advance_reports_what_it_cost() -> None:
+    daemon = _daemon()
+    daemon._report_advance_cost(
+        "eng-x",
+        source="idle",
+        elapsed_seconds=123.8,
+        response={
+            "metrics": {"executed_node_count": 3},
+            "host_stage_materializations": [{"created_task_ids": ["t1", "t2"]}],
+        },
+    )
+    assert daemon._advance_last_cost["eng-x"] == (123.8, 3, 2)
+
+    daemon._report_advance_cost("eng-y", source="idle", elapsed_seconds=1.0, response={})
+    assert daemon._advance_last_cost["eng-y"] == (1.0, 0, 0)

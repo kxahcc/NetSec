@@ -12628,6 +12628,14 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
             for event in existing
         ):
             return
+        # One launch per content watermark.  A parked (`paused`) Host run is a state that may
+        # publish, so an advance during the park used to launch a fresh model pass each time:
+        # the same facts produced "Report Writer Agent generated full mission results report"
+        # (and the audit one) again and again.  Nothing new on the event stream means nothing
+        # new for the writer to say.
+        watermark = _report_draft_watermark(engagement_id, runtime=runtime)
+        if watermark and _report_writer_watermarks.get(engagement_id) == watermark:
+            return
         task_payload = {
             "task_id": task_id,
             "engagement_id": engagement_id,
@@ -12699,6 +12707,11 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
             name=f"report-writer:{engagement_id[:12]}",
             daemon=True,
         ).start()
+        if watermark:
+            # Latch on the watermark that authorised this launch, so the next advance of an
+            # unchanged event stream does not start another model pass.  Recorded here, not in
+            # the thread, because the point is to bound the *launches*.
+            _report_writer_watermarks[engagement_id] = watermark
     except Exception as exc:  # noqa: BLE001 - best-effort queue
         print(f"[report-writer] enqueue failed {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
@@ -12707,6 +12720,14 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
 #: In-process on purpose: after a restart the first call rebuilds once, which is cheaper than
 #: persisting the watermark and having it disagree with the event stream.
 _report_draft_watermarks: dict[str, str] = {}
+
+#: engagement id -> newest non-report event the report *writer* was last launched for.  The
+#: writer is a model pass that authors the results and audit reports; launching it again for
+#: an event stream that has not moved re-writes the same prose.  Measured 2026-09-21 on a run
+#: whose Host run was parked `paused` (which is one of the states that may publish): every
+#: graph advance launched another writer pass, and each one minted a results and an audit
+#: draft.  The launch stays idempotent per content watermark instead.
+_report_writer_watermarks: dict[str, str] = {}
 
 
 def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system", *, runtime) -> None:
@@ -12853,6 +12874,9 @@ def _report_draft_watermark(engagement_id: str, *, runtime) -> str:
 
     ``report.*`` events are what this maintenance produces, so counting them would make the
     gate re-open on its own output -- a rebuild per advance, which is the shape being fixed.
+    The writer also writes an ``agent_runtime.task_created`` for its own task, and that is a
+    non-report event: counting it re-opened the writer's own gate (measured in the pin for
+    this rule, and it is the same shape in production).
     """
 
     try:
@@ -12863,10 +12887,35 @@ def _report_draft_watermark(engagement_id: str, *, runtime) -> str:
     # the newest candidate is the last one.  Iterating forward made the watermark stick on the
     # oldest event in the window, which is the same as never re-opening the gate.
     for event in reversed(recent):
-        if str(getattr(event, "event_type", "") or "").startswith("report."):
+        if _is_report_maintenance_event(event):
             continue
         return str(getattr(event, "event_id", "") or "")
     return ""
+
+
+def _is_report_maintenance_event(event: Any) -> bool:
+    """Whether this event was written by the report maintenance itself.
+
+    Two families, and both have to be excluded or the gate opens on its own output:
+    ``report.*`` (the drafts and their revisions) and the maintenance's own runtime task
+    (``agent_runtime.task_created`` carrying ``report_writer: True``).
+    """
+
+    event_type = str(getattr(event, "event_type", "") or "")
+    if event_type.startswith("report."):
+        return True
+    payload = getattr(event, "payload", None)
+    if not isinstance(payload, Mapping):
+        return False
+    task = payload.get("task")
+    if isinstance(task, Mapping):
+        # The flag lives in the task's metadata, not on the task itself -- reading it from the
+        # top level is why the first version of this rule let the writer re-open its own gate.
+        metadata = task.get("metadata")
+        if isinstance(metadata, Mapping) and metadata.get("report_writer"):
+            return True
+    update = payload.get("update")
+    return isinstance(update, Mapping) and bool(update.get("report_writer_completed"))
 
 
 def _continue_engagement_graph(engagement_id: str, actor: str, reason: str, *, runtime) -> None:

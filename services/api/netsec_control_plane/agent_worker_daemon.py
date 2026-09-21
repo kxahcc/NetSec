@@ -382,6 +382,9 @@ class AgentWorkerDaemon:
         #: picked up again; it is logged once when it opens and once when it re-arms.
         self._advance_failure_streak: dict[str, int] = {}
         self._advance_circuit_until: dict[str, float] = {}
+        #: engagement id -> (seconds, executed nodes, tasks created) of the last advance, so an
+        #: operator can tell a slow graph from a stuck one without reading the log.
+        self._advance_last_cost: dict[str, tuple[float, int, int]] = {}
         self._last_idle_host_advance_at: dict[str, float] = {}
         self._last_idle_host_terminal_at: dict[str, float] = {}
         self._last_worker_completion_at: dict[str, float] = {}
@@ -1181,6 +1184,40 @@ class AgentWorkerDaemon:
     def _note_advance_success(self, engagement_id: str) -> None:
         self._advance_failure_streak.pop(engagement_id, None)
 
+    def _report_advance_cost(
+        self,
+        engagement_id: str,
+        *,
+        source: str,
+        elapsed_seconds: float,
+        response: Any,
+    ) -> None:
+        """Say what one advance cost, so a slow one is attributable instead of a mystery.
+
+        Measured 2026-09-21: an advance of a live run took 123.8s and another did not finish
+        inside 240s, while nobody could say where the time went.  The node count and how many
+        tasks the advance materialised separate "the graph did work" from "the graph spun",
+        and the wall time is the reading the cadence has to live with.
+        """
+
+        nodes = created = 0
+        if isinstance(response, dict):
+            metrics = response.get("metrics") if isinstance(response.get("metrics"), dict) else {}
+            nodes = int(metrics.get("executed_node_count") or metrics.get("node_count") or 0)
+            materializations = response.get("host_stage_materializations")
+            if isinstance(materializations, (list, tuple)):
+                created = sum(
+                    len(item.get("created_task_ids") or ())
+                    for item in materializations
+                    if isinstance(item, dict)
+                )
+        self._advance_last_cost[engagement_id] = (elapsed_seconds, nodes, created)
+        print(
+            f"[daemon] advance {engagement_id}: {source} took {elapsed_seconds:.1f}s, "
+            f"nodes={nodes}, tasks_created={created}",
+            flush=True,
+        )
+
     def _supersede_finished_engagement_lane_tasks(
         self,
         client: UrlLibJsonHttpClient,
@@ -1446,6 +1483,16 @@ class AgentWorkerDaemon:
                 if clean and retired:
                     self._finished_engagements[engagement_id] = time.monotonic()
                     self._idle_streak[engagement_id] = 0
+                # Only a pool that would drive needs settling.  A pool that is already off has
+                # had its board converged (the disabled-pool branch in
+                # ``_run_engagement_workers``) and its ledger gaps named there, so evaluating
+                # the settle anyway decided nothing and printed "the pool keeps driving" for a
+                # pool that was off -- once per engagement, every poll, for as long as the
+                # project existed (measured 2026-09-21).
+                pool_state = self._last_pool_policy.get(engagement_id)
+                pool_will_drive = (
+                    bool(pool_state[0]) and not bool(pool_state[1]) if pool_state else False
+                )
                 # The settle carries its own guards (no real ready task, no
                 # pending report writer); gating it on `clean` as well meant a
                 # finished run whose only leftovers were closure tasks never
@@ -1454,9 +1501,10 @@ class AgentWorkerDaemon:
                 # for.  Leaving it inside `if clean` also made the "the pool
                 # disables itself once the run reaches a terminal state" message
                 # the pool prints untrue for that shape.
-                self._settle_completed_engagement_pool(
-                    client, engagement_id=engagement_id, tasks=poll_tasks
-                )
+                if pool_will_drive:
+                    self._settle_completed_engagement_pool(
+                        client, engagement_id=engagement_id, tasks=poll_tasks
+                    )
                 self._reopen_settled_engagement_for_new_work(
                     client, engagement_id=engagement_id, tasks=poll_tasks
                 )
@@ -1997,7 +2045,8 @@ class AgentWorkerDaemon:
                 return
             self._note_graph_advance_started(engagement_id)
             try:
-                _post_graph_run(
+                advance_started = time.monotonic()
+                advance_response = _post_graph_run(
                     client,
                     f"/engagements/{quote(engagement_id, safe='')}/agent-framework/graph:run",
                     {
@@ -2010,6 +2059,12 @@ class AgentWorkerDaemon:
                     timeout_seconds=self.config.graph_advance_timeout_seconds,
                 )
                 self._note_advance_success(engagement_id)
+                self._report_advance_cost(
+                    engagement_id,
+                    source="continuation",
+                    elapsed_seconds=time.monotonic() - advance_started,
+                    response=advance_response,
+                )
             except Exception as exc:  # noqa: BLE001 - recorded, then handled by the caller
                 self._note_advance_failure(engagement_id, exc)
                 raise
@@ -2242,7 +2297,8 @@ class AgentWorkerDaemon:
         self._last_pool_kickoff_at[engagement_id] = now
         self._note_graph_advance_started(engagement_id)
         try:
-            _post_graph_run(
+            kickoff_started = time.monotonic()
+            kickoff_response = _post_graph_run(
                 client,
                 f"/engagements/{quote(engagement_id, safe='')}/agent-framework/graph:run",
                 {
@@ -2258,6 +2314,12 @@ class AgentWorkerDaemon:
                 timeout_seconds=self.config.graph_advance_timeout_seconds,
             )
             self._note_advance_success(engagement_id)
+            self._report_advance_cost(
+                engagement_id,
+                source="kickoff",
+                elapsed_seconds=time.monotonic() - kickoff_started,
+                response=kickoff_response,
+            )
         except Exception as exc:  # noqa: BLE001 - one kickoff failure must not break the poll
             self._note_advance_failure(engagement_id, exc)
             print(
@@ -2406,6 +2468,7 @@ class AgentWorkerDaemon:
             return
         self._note_graph_advance_started(engagement_id)
         try:
+            idle_started = time.monotonic()
             response = _post_graph_run(
                 client,
                 f"/engagements/{quote(engagement_id, safe='')}/agent-framework/graph:run",
@@ -2419,6 +2482,12 @@ class AgentWorkerDaemon:
                 timeout_seconds=self.config.graph_advance_timeout_seconds,
             )
             self._note_advance_success(engagement_id)
+            self._report_advance_cost(
+                engagement_id,
+                source="idle",
+                elapsed_seconds=time.monotonic() - idle_started,
+                response=response,
+            )
         except Exception as exc:  # noqa: BLE001 - one advance failure must not break the poll
             self._note_advance_failure(engagement_id, exc)
             # A failed advance is not progress either, so it counts toward the same streak
