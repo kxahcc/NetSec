@@ -7641,6 +7641,29 @@ def _runtime_task_framework_assembly_summary(context: AgentContextResponse) -> d
     }
 
 
+#: The structured field each Host node owes before it may be treated as done.  The strict
+#: contract lives in ``_host_stage_tool_loop_worker_report_projection``; this mapping exists
+#: so the *downgrade* path can name the same debt instead of laundering it away.
+_HOST_NODE_CONTRACT_FIELDS: dict[str, str] = {
+    "web_attack_channel_review": "work_order_refs",
+    "web_existence_validation": "web_existence_refs",
+    "web_access_validation": "web_access_refs",
+    "l1_service_recheck": "service_finding_refs",
+    "l2_hypothesis_generation": "hypothesis_refs",
+    "l3_safe_validation": "l3_candidate_refs",
+}
+
+
+def _host_stage_node_unmet_contract_fields(node_id: str, state: Any) -> tuple[str, ...]:
+    """Contract fields this node still owes, as blocker codes."""
+
+    field = _HOST_NODE_CONTRACT_FIELDS.get(str(node_id))
+    if not field:
+        return ()
+    values = getattr(state, field, ()) or ()
+    return () if values else (f"{field}_missing",)
+
+
 _HOST_TERMINAL_BLOCKERS = frozenset({
     "repair_budget_exhausted",
     "coverage_downgraded",
@@ -16297,6 +16320,13 @@ def _evaluate_host_stage_node(
         >= _HOST_STAGE_NODE_NO_PROGRESS_DOWNGRADE_SECONDS
     )
     if stalled_no_progress:
+        # A node that is downgraded for staleness still owes whatever its contract asked for,
+        # and the route below reads those very fields: measured on the fourth acceptance run
+        # (2026-09-21), `web_attack_channel_review` was downgraded with zero work orders, the
+        # router took `no_work_orders`, the validation spine was skipped and the run still
+        # read "completed".  Naming the debt is what keeps a downgrade from looking like a
+        # clean pass -- the strict contract in the tool-loop projection cannot see this path.
+        unmet_contract_fields = _host_stage_node_unmet_contract_fields(node_id, stage_state)
         return _host_stage_node_execution(
             engagement_id=engagement_id,
             run_id=run_id,
@@ -16305,10 +16335,14 @@ def _evaluate_host_stage_node(
             status="completed",
             summary=f"Host {node_id} stalled without observable progress; downgrading coverage.",
             next_action="route_to_evidence_judge_downgraded",
-            blockers=("coverage_downgraded",),
+            blockers=_dedupe_preserve_order(("coverage_downgraded", *unmet_contract_fields)),
             evidence_refs=stage_state.evidence_refs,
             metrics={**context_summary, "coverage_downgraded": True, "stalled_no_progress": True},
-            metadata={"failure_category": "coverage_downgraded", "repair_actions": ["downgrade_proof_node_to_evidence_only"]},
+            metadata={
+                "failure_category": "coverage_downgraded",
+                "repair_actions": ["downgrade_proof_node_to_evidence_only"],
+                "unmet_contract_fields": list(unmet_contract_fields),
+            },
             extra_events=(),
             active_store=runtime.active_store,
         )

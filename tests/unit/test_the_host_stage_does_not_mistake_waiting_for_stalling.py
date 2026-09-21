@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 
 from netsec_control_plane.app import (
     _host_run_skipped_node_ids,
+    _host_stage_node_unmet_contract_fields,
     _host_stage_node_stalled_seconds,
     _host_stage_run_agent_report,
 )
@@ -172,6 +173,25 @@ def test_a_closed_row_does_not_keep_its_waiting_next_action() -> None:
     from netsec_control_plane.agent_worker_daemon import _close_payload_next_action
 
     assert _close_payload_next_action() == "superseded_before_execution"
+
+
+def test_a_downgraded_node_still_owes_its_contract() -> None:
+    """Pin 5: the downgrade path must name the field the node never produced.
+
+    The strict contract only runs in the tool-loop projection.  The stall downgrade builds
+    its own completed row, so without this the router reads "no work orders" and skips the
+    spine while the run reports a clean completion (measured, fourth acceptance run).
+    """
+
+    class _State:
+        work_order_refs: tuple[str, ...] = ()
+        l3_candidate_refs: tuple[str, ...] = ("ch_1",)
+
+    assert _host_stage_node_unmet_contract_fields("web_attack_channel_review", _State()) == (
+        "work_order_refs_missing",
+    )
+    assert _host_stage_node_unmet_contract_fields("l3_safe_validation", _State()) == ()
+    assert _host_stage_node_unmet_contract_fields("host_report_recovery", _State()) == ()
 
 
 class _ParkedSubgraphClient:
