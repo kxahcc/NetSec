@@ -2510,7 +2510,17 @@ def _with_obligation_roles(
             }
             return result.model_copy(update={"state_patch": state_patch})
         if role == "decide":
-            patch = decide_patch(ledger, model_hook=model_hook)
+            # The batch this run already recorded, so an unchanged open set does not buy
+            # another model call: the model owns the order, and the same question asked
+            # again is not a second opinion.  Measured on the sixth acceptance run: after
+            # the handoff the lane asked the selector 95 more times while the same nine
+            # obligations sat open in the running disposal lane.
+            previous_batch = (global_state.metadata or {}).get("obligation_batch")
+            patch = decide_patch(
+                ledger,
+                model_hook=model_hook,
+                previous_batch=previous_batch if isinstance(previous_batch, Mapping) else None,
+            )
             return AgentGraphServiceResult(
                 node_id=str(getattr(call, "node_id", "") or "target_selection"),
                 status="completed",

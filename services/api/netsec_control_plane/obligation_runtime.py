@@ -44,6 +44,13 @@ DECIDED_BY_FALLBACK = "fallback"
 FALLBACK_NO_MODEL = "no_model_selection_available"
 FALLBACK_INVALID_SELECTION = "model_selection_did_not_match_the_ledger"
 
+#: Why a batch was not chosen again: nothing about the open set changed since the
+#: recorded one.  The model owns the order, and re-asking it the same question is not
+#: a second opinion -- measured on eng_8de26749375f4715b088, after the phase-2 handoff
+#: the lane asked the selector 95 more times over 55 minutes while the same nine
+#: obligations sat open in the running disposal lane.
+REUSE_NO_NEW_OBLIGATION = "no_new_obligation_since_the_previous_batch"
+
 
 def merge_ledgers(*ledgers: ObligationLedger) -> ObligationLedger:
     """Union of ledgers, keyed by obligation id; a terminal state always wins."""
@@ -312,6 +319,7 @@ def decide_next_batch(
     *,
     limit: int = 3,
     model_hook: Callable[[Sequence[Mapping[str, Any]]], Any] | None = None,
+    previous_batch: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Choose the next batch of obligations, with a stated reason.
 
@@ -320,11 +328,22 @@ def decide_next_batch(
     an id the ledger does not hold, or no answer at all, falls back to the
     deterministic order and *says so* -- a fallback is a recorded state, never a
     silent default (`decided_by` and `fallback_reason` are always present).
+
+    ``previous_batch`` is the batch this run already recorded.  When the set of open
+    obligations is exactly the one that batch was chosen over, the recorded batch
+    stands and the hook is not asked again: it is the same question, and answering it
+    again cannot be a second opinion.  The result says ``reused`` so a reader can tell
+    "the model just chose" from "the earlier choice still holds".
     """
 
     open_records = open_obligations(ledger)
     open_ids = {record.obligation_id for record in open_records}
+    ordered_open_ids = [record.obligation_id for record in open_records]
     wanted = min(max(1, int(limit)), len(open_records))
+
+    reuse = _reusable_batch(previous_batch, ordered_open_ids)
+    if reuse is not None:
+        return reuse
 
     if model_hook is not None and open_records:
         try:
@@ -347,6 +366,36 @@ def decide_next_batch(
                 FALLBACK_INVALID_SELECTION,
             )
     return _fallback(open_records[:wanted], len(open_records), FALLBACK_NO_MODEL)
+
+
+def _reusable_batch(
+    previous_batch: Mapping[str, Any] | None,
+    ordered_open_ids: Sequence[str],
+) -> dict[str, Any] | None:
+    """The recorded batch, when nothing about the open set has changed since it was made."""
+
+    if not isinstance(previous_batch, Mapping) or not ordered_open_ids:
+        return None
+    recorded = [str(item) for item in (previous_batch.get("open_ids") or ())]
+    if recorded != list(ordered_open_ids):
+        return None
+    open_set = set(ordered_open_ids)
+    selected = [
+        item
+        for item in (str(entry) for entry in (previous_batch.get("selected") or ()))
+        if item in open_set
+    ]
+    if not selected:
+        return None
+    return {
+        "selected": selected,
+        "decided_by": str(previous_batch.get("decided_by") or DECIDED_BY_MODEL),
+        "fallback_reason": str(previous_batch.get("fallback_reason") or ""),
+        "reason": str(previous_batch.get("selection_reason") or ""),
+        "open_count": len(ordered_open_ids),
+        "reused": True,
+        "reuse_reason": REUSE_NO_NEW_OBLIGATION,
+    }
 
 
 def _reason_of(proposed: Any) -> str:
@@ -496,6 +545,7 @@ def decide_patch(
     *,
     limit: int = 3,
     model_hook: Any = None,
+    previous_batch: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The supervisor's choice as a state patch, with its reason and its lane plan.
 
@@ -505,8 +555,13 @@ def decide_patch(
     are different readings.
     """
 
-    decision = decide_next_batch(ledger, limit=limit, model_hook=model_hook)
+    decision = decide_next_batch(
+        ledger, limit=limit, model_hook=model_hook, previous_batch=previous_batch
+    )
     selected = [str(item) for item in decision.get("selected") or ()]
+    open_ids = [
+        str(record.obligation_id) for record in open_obligations(ledger)
+    ]
     records = {record.obligation_id: record for record in ledger.records.values()}
     lanes: dict[str, int] = {}
     lane_gaps: list[str] = []
@@ -526,8 +581,13 @@ def decide_patch(
             "obligation_batch": {
                 "schema_version": "netsec.obligation_batch/1",
                 "selected": selected,
+                # What was open when this batch was chosen.  The next decision compares
+                # against it, so "nothing changed" is a reading rather than a guess.
+                "open_ids": open_ids,
                 "decided_by": decision.get("decided_by", ""),
                 "fallback_reason": decision.get("fallback_reason", ""),
+                "reused": bool(decision.get("reused")),
+                "reuse_reason": str(decision.get("reuse_reason") or ""),
                 # Why this order: the model's sentence when it chose, and the reason
                 # the platform ordered the batch when nobody chose.
                 "selection_reason": decision.get("reason", ""),
