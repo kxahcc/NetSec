@@ -1321,6 +1321,9 @@ class AgentWorkerDaemon:
                 self._settle_completed_engagement_pool(
                     client, engagement_id=engagement_id, tasks=poll_tasks
                 )
+                self._reopen_settled_engagement_for_new_work(
+                    client, engagement_id=engagement_id, tasks=poll_tasks
+                )
                 self._engagement_poll_interval[engagement_id] = (
                     self._FINISHED_ENGAGEMENT_RECHECK_INTERVAL
                     if clean and retired
@@ -2742,6 +2745,24 @@ class AgentWorkerDaemon:
         rows = _rows_of(tasks)
         if any(_is_real_ready_task(row) for row in rows):
             return
+        # A worker that is *in flight* is not "claimable work" -- it is work already being
+        # done, and the pool must not retire underneath it.  Measured on the first authorized
+        # full run (r27, 2026-09-22): the settle fired at 05:35:3x while a web-surface worker was
+        # mid tool-loop, closed it as a leftover, and the worker's 05:37 report put the task back
+        # to `ready` with the pool already disabled -- a ready task with no driver, a run cut
+        # short, and no report.  Waiting for the running task to report is the cheap half; the
+        # reopen below is the other half.
+        running = [
+            row for row in rows if str(row.get("status") or "").strip().lower() == "running"
+        ]
+        if running:
+            print(
+                f"[daemon] settle {engagement_id}: {len(running)} task(s) still running "
+                f"({', '.join(str(row.get('task_id'))[:40] for row in running[:3])}); "
+                "the pool waits for them",
+                flush=True,
+            )
+            return
         # The ledger decides whether the run is finished, not the task board.  Measured on
         # the second acceptance run (r24): the pool settled "every Host run is terminal and
         # no claimable task remains" while **13 obligations were still open** -- the graph
@@ -2820,6 +2841,56 @@ class AgentWorkerDaemon:
         except Exception:  # noqa: BLE001 - retry the settle on a later poll.
             self._completed_pool_settled.discard(engagement_id)
 
+    def _reopen_settled_engagement_for_new_work(
+        self,
+        client: Any,
+        *,
+        engagement_id: str,
+        tasks: Any,
+    ) -> None:
+        """A settled pool stays settled only while nothing is workable.
+
+        The settle closes whatever is open at that moment; a worker that reports *afterwards* can
+        put a task back on the board (r27, 2026-09-22: a `ready` task with the pool disabled, and
+        nothing would ever claim it).  The invariant is "no workable task without a driver", so
+        the pool comes back instead of the task being closed -- the worker just decided there is
+        work to do, and closing it here would throw that away.
+        """
+
+        if engagement_id not in self._completed_pool_settled:
+            return
+        rows = _rows_of(tasks)
+        if not any(_is_real_ready_task(row) for row in rows):
+            return
+        self._completed_pool_settled.discard(engagement_id)
+        self._finished_engagements.pop(engagement_id, None)
+        self._idle_noop_streak[engagement_id] = 0
+        try:
+            client.put_json(
+                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/worker-pool",
+                {
+                    "actor_id": "embedded_agent_worker",
+                    "enabled": True,
+                    "paused": False,
+                    "reason": (
+                        "work appeared after the engagement settled (a worker reported its next "
+                        "step); the pool is driving it"
+                    ),
+                    "notes": (
+                        "Reopened automatically so a claimable task never waits without a driver."
+                    ),
+                },
+            )
+        except Exception as error:  # noqa: BLE001 - the next poll retries the reopen.
+            print(f"[daemon] reopen {engagement_id}: {type(error).__name__}: {error}", flush=True)
+            self._completed_pool_settled.add(engagement_id)
+            return
+        print(
+            f"[daemon] reopen {engagement_id}: work appeared after the settle; "
+            "the pool is driving again",
+            flush=True,
+        )
+
     def _close_terminal_leftovers(
         self,
         client: Any,
@@ -2838,6 +2909,12 @@ class AgentWorkerDaemon:
         for row in rows:
             task_id = str(row.get("task_id") or "")
             if not task_id:
+                continue
+            # A running row belongs to a worker that is still deciding; cancelling it from here
+            # is how a settled pool came to strand a task the worker then re-opened (r27).  The
+            # settle waits for running tasks now, and this guard keeps a late arrival from being
+            # closed by the sweep that follows it.
+            if str(row.get("status") or "").strip().lower() == "running":
                 continue
             try:
                 client.post_json(
