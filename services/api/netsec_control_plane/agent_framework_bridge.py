@@ -838,31 +838,11 @@ def _stage2_eligible_asset_ids(
     """Resolve the asset set an open_mode Stage 2 target-selection gate must
     select.
 
-    Preference order: the exact ``eligible_asset_ids`` persisted with the
-    gate's action request -> ``stage2_ready_asset_ids`` metadata -> approved
-    assets.  Returning an empty tuple means no eligible target exists and the
-    gate must stay parked instead of selecting nothing.
+    One rule, one place -- see ``_stage2_eligible_selection``.  An empty tuple means no
+    eligible target exists and the gate must stay parked instead of selecting nothing.
     """
-    for event in reversed(store.list_events(engagement_id)):
-        if event.event_type != "action_request.created":
-            continue
-        payload = event.payload if isinstance(event.payload, dict) else {}
-        action = payload.get("action_request")
-        if not isinstance(action, dict):
-            continue
-        resume_payload = action.get("resume_payload")
-        if not isinstance(resume_payload, dict):
-            continue
-        if resume_payload.get("interrupt_id") != "select_stage2_targets":
-            continue
-        ids = tuple(_strings(resume_payload.get("eligible_asset_ids")))
-        if ids:
-            return ids
-    metadata = state.metadata if isinstance(state.metadata, dict) else {}
-    ids = tuple(_strings(metadata.get("stage2_ready_asset_ids")))
-    if ids:
-        return ids
-    return tuple(state.approved_asset_ids)
+
+    return _stage2_eligible_selection(store, engagement_id, state)[0]
 
 
 def _stage2_eligible_selection(
@@ -872,13 +852,17 @@ def _stage2_eligible_selection(
 ) -> tuple[tuple[str, ...], str]:
     """The eligible ids *and* which reading produced them.
 
-    The same question -- "who may enter the disposal lanes" -- is answered from three
-    sources in preference order (the gate's own ``eligible_asset_ids``, the run's
-    ``stage2_ready_asset_ids``, then every approved asset).  Returning the ids alone made
-    the three indistinguishable in the record: on the fifth acceptance run only one asset
-    existed, so ``stage2_ready`` and the approved fallback looked identical and nobody
-    could say which rule had decided.  The reading travels with the ids now, and lands in
+    One rule, two sources, in that order: the exact ``eligible_asset_ids`` persisted with
+    the gate's action request (the set the operator was shown), otherwise the run's own
+    ``stage2_ready_asset_ids``.  The reading travels with the ids and lands in
     ``targets.selected.routes`` as the reason each target is in the batch.
+
+    There used to be a third source -- "otherwise every approved asset" -- and it was the
+    one that let the platform hand the whole approved set to the disposal lanes with no
+    reading saying those targets were ready.  It is not needed for the direct-entry case:
+    ``stage2_ready_asset_ids`` comes from ``stage2_ready_assets(approved, assessment)``,
+    which already includes an approved IP/service asset that may enter Host testing without
+    Web coverage.  Dropping it is what makes both callers answer from one rule.
     """
 
     for event in reversed(store.list_events(engagement_id)):
@@ -900,7 +884,7 @@ def _stage2_eligible_selection(
     ids = tuple(_strings(metadata.get("stage2_ready_asset_ids")))
     if ids:
         return ids, "stage2_ready"
-    return tuple(state.approved_asset_ids), "approved_fallback"
+    return (), "no_ready_target"
 
 
 #: Which disposal lane proves a target, from the asset's own type.  ``web`` owns

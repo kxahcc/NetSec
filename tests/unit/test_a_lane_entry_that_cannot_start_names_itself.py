@@ -138,8 +138,13 @@ def test_approving_a_selection_both_selects_and_opens_the_lane() -> None:
         opened.append(tuple(selected))
         return ("host_run_1",)
 
-    # ``_stage2_eligible_asset_ids`` falls back to the approved assets on state.
-    state = NetSecAgentGlobalState(engagement_id="eng-1", approved_asset_ids=("asset-9",))
+    # The one rule: the run's own ready set.  An approved asset that is not ready is not
+    # eligible -- the platform no longer hands over everything approved.
+    state = NetSecAgentGlobalState(
+        engagement_id="eng-1",
+        approved_asset_ids=("asset-9",),
+        metadata={"stage2_ready_asset_ids": ["asset-9"]},
+    )
     result = _approve_stage2_target_selection(
         store=store,
         engagement_id="eng-1",
@@ -153,7 +158,7 @@ def test_approving_a_selection_both_selects_and_opens_the_lane() -> None:
     assert opened == [("asset-9",)], "and the lane must actually be opened"
     assert result["selected_asset_ids"] == ["asset-9"]
     assert result["host_run_ids"] == ["host_run_1"]
-    assert result["selection_source"] == "approved_fallback"
+    assert result["selection_source"] == "stage2_ready"
     assert result["gap"] == ""
 
 
@@ -162,7 +167,9 @@ def test_the_batch_carries_each_targets_lane_and_which_reading_chose_it() -> Non
 
     store = _Store(asset_types={"asset-url": AssetType.URL, "asset-ip": AssetType.IP})
     state = NetSecAgentGlobalState(
-        engagement_id="eng-1", approved_asset_ids=("asset-url", "asset-ip")
+        engagement_id="eng-1",
+        approved_asset_ids=("asset-url", "asset-ip"),
+        metadata={"stage2_ready_asset_ids": ["asset-url", "asset-ip"]},
     )
 
     result = _approve_stage2_target_selection(
@@ -176,11 +183,37 @@ def test_the_batch_carries_each_targets_lane_and_which_reading_chose_it() -> Non
 
     assert store.selected_routes == [
         (
-            {"asset_id": "asset-url", "lane": "web", "reason": "selected by approved_fallback"},
-            {"asset_id": "asset-ip", "lane": "host", "reason": "selected by approved_fallback"},
+            {"asset_id": "asset-url", "lane": "web", "reason": "selected by stage2_ready"},
+            {"asset_id": "asset-ip", "lane": "host", "reason": "selected by stage2_ready"},
         )
     ], store.selected_routes
-    assert result["selection_source"] == "approved_fallback"
+    assert result["selection_source"] == "stage2_ready"
+
+
+def test_an_approved_asset_that_is_not_ready_is_not_handed_over() -> None:
+    """The rule that was dropped: "otherwise every approved asset"."""
+
+    store = _Store(asset_types={"asset-approved": AssetType.URL})
+    state = NetSecAgentGlobalState(
+        engagement_id="eng-1", approved_asset_ids=("asset-approved",)
+    )
+
+    result = _approve_stage2_target_selection(
+        store=store,
+        engagement_id="eng-1",
+        state=state,
+        actor="runtime_dispatcher",
+        reason="test",
+        host_handoff_fn=lambda selected, actor, reason: ("host_run_1",),
+    )
+
+    assert result == {
+        "selected_asset_ids": [],
+        "host_run_ids": [],
+        "selection_source": "no_ready_target",
+        "gap": "stage2_no_eligible_targets",
+    }
+    assert store.selected_batches == [], "nothing may be selected without a ready reading"
 
 
 def test_a_ready_set_is_named_as_the_reading_that_chose_the_batch() -> None:
