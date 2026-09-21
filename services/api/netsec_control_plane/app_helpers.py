@@ -9660,6 +9660,59 @@ def _host_stage_latest_node_execution(events: tuple[AgentEvent, ...]) -> tuple[s
             latest_status = status
     return latest_node_id, latest_status
 
+
+def _host_stage_node_records(events: tuple[AgentEvent, ...]) -> dict[str, dict[str, bool]]:
+    """Per Host node: was its lane dispatched, and did its agent work conclude?
+
+    The per-node runtime rows are projections, and the persistent run agent owns
+    the work, so a node's durable row is not updated by executing it.  Read the
+    two facts that *are* recorded instead of inferring them from a row status:
+
+    * ``dispatched`` -- a ``host_stage_node_executed`` / service-handler event
+      names this node, so the lane was handed to the agent worker;
+    * ``concluded`` -- a tool-loop turn for this node finished, or the lane
+      itself recorded a terminal status.
+
+    Measured on the fifth acceptance run: ``web_existence_validation`` and
+    ``web_access_validation`` both carried execution events and concluded turns,
+    while their rows said ``planned`` and were finally superseded as "not used on
+    this route".
+    """
+
+    records: dict[str, dict[str, bool]] = {}
+    known_nodes = _host_stage_graph_node_ids()
+
+    def _entry(node_id: str) -> dict[str, bool]:
+        return records.setdefault(node_id, {"dispatched": False, "concluded": False})
+
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if not payload:
+            continue
+        node_id = ""
+        if event.event_type in {
+            "agent_runtime.host_stage_node_executed",
+            "agent_framework.service_handler_executed",
+        }:
+            node_id = str(payload.get("node_id") or "").strip()
+            if node_id:
+                entry = _entry(node_id)
+                entry["dispatched"] = True
+                if str(payload.get("status") or "").strip() in {"completed", "failed", "blocked"}:
+                    entry["concluded"] = True
+        elif event.event_type == "agent_runtime.tool_loop_turn_recorded":
+            metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+            node_id = str(
+                metadata.get("host_stage_node") or payload.get("host_stage_node") or ""
+            ).strip()
+            if node_id and str(payload.get("status") or "").strip() == "completed":
+                _entry(node_id)["concluded"] = True
+        if node_id and known_nodes and node_id not in known_nodes:
+            # A phase name ("host_pentest") is not a node; the same guard the
+            # latest-node projection already carries.
+            records.pop(node_id, None)
+    return records
+
 def _host_stage_tool_loop_summary(events: tuple[AgentEvent, ...]) -> dict[str, Any]:
     turn_count = 0
     projected_turn_count = 0

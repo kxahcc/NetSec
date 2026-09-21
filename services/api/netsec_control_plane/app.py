@@ -462,6 +462,7 @@ from .app_helpers import (
     _host_stage_knowledge_refs,
     _host_stage_l3_candidate_refs,
     _host_stage_latest_node_execution,
+    _host_stage_node_records,
     _host_stage_next_action,
     _host_stage_node_dependencies,
     _host_stage_node_next_action,
@@ -3426,6 +3427,7 @@ def _host_stage_root_runtime_task(snapshot: AgentRuntimeSnapshot, run_id: str) -
 def _host_stage_node_task_summaries(
     snapshot: AgentRuntimeSnapshot,
     run_id: str,
+    node_records: Mapping[str, Mapping[str, bool]] | None = None,
 ) -> tuple[HostStageNodeRuntimeTaskSummary, ...]:
     graph = build_host_pentest_graph_spec()
     order = {node.node_id: index for index, node in enumerate(graph.nodes)}
@@ -3450,6 +3452,19 @@ def _host_stage_node_task_summaries(
         task = latest_by_node.get(node.node_id)
         if task is None:
             continue
+        # The board is a projection of work the persistent run agent owns, so its
+        # row status does not move when the node executes.  Read the recorded
+        # execution instead: a node that was dispatched and concluded is done
+        # whatever its row says, and a dispatched node that never concluded was
+        # running when the run closed -- neither is "not used on this route".
+        record = (node_records or {}).get(node.node_id) or {}
+        status = str(task.status)
+        if record.get("concluded"):
+            status = "completed"
+        elif record.get("dispatched"):
+            # Dispatched, and the run closed before the lane concluded: started
+            # and interrupted, which is neither "not executed" nor "running".
+            status = "interrupted"
         summaries.append(
             HostStageNodeRuntimeTaskSummary(
                 node_id=node.node_id,
@@ -3459,7 +3474,7 @@ def _host_stage_node_task_summaries(
                 conversation_id=task.conversation_id,
                 graph_run_id=task.graph_run_id,
                 parent_mission_id=task.parent_mission_id,
-                status=task.status,
+                status=status,
                 phase=task.phase,
                 priority=task.priority,
                 depends_on_task_ids=task.depends_on_task_ids,
@@ -9093,7 +9108,15 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
             ensure_ascii=False,
         ).encode("utf-8")
     ).hexdigest()
-    node_tasks = _host_stage_node_task_summaries(current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store), run_id)
+    node_tasks = _host_stage_node_task_summaries(
+        current_engagement_agent_runtime(
+            engagement_id,
+            active_model_config_store=active_model_config_store,
+            active_store=active_store,
+        ),
+        run_id,
+        _host_stage_node_records(host_events),
+    )
     return HostStageFrameworkStateResponse(
         engagement_id=engagement_id,
         run_id=run_id,

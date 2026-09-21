@@ -1408,9 +1408,17 @@ class AgentWorkerDaemon:
                         f"nothing drives this task (it was {status})."
                     )
             elif route_excluded:
+                # This sweep only sees the row, and a Host stage row is a projection
+                # of work the persistent run agent owns: its status does not move when
+                # the node executes.  Measured on the fifth acceptance run, two lanes
+                # that had executed and concluded their turns were closed with "not
+                # used on this route".  Say what this row knows and leave the lane
+                # verdict to the Host run's own board, which reads the execution
+                # records.
                 summary = (
-                    "Not used on this route: the engagement reached a terminal Host run "
-                    "without this Host stage node."
+                    f"Closed with the run: this Host stage row was still {status} when the "
+                    "Host run reached its terminal state. Whether the lane itself ran is read "
+                    "from the Host run's node board."
                 )
             elif closure_task:
                 summary = (
