@@ -8469,6 +8469,41 @@ def _engagement_open_obligation_count(engagement_id: str, *, runtime) -> int:
     return int((summary or {}).get("open_obligation_count") or 0)
 
 
+def _host_stage_obligations_for_target(
+    *,
+    engagement_id: str,
+    target: str,
+    active_store: Any,
+    limit: int = 40,
+) -> tuple[tuple[str, str], ...]:
+    """The open obligations whose unit is this Host run's target, as (unit, class) pairs.
+
+    The lane works a target; the ledger counts units x classes across the engagement.  Without
+    this list the lane could only work what the handoff happened to carry, and the units the
+    ledger opened for it stayed `pending` (measured on the fourth acceptance run, 2026-09-21:
+    232 obligations, 155 undecided, and the host node prompt never mentioned a single one).
+    Filtering by the run's own target keeps the prompt about this run.
+    """
+
+    target_text = str(target or "").strip().rstrip("/")
+    if not target_text:
+        return ()
+    try:
+        from .obligation_runtime import obligation_ledger_from_events
+
+        events = tuple(active_store.list_recent_events(engagement_id, limit=5000))
+        ledger = obligation_ledger_from_events(events)
+    except Exception:  # noqa: BLE001 - an unreadable ledger must not block the lane.
+        return ()
+    pairs: list[tuple[str, str]] = []
+    for record in ledger.open_records():
+        unit = str(getattr(record.key, "unit_id", "") or "").strip().rstrip("/")
+        if not unit or not (unit == target_text or unit.startswith(target_text)):
+            continue
+        pairs.append((unit, str(getattr(record.key, "claim_class", "") or "")))
+    return tuple(dict.fromkeys(pairs))[:limit]
+
+
 def _host_stage_agent_execution_envelope(
     *,
     node: Any,
@@ -8476,6 +8511,7 @@ def _host_stage_agent_execution_envelope(
     objective: str,
     agent_context: AgentContextResponse | None = None,
     task_metadata: dict[str, Any] | None = None,
+    obligations: tuple[tuple[str, str], ...] = (),
 ) -> AgentNodeExecutionEnvelope:
     context_plan_summary = _runtime_task_context_plan_summary(agent_context) if agent_context is not None else {}
     framework_summary = (
@@ -8505,6 +8541,9 @@ def _host_stage_agent_execution_envelope(
         forced_skill_contents=tuple(
             item.model_dump(mode="json") for item in selected_forced_skills
         ),
+        # The ledger's own list for this target, so the lane works what the run owes instead of
+        # only what it can infer from the handoff.  Bounded: the envelope is a prompt.
+        obligations=obligations,
         task_metadata=task_metadata or {},
         response_language=(agent_context.prompt_brief.response_language if agent_context else "en-US"),
         response_language_instruction=(
@@ -15186,6 +15225,13 @@ def _runtime_task_agent_execution_envelope(
             node=_host_stage_graph_node(node_id),
             state=state,
             objective=_host_stage_node_objective(node_id, state),
+            # The ledger's list for this run's target: the lane must work what the run owes,
+            # not only what the handoff happened to carry.
+            obligations=_host_stage_obligations_for_target(
+                engagement_id=engagement_id,
+                target=str(getattr(state, "target", "") or ""),
+                active_store=runtime.active_store,
+            ),
             agent_context=context,
             task_metadata=task.metadata,
         )

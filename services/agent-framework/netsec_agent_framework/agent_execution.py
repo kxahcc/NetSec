@@ -140,6 +140,7 @@ def build_host_node_execution_envelope(
     tool_catalog: dict[str, Any] | None = None,
     available_skill_catalog: tuple[dict[str, Any], ...] = (),
     forced_skill_contents: tuple[dict[str, Any], ...] = (),
+    obligations: tuple[tuple[str, str], ...] = (),
     task_metadata: dict[str, Any] | None = None,
     response_language: Literal["zh-CN", "en-US"] = "en-US",
     response_language_instruction: str = "",
@@ -209,6 +210,7 @@ def build_host_node_execution_envelope(
             node_id=node_id,
             state=state,
             base_prompt=_framework_prompt(framework_summary, "task_prompt_preview"),
+            obligations=obligations,
         ),
         response_contract=response_contract,
         context_refs=_context_refs(
@@ -1807,12 +1809,29 @@ def _tool_loop_policy(node_id: str, *, owns_attack_tools: bool) -> dict[str, Any
     return policy
 
 
-def _host_node_task_prompt(*, node_id: str, state: Any, base_prompt: str = "") -> str:
+def _host_node_task_prompt(
+    *,
+    node_id: str,
+    state: Any,
+    base_prompt: str = "",
+    obligations: tuple[tuple[str, str], ...] = (),
+) -> str:
     channels = tuple(getattr(state, "attack_channels", ()) or ())
     facts = [
         f"Host node: {node_id}",
         f"Target: {getattr(state, 'target', '')}",
         f"Risk mode: {getattr(state, 'risk_mode', '')}; autonomy: {getattr(state, 'autonomy_mode', '')}",
+        # What this lane owes, in the ledger's own terms.  The lane used to work only from
+        # the channels the handoff carried and the work orders the model itself invented, so
+        # an obligation the ledger had opened could go undecided even while the lane ran: the
+        # denominator and the to-do list were different objects (measured on the fourth
+        # acceptance run, 2026-09-21: 232 obligations, 155 left pending).
+        (
+            "Obligations this lane owes (unit|class): "
+            + "; ".join(f"{unit}|{claim_class}" for unit, claim_class in obligations[:40])
+            if obligations
+            else "Obligations this lane owes (unit|class): none recorded for this target"
+        ),
         (
             "Attack channels from Stage 1: "
             + "; ".join(
