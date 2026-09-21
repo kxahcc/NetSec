@@ -2112,6 +2112,80 @@ def _record_obligation_verdict(
     }
 
 
+def _verify_batch_obligations(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    ledger: Any,
+    global_state: NetSecAgentGlobalState,
+    verdict_hook: Callable[[Mapping[str, Any], Sequence[Mapping[str, Any]]], Any] | None,
+    actor: str,
+) -> dict[str, Any]:
+    """Verify every obligation of the batch ``decide`` selected.
+
+    ``verify`` used to conclude exactly one obligation per graph pass, whatever the batch
+    size, so the number of passes was the number of obligations: measured on the fifth
+    acceptance run, ``enumerate`` executed 89 times and the run took 74 graph passes
+    (70 of them ending blocked at ``decide``) for a single-target engagement.  The batch
+    is decide's unit, so verify concludes the batch; the per-obligation guards are
+    unchanged and each obligation still reports its own outcome.
+    """
+
+    metadata = getattr(global_state, "metadata", None) or {}
+    current_id = str(metadata.get("current_obligation_id") or "")
+    batch = metadata.get("obligation_batch")
+    batch = batch if isinstance(batch, Mapping) else {}
+    selected = [str(entry) for entry in (batch.get("selected") or ()) if str(entry)]
+    candidates: list[str] = []
+    for obligation_id in (current_id, *selected):
+        if obligation_id and obligation_id not in candidates:
+            candidates.append(obligation_id)
+    if not candidates:
+        # No batch was recorded; the single-obligation form picks for itself, and that
+        # keeps the role working for a state that arrived without one.
+        return _verify_one_obligation(
+            store=store,
+            engagement_id=engagement_id,
+            ledger=ledger,
+            global_state=global_state,
+            verdict_hook=verdict_hook,
+            actor=actor,
+        )
+
+    recorded = 0
+    readings: list[dict[str, Any]] = []
+    for obligation_id in candidates:
+        record = ledger.records.get(obligation_id)
+        if record is None:
+            continue
+        if record.terminal:
+            # Already settled in this pass (or earlier): verify it once, not twice.
+            continue
+        reading = _verify_one_obligation(
+            store=store,
+            engagement_id=engagement_id,
+            ledger=ledger,
+            global_state=global_state,
+            verdict_hook=verdict_hook,
+            actor=actor,
+            obligation_id=obligation_id,
+        )
+        readings.append(reading)
+        if int(reading.get("recorded") or 0):
+            recorded += int(reading["recorded"])
+    reason = "batch_verified" if recorded else (
+        str(readings[0].get("reason") or "") if readings else "batch_already_terminal"
+    )
+    return {
+        "obligation_id": str(readings[0].get("obligation_id") or "") if readings else "",
+        "recorded": recorded,
+        "reason": reason,
+        "batch": readings,
+        "note": (
+            f"Verified {recorded} obligation(s) of the batch decide selected; each one's "
+            "own reading is under `batch`."
+        ),
+    }
 def _verify_one_obligation(
     *,
     store: ControlPlaneStore,
@@ -2120,6 +2194,7 @@ def _verify_one_obligation(
     global_state: NetSecAgentGlobalState,
     verdict_hook: Callable[[Mapping[str, Any], Sequence[Mapping[str, Any]]], Any] | None,
     actor: str,
+    obligation_id: str = "",
 ) -> dict[str, Any]:
     """Turn one obligation's recorded observations into its terminal state.
 
@@ -2140,29 +2215,36 @@ def _verify_one_obligation(
         current_id = selected[0] if selected else ""
     events = store.list_events(engagement_id)
     attempts = _verdict_attempts_by_obligation(events)
-    order: list[str] = []
-    for candidate in (current_id, *(str(item.obligation_id) for item in ledger.open_records())):
-        if candidate and candidate not in order and candidate in ledger.records:
-            order.append(candidate)
-    if not order:
-        return {
-            "obligation_id": "",
-            "recorded": 0,
-            "reason": "every_obligation_is_terminal",
-            "note": "Every obligation already has a terminal state; nothing to verify.",
-        }
     record = None
     exhausted = False
-    for candidate in order:
-        if attempts.get(candidate, 0) < _MAX_VERDICT_ATTEMPTS_PER_OBLIGATION:
-            record = ledger.records[candidate]
-            break
-    if record is None:
-        # Every open obligation has spent its attempts.  The gap is now the terminal
-        # state: the run stops asking the same question and writes down that it could
-        # not settle this unit x class, instead of spinning on it.
-        record = ledger.records[order[0]]
-        exhausted = True
+    requested = str(obligation_id or "").strip()
+    if requested and requested in ledger.records:
+        # An explicit request is how the batch form asks about one named obligation.  The
+        # single-obligation form below still picks for itself when nobody named one.
+        record = ledger.records[requested]
+        exhausted = attempts.get(requested, 0) >= _MAX_VERDICT_ATTEMPTS_PER_OBLIGATION
+    else:
+        order: list[str] = []
+        for candidate in (current_id, *(str(item.obligation_id) for item in ledger.open_records())):
+            if candidate and candidate not in order and candidate in ledger.records:
+                order.append(candidate)
+        if not order:
+            return {
+                "obligation_id": "",
+                "recorded": 0,
+                "reason": "every_obligation_is_terminal",
+                "note": "Every obligation already has a terminal state; nothing to verify.",
+            }
+        for candidate in order:
+            if attempts.get(candidate, 0) < _MAX_VERDICT_ATTEMPTS_PER_OBLIGATION:
+                record = ledger.records[candidate]
+                break
+        if record is None:
+            # Every open obligation has spent its attempts.  The gap is now the terminal
+            # state: the run stops asking the same question and writes down that it could
+            # not settle this unit x class, instead of spinning on it.
+            record = ledger.records[order[0]]
+            exhausted = True
     # C66: the disposal lane *is* the proof for an obligation it was entered for.  The
     # graph's prove -> verify edge is unconditional, so without this a verdict would be
     # recorded for an obligation whose lane is still running -- and with no experiment
@@ -2433,7 +2515,7 @@ def _with_obligation_roles(
             # writes the obligation's terminal state.  Serving it from the legacy
             # evidence-level judge kept judging *evidence rows*, so no obligation ever
             # closed and the graph re-proved the same one on every cycle.
-            reading = _verify_one_obligation(
+            reading = _verify_batch_obligations(
                 store=store,
                 engagement_id=engagement_id,
                 ledger=ledger,
