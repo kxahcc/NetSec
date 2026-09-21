@@ -5977,20 +5977,26 @@ def _note_unread_citations(
 
     The judgements are already downgraded to ``needs_evidence`` at this point;
     this only makes the *next* attempt actionable -- open the evidence, then judge.
-    It never touches a verdict, and it refuses to overwrite a failure category that
-    is already specific (a missing artifact is not a formatting problem).
+    It never touches a verdict, and it never overwrites a failure category that is
+    already specific (a missing artifact is not a formatting problem).
+
+    The blocker is recorded on its own axis from the category.  Recording it used
+    to be conditional on the model having named no category, so a run whose model
+    wrote ``unresolved_with_repair`` while citing evidence it had never opened had
+    its whole correction dropped: the platform measured the unread citations,
+    planned the fix, and then discarded it.  A specific category still wins; the
+    corrective action survives alongside it.
     """
 
     existing = normalized.get("failure_attribution")
     attribution = dict(existing) if isinstance(existing, dict) else {}
-    if str(attribution.get("category") or "").strip() not in {"", "structured_output_invalid"}:
-        return normalized
+    category = str(attribution.get("category") or "").strip()
     blockers = [str(item) for item in (attribution.get("blockers") or ()) if str(item).strip()]
     for evidence_id in unread:
-        marker = f"evidence_not_read:{evidence_id}"
+        marker = f"{_UNREAD_CITATION_BLOCKER}{evidence_id}"
         if marker not in blockers:
             blockers.append(marker)
-    attribution["category"] = "structured_output_invalid"
+    attribution["category"] = category or "structured_output_invalid"
     attribution["blockers"] = blockers
     normalized["failure_attribution"] = attribution
     return normalized
@@ -6003,6 +6009,12 @@ def _note_unread_citations(
 _MODEL_RECOVERABLE_FAILURE_CATEGORIES = frozenset(
     {"structured_output_invalid", "no_progress"}
 )
+
+#: The blocker marker that names the one action which repairs a downgraded
+#: acceptance: open the cited evidence, then re-issue the judgement.  It is
+#: written on its own axis from ``failure_attribution.category`` so a model that
+#: named its own category cannot make the platform drop the correction.
+_UNREAD_CITATION_BLOCKER = "evidence_not_read:"
 
 #: How many consecutive turns may repeat only already-answered calls, with no new
 #: evidence, before the stall is named.  Two: the third identical successful call is
@@ -6032,7 +6044,20 @@ def _contract_retry_plan(
     """
 
     failure_attribution = normalized.get("failure_attribution") or {}
-    if str(failure_attribution.get("category") or "") not in _MODEL_RECOVERABLE_FAILURE_CATEGORIES:
+    blockers_now = tuple(_strings(failure_attribution.get("blockers")))
+    unread_citations = tuple(
+        blocker for blocker in blockers_now if blocker.startswith(_UNREAD_CITATION_BLOCKER)
+    )
+    # An unread citation is model-recoverable whatever category the model wrote:
+    # the record exists and still hashes, only the read is missing, so opening it
+    # and re-issuing the judgement is exactly the next turn's work.  Before this
+    # the correction was planned and then dropped whenever the model had named a
+    # category of its own, so an acceptance that cited evidence it never opened
+    # stayed downgraded for the rest of the run and was never re-asked.
+    if (
+        str(failure_attribution.get("category") or "") not in _MODEL_RECOVERABLE_FAILURE_CATEGORIES
+        and not unread_citations
+    ):
         return None
     previous_attempts = safe_int(task_metadata.get("contract_failure_count"), default=0)
     total_turns_consumed = safe_int(task_metadata.get("total_turns_consumed"), default=0) + max(1, turn_index)
@@ -6051,7 +6076,6 @@ def _contract_retry_plan(
     # the identical mistake is what burns tokens).  The numeric cap stays only
     # as a backstop against a runaway that keeps producing new-but-useless
     # shapes, so a progressing chain is allowed two extra rounds.
-    blockers_now = tuple(_strings(failure_attribution.get("blockers")))
     signature = "|".join(sorted(blockers_now)) or str(
         failure_attribution.get("category") or ""
     )
@@ -6073,9 +6097,9 @@ def _contract_retry_plan(
     # an unread citation is not a shape problem -- the model must open the
     # evidence before it can honestly judge it, so the correction says so.
     unread_ids = [
-        blocker.split("evidence_not_read:", 1)[1]
+        blocker.split(_UNREAD_CITATION_BLOCKER, 1)[1]
         for blocker in blockers
-        if blocker.startswith("evidence_not_read:")
+        if blocker.startswith(_UNREAD_CITATION_BLOCKER)
     ]
     unread_list = ", ".join(unread_ids)
     # the class is a required field of a judgement row, so a row that omits it

@@ -105,14 +105,68 @@ def test_an_unread_citation_becomes_an_actionable_retry() -> None:
 
 
 def test_unread_notes_do_not_overwrite_a_specific_failure() -> None:
+    """A specific category still wins -- only the corrective action is added.
+
+    This assertion used to require the blocker list untouched as well, which made
+    any model-named category a way to erase a correction the platform had already
+    measured.
+    """
+
     normalized = {
         "status": "failed",
         "failure_attribution": {"category": "artifact_write_failed", "blockers": ["disk_full"]},
     }
-    assert _note_unread_citations(normalized, ("ev_tool_1",))["failure_attribution"] == {
-        "category": "artifact_write_failed",
-        "blockers": ["disk_full"],
-    }
+    attribution = _note_unread_citations(normalized, ("ev_tool_1",))["failure_attribution"]
+    assert attribution["category"] == "artifact_write_failed"
+    assert attribution["blockers"] == ["disk_full", "evidence_not_read:ev_tool_1"]
+
+
+def test_an_unread_citation_under_a_model_named_category_is_still_re_asked() -> None:
+    """Field reading: the run agent closed ``web_access_validation`` with every
+    judgement downgraded to needs_evidence/artifact_not_read, and the correction
+    was dropped because the model itself had written ``unresolved_with_repair``.
+    Nothing re-asked, so the classes could not be proven at any later node."""
+
+    normalized = _note_unread_citations(
+        {
+            "status": "completed",
+            "summary": "concluded the node",
+            "next_action": "continue_routing_or_judge_evidence",
+            "failure_attribution": {
+                "category": "unresolved_with_repair",
+                "detail": "a probe artifact was never decoded",
+                "blockers": [],
+            },
+        },
+        ("ev_tool_29",),
+    )
+    plan = _contract_retry_plan(
+        normalized,
+        {},
+        envelope={"response_language": "zh-CN"},
+        turn_index=1,
+        config=_Config(),
+    )
+    assert plan is not None
+    assert "ev_tool_29" in plan["correction"]
+    assert "resource_read" in plan["correction"]
+    assert normalized["failure_attribution"]["category"] == "unresolved_with_repair"
+
+
+def test_a_specific_failure_without_unread_citations_is_not_retried() -> None:
+    """The bounded lane still refuses to re-ask a failure the model cannot act on."""
+
+    plan = _contract_retry_plan(
+        {
+            "status": "failed",
+            "failure_attribution": {"category": "artifact_write_failed", "blockers": ["disk_full"]},
+        },
+        {},
+        envelope={"response_language": "en-US"},
+        turn_index=1,
+        config=_Config(),
+    )
+    assert plan is None
 
 
 def test_unread_notes_are_kept_apart_from_shape_blockers() -> None:
