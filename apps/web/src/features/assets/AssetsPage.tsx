@@ -2101,6 +2101,18 @@ export function AssetsPage({
                       <td>{assetTypeLabel(asset.asset_type, L)}</td>
                       <td>
                         <Badge tone={assetStatusTone(displayStatus)}>{assetStatusLabel(displayStatus, L)}</Badge>
+                        {asset.approval_basis === "platform_auto" ? (
+                          <Tooltip title={L("generated.approvalBasisPlatformAutoHint")}>
+                            <span style={{ marginLeft: 6, display: "inline-flex" }}>
+                              <Badge tone="neutral">{L("generated.approvalBasisPlatformAuto")}</Badge>
+                            </span>
+                          </Tooltip>
+                        ) : null}
+                        {asset.approval_basis === "operator" ? (
+                          <span style={{ marginLeft: 6, display: "inline-flex" }}>
+                            <Badge tone="neutral">{L("generated.approvalBasisOperator")}</Badge>
+                          </span>
+                        ) : null}
                       </td>
                       <td>
                         {(() => {

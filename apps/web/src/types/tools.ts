@@ -25,6 +25,10 @@ export interface Asset {
   sources?: SourceReference[];
   scope_snapshot_id?: string | null;
   approved_at?: string | null;
+  // Which reading approved this asset: "operator" (a person), "platform_auto" (the platform
+  // inside the confirmed scope, open mode only), or "gate" (an approved gate). Empty while
+  // the asset is not approved.
+  approval_basis?: string | null;
 }
 
 export interface EvidenceReference {
