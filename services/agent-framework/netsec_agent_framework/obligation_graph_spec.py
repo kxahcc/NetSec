@@ -148,7 +148,12 @@ def _nodes() -> tuple[AgentGraphNode, ...]:
             node_id=DECIDE,
             title="Decide: which obligations to work next (model-owned)",
             kind="supervisor",
-            agent_role="host_pentest",
+            # The role that does this step, not the lane it hands work to.  This
+            # node declares ``kind="supervisor"`` and the platform runs the
+            # selection on the supervisor profile (``obligation_selector``), so
+            # naming ``host_pentest`` here contradicted both and left the graph
+            # with no node declaring the role that actually orders the work.
+            agent_role="supervisor",
             state_reads=("obligation_ledger", "budget", "blockers"),
             state_writes=("selected_obligation_ids", "next_action"),
             notes=(
@@ -186,7 +191,11 @@ def _nodes() -> tuple[AgentGraphNode, ...]:
             node_id=CLOSE,
             title="Close: end only when every obligation is terminal",
             kind="report_worker",
-            agent_role="host_pentest",
+            # Served by the report/recovery lane (``report_recovery`` over
+            # ``netsec_control_plane.reporting``), whose role is the report
+            # writer.  Declaring ``host_pentest`` made the closing step look like
+            # Host work.
+            agent_role="report_writer",
             state_reads=("obligation_ledger", "budget"),
             state_writes=("next_action",),
             notes=(

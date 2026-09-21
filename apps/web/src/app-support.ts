@@ -30,32 +30,6 @@ export const SKILL_STATUSES = ["approved", "draft", "deprecated", "rejected"];
 export const SKILL_SUCCESS_LEVELS = ["stage1_candidate", "l3_candidate", "command_primitive", "l4_control", "l5_impact"];
 export const MCP_AGENT_ROLES = ["supervisor", "web_asset_intelligence", "host_pentest"];
 export const MCP_APPROVAL_STATUSES = ["pending", "approved", "rejected"];
-export const MODEL_AGENT_ROLES: ModelAgentRole[] = [
-  "supervisor",
-  "web_asset_intelligence",
-  "host_pentest",
-  "knowledge",
-  "skill_distiller",
-  "skill_reviewer",
-  "evidence_judge",
-];
-
-export const RUNTIME_WORKER_KINDS = [
-  "supervisor",
-  "passive_recon",
-  "dns_ownership",
-  "web_surface",
-  "technology_waf",
-  "safe_validation",
-  "host_handoff",
-  "host_pentest",
-  "knowledge_retriever",
-  "skill_loader",
-  "skill_distiller",
-  "skill_reviewer",
-  "evidence_judge",
-];
-
 export const RUNTIME_TASK_STATUSES = [
   "planned",
   "ready",

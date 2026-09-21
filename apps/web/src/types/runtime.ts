@@ -212,7 +212,21 @@ export interface HttpExchange {
 }
 
 export interface AgentRuntimeTaskCreateRequest {
-  agent_role: "supervisor" | "web_asset_intelligence" | "host_pentest" | "knowledge" | "skill_distiller" | "skill_reviewer" | "evidence_judge";
+  // Every role the runtime accepts, including the two the create form can send
+  // last: `report_writer` and `subagent`.  This union listed seven, so a task
+  // created for the report lane was typed as something the runtime does not
+  // define.  `tests/guard/test_every_graph_node_names_a_real_role.py` reads this
+  // list and the runtime's own literal and fails when they differ.
+  agent_role:
+    | "supervisor"
+    | "web_asset_intelligence"
+    | "host_pentest"
+    | "knowledge"
+    | "skill_distiller"
+    | "skill_reviewer"
+    | "evidence_judge"
+    | "report_writer"
+    | "subagent";
   mission_id?: string;
   conversation_id?: string;
   graph_run_id?: string;
