@@ -250,7 +250,11 @@ function readableReportMarkdown(report: ReportResponse, L: (keyOrZh: string, par
   const lines = [
     `# ${L("generated.netsecAgentV2EngagementReport")}`,
     "",
-    `## ${L("generated.executiveSummary")}`,
+    // A platform reading, not the report's narrative: this block is the platform's own
+    // counters line (phase, assets, coverage), while the narrative is the report writer's
+    // prose in the stored document.  Presenting the two under one heading is how a
+    // platform-written sentence came to be read as the report's executive summary.
+    `## ${L("generated.platformReading")}`,
     "",
     localizedNarrative(report.executive_summary, L) || L("generated.noEngagementResultIsAvailableYet"),
     "",

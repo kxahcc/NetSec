@@ -1242,12 +1242,29 @@ export function eventToConversationTurn(
   if (eventType === "agent_runtime.host_stage_run_completed") {
     const phase = cleanText(String(payload.phase || payload.node_id || payload.current_phase || "Host proof-loop"));
     const status = cleanText(String(payload.status || "completed"));
+    // What the pass executed, what it skipped and what it still owed.  The card used to say
+    // only "completed", which read as a clean pass for a run that had skipped its validation
+    // spine and left obligations undecided (measured on the fourth acceptance run, 2026-09-21).
+    const executed = Array.isArray(payload.executed_node_ids) ? payload.executed_node_ids.length : null;
+    const skipped = Array.isArray(payload.skipped_node_ids) ? payload.skipped_node_ids.length : null;
+    const openObligations =
+      typeof payload.open_obligation_count === "number" ? payload.open_obligation_count : null;
+    const readings: string[] = [];
+    if (executed !== null && skipped !== null) {
+      readings.push(L("generated.hostRunExecutedAndSkipped", { value1: executed, value2: skipped }));
+    }
+    if (openObligations !== null) {
+      readings.push(L("generated.hostRunClosedWithOpenObligations", { value1: openObligations }));
+    }
     return {
       id: event.event_id,
       role: "agent",
       title: L("generated.hostAgentStageUpdate"),
       tone: status.includes("fail") ? "warn" : "ok",
-      body: L("generated.hostAgentCompletedTheStageWithStatus", { value1: phase, value2: statusLabel(status, L) }),
+      body: [
+        L("generated.hostAgentCompletedTheStageWithStatus", { value1: phase, value2: statusLabel(status, L) }),
+        ...readings,
+      ].join(" "),
       time: event.created_at,
       tags: baseTags,
     };
