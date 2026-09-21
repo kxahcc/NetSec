@@ -1221,6 +1221,52 @@ class AgentWorkerDaemon:
         self._idle_noop_streak[engagement_id] = self._idle_noop_streak.get(engagement_id, 0) + 1
         return True
 
+    def _record_no_progress_mark(
+        self,
+        client: Any,
+        *,
+        engagement_id: str,
+        reason: str,
+    ) -> None:
+        """Write one durable "the loop had a chance and nothing moved" mark.
+
+        The settle needs a count of chances, and the in-memory streak loses that count on
+        every restart -- measured on the fourth acceptance run (2026-09-21): five restarts, and
+        the ledger still owed 155 obligations.  A recorded mark survives the restart, and the
+        console can read it as the reason a finished run took so long to close.
+        """
+
+        try:
+            client.post_json(
+                f"/engagements/{quote(engagement_id, safe='')}/events",
+                {
+                    "actor_id": "embedded_agent_worker",
+                    "event_type": "agent_runtime.daemon_no_progress_advance",
+                    "payload": {"reason": reason, "engagement_id": engagement_id},
+                },
+            )
+        except Exception:  # noqa: BLE001 - a failed mark must not break the poll
+            return
+
+    def _recorded_no_progress_marks(self, client: Any, *, engagement_id: str) -> int:
+        """How many durable no-progress marks this engagement's feed holds (bounded read)."""
+
+        try:
+            payload = client.get_json(
+                f"/engagements/{quote(engagement_id, safe='')}/events?max_events=200"
+            )
+        except Exception:  # noqa: BLE001
+            return 0
+        events = payload.get("events") if isinstance(payload, dict) else None
+        if not isinstance(events, list):
+            return 0
+        return sum(
+            1
+            for event in events
+            if isinstance(event, dict)
+            and str(event.get("event_type") or "") == "agent_runtime.daemon_no_progress_advance"
+        )
+
     def _report_advance_cost(
         self,
         engagement_id: str,
@@ -2501,7 +2547,14 @@ class AgentWorkerDaemon:
                         f"(no recent worker completion)",
                         flush=True,
                     )
-                    self._note_no_progress_when_nothing_can_run(engagement_id, tasks=tasks)
+                    if self._note_no_progress_when_nothing_can_run(engagement_id, tasks=tasks):
+                        # Record it: the settle counts chances durably, so a restart cannot
+                        # hand a parked run another six of them.
+                        self._record_no_progress_mark(
+                            client,
+                            engagement_id=engagement_id,
+                            reason="slow_cadence_wait_on_terminal_board",
+                        )
                     return
         # A generation that ended with only failures must not trigger an
         # endless advance loop (observed: the graph re-materialized the same
@@ -3106,9 +3159,14 @@ class AgentWorkerDaemon:
         )
         quiet_since = _rows_latest_activity(rows)
         quiet = bool(quiet_since) and (time.time() - quiet_since) > _SETTLE_AFTER_QUIET_SECONDS
+        # The durable count of chances: marks this daemon (or a previous one) recorded when the
+        # loop ran on a board with nothing to run.  Survives restarts; the in-memory streak does
+        # not.
+        marks = self._recorded_no_progress_marks(client, engagement_id=engagement_id)
         if (
             open_obligations
             and self._idle_noop_streak.get(engagement_id, 0) < _SETTLE_AFTER_NOOP_STREAK
+            and marks < _SETTLE_AFTER_NOOP_STREAK
             and not (board_terminal and quiet)
         ):
             print(

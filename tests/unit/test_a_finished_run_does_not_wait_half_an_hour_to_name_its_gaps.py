@@ -90,3 +90,51 @@ def test_a_quiet_terminal_board_settles_even_after_a_restart() -> None:
         "a fully terminal board that has been quiet for 20 minutes left its obligations owed"
     )
     assert daemon._completed_pool_settled
+
+
+def test_the_chances_are_counted_durably_not_in_memory() -> None:
+    """Six recorded marks settle the run even when this process never saw the streak."""
+
+    class _Client:
+        def __init__(self, marks: int) -> None:
+            self.marks = marks
+            self.posts: list[tuple[str, dict]] = []
+            self.puts: list[tuple[str, dict]] = []
+
+        def get_json(self, path: str):
+            if path.endswith("/obligations"):
+                return {"summary": {"open_obligation_count": 2}, "obligations": [{"obligation_id": "ob_1"}]}
+            if "/events" in path:
+                return {
+                    "events": [
+                        {"event_type": "agent_runtime.daemon_no_progress_advance"}
+                        for _ in range(self.marks)
+                    ]
+                }
+            return {}
+
+        def post_json(self, path: str, payload: dict):
+            self.posts.append((path, payload))
+            return {"event": {}}
+
+        def put_json(self, path: str, payload: dict):
+            self.puts.append((path, payload))
+            return {"policy": payload}
+
+    rows = ({"task_id": "t1", "status": "completed"},)
+
+    daemon = _daemon()
+    daemon._completed_pool_settled.discard("eng-y")
+    fresh = _Client(marks=6)
+    daemon._settle_completed_engagement_pool(fresh, engagement_id="eng-y", tasks=rows)
+    assert [path for path, _ in fresh.posts if path.endswith("/obligations:record-gap")], (
+        "six durable marks did not let the settle name the gaps"
+    )
+
+    daemon2 = _daemon()
+    daemon2._completed_pool_settled.discard("eng-z")
+    early = _Client(marks=2)
+    daemon2._settle_completed_engagement_pool(early, engagement_id="eng-z", tasks=rows)
+    assert not [path for path, _ in early.posts if path.endswith("/obligations:record-gap")], (
+        "two marks settled a run that may still have a driver"
+    )
