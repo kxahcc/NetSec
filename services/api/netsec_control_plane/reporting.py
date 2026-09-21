@@ -1126,6 +1126,7 @@ def build_engagement_report(
         flow=flow,
         response_language=response_language,
         scope_note=_scope_note_for(report_level, response_language),
+        coverage=metrics,
     )
     safety_boundary = _safety_boundary(response_language)
     source_sha256 = _sha256_json(
@@ -1469,12 +1470,29 @@ def _executive_summary(
     flow: dict[str, Any],
     response_language: ResponseLanguage = "en-US",
     scope_note: str = "",
+    coverage: Mapping[str, Any] | None = None,
 ) -> str:
     approved_count = sum(1 for asset in assets if asset.status.value == "approved")
     url_count = len(assessment.web_surface.urls) if assessment else 0
     finding_count = len(assessment.candidate_findings) if assessment else 0
     open_action_count = sum(1 for action in agent_actions if action.status.value in {"awaiting_user", "ready_for_retry", "proposed"})
     suffix = f"\n\n{scope_note}" if scope_note else ""
+    # What the run did *not* reach belongs in the same breath as what it did.  The summary
+    # counted only open agent actions, so a run with 155 unresolved obligations and 5
+    # never-requested endpoints opened with "0 open agent action(s)" and read as clean
+    # (measured on the fourth acceptance run, 2026-09-21).  These are readings, not prose --
+    # the narrative itself is the report writer's job.
+    unprobed = int((coverage or {}).get("endpoint_unprobed_count") or 0)
+    classes = int((coverage or {}).get("class_coverage_class_count") or 0)
+    classes_without_claim = int((coverage or {}).get("class_coverage_without_any_claim") or 0)
+    coverage_zh = (
+        f"覆盖读数：已发现端点中有 {unprobed} 个未被请求；"
+        f"{classes} 个漏洞类别中有 {classes_without_claim} 个没有任何声明。"
+    )
+    coverage_en = (
+        f"Coverage: {unprobed} discovered endpoint(s) were never requested; "
+        f"{classes_without_claim} of {classes} vulnerability class(es) carry no claim at all."
+    )
     if response_language == "zh-CN":
         phase_label = _zh_flow_phase(str(flow.get("current_phase") or "unknown"))
         return (
@@ -1482,14 +1500,16 @@ def _executive_summary(
             f"本次任务包含 {len(assets)} 个资产、{approved_count} 个已批准资产、"
             f"{url_count} 个已观测 Web URL、{finding_count} 个非破坏性 Web 候选发现、"
             f"{len(host_runs)} 条主机深测任务记录、{len(host_evidence_syncs)} 个已同步的主机深测证据包，"
-            f"以及 {open_action_count} 个等待修复、重试、审批或恢复的 Agent 动作。{suffix}"
+            f"以及 {open_action_count} 个等待修复、重试、审批或恢复的 Agent 动作。"
+            f"{coverage_zh}{suffix}"
         )
     return (
         f"Current phase is {_en_flow_phase(str(flow.get('current_phase') or 'unknown'))}. "
         f"The engagement contains {len(assets)} asset(s), {approved_count} approved asset(s), "
         f"{url_count} observed Web URL(s), {finding_count} non-destructive Web candidate finding(s), "
         f"{len(host_runs)} Host Agent run record(s), {len(host_evidence_syncs)} synced host evidence package(s), "
-        f"and {open_action_count} open agent action(s) for repair, retry, approval or recovery.{suffix}"
+        f"and {open_action_count} open agent action(s) for repair, retry, approval or recovery. "
+        f"{coverage_en}{suffix}"
     )
 
 
