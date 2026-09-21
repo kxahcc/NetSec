@@ -1616,6 +1616,34 @@ def _prove_obligation_by_experiment(
         )
         return reading
 
+    def _load_runner(action: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Hand the proof the body of a skill it found, and record that it read it.
+
+        A search says a skill exists; the body is the method.  Measured on
+        eng_8de26749375f4715b088: six skill searches and zero ``skill_load`` calls, so no
+        methodology reached any proof -- the corpus was fine, the loop had no way to ask
+        for the text.  The reading stays attributed to the obligation, and the event keeps
+        the name, size and hash rather than a second copy of the corpus.
+        """
+
+        from .obligation_consult import load_body, loaded_reading
+
+        reading = load_body(
+            kind=str(action.get("kind") or "skill"),
+            name=str(action.get("name") or ""),
+            skill_registry=skill_registry,
+        )
+        store.append_event(
+            engagement_id,
+            event_type="agent_runtime.obligation_skill_loaded",
+            actor=actor,
+            payload=loaded_reading(
+                reading,
+                obligation_id=str(obligation.get("obligation_id") or obligation.get("id") or ""),
+            ),
+        )
+        return reading
+
     def _login_recorder(action: Mapping[str, Any], sweep: Mapping[str, Any]) -> Mapping[str, Any]:
         """Record the login attempt as this obligation's own observation.
 
@@ -1691,6 +1719,7 @@ def _prove_obligation_by_experiment(
         session_refresh=_session_refresh,
         login_runner=_login_runner,
         consult_runner=_consult_runner,
+        load_runner=_load_runner,
         login_recorder=_login_recorder,
     )
     plan = loop.get("plan") or {}

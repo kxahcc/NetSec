@@ -233,10 +233,18 @@ def _credential_candidates(raw: Mapping[str, Any]) -> list[dict[str, str]]:
 #: The actions a proof may take.  Named so the loop, the prompt and the reading all say
 #: the same word for the same thing.  ``consult`` is how the model reaches the run's own
 #: skills and knowledge *before* it chooses a request -- the equipment hangs on the
-#: obligation (I3), and what it read is part of the obligation's history.
-PROVE_ACTIONS = ("request", "login", "consult", "conclude")
+#: obligation (I3), and what it read is part of the obligation's history.  ``load`` is the
+#: second half of that: a search returns rows and the method is the body, so without it a
+#: proof could find the right skill and never read it (measured on
+#: eng_8de26749375f4715b088: six skill searches, zero bodies loaded).
+PROVE_ACTIONS = ("request", "login", "consult", "load", "conclude")
 _CONCLUDE_WORDS = frozenset({"conclude", "stop", "give_up", "done"})
 _CONSULT_WORDS = frozenset({"consult", "lookup", "read"})
+_LOAD_WORDS = frozenset({"load", "skill_load", "open"})
+
+#: How long a name may be in a load action.  Skill names are slugs; anything longer is a
+#: sentence, and a named refusal is cheaper than a registry lookup over one.
+MAX_LOAD_NAME_CHARS = 120
 
 
 def _with_action_payload(answer: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -288,6 +296,23 @@ def validate_action(answer: Any, *, obligation: Mapping[str, Any]) -> dict[str, 
         if not origin:
             return {"ok": False, "reason": "obligation_has_no_origin"}
         return _validated_login(answer, origin=origin)
+    if action in _LOAD_WORDS or (action == "read" and _load_name(answer)):
+        # The method, not the index: the name has to be one the corpus holds, and a name it
+        # does not hold comes back as a named miss from the reader rather than a refusal the
+        # model cannot act on.
+        name = _load_name(answer)
+        if not name:
+            return {"ok": False, "reason": "load_without_a_name"}
+        kind = str(answer.get("kind") or answer.get("corpus") or "skill").strip().lower()
+        if kind not in CONSULT_KINDS:
+            return {"ok": False, "reason": f"load_unknown_corpus:{kind or 'empty'}"}
+        return {
+            "ok": True,
+            "reason": "",
+            "action": "load",
+            "kind": kind,
+            "name": name[:MAX_LOAD_NAME_CHARS],
+        }
     if action in _CONSULT_WORDS:
         # What the run already knows is equipment like any other: the model asks, the
         # platform reads the corpora it already has, and either way the answer is the
@@ -320,6 +345,16 @@ def validate_action(answer: Any, *, obligation: Mapping[str, Any]) -> dict[str, 
             else [],
         }
     return {"ok": False, "reason": f"unknown_action:{action}"}
+
+
+def _load_name(answer: Mapping[str, Any]) -> str:
+    """The row a load action names, however the answer spells it."""
+
+    for key in ("name", "skill", "skill_name", "id", "skill_id"):
+        value = " ".join(str(answer.get(key) or "").split())
+        if value:
+            return value
+    return ""
 
 
 def run_experiment(
@@ -497,6 +532,7 @@ def run_prove_loop(
     http_fn: Callable[..., Any] | None = None,
     login_runner: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
     consult_runner: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
+    load_runner: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
     login_recorder: Callable[[Mapping[str, Any], Mapping[str, Any]], Any] | None = None,
     max_actions: int = MAX_EXPERIMENTS,
 ) -> dict[str, Any]:
@@ -650,6 +686,36 @@ def run_prove_loop(
                     "hit_count": int(reading.get("hit_count") or 0),
                     # A miss is a reading too: "we looked and there was nothing" must not
                     # look like "nobody looked".
+                    "miss": str(reading.get("miss") or ""),
+                }
+            )
+            continue
+        if action["action"] == "load":
+            if load_runner is None:
+                transcript.append(
+                    {
+                        "turn": turn,
+                        "action": "load",
+                        "kind": str(action.get("kind") or ""),
+                        "name": str(action.get("name") or ""),
+                        "outcome": "unavailable",
+                        "reason": "no_corpus_available",
+                    }
+                )
+                continue
+            reading = dict(load_runner(action) or {})
+            transcript.append(
+                {
+                    "turn": turn,
+                    "action": "load",
+                    "kind": str(reading.get("kind") or action.get("kind") or ""),
+                    "name": str(reading.get("name") or action.get("name") or ""),
+                    "title": str(reading.get("title") or ""),
+                    # The method itself, bounded.  This is the step a search cannot replace:
+                    # a row says a skill exists, the body says what to try.
+                    "body": str(reading.get("body") or ""),
+                    "body_chars": int(reading.get("body_chars") or 0),
+                    # "The library has no such skill" is a reading the model can act on.
                     "miss": str(reading.get("miss") or ""),
                 }
             )
