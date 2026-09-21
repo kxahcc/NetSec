@@ -13,11 +13,18 @@ the raw categories and no policy list contains either).  Three tools were repair
 hand before this guard existed; what it adds is the general rule the review asked for.
 
 Measured on the native registry the same day: **52 of the 154 LLM-visible tools** map to
-a group no strategy names.  That number is a decision, not a typo -- mapping
+a group no strategy names.  That number was a decision, not a typo -- mapping
 ``zap_active_scan`` into a group Stage 1 already allows, for instance, changes what Stage
 1 is permitted to run, and 18 of these 52 are the very tools C.67 counts as
-"required but hidden".  So this file does what C.67's own guard does: it keeps the gap
-**counted instead of silent** -- the set may shrink, it must not grow.
+"required but hidden".  So this file did what C.67's own guard does: it kept the gap
+**counted instead of silent**.
+
+The count is now zero, and the padding is gone with it.  On 2026-09-21 the risk-mode
+envelopes were made honest instead of pinned: a mode that names no group list means *no
+group filter* (``open_mode`` and ``manual_review`` both do), so a group can no longer fall
+through the cracks of a hand-written list -- the list itself was the defect, and
+``test_risk_mode_envelopes_are_ordered.py`` is the guard that keeps it from coming back.
+This file keeps the remaining half: a visible tool whose group is reachable in *no* mode.
 """
 
 from __future__ import annotations
@@ -35,72 +42,12 @@ from netsec_v2_contracts import RiskMode, ScopePolicySnapshot  # noqa: E402
 
 TOOLS_PATH = ROOT / "configs" / "tool-registry.yaml"
 
-#: group -> the LLM-visible tools that map to it, measured 2026-09-19.  The key is the raw
-#: category the classifier fell through to; no policy's allow or block list contains it.
-#: A new entry means a capability silently left the Agent's reach (fail the build); a
-#: removed entry means it became reachable again (record it in the same commit).
-_PINNED: dict[str, tuple[str, ...]] = {
-    "agent_coordination": (
-        "agent_finish",
-        "agent_send_message",
-        "agent_spawn",
-        "agent_stop",
-        "agent_view_graph",
-        "agent_wait",
-    ),
-    "analysis": ("burp_findings", "burp_scan_status", "burp_status"),
-    "api_testing": ("api_contract_import", "api_contract_list", "api_contract_plan"),
-    "attack_chain_orchestration": (
-        "attack_chain_advance",
-        "attack_chain_rollback",
-        "attack_chain_view",
-    ),
-    "cloud_assets": ("cloudlist_assets",),
-    "database_client": ("impacket_mssqlclient",),
-    "discovery": ("naabu_top_ports",),
-    "dns_enumeration": (
-        "alterx_generate",
-        "dnsrecon_enum",
-        "dnsx_probe",
-        "shuffledns_bruteforce",
-    ),
-    "governance": (
-        "action_classify",
-        "action_mark_executed",
-        "action_register",
-        "action_rollback",
-    ),
-    "network_expansion": ("mapcidr_expand",),
-    "offline_analysis": ("hashcat_offline_audit", "john_offline_audit"),
-    "payload_generation": ("payload_generate",),
-    "proxy_tunnel": ("tcp_send_raw",),
-    "secret_scanning": ("secret_scan_run",),
-    "service_audit": ("ssh_audit_scan",),
-    "target_discovery": ("arp_scan_discovery", "fping_sweep"),
-    "tls_analysis": ("tlsx_probe",),
-    "token_analysis": ("jwt_tool_analyze",),
-    "tool_registry": (
-        "tool_inventory_query",
-        "tool_registration_enable",
-        "tool_registration_propose",
-    ),
-    "vulnerability_intelligence": ("cve_lookup",),
-    "windows_enumeration": (
-        "enum4linux_ng",
-        "netexec_protocol_enum",
-        "smbclient_enum",
-        "smbmap_share_enum",
-    ),
-    "windows_remote_exec": ("impacket_psexec",),
-    "wordlist_generation": ("cewl_wordlist",),
-    "zap_analysis": (
-        "zap_active_scan",
-        "zap_findings",
-        "zap_scan_status",
-        "zap_spider",
-        "zap_status",
-    ),
-}
+#: group -> the LLM-visible tools that map to it, where no mode can reach it.  Empty since
+#: the modes stopped naming hand-written lists: the 26 groups that used to sit here (52
+#: tools, ``zap_analysis`` and ``dns_enumeration`` among them) are inside every mode's
+#: envelope now.  A non-empty entry means a group went back to being unreachable, and the
+#: build must fail with the group and its tools named (C.67, C.66c, C.199 follow-up).
+_PINNED: dict[str, tuple[str, ...]] = {}
 
 
 def _scope(risk_mode: RiskMode) -> ScopePolicySnapshot:
@@ -112,8 +59,14 @@ def _scope(risk_mode: RiskMode) -> ScopePolicySnapshot:
     )
 
 
-def _known_groups() -> set[str]:
-    """Every group any strategy can name, read from the product rather than restated."""
+def _known_groups(universe: set[str]) -> set[str]:
+    """Every group some strategy can reach, read from the product rather than restated.
+
+    A policy that names no allow list reaches every group (``_allowed_by_groups`` treats an
+    empty allow list as "no filter"), so the universe itself joins the reachable set.  Read
+    the other way -- union of the lists as written -- an unrestricted mode would contribute
+    nothing and every one of its groups would look orphaned.
+    """
 
     policies = (
         _build_agent_safety_policy(
@@ -143,13 +96,14 @@ def _known_groups() -> set[str]:
     )
     known: set[str] = set()
     for policy in policies:
-        known |= set(policy.allowed_tool_groups)
+        allowed = set(policy.allowed_tool_groups)
+        known |= allowed if allowed else set(universe)
         known |= set(policy.blocked_tool_groups)
     return known
 
 
 def _orphans(tools: list[tuple[str, str]], known: set[str]) -> dict[str, tuple[str, ...]]:
-    """``group -> (tool ids)`` for every tool whose group no strategy can name."""
+    """``group -> (tool ids)`` for every tool whose group no strategy can reach."""
 
     found: dict[str, list[str]] = {}
     for tool_id, category in tools:
@@ -171,7 +125,9 @@ def _visible_tools() -> list[tuple[str, str]]:
 
 
 def test_no_visible_tool_moves_into_a_group_no_strategy_names() -> None:
-    measured = _orphans(_visible_tools(), _known_groups())
+    tools = _visible_tools()
+    universe = {capabilities._tool_group_for_registry_tool(tool_id, category) for tool_id, category in tools}
+    measured = _orphans(tools, _known_groups(universe))
 
     assert measured.keys() == _PINNED.keys(), (
         "the groups with no strategy behind them changed.\n"
@@ -191,7 +147,7 @@ def test_no_visible_tool_moves_into_a_group_no_strategy_names() -> None:
 def test_the_check_notices_a_group_no_strategy_names() -> None:
     """Non-vacuity: the rule has to catch a group nobody names, not just pass."""
 
-    known = _known_groups()
+    known = _known_groups({"safe_validation"})
     assert "a_group_no_strategy_names" not in known
     assert _orphans([("synthetic_tool", "a_group_no_strategy_names")], known) == {
         "a_group_no_strategy_names": ("synthetic_tool",)

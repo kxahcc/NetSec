@@ -6263,24 +6263,21 @@ def _build_agent_safety_policy(
     if risk_mode is RiskMode.OPEN_MODE:
         return AgentSafetyPolicy(
             risk_mode=risk_mode,
-            allowed_tool_groups=(
-                "service_recheck",
-                "safe_validation",
-                "poc_validation",
-                "command_primitive_validation",
-                "session_management",
-                "impact_proposal",
-                "custom_probe",
-                # §10 decision 1/4: the Host lane must be able to ask for the
-                # platform's generic credential candidates and read the
-                # engagement's registered test identities.  Brute force stays a
-                # separate decision (`credential_attack`).
-                "credential_planning",
-                "test_identity",
-                "knowledge_lookup",
-                "skill_lookup",
-                "external_mcp",
-            ),
+            # Open mode names no group restriction of its own: an empty allow list means
+            # "no allow filter" where the one reader is (``_allowed_by_groups``), so the
+            # envelope is the registry's own groups minus what the operator's RoE calls out
+            # of bounds.  A second hand-written list can only fall behind the registry.
+            #
+            # The list this replaces was *narrower* than manual_review's: 12 named groups
+            # against manual_review's 11, but manual_review held ``credential_attack`` and
+            # ``impact_test`` and open mode did not.  Measured on the live host lane
+            # (2026-09-21): ``hydra_wordlist_brute`` (group ``credential_attack``) came back
+            # as "outside the current allowed tool groups" -- a repair_plan drift -- in the
+            # one mode supposed to be the widest, and 12 groups present in the catalog
+            # (``zap_analysis``, ``api_testing``, ``dns_enumeration``, ``secret_scanning``,
+            # ``payload_generation``, ...) were named by no mode at all.  The risk mode
+            # decides who approves an action; the RoE decides what is out of scope.
+            allowed_tool_groups=(),
             blocked_tool_groups=("off_scope_targeting",),
             human_gate_points=("stage2_handoff", "checkpoint_resume"),
             evidence_requirements=(
@@ -6289,9 +6286,9 @@ def _build_agent_safety_policy(
                 "Failure should trigger alternate tool/profile/hypothesis attempts before stopping, while preserving evidence trail.",
             ),
             usage_policy=(
-                "Open-mode Stage 2 uses a wide autonomy envelope for authorized targets. Do not restrict hypothesis generation or "
-                "tool substitution unnecessarily; reserve hard stops for scope/target drift, evidence discipline, secret redaction, "
-                "timeout, and audit boundaries."
+                "Open-mode Stage 2 names no tool-group restriction: every registry group is inside the envelope, and only the "
+                "operator's RoE can put a group out of bounds. Do not restrict hypothesis generation or tool substitution; reserve "
+                "hard stops for scope/target drift, evidence discipline, secret redaction, timeout, and audit boundaries."
             ),
         )
     if risk_mode is RiskMode.SAFE_MODE:
@@ -6323,20 +6320,14 @@ def _build_agent_safety_policy(
         )
     return AgentSafetyPolicy(
         risk_mode=risk_mode,
-        allowed_tool_groups=(
-            "service_recheck",
-            "safe_validation",
-            "poc_validation",
-            "session_management",
-            "command_primitive_validation",
-            "impact_test",
-            "credential_attack",
-            "custom_probe",
-            "knowledge_lookup",
-            "skill_lookup",
-            "external_mcp",
-        ),
-        blocked_tool_groups=("off_scope_targeting", "mass_spray"),
+        # Manual review is about *who approves*, not about which capabilities exist, so the
+        # group envelope is the same unrestricted one open mode uses and the approval
+        # machinery does the gating.  It used to name 11 groups and block ``mass_spray``
+        # outright -- a prohibition no RoE asked for -- while safe_mode (the stricter mode)
+        # allow-listed ``credential_planning`` and ``test_identity`` that manual_review did
+        # not, so ``manual >= safe`` was false in both directions (measured 2026-09-21).
+        allowed_tool_groups=(),
+        blocked_tool_groups=("off_scope_targeting",),
         human_gate_points=("stage2_handoff", "high_risk_action_approval", "checkpoint_resume"),
         evidence_requirements=(
             "A command attempt is not success unless current callback, readback, or before/after evidence proves it.",
