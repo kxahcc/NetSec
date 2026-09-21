@@ -2216,6 +2216,15 @@ class AgentWorkerDaemon:
                 isinstance(row, dict)
                 and str(row.get("host_run_id") or "") == run_id
                 and _is_host_graph_runtime_task(row)
+                # Only *real* work counts.  A node row is a projection of the host-stage
+                # framework state and nothing ever claims it, so counting it as active parks
+                # the subgraph forever: measured 2026-09-21 on the fourth acceptance run, the
+                # parked `host_context_bootstrap` projection sat `ready` while its run agent
+                # was `completed`, this test stayed true, and every global advance cost 3-4
+                # minutes and materialised nothing (tasks_created=0) -- the same lesson
+                # ``_kick_off_unstarted_pool_graph`` already carries for the derived
+                # supervisor row.
+                and not _is_projection_row(row)
                 and str(row.get("status") or "").strip().lower() in {"ready", "running", "waiting_user"}
                 for row in rows
             )
