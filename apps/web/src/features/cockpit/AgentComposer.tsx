@@ -1,11 +1,12 @@
 import { Sender } from "@ant-design/x";
-import { Button, Typography } from "antd";
+import { Button, Tooltip, Typography } from "antd";
 import type { ReactNode } from "react";
 
 import { Badge } from "../../components/ui";
 import { cleanText } from "../../components/agent-conversation-utils";
 import { phaseLabel as phaseDisplayLabel, targetTypeLabel } from "../../components/agent-conversation-labels";
 import { compact } from "../../ui-format";
+import { intakeNoteLabel } from "../../product/intake-note-messages";
 import type { AgentRuntimeSession, OperatorIntakePlan } from "../../types";
 import type { Localizer } from "./cockpitTypes";
 
@@ -48,6 +49,20 @@ function routeLabel(plan: OperatorIntakePlan | null, L: Localizer): string {
   const startLabel = start ? phaseDisplayLabel(start, L) : L("generated.routeAuto");
   const targetLabel = targetType ? targetTypeLabel(targetType, L) : "";
   return targetLabel ? `${startLabel} · ${targetLabel}` : startLabel;
+}
+
+/**
+ * Why the plan picked its targets.
+ *
+ * Each target carries the reason the intake recognised it ("you gave this URL", "a port hint sat
+ * next to the host").  The operator is the reader of that reason, so it is said in their
+ * language; a reason no producer wrote is the model's own words and stands as it is.
+ */
+function intakeTargetNotes(plan: OperatorIntakePlan | null, L: Localizer): string {
+  const notes = (plan?.targets || [])
+    .map((target) => intakeNoteLabel(target.reason || "", L))
+    .filter(Boolean);
+  return [...new Set(notes)].slice(0, 3).join(" · ");
 }
 
 export function AgentComposer({
@@ -140,9 +155,11 @@ export function AgentComposer({
               <Button className="composer-chip ant-composer-chip" type="text" onClick={() => onOpenWorkspace("skills")}>
                 Skills · {modeLabel(plan?.runtime_config?.skill_loading_default, L)}
               </Button>
-              <Button className="composer-chip ant-composer-chip" type="text" onClick={() => onOpenWorkspace("cockpit")}>
-                {L("generated.route")} · {routeLabel(plan, L)}
-              </Button>
+              <Tooltip title={intakeTargetNotes(plan, L) || undefined}>
+                <Button className="composer-chip ant-composer-chip" type="text" onClick={() => onOpenWorkspace("cockpit")}>
+                  {L("generated.route")} · {routeLabel(plan, L)}
+                </Button>
+              </Tooltip>
               <span>{compact(cleanText(notice) || L("generated.planFirstThenConfirmTaskCreation"), 72)}</span>
               {agentRunning ? <Typography.Text type="secondary">{L("cockpit.composer.safePauseHint")}</Typography.Text> : null}
             </div>
