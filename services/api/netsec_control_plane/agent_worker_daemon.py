@@ -1196,6 +1196,27 @@ class AgentWorkerDaemon:
     def _note_advance_success(self, engagement_id: str) -> None:
         self._advance_failure_streak.pop(engagement_id, None)
 
+    def _note_no_progress_when_nothing_can_run(self, engagement_id: str, *, tasks: Any) -> bool:
+        """Count one no-progress attempt when the board has nothing left to drive.
+
+        The settle that names a finished run's unresolved obligations waits for a streak of
+        no-progress advances.  A finished run spends that time in the slow-cadence wait -- which
+        returned *before* the streak -- so the ledger stayed "owed" for half an hour and the
+        console kept reading as if work were in flight (measured on the fourth acceptance run,
+        2026-09-21).  Scoped hard: only when every row is terminal can the wait stand for "the
+        loop had a chance and nothing could move".
+        """
+
+        rows = _rows_of(tasks)
+        if any(
+            str(row.get("status") or "").strip().lower()
+            not in {"completed", "failed", "cancelled"}
+            for row in rows
+        ):
+            return False
+        self._idle_noop_streak[engagement_id] = self._idle_noop_streak.get(engagement_id, 0) + 1
+        return True
+
     def _report_advance_cost(
         self,
         engagement_id: str,
@@ -2476,6 +2497,7 @@ class AgentWorkerDaemon:
                         f"(no recent worker completion)",
                         flush=True,
                     )
+                    self._note_no_progress_when_nothing_can_run(engagement_id, tasks=tasks)
                     return
         # A generation that ended with only failures must not trigger an
         # endless advance loop (observed: the graph re-materialized the same

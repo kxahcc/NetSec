@@ -1,0 +1,44 @@
+"""A finished run names its unresolved obligations instead of idling for half an hour.
+
+The settle that writes the named gaps waits for a streak of no-progress advances.  A run whose
+task board is fully terminal spends that time in the slow-cadence wait, which returned before
+the streak ever moved: measured on the fourth acceptance run (2026-09-21), 155 obligations sat
+`pending` at 10:42 UTC with the daemon logging "the pool keeps driving" every poll.  The wait
+now counts as one no-progress attempt -- but only when nothing on the board can run, so a live
+run is never settled early.
+"""
+
+from __future__ import annotations
+
+from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+
+def _daemon() -> AgentWorkerDaemon:
+    return AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000"))
+
+
+def test_a_terminal_board_counts_the_wait_as_no_progress() -> None:
+    daemon = _daemon()
+    rows = [
+        {"task_id": "t1", "status": "completed"},
+        {"task_id": "t2", "status": "cancelled"},
+        {"task_id": "t3", "status": "failed"},
+    ]
+
+    counted = daemon._note_no_progress_when_nothing_can_run("eng-x", tasks=rows)
+
+    assert counted is True
+    assert daemon._idle_noop_streak["eng-x"] == 1
+
+
+def test_a_board_with_anything_runnable_is_never_settled_by_a_wait() -> None:
+    daemon = _daemon()
+    rows = [
+        {"task_id": "t1", "status": "completed"},
+        {"task_id": "t2", "status": "ready"},
+    ]
+
+    counted = daemon._note_no_progress_when_nothing_can_run("eng-x", tasks=rows)
+
+    assert counted is False
+    assert daemon._idle_noop_streak.get("eng-x", 0) == 0
