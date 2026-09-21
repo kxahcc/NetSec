@@ -20,6 +20,7 @@ from .agent_runtime import (
     AgentRuntimePlanRequest,
 )
 from .missions import record_primary_lane_creation
+from .gate_policy import may_auto_approve_candidates
 from .interactions import (
     InteractionPollRequest,
     InteractionPollResponse,
@@ -369,7 +370,7 @@ def register_platform_routes(
                 plan.initial_discoveries,
                 actor=request.actor_id,
             )
-            if plan.engagement_request.quotas.auto_approve_candidates and ingestion.assets:
+            if may_auto_approve_candidates(plan.engagement_request) and ingestion.assets:
                 active_store.approve_assets(
                     record.engagement_id,
                     tuple(asset.asset_id for asset in ingestion.assets),

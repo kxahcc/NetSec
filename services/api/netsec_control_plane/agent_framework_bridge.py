@@ -65,6 +65,7 @@ from .agent_runtime import (
     task_from_create_request,
 )
 from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
+from .gate_policy import may_auto_approve_candidates
 from .store import ControlPlaneStore, EngagementRecord, WebAssessmentRecord
 
 #: Worker kinds that decide *which class applies to which input unit*.  They get
@@ -520,7 +521,7 @@ def _auto_resolve_candidate_assets(
 
     record = store.get_engagement(engagement_id)
     snapshot = record.scope_snapshot
-    if not snapshot.quotas.auto_approve_candidates:
+    if not may_auto_approve_candidates(snapshot):
         return
     assets = tuple(store.list_assets(engagement_id))
     candidates = tuple(asset for asset in assets if asset.status is AssetStatus.CANDIDATE)

@@ -18,6 +18,30 @@ OPEN_MODE = "open_mode"
 RISK_MODES = (SAFE_MODE, MANUAL_REVIEW, OPEN_MODE)
 
 
+def may_auto_approve_candidates(subject: Any) -> bool:
+    """Whether the platform may approve candidate assets without a person.
+
+    Approving candidates is one of the eight human gates (``approve_assets``), and that gate
+    only fires while no asset is approved -- so a platform that approves them first makes the
+    gate unreachable.  The quota flag defaults to true and had no link to the risk mode:
+    measured 2026-09-21, an engagement in *manual review* (the mode where the operator is
+    supposed to decide) auto-approved its own candidates and the approval gate never fired.
+
+    Auto-approval is an open-mode behaviour.  Safer modes leave the decision to the operator,
+    who still sees the ranked candidates; the quota flag stays the operator's own switch
+    inside that mode.
+
+    ``subject`` is anything carrying ``risk_mode`` and ``quotas`` -- the scope snapshot on the
+    graph path, the engagement request on the intake path.
+    """
+
+    # ``normalize_risk_mode`` is this module's own normalizer (it answers in the string
+    # vocabulary these constants use), so compare in that vocabulary.
+    if normalize_risk_mode(getattr(subject, "risk_mode", None)) != OPEN_MODE:
+        return False
+    return bool(getattr(getattr(subject, "quotas", None), "auto_approve_candidates", False))
+
+
 def normalize_risk_mode(value: Any, default: str = MANUAL_REVIEW) -> str:
     mode = str(value or default).strip().lower()
     return mode if mode in RISK_MODES else default
