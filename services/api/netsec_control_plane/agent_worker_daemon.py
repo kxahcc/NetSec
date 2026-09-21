@@ -45,6 +45,10 @@ _GRAPH_ADVANCE_MAX_NODES = 8
 #: behind "every Host run is terminal".
 _SETTLE_AFTER_NOOP_STREAK = 6
 
+#: Seconds of quiet on a fully terminal board after which a ledger that still owes work gets
+#: its named gaps, whether or not this process saw the streak.  Durable where the streak is not.
+_SETTLE_AFTER_QUIET_SECONDS = 900.0
+
 
 @dataclass(frozen=True)
 class WorkerSubmissionSpec:
@@ -3089,7 +3093,24 @@ class AgentWorkerDaemon:
         # that creates no work at all is the evidence that it cannot make progress, and the
         # settle then names the gap instead of hiding it.
         open_obligations, obligation_note = self._open_obligation_count(client, engagement_id)
-        if open_obligations and self._idle_noop_streak.get(engagement_id, 0) < _SETTLE_AFTER_NOOP_STREAK:
+        # The no-op streak is in memory, so a restart gave a parked run a fresh count and the
+        # ledger stayed "owed" for as long as someone kept restarting the daemon (measured on
+        # the fourth acceptance run, 2026-09-21: 155 obligations pending across five
+        # restarts).  A durable reading says the same thing without depending on uptime: the
+        # board has nothing left to run and the run has been quiet for long enough that no
+        # driver is coming.
+        board_terminal = not any(
+            str(row.get("status") or "").strip().lower()
+            not in {"completed", "failed", "cancelled"}
+            for row in rows
+        )
+        quiet_since = _rows_latest_activity(rows)
+        quiet = bool(quiet_since) and (time.time() - quiet_since) > _SETTLE_AFTER_QUIET_SECONDS
+        if (
+            open_obligations
+            and self._idle_noop_streak.get(engagement_id, 0) < _SETTLE_AFTER_NOOP_STREAK
+            and not (board_terminal and quiet)
+        ):
             print(
                 f"[daemon] settle {engagement_id}: {open_obligations} obligation(s) still open "
                 f"({obligation_note or 'open_obligations'}); the pool keeps driving",

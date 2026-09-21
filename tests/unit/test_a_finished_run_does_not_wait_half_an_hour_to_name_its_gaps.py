@@ -42,3 +42,51 @@ def test_a_board_with_anything_runnable_is_never_settled_by_a_wait() -> None:
 
     assert counted is False
     assert daemon._idle_noop_streak.get("eng-x", 0) == 0
+
+
+def test_a_quiet_terminal_board_settles_even_after_a_restart() -> None:
+    """The streak is in memory; the quiet reading is durable.  A restart must not reset the wait."""
+
+    import time
+
+    class _Client:
+        def __init__(self) -> None:
+            self.posts: list[tuple[str, dict]] = []
+            self.puts: list[tuple[str, dict]] = []
+
+        def get_json(self, path: str):
+            if path.endswith("/obligations"):
+                return {"summary": {"open_obligation_count": 3}, "obligations": [{"obligation_id": "ob_1"}]}
+            return {}
+
+        def post_json(self, path: str, payload: dict):
+            self.posts.append((path, payload))
+            return {"event": {}}
+
+        def put_json(self, path: str, payload: dict):
+            self.puts.append((path, payload))
+            return {"policy": payload}
+
+    daemon = _daemon()
+    daemon._completed_pool_settled.discard("eng-x")
+    old = time.time() - 1200.0
+    rows = (
+        {"task_id": "t1", "status": "completed", "updated_at": "2026-09-21T10:00:00Z"},
+        {"task_id": "t2", "status": "cancelled", "updated_at": "2026-09-21T10:00:00Z"},
+    )
+    # The quiet reading comes from the rows' own timestamps, so pin them to an old instant.
+    import netsec_control_plane.agent_worker_daemon as daemon_module
+
+    original = daemon_module._rows_latest_activity
+    daemon_module._rows_latest_activity = lambda _rows: old
+    try:
+        client = _Client()
+        daemon._settle_completed_engagement_pool(client, engagement_id="eng-x", tasks=rows)
+    finally:
+        daemon_module._rows_latest_activity = original
+
+    gap_posts = [path for path, _payload in client.posts if path.endswith("/obligations:record-gap")]
+    assert gap_posts, (
+        "a fully terminal board that has been quiet for 20 minutes left its obligations owed"
+    )
+    assert daemon._completed_pool_settled
