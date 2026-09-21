@@ -13090,7 +13090,10 @@ def _build_flow_state(
         ready_for_handoff=bool(handoff_ready_asset_ids),
         handoff_ready_asset_ids=handoff_ready_asset_ids,
         selected_target_routes=tuple(
-            SelectedTargetRoute(**row) for row in _latest_selected_target_routes(events)
+            SelectedTargetRoute(**row)
+            for row in _latest_selected_target_routes(
+                events, labels={asset.asset_id: asset.value for asset in assets}
+            )
         ),
         web_coverage_missing_asset_ids=tuple(asset.asset_id for asset in approved_unassessed),
         blockers=tuple(blockers),
@@ -13290,7 +13293,11 @@ def _flow_survey_is_open(
     return bool(approved_unmeasured) and not approved_assessed
 
 
-def _latest_selected_target_routes(events: tuple[AgentEvent, ...]) -> tuple[dict[str, str], ...]:
+def _latest_selected_target_routes(
+    events: tuple[AgentEvent, ...],
+    *,
+    labels: Mapping[str, str] | None = None,
+) -> tuple[dict[str, str], ...]:
     """The last target-selection decision's batch: each target, its lane, and its reason.
 
     Read from the recorded decision (the record has carried ``routes`` since C42), never
@@ -13314,6 +13321,7 @@ def _latest_selected_target_routes(events: tuple[AgentEvent, ...]) -> tuple[dict
             rows.append(
                 {
                     "asset_id": asset_id,
+                    "label": str((labels or {}).get(asset_id) or ""),
                     "lane": str(route.get("lane") or "").strip(),
                     "reason": str(route.get("reason") or "").strip(),
                 }
@@ -13321,7 +13329,12 @@ def _latest_selected_target_routes(events: tuple[AgentEvent, ...]) -> tuple[dict
         if rows:
             return tuple(rows)
         return tuple(
-            {"asset_id": str(asset_id), "lane": "", "reason": ""}
+            {
+                "asset_id": str(asset_id),
+                "label": str((labels or {}).get(str(asset_id)) or ""),
+                "lane": "",
+                "reason": "",
+            }
             for asset_id in (payload.get("asset_ids") or ())
             if str(asset_id).strip()
         )

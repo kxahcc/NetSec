@@ -1475,6 +1475,10 @@ class SelectedTargetRoute(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     asset_id: str
+    #: The target as the operator knows it (the URL / host / address).  Showing the internal
+    #: asset id on a card is the "internal identifier on screen" defect; the id stays for the
+    #: record and for tooltips.
+    label: str = ""
     lane: str = ""
     reason: str = ""
 

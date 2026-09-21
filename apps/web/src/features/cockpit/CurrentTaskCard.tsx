@@ -1,5 +1,5 @@
 import { DeploymentUnitOutlined, ReloadOutlined } from "@ant-design/icons";
-import { Button } from "antd";
+import { Button, Tooltip } from "antd";
 
 import { Badge, Empty } from "../../components/ui";
 import { cleanText, isRunFinished, journeyStageIndex, nextActionLabel, phaseLabel, roleLabel, statusLabel } from "../../components/agent-conversation-utils";
@@ -159,7 +159,9 @@ export function CurrentTaskCard({
                 <ul>
                   {(flowState?.selected_target_routes || []).slice(0, 8).map((route) => (
                     <li key={`${route.asset_id}:${route.lane}`}>
-                      <code>{route.asset_id}</code>
+                      <Tooltip title={route.asset_id}>
+                        <strong>{route.label || route.asset_id}</strong>
+                      </Tooltip>
                       <span>{route.lane ? L(`generated.disposalLane.${route.lane}`) : L("generated.disposalLaneUnrecorded")}</span>
                       <span>{route.reason || L("generated.disposalReasonUnrecorded")}</span>
                     </li>

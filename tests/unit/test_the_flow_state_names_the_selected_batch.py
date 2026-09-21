@@ -71,7 +71,12 @@ def test_a_recorded_selection_shows_its_lanes_and_reasons() -> None:
     flow = client.get(f"/engagements/{engagement_id}/flow-state").json()
 
     assert flow["selected_target_routes"] == [
-        {"asset_id": asset_id, "lane": "web", "reason": "selected by stage2_ready"}
+        {
+            "asset_id": asset_id,
+            "label": "www.example.test",
+            "lane": "web",
+            "reason": "selected by stage2_ready",
+        }
     ]
 
 
@@ -86,5 +91,5 @@ def test_a_legacy_selection_still_names_its_targets() -> None:
     flow = client.get(f"/engagements/{engagement_id}/flow-state").json()
 
     assert flow["selected_target_routes"] == [
-        {"asset_id": asset_id, "lane": "", "reason": ""}
+        {"asset_id": asset_id, "label": "www.example.test", "lane": "", "reason": ""}
     ]

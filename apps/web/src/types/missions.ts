@@ -706,7 +706,7 @@ export interface FlowStateResponse {
   handoff_ready_asset_ids: string[];
   // The batch the last target-selection decision recorded: each target, the disposal lane it
   // goes to, and which reading chose it.
-  selected_target_routes?: { asset_id: string; lane: string; reason: string }[];
+  selected_target_routes?: { asset_id: string; label?: string; lane: string; reason: string }[];
   web_coverage_missing_asset_ids: string[];
   blockers: string[];
   recommended_actions: string[];
