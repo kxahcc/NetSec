@@ -536,7 +536,7 @@ def build_engagement_report(
     if report_kind == "audit":
         sections = _localize_sections((
             _process_timeline_section(events, response_language=response_language),
-            _process_stats_section(events),
+            _process_stats_section(events, response_language=response_language),
             _host_run_section(host_runs, events=events, host_syncs_by_run=host_syncs_by_run),
             _host_tool_runtime_section(host_runs, events=events),
             _host_evidence_section(host_evidence_syncs),
@@ -2555,7 +2555,19 @@ def _risk_rank(level: str) -> int:
     }.get(level, 0)
 
 
-def _process_stats_section(events: tuple[AgentEvent, ...]) -> ReportSection:
+def _process_stats_section(
+    events: tuple[AgentEvent, ...],
+    *,
+    response_language: ResponseLanguage = "en-US",
+) -> ReportSection:
+    """Execution statistics, in the report's own language.
+
+    This section used to be built without the language, so a Chinese audit report carried
+    "Process statistics" and its English summary next to eight Chinese sections (measured
+    2026-09-21).
+    """
+
+    zh = response_language == "zh-CN"
     stage_kinds = {
         "stage1_asm": {"passive_recon", "dns_ownership", "web_surface", "technology_waf", "safe_validation", "attack_correlator"},
         "stage2_host": {"host_pentest", "supervisor", "subagent"},
@@ -2599,13 +2611,21 @@ def _process_stats_section(events: tuple[AgentEvent, ...]) -> ReportSection:
     if not buckets:
         return ReportSection(
             section_id="process_stats",
-            title="Process statistics",
-            summary="No model or tool execution statistics have been recorded yet.",
+            title="执行统计" if zh else "Process statistics",
+            summary=(
+                "尚未记录到模型或工具的执行统计。"
+                if zh
+                else "No model or tool execution statistics have been recorded yet."
+            ),
         )
     return ReportSection(
         section_id="process_stats",
-        title="Process statistics",
-        summary="Per-stage model calls, tokens, cache hits and tool calls across the engagement.",
+        title="执行统计" if zh else "Process statistics",
+        summary=(
+            "本次评估各阶段的模型调用、token、缓存命中与工具调用。"
+            if zh
+            else "Per-stage model calls, tokens, cache hits and tool calls across the engagement."
+        ),
         items=_bounded_items(tuple(buckets.values())),
     )
 
