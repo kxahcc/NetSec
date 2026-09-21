@@ -176,6 +176,7 @@ class DefaultMCPConnectorProber:
                     status="warn",
                     summary=f"{invalid_count} discovered tool schema(s) are invalid and were excluded from the catalog.",
                     remediation="Inspect invalid tool names or non-object input schemas before approving the MCP server.",
+                    detail=str(invalid_count),
                 )
             )
         return _probe_response(
@@ -284,6 +285,7 @@ def _static_probe_checks(
                     else "stdio connector has no command configured."
                 ),
                 remediation="Set a command array before probing this stdio MCP connector.",
+                detail=connector.command[0] if connector.command else "",
             )
         )
     else:
@@ -294,6 +296,7 @@ def _static_probe_checks(
                 status="ok" if valid_url else "blocked",
                 summary=f"http connector URL is {connector.url}." if connector.url else "http connector has no URL configured.",
                 remediation="Set an http:// or https:// MCP endpoint before probing.",
+                detail=connector.url or "",
             )
         )
     checks.append(
@@ -720,6 +723,7 @@ def _discovered_tool_checks(
                 else f"Tool name {tool_name!r} is invalid or duplicated."
             ),
             remediation="Rename or ignore invalid/duplicate tools before import.",
+            detail=tool_name,
         ),
         MCPConnectorValidationCheck(
             check_id="input_schema_object",
@@ -730,6 +734,7 @@ def _discovered_tool_checks(
                 else "Input schema is not object-compatible."
             ),
             remediation="Only object-compatible schemas can become LLM-visible function-call tools.",
+            detail=tool_name,
         ),
     ]
     return tuple(checks)

@@ -168,6 +168,10 @@ class MCPConnectorValidationCheck(BaseModel):
     status: Literal["ok", "warn", "blocked"]
     summary: str
     remediation: str = ""
+    #: The fact the check's words need, when it has one: the command, the endpoint, the tool
+    #: name, a count.  The console phrases the check from its id and puts this in the phrase, so
+    #: the sentence itself does not have to carry it (and does not reach a Chinese screen).
+    detail: str = ""
 
 
 class MCPConnectorStatus(MCPConnectorDocument):
@@ -685,6 +689,7 @@ def _validate_connector(connector: MCPConnectorDocument) -> tuple[MCPConnectorVa
             status="ok" if review_ok else "warn",
             summary=f"MCP server approval status is {connector.approval_status}.",
             remediation="Probe the server tool catalog, then approve the MCP server before enabling it for Agent use.",
+            detail=connector.approval_status,
         )
     )
     # Credential visibility: an operator must be able to see which keys this
@@ -713,6 +718,9 @@ def _validate_connector(connector: MCPConnectorDocument) -> tuple[MCPConnectorVa
                     "the control plane mirrors them into runtime/secrets/mcp-connectors.env, which the "
                     "connector launcher reads. Optional keys only reduce coverage."
                 ),
+                detail=", ".join(
+                    name if name in configured else f"{name} (missing)" for name in required_secrets
+                ),
             )
         )
     return tuple(checks)
@@ -732,6 +740,7 @@ def _validate_tool_schema(
                 if connector
                 else f"Connector {tool_schema.server_id} does not exist."
             ),
+            detail=tool_schema.server_id,
             remediation="Create, approve, enable and validate the parent MCP server.",
         )
     )

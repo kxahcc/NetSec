@@ -3,6 +3,7 @@ import type { TableColumnsType } from "antd";
 
 import { AdvancedSection } from "../../components/product-workspace";
 import { Empty } from "../../components/ui";
+import { mcpCheckLabel } from "../../product/mcp-check-messages";
 import type { Locale } from "../../i18n";
 import type { ModelProviderCapabilityCatalog, ModelProviderCheckResponse, RoleModelProviderStatus } from "../../types";
 import { providerFamilyLabel, shortStatusLabel, type ApiProviderPreset } from "./settings-support";
@@ -489,6 +490,22 @@ export function McpToolCatalogPanel({
               {shortStatusLabel(mcpProbeResult.status, L)} · {L("settings.mcp.toolCount", { count: mcpProbeResult.tool_count })} · {mcpProbeResult.duration_ms} ms
             </span>
             {mcpProbeResult.error ? <p>{mcpProbeResult.error}</p> : null}
+            {mcpProbeResult.checks.length ? (
+              <ul className="mcp-check-list">
+                {mcpProbeResult.checks.map((check) => {
+                  const words = mcpCheckLabel(check, L);
+                  if (!words) return null;
+                  return (
+                    <li key={`${check.check_id}:${check.status}`}>
+                      <Tag color={check.status === "ok" ? "success" : check.status === "warn" ? "gold" : "error"}>
+                        {shortStatusLabel(check.status, L)}
+                      </Tag>
+                      <span>{words}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
           </div>
         ) : null}
         {connector ? <Alert type={serverReady ? "success" : "info"} showIcon title={serverReady ? t("settings.mcp.catalogReady") : t("settings.mcp.catalogFollowsServer")} /> : null}

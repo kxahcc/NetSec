@@ -394,6 +394,7 @@ export interface MCPConnectorValidationCheck {
   status: "ok" | "warn" | "blocked";
   summary: string;
   remediation: string;
+  detail?: string;
 }
 
 export interface MCPConnectorStatus extends AgentExternalMCPServerStatus {

@@ -574,6 +574,24 @@
   line-height: 1.4;
 }
 
+/* One row per connector check: the status chip and the sentence the console phrases from the
+   check id.  Same reason as the recommendations above -- a plain <ul> puts its bullets outside
+   the card and runs the lines together. */
+.soft-result-card ul.mcp-check-list {
+  display: grid;
+  gap: 0.28rem;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.soft-result-card ul.mcp-check-list li {
+  display: flex;
+  gap: 0.4rem;
+  align-items: baseline;
+  line-height: 1.4;
+}
+
 .span-field {
   grid-column: 1 / -1;
 }
