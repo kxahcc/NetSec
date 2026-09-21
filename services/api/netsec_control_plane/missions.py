@@ -39,6 +39,118 @@ class MissionListResponse(BaseModel):
     generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
+def record_primary_lane_creation(
+    store: Any,
+    *,
+    engagement: Any,
+    actor: str,
+) -> tuple[AgentEvent, ...]:
+    """Write the primary lane's creation records: mission, conversation, graph run.
+
+    The Host lane has written these three since it was built, so its start is a *record*.
+    The primary (Recon) lane's start was only ever *derived* -- the projection infers the
+    mission and the conversation from sessions and task events -- and a derived start has no
+    recorded time: measured on the fifth acceptance run, the sidebar showed the Recon
+    session as created at 15:52 while the Host session it precedes was created at 13:05,
+    because the Recon record only got a timestamp when something first looked at it.
+
+    The ids are the ones the projection derives (``stage1_mission_id`` /
+    ``runtime_conversation_id(..., "supervisor")`` / ``graph_run_id_for``), so this records
+    the same lane rather than a second one.  Written once; a second call is a no-op.
+    """
+
+    engagement_id = str(engagement.engagement_id)
+    mission_id = stage1_mission_id(engagement_id)
+    conversation_id = runtime_conversation_id(engagement_id, "supervisor")
+    graph_run_id = graph_run_id_for(conversation_id)
+    thread_id = graph_thread_id_for(conversation_id)
+    created_at = engagement.created_at
+
+    existing = store.list_events(engagement_id)
+    if any(
+        event.event_type == "conversation.created"
+        and str((event.payload.get("conversation") or {}).get("conversation_id") or "")
+        == conversation_id
+        for event in existing
+        if isinstance(event.payload, dict)
+    ):
+        return ()
+
+    entrypoint = "operator_intake"
+    try:  # the compiled product graph names its own entrypoint; do not invent one
+        from netsec_agent_framework import canonical_graph_spec  # noqa: PLC0415
+
+        entrypoint = str(canonical_graph_spec().entrypoint or entrypoint)
+    except Exception:  # noqa: BLE001 - a missing framework must not block creation
+        pass
+
+    # The same words the projection would publish for this lane, so a reader cannot tell
+    # "recorded at creation" from "derived later" by the text either.
+    existing_events = tuple(existing)
+    title = stage_title("recon", _engagement_target_label(engagement, existing_events))
+    mission = Mission(
+        mission_id=mission_id,
+        engagement_id=engagement_id,
+        mission_type=MissionType.WEB_ASSET,
+        title=title,
+        objective=_engagement_goal(engagement, existing_events),
+        status=MissionStatus.PLANNED,
+        scope_snapshot_id=engagement.scope_snapshot.snapshot_id,
+        primary_conversation_id=conversation_id,
+        active_graph_run_id=graph_run_id,
+        parent_mission_id=None,
+        created_at=created_at,
+        updated_at=created_at,
+    )
+    conversation = ConversationRecord(
+        conversation_id=conversation_id,
+        engagement_id=engagement_id,
+        mission_id=mission_id,
+        conversation_type=ConversationType.PRIMARY,
+        title=title,
+        status=MissionStatus.PLANNED,
+        runtime_session_id=conversation_id,
+        graph_thread_id=thread_id,
+        active_graph_run_id=graph_run_id,
+        created_at=created_at,
+        updated_at=created_at,
+    )
+    graph_record = AgentGraphRunRecord(
+        graph_run_id=graph_run_id,
+        engagement_id=engagement_id,
+        mission_id=mission_id,
+        conversation_id=conversation_id,
+        thread_id=thread_id,
+        status=GraphRunStatus.PLANNED,
+        entrypoint=entrypoint,
+        branch_id="main",
+        current_node=entrypoint,
+        created_at=created_at,
+        updated_at=created_at,
+    )
+    events: list[AgentEvent] = []
+    for event_type, key, payload in (
+        ("mission.created", "mission", mission.model_dump(mode="json")),
+        ("conversation.created", "conversation", conversation.model_dump(mode="json")),
+        ("graph_run.created", "graph_run", graph_record.model_dump(mode="json")),
+    ):
+        events.append(
+            store.append_event(
+                engagement_id,
+                event_type=event_type,
+                actor=actor,
+                mission_id=mission_id,
+                conversation_id=conversation_id,
+                graph_run_id=graph_run_id,
+                payload={
+                    "schema_version": "netsec.mission_creation/1",
+                    key: payload,
+                },
+            )
+        )
+    return tuple(events)
+
+
 class MissionDetailResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

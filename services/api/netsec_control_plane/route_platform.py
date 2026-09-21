@@ -19,6 +19,7 @@ from .agent_framework_bridge import (
 from .agent_runtime import (
     AgentRuntimePlanRequest,
 )
+from .missions import record_primary_lane_creation
 from .interactions import (
     InteractionPollRequest,
     InteractionPollResponse,
@@ -358,6 +359,9 @@ def register_platform_routes(
             )
         owner, _is_admin = _tenant_owner_from_request(http_request)
         record = active_store.create_engagement(plan.engagement_request, owner_user_id=owner)
+        # The primary lane's start is a record, not something a reader has to derive from
+        # whichever session happened to be materialised first (see the helper's own note).
+        record_primary_lane_creation(active_store, engagement=record, actor=request.actor_id)
         ingestion_response: AssetIngestionResponse | None = None
         if request.seed_candidate_assets and plan.initial_discoveries:
             ingestion = active_store.ingest_discovered_assets(

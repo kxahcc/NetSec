@@ -991,7 +991,19 @@ def test_control_plane_api_confirms_direct_ip_intake_as_exact_stage2_targets(tmp
 
     events = client.get("/engagements/eng-intake-ip/events").json()["events"]
     event_types = [event["event_type"] for event in events]
-    assert event_types[:3] == ["engagement.created", "assets.ingested", "operator_intake.committed"]
+    # The primary lane is recorded when the engagement is created, so its mission,
+    # conversation and graph run sit between the engagement and its first assets -- the lane
+    # exists before anything lands in it.  This assertion used to pin their *absence*, which
+    # is exactly why the Recon lane's start had no recorded time (measured 2026-09-21: the
+    # sidebar showed Recon created after the Host session it precedes).
+    assert event_types[:6] == [
+        "engagement.created",
+        "mission.created",
+        "conversation.created",
+        "graph_run.created",
+        "assets.ingested",
+        "operator_intake.committed",
+    ]
     assert "agent_runtime.plan_materialized" in event_types
     assert "assets.approved" in event_types
     assert "targets.selected" in event_types
