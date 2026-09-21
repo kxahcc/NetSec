@@ -25,6 +25,49 @@ import { formatCount, formatPercent } from "../product/number-format";
 type MetricValue = string | number | boolean;
 type Metrics = Record<string, MetricValue>;
 
+/**
+ * What the page answers first.
+ *
+ * ~160 curated readings are grouped below, but the operator opens this page to ask one
+ * question -- "what did this run actually conclude, and what is missing?" -- so the three
+ * verdict counts and the named-gap count sit above the groups, each with the denominator it
+ * belongs to (a rate without its denominator read as a count once; ledger C.151).
+ */
+const READING_SUMMARY = (
+  values: Metrics,
+): { key: string; labelKey: string; tone: string; ratio: string }[] => {
+  const rows =
+    Number(values.confirmed_finding_count || 0) +
+    Number(values.candidate_finding_count || 0) +
+    Number(values.unrated_row_count || 0);
+  return [
+    {
+      key: "confirmed_finding_count",
+      labelKey: "readings.confirmedFindingCount",
+      tone: "ok",
+      ratio: rows ? `${rows}` : "",
+    },
+    {
+      key: "candidate_finding_count",
+      labelKey: "readings.candidateFindingCount",
+      tone: "warn",
+      ratio: rows ? `${rows}` : "",
+    },
+    {
+      key: "unrated_row_count",
+      labelKey: "readings.unratedRowCount",
+      tone: "neutral",
+      ratio: rows ? `${rows}` : "",
+    },
+    {
+      key: "input_untested_count",
+      labelKey: "readings.inputUntestedCount",
+      tone: "risk",
+      ratio: values.input_discovered_count ? `${values.input_discovered_count}` : "",
+    },
+  ];
+};
+
 /** Curated reading key -> i18n label key.  Grouped below; one home for both. */
 export const READING_LABEL_KEYS: Record<string, string> = {
   judgement_ledger_claim_count: "readings.judgementLedgerClaimCount",
@@ -33,6 +76,8 @@ export const READING_LABEL_KEYS: Record<string, string> = {
   evidence_judged_count: "readings.evidenceJudgedCount",
   evidence_accepted_count: "readings.evidenceAcceptedCount",
   confirmed_finding_count: "readings.confirmedFindingCount",
+  candidate_finding_count: "readings.candidateFindingCount",
+  unrated_row_count: "readings.unratedRowCount",
   finding_confirmation_ratio: "readings.findingConfirmationRatio",
   input_discovered_count: "readings.inputDiscoveredCount",
   input_tested_count: "readings.inputTestedCount",
@@ -302,13 +347,35 @@ export function ReportReadings({
         <span className="muted">{L("readings.hint")}</span>
         <span className="muted report-readings-source">{sourceLabel}</span>
       </div>
+      <div className="report-readings-summary">
+        {READING_SUMMARY(values).map((tile) => (
+          <div className={`report-readings-summary-tile tone-${tile.tone}`} key={tile.key}>
+            <span className="report-readings-summary-label">{L(tile.labelKey)}</span>
+            <span className="report-readings-summary-value">
+              {tile.key in values ? (
+                <>
+                  {formatMetricValue(tile.key, values[tile.key], L)}
+                  {tile.ratio ? (
+                    <small className="report-readings-summary-of"> / {tile.ratio}</small>
+                  ) : null}
+                </>
+              ) : (
+                <span className="is-unrecorded">{L("readings.notRecorded")}</span>
+              )}
+            </span>
+          </div>
+        ))}
+      </div>
       <div className="report-readings-groups">
         {READING_GROUPS.map((group) => (
           <div className="report-readings-group" key={group.titleKey}>
             <div className="report-readings-group-title">{L(group.titleKey)}</div>
             <div className="report-readings-tiles">
               {group.keys.map((key) => (
-                <div className="report-readings-tile" key={key}>
+                <div
+                  className={`report-readings-tile${key in values ? "" : " is-unrecorded"}`}
+                  key={key}
+                >
                   <span className="report-readings-label">{L(READING_LABEL_KEYS[key])}</span>
                   <span className="report-readings-value">
                     {key in values ? formatMetricValue(key, values[key], L) : L("readings.notRecorded")}

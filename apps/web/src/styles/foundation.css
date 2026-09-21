@@ -1764,6 +1764,73 @@ h3 {
   gap: 0.4rem 0.5rem;
 }
 
+/* The top strip answers the page's one question before the groups below answer the rest:
+   what did this run conclude, and what is missing.  It is the only place on this page that
+   carries colour -- and only as a left edge, so the numbers stay the loudest thing in the
+   row instead of the panel turning into a traffic light. */
+.report-readings-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.5rem;
+  margin: 0.6rem 0 0.2rem;
+}
+
+.report-readings-summary-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.report-readings-summary-tile.tone-ok {
+  border-left-color: var(--ok);
+}
+
+.report-readings-summary-tile.tone-warn {
+  border-left-color: var(--warn);
+}
+
+.report-readings-summary-tile.tone-risk {
+  border-left-color: var(--danger);
+}
+
+.report-readings-summary-tile.tone-neutral {
+  border-left-color: var(--line);
+}
+
+.report-readings-summary-label {
+  color: #62707c;
+  font-size: 0.78rem;
+  line-height: 1.3;
+}
+
+.report-readings-summary-value {
+  color: var(--ink);
+  font-size: 1.5rem;
+  font-weight: 650;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.report-readings-summary-of {
+  color: #62707c;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+/* "Not recorded" is not a zero: the platform did not record this reading, and the two mean
+   different things when someone is judging a run. */
+.report-readings-summary-value .is-unrecorded,
+.report-readings-tile.is-unrecorded .report-readings-value {
+  color: #8b98a3;
+  font-style: italic;
+  font-weight: 500;
+}
+
 .report-readings-tile {
   display: flex;
   flex-direction: column;

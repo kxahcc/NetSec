@@ -58,11 +58,36 @@ const grouped = new Set(
     [...match[1].matchAll(/"([a-z0-9_]+)"/g)].map((item) => item[1]),
   ),
 );
+/**
+ * The summary strip is a placement too.
+ *
+ * The panel answers "what did this run conclude, and what is missing" above the groups (review
+ * 20), so the keys it shows are rendered readings; the rule stays "every curated key is placed
+ * somewhere", and the summary must carry at least three of them or it is not the strip it claims
+ * to be.
+ */
+const summary = (() => {
+  const start = component.indexOf("const READING_SUMMARY");
+  if (start < 0) return new Set();
+  const end = component.indexOf("\n};", start);
+  return new Set(
+    [...component.slice(start, end < 0 ? component.length : end).matchAll(/key:\s*"([a-z0-9_]+)"/g)].map(
+      (match) => match[1],
+    ),
+  );
+})();
+if (summary.size < 3) {
+  failures.push(`the summary strip places only ${summary.size} reading(s); it is meant to lead the panel`);
+}
+for (const key of summary) {
+  if (!labels.has(key)) failures.push(`${key}: shown in the summary strip but has no label key`);
+}
+const placed = new Set([...grouped, ...summary]);
 for (const key of grouped) {
   if (!labels.has(key)) failures.push(`${key}: grouped in the panel but has no label key`);
 }
 for (const key of labels.keys()) {
-  if (!grouped.has(key)) failures.push(`${key}: has a label but is not placed in a group`);
+  if (!placed.has(key)) failures.push(`${key}: has a label but is not placed in the panel`);
 }
 
 if (!/L\(READING_LABEL_KEYS\[/.test(component)) {
@@ -136,5 +161,5 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(
-  `readings-panel contract: ok (${labels.size} curated keys, ${grouped.size} placed, zh+en labels present, raw group kept)`,
+  `readings-panel contract: ok (${labels.size} curated keys, ${placed.size} placed (${grouped.size} in groups, ${summary.size} in the summary), zh+en labels present, raw group kept)`,
 );
