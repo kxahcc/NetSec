@@ -10,6 +10,8 @@ export interface SourceReference {
   source_id: string;
   source_type: string;
   uri?: string | null;
+  /** Why this source says the asset exists, when whoever produced it had words for it. */
+  note?: string | null;
 }
 
 export interface Asset {

@@ -20,6 +20,10 @@ class DiscoveredAsset(BaseModel):
     source_type: str = Field(min_length=1)
     source_uri: str | None = None
     risk_flags: tuple[str, ...] = Field(default_factory=tuple)
+    #: Why this discovery says the asset exists.  The intake planner fills it with its reason for
+    #: the target, and it rides along into the asset's source reference so the console can say
+    #: where a candidate came from.
+    source_note: str = ""
 
     @field_validator("value")
     @classmethod
@@ -64,6 +68,7 @@ def candidate_asset_from_discovery(discovery: DiscoveredAsset) -> Asset:
                 source_id=discovery.source_id,
                 source_type=discovery.source_type,
                 uri=discovery.source_uri,
+                note=discovery.source_note,
             ),
         ),
     )
@@ -162,5 +167,12 @@ def _merged_status(left: AssetStatus, right: AssetStatus) -> AssetStatus:
 def _merge_sources(left: tuple[SourceReference, ...], right: tuple[SourceReference, ...]) -> tuple[SourceReference, ...]:
     by_key: dict[tuple[str, str, str | None], SourceReference] = {}
     for source in (*left, *right):
-        by_key[(source.source_id, source.source_type, source.uri)] = source
+        key = (source.source_id, source.source_type, source.uri)
+        current = by_key.get(key)
+        # The same source can arrive twice -- once from the plan's reason and once from a later
+        # pass that has no words for it -- so the first non-empty note wins rather than the last
+        # arrival, which would blank a reason the operator was already reading.
+        if current is not None and current.note and not source.note:
+            continue
+        by_key[key] = source
     return tuple(sorted(by_key.values(), key=lambda item: (item.source_type, item.source_id, item.uri or "")))

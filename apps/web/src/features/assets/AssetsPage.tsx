@@ -16,6 +16,7 @@ import { AsmDepthPanel } from "./AsmDepthPanel";
 import { maskInternalId, workerLabel } from "../../components/agent-conversation-labels";
 import { observedLabel } from "../../product/observed-value";
 import { flowBlockerLabel } from "../../product/flow-messages";
+import { intakeNoteLabel } from "../../product/intake-note-messages";
 import { toolLabel, toolLabelList } from "../../product/tool-labels";
 import { Badge, Empty, Panel } from "../../components/ui";
 import { api } from "../../api";
@@ -2126,7 +2127,11 @@ export function AssetsPage({
                           {webCoverageLabel(asset.web_coverage || "uncovered", L)}
                         </Badge>
                       </td>
-                      <td>{assetSourceSummary(asset, L)}</td>
+                      <td>
+                        <Tooltip title={assetSourceNotes(asset, L) || undefined}>
+                          <span>{assetSourceSummary(asset, L)}</span>
+                        </Tooltip>
+                      </td>
                       <td>
                         <Badge tone={ownershipTone(asset.ownership_confidence)}>
                           {ownershipLabel(asset.ownership_confidence, L)}
@@ -3123,6 +3128,20 @@ function assetSourceSummary(asset: Asset, L: (keyOrZh: string, params?: Record<s
   const named = sources.slice(0, 2).map((source) => sourceTypeLabel(source.source_type || source.source_id, L)).filter(Boolean);
   const suffix = sources.length > named.length ? L("generated.more", { value1: sources.length, value2: sources.length - named.length }) : "";
   return `${named.join(" / ")}${suffix}`;
+}
+
+/**
+ * Why each source says this asset exists.
+ *
+ * The planner writes its reason for a target onto the asset's source, so the operator can read
+ * where a candidate came from instead of guessing at a source token.  The console says the
+ * reasons it knows in the reader's language; anything else is the model's own words.
+ */
+function assetSourceNotes(asset: Asset, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
+  const notes = (asset.sources || [])
+    .map((source) => intakeNoteLabel(source.note || "", L))
+    .filter(Boolean);
+  return [...new Set(notes)].slice(0, 3).join(" · ");
 }
 
 function assetTypeLabel(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {

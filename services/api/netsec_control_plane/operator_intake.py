@@ -957,6 +957,7 @@ def _initial_discoveries(targets: Sequence[OperatorIntakeTarget]) -> tuple[Disco
                     asset_type=AssetType.URL,
                     value=target.value,
                     source_id=source_id,
+                    source_note=target.reason,
                     source_type="operator_natural_language",
                     risk_flags=("url_path_hint",) if target.path not in {None, "", "/"} else (),
                 )
@@ -967,6 +968,7 @@ def _initial_discoveries(targets: Sequence[OperatorIntakeTarget]) -> tuple[Disco
                         asset_type=AssetType.SUBDOMAIN,
                         value=target.host,
                         source_id=source_id,
+                        source_note=target.reason,
                         source_type="operator_natural_language",
                     )
                 )
@@ -978,6 +980,7 @@ def _initial_discoveries(targets: Sequence[OperatorIntakeTarget]) -> tuple[Disco
                     asset_type=AssetType.IP,
                     value=target.value,
                     source_id=source_id,
+                    source_note=target.reason,
                     source_type="operator_natural_language",
                     risk_flags=("direct_ip_scope",),
                 )
@@ -990,6 +993,7 @@ def _initial_discoveries(targets: Sequence[OperatorIntakeTarget]) -> tuple[Disco
                     asset_type=AssetType.SERVICE,
                     value=target.value,
                     source_id=source_id,
+                    source_note=target.reason,
                     source_type="operator_natural_language",
                     risk_flags=("port_hint",),
                 )
@@ -1001,6 +1005,7 @@ def _initial_discoveries(targets: Sequence[OperatorIntakeTarget]) -> tuple[Disco
                         asset_type=AssetType.SUBDOMAIN,
                         value=target.value,
                         source_id=source_id,
+                        source_note=target.reason,
                         source_type="operator_natural_language",
                     )
                 )
@@ -1011,6 +1016,7 @@ def _initial_discoveries(targets: Sequence[OperatorIntakeTarget]) -> tuple[Disco
                             asset_type=AssetType.ROOT_DOMAIN,
                             value=parent,
                             source_id=source_id,
+                            source_note=target.reason,
                             source_type="operator_scope_expansion",
                         )
                     )
@@ -1020,6 +1026,7 @@ def _initial_discoveries(targets: Sequence[OperatorIntakeTarget]) -> tuple[Disco
                         asset_type=AssetType.ROOT_DOMAIN,
                         value=target.value,
                         source_id=source_id,
+                        source_note=target.reason,
                         source_type="operator_natural_language",
                     )
                 )

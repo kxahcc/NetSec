@@ -260,6 +260,10 @@ class SourceReference(ContractModel):
     fetched_at: datetime = Field(default_factory=utc_now)
     content_hash: str | None = None
     ttl_seconds: int | None = Field(default=None, ge=0)
+    #: Why this source says the asset exists, in the words of whoever produced it -- the intake
+    #: planner's reason for a target it recognised, for instance.  The console phrases the ones
+    #: it knows; anything else is the model's own words and is shown as it stands.
+    note: str = ""
 
 
 class ScopePolicySnapshot(ContractModel):
