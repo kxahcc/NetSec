@@ -2578,6 +2578,14 @@ def open_tasks_for_run(
 
 _SETTLED_NOTES_PREFIX = "Settled automatically"
 
+#: When this control-plane process started.  A runtime lease last heartbeated
+#: before this instant cannot belong to an Agent Worker that is still alive here:
+#: the embedded workers are re-created with the process.
+_PROCESS_STARTED_AT = datetime.now(timezone.utc)
+#: How long a fresh process waits before judging leases against its own start, so
+#: an out-of-process Agent Worker has time to heartbeat past the boot instant.
+_WORKER_BOOT_GRACE_SECONDS = 60.0
+
 
 def engagement_is_settled(events: tuple[AgentEvent, ...]) -> bool:
     """True while the newest worker-pool policy is the automatic settle.
@@ -2655,12 +2663,36 @@ def sweep_expired_task_leases(
 ) -> tuple[tuple[str, ...], tuple[AgentEvent, ...]]:
     timestamp = now or datetime.now(timezone.utc)
     target_ids = {task_id for task_id in task_ids if task_id.strip()}
+    # A lease a previous incarnation of this process left behind.  Every embedded
+    # Agent Worker is re-created with the control plane, so a lease last
+    # heartbeated before this process started cannot belong to a worker that is
+    # still alive in it.  Without this rule a restart froze the run for the whole
+    # heartbeat-stale window before the sweep would even look at it (measured
+    # live: five minutes parked on the fifth acceptance run).
+    #
+    # The grace matters for a real out-of-process Agent Worker: it keeps
+    # heartbeating through a control-plane restart, and it needs a few beats to
+    # move its lease past the boot instant before this rule may judge it.
+    boot_is_settled = (
+        timestamp - _PROCESS_STARTED_AT
+    ).total_seconds() >= _WORKER_BOOT_GRACE_SECONDS
+
+    def _lease_outlived_its_worker(task: AgentRuntimeTask) -> bool:
+        lease = task.lease
+        if lease is None:
+            return False
+        if lease.status == "expired":
+            return True
+        return (
+            boot_is_settled
+            and lease.status == "active"
+            and lease.heartbeat_at < _PROCESS_STARTED_AT
+        )
+
     expired_tasks = [
         task
         for task in snapshot.tasks
-        if task.lease is not None
-        and task.lease.status == "expired"
-        and (not target_ids or task.task_id in target_ids)
+        if _lease_outlived_its_worker(task) and (not target_ids or task.task_id in target_ids)
     ]
     # A task that claims to be running/claimed but carries no lease at all is
     # a zombie: the worker that set it never attached a durable lease (or the
@@ -2680,13 +2712,20 @@ def sweep_expired_task_leases(
     events: list[AgentEvent] = []
     for task in (*expired_tasks, *stale_unleased):
         expired_task_ids.append(task.task_id)
+        task_reason = reason
+        if (
+            task.lease is not None
+            and task.lease.status == "active"
+            and task.lease.heartbeat_at < _PROCESS_STARTED_AT
+        ):
+            task_reason = "lease predates the control-plane process; its embedded worker was restarted"
         released_task = task_with_release(
             task,
             AgentRuntimeTaskReleaseRequest(
                 lease_id=task.lease.lease_id if task.lease else "",
                 status="ready" if task.status in {"running", "waiting_user", "blocked"} else task.status,
                 actor_id=actor_id,
-                reason=reason,
+                reason=task_reason,
                 metadata={
                     "reaped_by_scheduler": True,
                     "expired_at": timestamp.isoformat(),
@@ -2705,7 +2744,7 @@ def sweep_expired_task_leases(
                     "task_id": task.task_id,
                     "status": released_task.status,
                     "lease": released_task.lease.model_dump(mode="json") if released_task.lease else None,
-                    "reason": reason,
+                    "reason": task_reason,
                     "metadata": {
                         "reaped_by_scheduler": True,
                         "expired_at": timestamp.isoformat(),
