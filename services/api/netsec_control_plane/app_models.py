@@ -2411,13 +2411,15 @@ class _AppScopedViewCache:
     the same store/model stack it was built from.
     """
 
-    __slots__ = ("_max_age_seconds", "_single", "_keyed", "_lock")
+    __slots__ = ("_max_age_seconds", "_single", "_keyed", "_lock", "_refresh_lock", "_refreshing")
 
     def __init__(self, max_age_seconds: float) -> None:
         self._max_age_seconds = max_age_seconds
         self._single: tuple[float, Any] | None = None
         self._keyed: dict[str, tuple[float, Any]] = {}
         self._lock = threading.Lock()
+        self._refresh_lock = threading.Lock()
+        self._refreshing: set[str] = set()
 
     def get_single(self, version: int) -> Any | None:
         with self._lock:
@@ -2440,9 +2442,58 @@ class _AppScopedViewCache:
             cached = self._keyed.get(key)
             if cached is not None and time.monotonic() - cached[0] <= self._max_age_seconds:
                 return cached[1]
-            if cached is not None:
-                self._keyed.pop(key, None)
             return None
+
+    def get_with_freshness(self, key: str) -> tuple[Any | None, bool]:
+        """``(value, fresh)``; an expired value comes back as ``(value, False)``.
+
+        The expired entry is *kept*: dropping it here is what made every cache expiry pay a
+        full rebuild inside the request.  Measured on the live console (2026-09-21): the three
+        list projections take 15-18s to rebuild across 27 engagements, and their TTLs are
+        10-15s -- so the console stalled on a rebuild almost every time a page opened.
+        """
+
+        with self._lock:
+            cached = self._keyed.get(key)
+            if cached is None:
+                return None, False
+            fresh = time.monotonic() - cached[0] <= self._max_age_seconds
+            return cached[1], fresh
+
+    def serve(self, key: str, build: Any) -> Any:
+        """Return the cached view; refresh it behind the request when it has gone stale.
+
+        A stale view is served immediately and one background refresh is started for that key.
+        The first-ever call (nothing cached) still builds in-request, because there is nothing
+        to serve.
+        """
+
+        value, fresh = self.get_with_freshness(key)
+        if value is not None and fresh:
+            return value
+        if value is not None:
+            self._refresh_in_background(key, build)
+            return value
+        built = build()
+        self.set(key, built)
+        return built
+
+    def _refresh_in_background(self, key: str, build: Any) -> None:
+        with self._refresh_lock:
+            if key in self._refreshing:
+                return
+            self._refreshing.add(key)
+
+        def _run() -> None:
+            try:
+                self.set(key, build())
+            except Exception as exc:  # noqa: BLE001 - a failed refresh keeps the stale value
+                print(f"[view-cache] refresh {key[:40]}: {type(exc).__name__}: {exc}", flush=True)
+            finally:
+                with self._refresh_lock:
+                    self._refreshing.discard(key)
+
+        threading.Thread(target=_run, name=f"view-refresh:{key[:24]}", daemon=True).start()
 
     def set(self, key: str, value: Any, *, prune_to: int = 32) -> None:
         with self._lock:

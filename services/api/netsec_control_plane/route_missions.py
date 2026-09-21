@@ -82,27 +82,27 @@ def register_missions_routes(
         # mutations still invalidate the cache explicitly; the remainder is
         # bounded by the cache's own max age.
         cache_key = f"missions:{owner or 'system'}"
-        cached = missions_view_cache.get(cache_key)
-        if cached is not None:
-            return cached
-        projection_started = time.monotonic()
-        records = active_store.list_engagements(owner_user_id=owner)
+        def _build_mission_list() -> MissionListResponse:
+            projection_started = time.monotonic()
+            records = active_store.list_engagements(owner_user_id=owner)
 
-        def _visible_missions(record: Any) -> tuple[Any, ...]:
-            return _visible_mission_list(record.engagement_id)
+            def _visible_missions(record: Any) -> tuple[Any, ...]:
+                return _visible_mission_list(record.engagement_id)
 
-        per_engagement = engagement_fanout_map(_visible_missions, records)
-        missions = tuple(mission for group in per_engagement for mission in group)
-        result = MissionListResponse(
-            missions=tuple(sorted(missions, key=lambda item: (item.updated_at, item.created_at), reverse=True))
-        )
-        missions_view_cache.set(cache_key, result)
-        time_list_projection(
-            "missions",
-            projection_started,
-            detail=f"engagements={len(records)} missions={len(result.missions)}",
-        )
-        return result
+            per_engagement = engagement_fanout_map(_visible_missions, records)
+            missions = tuple(mission for group in per_engagement for mission in group)
+            result = MissionListResponse(
+                missions=tuple(sorted(missions, key=lambda item: (item.updated_at, item.created_at), reverse=True))
+            )
+            time_list_projection(
+                "missions",
+                projection_started,
+                detail=f"engagements={len(records)} missions={len(result.missions)}",
+            )
+            return result
+
+        # Same reading as /engagements: ~16s across 27 projects, polled by the console.
+        return missions_view_cache.serve(cache_key, _build_mission_list)
     @app.get("/engagements/{engagement_id}/missions", response_model=MissionListResponse)
     def list_engagement_missions(engagement_id: str) -> MissionListResponse:
         def _visible_mission_list_for_engagement():

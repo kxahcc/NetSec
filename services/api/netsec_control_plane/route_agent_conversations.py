@@ -34,38 +34,39 @@ def register_agent_conversations_routes(
         # rebuild cost was paid continuously.  Archive/branch/restore
         # mutations invalidate this cache explicitly.
         cache_key = f"conversations:{owner or 'system'}"
-        if not include_archived:
-            cached = conversations_view_cache.get(cache_key)
-            if cached is not None:
-                return cached
-        projection_started = time.monotonic()
-        records = active_store.list_engagements(owner_user_id=owner)
+        def _build_conversation_list() -> AgentConversationListResponse:
+            projection_started = time.monotonic()
+            records = active_store.list_engagements(owner_user_id=owner)
 
-        def _conversation_summaries(record: Any) -> tuple[Any, ...]:
-            return build_agent_conversation_summaries_from_projection(
-                projection=current_mission_projection(record.engagement_id),
-                include_archived=include_archived,
-            )
+            def _conversation_summaries(record: Any) -> tuple[Any, ...]:
+                return build_agent_conversation_summaries_from_projection(
+                    projection=current_mission_projection(record.engagement_id),
+                    include_archived=include_archived,
+                )
 
-        per_engagement = engagement_fanout_map(_conversation_summaries, records)
-        conversations = [item for group in per_engagement for item in group]
-        result = AgentConversationListResponse(
-            conversations=tuple(
-                sorted(
-                    conversations,
-                    key=lambda item: (item.updated_at, item.created_at),
-                    reverse=True,
+            per_engagement = engagement_fanout_map(_conversation_summaries, records)
+            conversations = [item for group in per_engagement for item in group]
+            result = AgentConversationListResponse(
+                conversations=tuple(
+                    sorted(
+                        conversations,
+                        key=lambda item: (item.updated_at, item.created_at),
+                        reverse=True,
+                    )
                 )
             )
-        )
-        if not include_archived:
-            conversations_view_cache.set(cache_key, result)
-        time_list_projection(
-            "agent_conversations",
-            projection_started,
-            detail=f"engagements={len(records)} conversations={len(result.conversations)}",
-        )
-        return result
+            time_list_projection(
+                "agent_conversations",
+                projection_started,
+                detail=f"engagements={len(records)} conversations={len(result.conversations)}",
+            )
+            return result
+
+        # Same reading as /engagements: ~15s across 27 projects, polled by the sidebar.  The
+        # archived variant stays uncached (it is not on the polling path).
+        if include_archived:
+            return _build_conversation_list()
+        return conversations_view_cache.serve(cache_key, _build_conversation_list)
     @app.get(
         "/engagements/{engagement_id}/agent-conversations",
         response_model=AgentConversationListResponse,

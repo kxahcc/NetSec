@@ -539,42 +539,44 @@ def register_engagement_misc_routes(
         # (~25s) and stalled the whole console. Project create/delete still
         # invalidate the cache explicitly.
         cache_key = f"engagements:{owner or 'system'}"
-        cached = engagements_view_cache.get(cache_key)
-        if cached is not None:
-            return cached
-        projection_started = time.monotonic()
-        try:
-            model_provider = active_model_config_store.get_role_status("host_pentest")
-        except ValueError:
-            model_provider = None
-        records = active_store.list_engagements(owner_user_id=owner)
+        def _build_engagement_list() -> EngagementListResponse:
+            projection_started = time.monotonic()
+            try:
+                model_provider = active_model_config_store.get_role_status("host_pentest")
+            except ValueError:
+                model_provider = None
+            records = active_store.list_engagements(owner_user_id=owner)
 
-        def _build_engagement_summary(record: Any) -> EngagementSummary:
-            return _engagement_summary(
-                record,
-                assets=active_store.list_assets(record.engagement_id),
-                assessment=active_store.get_web_assessment(record.engagement_id),
-                host_runs=active_store.list_host_runs(record.engagement_id),
-                model_provider=model_provider,
-                events=active_store.list_recent_events(record.engagement_id, limit=200),  # summary-only window
-                lifecycle_events=active_store.list_recent_events(
-                    record.engagement_id, limit=40, event_type_prefix="engagement."
-                ),
-                usage_ledger=active_store.list_model_usage(record.engagement_id),
-                # The scheduler's switch travels with the row it already reads, so one poll
-                # costs one list call instead of one list call plus one projection per project.
-                worker_pool=_engagement_worker_pool_switch(record, active_store=active_store),
+            def _build_engagement_summary(record: Any) -> EngagementSummary:
+                return _engagement_summary(
+                    record,
+                    assets=active_store.list_assets(record.engagement_id),
+                    assessment=active_store.get_web_assessment(record.engagement_id),
+                    host_runs=active_store.list_host_runs(record.engagement_id),
+                    model_provider=model_provider,
+                    events=active_store.list_recent_events(record.engagement_id, limit=200),  # summary-only window
+                    lifecycle_events=active_store.list_recent_events(
+                        record.engagement_id, limit=40, event_type_prefix="engagement."
+                    ),
+                    usage_ledger=active_store.list_model_usage(record.engagement_id),
+                    # The scheduler's switch travels with the row it already reads, so one poll
+                    # costs one list call instead of one list call plus one projection per project.
+                    worker_pool=_engagement_worker_pool_switch(record, active_store=active_store),
+                )
+
+            summaries = engagement_fanout_map(_build_engagement_summary, records)
+            result = EngagementListResponse(engagements=summaries)
+            time_list_projection(
+                "engagements",
+                projection_started,
+                detail=f"engagements={len(summaries)}",
             )
+            return result
 
-        summaries = engagement_fanout_map(_build_engagement_summary, records)
-        result = EngagementListResponse(engagements=summaries)
-        engagements_view_cache.set(cache_key, result)
-        time_list_projection(
-            "engagements",
-            projection_started,
-            detail=f"engagements={len(summaries)}",
-        )
-        return result
+        # Stale-while-revalidate: rebuilding this projection across every project takes 15-18s
+        # and the console polls it, so a rebuild *inside* the request is the page stall the
+        # operator sees.  A stale view is served at once and refreshed behind the request.
+        return engagements_view_cache.serve(cache_key, _build_engagement_list)
     @app.post("/engagements", response_model=EngagementResponse)
     def create_engagement(request: Request, body: EngagementCreateRequest) -> EngagementResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
