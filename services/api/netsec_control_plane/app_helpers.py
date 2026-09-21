@@ -12172,7 +12172,7 @@ def _runtime_dispatch_result_next_action(result: AgentRuntimeDispatchTaskResult)
         return result.context_recommended_actions[0]
     metadata_updates = result.metadata.get("suggested_profile_updates") if isinstance(result.metadata, dict) else None
     if isinstance(metadata_updates, dict) and metadata_updates:
-        return "Review suggested profile updates and retry or fork the runtime task."
+        return "review_profile_updates_then_retry"
     if result.blockers:
         return result.blockers[0]
     return result.summary[:180]

@@ -113,6 +113,9 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   gate_timed_out_alternative_needed: "task.next.gateTimedOutAlternativeNeeded",
   run_released_host_node: "task.next.runReleasedHostNode",
   review_pending_action: "task.next.reviewPendingAction",
+  // The cockpit's own two steps when nothing else names one.
+  continue_or_fork_paused_session: "task.next.continueOrForkPausedSession",
+  review_profile_updates_then_retry: "task.next.reviewProfileUpdatesThenRetry",
   inspect_host_graph_handler: "task.next.inspectHostGraphHandler",
   use_agent_worker_or_diagnostics: "task.next.useAgentWorkerOrDiagnostics",
   run_reflection_for_hypotheses: "task.next.runReflectionForHypotheses",

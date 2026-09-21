@@ -2597,22 +2597,30 @@ def _runtime_session_cockpit_next_action(
     worker_pool_status: AgentRuntimeWorkerPoolStatusResponse,
     action_candidates: tuple[AgentActionCandidate, ...],
 ) -> str:
+    """What the cockpit tells the operator to do next, as a code the console phrases.
+
+    This helper used to compose the sentence itself, and one of its branches pasted the model's
+    own action text after "Review Action Queue item <id>:".  The console cannot tell a platform
+    sentence from the model's words in this field, so it guessed; the platform publishes codes
+    now, and the model's words stay where they belong -- on the action item the phrase points at.
+    """
+
     if session.status == "paused":
-        return "Continue the session when the operator is ready, or fork it to explore an alternate path."
+        return "continue_or_fork_paused_session"
     awaiting = next(
         (action for action in action_candidates if action.status is AgentActionCandidateStatus.AWAITING_USER),
         None,
     )
     if awaiting is not None:
-        return f"Review Action Queue item {awaiting.action_id}: {awaiting.operator_action}"
+        return f"review_pending_action:{awaiting.action_id}"
     if latest_turn is not None and latest_turn.next_action:
         return latest_turn.next_action
     if focus_task.next_action:
         return focus_task.next_action
     if focus_task.status in {"ready", "planned"}:
-        return "Load the Agent execution envelope, then let a worker-pool runner or manual tick execute the focus task."
+        return "tick_pool_after_materialize"
     if focus_task.status == "running":
-        return "Monitor runner heartbeat and tool-loop turn history until the active lease reports progress."
+        return "inspect_leases_and_heartbeat"
     return worker_pool_status.next_action
 
 def _compact_conversation_memory_for_prompt(memory: Any) -> list[dict[str, Any]]:

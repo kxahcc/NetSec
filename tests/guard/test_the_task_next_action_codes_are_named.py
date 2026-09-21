@@ -83,8 +83,6 @@ STILL_NARRATING = frozenset(
     {
         "_default_next_action",
         "_runtime_dispatch_next_action",
-        "_runtime_dispatch_result_next_action",
-        "_runtime_session_cockpit_next_action",
     }
 )
 #: The shape a platform-authored value has: a lowercase identifier, never a sentence.  A code may
@@ -410,3 +408,147 @@ def test_the_guard_is_not_vacuous() -> None:
     assert "continue_current_phase" in _named_codes()
     # ...and the prose detector really does flag the shape this replaced.
     assert PROSE.search("Schedule this task when dependencies, scope and budget are ready.")
+
+#: The sentences the field still receives through ``_localized(envelope, zh, en)``.
+#:
+#: Those sites hand the call to ``next_action``, so the call site shows a name and the sentence
+#: hides inside it -- the reason a scan for prose literals reported this field clean while a
+#: quarter of its writers still narrated.  The set is closed in both directions: a new sentence
+#: fails, and a sentence that stops being written must be deleted, so converting a site is
+#: visible in this file.
+RUN_LANGUAGE_NEXT_ACTIONS = frozenset(
+    {
+        "Approve a higher run budget in the conversation, or close the run with a report from current findings.",
+        "Approve or reject the pending tool action in the Agent conversation.",
+        "Ask the model for an explicit verdict on those refs (reading the evidence first), then decide promotion.",
+        "Attach bounded probe tool evidence and attempted alternatives per refuted channel, or state the next tool/params/session/method change for unresolved channels, then retry.",
+        "Bind exact callback/readback/before-after evidence, then ask Evidence Judge to re-evaluate.",
+        "Bind exact output/callback/readback/template evidence, then ask Evidence Judge to re-evaluate.",
+        "Continue the Host proof-loop and emit structured proof refs only after target-bound evidence is available.",
+        "Continue the LLM tool loop with compact observations.",
+        "Emit a verdict for every channel: confirmed (proof ref + bound evidence), refuted (refuted_refs + negative evidence), or downgrade_to_evidence_only:<channel-id>:reason=<why>; do not skip any channel.",
+        "Emit l3_candidate_refs (with bound evidence), refuted_refs (negative evidence), or channel_verdicts (accepted/refuted/unresolved + repair plan) for every registered channel; do not skip any.",
+        "Emit one judgement per pending channel: channel_id (or channel), class, status (accepted/needs_evidence/refuted/inconclusive), evidence (target-bound ids), and one reason. When the evidence is thin, say needs_evidence and name what is missing.",
+        "Emit one work_order per handed-off channel naming the validation tool and required mode.",
+        "Emit only the attack_paths JSON contract (path_id/title/chain/validation_sequence).",
+        "Emit only the validation_results JSON contract (verdict/evidence_ref_ids).",
+        "Enter steering guidance in the conversation and continue; it will be included in the next Worker context.",
+        "Later nodes continue from the bootstrapped candidate assets.",
+        "Later nodes continue validation from the recorded candidate findings without operator intervention.",
+        "Later nodes continue validation from the registered attack channels without operator intervention.",
+        "Later nodes may continue validation from the recorded surface facts and candidate findings.",
+        "Later nodes may supplement ownership conclusions when evidence is sufficient.",
+        "Narrow the task context or explicitly raise the role's per-task token budget before retrying.",
+        "Narrow the task context or raise the per-task budget before retrying.",
+        "Narrow the tool scope, use shorter timeouts, or split the work into smaller tasks before continuing.",
+        "Node completed as degraded; proceed to evidence judge and reporting. Unproven L4/L5 items are recorded truthfully in the report.",
+        "Raise this project's budget and continue the session, or narrow the work.",
+        "Reflect with Knowledge/Skill context and emit bounded Host hypotheses/work orders.",
+        "Reflect with L3 evidence, Knowledge/Skill context and emit explicit PoC/tool/helper strategy refs.",
+        "Regenerate and emit eval_report (verdict/evidence_refs/threshold_met/repair_hint).",
+        "Rename skill_draft.name with the distilled- prefix and retry.",
+        "Respawn a more focused subagent or raise its TTL budget to continue.",
+        "Retry the Distiller with evidence/tool/checkpoint refs and emit the Skill output contract.",
+        "Retry the independent review with explicit evidence trace, redaction and generalization checks.",
+        "Review the mode_change_request rationale and scope; approve to switch manual_review/open_mode and continue, or reject so the Agent uses a lower-risk alternative.",
+        "Review the model output format or raise the output budget before retrying.",
+        "Review the recorded tool observations and failure cause; adjust steering and continue, raise the task turn budget, or create a focused retry branch.",
+        "Review the renewed tool gate or retry after restoring the durable task state.",
+        "Route to Host repair reflection with the Evidence Judge downgrade/needs-evidence feedback and bind exact target-side evidence before retrying promotion.",
+        "The Agent automatically continues this node with existing observations.",
+        "The next claim retries with a contract-correction instruction; escalation happens when the **same failure repeats** (no progress) or the backstop of {} attempts / the total turn budget is reached.",
+        "The next segment disables tools and only emits the node output contract.",
+        "The task is woken automatically when a message arrives; the Agent will process its inbox and continue.",
+        "refuted must cite a bounded probe tool evidence_ref plus attempted_alternatives; unresolved must carry repair_actions.",
+        "{}",
+    }
+)
+
+
+def _english_arm(node: ast.AST) -> str:
+    """The English arm of ``_localized(envelope, zh, en)``, with ``{}`` for each interpolation."""
+
+    if not isinstance(node, ast.Call) or not ast.unparse(node.func).endswith("_localized"):
+        return ""
+    english = (
+        node.args[2]
+        if len(node.args) >= 3
+        else next((item.value for item in node.keywords if item.arg == "en"), None)
+    )
+    if english is None:
+        return ""
+    text = ""
+    for part in getattr(english, "values", [english]):
+        if isinstance(part, ast.Constant) and isinstance(part.value, str):
+            text += part.value
+        else:
+            text += "{}"
+    return " ".join(text.split())
+
+
+def _run_language_sentences(path: Path) -> set[str]:
+    """Every sentence this file hands to the field through ``_localized``."""
+
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    arms_by_name: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        arm = _english_arm(node.value)
+        if not arm:
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                arms_by_name.setdefault(target.id, set()).add(arm)
+
+    sentences: set[str] = set()
+    for node in ast.walk(tree):
+        value: ast.AST | None = None
+        if isinstance(node, ast.keyword) and node.arg == FIELD:
+            value = node.value
+        elif isinstance(node, ast.Dict):
+            value = next(
+                (
+                    item
+                    for key, item in zip(node.keys, node.values)
+                    if isinstance(key, ast.Constant) and key.value == FIELD
+                ),
+                None,
+            )
+        elif isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Attribute) and target.attr == FIELD for target in node.targets
+        ):
+            value = node.value
+        if value is None:
+            continue
+        arm = _english_arm(value)
+        if arm:
+            sentences.add(arm)
+        elif isinstance(value, ast.Name) and value.id in arms_by_name:
+            sentences |= arms_by_name[value.id]
+    return sentences
+
+
+def test_no_new_run_language_sentence_reaches_the_field() -> None:
+    """A platform sentence in the run's own language is still a sentence the console must read.
+
+    The console cannot tell it apart from the model's own next step, so it either guesses (the
+    substring table this work is removing) or shows English under a Chinese heading.  Publishing
+    a code is what lets the console say the words in the operator's language; the sentences below
+    are the sites that have not been converted yet, and the list can only shrink.
+    """
+
+    found: set[str] = set()
+    for path in _producer_files():
+        found |= _run_language_sentences(path)
+    assert len(RUN_LANGUAGE_NEXT_ACTIONS) >= 20, "the recorded set is empty; the guard is vacuous"
+    unexpected = sorted(found - RUN_LANGUAGE_NEXT_ACTIONS)
+    assert unexpected == [], (
+        "these sentences reach a task's next step through _localized; publish a code instead: "
+        + " | ".join(unexpected)
+    )
+    cleared = sorted(RUN_LANGUAGE_NEXT_ACTIONS - found)
+    assert cleared == [], (
+        "these sentences are no longer written, so drop them from RUN_LANGUAGE_NEXT_ACTIONS: "
+        + " | ".join(cleared)
+    )
