@@ -610,7 +610,12 @@ def test_entering_a_disposal_lane_happens_once() -> None:
         def select_targets(self, engagement_id, asset_ids, *, actor_id="", reason=""):  # noqa: ANN001, ANN202, ARG002
             self.selected.append(tuple(asset_ids))
 
-    state = NetSecAgentGlobalState(engagement_id="eng-lane-1", approved_asset_ids=("asset-1",))
+    # The run's own readiness reading is what says this target may enter the lane.
+    state = NetSecAgentGlobalState(
+        engagement_id="eng-lane-1",
+        approved_asset_ids=("asset-1",),
+        metadata={"stage2_ready_asset_ids": ["asset-1"]},
+    )
     calls: list[tuple[str, ...]] = []
 
     def handoff(asset_ids, actor, reason):  # noqa: ANN001, ANN202, ARG002
@@ -666,6 +671,21 @@ def test_entering_a_disposal_lane_happens_once() -> None:
         handoff_fn=broken_handoff,
     )
     assert failure == "host_lane_handoff_failed:RuntimeError"
+
+    # An approved asset with no readiness reading of any kind must not enter the lane:
+    # the deleted "otherwise every approved asset" fallback must not come back.
+    _, failure = _ensure_host_lane_run(
+        store=_Store(),
+        engagement_id="eng-lane-1",
+        state=NetSecAgentGlobalState(
+            engagement_id="eng-lane-1", approved_asset_ids=("asset-2",)
+        ),
+        actor="operator",
+        reason="lane entry",
+        handoff_fn=handoff,
+    )
+    assert failure == "host_lane_no_eligible_target"
+    assert calls == [("asset-1",)], "a target with no readiness reading entered the lane"
 
 
 def test_the_close_gate_reads_only_the_mission_that_is_asking() -> None:

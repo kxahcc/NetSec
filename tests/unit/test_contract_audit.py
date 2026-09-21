@@ -162,7 +162,10 @@ def test_deterministic_handoff_fails_closed_on_empty_run_list() -> None:
     # The fail-closed behaviour moved into the lane-entry helper, which names the
     # reason it could not start a run instead of returning an empty tuple.
     assert 'host_lane_handoff_returned_no_runs' in bridge
-    assert 'return (), "host_lane_handoff_unavailable"' in bridge
+    assert '_gap("host_lane_handoff_unavailable")' in bridge
+    # Every failing path hands its token back through one seam; a silent empty tuple
+    # would be the shape this test exists to forbid.
+    assert "return (), token" in bridge
 
 
 def test_deterministic_handoff_writes_host_run_ids_to_state_patch() -> None:
