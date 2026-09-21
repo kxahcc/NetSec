@@ -2,6 +2,10 @@ import type { ConversationTurnView } from "./agent-conversation-turns";
 import { FLOW_RECOMMENDATION_KEYS } from "../product/flow-messages";
 import { HOST_NEXT_ACTION_KEYS } from "../product/host-node-actions";
 import { SESSION_CONTROL_REASON_LABELS } from "../product/run-vocabulary";
+import {
+  LEGACY_NEXT_ACTION_SENTENCE_KEYS,
+  NEXT_ACTION_SENTENCE_KEYS,
+} from "../product/next-action-sentences";
 import { TASK_NEXT_ACTION_CODE_KEYS } from "../product/task-messages";
 import { formatTimestamp } from "../product/time-format";
 
@@ -592,8 +596,13 @@ export function decisionSpaceLabel(value: string, L: (keyOrZh: string, params?: 
 }
 
 export function nextActionLabel(value: string, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
-  // Code -> phrase key.  Two producers publish codes into this one field: the project flow and
-  // the task records (ledger C.150 domains D1); every next-action renderer reads them here.
+  // Three kinds of value reach this field, and each is read one way and only one way:
+  //   * a code a platform producer publishes (the project flow, the task records, the Host
+  //     nodes, the operator's own session control, the dispatch decisions);
+  //   * a sentence a run's own writer put there -- the worker and node contract feedback, which
+  //     the console says in the reader's language from the closed table below, because the
+  //     *model* also reads this field back (the worker prompt carries a `Next action:` line);
+  //   * anything else, which is the model's own next step or an older record, shown as it stands.
   const codeKeys: Record<string, string> = {
     ...FLOW_RECOMMENDATION_KEYS,
     ...TASK_NEXT_ACTION_CODE_KEYS,
@@ -611,149 +620,22 @@ export function nextActionLabel(value: string, L: (keyOrZh: string, params?: Rec
     ...Object.fromEntries(Object.entries(codeKeys).map(([code, key]) => [code, L(key)])),
   };
   if (labels[value]) return labels[value];
-  // A code may carry a fact its words need, written after a colon the way the flow's blockers
-  // do (`monitor_host_run:host_run_x`): the head picks the phrase, the tail is the value.
+  // A code may carry a fact its words need, written after a colon the way the flow's blockers do
+  // (`monitor_host_run:host_run_x`): the head picks the phrase, the tail is the value.
   const [head, ...detail] = String(value || "").split(":");
   const headKey = codeKeys[head];
   if (detail.length && headKey) {
     const rest = detail.join(":").trim();
     return rest ? L(headKey, { value1: rest }) : L(headKey);
   }
-  const normalized = cleanText(value).toLowerCase();
-  if (normalized.includes("wait for passive discovery") && normalized.includes("ownership analysis")) {
-    return L("conversation.stage1.waitDiscovery");
-  }
-  if (normalized.includes("run passive discovery") && normalized.includes("ownership analysis")) {
-    return L("conversation.stage1.runDiscovery");
-  }
-  if (normalized.includes("normalize discovered assets")) {
-    return L("conversation.stage1.normalizeDiscovery");
-  }
-  if (normalized.includes("review candidate ownership") && normalized.includes("discovered asset")) {
-    return L("conversation.stage1.reviewAssets");
-  }
-  if (normalized.includes("assess approved web/api targets") && normalized.includes("calibrate coverage")) {
-    return L("conversation.stage1.assessWeb");
-  }
-  if (normalized.includes("review the stage 1 coverage summary")) {
-    return L("conversation.stage1.reviewSummary");
-  }
-  if (normalized.includes("review the stage 1 summary") && normalized.includes("eligible targets")) {
-    return L("conversation.stage1.selectHandoffTargets");
-  }
-  if (normalized.includes("stage 1 is complete") && normalized.includes("no current target")) {
-    return L("conversation.stage1.completedWithoutHandoff");
-  }
-  if (normalized.includes("resolve every discovered candidate asset")) {
-    return L("conversation.stage1.resolveCandidates");
-  }
-  if (
-    normalized.includes("stage 1 failure summary") ||
-    normalized.includes("no usable stage 1 observation")
-  ) {
-    return L("conversation.stage1.resolveBlocker");
-  }
-  if (normalized.includes("ownership/risk") || normalized.includes("approve in-scope assets")) {
-    return L("generated.reviewOwnershipAndRiskFlagsThenApproveInScopeAssets");
-  }
-  // Stage-1 hands over to target selection with a model-authored sentence; with
-  // no rule it fell through to the raw English text in an otherwise Chinese UI.
-  if (normalized.includes("web security candidates") && normalized.includes("skills")) {
-    return L("generated.reviewWebSecurityCandidatesAndSelectSkills");
-  }
-  if (normalized.includes("proof-loop") && normalized.includes("task")) {
-    return L("generated.materializeAndAdvanceRecoverableHostProofLoopTasks");
-  }
-  if (normalized.includes("start prepared host runs")) {
-    return L("generated.theHostMissionIsScheduledAndWillBeActivatedAutomaticallyByThe");
-  }
-  if (normalized.includes("keep prepared host missions scheduled")) {
-    return L("generated.theHostMissionIsScheduledAndWillBeActivatedAutomaticallyByThe");
-  }
-  if (normalized.includes("inspect worker logs/configuration")) {
-    return L("generated.inspectHostAgentRecoveryState");
-  }
-  if (normalized.includes("host l2 agent") && normalized.includes("work_order_refs")) {
-    return L("generated.generateVulnerabilityHypotheses");
-  }
-  if (normalized.includes("review the runtime report") && normalized.includes("retry")) {
-    return L("generated.reviewBlockerAndRepair");
-  }
-  if (normalized.includes("open evidence explorer") && normalized.includes("target-bound proof")) {
-    return L("agent.repair.collectTargetEvidence");
-  }
-  if (normalized.includes("retry requested from agent action")) {
-    return L("agent.action.retry.sourceSuperseded");
-  }
-  if (normalized.includes("continue runtime session after agent action") && normalized.includes("retry task")) {
-    return L("agent.action.retry.sessionContinued");
-  }
-  if (normalized.includes("monitor host runs")) {
-    return L("generated.monitorHostRunsAuditEventsAndTargetBoundEvidence");
-  }
-  if (normalized.includes("configure the model provider")) {
-    return L("generated.configureTheModelProviderAndApiKeyBeforeRealHostAgentExecution");
-  }
-  // The operator's own session-control sentences used to be guessed back here; the console
-  // sends codes now (`product/run-vocabulary.ts`), which the shared table above phrases.
-  // Platform-authored loop bookkeeping (not model output): the control plane
-  // writes this sentence on every tool-loop turn, so the console renders the
-  // localized form instead of the raw English payload.
-  if (normalized.includes("continue the llm tool loop")) {
-    return L("generated.platformNextActionLlmToolLoop");
-  }
-  if (normalized.includes("continue the session") && normalized.includes("operator")) {
-    return L("generated.continueTheCurrentSessionWhenReadyOrForkItToExploreAn");
-  }
-  // ("continue to L1 service recheck …" used to be guessed here; the control plane publishes
-  // `continue_from_l1_service_recheck`, which the shared table above already phrases.)
-  if (
-    normalized.includes("host runtime is active") ||
-    normalized.includes("follow the materialized langgraph node tasks") ||
-    normalized.includes("approve the host runtime start request")
-  ) {
-    return L("conversation.runtime.hostActiveFollowGraph");
-  }
-  if (
-    normalized.includes("continue host stage node") ||
-    normalized.includes("run this graph-released host node")
-  ) {
-    return L("conversation.runtime.continueHostNode");
-  }
-  if (normalized.includes("keep this node planned until prerequisite host stage facts")) {
-    return L("conversation.runtime.hostWaitingPrerequisite");
-  }
-  if (normalized.includes("re-read the worker report") && normalized.includes("same task/asset/host-run")) {
-    return L("agent.repair.recheckSameHostTask");
-  }
-  // The control plane writes operator-facing recovery/repair guidance in
-  // English and appends runtime facts ("Worker reported: ...", "Suggested next
-  // action: ...") to the same string.  The console shows those runtime facts in
-  // their own fields, so each rule below matches the stable guidance prefix and
-  // returns the localized operator instruction instead of the raw sentence.
-  for (const [needle, key] of PLATFORM_RECOVERY_RULES) {
-    if (normalized.includes(needle)) return L(key);
-  }
-  if (normalized.includes("review report, recovery branches and skill draft candidates")) {
-    return L("runtime.recovery.reportReview");
-  }
-  if (normalized.includes("execute host pentest stage through tool runtime")) {
-    return L("conversation.runtime.continueHostNode");
-  }
-  if (normalized.includes("use supervisor judgement") || normalized.includes("use supervisor judgment")) {
-    return L("conversation.runtime.supervisorRoute");
-  }
-  if (normalized.includes("proof-loop") && normalized.includes("bounded context")) {
-    return L("conversation.runtime.continueHostNode");
-  }
-  // Fallback: internal protocol sentences are English-only bookkeeping.  Rather
-  // than leaking them into a Chinese console, degrade to a neutral localized
-  // instruction and keep the raw value for the audit/details views.
-  const text = cleanText(value);
-  if (text && !/[\u4e00-\u9fff]/.test(text) && /[a-z]{3,}\s+[a-z]{3,}/i.test(text)) {
-    return L("conversation.runtime.generic");
-  }
-  return text;
+  // Whole values only.  Substring rules used to rewrite the model's own next step whenever it
+  // contained a fragment of a platform sentence, and a sentence the table did not know reached
+  // the operator as a generic line saying something nobody decided.
+  const normalized = cleanText(String(value || "")).trim().toLowerCase().replace(/\s+/g, " ");
+  const sentenceKey =
+    NEXT_ACTION_SENTENCE_KEYS[normalized] || LEGACY_NEXT_ACTION_SENTENCE_KEYS[normalized];
+  if (sentenceKey) return L(sentenceKey);
+  return cleanText(value);
 }
 
 /**
@@ -793,40 +675,6 @@ export function platformSummaryLabel(
   }
   return text;
 }
-
-const PLATFORM_RECOVERY_RULES: Array<[string, string]> = [
-  ["check the selected role model route", "runtime.recovery.modelRoute"],
-  ["retry the same runtime task or fork a new task from the runtime board", "runtime.recovery.runtimeRetry"],
-  [
-    "the control plane did not finish task context assembly",
-    "runtime.recovery.contextAssembly",
-  ],
-  ["inspect the compact execution envelope", "runtime.recovery.promptAssembly"],
-  ["inspect the approved tool gate", "runtime.recovery.approvedToolReplay"],
-  ["inspect the provider response contract", "runtime.recovery.modelResponse"],
-  ["open host run/recovery details", "runtime.recovery.hostRuntime"],
-  [
-    "repair or configure the local kali/tool/runtime dependency",
-    "runtime.recovery.localEnvironment",
-  ],
-  [
-    "repair model provider, api key, route or token budget settings",
-    "runtime.recovery.modelProvider",
-  ],
-  ["review active quotas, scheduler capacity", "runtime.recovery.quotaCapacity"],
-  ["review asset ownership, scope snapshot", "runtime.recovery.scopePolicy"],
-  ["make the requested operator decision", "runtime.recovery.operatorGate"],
-  ["update or reload knowledge/skill sources", "runtime.recovery.knowledgeSkill"],
-  ["open evidence explorer and the worker report", "runtime.recovery.evidenceGap"],
-  [
-    "the platform already auto-corrected the worker output contract",
-    "runtime.recovery.outputContract",
-  ],
-  [
-    "review the runtime report and choose retry, fork, or manual completion",
-    "runtime.recovery.runtimeReport",
-  ],
-];
 
 export function runtimeTaskTitleLabel(value: string | null | undefined, L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string): string {
   const raw = cleanText(value || "");

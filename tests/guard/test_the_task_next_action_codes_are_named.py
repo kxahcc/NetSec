@@ -528,6 +528,47 @@ def _run_language_sentences(path: Path) -> set[str]:
     return sentences
 
 
+#: The console's own table for those sentences, which is what says them to the operator.
+SENTENCE_TABLE = REPO_ROOT / "apps" / "web" / "src" / "product" / "next-action-sentences.ts"
+#: A value built entirely from interpolations has no words to phrase.
+NO_WORDS = "{}"
+
+
+def _console_sentence_keys() -> set[str]:
+    source = SENTENCE_TABLE.read_text(encoding="utf-8")
+    # Only the first export: the second one holds the sentences older runs recorded, which no
+    # producer writes any more -- reading it here would make every one of them look stale.
+    source = source[: source.index("LEGACY_NEXT_ACTION_SENTENCE_KEYS")]
+    return {
+        match.group(1).replace('\\"', '"')
+        for match in re.finditer(r'^\s*"((?:\\.|[^"\\])+)"\s*:', source, re.M)
+    }
+
+
+def test_every_run_language_sentence_has_a_console_phrase() -> None:
+    """The producers keep their sentence (the model reads the field back); the console owes the
+    operator the words.  A sentence with no phrase would be shown as raw English under a Chinese
+    heading, which is the thing this whole line of work is removing."""
+
+    found = {
+        " ".join(sentence.split()).lower()
+        for path in _producer_files()
+        for sentence in _run_language_sentences(path)
+        if sentence.strip() != NO_WORDS
+    }
+    table = _console_sentence_keys()
+    assert len(table) >= 30, f"read only {len(table)} sentence(s) from the console table"
+    missing = sorted(found - table)
+    assert missing == [], (
+        "these sentences reach the operator with no phrase in the console's table: "
+        + " | ".join(missing)
+    )
+    stale = sorted(table - found)
+    assert stale == [], (
+        "the console's table names sentences no producer writes any more: " + " | ".join(stale)
+    )
+
+
 def test_no_new_run_language_sentence_reaches_the_field() -> None:
     """A platform sentence in the run's own language is still a sentence the console must read.
 
