@@ -98,6 +98,8 @@ export type SettingsPageProps = {
   riskModeLabel: (mode?: string | null) => string;
   engagementForm: RuntimeFormWithRisk;
   setEngagementForm: Dispatch<SetStateAction<any>>;
+  /** The engagement whose deployment readiness the settings page shows. */
+  currentEngagementId: string;
   intakeForm: RuntimeFormWithRisk;
   setIntakeForm: Dispatch<SetStateAction<any>>;
   mcpConnectorConfig: MCPConnectorConfigResponse | null;

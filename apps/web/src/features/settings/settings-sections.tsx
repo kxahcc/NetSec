@@ -52,6 +52,7 @@ import type {
   WorkspaceId,
 } from "./settings-types";
 import { SettingsFormGrid } from "./SettingsFormGrid";
+import { ReadinessCard } from "./ReadinessCard";
 
 export function SettingsSectionTabs({
   L,
@@ -93,6 +94,7 @@ export function ControlPlaneSettings({
   health,
   systemStatus,
   apiBase,
+  currentEngagementId,
   apiBaseDraft,
   setApiBaseDraft,
   saveApiBase,
@@ -111,6 +113,7 @@ export function ControlPlaneSettings({
   | "apiBaseDraft"
   | "setApiBaseDraft"
   | "saveApiBase"
+  | "currentEngagementId"
   | "modelProvider"
   | "knowledgeCatalog"
   | "runAction"
@@ -296,6 +299,7 @@ export function ControlPlaneSettings({
               </ul>
             </div>
           ) : null}
+          <ReadinessCard engagementId={currentEngagementId} L={L} />
         </section>
       </div>
     </Panel>

@@ -169,6 +169,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         riskModeLabel={ctx.riskModeLabel}
         engagementForm={ctx.engagementForm}
         setEngagementForm={ctx.setEngagementForm}
+        currentEngagementId={ctx.currentEngagementId}
         intakeForm={ctx.intakeForm}
         setIntakeForm={ctx.setIntakeForm}
         mcpConnectorConfig={ctx.mcpConnectorConfig}
