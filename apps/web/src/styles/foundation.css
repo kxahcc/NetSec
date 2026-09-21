@@ -1822,6 +1822,12 @@ h3 {
   font-weight: 500;
 }
 
+.report-readings-of {
+  color: #62707c;
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
 /* "Not recorded" is not a zero: the platform did not record this reading, and the two mean
    different things when someone is judging a run. */
 .report-readings-summary-value .is-unrecorded,

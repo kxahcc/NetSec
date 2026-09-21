@@ -245,6 +245,25 @@ function formatMetricValue(key: string, value: MetricValue, L: (key: string) => 
 }
 
 /**
+ * The two counts a curated ratio is made of.
+ *
+ * A rate without its denominator reads as a count -- "读取可解析率 100%" beside "读取成功 4" was
+ * the measured version of that (ledger C.151) -- so the tile carries them.
+ */
+const RATIO_PARTS: Record<string, [string, string]> = {
+  finding_confirmation_ratio: ["confirmed_finding_count", "candidate_finding_count"],
+  artifact_read_resolvable_ratio: ["artifact_read_resolved_count", "artifact_read_count"],
+};
+
+function ratioParts(key: string, values: Metrics): string {
+  const parts = RATIO_PARTS[key];
+  if (!parts) return "";
+  const [numeratorKey, denominatorKey] = parts;
+  if (!(numeratorKey in values) || !(denominatorKey in values)) return "";
+  return `${formatCount(Number(values[numeratorKey]))} / ${formatCount(Number(values[denominatorKey]))}`;
+}
+
+/**
  * A raw reading, as the platform published it.
  *
  * The raw table exists so a support question ("what is this number, and what is it called?")
@@ -381,6 +400,9 @@ export function ReportReadings({
                   <span className="report-readings-label">{L(READING_LABEL_KEYS[key])}</span>
                   <span className="report-readings-value">
                     {key in values ? formatMetricValue(key, values[key], L) : L("readings.notRecorded")}
+                    {key in values && ratioParts(key, values) ? (
+                      <small className="report-readings-of"> · {ratioParts(key, values)}</small>
+                    ) : null}
                   </span>
                 </div>
               ))}
