@@ -12835,6 +12835,19 @@ _report_draft_watermarks: dict[str, str] = {}
 #: draft.  The launch stays idempotent per content watermark instead.
 _report_writer_watermarks: dict[str, str] = {}
 
+#: The three events one graph advance writes by itself, whether or not it changed anything.
+#: The watermark skips exactly these: they moved it on every advance of a run whose facts
+#: were frozen, so the model writer re-ran every couple of minutes (measured on the fourth
+#: acceptance run, 2026-09-21: drafts at 09:48, 09:49, 09:51, 09:53, 09:54, 10:03 and 10:08).
+#: Deliberately narrow: a worker turn or a task update *can* carry news, so those stay in.
+_REPORT_WATERMARK_PLUMBING_EVENTS: frozenset[str] = frozenset(
+    {
+        "agent_framework.graph_run",
+        "agent_framework.service_handler_executed",
+        "agent_runtime.host_stage_node_executed",
+    }
+)
+
 
 def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system", *, runtime) -> None:
     """Auto-maintain report drafts when a stage completes.
@@ -13005,10 +13018,19 @@ def _is_report_maintenance_event(event: Any) -> bool:
     Two families, and both have to be excluded or the gate opens on its own output:
     ``report.*`` (the drafts and their revisions) and the maintenance's own runtime task
     (``agent_runtime.task_created`` carrying ``report_writer: True``).
+
+    A third family turned out to matter: the *plumbing* an advance writes while it moves the
+    graph.  None of it can change what a report says, but each one moved the watermark, so a
+    finished-but-still-advancing run re-ran the writer every couple of minutes -- measured on
+    the fourth acceptance run (2026-09-21), drafts at 09:48, 09:49, 09:51, 09:53, 09:54,
+    10:03 and 10:08 with the run's facts unchanged.  The watermark is supposed to move when
+    the run learns something, not when the scheduler ticks.
     """
 
     event_type = str(getattr(event, "event_type", "") or "")
     if event_type.startswith("report."):
+        return True
+    if event_type in _REPORT_WATERMARK_PLUMBING_EVENTS:
         return True
     payload = getattr(event, "payload", None)
     if not isinstance(payload, Mapping):

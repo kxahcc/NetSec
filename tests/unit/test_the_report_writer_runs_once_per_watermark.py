@@ -100,3 +100,44 @@ def test_a_new_event_lets_the_next_launch_through(monkeypatch) -> None:
     app_module._enqueue_report_writer(engagement, runtime=runtime)
 
     assert len(_ThreadStub.launched) == 2, "a new event did not let the writer run again"
+
+
+def test_scheduler_plumbing_does_not_move_the_watermark(monkeypatch) -> None:
+    """An advance is not news: the writer must not re-run because the graph ticked."""
+
+    engagement = "eng-writer-3"
+    store = _Store()
+    runtime = _Runtime(store)
+    _ThreadStub.launched = []
+    app_module._report_writer_watermarks.pop(engagement, None)
+    monkeypatch.setattr(app_module.threading, "Thread", _ThreadStub)
+
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+    first = len(_ThreadStub.launched)
+    for plumbing in (
+        "agent_framework.graph_run",
+        "agent_framework.service_handler_executed",
+        "agent_runtime.host_stage_node_executed",
+    ):
+        store.events.append(_Event(plumbing, f"ev_{plumbing}"))
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+
+    assert first == 1
+    assert len(_ThreadStub.launched) == 1, (
+        "the writer re-ran because the scheduler ticked, not because the run learned anything"
+    )
+
+
+def test_a_fact_event_still_moves_the_watermark(monkeypatch) -> None:
+    engagement = "eng-writer-4"
+    store = _Store()
+    runtime = _Runtime(store)
+    _ThreadStub.launched = []
+    app_module._report_writer_watermarks.pop(engagement, None)
+    monkeypatch.setattr(app_module.threading, "Thread", _ThreadStub)
+
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+    store.events.append(_Event("agent_runtime.evidence_judgement_recorded", "ev_fact"))
+    app_module._enqueue_report_writer(engagement, runtime=runtime)
+
+    assert len(_ThreadStub.launched) == 2, "a new judged fact did not reach the writer"
