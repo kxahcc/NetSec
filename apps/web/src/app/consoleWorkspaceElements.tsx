@@ -170,6 +170,8 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
         engagementForm={ctx.engagementForm}
         setEngagementForm={ctx.setEngagementForm}
         currentEngagementId={ctx.currentEngagementId}
+        workerPoolServicePreflight={ctx.workerPoolServicePreflight}
+        runWorkerPoolServicePreflight={ctx.runWorkerPoolServicePreflight}
         intakeForm={ctx.intakeForm}
         setIntakeForm={ctx.setIntakeForm}
         mcpConnectorConfig={ctx.mcpConnectorConfig}

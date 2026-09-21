@@ -53,6 +53,7 @@ import type {
 } from "./settings-types";
 import { SettingsFormGrid } from "./SettingsFormGrid";
 import { ReadinessCard } from "./ReadinessCard";
+import { PreflightCard } from "./PreflightCard";
 
 export function SettingsSectionTabs({
   L,
@@ -95,6 +96,8 @@ export function ControlPlaneSettings({
   systemStatus,
   apiBase,
   currentEngagementId,
+  workerPoolServicePreflight,
+  runWorkerPoolServicePreflight,
   apiBaseDraft,
   setApiBaseDraft,
   saveApiBase,
@@ -114,6 +117,8 @@ export function ControlPlaneSettings({
   | "setApiBaseDraft"
   | "saveApiBase"
   | "currentEngagementId"
+  | "workerPoolServicePreflight"
+  | "runWorkerPoolServicePreflight"
   | "modelProvider"
   | "knowledgeCatalog"
   | "runAction"
@@ -300,6 +305,11 @@ export function ControlPlaneSettings({
             </div>
           ) : null}
           <ReadinessCard engagementId={currentEngagementId} L={L} />
+          <PreflightCard
+            result={workerPoolServicePreflight}
+            onRun={() => void runWorkerPoolServicePreflight()}
+            L={L}
+          />
         </section>
       </div>
     </Panel>
