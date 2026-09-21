@@ -494,6 +494,47 @@ class AgentRuntimeMutationResponse(BaseModel):
     snapshot: AgentRuntimeSnapshot
 
 
+#: How recent a model call or graph advance has to be for the engagement to read as running.
+_ACTIVITY_RUNNING_WINDOW_SECONDS = 300.0
+
+
+def _agent_activity_reading(events: tuple[AgentEvent, ...]) -> tuple[str, str]:
+    """``(activity, reason)`` -- whether this engagement is working, from its own events.
+
+    The board's rows answer "is a *task* claimed"; this answers "is the run doing anything",
+    which is the question the console's status line is really asking.  A stage whose work runs
+    inside the graph has no claimed task while it works, so the two readings disagree exactly
+    when it matters (measured 2026-09-21).
+    """
+
+    newest_model: float = 0.0
+    newest_advance: float = 0.0
+    for event in events or ():
+        event_type = str(getattr(event, "event_type", "") or "")
+        if event_type == "agent_runtime.model_call_completed":
+            newest_model = max(newest_model, _event_epoch(event))
+        elif event_type in {"agent_framework.graph_run", "agent_runtime.service_handler_executed"}:
+            newest_advance = max(newest_advance, _event_epoch(event))
+    now = datetime.now(timezone.utc).timestamp()
+    if newest_model and now - newest_model <= _ACTIVITY_RUNNING_WINDOW_SECONDS:
+        return "running", "model_call_recent"
+    if newest_advance and now - newest_advance <= _ACTIVITY_RUNNING_WINDOW_SECONDS:
+        return "running", "graph_advance_recent"
+    if newest_model or newest_advance:
+        return "waiting", "no_recent_activity"
+    return "waiting", "no_activity_recorded"
+
+
+def _event_epoch(event: Any) -> float:
+    created = getattr(event, "created_at", None)
+    if isinstance(created, datetime):
+        return created.timestamp()
+    try:
+        return datetime.fromisoformat(str(created or "").replace("Z", "+00:00")).timestamp()
+    except Exception:  # noqa: BLE001 - an unreadable timestamp contributes nothing
+        return 0.0
+
+
 def build_agent_runtime_snapshot(
     *,
     engagement: Any,
@@ -510,6 +551,7 @@ def build_agent_runtime_snapshot(
     engagement_id = str(getattr(engagement, "engagement_id", ""))
     flow = _dump(flow_state)
     current_phase = str(flow.get("current_phase") or "unknown")
+    activity, activity_reason = _agent_activity_reading(events)
     if lightweight:
         # List/board views only need tasks, sessions and metrics.  Skipping
         # the full context-window assembly (which walks every asset/event)
@@ -637,6 +679,13 @@ def build_agent_runtime_snapshot(
             "branched_task_count": sum(1 for task in tasks if task.source_task_id or task.branch_id),
             "context_estimated_input_tokens": context_window.estimated_input_tokens,
             "context_overflow_state": context_window.overflow_state,
+            # Whether *anything* is working on this engagement right now.  The task board
+            # cannot answer that: a stage whose work runs inside the graph (the obligation
+            # roles, the Host lane's run agent) can be busy while every claimable-looking row
+            # is a projection -- measured 2026-09-21, a console read "task is ready, no agent
+            # is running" while the graph was proving obligations every 30 seconds.
+            "agent_activity": activity,
+            "agent_activity_reason": activity_reason,
         },
         warnings=warnings,
         recommended_actions=recommended_actions,

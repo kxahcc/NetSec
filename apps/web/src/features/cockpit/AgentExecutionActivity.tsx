@@ -146,7 +146,20 @@ export function AgentExecutionActivity({
   const latestToolEvent = [...events]
     .reverse()
     .find((event) => event.event_type.startsWith("agent_runtime.tool_call_"));
+  const latestGraphEvent = [...events]
+    .reverse()
+    .find((event) => event.event_type === "agent_framework.graph_run");
   const liveModelStream = useLiveModelStream(task, events);
+
+  // The board answers "is a task claimed"; the operator is asking "is anything working".
+  // A stage whose work runs inside the graph (the obligation roles, the Host lane's run
+  // agent) has no claimed task while it works, so a run proving obligations every 30 seconds
+  // read as "queued, no agent is running" (measured on the live console, 2026-09-21).
+  const lastWorkEvent = [latestModelEvent, latestToolEvent, latestGraphEvent]
+    .filter((event): event is AgentEvent => Boolean(event))
+    .sort((left, right) => new Date(right.created_at).getTime() - new Date(left.created_at).getTime())[0];
+  const workingRecently =
+    Boolean(lastWorkEvent) && Date.now() - new Date(lastWorkEvent!.created_at).getTime() <= 300_000;
 
   const headline = waitingForUser
     ? L("cockpit.activity.waitingUser")
@@ -158,7 +171,9 @@ export function AgentExecutionActivity({
           ? L("cockpit.activity.completed")
           : paused
             ? L("cockpit.activity.paused")
-            : L("cockpit.activity.waitingWorker");
+            : workingRecently
+              ? L("cockpit.activity.executing", { phase })
+              : L("cockpit.activity.waitingWorker");
   const description = waitingForUser
     ? L("cockpit.activity.waitingUserDetail")
     : executing
@@ -169,7 +184,9 @@ export function AgentExecutionActivity({
           ? L("cockpit.activity.completedDetail")
           : paused
             ? L("cockpit.activity.pausedDetail")
-            : L("cockpit.activity.waitingWorkerDetail");
+            : workingRecently
+              ? L("cockpit.activity.executingDetail")
+              : L("cockpit.activity.waitingWorkerDetail");
   const alertType = failed ? "error" : waitingForUser || paused ? "warning" : completed ? "success" : "info";
 
   const detailItems = [
