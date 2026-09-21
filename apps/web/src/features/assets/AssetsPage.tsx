@@ -2128,9 +2128,12 @@ export function AssetsPage({
                         </Badge>
                       </td>
                       <td>
-                        <Tooltip title={assetSourceNotes(asset, L) || undefined}>
-                          <span>{assetSourceSummary(asset, L)}</span>
-                        </Tooltip>
+                        <span>{assetSourceSummary(asset, L)}</span>
+                        {assetSourceNotes(asset, L) ? (
+                          // The reason is the answer to "why is this asset here", so it is a line
+                          // the operator can read rather than a tooltip they have to find.
+                          <small className="muted asset-source-note">{assetSourceNotes(asset, L)}</small>
+                        ) : null}
                       </td>
                       <td>
                         <Badge tone={ownershipTone(asset.ownership_confidence)}>

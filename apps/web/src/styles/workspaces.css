@@ -2710,3 +2710,13 @@ tr.row-selected td {
   gap: 0.4rem;
   overflow-wrap: anywhere;
 }
+
+/* Why an asset is in the list, under the source it came from.  It is a line the operator reads
+   rather than a tooltip they have to find, so it has to sit under the source label without
+   stretching the row: a smaller type size and a tighter line height do that. */
+.asset-source-note {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
