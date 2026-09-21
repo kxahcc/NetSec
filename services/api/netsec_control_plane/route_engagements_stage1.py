@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 
+from collections.abc import Mapping
 from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -13,6 +14,34 @@ from .app_models import (
     Stage1RecommendationResponse,
 )
 from .stage1_prioritisation import evaluate_prioritisation
+
+
+def _evidence_ids_anywhere(value: Any) -> tuple[str, ...]:
+    """Every ``evidence_id`` nested anywhere in one event payload.
+
+    A payload names its evidence in more than one shape (an ``evidence_refs`` list on the
+    warning event, a tool-result envelope's refs, a finding's refs).  The prioritiser's
+    validator asks "is this id real?", and answering that from only one of those shapes refused
+    items that cited ids the model had just produced and read.
+    """
+
+    found: list[str] = []
+
+    def _walk(node: Any) -> None:
+        if isinstance(node, Mapping):
+            for key, item in node.items():
+                if str(key) == "evidence_id":
+                    text = str(item or "").strip()
+                    if text:
+                        found.append(text)
+                else:
+                    _walk(item)
+        elif isinstance(node, (list, tuple)):
+            for item in node:
+                _walk(item)
+
+    _walk(value)
+    return tuple(found)
 
 
 class Stage1PrioritisationRequest(BaseModel):
@@ -71,6 +100,12 @@ def register_engagement_stage1_routes(
                 evidence_id = getattr(ref, "evidence_id", "")
                 if evidence_id:
                     known_evidence.add(str(evidence_id))
+            # Tool-result envelopes carry the evidence ids a tool produced, and the model cites
+            # exactly those when it says why a target matters.  They were not in this set: on the
+            # fifth acceptance run every prioritisation item (10 of 10) was refused with
+            # "evidence refs not found" while citing ids the model had just read, so the model's
+            # judgement never reached the console and the screen fell back to the rule order.
+            known_evidence.update(_evidence_ids_anywhere(event.payload))
         assessment = active_store.get_web_assessment(engagement_id)
         if assessment is not None:
             for ref in getattr(assessment, "evidence_refs", ()) or ():
