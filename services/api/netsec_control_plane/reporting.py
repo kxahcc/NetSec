@@ -2853,6 +2853,27 @@ def _zh_category_label(category: str) -> str:
     return "未分类"
 
 
+def _category_label(category: str, *, zh: bool) -> str:
+    """The reader's label for a row's class, from the platform's own table.
+
+    The readout rows that reach ``_markdown_findings_blocks`` do not all carry a
+    ``category_label``: the assessment's candidate findings carry the class the ledger
+    keys on, and printing that token put ``command_injection`` and ``login-interface`` on
+    a Chinese report screen (measured on r30, 2026-09-22).  One table decides the label,
+    so the report and the console name the same class the same way.
+    """
+
+    key = str(category or "").strip()
+    if not key:
+        return ""
+    if zh:
+        return _zh_category_label(key)
+    normalized = key.lower().replace("-", "_").replace(" ", "_")
+    if is_known_class(normalized):
+        return (class_alias(normalized) or normalized).replace("_", " ")
+    return "Unclassified"
+
+
 def _candidate_finding_row(
     finding: Any,
     response_language: ResponseLanguage,
@@ -5664,7 +5685,11 @@ def _markdown_findings_blocks(
                 else ("Unnamed finding" + (f" · {target}" if target else ""))
             )
         risk = str(item.get("risk_label") or item.get("risk_level") or "")
-        category = str(item.get("category_label") or item.get("category") or "")
+        # The label first, then the platform's own table for the class the row keys on --
+        # never the bare token on a Chinese screen.
+        category = str(item.get("category_label") or "").strip() or _category_label(
+            str(item.get("category") or ""), zh=zh
+        )
         cwe = str(item.get("cwe") or "")
         cvss_score = item.get("cvss_score")
         cvss_vector = str(item.get("cvss_vector") or "")
