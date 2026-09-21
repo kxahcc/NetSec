@@ -315,6 +315,13 @@ class Asset(ContractModel):
     sources: tuple[SourceReference, ...] = Field(default_factory=tuple)
     scope_snapshot_id: str | None = None
     approved_at: datetime | None = None
+    #: Which reading approved this asset: ``operator`` (a person approved it),
+    #: ``platform_auto`` (the platform approved it inside the confirmed scope), or
+    #: ``gate`` (an approved gate).  Empty while the asset is not approved.  The fact used
+    #: to live only in the reason sentence of an approval event, so a console could not
+    #: tell an auto-approved target from a person-approved one -- and the target-selection
+    #: gate is supposed to present exactly the auto-approved set.
+    approval_basis: str = ""
     # Stage 1 web coverage state: "uncovered" | "probing" | "live" |
     # "waf_blocked" | "no_response" | "assessed". Set by the deterministic
     # probe/assessment pipeline; informational, not a vulnerability verdict.

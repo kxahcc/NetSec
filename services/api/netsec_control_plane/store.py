@@ -301,6 +301,7 @@ class ControlPlaneStore(Protocol):
         *,
         actor_id: str,
         reason: str | None = None,
+        basis: str = "operator",
     ) -> AssetApprovalResult: ...
 
     def reject_assets(
@@ -621,6 +622,7 @@ class InMemoryControlPlaneStore:
         *,
         actor_id: str,
         reason: str | None = None,
+        basis: str = "operator",
     ) -> AssetApprovalResult:
         if not asset_ids:
             raise ContractViolation("approval requires at least one asset")
@@ -634,6 +636,7 @@ class InMemoryControlPlaneStore:
                     "status": AssetStatus.APPROVED,
                     "scope_snapshot_id": record.scope_snapshot.snapshot_id,
                     "approved_at": approved_at,
+                    "approval_basis": basis,
                 }
             )
             self._assets[engagement_id][asset_id] = updated
@@ -649,7 +652,11 @@ class InMemoryControlPlaneStore:
             engagement_id,
             event_type="assets.approved",
             actor=actor_id,
-            payload={"decision_id": decision.decision_id, "asset_ids": list(asset_ids)},
+            payload={
+                "decision_id": decision.decision_id,
+                "asset_ids": list(asset_ids),
+                "approval_basis": basis,
+            },
         )
         return AssetApprovalResult(engagement_id=engagement_id, decision=decision, assets=tuple(approved_assets), event=event)
 

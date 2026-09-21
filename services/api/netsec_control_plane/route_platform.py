@@ -375,6 +375,7 @@ def register_platform_routes(
                     tuple(asset.asset_id for asset in ingestion.assets),
                     actor_id=request.actor_id,
                     reason="auto approve operator-authorized explicit intake targets",
+                    basis="platform_auto",
                 )
             ingestion_response = AssetIngestionResponse(
                 engagement_id=ingestion.engagement_id,

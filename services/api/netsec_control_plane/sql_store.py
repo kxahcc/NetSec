@@ -551,6 +551,7 @@ class SqlControlPlaneStore:
         *,
         actor_id: str,
         reason: str | None = None,
+        basis: str = "operator",
     ) -> AssetApprovalResult:
         if not asset_ids:
             raise ContractViolation("approval requires at least one asset")
@@ -565,6 +566,7 @@ class SqlControlPlaneStore:
                         "status": AssetStatus.APPROVED,
                         "scope_snapshot_id": record.scope_snapshot.snapshot_id,
                         "approved_at": approved_at,
+                        "approval_basis": basis,
                     }
                 )
                 self._upsert_asset(conn, engagement_id, updated)
@@ -582,7 +584,11 @@ class SqlControlPlaneStore:
                 engagement_id,
                 event_type="assets.approved",
                 actor=actor_id,
-                payload={"decision_id": decision.decision_id, "asset_ids": list(asset_ids)},
+                payload={
+                    "decision_id": decision.decision_id,
+                    "asset_ids": list(asset_ids),
+                    "approval_basis": basis,
+                },
             )
         return AssetApprovalResult(engagement_id=engagement_id, decision=decision, assets=tuple(approved_assets), event=event)
 

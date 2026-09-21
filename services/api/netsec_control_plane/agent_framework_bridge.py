@@ -600,6 +600,7 @@ def _auto_resolve_candidate_assets(
             tuple(sorted(in_scope_ids)),
             actor_id=actor,
             reason="auto in-scope approval after operator scope confirmation",
+            basis="platform_auto",
         )
     if out_of_scope_ids:
         private_leak_ids &= set(out_of_scope_ids)
