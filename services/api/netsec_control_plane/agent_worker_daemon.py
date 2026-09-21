@@ -1363,6 +1363,7 @@ class AgentWorkerDaemon:
                     ),
                     {
                         "status": "cancelled",
+                        "next_action": _close_payload_next_action(),
                         "summary": summary,
                         "actor_id": "embedded_agent_worker",
                         "metadata": {
@@ -2210,8 +2211,31 @@ class AgentWorkerDaemon:
                 ),
                 default=0.0,
             )
-            if run_agent_updated and now_wall - run_agent_updated > 900.0:
+            # ...but "long ago" is not the test: the Host stage's own node board decides
+            # whether anything is left.  A run whose spine is still planned/ready is not
+            # finished, however long its last run agent has been quiet.  Measured on the
+            # fourth acceptance run (2026-09-21): the subgraph was parked by a projection row
+            # for 15+ minutes, and by then this age rule had also started skipping it -- so
+            # the daemon could not recover a run that was still waiting on 12 nodes, and only
+            # an operator call moved it.
+            pending_nodes = [
+                row
+                for row in rows
+                if isinstance(row, dict)
+                and str(row.get("host_run_id") or "") == run_id
+                and bool((row.get("metadata") or {}).get("host_stage_node"))
+                and str(row.get("status") or "").strip().lower()
+                not in {"completed", "cancelled", "failed"}
+            ]
+            if run_agent_updated and now_wall - run_agent_updated > 900.0 and not pending_nodes:
                 continue
+            if run_agent_updated and now_wall - run_agent_updated > 900.0 and pending_nodes:
+                print(
+                    f"[daemon] idle-host-advance {engagement_id}/{run_id}: the last run agent "
+                    f"reported {int(now_wall - run_agent_updated)}s ago but "
+                    f"{len(pending_nodes)} node(s) are still open; advancing anyway",
+                    flush=True,
+                )
             active = any(
                 isinstance(row, dict)
                 and str(row.get("host_run_id") or "") == run_id
@@ -3435,6 +3459,18 @@ def _budget_interrupt_reason(gate_reason: str) -> str:
 #: Failed advances in a row before an engagement's advance is held back, and for how long.
 _ADVANCE_FAILURE_STREAK_BEFORE_CIRCUIT = 3
 _ADVANCE_CIRCUIT_COOLDOWN_SECONDS = 900.0
+
+
+def _close_payload_next_action() -> str:
+    """The code a closed row carries, in place of the action it had while it waited.
+
+    The spine nodes were cancelled with ``keep_node_planned_for_prerequisites`` still on
+    them, which reads as "still waiting" for work that will never come (measured on the
+    fourth acceptance run, 2026-09-21).  A closure says what happened: the row was
+    superseded before it ran.  A code, not a sentence -- the console words it.
+    """
+
+    return "superseded_before_execution"
 
 
 def _post_graph_run(

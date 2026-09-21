@@ -8339,13 +8339,30 @@ def _host_stage_node_stalled_seconds(
     node_id: str,
     now: datetime,
 ) -> float:
-    """Seconds since the node worker last recorded observable progress."""
+    """Seconds since the node worker last recorded observable progress.
+
+    A node whose worker has already reported its result, and which no framework pass has
+    consumed yet, is *waiting* -- not stalled -- and reports zero.  Measured on the fourth
+    acceptance run (2026-09-21): the run agent reported "Bootstrap assembled: target
+    fingerprinted as login-walled DVWA on Apache/2.4.25 (Debian)/PHP" at 09:10:53, the pass
+    that could consume it first ran at 09:20:56, and this clock had already crossed its 600s
+    downgrade threshold -- so the node was labelled "stalled without observable progress;
+    downgrading coverage", the router took `no_work_orders`, the validation spine was skipped
+    and 155 obligations were left unworked.  The clock must measure "the framework had a
+    chance and nothing happened", not "wall time since the worker spoke".
+    """
     last: datetime | None = None
+    last_report: datetime | None = None
+    last_consumed: datetime | None = None
     for event in events:
         if str(event.run_id or "") != run_id:
             continue
         payload = event.payload if isinstance(event.payload, dict) else {}
         metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        if event.event_type == "agent_runtime.worker_reported":
+            if _host_stage_run_agent_report(payload):
+                last_report = event.created_at
+            continue
         if event.event_type == "agent_runtime.tool_loop_turn_recorded":
             n = str(metadata.get("host_stage_node") or payload.get("host_stage_node") or "")
         elif event.event_type in {"agent_runtime.host_stage_node_executed", "agent_framework.service_handler_executed"}:
@@ -8359,9 +8376,75 @@ def _host_stage_node_stalled_seconds(
         if n and n != node_id:
             continue
         last = event.created_at
+        if event.event_type in {
+            "agent_runtime.host_stage_node_executed",
+            "agent_framework.service_handler_executed",
+        }:
+            last_consumed = event.created_at
+    if last_report is not None and (last_consumed is None or last_report > last_consumed):
+        return 0.0
     if last is None:
         return 0.0
     return max(0.0, (now - last).total_seconds())
+
+
+def _host_stage_run_agent_report(payload: Mapping[str, Any]) -> bool:
+    """Whether this worker report is the Host stage run agent's own node result."""
+
+    return str(payload.get("task_id") or "").rsplit(".", 1)[-1] == "run_agent"
+
+
+def _host_run_skipped_node_ids(
+    *,
+    engagement_id: str,
+    run_id: str,
+    executed_node_ids: tuple[str, ...],
+) -> tuple[str, ...]:
+    """Graph nodes of this Host run that never executed in it.
+
+    Read from the Host stage graph the runtime actually compiles, so "skipped" cannot drift
+    from the route: a node missing from ``executed_node_ids`` is one the run left behind.
+    """
+
+    from .app_helpers import _host_stage_graph_node_ids
+
+    try:
+        node_ids = _host_stage_graph_node_ids()
+    except Exception:  # noqa: BLE001 - a reading that cannot be taken says nothing.
+        return ()
+    executed = {str(node_id) for node_id in executed_node_ids if str(node_id).strip()}
+    return tuple(sorted(node_id for node_id in node_ids if str(node_id) not in executed))
+
+
+def _engagement_open_obligation_count(engagement_id: str, *, runtime) -> int:
+    """How many obligations this engagement's ledger still owes (0 when unreadable)."""
+
+    try:
+        from .obligation_projection import obligation_projection
+        from .obligation_runtime import obligation_ledger_from_events
+        from .recon_ratings import minimal_profile_from_assessment, summarize_recon_deliverable
+
+        events = tuple(runtime.active_store.list_recent_events(engagement_id, limit=5000))
+        ledger = obligation_ledger_from_events(events)
+        scope = runtime.active_store.get_engagement(engagement_id).scope_snapshot
+        projection = obligation_projection(
+            ledger,
+            engagement_id=engagement_id,
+            event_count=len(events),
+            recon=summarize_recon_deliverable(
+                events,
+                ledger=ledger,
+                entry_roots=getattr(scope, "allowed_roots", ()) or (),
+                profile=minimal_profile_from_assessment(
+                    runtime.active_store.get_web_assessment(engagement_id)
+                ),
+            ),
+        )
+    except Exception:  # noqa: BLE001 - an unreadable ledger must not fail a completed run.
+        return 0
+    summary = (projection or {}).get("summary") if isinstance(projection, dict) else None
+    return int((summary or {}).get("open_obligation_count") or 0)
+
 
 def _host_stage_agent_execution_envelope(
     *,
@@ -19218,6 +19301,28 @@ def _run_host_stage_framework(
                     execution_records=execution_records,
                     active_store=runtime.active_store,
                 )
+            ),
+            # A completed run must say what it did *not* do.  Measured on the fourth
+            # acceptance run (2026-09-21): the host stage routed from its channel review
+            # straight to the evidence judge, every validation node was skipped, and the run
+            # still read "completed" -- while 155 of the engagement's 232 obligations were
+            # never decided.  "Completed" is about the graph, not about coverage, so the two
+            # readings travel together: the nodes that never ran, and how much of the ledger
+            # is still owed.
+            "skipped_node_ids": list(
+                _host_run_skipped_node_ids(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    executed_node_ids=_host_run_executed_node_ids(
+                        engagement_id,
+                        run_id,
+                        execution_records=execution_records,
+                        active_store=runtime.active_store,
+                    ),
+                )
+            ),
+            "open_obligation_count": _engagement_open_obligation_count(
+                engagement_id, runtime=runtime
             ),
             "node_statuses": {record.node_id: record.status for record in execution_records},
             "agent_execution_envelope_ids": [
