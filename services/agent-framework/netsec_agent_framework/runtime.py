@@ -496,7 +496,10 @@ def _entrypoint_for_active_graph(cursor: str, spec: Any) -> tuple[str, tuple[str
 
 
 def _with_obligation_progress(
-    state: NetSecAgentGlobalState, spec: AgentGraphSpec
+    state: NetSecAgentGlobalState,
+    spec: AgentGraphSpec,
+    *,
+    fallback: NetSecAgentGlobalState | None = None,
 ) -> NetSecAgentGlobalState:
     """Publish the obligation reading a spec's router needs, when nobody has.
 
@@ -507,6 +510,12 @@ def _with_obligation_progress(
     been enumerated yet", which routes to ``enumerate`` and re-derives its own work.
     The provenance says which of the two published it, so a reader can tell a real
     ledger reading from a run that has none.
+
+    ``fallback`` is the caller's own state, and it is consulted before that zero: a run that
+    resumes from a checkpoint carries the checkpoint's metadata, which does not include the
+    reading this platform publishes per advance.  Inventing "0 obligations" there sent a run
+    with 77 obligations back to ``enumerate`` on every pass -- 43 enumerations, and the
+    ``prove`` role never ran once (measured 2026-09-21).
     """
 
     if spec.graph_id != "netsec-v2-obligation-graph":
@@ -514,6 +523,14 @@ def _with_obligation_progress(
     metadata = dict(state.metadata or {})
     if isinstance(metadata.get("obligation_summary"), Mapping):
         return state
+    inherited = dict(getattr(fallback, "metadata", None) or {}) if fallback is not None else {}
+    if isinstance(inherited.get("obligation_summary"), Mapping):
+        metadata["obligation_summary"] = inherited["obligation_summary"]
+        metadata["obligation_summary_source"] = inherited.get("obligation_summary_source") or {
+            "publisher": "run_request",
+            "events": 0,
+        }
+        return state.model_copy(update={"metadata": metadata})
     metadata["obligation_summary"] = {
         "schema_version": "netsec.obligations/1",
         "obligation_total": 0,
@@ -532,7 +549,11 @@ def _run_langgraph_execution(
 ) -> AgentGraphRunResponse:
     spec = canonical_graph_spec()
     nodes_by_id = {node.node_id: node for node in spec.nodes}
-    state = _with_obligation_progress(_prepare_state(request.initial_state, request=request), spec)
+    state = _with_obligation_progress(
+        _prepare_state(request.initial_state, request=request),
+        spec,
+        fallback=request.initial_state,
+    )
     entrypoint, cursor_note = _entrypoint_for_active_graph(state.current_node, spec)
     initial_hash = _state_hash(state)
     node_runs: list[AgentGraphNodeRunRecord] = []
