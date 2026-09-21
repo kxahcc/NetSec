@@ -50,7 +50,7 @@ def test_benchmark_mode_does_not_remove_host_enrichment_workers() -> None:
     assert "Benchmark mode deliberately does NOT change which workers materialize" in source
     # The specs themselves are still built unconditionally for the Host node.
     factory = source.split("def _task_specs_for_graph_node(", 1)[1]
-    host_branch = factory.split('elif call.node_id == "host_pentest":', 1)[1]
+    host_branch = factory.split('elif call.node_id == "prove":', 1)[1]
     assert 'worker_kind="knowledge_retriever"' in host_branch
     assert 'worker_kind="skill_loader"' in host_branch
 

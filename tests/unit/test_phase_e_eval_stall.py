@@ -39,7 +39,7 @@ def test_g46_replan_directive_message() -> None:
 def _eval_envelope(worker_kind: str) -> dict[str, object]:
     return {
         "agent_role": "web_asset_intelligence",
-        "node_id": "evidence_judge",
+        "node_id": "verify",
         "node_phase": "evidence_judge",
         "response_language": "en-US",
         "system_prompt": "worker",
@@ -113,12 +113,12 @@ def test_g62_non_accepted_eval_routes_back_to_same_node() -> None:
         actor="agent_worker",
         payload={
             "task_id": "task-1",
-            "node_id": "evidence_judge",
+            "node_id": "verify",
             "verdict": "needs_evidence",
             "round": 0,
         },
     )
-    call = SimpleNamespace(node_id="evidence_judge")
+    call = SimpleNamespace(node_id="verify")
     state = SimpleNamespace(
         engagement_id="eng-eval-1",
         approved_asset_ids=("asset-1",),
@@ -140,12 +140,12 @@ def test_g62_accepted_eval_does_not_retry() -> None:
         actor="agent_worker",
         payload={
             "task_id": "task-1",
-            "node_id": "evidence_judge",
+            "node_id": "verify",
             "verdict": "accepted",
             "round": 0,
         },
     )
-    call = SimpleNamespace(node_id="evidence_judge")
+    call = SimpleNamespace(node_id="verify")
     state = SimpleNamespace(
         engagement_id="eng-eval-1",
         approved_asset_ids=("asset-1",),

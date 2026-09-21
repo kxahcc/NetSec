@@ -148,7 +148,7 @@ def test_target_selection_uses_actual_host_runs_not_stale_state() -> None:
 def test_target_selection_no_longer_materializes_host_handoff_worker() -> None:
     bridge = _read("services/api/netsec_control_plane/agent_framework_bridge.py")
     block = re.search(
-        r"elif call\.node_id == \"target_selection\":.*?(?=\n    elif )",
+        r"elif call\.node_id == \"decide\":.*?(?=\n    elif )",
         bridge,
         flags=re.S,
     )

@@ -1462,7 +1462,11 @@ def _with_obligation_close_gate(
 
     def guarded(call: Any, global_state: NetSecAgentGlobalState) -> Any:
         result = caller(call, global_state)
-        if str(getattr(call, "node_id", "")) != "report_recovery":
+        # The closing role is the node that ends a run, so the close gate rides it.  It
+        # used to be keyed on the legacy node name the role was dispatched under, which is
+        # how the gate could be skipped -- and the run could report "completed" with the
+        # ledger still open.
+        if str(getattr(call, "node_id", "")) != "close":
             return result
         if canonical_graph_spec().graph_id != "netsec-v2-obligation-graph":
             return result
@@ -2582,7 +2586,7 @@ def _with_obligation_roles(
                 notes=(plan["reason"],),
                 state_patch=lane_patch,
             )
-        if plan["node_id"] == "host_pentest":
+        if plan["node_id"] == "prove":
             # A *class* obligation belongs to the lane that owns its evidence, and for web
             # classes that lane is the Host run -- stage 2.  The recon-context experiment is
             # the cheap first look for a *surface fact* ("does this endpoint answer"), not the
@@ -2731,7 +2735,7 @@ def _engagement_graph_service_caller(
                 notes=("Web Asset worker service boundary is bound; real discovery remains explicit worker execution.",),
                 audit_payload=audit_payload,
             )
-        if call.node_id == "web_surface_assessment":
+        if call.node_id == "enumerate":
             assessment_ready = bool(global_state.web_assessment_id)
             return AgentGraphServiceResult(
                 node_id=call.node_id,
@@ -2753,7 +2757,7 @@ def _engagement_graph_service_caller(
                     "candidate_finding_ids": global_state.metadata.get("candidate_finding_ids", []),
                 },
             )
-        if call.node_id == "target_selection":
+        if call.node_id == "decide":
             needs_handoff = bool(global_state.selected_target_ids and not global_state.host_run_ids)
             return AgentGraphServiceResult(
                 node_id=call.node_id,
@@ -2767,7 +2771,7 @@ def _engagement_graph_service_caller(
                 notes=("Stage 2 handoff gate is bound to selected targets and isolated Host runs.",),
                 audit_payload=audit_payload,
             )
-        if call.node_id == "host_pentest":
+        if call.node_id == "prove":
             host_run_count = len(global_state.host_run_ids)
             running_host_run_count = int(source_metrics.get("running_host_run_count") or 0)
             terminal_host_run_count = int(source_metrics.get("terminal_host_run_count") or 0)
@@ -2796,7 +2800,7 @@ def _engagement_graph_service_caller(
                     "tool_manifest_hashes": list(global_state.tool_manifest_hashes),
                 },
             )
-        if call.node_id == "evidence_judge":
+        if call.node_id == "verify":
             return AgentGraphServiceResult(
                 node_id=call.node_id,
                 status="completed" if global_state.evidence_refs else "deferred",
@@ -2915,7 +2919,7 @@ def _engagement_graph_production_service_caller(
                     passive_discovery_bootstrap()
                 except Exception:  # noqa: BLE001 - bootstrap is a best-effort safety net.
                     pass
-        if call.node_id == "web_surface_assessment" and web_surface_bootstrap is not None:
+        if call.node_id == "enumerate" and web_surface_bootstrap is not None:
             if not web_surface_bootstrap_started[0]:
                 web_surface_bootstrap_started[0] = True
                 try:
@@ -2923,7 +2927,7 @@ def _engagement_graph_production_service_caller(
                 except Exception:  # noqa: BLE001 - bootstrap is a best-effort safety net.
                     pass
 
-        if call.node_id == "target_selection" and host_handoff_fn is not None:
+        if call.node_id == "decide" and host_handoff_fn is not None:
             effective_selected = _durable_selected_target_ids(global_state, store)
             if not effective_selected:
                 # open_mode autonomous fallback: when no operator/gate decision
@@ -3146,7 +3150,7 @@ def _task_specs_for_graph_node(
                     metadata={"candidate_asset_count": len(global_state.candidate_asset_ids)},
                 )
             )
-    elif call.node_id == "web_surface_assessment":
+    elif call.node_id == "enumerate":
         if web_target_ids:
             # The deterministic probe covers every approved asset; the LLM
             # workers get a prioritized subset so large scopes stay cheap and
@@ -3185,7 +3189,7 @@ def _task_specs_for_graph_node(
                 )
             )
 
-    elif call.node_id == "target_selection":
+    elif call.node_id == "decide":
         # Host handoff is deterministic coordination materialized by the
         # production caller via host_handoff_fn, not a leased LLM worker.
         pass
@@ -3209,7 +3213,7 @@ def _task_specs_for_graph_node(
                     metadata={"web_assessment_id": global_state.web_assessment_id},
                 )
             )
-    elif call.node_id == "host_pentest":
+    elif call.node_id == "prove":
         for host_run_id in global_state.host_run_ids:
             requires_start = _host_run_requires_explicit_runtime_start(
                 store=store,
@@ -3281,7 +3285,7 @@ def _task_specs_for_graph_node(
                         },
                 )
             )
-    elif call.node_id == "evidence_judge":
+    elif call.node_id == "verify":
         eligible_evidence_refs = _evidence_judge_input_refs(store=store, global_state=global_state)
         if eligible_evidence_refs:
             specs.append(
@@ -3364,9 +3368,9 @@ def _task_specs_for_graph_node(
 _EVAL_MAX_ROUNDS = 2
 _EVAL_ROUTING_NODES = frozenset(
     {
-        "web_surface_assessment",
+        "enumerate",
         "stage1_summary",
-        "evidence_judge",
+        "verify",
         "skill_distiller",
     }
 )
@@ -3405,20 +3409,20 @@ def _eval_retry_spec_for_node(
     if rounds_used >= _EVAL_MAX_ROUNDS:
         return None
     worker_kind = {
-        "web_surface_assessment": "safe_validation",
+        "enumerate": "safe_validation",
         "stage1_summary": "attack_correlator",
-        "evidence_judge": "evidence_judge",
+        "verify": "evidence_judge",
         "skill_distiller": "skill_distiller",
     }[call.node_id]
     target_asset_ids = tuple(global_state.approved_asset_ids) or tuple(global_state.candidate_asset_ids)
     objective = {
-        "web_surface_assessment": (
+        "enumerate": (
             "Re-run non-destructive safe validation after the previous eval_report was not accepted."
         ),
         "stage1_summary": (
             "Re-correlate attack paths after the previous eval_report was not accepted."
         ),
-        "evidence_judge": (
+        "verify": (
             "Re-judge the evidence set after the previous eval_report was not accepted."
         ),
         "skill_distiller": (
@@ -3427,9 +3431,9 @@ def _eval_retry_spec_for_node(
     }[call.node_id]
     return _RuntimeTaskSpec(
         agent_role={
-            "web_surface_assessment": "web_asset_intelligence",
+            "enumerate": "web_asset_intelligence",
             "stage1_summary": "web_asset_intelligence",
-            "evidence_judge": "evidence_judge",
+            "verify": "evidence_judge",
             "skill_distiller": "skill_distiller",
         }[call.node_id],
         worker_kind=worker_kind,
@@ -4186,7 +4190,7 @@ def _production_service_status(
         return status, failures
     if call.node_id == "asset_review":
         return ("completed" if not fresh_candidate_asset_ids else "deferred"), ()
-    if call.node_id == "web_surface_assessment" and not task_records:
+    if call.node_id == "enumerate" and not task_records:
         if not global_state.web_assessment_id:
             return "deferred", ()
         assessed_ids = set(web_assessment.asset_ids) if web_assessment is not None else set()
@@ -4197,7 +4201,7 @@ def _production_service_status(
             and asset.asset_id not in assessed_ids
         )
         return ("completed" if not unmeasured_asset_ids else "deferred"), ()
-    if call.node_id == "web_surface_assessment":
+    if call.node_id == "enumerate":
         # Knowledge retrieval, skill loading and attack correlation are
         # best-effort context enrichment for the Web generation.  After their
         # own retry budget is exhausted they must not keep the node deferred
@@ -4244,7 +4248,7 @@ def _production_service_status(
         # soon as Web coverage and safe validation are finished.  Worker
         # failures remain visible in the summary payload and audit trail.
         return "completed", ()
-    if call.node_id == "target_selection":
+    if call.node_id == "decide":
         if global_state.selected_target_ids and not global_state.host_run_ids:
             # A terminal host_handoff failure must surface as a blocked/failed
             # node instead of a forever-deferred one.  The operator can retry
@@ -4266,7 +4270,7 @@ def _production_service_status(
                 return "failed", tuple(f"stage2_handoff_failed:{task_id}" for task_id in failed_ids)
             return "deferred", ("host_runs_not_prepared_for_selected_targets",)
         return "completed", ()
-    if call.node_id == "host_pentest":
+    if call.node_id == "prove":
         if any(spec.blockers for spec in specs):
             return "deferred", tuple(blocker for spec in specs for blocker in spec.blockers)
         host_run_count = len(global_state.host_run_ids)
@@ -4286,7 +4290,7 @@ def _production_service_status(
             and terminal_host_run_count >= host_run_count
         )
         return ("completed" if host_runs_terminal else "deferred"), ()
-    if call.node_id == "evidence_judge":
+    if call.node_id == "verify":
         return ("completed" if specs else "deferred"), ()
     if call.node_id == "skill_distiller":
         return ("completed" if specs else "deferred"), ()
@@ -4416,7 +4420,7 @@ def append_graph_interrupt_action_requests(
             and (
                 _graph_runtime_nodes_have_unfinished_tasks(
                     store.list_events(engagement_id),
-                    node_ids=frozenset({"web_asset_discovery", "web_surface_assessment"}),
+                    node_ids=frozenset({"web_asset_discovery", "enumerate"}),
                 )
                 or _engagement_has_probing_web_assets(store, engagement_id)
             )

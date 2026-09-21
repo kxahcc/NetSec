@@ -253,19 +253,19 @@ def test_stage1_service_status_completes_with_deterministic_results_on_terminal_
     # Web surface: a recorded deterministic assessment completes the node when
     # workers are terminal (deferred/failed), but still waits while running.
     assert status_for(
-        "web_surface_assessment",
+        "enumerate",
         web_assessment_id="wa-1",
         task_statuses=("deferred", "failed"),
     )[0] == "completed"
     assert status_for(
-        "web_surface_assessment",
+        "enumerate",
         web_assessment_id="wa-1",
         task_statuses=("ready", "deferred"),
     )[0] == "deferred"
     # Coverage still incomplete: an approved Web asset that was never measured
     # must keep the node active even when all LLM workers are terminal.
     assert status_for(
-        "web_surface_assessment",
+        "enumerate",
         web_assessment_id="wa-1",
         approved_ids=("asset-1",),
         approved_assets=(SimpleNamespace(asset_id="asset-1", asset_type=AssetType.SUBDOMAIN),),
@@ -274,7 +274,7 @@ def test_stage1_service_status_completes_with_deterministic_results_on_terminal_
     # Every approved Web asset has been measured (assessed), so the node
     # completes even if the LLM generation was terminal.
     assert status_for(
-        "web_surface_assessment",
+        "enumerate",
         web_assessment_id="wa-1",
         approved_ids=("asset-1",),
         approved_assets=(SimpleNamespace(asset_id="asset-1", asset_type=AssetType.SUBDOMAIN),),
@@ -285,7 +285,7 @@ def test_stage1_service_status_completes_with_deterministic_results_on_terminal_
     # `attempted` as coverage let the graph advance before URLs landed and
     # silently dropped the Web branch handoff.
     assert status_for(
-        "web_surface_assessment",
+        "enumerate",
         web_assessment_id="wa-1",
         approved_ids=("asset-1",),
         approved_assets=(SimpleNamespace(asset_id="asset-1", asset_type=AssetType.SUBDOMAIN),),
@@ -295,7 +295,7 @@ def test_stage1_service_status_completes_with_deterministic_results_on_terminal_
     # Web surface: coverage still incomplete keeps the node active even when
     # workers are terminal and the deterministic assessment exists.
     assert status_for(
-        "web_surface_assessment",
+        "enumerate",
         web_assessment_id="wa-1",
         approved_ids=("asset-1",),
         approved_assets=(SimpleNamespace(asset_id="asset-1", asset_type=AssetType.SUBDOMAIN),),
@@ -3138,10 +3138,11 @@ def test_engagement_backed_graph_state_reaches_host_stage_with_refs(tmp_path: Pa
     if detect_agent_framework_stack().ready:
         metadata = graph_run["final_state"]["metadata"]
         handled_nodes = {item["node_id"] for item in metadata["service_handler_results"]}
-        # Handler ids are the dispatch seam's vocabulary (C63 collapses it); what matters
-        # here is that the generation handled the mapping roles and nothing later.
-        assert {"web_surface_assessment", "target_selection"} <= handled_nodes
-        assert not {"host_pentest", "evidence_judge"} & handled_nodes
+        # Handler ids carry the graph's own node ids now that the dispatch seam is gone
+        # (the role is the node); what matters here is that the generation handled the
+        # mapping roles and nothing later.
+        assert {"enumerate", "decide"} <= handled_nodes
+        assert not {"prove", "verify"} & handled_nodes
         assert metadata["last_service_handler_status"] in {"completed", "deferred"}
 
 
@@ -3242,7 +3243,7 @@ def test_engagement_graph_production_handlers_materialize_web_runtime_tasks(monk
     assert any(
         event["payload"]["reused_task_ids"]
         for event in second_handler_events
-        if event["payload"].get("node_id") == "web_surface_assessment"
+        if event["payload"].get("node_id") == "enumerate"
     )
 
     third_response = client.post(
@@ -8617,9 +8618,9 @@ def test_engagement_graph_production_handlers_hold_host_evidence_and_skill_tasks
     handled_nodes = {payload["node_id"] for payload in handler_payloads}
     # Only the mapping role's handler ran: the generation then parked at the selection
     # gate, which is the guarantee this architecture adds -- a mapping result cannot move
-    # into disposal without the operator's choice.  (Handler ids are the dispatch seam's
-    # vocabulary; C63 collapses it into the graph's roles.)
-    assert handled_nodes == {"web_surface_assessment", "report_recovery"}
+    # into disposal without the operator's choice.  Handler ids are the graph's own node
+    # ids, so the closing node reports itself as `close`.
+    assert handled_nodes == {"enumerate", "close"}
     node_sequence = [item["node_id"] for item in graph_run["node_runs"]]
     # C65: an empty ledger *after* enumeration is a terminal fact, not a reason to look
     # again -- so this generation ends at `close` and says why, instead of cycling
@@ -8815,7 +8816,7 @@ def test_target_selection_gate_waits_for_stage1_runtime_generation() -> None:
                 "status": "ready",
                 "metadata": {
                     "source": "agent_framework_service_handler",
-                    "graph_node_id": "web_surface_assessment",
+                    "graph_node_id": "enumerate",
                 },
             }
         },

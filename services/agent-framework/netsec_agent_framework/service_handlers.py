@@ -14,7 +14,6 @@ from .graph_spec import canonical_graph_spec
 from .langgraph_backend import NetSecV2GraphState, NodeHandler, langgraph_state_to_global_state
 from .models import AgentGraphNode
 from .obligation_graph_spec import ENUMERATE
-from .obligation_role_dispatch import dispatch_target
 from .state import NetSecAgentGlobalState
 
 
@@ -304,17 +303,16 @@ def _service_node_handler(
     progress_refresher: Any = None,
 ) -> NodeHandler:
     node_id = node.node_id
-    # An obligation role presents itself to the bridge as the legacy node that
-    # implements its behaviour (see ``obligation_role_dispatch``): the dispatch
-    # branches stay where they are, and the role vocabulary is what the spec and
-    # the ledger use.  A legacy node passes through unchanged.
-    dispatch_node_id, dispatch_service = dispatch_target(node_id, node.netsec_service)
+    # One vocabulary: the graph's node is the role, and the bridge is keyed on it.
+    # The service the node reaches is the one the spec declares, so nothing has to
+    # translate a role into the name of a node that no longer exists.
+    dispatch_service = node.netsec_service
 
     def handler(state: NetSecV2GraphState) -> dict[str, Any]:
         global_state = langgraph_state_to_global_state(state, base_state=NetSecAgentGlobalState())
         semantic_patch = _graph_patch(build_node_patch(node, global_state))
         call = AgentGraphServiceCall(
-            node_id=dispatch_node_id,
+            node_id=node_id,
             graph_node_id=node_id,
             title=node.title,
             agent_role=node.agent_role,

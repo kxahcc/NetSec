@@ -136,6 +136,12 @@ def _nodes() -> tuple[AgentGraphNode, ...]:
             title="Enumerate: observations become obligations",
             kind="web_asset_worker",
             agent_role="web_asset_intelligence",
+            # The platform service each role reaches.  It used to live in a
+            # role -> legacy-node table (``obligation_role_dispatch``) because a
+            # role node presented itself to the bridge as the legacy node that
+            # already implemented its behaviour.  The bridge is keyed on the role
+            # now, so the service is declared where the node is.
+            netsec_service="netsec_web_intel_agent.web_surface",
             owns_tools=True,
             state_reads=("engagement_id", "scope_snapshot_id", "obligation_ledger"),
             state_writes=("obligation_ledger",),
@@ -154,6 +160,7 @@ def _nodes() -> tuple[AgentGraphNode, ...]:
             # naming ``host_pentest`` here contradicted both and left the graph
             # with no node declaring the role that actually orders the work.
             agent_role="supervisor",
+            netsec_service="netsec_control_plane.asset_review",
             state_reads=("obligation_ledger", "budget", "blockers"),
             state_writes=("selected_obligation_ids", "next_action"),
             notes=(
@@ -166,6 +173,7 @@ def _nodes() -> tuple[AgentGraphNode, ...]:
             title="Prove: work one obligation to a conclusion",
             kind="host_pentest_worker",
             agent_role="host_pentest",
+            netsec_service="agent.core.orchestrator",
             owns_tools=True,
             owns_attack_tools=True,
             state_reads=("current_obligation_id", "obligation_ledger", "budget"),
@@ -180,6 +188,7 @@ def _nodes() -> tuple[AgentGraphNode, ...]:
             title="Verify: apply the class standard, record a terminal state",
             kind="evidence_worker",
             agent_role="evidence_judge",
+            netsec_service="netsec_control_plane.host_evidence",
             state_reads=("current_obligation_id", "evidence_refs", "obligation_ledger"),
             state_writes=("obligation_ledger", "obligation_missing"),
             notes=(
@@ -196,6 +205,7 @@ def _nodes() -> tuple[AgentGraphNode, ...]:
             # writer.  Declaring ``host_pentest`` made the closing step look like
             # Host work.
             agent_role="report_writer",
+            netsec_service="netsec_control_plane.reporting",
             state_reads=("obligation_ledger", "budget"),
             state_writes=("next_action",),
             notes=(

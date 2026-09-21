@@ -37,7 +37,10 @@ ROLES: dict[str, AgentRole] = {
     "recon": AgentRole(
         domain="recon",
         lane="recon",
-        node_id="web_surface_assessment",
+        # The graph node whose behaviour serves this lane.  It used to be the name
+        # of a node that no graph emits any more, so the lane was routed by a
+        # vocabulary the graph had already left behind.
+        node_id="enumerate",
         capability_surface=(
             "Mapping facts: which units exist, what they run, and which of them carry risk "
             "worth disposing.  Its obligations close on recorded observation."
@@ -47,7 +50,7 @@ ROLES: dict[str, AgentRole] = {
     "web": AgentRole(
         domain="web",
         lane="web",
-        node_id="host_pentest",
+        node_id="prove",
         capability_surface=(
             "Web application proof: request/response readback, differentials, session and "
             "browser-executed effects on an approved endpoint."
@@ -57,7 +60,7 @@ ROLES: dict[str, AgentRole] = {
     "host": AgentRole(
         domain="host",
         lane="host",
-        node_id="host_pentest",
+        node_id="prove",
         capability_surface=(
             "Host proof: port and service facts, authentication surfaces, command primitives "
             "and their impact on an approved service."

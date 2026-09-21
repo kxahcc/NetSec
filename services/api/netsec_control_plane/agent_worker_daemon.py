@@ -232,7 +232,7 @@ def plan_worker_submissions(
         elif not metadata.get("host_stage_node"):
             worker_kind = str(task.get("worker_kind") or "")
             graph_node_id = str(metadata.get("graph_node_id") or "")
-            if worker_kind == "host_handoff" or graph_node_id == "target_selection":
+            if worker_kind == "host_handoff" or graph_node_id == "decide":
                 critical_lane_demand = True
             else:
                 lane_demand = True

@@ -177,10 +177,10 @@ def test_the_close_gate_refuses_a_completion_the_ledger_does_not_support(
             return []
 
     class _Call:
-        node_id = "report_recovery"
+        node_id = "close"
 
     def _caller(_call, _state):  # noqa: ANN001, ANN202, ARG001
-        return AgentGraphServiceResult(node_id="report_recovery", status="completed")
+        return AgentGraphServiceResult(node_id="close", status="completed")
 
     guarded = _with_obligation_close_gate(
         _caller,
@@ -418,9 +418,11 @@ def test_the_supervisor_records_its_batch_from_the_ledger() -> None:
     assert batch["lanes"] == {"web": 1, "host": 1}
     assert batch["lane_gaps"] == []
 
-    assert prove_lane_for("host")["node_id"] == "host_pentest"
-    assert prove_lane_for("recon")["node_id"] == "web_surface_assessment"
-    assert prove_lane_for("web")["node_id"] == "host_pentest"
+    # The lane routes to a node the graph actually has: `prove` is where a disposal-lane
+    # entry happens, and the registry names it by that role.
+    assert prove_lane_for("host")["node_id"] == "prove"
+    assert prove_lane_for("recon")["node_id"] == "enumerate"
+    assert prove_lane_for("web")["node_id"] == "prove"
     assert prove_lane_for("")["gap"] == "lane_not_built_for_domain:unknown"
     # A domain nobody built a lane for is still a named gap, not a detour.
     assert prove_lane_for("whitebox")["gap"] == "lane_not_built_for_domain:whitebox"
@@ -473,10 +475,10 @@ def test_the_model_chooses_the_batch_and_its_reason_is_recorded() -> None:
     assert invented_batch["fallback_reason"] == "model_selection_did_not_match_the_ledger"
 
 
-def test_the_obligation_roles_are_served_before_the_legacy_dispatch(
+def test_the_obligation_roles_are_served_before_the_plain_dispatch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Wiring check: the roles reach the ledger path, not the legacy node branches."""
+    """Wiring check: the roles reach the ledger path, not the node's plain branch."""
 
     from netsec_agent_framework.service_handlers import (  # noqa: PLC0415
         AgentGraphServiceCall,
@@ -501,19 +503,19 @@ def test_the_obligation_roles_are_served_before_the_legacy_dispatch(
                 )
             ]
 
-    legacy_calls: list[str] = []
+    plain_calls: list[str] = []
 
-    def _legacy_caller(call, _state):  # noqa: ANN001, ANN202
-        legacy_calls.append(str(call.node_id))
+    def _plain_caller(call, _state):  # noqa: ANN001, ANN202
+        plain_calls.append(str(call.node_id))
         return AgentGraphServiceResult(node_id=str(call.node_id), status="completed")
 
     guarded = _with_obligation_roles(
-        _legacy_caller,
+        _plain_caller,
         store=_Store(),
         engagement_id="eng-roles-1",
     )
     decide_call = AgentGraphServiceCall(
-        node_id="target_selection",
+        node_id="decide",
         graph_node_id="decide",
         title="Decide",
         agent_role="host_pentest",
@@ -521,14 +523,14 @@ def test_the_obligation_roles_are_served_before_the_legacy_dispatch(
     )
     result = guarded(decide_call, NetSecAgentGlobalState(engagement_id="eng-roles-1"))
 
-    assert legacy_calls == [], "the supervisor role went through the legacy handoff branch"
+    assert plain_calls == [], "the supervisor role went through the node's plain branch"
     assert result.state_patch["selected_obligation_ids"], "the supervisor recorded no batch"
     assert result.state_patch["metadata"]["obligation_batch"]["decided_by"] in {"model", "fallback"}
 
     # The proof role follows the batch and reaches the lane's implementation: a mapping
     # obligation is proved by observing it, so the call arrives at the surface lane.
     prove_call = AgentGraphServiceCall(
-        node_id="host_pentest",
+        node_id="prove",
         graph_node_id="prove",
         title="Prove",
         agent_role="host_pentest",
@@ -540,7 +542,7 @@ def test_the_obligation_roles_are_served_before_the_legacy_dispatch(
         metadata={"current_obligation_id": selected[0]},
     )
     proved = guarded(prove_call, state)
-    assert legacy_calls == ["web_surface_assessment"]
+    assert plain_calls == ["enumerate"]
     assert proved.state_patch["metadata"]["obligation_lane"]["lane"] == "recon"
 
     # Nothing selected yet: the proof role says which fact is missing instead of
@@ -727,10 +729,10 @@ def test_the_close_gate_reads_only_the_mission_that_is_asking() -> None:
             return list(events)
 
     class _Call:
-        node_id = "report_recovery"
+        node_id = "close"
 
     def _caller(_call, _state):  # noqa: ANN001, ANN202, ARG001
-        return AgentGraphServiceResult(node_id="report_recovery", status="completed")
+        return AgentGraphServiceResult(node_id="close", status="completed")
 
     def _gate_for(mission_id: str):
         guarded = _with_obligation_close_gate(_caller, store=_Store(), engagement_id="eng")

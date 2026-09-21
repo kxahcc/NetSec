@@ -1,7 +1,7 @@
 schema_version: netsec.model_hints/1
 node_model_hints:
   web_asset_discovery: fast
-  web_surface_assessment: fast
+  enumerate: fast
   technology_waf: fast
   safe_validation: fast
   web_existence_validation: fast
