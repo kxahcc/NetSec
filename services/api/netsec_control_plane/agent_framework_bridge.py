@@ -687,8 +687,37 @@ def _ensure_host_lane_run(
                 actor=actor,
             )
         return existing, ""
+
+    def _gap(token: str) -> tuple[tuple[str, ...], str]:
+        """Report a lane entry that could not start, durably, once.
+
+        The token used to be returned to a caller that could drop it: the legacy
+        ``target_selection`` branch is unreachable under the obligation graph, and a
+        handler that returns early records no event either.  Measured on the fifth
+        acceptance run: the gate selected its targets at 11:55:30, the first Host run
+        appeared at 13:04:54, and nothing in between said why -- no failure event, no
+        token, no gap.  One place records it now, for every failing path.
+        """
+
+        try:
+            store.append_event(
+                engagement_id,
+                event_type=HOST_LANE_ENTRY_GAP_EVENT,
+                actor=actor,
+                payload={
+                    "schema_version": "netsec.host_lane_entry_gap/1",
+                    "token": token,
+                    "selected_asset_ids": list(selected),
+                    "existing_host_run_ids": list(existing),
+                    "reason": reason,
+                },
+            )
+        except Exception:  # noqa: BLE001 - the gap must not mask the failure it names
+            pass
+        return (), token
+
     if handoff_fn is None:
-        return (), "host_lane_handoff_unavailable"
+        return _gap("host_lane_handoff_unavailable")
     if not selected:
         selected = _stage2_eligible_asset_ids(store, engagement_id, state)
         if selected:
@@ -700,15 +729,15 @@ def _ensure_host_lane_run(
                     reason=reason or "obligation lane entry selected the eligible targets",
                 )
             except Exception:  # noqa: BLE001 - reported through the caller's blocker
-                return (), "host_lane_target_selection_failed"
+                return _gap("host_lane_target_selection_failed")
     if not selected:
-        return (), "host_lane_no_eligible_target"
+        return _gap("host_lane_no_eligible_target")
     try:
         run_ids = tuple(handoff_fn(selected, actor, reason))
     except Exception as exc:  # noqa: BLE001 - the lane says why it could not start
-        return (), f"host_lane_handoff_failed:{type(exc).__name__}"
+        return _gap(f"host_lane_handoff_failed:{type(exc).__name__}")
     if not run_ids:
-        return (), "host_lane_handoff_returned_no_runs"
+        return _gap("host_lane_handoff_returned_no_runs")
     _close_handed_off_obligations(
         store=store,
         engagement_id=engagement_id,
@@ -836,6 +865,62 @@ def _stage2_eligible_asset_ids(
     return tuple(state.approved_asset_ids)
 
 
+def _approve_stage2_target_selection(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    state: Any,
+    actor: str,
+    reason: str,
+    host_handoff_fn: Callable[[tuple[str, ...], str, str], tuple[str, ...]] | None,
+) -> dict[str, Any]:
+    """Approve one target selection: choose the targets *and* open the Host lane.
+
+    The gate's own options are ``prepare_host_runs`` / ``return_to_web_assessment``
+    (``state.py``), so choosing the targets and preparing the lane are one action.  They
+    were implemented as two halves in two places: the interrupt-level auto-approval only
+    called ``select_targets``, while the "prepare" half lived in the ActionRequest
+    approval handler -- and open mode never builds that ActionRequest, because it
+    approves the interrupt directly.  Measured on the fifth acceptance run: the targets
+    were chosen at 11:55:30, the first Host run appeared at 13:04:54, and nothing in
+    between named a reason.
+
+    Both halves live here, and both callers (the interrupt-level auto-approval and the
+    operator-approved path) go through it, so the two halves cannot drift again.
+    """
+
+    selected = _stage2_eligible_asset_ids(store, engagement_id, state)
+    if not selected:
+        return {
+            "selected_asset_ids": [],
+            "host_run_ids": [],
+            "gap": "stage2_no_eligible_targets",
+        }
+    already_selected = bool(_latest_selected_target_ids((), store.list_events(engagement_id)))
+    if not already_selected:
+        try:
+            store.select_targets(engagement_id, selected, actor_id=actor, reason=reason)
+        except Exception as error:  # noqa: BLE001 - the gap is what the caller records
+            return {
+                "selected_asset_ids": list(selected),
+                "host_run_ids": [],
+                "gap": f"stage2_target_selection_failed:{type(error).__name__}",
+            }
+    run_ids, failure = _ensure_host_lane_run(
+        store=store,
+        engagement_id=engagement_id,
+        state=state,
+        actor=actor,
+        reason=reason,
+        handoff_fn=host_handoff_fn,
+    )
+    return {
+        "selected_asset_ids": list(selected),
+        "host_run_ids": list(run_ids),
+        "gap": failure,
+    }
+
+
 def _auto_resume_open_mode_gates(
     *,
     store: ControlPlaneStore,
@@ -843,6 +928,7 @@ def _auto_resume_open_mode_gates(
     request: EngagementAgentGraphRunRequest,
     graph_runtime: Any,
     graph_run: AgentGraphRunResponse,
+    host_handoff_fn: Callable[[tuple[str, ...], str, str], tuple[str, ...]] | None = None,
 ) -> tuple[AgentGraphRunResponse, tuple[dict[str, Any], ...]]:
     """Autonomously approve Human Gates for open_mode engagements.
 
@@ -923,26 +1009,18 @@ def _auto_resume_open_mode_gates(
             }
         )
         if "select_stage2_targets" in interrupt_ids:
-            # The gate decision must be converted into a durable target
-            # selection; otherwise selected_target_ids stays empty and the
-            # target_selection handler repeatedly completes without ever
-            # materializing a Host handoff.
-            eligible = _stage2_eligible_asset_ids(store, engagement_id, resumed.final_state)
-            already_selected = bool(
-                _latest_selected_target_ids((), store.list_events(engagement_id))
+            # The gate's own action is "choose the targets *and* open the Host lane"
+            # (``prepare_host_runs`` / ``return_to_web_assessment`` in ``state.py``).
+            # Both halves now run in one place, and the record says what happened:
+            # see ``_approve_stage2_target_selection`` for what splitting them cost.
+            approvals[-1]["stage2_target_selection"] = _approve_stage2_target_selection(
+                store=store,
+                engagement_id=engagement_id,
+                state=resumed.final_state,
+                actor="runtime_dispatcher",
+                reason="open_mode autonomous Stage 2 target selection",
+                host_handoff_fn=host_handoff_fn,
             )
-            if eligible and not already_selected:
-                try:
-                    store.select_targets(
-                        engagement_id,
-                        eligible,
-                        actor_id="runtime_dispatcher",
-                        reason="open_mode autonomous Stage 2 target selection",
-                    )
-                except Exception:
-                    # Quota/approval failures surface in later authoritative
-                    # handler runs; do not abort the resume chain here.
-                    pass
         merged_node_runs.extend(resumed.node_runs)
         merged_checkpoints.extend(resumed.checkpoints)
         merged_notes.append(
@@ -1139,6 +1217,7 @@ def run_engagement_agent_graph(
         request=request,
         graph_runtime=graph_runtime,
         graph_run=graph_run,
+        host_handoff_fn=host_handoff_fn,
     )
     for approval in auto_approvals:
         store.append_event(
@@ -1555,6 +1634,12 @@ _VERDICT_STATUSES = ("accepted", "refuted", "inconclusive", "not_attempted")
 #: One mission handed its targets to the next lane.  The mapping ledger reads this to close
 #: the units it enumerated but never fetched -- see ``_close_handed_off_obligations``.
 MISSION_HANDOFF_EVENT = "mission.handoff_recorded"
+
+#: A lane entry that could not start, with the token that says why.  Written by
+#: ``_ensure_host_lane_run`` on every failing path, because the token it returns is not
+#: enough: a caller that returns early records no event, and a reader then sees targets
+#: chosen with no run and no reason.
+HOST_LANE_ENTRY_GAP_EVENT = "agent_framework.host_lane_entry_gap"
 
 
 def _session_for_obligation_unit(
