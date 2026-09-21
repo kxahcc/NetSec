@@ -865,6 +865,90 @@ def _stage2_eligible_asset_ids(
     return tuple(state.approved_asset_ids)
 
 
+def _stage2_eligible_selection(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    state: NetSecAgentGlobalState,
+) -> tuple[tuple[str, ...], str]:
+    """The eligible ids *and* which reading produced them.
+
+    The same question -- "who may enter the disposal lanes" -- is answered from three
+    sources in preference order (the gate's own ``eligible_asset_ids``, the run's
+    ``stage2_ready_asset_ids``, then every approved asset).  Returning the ids alone made
+    the three indistinguishable in the record: on the fifth acceptance run only one asset
+    existed, so ``stage2_ready`` and the approved fallback looked identical and nobody
+    could say which rule had decided.  The reading travels with the ids now, and lands in
+    ``targets.selected.routes`` as the reason each target is in the batch.
+    """
+
+    for event in reversed(store.list_events(engagement_id)):
+        if event.event_type != "action_request.created":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        action = payload.get("action_request")
+        if not isinstance(action, dict):
+            continue
+        resume_payload = action.get("resume_payload")
+        if not isinstance(resume_payload, dict):
+            continue
+        if resume_payload.get("interrupt_id") != "select_stage2_targets":
+            continue
+        ids = tuple(_strings(resume_payload.get("eligible_asset_ids")))
+        if ids:
+            return ids, "gate_eligible"
+    metadata = state.metadata if isinstance(state.metadata, dict) else {}
+    ids = tuple(_strings(metadata.get("stage2_ready_asset_ids")))
+    if ids:
+        return ids, "stage2_ready"
+    return tuple(state.approved_asset_ids), "approved_fallback"
+
+
+#: Which disposal lane proves a target, from the asset's own type.  ``web`` owns
+#: request/response and browser-executed proof on an endpoint; ``host`` owns port,
+#: service, authentication and command-primitive proof.  Types that are neither are not
+#: routed here: the route is left out rather than guessed, and the batch still names them.
+_DISPOSAL_LANE_BY_ASSET_TYPE: dict[AssetType, str] = {
+    AssetType.ROOT_DOMAIN: "web",
+    AssetType.SUBDOMAIN: "web",
+    AssetType.URL: "web",
+    AssetType.SERVICE: "host",
+    AssetType.IP: "host",
+    AssetType.CIDR: "host",
+    AssetType.ASN: "host",
+}
+
+
+def _stage2_selection_routes(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    asset_ids: tuple[str, ...],
+    *,
+    source: str,
+) -> tuple[dict[str, str], ...]:
+    """One ``{asset_id, lane, reason}`` row per target, in the selection's own vocabulary."""
+
+    rows: list[dict[str, str]] = []
+    for asset_id in asset_ids:
+        try:
+            asset = store.get_asset(engagement_id, asset_id)
+        except Exception:  # noqa: BLE001 - an unreadable asset keeps its row out, not the batch
+            continue
+        lane = _DISPOSAL_LANE_BY_ASSET_TYPE.get(asset.asset_type, "")
+        if not lane:
+            continue
+        rows.append(
+            {
+                "asset_id": asset_id,
+                "lane": lane,
+                # Why this target is in the batch: which reading chose it.  The lane is
+                # the asset's own type, so a reader can tell a chosen web target from a
+                # chosen host target without re-deriving either.
+                "reason": f"selected by {source}",
+            }
+        )
+    return tuple(rows)
+
+
 def _approve_stage2_target_selection(
     *,
     store: ControlPlaneStore,
@@ -889,21 +973,31 @@ def _approve_stage2_target_selection(
     operator-approved path) go through it, so the two halves cannot drift again.
     """
 
-    selected = _stage2_eligible_asset_ids(store, engagement_id, state)
+    selected, source = _stage2_eligible_selection(store, engagement_id, state)
     if not selected:
         return {
             "selected_asset_ids": [],
             "host_run_ids": [],
+            "selection_source": source,
             "gap": "stage2_no_eligible_targets",
         }
     already_selected = bool(_latest_selected_target_ids((), store.list_events(engagement_id)))
     if not already_selected:
         try:
-            store.select_targets(engagement_id, selected, actor_id=actor, reason=reason)
+            store.select_targets(
+                engagement_id,
+                selected,
+                actor_id=actor,
+                reason=reason,
+                routes=_stage2_selection_routes(
+                    store, engagement_id, selected, source=source
+                ),
+            )
         except Exception as error:  # noqa: BLE001 - the gap is what the caller records
             return {
                 "selected_asset_ids": list(selected),
                 "host_run_ids": [],
+                "selection_source": source,
                 "gap": f"stage2_target_selection_failed:{type(error).__name__}",
             }
     run_ids, failure = _ensure_host_lane_run(
@@ -917,6 +1011,7 @@ def _approve_stage2_target_selection(
     return {
         "selected_asset_ids": list(selected),
         "host_run_ids": list(run_ids),
+        "selection_source": source,
         "gap": failure,
     }
 

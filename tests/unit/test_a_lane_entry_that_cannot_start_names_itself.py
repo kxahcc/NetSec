@@ -23,6 +23,7 @@ sys.path.insert(0, str(REPO_ROOT / "services" / "api"))
 sys.path.insert(0, str(REPO_ROOT / "services" / "agent-framework"))
 
 from netsec_agent_framework.state import NetSecAgentGlobalState  # noqa: E402
+from netsec_v2_contracts import AssetType  # noqa: E402
 from netsec_control_plane.agent_framework_bridge import (  # noqa: E402
     HOST_LANE_ENTRY_GAP_EVENT,
     _approve_stage2_target_selection,
@@ -39,11 +40,13 @@ class _Event:
 class _Store:
     """The smallest store the lane entry touches, plus a record of what it appended."""
 
-    def __init__(self, *, host_runs: tuple = (), events: tuple = ()) -> None:
+    def __init__(self, *, host_runs: tuple = (), events: tuple = (), asset_types: dict | None = None) -> None:
         self._host_runs = tuple(host_runs)
         self._events = list(events)
+        self._asset_types = dict(asset_types or {})
         self.appended: list[dict] = []
         self.selected_batches: list[tuple] = []
+        self.selected_routes: list[tuple] = []
 
     def list_host_runs(self, engagement_id: str) -> tuple:
         return self._host_runs
@@ -51,13 +54,29 @@ class _Store:
     def list_events(self, engagement_id: str) -> list:
         return list(self._events)
 
-    def select_targets(self, engagement_id: str, asset_ids, *, actor_id: str, reason: str = "", **_: object):
+    def get_asset(self, engagement_id: str, asset_id: str):
+        asset_type = self._asset_types.get(asset_id)
+        if asset_type is None:
+            raise KeyError(asset_id)
+        return type("_Asset", (), {"asset_id": asset_id, "asset_type": asset_type})()
+
+    def select_targets(
+        self,
+        engagement_id: str,
+        asset_ids,
+        *,
+        actor_id: str,
+        reason: str = "",
+        routes=(),
+        **_: object,
+    ):
         batch = tuple(asset_ids)
         if batch in self.selected_batches:
             # The real store refuses a second decision for the same batch; the fake
             # has to refuse too, or the test would pass over a double selection.
             raise AssertionError("target selection already decided for this batch")
         self.selected_batches.append(batch)
+        self.selected_routes.append(tuple(routes))
         # The real store records the decision as an event, and the lane entry reads
         # that record back.  Without it the fake would make the lane entry select twice.
         self._events.append(_Event("targets.selected", {"asset_ids": list(batch), "reason": reason}))
@@ -112,7 +131,7 @@ def test_a_handoff_that_returns_nothing_records_the_gap() -> None:
 def test_approving_a_selection_both_selects_and_opens_the_lane() -> None:
     """The gate's one action: the two halves cannot drift because they are one call."""
 
-    store = _Store()
+    store = _Store(asset_types={"asset-9": AssetType.URL})
     opened: list[tuple] = []
 
     def _handoff(selected, actor, reason):
@@ -134,7 +153,55 @@ def test_approving_a_selection_both_selects_and_opens_the_lane() -> None:
     assert opened == [("asset-9",)], "and the lane must actually be opened"
     assert result["selected_asset_ids"] == ["asset-9"]
     assert result["host_run_ids"] == ["host_run_1"]
+    assert result["selection_source"] == "approved_fallback"
     assert result["gap"] == ""
+
+
+def test_the_batch_carries_each_targets_lane_and_which_reading_chose_it() -> None:
+    """``routes`` is where "which lane, and why" lives, so it must not stay empty."""
+
+    store = _Store(asset_types={"asset-url": AssetType.URL, "asset-ip": AssetType.IP})
+    state = NetSecAgentGlobalState(
+        engagement_id="eng-1", approved_asset_ids=("asset-url", "asset-ip")
+    )
+
+    result = _approve_stage2_target_selection(
+        store=store,
+        engagement_id="eng-1",
+        state=state,
+        actor="runtime_dispatcher",
+        reason="open_mode autonomous Stage 2 target selection",
+        host_handoff_fn=lambda selected, actor, reason: ("host_run_1",),
+    )
+
+    assert store.selected_routes == [
+        (
+            {"asset_id": "asset-url", "lane": "web", "reason": "selected by approved_fallback"},
+            {"asset_id": "asset-ip", "lane": "host", "reason": "selected by approved_fallback"},
+        )
+    ], store.selected_routes
+    assert result["selection_source"] == "approved_fallback"
+
+
+def test_a_ready_set_is_named_as_the_reading_that_chose_the_batch() -> None:
+    store = _Store(asset_types={"asset-9": AssetType.URL})
+    state = NetSecAgentGlobalState(
+        engagement_id="eng-1",
+        approved_asset_ids=("asset-approved",),
+        metadata={"stage2_ready_asset_ids": ["asset-9"]},
+    )
+
+    result = _approve_stage2_target_selection(
+        store=store,
+        engagement_id="eng-1",
+        state=state,
+        actor="runtime_dispatcher",
+        reason="test",
+        host_handoff_fn=lambda selected, actor, reason: ("host_run_1",),
+    )
+
+    assert result["selection_source"] == "stage2_ready"
+    assert store.selected_batches == [("asset-9",)]
 
 
 def test_an_approval_with_no_eligible_target_names_the_gap_and_opens_nothing() -> None:
