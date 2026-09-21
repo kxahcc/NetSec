@@ -2315,33 +2315,46 @@ def _with_obligation_roles(
                 state_patch=lane_patch,
             )
         if plan["node_id"] == "host_pentest":
-            # The model's own experiment comes first for a web obligation: it is the
-            # cheap, direct path to evidence ("try this request on this unit"), and the
-            # lane stays the backstop when the plan cannot be run.
-            experiment = _prove_obligation_by_experiment(
-                store=store,
-                engagement_id=engagement_id,
-                obligation=record.to_payload(),
-                model_hook=experiment_hook,
-                session_store=session_store,
-                skill_registry=skill_registry,
-                knowledge_registry=knowledge_registry,
-                actor=actor,
-            )
-            lane_patch["metadata"]["obligation_experiment"] = experiment
-            if experiment.get("executed"):
-                return AgentGraphServiceResult(
-                    node_id=str(getattr(call, "node_id", "") or ""),
-                    status="deferred",
-                    blockers=(),
-                    notes=(
-                        f"Ran the model's experiment for {record.obligation_id} "
-                        f"({experiment.get('method')} {experiment.get('url')} -> "
-                        f"{experiment.get('status')}); the evidence is recorded and the "
-                        "judge decides the verdict.",
-                    ),
-                    state_patch=lane_patch,
+            # A *class* obligation belongs to the lane that owns its evidence, and for web
+            # classes that lane is the Host run -- stage 2.  The recon-context experiment is
+            # the cheap first look for a *surface fact* ("does this endpoint answer"), not the
+            # instrument for a class: it used to return as soon as its one bounded request
+            # ran, so ``_ensure_host_lane_run`` was never reached and no Host run ever
+            # started.  Measured 2026-09-21: ``host_run_count=0`` while class obligations were
+            # being "decided" by single requests from the recon context, and the recon close
+            # gate (every obligation terminal) therefore waited on the whole validation --
+            # hours of recon that should have handed off in minutes.
+            from .obligations import is_surface_fact_class  # noqa: PLC0415
+
+            class_obligation = not is_surface_fact_class(record.key.claim_class)
+            if not class_obligation:
+                # The model's own experiment comes first for a surface fact: it is the cheap,
+                # direct path to evidence ("try this request on this unit"), and the lane
+                # stays the backstop when the plan cannot be run.
+                experiment = _prove_obligation_by_experiment(
+                    store=store,
+                    engagement_id=engagement_id,
+                    obligation=record.to_payload(),
+                    model_hook=experiment_hook,
+                    session_store=session_store,
+                    skill_registry=skill_registry,
+                    knowledge_registry=knowledge_registry,
+                    actor=actor,
                 )
+                lane_patch["metadata"]["obligation_experiment"] = experiment
+                if experiment.get("executed"):
+                    return AgentGraphServiceResult(
+                        node_id=str(getattr(call, "node_id", "") or ""),
+                        status="deferred",
+                        blockers=(),
+                        notes=(
+                            f"Ran the model's experiment for {record.obligation_id} "
+                            f"({experiment.get('method')} {experiment.get('url')} -> "
+                            f"{experiment.get('status')}); the evidence is recorded and the "
+                            "judge decides the verdict.",
+                        ),
+                        state_patch=lane_patch,
+                    )
             # Entering a disposal lane means "the run for this target exists, once".
             # The proof itself is the run's channel validation; the obligation closes
             # when the judge records a verdict that names the same unit and class.
