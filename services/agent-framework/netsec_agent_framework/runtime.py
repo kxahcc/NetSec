@@ -1031,6 +1031,84 @@ def _run_id() -> str:
     return f"graph-run-{uuid4().hex[:12]}"
 
 
+#: How a gate's *own* decision options map onto what the graph does with the node.
+#:
+#: A gate declares domain options (``state.py``): for the target-selection gate they are
+#: ``prepare_host_runs`` / ``return_to_web_assessment`` / ``pause``.  The interrupt layer
+#: used to speak a different vocabulary -- ``approve`` / ``reject`` / ``cancel`` -- with no
+#: mapping between the two, so an operator could not choose anything but the first option
+#: and the other two were declarations nothing consumed.
+_GATE_OPTION_EFFECTS: dict[str, str] = {
+    "approve": "approve",
+    "prepare_host_runs": "approve",
+    "return_to_web_assessment": "resolve_without_effect",
+    # Resolve the gate without its effect: nothing is selected, nothing is prepared, and the
+    # loop continues on what the ledger holds -- the survey keeps its say.
+    "pause": "park",
+    "reject": "park",
+    "cancel": "park",
+}
+
+
+def _resolve_gate_decision(
+    decision: Any,
+    *,
+    interrupts: Sequence[Any] = (),
+    node_id: str = "",
+) -> dict[str, Any]:
+    """Read one gate decision into what the graph should do, in one place.
+
+    ``park`` stops this node and records why.  ``approve`` runs the node's handler, which is
+    where a gate's effect lives.  ``resolve_without_effect`` is the middle case: the operator
+    answered the gate, and the answer was not "prepare" -- the effect is skipped and the
+    choice is recorded, so the reader can tell "nobody answered" from "the answer was no".
+    """
+
+    payload = decision if isinstance(decision, Mapping) else {}
+    answer = str(payload.get("decision") or "approve").strip() or "approve"
+    effect = _GATE_OPTION_EFFECTS.get(answer, "approve" if not payload else "park")
+    reason = str(payload.get("reason") or "").strip()
+    if effect == "approve":
+        return {"approve": True, "park": False, "blockers": (), "next_action": "", "metadata": {}}
+    if effect == "park":
+        return {
+            "approve": False,
+            "park": True,
+            "blockers": (f"operator_{answer}:{node_id or _gate_label(interrupts)}",),
+            "next_action": reason or "operator_stopped_the_gate",
+            "metadata": {"gate_decision": answer, "gate_ids": list(_gate_ids(interrupts))},
+        }
+    return {
+        "approve": False,
+        "park": False,
+        "blockers": (),
+        "next_action": reason or f"operator_answered_{answer}",
+        "metadata": {
+            # A reader has to be able to tell this apart from "the gate was never answered",
+            # which is exactly what the options were declared for.
+            "gate_decision": answer,
+            "gate_decision_reason": reason,
+            "gate_ids": list(_gate_ids(interrupts)),
+        },
+    }
+
+
+def _gate_ids(interrupts: Sequence[Any]) -> tuple[str, ...]:
+    """The gate ids this decision answered, for the record."""
+
+    return tuple(
+        str(getattr(item, "interrupt_id", "") or "")
+        for item in interrupts or ()
+        if str(getattr(item, "interrupt_id", "") or "")
+    )
+
+
+def _gate_label(interrupts: Sequence[Any]) -> str:
+    """The gate ids as one token, for a blocker that has no node to name."""
+
+    return ",".join(_gate_ids(interrupts)) or "unknown_gate"
+
+
 def _interruptible_node_handlers(
     handlers: Mapping[str, Any],
     *,
@@ -1082,12 +1160,31 @@ def _interruptible_node_handlers(
                         "interrupts": [item.model_dump(mode="json") for item in interrupts],
                     }
                 )
-                if isinstance(decision, dict) and str(decision.get("decision") or "approve") in {"reject", "cancel"}:
+                resolved = _resolve_gate_decision(
+                    decision, interrupts=interrupts, node_id=_node_id
+                )
+                if resolved["park"]:
                     return {
                         "current_node": _node_id,
-                        "blockers": [*current_state.blockers, f"operator_{decision.get('decision')}:{_node_id}"],
+                        "blockers": [*current_state.blockers, *resolved["blockers"]],
                         "pending_interrupt_ids": [],
-                        "next_action": str(decision.get("reason") or "Operator rejected the proposed graph action."),
+                        "next_action": resolved["next_action"],
+                    }
+                if not resolved["approve"]:
+                    # The operator chose a declared option that is not "prepare": the gate is
+                    # resolved without its effect.  The handler is not run, so nothing is
+                    # selected and the loop continues on what the ledger already holds --
+                    # which is what "go back to the survey" means for a gate that only guards
+                    # one of the three decisions it offers.
+                    return {
+                        "current_node": _node_id,
+                        "blockers": list(current_state.blockers),
+                        "pending_interrupt_ids": [],
+                        "next_action": resolved["next_action"],
+                        "metadata": {
+                            **dict(effective_graph_state.get("metadata") or {}),
+                            **resolved["metadata"],
+                        },
                     }
             patch = _handler(effective_graph_state)
             return {
