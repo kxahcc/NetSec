@@ -702,6 +702,7 @@ class AgentWorkerDaemon:
         uncached_llm_tokens: int = 0,
         estimated_cost_usd: float = 0.0,
         tool_call_count: int = 0,
+        pool_policy: Any = None,
     ) -> list[Any]:
         """Claim and run tasks for one engagement without blocking on stragglers.
 
@@ -710,20 +711,31 @@ class AgentWorkerDaemon:
         parallel ceiling.  Stuck workers occupy a bounded pool slot until the
         runner wall-clock ceiling releases their lease, so one poisoned task
         can never freeze the whole daemon cycle.
+
+        ``pool_policy`` is the switch that came with the engagement list.  The poll already
+        read every project's row once, so reading the switch per project again was a second,
+        heavier source for one fact: the endpoint derives it from the event stream *and*
+        builds a whole runtime snapshot, and the daemon only needs ``enabled``/``paused``.
+        Passing it in keeps one reading per poll; a caller that has no switch (an older
+        control plane, or a direct caller) leaves it ``None`` and the endpoint is read as
+        before -- and an unreadable switch still runs nothing.
         """
 
-        try:
-            pool_status = client.get_json(
-                f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/worker-pool"
-            )
-        except Exception:  # noqa: BLE001 - never run tasks when the policy is unknown.
-            # Fail closed: if the worker-pool policy cannot be read (control
-            # plane overloaded, transient HTTP error), do NOT fall back to
-            # "enabled". A paused engagement must never be resumed by a failed
-            # preflight; doing so caused runaway retry loops that pegged CPU
-            # and burned model tokens on archived lab runs.
-            return [], ()
-        policy = pool_status.get("policy") if isinstance(pool_status, dict) else {}
+        if isinstance(pool_policy, dict):
+            policy = pool_policy
+        else:
+            try:
+                pool_status = client.get_json(
+                    f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/worker-pool"
+                )
+            except Exception:  # noqa: BLE001 - never run tasks when the policy is unknown.
+                # Fail closed: if the worker-pool policy cannot be read (control
+                # plane overloaded, transient HTTP error), do NOT fall back to
+                # "enabled". A paused engagement must never be resumed by a failed
+                # preflight; doing so caused runaway retry loops that pegged CPU
+                # and burned model tokens on archived lab runs.
+                return [], ()
+            policy = pool_status.get("policy") if isinstance(pool_status, dict) else {}
         now = time.monotonic()
         self._last_pool_policy[engagement_id] = (
             bool(policy.get("enabled", True)),
@@ -1445,6 +1457,9 @@ class AgentWorkerDaemon:
                 uncached_llm_tokens=int((row.get("metrics") or {}).get("uncached_llm_tokens") or 0),
                 estimated_cost_usd=float((row.get("metrics") or {}).get("estimated_cost_usd") or 0.0),
                 tool_call_count=int((row.get("metrics") or {}).get("tool_call_count") or 0),
+                # The switch the list carried for this project; ``None`` falls back to the
+                # per-project endpoint so an older control plane still works.
+                pool_policy=row.get("worker_pool"),
             )
             if any(
                 int(getattr(item, "completed_count", 0) or 0) > 0

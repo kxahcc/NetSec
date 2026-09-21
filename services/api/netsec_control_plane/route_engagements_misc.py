@@ -82,6 +82,7 @@ from .app_helpers import (
     _dedupe_preserve_order,
     _engagement_run_analytics_payload,
     _engagement_summary,
+    _engagement_worker_pool_switch,
     _evaluate_agent_proposal,
     _find_reusable_action_request,
     _langgraph_checkpoint_uri,
@@ -560,6 +561,9 @@ def register_engagement_misc_routes(
                     record.engagement_id, limit=40, event_type_prefix="engagement."
                 ),
                 usage_ledger=active_store.list_model_usage(record.engagement_id),
+                # The scheduler's switch travels with the row it already reads, so one poll
+                # costs one list call instead of one list call plus one projection per project.
+                worker_pool=_engagement_worker_pool_switch(record, active_store=active_store),
             )
 
         summaries = engagement_fanout_map(_build_engagement_summary, records)

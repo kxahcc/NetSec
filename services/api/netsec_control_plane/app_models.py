@@ -339,6 +339,20 @@ class EngagementSummary(BaseModel):
     #: and offers restore on this -- a project-level state must not be inferred from whether
     #: its conversations happen to be cancelled.
     cancelled: bool = False
+    #: The worker-pool switch (``enabled``/``paused``) as the scheduler needs it.  The
+    #: embedded daemon polls every project, and reading the switch per project meant a second
+    #: source for one fact -- and the heavier one: the ``/agent-runtime/worker-pool``
+    #: projection replays the event stream and builds a whole runtime snapshot to answer a
+    #: yes/no question (27 such calls a minute were measured on 2026-09-21).  Carrying it on
+    #: the row the poll already reads leaves one reading per poll.
+    worker_pool: "WorkerPoolSwitch | None" = None
+
+
+class WorkerPoolSwitch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    paused: bool = False
 
 class EngagementListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")

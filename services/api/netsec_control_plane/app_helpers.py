@@ -364,6 +364,7 @@ from .app_models import (
     Stage1Recommendation,
     Stage1RecommendationResponse,
     Stage2HandoffBuild,
+    WorkerPoolSwitch,
     TargetSelectionResponse,
     WebAssessmentResponse,
 )
@@ -5456,6 +5457,7 @@ def _engagement_summary(
     events: tuple[AgentEvent, ...] = (),
     usage_ledger: tuple[ModelUsageRecord, ...] = (),
     lifecycle_events: tuple[AgentEvent, ...] | None = None,
+    worker_pool: Any = None,
 ) -> EngagementSummary:
     flow_state = _build_flow_state(
         record.engagement_id,
@@ -5499,7 +5501,39 @@ def _engagement_summary(
         cancelled=engagement_cancelled(
             events if lifecycle_events is None else lifecycle_events
         ),
+        worker_pool=worker_pool,
     )
+
+
+def _engagement_worker_pool_switch(record: EngagementRecord, *, active_store: ControlPlaneStore) -> Any:
+    """The pool switch for one engagement, from the latest policy event only.
+
+    One indexed query and no runtime snapshot: the daemon polls every project and needs the
+    ``enabled``/``paused`` pair, not the runner/job/task projection that
+    ``_runtime_worker_pool_status`` builds to answer the same yes/no question.  The default
+    matches that projection: no policy event means a production engagement runs and a demo
+    engagement stays off.
+    """
+
+    try:
+        latest = active_store.list_recent_events(
+            record.engagement_id,
+            limit=1,
+            event_type_prefix="agent_runtime.worker_pool_configured",
+        )
+    except Exception:  # noqa: BLE001 - an unreadable switch is reported as unknown.
+        return None
+    if not latest:
+        return WorkerPoolSwitch(enabled=not bool(record.demo_mode), paused=bool(record.demo_mode))
+    payload = latest[-1].payload if isinstance(latest[-1].payload, dict) else {}
+    policy = payload.get("policy")
+    if not isinstance(policy, dict):
+        return None
+    return WorkerPoolSwitch(
+        enabled=bool(policy.get("enabled", True)),
+        paused=bool(policy.get("paused", False)),
+    )
+
 
 def _active_quotas_for_engagement(store: ControlPlaneStore, engagement_id: str) -> LayeredQuotas:
     record = store.get_engagement(engagement_id)
