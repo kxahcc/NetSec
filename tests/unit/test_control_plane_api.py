@@ -8345,13 +8345,20 @@ def test_control_plane_api_reports_flow_state_next_actions_and_stage_gates() -> 
         },
     )
     assessed = client.get("/engagements/eng-flow-state-api-1/flow-state")
-    # A Web probe is an observation, not the Stage 1 completion signal. Safe
-    # validation and the Supervisor summary must finish before Host targets
-    # are exposed to the operator.
-    assert assessed.json()["current_phase"] == "web_surface_assessment"
-    assert assessed.json()["ready_for_handoff"] is False
-    assert assessed.json()["metrics"]["handoff_ready_asset_count"] == 0
-    assert assessed.json()["handoff_ready_asset_ids"] == []
+    # A measured approved asset is what makes the disposal gate available, and the
+    # phase is that reading.  This used to assert the opposite -- "safe validation and
+    # the Supervisor summary must finish before Host targets are exposed" -- which is
+    # the deleted two-stage methodology graph's anchor (``stage1.summary``).  That
+    # anchor could only ever read "not finished" on a live run, so the phase after it
+    # was unreachable: measured 2026-09-21, 27 engagements and none of them read
+    # ``stage2_handoff``.  See docs/v2/评审/对齐矩阵-理想形态与实现差距-20260922.md §2.1.
+    assert assessed.json()["current_phase"] == "stage2_handoff"
+    assert assessed.json()["ready_for_handoff"] is True
+    assert assessed.json()["metrics"]["handoff_ready_asset_count"] == 1
+    assert assessed.json()["handoff_ready_asset_ids"] == [asset_id]
+    # Ready is not entered: the gate still has to be approved, so no Host run exists yet.
+    assert assessed.json()["metrics"].get("prepared_host_run_count", 0) == 0
+    assert assessed.json()["metrics"].get("running_host_run_count", 0) == 0
     assert assessed.json()["web_coverage_missing_asset_ids"] == []
 
     client.post(
