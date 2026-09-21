@@ -2448,6 +2448,32 @@ class AgentWorkerDaemon:
             return
         finally:
             self._note_graph_advance_finished(engagement_id)
+        created = 0
+        materializations = (
+            kickoff_response.get("host_stage_materializations")
+            if isinstance(kickoff_response, dict)
+            else None
+        )
+        if isinstance(materializations, list):
+            created = sum(
+                len(item.get("created_task_ids") or ())
+                for item in materializations
+                if isinstance(item, dict)
+            )
+        if created <= 0 and not any(
+            str(row.get("status") or "").strip().lower() not in {"completed", "failed", "cancelled"}
+            for row in _rows_of(rows)
+        ):
+            # A kickoff on a board with nothing left to run is another chance spent: record it
+            # for the settle, which needs the count to survive a restart.  This is the path a
+            # finished run actually takes -- its global rows are already gone, so the idle
+            # continuation returns early and the kickoff is the only advance that runs at all
+            # (measured on the fourth acceptance run, 2026-09-21).
+            self._record_no_progress_mark(
+                client,
+                engagement_id=engagement_id,
+                reason="kickoff_materialised_nothing_on_terminal_board",
+            )
         print(f"[daemon] pool-kickoff {engagement_id}: started the authoritative graph", flush=True)
 
 
@@ -2646,6 +2672,18 @@ class AgentWorkerDaemon:
         self._idle_noop_streak[engagement_id] = (
             self._idle_noop_streak.get(engagement_id, 0) + 1 if created <= 0 else 0
         )
+        if created <= 0:
+            # Record the chance where the wall-clock cost actually happens: an advance that
+            # materialised nothing.  The slow-cadence branch this used to sit in is not always
+            # reached -- a run whose global rows are already gone takes the "no global graph
+            # tasks" path -- and the settle needs the count to survive a restart (measured on
+            # the fourth acceptance run, 2026-09-21: 155 obligations owed while the run kept
+            # advancing and spending, with the streak reset by every restart).
+            self._record_no_progress_mark(
+                client,
+                engagement_id=engagement_id,
+                reason="advance_materialised_nothing",
+            )
 
     def _requeue_recoverable_deferred_tasks(
         self,

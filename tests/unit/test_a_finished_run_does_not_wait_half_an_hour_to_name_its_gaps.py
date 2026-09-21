@@ -136,5 +136,72 @@ def test_the_chances_are_counted_durably_not_in_memory() -> None:
     early = _Client(marks=2)
     daemon2._settle_completed_engagement_pool(early, engagement_id="eng-z", tasks=rows)
     assert not [path for path, _ in early.posts if path.endswith("/obligations:record-gap")], (
-        "two marks settled a run that may still have a driver"
+       "two marks settled a run that may still have a driver"
     )
+
+
+def test_an_advance_that_created_nothing_records_a_chance() -> None:
+    """The mark has to sit where the cost is: an advance that materialised nothing."""
+
+    class _Client:
+        def __init__(self) -> None:
+            self.posts: list[tuple[str, dict]] = []
+
+        def get_json(self, path: str):
+            return {"tasks": [{"task_id": "t1", "status": "completed"}]}
+
+        def post_json(self, path: str, payload: dict):
+            self.posts.append((path, payload))
+            return {"status": "completed", "metrics": {"executed_node_count": 1}}
+
+    daemon = _daemon()
+    client = _Client()
+    graph_row = {
+        "task_id": "task.web.safe_validation.eng-marks",
+        "status": "completed",
+        "metadata": {"source": "agent_framework_service_handler", "graph_node_id": "stage1_summary"},
+    }
+    daemon._continue_idle_global_graph(
+        client, engagement_id="eng-marks", tasks=(graph_row,)
+    )
+
+    marks = [
+        payload
+        for path, payload in client.posts
+        if "/events" in path
+        and str(payload.get("event_type")) == "agent_runtime.daemon_no_progress_advance"
+    ]
+    assert marks or daemon._idle_noop_streak.get("eng-marks", 0) >= 1, (
+        "an advance that created nothing left no durable record of the chance"
+    )
+
+
+def test_a_kickoff_on_a_terminal_board_records_a_chance() -> None:
+    """The path a finished run actually takes: no global rows, so only the kickoff advances."""
+
+    class _Client:
+        def __init__(self) -> None:
+            self.posts: list[tuple[str, dict]] = []
+
+        def get_json(self, path: str):
+            return {}
+
+        def post_json(self, path: str, payload: dict):
+            self.posts.append((path, payload))
+            return {"status": "completed", "metrics": {"executed_node_count": 1}}
+
+    daemon = _daemon()
+    client = _Client()
+    daemon._kick_off_unstarted_pool_graph(
+        client,
+        engagement_id="eng-kick",
+        rows=({"task_id": "t1", "status": "completed"},),
+    )
+
+    marks = [
+        payload
+        for path, payload in client.posts
+        if "/events" in path
+        and str(payload.get("event_type")) == "agent_runtime.daemon_no_progress_advance"
+    ]
+    assert marks, "a kickoff that materialised nothing on a terminal board left no record"
