@@ -539,7 +539,14 @@ def test_a_run_the_ledger_still_owes_cannot_retire() -> None:
 
 
 def test_the_retire_rule_is_the_only_thing_that_stops_the_graph() -> None:
-    """The two call sites read the same rule, so a fix cannot land in one and not the other."""
+    """Two stop conditions, one rule each, both read in the same poll.
+
+    The graph is driven whenever the run cannot retire.  The single exception is
+    a stopped pool: driving a graph the operator (or the budget gate) paused
+    would make "pause" mean nothing.  Both readings are taken here rather than
+    from the TTL'd copy ``_continue_idle_global_graph`` compares against, so a
+    stale policy cannot silently stop the first poll of an engagement.
+    """
 
     import inspect
 
@@ -547,8 +554,15 @@ def test_the_retire_rule_is_the_only_thing_that_stops_the_graph() -> None:
 
     source = inspect.getsource(agent_worker_daemon.AgentWorkerDaemon._process_engagement_once)
 
-    assert "if not retired:" in source, "the graph must advance whenever the run cannot retire"
-    assert "ledger_owes_work = self._ledger_owes_work(" in source
+    assert "if not retired and pool_will_drive:" in source, (
+        "the graph must advance whenever the run cannot retire and the pool is driving"
+    )
+    assert "self._last_pool_policy.get(engagement_id)" in source, (
+        "the pool reading must come from this poll, not from a TTL'd copy"
+    )
+    assert "retired = self._engagement_may_retire(" in source, (
+        "the retire rule must be read from its one home"
+    )
     assert "not structurally_finished" not in source, (
        "the snapshot alone must not decide whether the graph is driven"
    )

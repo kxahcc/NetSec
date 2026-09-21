@@ -996,17 +996,27 @@ def test_daemon_idle_global_graph_advance_closes_stalled_generation() -> None:
     # A worker finished in this process moments ago: the idle advance should fire.
     daemon._last_worker_completion_at["eng-idle-1"] = time.monotonic()
     daemon._continue_idle_global_graph(_Client(["completed", "completed"]), engagement_id="eng-idle-1")
-    assert len(posts) == 1
-    path, payload = posts[0]
+    # An advance that materialises nothing also writes one durable no-progress
+    # mark, so the settle can count the chance across restarts.  That is a second
+    # POST to the events endpoint; the debounce this test is about applies to the
+    # graph run.
+    graph_runs = [item for item in posts if item[0].endswith("/agent-framework/graph:run")]
+    assert len(graph_runs) == 1
+    path, payload = graph_runs[0]
     assert path.endswith("/agent-framework/graph:run")
     assert payload["reason"] == "continue authoritative LangGraph after idle generation close"
+    assert [
+        item[1]["payload"]["reason"]
+        for item in posts
+        if item[0].endswith("/events")
+    ] == ["advance_materialised_nothing"]
     # No-op result -> cooldown: a second immediate call must not fire again.
     daemon._continue_idle_global_graph(_Client(["completed", "completed"]), engagement_id="eng-idle-1")
-    assert len(posts) == 1
+    assert len([item for item in posts if item[0].endswith("/agent-framework/graph:run")]) == 1
     # A non-terminal sibling keeps the graph parked (nothing to close yet).
     daemon._last_idle_graph_advance_at = 0.0
     daemon._continue_idle_global_graph(_Client(["completed", "running"]), engagement_id="eng-idle-1")
-    assert len(posts) == 1
+    assert len([item for item in posts if item[0].endswith("/agent-framework/graph:run")]) == 1
 
 
 def test_daemon_does_not_advance_failed_only_generation() -> None:
