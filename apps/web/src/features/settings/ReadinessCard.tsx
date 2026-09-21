@@ -41,6 +41,11 @@ export function ReadinessCard({
       <Badge tone={readinessTone(data?.overall_status)}>
         {data ? shortVerdict(data, L) : L("generated.waitingForControlPlaneStatus")}
       </Badge>
+      <p data-readiness-debug style={{ display: "none" }}>
+        {`status=${readiness.status} enabled=${String(Boolean(engagementId))} error=${
+          readiness.error ? String((readiness.error as Error).message || readiness.error) : ""
+        }`}
+      </p>
       {!data || !categories.length ? (
         <p className="muted">{L("generated.noItems")}</p>
       ) : (
