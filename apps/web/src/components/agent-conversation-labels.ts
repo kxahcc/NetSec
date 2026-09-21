@@ -300,56 +300,6 @@ export function conversationSummaryLabel(
 export function cleanText(value?: string | null): string {
   if (!value) return "";
   return String(value)
-    .replace(
-      /Keep attempted, candidate, vulnerability, command primitive, L4 and L5 claims distinct\./gi,
-      "区分尝试执行、候选信号、漏洞成立、Command Primitive、L4 和 L5 证据层级。",
-    )
-    .replace(
-      /Review Host context, model budget, Skills, Knowledge and tool manifest; then explicitly start the Host runtime\./gi,
-      "检查 Host 上下文、模型预算、Skills、Knowledge 和工具清单；随后在 Agent 对话中继续 Host run。",
-    )
-    .replace(
-      /Use L1 service facts plus cited Knowledge\/Skills for hypothesis generation\./gi,
-      "结合 L1 服务事实、Knowledge 引用和 Skills 生成漏洞假设。",
-    )
-    .replace(
-      /Review ownership\/risk flags, then approve in-scope assets or reject out-of-scope assets\./gi,
-      "复核资产归属和风险标记，然后批准范围内资产或排除范围外资产。",
-    )
-    .replace(
-      /Start prepared Host runs only after checking target, scope, model provider and risk mode\./gi,
-      "检查目标、Scope、模型供应商和风险模式；确认后在 Agent 对话中继续 Host Mission。",
-    )
-    .replace(
-      /Configure the model provider key before starting real Host Agent runs\./gi,
-      "启动真实 Host Agent 前，请先配置模型供应商 API Key。",
-    )
-    .replace(
-      /Start or resume the Host runtime explicitly after reviewing this Host stage plan\./gi,
-      "复核该 Host 阶段计划；需要人工审核的动作会在执行前单独暂停。",
-    )
-    .replace(
-      /Keep this node planned until prerequisite Host stage facts are available\./gi,
-      "等待前置 Host 阶段事实满足后再推进该节点。",
-    )
-    .replace(
-      /Review runtime context, model budget and tool catalog, then explicitly start Host run/gi,
-      "复核运行上下文、模型预算和工具清单，随后在 Agent 对话中继续 Host Mission",
-    )
-    .replace(
-      /Retrieve cited knowledge and avoid injecting uncited raw web content into executable commands\./gi,
-      "检索带引用的知识，避免把未引用的原始网页内容直接注入可执行命令。",
-    )
-    .replace(
-      /Recommend approved Skills before execution; distill successful evidence-backed paths after runs\./gi,
-      "执行前推荐已审核 Skills；运行后把有证据支撑的成功路径沉淀为 Skill。",
-    )
-    .replace(
-      /Probe approved Web\/domain assets for HTTP\/Web\/API\/admin\/login\/exposure surface when the Supervisor selects the Web path\./gi,
-      "当 Supervisor 选择 Web 路径时，对已批准 Web/域名资产执行 HTTP、Web、API、后台、登录和暴露面探测。",
-    )
-    .replace(/invalid_llm_fallback/g, "本地规划器")
-    .replace(/deterministic_fallback/g, "本地规划器")
     .replace(/Domain-like target in operator request\./g, "从你的描述中识别到的域名目标。")
     .replace(/URL was explicitly supplied by the operator\./g, "你明确提供的 URL。")
     .replace(/IP address was explicitly supplied\./g, "你明确提供的 IP。")
@@ -357,11 +307,6 @@ export function cleanText(value?: string | null): string {
     .replace(/Port was supplied as part of a URL\./g, "URL 中包含端口线索。")
     .replace(/CIDR notation was explicitly supplied\./g, "你明确提供的 CIDR 范围。")
     .replace(/ASN notation was explicitly supplied\./g, "你明确提供的 ASN。")
-    .replace(/llm_supervisor/g, "LLM Supervisor")
-    .replace(/web_surface_assessment/g, "Web/API 攻击面识别")
-    .replace(/asset_discovery/g, "资产发现")
-    .replace(/host_pentest_direct_review/g, "Host 深测起点")
-    .replace(/scope_confirmation/g, "Scope 确认")
     .replace(/operator_intake:commit/g, "确认并创建任务")
     .replace(/assets:approve_or_reject/g, "审核候选资产")
     .replace(/passive-discovery:run/g, "执行资产发现")

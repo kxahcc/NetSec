@@ -73,6 +73,15 @@ export const NEXT_ACTION_SENTENCE_KEYS: Record<string, string> = {
  * values only.  The set is closed the same way: a value with no phrase is shown as it stands.
  */
 export const LEGACY_NEXT_ACTION_SENTENCE_KEYS: Record<string, string> = {
+  "keep attempted, candidate, vulnerability, command primitive, l4 and l5 claims distinct.": "task.nextSent.recorded1",
+  "review host context, model budget, skills, knowledge and tool manifest; then explicitly start the host runtime.": "task.nextSent.recorded2",
+  "review ownership/risk flags, then approve in-scope assets or reject out-of-scope assets.": "task.nextSent.recorded3",
+  "start prepared host runs only after checking target, scope, model provider and risk mode.": "task.nextSent.recorded4",
+  "configure the model provider key before starting real host agent runs.": "task.nextSent.recorded5",
+  "start or resume the host runtime explicitly after reviewing this host stage plan.": "task.nextSent.recorded6",
+  "review runtime context, model budget and tool catalog, then explicitly start host run": "task.nextSent.recorded7",
+  "retrieve cited knowledge and avoid injecting uncited raw web content into executable commands.": "task.nextSent.recorded8",
+  "recommend approved skills before execution; distill successful evidence-backed paths after runs.": "task.nextSent.recorded9",
   "agent inbox has new messages; continue the task and process them.": "task.next.processAgentInbox",
   "agent inbox has new messages; process them on the next claim.": "task.next.processAgentInbox",
   "agent is parked waiting for messages from other agents.": "task.next.agentParkedWaitingForMessages",
