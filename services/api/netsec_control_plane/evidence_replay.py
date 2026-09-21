@@ -46,6 +46,13 @@ ARTIFACT_NOT_READ = "artifact_not_read"
 READ_TOOL_ID = "resource_read"
 #: ``call_record["status"]`` values that mean the read really happened.
 _READ_COMPLETED_STATUSES = frozenset({"completed", "success", "ok"})
+#: The two spellings ``resource_reader`` advertises to the model for reading an
+#: exact object (``netsec://evidence/<evidence_id>``,
+#: ``netsec://artifacts/<relative-path>``).  The read gate has to resolve the
+#: strings the runtime accepts, or a model that follows the platform's own hint
+#: has its read recorded as "never opened".
+_EVIDENCE_RESOURCE_SCHEME = "netsec://evidence/"
+_ARTIFACT_RESOURCE_SCHEME = "netsec://artifacts/"
 
 
 def _read_uri_from_record(record: Mapping[str, Any]) -> str:
@@ -125,10 +132,23 @@ def _uri_to_evidence_ids(
         # because the prompt shows both shapes.
         if key.startswith("netsec://tool-result-envelope/"):
             mapping.setdefault(key.rsplit("/", 1)[-1], set()).add(evidence_id)
+        # ``resource_read`` answers ``netsec://evidence/<id>`` as well, so a read
+        # written that way names the same record as the bare id.
+        if key.startswith(_EVIDENCE_RESOURCE_SCHEME):
+            mapping.setdefault(key[len(_EVIDENCE_RESOURCE_SCHEME):], set()).add(evidence_id)
+        # Artifact paths reach the model both as recorded paths and as
+        # ``netsec://artifacts/<relative-path>``; link whichever form was not
+        # given so a read in either spelling resolves to the same evidence.
+        elif key.startswith(_ARTIFACT_RESOURCE_SCHEME):
+            mapping.setdefault(key[len(_ARTIFACT_RESOURCE_SCHEME):], set()).add(evidence_id)
+        elif _is_relative_artifact_path(key):
+            mapping.setdefault(_ARTIFACT_RESOURCE_SCHEME + key, set()).add(evidence_id)
 
     for evidence_id, located in (index or {}).items():
         _link(str(located.get("artifact_uri") or ""), str(evidence_id))
         _link(str(evidence_id), str(evidence_id))
+        # The platform's own read hint names this form first for an exact object.
+        _link(f"{_EVIDENCE_RESOURCE_SCHEME}{evidence_id}", str(evidence_id))
     for envelope in envelopes or ():
         if not isinstance(envelope, Mapping):
             continue
@@ -143,6 +163,17 @@ def _uri_to_evidence_ids(
                 _link(f"netsec://tool-result-envelope/{envelope_id}", evidence_id)
             _link(str(ref.get("artifact_uri") or ""), evidence_id)
     return mapping
+
+
+def _is_relative_artifact_path(value: str) -> bool:
+    """True for a workspace-relative artifact path (not a scheme, drive or root)."""
+
+    text = str(value or "").strip()
+    if not text or "://" in text or text.startswith(("/", "\\")):
+        return False
+    if len(text) > 1 and text[1] == ":":
+        return False
+    return "/" in text or "\\" in text
 
 
 def evidence_ids_read(

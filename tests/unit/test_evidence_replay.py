@@ -180,6 +180,49 @@ def test_reads_are_mapped_from_uris_back_to_evidence_ids() -> None:
     assert by_envelope == by_bare_envelope == by_artifact == by_evidence == {"ev_tool_9"}
 
 
+def test_the_read_hint_spellings_the_runtime_answers_also_count_as_reads() -> None:
+    """``resource_reader`` tells the model to use ``netsec://evidence/<id>`` and
+    ``netsec://artifacts/<relative-path>`` for an exact object.
+
+    Both spellings are accepted by the runtime, so both must credit the read.
+    Before this, a model that followed the platform's own hint read the artifact
+    and was still downgraded with ``artifact_not_read`` -- the gate and the
+    vocabulary it is measured against disagreed, and the run could publish no
+    acceptance however honestly it worked.
+    """
+
+    envelopes = [_envelope_named("env-9", "ev_tool_9", "artifacts/body-9.txt", DIGEST)]
+    index = artifact_index_from_envelopes(envelopes)
+
+    by_evidence_scheme = evidence_ids_read(
+        read_uris=("netsec://evidence/ev_tool_9",), index=index, envelopes=envelopes
+    )
+    by_artifact_scheme = evidence_ids_read(
+        read_uris=("netsec://artifacts/artifacts/body-9.txt",), index=index, envelopes=envelopes
+    )
+    assert by_evidence_scheme == {"ev_tool_9"}
+    assert by_artifact_scheme == {"ev_tool_9"}
+
+
+def test_a_read_in_the_advertised_spelling_keeps_an_acceptance() -> None:
+    """End to end: the read gate and the accepted judgement now agree."""
+
+    envelopes = [_envelope_named("env-9", "ev_tool_9", "artifacts/body-9.txt", DIGEST)]
+    index = artifact_index_from_envelopes(envelopes)
+    read_ids = evidence_ids_read(
+        read_uris=("netsec://evidence/ev_tool_9",), index=index, envelopes=envelopes
+    )
+
+    rows, report = verify_judgements(
+        [_accepted("ev_tool_9")],
+        index,
+        read_bytes=lambda uri: BODY if uri == "artifacts/body-9.txt" else None,
+        read_evidence_ids=read_ids,
+    )
+    assert rows[0]["status"] == "accepted", rows[0]
+    assert report[RECORD_OK] == 1 and report[ARTIFACT_NOT_READ] == 0
+
+
 def test_only_successful_reads_count() -> None:
     # A repeat-limited or budget-limited read surfaces as a *failed* call record
     # (the runtime never showed the model any bytes), so it must not count.
