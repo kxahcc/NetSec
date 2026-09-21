@@ -1,0 +1,86 @@
+"""The phase that says "the survey is done, hand a target to Host" must be reachable.
+
+It was not.  Its predecessor's completion was read from a ``stage1.summary``
+event, and that event only the deleted two-stage methodology graph produced, so
+on a live run the anchor read "not finished" forever and the block above
+``stage2_handoff`` returned unconditionally.  Measured 2026-09-21: 27
+engagements, ``stage2_handoff`` on none of them.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
+
+from netsec_control_plane.app_helpers import (  # noqa: E402
+    _current_flow_phase,
+    _flow_survey_is_open,
+)
+
+
+def _phase(
+    *,
+    approved_assessed: tuple = (),
+    approved_unmeasured: tuple = (),
+    assessment: object | None = None,
+    events: tuple = (),
+    candidate_assets: tuple = (),
+) -> str:
+    return _current_flow_phase(
+        assets=(object(),),
+        candidate_assets=candidate_assets,
+        approved_assets=(object(),),
+        approved_assessed=approved_assessed,
+        approved_unmeasured=approved_unmeasured,
+        assessment=assessment,
+        host_runs=(),
+        prepared_runs=(),
+        running_runs=(),
+        events=events,
+    )
+
+
+def test_a_measured_asset_reaches_the_handoff_phase_with_events_on_record() -> None:
+    """The live shape: an assessment, an approved asset, a populated event log."""
+
+    phase = _phase(
+        approved_assessed=(object(),),
+        approved_unmeasured=(object(),),
+        assessment=object(),
+        events=(object(),),
+    )
+
+    assert phase == "stage2_handoff"
+
+
+def test_a_survey_with_nothing_measured_still_reads_as_the_survey() -> None:
+    phase = _phase(
+        approved_unmeasured=(object(),),
+        assessment=object(),
+        events=(object(),),
+    )
+
+    assert phase == "web_surface_assessment"
+
+
+def test_the_survey_reading_has_one_definition() -> None:
+    """The same fact the handoff readiness and the pending blocker are built from."""
+
+    assert _flow_survey_is_open(approved_assessed=(), approved_unmeasured=(object(),)) is True
+    assert _flow_survey_is_open(approved_assessed=(object(),), approved_unmeasured=()) is False
+    # Partial coverage is not "open": what is measured can be handed off.
+    assert _flow_survey_is_open(
+        approved_assessed=(object(),), approved_unmeasured=(object(),)
+    ) is False
+    assert _flow_survey_is_open(approved_assessed=(), approved_unmeasured=()) is False
+
+
+def test_a_direct_ip_target_skips_the_survey_entirely() -> None:
+    """The operator's other Stage 2 entry: an exact IP/service asset, no Web survey."""
+
+    phase = _phase(approved_assessed=(object(),), assessment=None, events=(object(),))
+
+    assert phase == "stage2_handoff"

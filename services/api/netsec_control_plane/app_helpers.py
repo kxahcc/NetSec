@@ -497,7 +497,7 @@ __all__ = [
     '_first_domain_like_root',
     '_first_langgraph_interrupt_payload',
     '_flow_has_gate',
-    '_flow_has_stage1_summary',
+    '_flow_survey_is_open',
     '_flow_recommendations',
     '_flow_state_cache',
     '_flow_state_cache_lock',
@@ -13004,6 +13004,7 @@ def _build_flow_state(
         candidate_assets=candidate_assets,
         approved_assets=approved_assets,
         approved_assessed=approved_assessed,
+        approved_unmeasured=approved_unmeasured,
         assessment=assessment,
         host_runs=host_runs,
         prepared_runs=prepared_runs,
@@ -13203,6 +13204,7 @@ def _current_flow_phase(
     candidate_assets: tuple[Asset, ...],
     approved_assets: tuple[Asset, ...],
     approved_assessed: tuple[Asset, ...],
+    approved_unmeasured: tuple[Asset, ...],
     assessment: WebAssessmentRecord | None,
     host_runs: tuple[HostRunRecord, ...],
     prepared_runs: tuple[HostRunRecord, ...],
@@ -13227,21 +13229,11 @@ def _current_flow_phase(
             if ownership_status in {"active", "failed"} and not _flow_has_gate(events, "asset_approval"):
                 return "asset_discovery"
         return "asset_review"
-    if assessment is not None and approved_assets and events:
-        if not _flow_has_stage1_summary(events):
-            # Stage 1 is not complete until the Supervisor summary exists.
-            # safe_validation is an enrichment lane driven by the runtime
-            # worker plan; it must not gate handoff (it may never materialize
-            # as a graph generation), so it is only consulted before summary.
-            validation_status = graph_worker_generation_status(
-                events,
-                worker_kind="safe_validation",
-                target_asset_ids=tuple(asset.asset_id for asset in approved_assets),
-                metadata_match={"web_assessment_id": _framework_web_assessment_id(assessment)},
-            )
-            if validation_status != "completed":
-                return "web_surface_assessment"
-            return "stage1_summary"
+    if _flow_survey_is_open(
+        approved_assessed=approved_assessed,
+        approved_unmeasured=approved_unmeasured,
+    ):
+        return "web_surface_assessment"
     if approved_assessed:
         return "stage2_handoff"
     if approved_assets and assessment is None:
@@ -13268,8 +13260,30 @@ def _flow_has_gate(events: tuple[AgentEvent, ...], gate_type: str) -> bool:
             return True
     return False
 
-def _flow_has_stage1_summary(events: tuple[AgentEvent, ...]) -> bool:
-    return any(event.event_type == "stage1.summary" for event in events)
+
+def _flow_survey_is_open(
+    *,
+    approved_assessed: tuple[Asset, ...],
+    approved_unmeasured: tuple[Asset, ...],
+) -> bool:
+    """Whether the survey still owes the operator its first measured asset.
+
+    One definition of "the survey is finished", and it is the same fact
+    ``ready_for_handoff`` and the ``web_surface_assessment_pending`` blocker are
+    built from: at least one approved asset has a measurement.  It replaces the
+    ``stage1.summary`` event as the anchor.  That event belonged to the two-stage
+    methodology graph, whose builder no longer exists in the product, so on a
+    live run the anchor could only ever read "not finished" -- which is what made
+    the phase after it, ``stage2_handoff``, unreachable for every Web-led
+    engagement (measured 2026-09-21: 27 engagements, 0 of them read it, and 3 sat
+    on ``web_surface_assessment`` with nothing left to survey).
+
+    Partial coverage is not "open": the operator can hand off the assets that are
+    measured while the coverage readings name the rest, which is exactly what
+    ``ready_for_handoff`` already allows.
+    """
+
+    return bool(approved_unmeasured) and not approved_assessed
 
 def _flow_recommendations(
     *,
