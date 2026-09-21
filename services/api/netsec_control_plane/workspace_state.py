@@ -344,6 +344,40 @@ def _refs(value: Any) -> tuple[str, ...]:
     return tuple(out)
 
 
+#: Every payload key the legacy projection reads, in one place: it is both the list the
+#: function below projects and the list ``_carries_legacy_refs`` checks.  A key added to the
+#: projection without being added here would make the fold skip events it should apply, so
+#: the guard test reads this tuple rather than restating it.
+_LEGACY_REF_PAYLOAD_KEYS: tuple[str, ...] = (
+    "attack_channels",
+    *CHANNEL_REF_KEYS,
+    *SURFACE_REF_KEYS,
+    "hypothesis_refs",
+    "command_primitive_refs",
+    "l4_control_refs",
+    "l5_impact_refs",
+    "refuted_refs",
+    "channel_verdicts",
+    "repair_actions",
+    "evidence_refs",
+)
+
+#: The two keys the projection also reads from ``payload["metadata"]``.
+_LEGACY_REF_METADATA_KEYS: tuple[str, ...] = ("refuted_refs", "channel_verdicts")
+
+
+def _carries_legacy_refs(payload: Mapping[str, Any]) -> bool:
+    """Whether this event can change the legacy projection: one dict lookup per key."""
+
+    for key in _LEGACY_REF_PAYLOAD_KEYS:
+        if payload.get(key):
+            return True
+    metadata = payload.get("metadata")
+    if isinstance(metadata, Mapping):
+        return any(metadata.get(key) for key in _LEGACY_REF_METADATA_KEYS)
+    return False
+
+
 def apply_legacy_event_refs(
     state: WorkspaceState,
     event: Mapping[str, Any],
@@ -362,10 +396,18 @@ def apply_legacy_event_refs(
     refs while the worker report carries the work-order objects -- so a per-event
     lookup alone would leave the channel `unclassified` and pick the wrong
     required validation depth.
+
+    An event that names no ref cannot change any of this, and that is most of them, so the
+    fold hands the *same* state straight back instead of copying it.  It used to
+    ``copy.deepcopy`` the whole workspace for every event, and the workspace grows with the
+    event count -- a full replay was therefore quadratic.  Measured on 2026-09-21: py-spy
+    caught this line (369) holding the GIL while nine graph advances queued behind it, and a
+    single report read took 77-120s.  The caller (``workspace_state_engine``) reassigns the
+    return value and keeps no alias, so sharing the object is safe.
     """
     payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
-    if not payload:
-        return copy.deepcopy(state)
+    if not _carries_legacy_refs(payload):
+        return state
     new_state = copy.deepcopy(state)
     # Categories and targets come from the objects the producer declared, never
     # from the id text (see ``claim_registry``): renaming a claim must not change

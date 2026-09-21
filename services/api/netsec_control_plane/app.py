@@ -12703,6 +12703,12 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
         print(f"[report-writer] enqueue failed {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
 
 
+#: engagement id -> newest non-report event the open report drafts were refreshed against.
+#: In-process on purpose: after a restart the first call rebuilds once, which is cheaper than
+#: persisting the watermark and having it disagree with the event stream.
+_report_draft_watermarks: dict[str, str] = {}
+
+
 def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system", *, runtime) -> None:
     """Auto-maintain report drafts when a stage completes.
 
@@ -12710,7 +12716,19 @@ def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system", *, r
     system freezes a draft so the operator can review/finalize it; a
     second stage completion updates the live summary but does not spam new
     draft revisions while one is already open.
+
+    The maintenance has one cheap gate in front of it, because the body below *rebuilds the
+    whole report* to compare it (``current_mission_report`` / ``current_engagement_report``
+    replay every event), and the graph advance calls it on *every* advance.  Measured
+    2026-09-21 on the live run: one advance did not finish inside 150s, a single ``/report``
+    read took 77s (91s on another engagement), and py-spy caught nine concurrent advance
+    handlers with several inside this rebuild -- one holding the GIL in a deepcopy.  A report
+    can only change when a non-report event arrives, so the gate is the newest event that is
+    not one of this maintenance's own writes.
     """
+    watermark = _report_draft_watermark(engagement_id, runtime=runtime)
+    if watermark and _report_draft_watermarks.get(engagement_id) == watermark:
+        return
     try:
         projection = current_mission_projection(engagement_id, runtime=runtime)
         for mission in projection.missions:
@@ -12823,6 +12841,32 @@ def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system", *, r
         )
     except Exception as exc:  # noqa: BLE001 - report maintenance is best-effort
         print(f"[auto-report] {engagement_id}: {type(exc).__name__}: {exc}", flush=True)
+    finally:
+        # Latch the gate even when the body raised: a failing rebuild must not be retried on
+        # every later advance of the same unchanged event stream.
+        if watermark:
+            _report_draft_watermarks[engagement_id] = watermark
+
+
+def _report_draft_watermark(engagement_id: str, *, runtime) -> str:
+    """The newest event that is not one of the report maintenance's own writes.
+
+    ``report.*`` events are what this maintenance produces, so counting them would make the
+    gate re-open on its own output -- a rebuild per advance, which is the shape being fixed.
+    """
+
+    try:
+        recent = runtime.active_store.list_recent_events(engagement_id, limit=12)
+    except Exception:  # noqa: BLE001 - an unreadable feed must not block the advance
+        return ""
+    # ``list_recent_events`` returns oldest -> newest (it reverses the descending query), so
+    # the newest candidate is the last one.  Iterating forward made the watermark stick on the
+    # oldest event in the window, which is the same as never re-opening the gate.
+    for event in reversed(recent):
+        if str(getattr(event, "event_type", "") or "").startswith("report."):
+            continue
+        return str(getattr(event, "event_id", "") or "")
+    return ""
 
 
 def _continue_engagement_graph(engagement_id: str, actor: str, reason: str, *, runtime) -> None:

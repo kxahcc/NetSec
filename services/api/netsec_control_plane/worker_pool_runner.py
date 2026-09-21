@@ -139,7 +139,42 @@ class UrlLibJsonHttpClient:
         req = urllib_request.Request(f"{self.base_url}{path}", headers=self._headers(), method="GET")
         return self._request_with_retry(req)
 
-    def _request_with_retry(self, req: urllib_request.Request) -> dict[str, Any]:
+    def post_json_with_budget(
+        self,
+        path: str,
+        payload: dict[str, Any],
+        *,
+        timeout_seconds: float | None = None,
+        max_retries: int | None = None,
+    ) -> dict[str, Any]:
+        """``post_json`` with this call's own time and retry budget.
+
+        Some endpoints are not "requests" in the transient-failure sense: an authoritative
+        graph advance keeps executing server-side after the client gives up, so a retry
+        multiplies the work instead of recovering from it.  Measured live on 2026-09-21:
+        three advance call sites x up to four attempts each, every attempt a hung in-process
+        advance, across a dozen engagements -- the server saturated itself repeating work the
+        client had already abandoned.  A caller that knows its call is long uses this form.
+        """
+
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib_request.Request(
+            f"{self.base_url}{path}",
+            data=body,
+            headers={**{"Content-Type": "application/json"}, **self._headers()},
+            method="POST",
+        )
+        return self._request_with_retry(
+            req, timeout_seconds=timeout_seconds, max_retries=max_retries
+        )
+
+    def _request_with_retry(
+        self,
+        req: urllib_request.Request,
+        *,
+        timeout_seconds: float | None = None,
+        max_retries: int | None = None,
+    ) -> dict[str, Any]:
         """Issue one HTTP request with exponential backoff + jitter (G50).
 
         Retryable conditions are transient server errors (HTTP 408/429/5xx)
@@ -148,16 +183,18 @@ class UrlLibJsonHttpClient:
         would only amplify the same invalid request.
         """
 
+        timeout = self.timeout_seconds if timeout_seconds is None else float(timeout_seconds)
+        retry_ceiling = self.max_retries if max_retries is None else max(0, int(max_retries))
         attempt = 0
         while True:
             try:
-                with urllib_request.urlopen(req, timeout=self.timeout_seconds) as response:
+                with urllib_request.urlopen(req, timeout=timeout) as response:
                     return json.loads(response.read().decode("utf-8"))
             except HTTPError as exc:
-                if attempt >= self.max_retries or not _retryable_http_error(exc.code):
+                if attempt >= retry_ceiling or not _retryable_http_error(exc.code):
                     self._raise_with_body(exc, req.full_url)
             except (URLError, TimeoutError, ConnectionError, OSError):
-                if attempt >= self.max_retries:
+                if attempt >= retry_ceiling:
                     raise
             attempt += 1
             time.sleep(_backoff_delay(attempt, base=self.backoff_base_seconds, cap=self.backoff_max_seconds))

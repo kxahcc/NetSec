@@ -321,6 +321,14 @@ class AgentWorkerDaemonConfig:
     #: 360s every kickoff failed while the server finished the work anyway -- the run moved,
     #: but the daemon reported `degraded` and could not tell progress from a stall.
     http_timeout_seconds: float = 1200.0
+    #: One authoritative graph advance gets its own budget, and it is not retried.  The
+    #: advance keeps running *in the control plane* after the client gives up, so a retry
+    #: repeats work the server is already doing: measured 2026-09-21, three advance call
+    #: sites x (30s timeout + 1 retry) x a dozen engagements saturated the process and timed
+    #: out the live run's own advance.  Advances on eng_r23 were measured at 527s and 638s,
+    #: so this ceiling is above the slowest healthy advance seen and the circuit breaker
+    #: below handles the rest.
+    graph_advance_timeout_seconds: float = 300.0
     max_task_wall_clock_seconds: float = 1500.0
     auth_bearer_token: str | None = None
     runner_id: str = field(default_factory=lambda: f"embedded-agent-worker:{socket.gethostname()}")
@@ -367,6 +375,13 @@ class AgentWorkerDaemon:
         #: without one shared marker the daemon stacks advances on the same ledger and each
         #: of them sees a timeout.  Measured on eng_accept_20260919_dvwa_full_r23.
         self._pool_kickoff_in_flight: set[str] = set()
+        #: Advances that failed in a row per engagement, and until when the advance for that
+        #: engagement is held back.  A graph advance that keeps timing out is not transient:
+        #: retrying it is what turned a dozen finished engagements into a permanent load
+        #: (measured 2026-09-21).  The break is temporary so a genuinely slow engagement is
+        #: picked up again; it is logged once when it opens and once when it re-arms.
+        self._advance_failure_streak: dict[str, int] = {}
+        self._advance_circuit_until: dict[str, float] = {}
         self._last_idle_host_advance_at: dict[str, float] = {}
         self._last_idle_host_terminal_at: dict[str, float] = {}
         self._last_worker_completion_at: dict[str, float] = {}
@@ -1130,6 +1145,42 @@ class AgentWorkerDaemon:
             runs = sum(1 for future in self._run_futures.values() if not future.done())
         return lanes + runs
 
+    def _advance_circuit_is_open(self, engagement_id: str) -> bool:
+        """Whether this engagement's advance is currently held back.
+
+        A graph advance that keeps failing is a load problem, not a transient one: the server
+        is still executing the previous advance while the client starts the next, so the
+        retries compound.  The break re-arms by itself so a genuinely slow engagement resumes.
+        """
+
+        until = self._advance_circuit_until.get(engagement_id, 0.0)
+        if not until:
+            return False
+        if time.monotonic() < until:
+            return True
+        self._advance_circuit_until.pop(engagement_id, None)
+        self._advance_failure_streak.pop(engagement_id, None)
+        print(f"[daemon] advance-circuit {engagement_id}: re-armed after the cooldown", flush=True)
+        return False
+
+    def _note_advance_failure(self, engagement_id: str, exc: BaseException) -> None:
+        streak = self._advance_failure_streak.get(engagement_id, 0) + 1
+        self._advance_failure_streak[engagement_id] = streak
+        if streak < _ADVANCE_FAILURE_STREAK_BEFORE_CIRCUIT:
+            return
+        self._advance_circuit_until[engagement_id] = (
+            time.monotonic() + _ADVANCE_CIRCUIT_COOLDOWN_SECONDS
+        )
+        print(
+            f"[daemon] advance-circuit {engagement_id}: open after {streak} failed advance(s) "
+            f"({type(exc).__name__}); holding advances for "
+            f"{int(_ADVANCE_CIRCUIT_COOLDOWN_SECONDS)}s",
+            flush=True,
+        )
+
+    def _note_advance_success(self, engagement_id: str) -> None:
+        self._advance_failure_streak.pop(engagement_id, None)
+
     def _supersede_finished_engagement_lane_tasks(
         self,
         client: UrlLibJsonHttpClient,
@@ -1434,7 +1485,22 @@ class AgentWorkerDaemon:
             with self._graph_advance_lock:
                 # A run the ledger still owes obligations cannot retire, so it keeps being
                 # driven: the graph is what opens the prove/verify work for them.
-                if not retired:
+                #
+                # A pool that is off or paused is the operator's (or the budget gate's)
+                # statement that nothing should be driven, so the advance waits for it.  The
+                # closure and convergence work above still runs for a stopped pool; only
+                # driving stops.
+                #
+                # The reading is the policy ``_run_engagement_workers`` fetched in this poll
+                # (it records it before any of its own early returns), so this is never the
+                # stale copy that ``_continue_idle_global_graph`` compares against a 60s TTL.
+                # Read it *here*: before that call the entry may not exist yet, which would
+                # silently stop the first poll of every engagement from advancing.
+                pool_state = self._last_pool_policy.get(engagement_id)
+                pool_will_drive = (
+                    bool(pool_state[0]) and not bool(pool_state[1]) if pool_state else False
+                )
+                if not retired and pool_will_drive:
                     # Reuse the poll client so graph continuation goes through
                     # the same configured HTTP boundary (and is testable with a
                     # fake client). A separate client here previously bypassed
@@ -1919,6 +1985,8 @@ class AgentWorkerDaemon:
             for row in task_rows.values()
         )
         if (completed_global_task and not global_generation_pending) or completed_host_graph:
+            if self._advance_circuit_is_open(engagement_id):
+                return
             if self._graph_advance_in_flight(engagement_id):
                 # Another driver is already advancing this ledger; a second call would
                 # work the same obligations twice and time out.
@@ -1929,7 +1997,8 @@ class AgentWorkerDaemon:
                 return
             self._note_graph_advance_started(engagement_id)
             try:
-                client.post_json(
+                _post_graph_run(
+                    client,
                     f"/engagements/{quote(engagement_id, safe='')}/agent-framework/graph:run",
                     {
                         "actor_id": "embedded_agent_worker",
@@ -1938,7 +2007,12 @@ class AgentWorkerDaemon:
                         "handler_mode": "production_plan",
                         "reason": "continue authoritative LangGraph after production LLM tool-loop result",
                     },
+                    timeout_seconds=self.config.graph_advance_timeout_seconds,
                 )
+                self._note_advance_success(engagement_id)
+            except Exception as exc:  # noqa: BLE001 - recorded, then handled by the caller
+                self._note_advance_failure(engagement_id, exc)
+                raise
             finally:
                 self._note_graph_advance_finished(engagement_id)
 
@@ -2161,12 +2235,15 @@ class AgentWorkerDaemon:
             return
         # One advance at a time per engagement, shared with the two continuation paths
         # (see ``_graph_advance_in_flight``).
+        if self._advance_circuit_is_open(engagement_id):
+            return
         if self._graph_advance_in_flight(engagement_id):
             return
         self._last_pool_kickoff_at[engagement_id] = now
         self._note_graph_advance_started(engagement_id)
         try:
-            client.post_json(
+            _post_graph_run(
+                client,
                 f"/engagements/{quote(engagement_id, safe='')}/agent-framework/graph:run",
                 {
                     "actor_id": "embedded_agent_worker",
@@ -2178,8 +2255,11 @@ class AgentWorkerDaemon:
                     "handler_mode": "production_plan",
                     "reason": "worker pool enabled with no graph generation yet; starting the authoritative Agent graph",
                 },
+                timeout_seconds=self.config.graph_advance_timeout_seconds,
             )
+            self._note_advance_success(engagement_id)
         except Exception as exc:  # noqa: BLE001 - one kickoff failure must not break the poll
+            self._note_advance_failure(engagement_id, exc)
             print(
                 f"[daemon] pool-kickoff {engagement_id}: graph:run failed: {type(exc).__name__}: {exc}",
                 flush=True,
@@ -2313,6 +2393,8 @@ class AgentWorkerDaemon:
             )
             return
         print(f"[daemon] idle-advance {engagement_id}: advancing (statuses={sorted(statuses)})", flush=True)
+        if self._advance_circuit_is_open(engagement_id):
+            return
         if self._graph_advance_in_flight(engagement_id):
             # One advance at a time for one ledger: this path and the completed-task
             # continuation both post ``graph:run``, and r23 showed what stacking them
@@ -2324,7 +2406,8 @@ class AgentWorkerDaemon:
             return
         self._note_graph_advance_started(engagement_id)
         try:
-            response = client.post_json(
+            response = _post_graph_run(
+                client,
                 f"/engagements/{quote(engagement_id, safe='')}/agent-framework/graph:run",
                 {
                     "actor_id": "embedded_agent_worker",
@@ -2333,8 +2416,18 @@ class AgentWorkerDaemon:
                     "handler_mode": "production_plan",
                     "reason": "continue authoritative LangGraph after idle generation close",
                 },
+                timeout_seconds=self.config.graph_advance_timeout_seconds,
             )
+            self._note_advance_success(engagement_id)
         except Exception as exc:  # noqa: BLE001 - one advance failure must not break the poll
+            self._note_advance_failure(engagement_id, exc)
+            # A failed advance is not progress either, so it counts toward the same streak
+            # that lets a pool with open obligations settle with named gaps.  Without this a
+            # graph that only ever times out kept its engagement driven forever: the streak
+            # advanced on *no-op successes* only, and a timeout is neither.
+            self._idle_noop_streak[engagement_id] = (
+                self._idle_noop_streak.get(engagement_id, 0) + 1
+            )
             print(f"[daemon] idle-advance {engagement_id}: graph:run failed: {type(exc).__name__}: {exc}", flush=True)
             return
         finally:
@@ -3244,6 +3337,38 @@ def _budget_interrupt_reason(gate_reason: str) -> str:
     if "tool" in lowered:
         return "engagement_tool_budget_exhausted"
     return "engagement_uncached_budget_exhausted"
+
+
+#: Failed advances in a row before an engagement's advance is held back, and for how long.
+_ADVANCE_FAILURE_STREAK_BEFORE_CIRCUIT = 3
+_ADVANCE_CIRCUIT_COOLDOWN_SECONDS = 900.0
+
+
+def _post_graph_run(
+    client: Any,
+    path: str,
+    payload: dict[str, Any],
+    *,
+    timeout_seconds: float,
+) -> dict[str, Any]:
+    """One graph advance with its own budget: the advance ceiling, and no retry.
+
+    A graph advance is not a transient request.  It keeps executing inside the control plane
+    after the client gives up, so retrying multiplies the work instead of recovering from it.
+    The real client exposes ``post_json_with_budget``; the fakes in tests keep the plain
+    ``post_json`` signature, which is what the fallback below calls.
+
+    Measured live (2026-09-21, the second authorized full run): one advance of the live
+    engagement did not finish inside 150s, the poll client timed out at 30s and retried, and
+    three call sites per poll did the same -- while the control plane kept executing every
+    abandoned advance.  py-spy caught nine concurrent ``_execute_engagement_agent_graph``
+    handlers, most of them inside the report rebuild, one holding the GIL in a deepcopy.
+    """
+
+    budgeted = getattr(client, "post_json_with_budget", None)
+    if callable(budgeted):
+        return budgeted(path, payload, timeout_seconds=timeout_seconds, max_retries=0)
+    return client.post_json(path, payload)
 
 
 def _row_structurally_finished(row: dict[str, Any]) -> bool:
