@@ -684,6 +684,44 @@ def _record_host_lane_gap(
         pass
 
 
+def _within_deep_test_quota(
+    *,
+    store: ControlPlaneStore,
+    engagement_id: str,
+    selected: Sequence[str],
+) -> tuple[tuple[str, ...], tuple[str, ...], int]:
+    """The targets a platform-chosen batch may dispatch, and the ones the cap defers.
+
+    ``deep_test_targets`` is the operator's capacity for deep testing, not a conclusion
+    about a target, so a batch the *platform* chose takes what fits and names the rest --
+    one selection over the cap used to be refused outright, which failed the whole lane
+    entry and left a run with eligible targets and no Host run.  An operator's own
+    selection never passes through here: a request over the cap is refused where the
+    operator made it, with a number they can act on.
+
+    The third value is the cap that was read, or ``-1`` when it could not be read at all;
+    an unreadable cap must not invent one.
+    """
+
+    wanted = tuple(str(item) for item in selected if str(item).strip())
+    if not wanted:
+        return (), (), 0
+    # Resolved outside the try: a missing reader is a programming error, and the fallback
+    # below exists for "this engagement's cap could not be read", not for swallowing a
+    # NameError and trimming nothing (which is how the first version of this rule silently
+    # did nothing at all).
+    from .app_helpers import _active_quotas_for_engagement  # noqa: PLC0415
+
+    try:
+        quotas = _active_quotas_for_engagement(store, engagement_id)
+        cap = int(getattr(quotas, "deep_test_targets", -1))
+    except Exception:  # noqa: BLE001 - a cap nobody can read is not a cap of zero
+        return wanted, (), -1
+    if cap < 0:
+        return wanted, (), -1
+    return wanted[:cap], wanted[cap:], cap
+
+
 def _ensure_host_lane_run(
     *,
     store: ControlPlaneStore,
@@ -712,6 +750,7 @@ def _ensure_host_lane_run(
     # returned here before the handoff was written -- and the mapping ledger reads
     # that event to close the units it enumerated but never fetched.
     selected = _durable_selected_target_ids(state, store)
+    deferred_targets: tuple[str, ...] = ()
     existing = tuple(run.run_id for run in store.list_host_runs(engagement_id))
     if existing:
         if selected:
@@ -751,6 +790,27 @@ def _ensure_host_lane_run(
         return _gap("host_lane_handoff_unavailable")
     if not selected:
         selected = _stage2_eligible_asset_ids(store, engagement_id, state)
+        # The cap is the operator's capacity for deep testing, not a conclusion about a
+        # target: the platform's own selection takes what fits and *names* the rest.  A
+        # batch over the cap used to be refused outright, which failed the whole lane
+        # entry -- a run could hold eligible targets and still never open a Host run.
+        selected, deferred_targets, cap = _within_deep_test_quota(
+            store=store, engagement_id=engagement_id, selected=selected
+        )
+        if deferred_targets:
+            _record_host_lane_gap(
+                store=store,
+                engagement_id=engagement_id,
+                actor=actor,
+                token="stage2_target_quota_limited",
+                selected=selected,
+                existing=existing,
+                reason=(
+                    f"the deep-test target cap is {cap}; {len(deferred_targets)} eligible "
+                    "target(s) were left for a later batch: "
+                    + ", ".join(deferred_targets[:20])
+                ),
+            )
         if selected:
             try:
                 store.select_targets(
@@ -762,6 +822,8 @@ def _ensure_host_lane_run(
             except Exception:  # noqa: BLE001 - reported through the caller's blocker
                 return _gap("host_lane_target_selection_failed")
     if not selected:
+        if deferred_targets:
+            return _gap("host_lane_target_quota_exhausted")
         return _gap("host_lane_no_eligible_target")
     try:
         run_ids = tuple(handoff_fn(selected, actor, reason))
