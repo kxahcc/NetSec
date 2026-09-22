@@ -4481,6 +4481,44 @@ def _recorded_channel_terminal_rows(terminal_states: Mapping[str, Any]) -> list[
     return recorded
 
 
+def _channel_terminal_states_record(
+    terminal_states: Mapping[str, Any], *, node_id: str
+) -> dict[str, Any]:
+    """The durable record of one channel terminal-state reading.
+
+    One builder, so the counters and the capped row list cannot drift apart -- and so the
+    record says how many rows it carries and how many it left out.  It used to carry at most
+    twenty rows beside a ``channel_count`` of thirty-five with nothing saying so (measured on
+    r30, 2026-09-22), and it dropped the two counters the projection computes: how many
+    channels nobody adjudicated, and how many carry no class at all.  Those two are the
+    difference between "35 channels, all handled" and what actually happened.
+    """
+
+    recorded_rows = _recorded_channel_terminal_rows(terminal_states)
+    channel_total = int(terminal_states.get("channel_count") or 0)
+    return {
+        "schema_version": "netsec.host_channel_terminal_states/1",
+        "node_id": node_id,
+        "channel_count": channel_total,
+        "confirmed": int(terminal_states.get("confirmed") or 0),
+        "refuted": int(terminal_states.get("refuted") or 0),
+        "unresolved": int(terminal_states.get("unresolved") or 0),
+        "missing_terminal_state_count": int(
+            terminal_states.get("missing_terminal_state_count") or 0
+        ),
+        "coverage_depth": str(terminal_states.get("coverage_depth") or ""),
+        "channels": recorded_rows,
+        "channels_recorded": len(recorded_rows),
+        "channels_omitted": max(0, channel_total - len(recorded_rows)),
+        "channels_registered_unjudged": int(
+            terminal_states.get("channels_registered_unjudged") or 0
+        ),
+        "channels_without_class": int(
+            terminal_states.get("channels_without_class") or 0
+        ),
+    }
+
+
 def _knowledge_evidence_guidance(events: list[Any]) -> dict[str, Any]:
     """Knowledge the run already retrieved, and what found nothing.
 
@@ -15965,19 +16003,7 @@ def _host_report_recovery_completion_gate(
                 event_type="agent_runtime.channel_terminal_states_recorded",
                 actor=str(actor_id or "system"),
                 run_id=run_id,
-                payload={
-                    "schema_version": "netsec.host_channel_terminal_states/1",
-                    "node_id": node_id,
-                    "channel_count": int(terminal_states.get("channel_count") or 0),
-                    "confirmed": int(terminal_states.get("confirmed") or 0),
-                    "refuted": int(terminal_states.get("refuted") or 0),
-                    "unresolved": int(terminal_states.get("unresolved") or 0),
-                    "missing_terminal_state_count": int(
-                        terminal_states.get("missing_terminal_state_count") or 0
-                    ),
-                    "coverage_depth": str(terminal_states.get("coverage_depth") or ""),
-                    "channels": _recorded_channel_terminal_rows(terminal_states),
-                },
+                payload=_channel_terminal_states_record(terminal_states, node_id=node_id),
             )
         except Exception:  # noqa: BLE001 - the audit record must not block the gate.
             logger.exception("could not record channel terminal states")
