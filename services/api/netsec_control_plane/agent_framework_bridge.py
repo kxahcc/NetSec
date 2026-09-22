@@ -945,10 +945,19 @@ def _stage2_eligible_selection(
 ) -> tuple[tuple[str, ...], str]:
     """The eligible ids *and* which reading produced them.
 
-    One rule, two sources, in that order: the exact ``eligible_asset_ids`` persisted with
-    the gate's action request (the set the operator was shown), otherwise the run's own
-    ``stage2_ready_asset_ids``.  The reading travels with the ids and lands in
-    ``targets.selected.routes`` as the reason each target is in the batch.
+    One rule, three readings, in that order:
+
+    1. **the run's recorded obligation batch** -- the order the model chose.  Its units name
+       the targets the run is working on, so in open mode the *auto-approved* set is the
+       targets that batch covers.  This is what makes "the platform auto-approved these
+       targets" and "the model chose to work on them" the same statement.
+    2. the exact ``eligible_asset_ids`` persisted with the gate's action request (the set
+       the operator was shown), otherwise
+    3. the run's own ``stage2_ready_asset_ids``.
+
+    The reading travels with the ids and lands in ``targets.selected.routes`` as the reason
+    each target is in the batch.  A recorded batch that names no eligible target falls
+    through to the readiness reading rather than handing off nothing.
 
     There used to be a third source -- "otherwise every approved asset" -- and it was the
     one that let the platform hand the whole approved set to the disposal lanes with no
@@ -957,6 +966,22 @@ def _stage2_eligible_selection(
     which already includes an approved IP/service asset that may enter Host testing without
     Web coverage.  Dropping it is what makes both callers answer from one rule.
     """
+
+    declared, declared_source = _stage2_declared_selection(store, engagement_id, state)
+    from_batch, batch_source = _stage2_batch_selection(
+        store, engagement_id, state, declared
+    )
+    if from_batch:
+        return from_batch, batch_source
+    return declared, declared_source
+
+
+def _stage2_declared_selection(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    state: NetSecAgentGlobalState,
+) -> tuple[tuple[str, ...], str]:
+    """The gate's persisted set, otherwise the run's own readiness reading."""
 
     for event in reversed(store.list_events(engagement_id)):
         if event.event_type != "action_request.created":
@@ -978,6 +1003,90 @@ def _stage2_eligible_selection(
     if ids:
         return ids, "stage2_ready"
     return (), "no_ready_target"
+
+
+def _stage2_batch_selection(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    state: NetSecAgentGlobalState,
+    declared: tuple[str, ...],
+) -> tuple[tuple[str, ...], str]:
+    """The declared targets the run's recorded obligation batch is actually about.
+
+    The batch is the model's own order over the ledger, and its units name the targets the
+    run is working on.  In open mode the auto-approved set is therefore the targets that
+    batch covers -- the operator's design in one sentence: "the batch decide selected *is*
+    the auto-approved project".  When nobody chose (the platform's fallback order), the
+    reading says ``batch_fallback`` rather than borrowing the model's authority.
+
+    A batch whose units name no declared target changes nothing: the caller keeps the
+    readiness reading, so a stale or off-target batch cannot hand off zero targets.
+    """
+
+    if not declared:
+        return (), ""
+    batch = (getattr(state, "metadata", None) or {}).get("obligation_batch")
+    if not isinstance(batch, Mapping):
+        return (), ""
+    selected = tuple(_strings(batch.get("selected")))
+    if not selected:
+        return (), ""
+    hosts = _obligation_hosts(store, engagement_id, selected)
+    if not hosts:
+        return (), ""
+    covered = tuple(
+        asset_id
+        for asset_id in declared
+        if _asset_host(store, engagement_id, asset_id) in hosts
+    )
+    if not covered:
+        return (), ""
+    decided_by = str(batch.get("decided_by") or "")
+    source = "model_batch" if decided_by == "model" else "batch_fallback"
+    return covered, source
+
+
+def _obligation_hosts(
+    store: ControlPlaneStore,
+    engagement_id: str,
+    obligation_ids: Sequence[str],
+) -> frozenset[str]:
+    """The hosts the named obligations' units belong to."""
+
+    from .obligation_runtime import obligation_ledger_from_events  # noqa: PLC0415
+
+    wanted = {str(item) for item in obligation_ids if str(item)}
+    if not wanted:
+        return frozenset()
+    try:
+        ledger = obligation_ledger_from_events(tuple(store.list_events(engagement_id)))
+    except Exception:  # noqa: BLE001 - an unreadable ledger narrows nothing
+        return frozenset()
+    hosts = {
+        _host_of(record.key.unit_id)
+        for obligation_id, record in ledger.records.items()
+        if obligation_id in wanted
+    }
+    return frozenset(host for host in hosts if host)
+
+
+def _asset_host(store: ControlPlaneStore, engagement_id: str, asset_id: str) -> str:
+    try:
+        asset = store.get_asset(engagement_id, asset_id)
+    except Exception:  # noqa: BLE001 - an unreadable asset cannot be matched to a unit
+        return ""
+    return _host_of(str(getattr(asset, "value", "") or ""))
+
+
+def _host_of(value: str) -> str:
+    """The host a unit or asset value stands for, spelled the way matching needs it."""
+
+    text = str(value or "").strip().lower()
+    if not text:
+        return ""
+    if "://" in text:
+        text = urlsplit(text).hostname or text
+    return text.split("/")[0].split(":")[0].strip()
 
 
 def _stage2_selection_routes(
