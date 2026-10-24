@@ -2327,7 +2327,7 @@ def _coverage_gap_section(
         )
     items = [
         {
-            "class": row["class"],
+            "class": _category_label(row["class"], zh=zh),
             "status": row["status"],
             "units": row["units"],
             "claims": row["claims"],
@@ -5263,7 +5263,7 @@ def _remediation_section(
             items.append(
                 {
                     "priority": _finding_priority(finding.severity_signal),
-                    "driver": finding.category,
+                    "driver": _category_label(finding.category, zh=zh),
                     "recommendation": _model_text(finding, "remediation"),
                     "evidence_ids": [ref.evidence_id for ref in finding.evidence_refs],
                 }
