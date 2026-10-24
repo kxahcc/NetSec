@@ -2108,7 +2108,12 @@ class AgentWorkerDaemon:
                 )
                 completed_host_graph = completed_host_graph or str(host_graph.get("status") or "") == "completed"
                 executed_count = int((host_graph.get("metrics") or {}).get("executed_node_count") or 0)
-                if executed_count <= 0:
+                # A node that dispatched work to a run agent has nothing more to
+                # consume on this pass: advancing again re-enters the same node,
+                # re-dispatches the same work, and burns three graph advances per
+                # worker report (measured on eng_phase1b_turn12_20261025:
+                # web_attack_channel_review entered 3x in 17 seconds).
+                if executed_count <= 0 or str(host_graph.get("status") or "") == "waiting_worker":
                     break
 
         completed_global_task = any(_is_global_graph_runtime_task(row) for row in completed_rows)
