@@ -6727,7 +6727,7 @@ def _host_stage_turn_cap(host_stage_node: str, default_cap: int) -> int:
         "host_context_bootstrap": 6,
         "host_high_risk_gate": 6,
         "host_checkpoint_resume": 6,
-        "web_attack_channel_review": 6,
+        "web_attack_channel_review": 12,
         "l1_service_recheck": 8,
         "l2_hypothesis_generation": 12,
         "web_existence_validation": 8,
