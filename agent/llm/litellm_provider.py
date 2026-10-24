@@ -6,6 +6,7 @@ from typing import Any
 
 from agent.core.models import LLMConfig
 from agent.llm.base import LLMResult, LLMStreamChunk, extract_message_and_tool_calls, extract_usage
+from agent.llm.model_names import bare_model_name
 from agent.llm.stream_guard import bounded_stream
 
 
@@ -295,57 +296,107 @@ def litellm_api_base(base_url: str | None, api_path: str | None = None) -> str |
     return base
 
 
+#: NetSec provider key -> the LiteLLM provider prefix it routes through.
+_LITELLM_PREFIX_BY_PROVIDER: dict[str, str] = {
+    "anthropic": "anthropic",
+    "claude": "anthropic",
+    "azure": "azure",
+    "azure_openai": "azure",
+    "deepseek": "deepseek",
+    "deepseek_official": "deepseek",
+    "gemini": "gemini",
+    "google": "gemini",
+    "google_gemini": "gemini",
+    "dashscope": "dashscope",
+    "qwen": "dashscope",
+    "qwen_dashscope": "dashscope",
+    "alibaba_dashscope": "dashscope",
+    "moonshot": "moonshot",
+    "kimi": "moonshot",
+    "zhipu": "zhipu",
+    "glm": "zhipu",
+    "siliconflow": "siliconflow",
+    "volcengine": "volcengine",
+    "doubao": "volcengine",
+    "doubao_ark": "volcengine",
+    "ark": "volcengine",
+    "bytedance": "volcengine",
+    "groq": "groq",
+    "mistral": "mistral",
+    "cohere": "cohere",
+    "together": "together_ai",
+    "together_ai": "together_ai",
+    "fireworks": "fireworks_ai",
+    "fireworks_ai": "fireworks_ai",
+    "xai": "xai",
+    "grok": "xai",
+    "bedrock": "bedrock",
+    "aws_bedrock": "bedrock",
+    "replicate": "replicate",
+    "perplexity": "perplexity",
+    "openrouter": "openrouter",
+    "ollama": "ollama",
+    "local_ollama": "ollama",
+    "vllm": "openai",
+    "lmstudio": "openai",
+    "openai_compatible": "openai",
+}
+
+_LITELLM_PROVIDER_PREFIXES: frozenset[str] | None = None
+
+
+def _litellm_provider_prefixes() -> frozenset[str]:
+    """Provider names the installed LiteLLM knows, read once per process.
+
+    The answer depends on the installed version (1.93 has no ``zhipu``), so the
+    routing below asks rather than assumes: a provider upgrade must not turn a
+    working route into ``LLM Provider NOT provided``.
+    """
+
+    global _LITELLM_PROVIDER_PREFIXES
+    if _LITELLM_PROVIDER_PREFIXES is None:
+        try:
+            from litellm import provider_list  # type: ignore[import-not-found]
+
+            # LiteLLM >= 1.9x hands out LlmProviders enum members, not strings;
+            # str(member) is "<LlmProviders.GROQ: 'groq'>", so read .value first.
+            _LITELLM_PROVIDER_PREFIXES = frozenset(
+                str(getattr(item, "value", item)) for item in provider_list
+            )
+        except Exception:  # noqa: BLE001 - without LiteLLM nothing can be "known"
+            _LITELLM_PROVIDER_PREFIXES = frozenset()
+    return _LITELLM_PROVIDER_PREFIXES
+
+
+def _openai_passthrough_model(provider: str, model: str) -> str | None:
+    """``openai/<model>`` when the installed LiteLLM cannot route this provider.
+
+    Every NetSec preset that reaches here speaks the OpenAI wire protocol (Zhipu,
+    SiliconFlow, and any provider a LiteLLM upgrade adds or removes), so the call
+    routes through the OpenAI passthrough with the provider's own ``api_base``.
+    ``bare_model_name`` strips only a route prefix the console itself owns (an
+    operator may write ``zhipu/glm-5.3-flash``); vendor-namespaced ids stay as
+    written.
+    """
+
+    normalized = provider_key(provider)
+    if normalized not in _OPENAI_COMPATIBLE_PROVIDERS and not normalized.endswith("_compatible"):
+        return None
+    return f"openai/{bare_model_name(normalized, model)}"
+
+
 def litellm_model_name(provider: str, model: str) -> str:
     normalized_provider = provider_key(provider)
     normalized_model = str(model or "").strip()
     if not normalized_model:
         return normalized_model
+    prefix = _LITELLM_PREFIX_BY_PROVIDER.get(normalized_provider)
+    if prefix and prefix not in _litellm_provider_prefixes():
+        passthrough = _openai_passthrough_model(normalized_provider, normalized_model)
+        if passthrough:
+            return passthrough
     if "/" in normalized_model:
         return normalized_model
-    prefix = {
-        "anthropic": "anthropic",
-        "claude": "anthropic",
-        "azure": "azure",
-        "azure_openai": "azure",
-        "deepseek": "deepseek",
-        "deepseek_official": "deepseek",
-        "gemini": "gemini",
-        "google": "gemini",
-        "google_gemini": "gemini",
-        "dashscope": "dashscope",
-        "qwen": "dashscope",
-        "qwen_dashscope": "dashscope",
-        "alibaba_dashscope": "dashscope",
-        "moonshot": "moonshot",
-        "kimi": "moonshot",
-        "zhipu": "zhipu",
-        "glm": "zhipu",
-        "siliconflow": "siliconflow",
-        "volcengine": "volcengine",
-        "doubao": "volcengine",
-        "doubao_ark": "volcengine",
-        "ark": "volcengine",
-        "bytedance": "volcengine",
-        "groq": "groq",
-        "mistral": "mistral",
-        "cohere": "cohere",
-        "together": "together_ai",
-        "together_ai": "together_ai",
-        "fireworks": "fireworks_ai",
-        "fireworks_ai": "fireworks_ai",
-        "xai": "xai",
-        "grok": "xai",
-        "bedrock": "bedrock",
-        "aws_bedrock": "bedrock",
-        "replicate": "replicate",
-        "perplexity": "perplexity",
-        "openrouter": "openrouter",
-        "ollama": "ollama",
-        "local_ollama": "ollama",
-        "vllm": "openai",
-        "lmstudio": "openai",
-        "openai_compatible": "openai",
-    }.get(normalized_provider)
     if not prefix or normalized_provider == "openai":
         return normalized_model
     return f"{prefix}/{normalized_model}"
@@ -355,6 +406,10 @@ def litellm_custom_provider(provider: str) -> str | None:
     normalized = provider_key(provider)
     if normalized in {"openai_compatible", "vllm", "lmstudio"}:
         return "openai"
+    prefix = _LITELLM_PREFIX_BY_PROVIDER.get(normalized)
+    if prefix and prefix not in _litellm_provider_prefixes():
+        if _openai_passthrough_model(normalized, "probe") is not None:
+            return "openai"
     if normalized in {"azure_openai"}:
         return "azure"
     if normalized in {"doubao", "doubao_ark", "ark", "bytedance"}:

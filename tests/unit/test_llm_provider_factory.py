@@ -10,7 +10,13 @@ import pytest
 from agent.core.models import LLMConfig
 from agent.llm.factory import build_provider
 from agent.llm.fallback import FallbackLLMProvider, LLMFallbackExhaustedError, LLMRoute, llm_route_metadata
-from agent.llm.litellm_provider import LiteLLMProvider, litellm_api_base, litellm_model_name
+from agent.llm.litellm_provider import (
+    LiteLLMProvider,
+    litellm_api_base,
+    litellm_custom_provider,
+    litellm_model_name,
+)
+from agent.llm.model_names import bare_model_name
 from agent.llm.ollama import OllamaProvider
 from agent.llm.openai_compatible import OpenAICompatibleProvider
 from agent.llm.recorded import RecordedReplayProvider
@@ -315,6 +321,91 @@ def test_provider_factory_routes_modern_providers_through_litellm() -> None:
         )
         assert isinstance(provider, LiteLLMProvider)
         assert litellm_model_name(provider_name, expected_litellm_model.split("/", 1)[1]) == expected_litellm_model
+
+
+def test_zhipu_routes_through_the_openai_passthrough() -> None:
+    """LiteLLM 1.93 has no native `zhipu` provider; the route must still work.
+
+    Measured 2026-10-24: `zhipu/glm-5.3-flash` answered
+    `BadRequestError: LLM Provider NOT provided` because the model string reached
+    LiteLLM unchanged.  Zhipu speaks the OpenAI protocol, so both spellings route as
+    `openai/<bare model>` with the provider base URL.
+    """
+
+    assert litellm_model_name("zhipu", "zhipu/glm-5.3-flash") == "openai/glm-5.3-flash"
+    assert litellm_model_name("zhipu", "glm-5.3-flash") == "openai/glm-5.3-flash"
+    assert litellm_model_name("glm", "glm-5.3-flash") == "openai/glm-5.3-flash"
+    assert litellm_custom_provider("zhipu") == "openai"
+    assert litellm_custom_provider("glm") == "openai"
+
+
+def test_siliconflow_routes_through_the_openai_passthrough_and_keeps_its_namespaces() -> None:
+    assert litellm_model_name("siliconflow", "deepseek-ai/DeepSeek-V3") == "openai/deepseek-ai/DeepSeek-V3"
+    assert litellm_custom_provider("siliconflow") == "openai"
+
+
+def test_the_direct_client_strips_only_the_routes_own_prefix() -> None:
+    assert bare_model_name("zhipu", "zhipu/glm-5.3-flash") == "glm-5.3-flash"
+    assert bare_model_name("glm", "glm-5.3-flash") == "glm-5.3-flash"
+    # A gateway id is the vendor's own spelling, not this console's route prefix.
+    assert bare_model_name("siliconflow", "deepseek-ai/DeepSeek-V3") == "deepseek-ai/DeepSeek-V3"
+    assert bare_model_name("openrouter", "anthropic/claude-sonnet-4") == "anthropic/claude-sonnet-4"
+
+
+def test_the_direct_client_sends_the_bare_zhipu_model(monkeypatch) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_post_json(url, payload, headers=None):
+        seen["url"] = url
+        seen["payload"] = payload
+        return {"choices": [{"message": {"role": "assistant", "content": "ok"}}], "usage": {}}
+
+    monkeypatch.setattr("agent.llm.openai_compatible.post_json", fake_post_json)
+    provider = OpenAICompatibleProvider(
+        LLMConfig(
+            provider="zhipu",
+            backend="openai_compatible",
+            base_url="https://open.bigmodel.cn/api/paas/v4",
+            api_path="/chat/completions",
+            model="zhipu/glm-5.3-flash",
+            auth_env="ZHIPUAI_API_KEY",
+        )
+    )
+    monkeypatch.setenv("ZHIPUAI_API_KEY", "test-key")
+    provider.chat(messages=[{"role": "user", "content": "ping"}], temperature=0)
+
+    assert seen["url"] == "https://open.bigmodel.cn/api/paas/v4/chat/completions"
+    assert seen["payload"]["model"] == "glm-5.3-flash"
+
+
+def test_the_zhipu_preset_has_an_endpoint_and_does_not_force_litellm() -> None:
+    """The preset is what the settings page writes; it was the actual failure.
+
+    It defaulted to `backend="litellm"` with no base URL, so the operator's
+    zhipu/glm-5.3-flash reached a LiteLLM that has no native zhipu provider, with
+    nowhere to fall back to.
+    """
+
+    from netsec_control_plane.model_config import provider_presets
+
+    preset = next(item for item in provider_presets() if item.provider == "zhipu")
+    assert preset.backend == "auto"
+    assert preset.default_base_url == "https://open.bigmodel.cn/api/paas/v4"
+    assert preset.default_auth_env == "ZHIPUAI_API_KEY"
+
+
+def test_auto_prefers_the_direct_client_for_zhipu() -> None:
+    provider = build_provider(
+        LLMConfig(
+            provider="zhipu",
+            backend="auto",
+            base_url="https://open.bigmodel.cn/api/paas/v4",
+            api_path="/chat/completions",
+            model="zhipu/glm-5.3-flash",
+            auth_env="ZHIPUAI_API_KEY",
+        )
+    )
+    assert isinstance(provider, OpenAICompatibleProvider)
 
 
 def test_provider_factory_honors_recorded_backend_over_provider_name(tmp_path) -> None:

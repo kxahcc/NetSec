@@ -966,7 +966,7 @@ def provider_presets() -> tuple[ModelProviderPreset, ...]:
         ModelProviderPreset(
             provider="dashscope",
             label="Alibaba Cloud DashScope / Qwen",
-            default_base_url=None,
+            default_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
             default_api_path="/chat/completions",
             default_auth_env="DASHSCOPE_API_KEY",
             family="domestic_cloud",
@@ -975,7 +975,7 @@ def provider_presets() -> tuple[ModelProviderPreset, ...]:
         ModelProviderPreset(
             provider="moonshot",
             label="Moonshot / Kimi",
-            default_base_url=None,
+            default_base_url="https://api.moonshot.ai/v1",
             default_api_path="/chat/completions",
             default_auth_env="MOONSHOT_API_KEY",
             family="domestic_cloud",
@@ -984,11 +984,17 @@ def provider_presets() -> tuple[ModelProviderPreset, ...]:
         ModelProviderPreset(
             provider="zhipu",
             label="Zhipu / GLM",
-            default_base_url=None,
+            # Zhipu speaks the OpenAI wire protocol at this endpoint, and the installed
+            # LiteLLM has no native `zhipu` provider: `auto` picks the direct client,
+            # and a forced LiteLLM backend routes through its OpenAI passthrough with
+            # this base URL.  Without a base URL the direct client had nowhere to call
+            # and LiteLLM answered "LLM Provider NOT provided".
+            backend="auto",
+            default_base_url="https://open.bigmodel.cn/api/paas/v4",
             default_api_path="/chat/completions",
             default_auth_env="ZHIPUAI_API_KEY",
             family="domestic_cloud",
-            notes="GLM-family routing through LiteLLM; model name remains operator controlled.",
+            notes="GLM-family routing through the OpenAI-compatible endpoint; model name remains operator controlled.",
         ),
         ModelProviderPreset(
             provider="siliconflow",
@@ -1020,7 +1026,7 @@ def provider_presets() -> tuple[ModelProviderPreset, ...]:
         ModelProviderPreset(
             provider="groq",
             label="Groq",
-            default_base_url=None,
+            default_base_url="https://api.groq.com/openai/v1",
             default_api_path="/chat/completions",
             default_auth_env="GROQ_API_KEY",
             family="international_cloud",
@@ -1029,7 +1035,7 @@ def provider_presets() -> tuple[ModelProviderPreset, ...]:
         ModelProviderPreset(
             provider="mistral",
             label="Mistral",
-            default_base_url=None,
+            default_base_url="https://api.mistral.ai/v1",
             default_api_path="/chat/completions",
             default_auth_env="MISTRAL_API_KEY",
             family="international_cloud",
@@ -1038,7 +1044,7 @@ def provider_presets() -> tuple[ModelProviderPreset, ...]:
         ModelProviderPreset(
             provider="xai",
             label="xAI / Grok",
-            default_base_url=None,
+            default_base_url="https://api.x.ai/v1",
             default_api_path="/chat/completions",
             default_auth_env="XAI_API_KEY",
             family="international_cloud",
@@ -1047,7 +1053,7 @@ def provider_presets() -> tuple[ModelProviderPreset, ...]:
         ModelProviderPreset(
             provider="perplexity",
             label="Perplexity",
-            default_base_url=None,
+            default_base_url="https://api.perplexity.ai",
             default_api_path="/chat/completions",
             default_auth_env="PERPLEXITY_API_KEY",
             family="international_cloud",
@@ -1056,7 +1062,7 @@ def provider_presets() -> tuple[ModelProviderPreset, ...]:
         ModelProviderPreset(
             provider="together",
             label="Together AI",
-            default_base_url=None,
+            default_base_url="https://api.together.xyz/v1",
             default_api_path="/chat/completions",
             default_auth_env="TOGETHER_API_KEY",
             family="gateway",

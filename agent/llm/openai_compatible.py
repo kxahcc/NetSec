@@ -7,6 +7,7 @@ import urllib.error
 from typing import Any
 
 from agent.core.models import LLMConfig
+from agent.llm.model_names import bare_model_name
 from agent.llm.base import (
     LLMResult,
     bearer_headers,
@@ -55,7 +56,9 @@ class OpenAICompatibleProvider:
     ) -> LLMResult:
         self._require_api_key()
         payload: dict[str, Any] = {
-            "model": self.config.model,
+            # The operator may write the route prefix (zhipu/glm-5.3-flash); the endpoint
+            # takes the bare model id. Gateways whose ids are namespaced keep them.
+            "model": bare_model_name(self.config.provider, self.config.model),
             "messages": messages,
             "temperature": temperature,
         }
@@ -89,7 +92,7 @@ class OpenAICompatibleProvider:
     ):
         self._require_api_key()
         payload: dict[str, Any] = {
-            "model": self.config.model,
+            "model": bare_model_name(self.config.provider, self.config.model),
             "messages": messages,
             "temperature": temperature,
         }
