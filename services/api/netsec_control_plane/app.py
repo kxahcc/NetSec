@@ -9741,7 +9741,7 @@ def _agent_tool_loop_turn_records(
 
 
 def _host_stage_recorded_evidence_ids(
-    *, engagement_id: str, active_store: Any
+    *, engagement_id: str, active_store: Any, run_id: str = ""
 ) -> tuple[str, ...]:
     """The evidence ids this engagement's host work has recorded, newest first.
 
@@ -9762,10 +9762,34 @@ def _host_stage_recorded_evidence_ids(
     except Exception:  # noqa: BLE001 - a reading that cannot be built must not fail the advance
         return ()
     refs = collect_evidence_refs(assessment_refs=assessment_refs, host_events=events)
+    target_asset_id = ""
+    if run_id:
+        try:
+            target_asset_id = str(
+                active_store.get_host_run(engagement_id, run_id).handoff.target.asset_id
+            )
+        except Exception:  # noqa: BLE001 - an unreadable run must not block evidence replay
+            target_asset_id = ""
+        if target_asset_id:
+
+            def _belongs_to_this_host_run(ref: Any) -> bool:
+                bound_run = str(getattr(ref.target_binding, "run_id", "") or "").strip()
+                bound_asset = str(getattr(ref.target_binding, "asset_id", "") or "").strip()
+                if bound_run:
+                    return bound_run == run_id
+                return not bound_asset or bound_asset == target_asset_id
+
+            refs = tuple(
+                ref
+                for ref in refs
+                if _belongs_to_this_host_run(ref)
+            )
     ids = [str(getattr(ref, "evidence_id", "") or "").strip() for ref in refs]
-    # ``collect_evidence_refs`` sorts newest first, and the runtime's own resolver caps
-    # the list at 24 -- the same two rules keep the task envelope bounded.
-    return tuple(dict.fromkeys(item for item in ids if item))[:24]
+    # ``collect_evidence_refs`` sorts newest first. Keep enough records for a long
+    # Host run that earlier critical evidence (for example its authentication chain)
+    # is not displaced by later negative probes; the prompt itself still carries only
+    # a compact subset, while the full record list seeds evidence replay.
+    return tuple(dict.fromkeys(item for item in ids if item))[:48]
 
 
 def _host_stage_runtime_task_specs(
@@ -10359,6 +10383,7 @@ def _sync_host_stage_run_agent_after_graph(
         _host_stage_recorded_evidence_ids(
             engagement_id=engagement_id,
             active_store=active_store,
+            run_id=run_id,
         ),
         active_store=active_store,
     )
@@ -13936,6 +13961,7 @@ def _materialize_host_stage_runtime_tasks(
         _host_stage_recorded_evidence_ids(
             engagement_id=engagement_id,
             active_store=runtime.active_store,
+            run_id=run_id,
         ),
         active_store=runtime.active_store,
     )

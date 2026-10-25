@@ -1377,6 +1377,59 @@ def _prepare_host_stage_fixture(
     return asset_id, prepared.json()["host_runs"][0]["run_id"]
 
 
+def test_host_stage_evidence_selection_is_run_and_asset_scoped() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    engagement_id = "eng-host-evidence-scope-1"
+    asset_id, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id=engagement_id,
+    )
+
+    current = EvidenceReference(
+        evidence_id="ev-current-run-1",
+        stage=EvidenceStage.HOST_PENTEST,
+        target_binding=TargetBinding(asset_id=asset_id, run_id=run_id),
+        artifact_uri="artifacts/current.txt",
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+    other_run = EvidenceReference(
+        evidence_id="ev-other-run-1",
+        stage=EvidenceStage.HOST_PENTEST,
+        target_binding=TargetBinding(asset_id=asset_id, run_id="host-other-run"),
+        artifact_uri="artifacts/other-run.txt",
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+    other_asset = EvidenceReference(
+        evidence_id="ev-other-asset-1",
+        stage=EvidenceStage.WEB_ASSET,
+        target_binding=TargetBinding(asset_id="asset-other"),
+        artifact_uri="artifacts/other-asset.txt",
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+    store.append_event(
+        engagement_id,
+        event_type="host_run.evidence_recorded",
+        actor="tool_runtime",
+        run_id=run_id,
+        payload={},
+        evidence_refs=(current, other_run, other_asset),
+    )
+
+    from netsec_control_plane.app import _host_stage_recorded_evidence_ids
+
+    selected = _host_stage_recorded_evidence_ids(
+        engagement_id=engagement_id,
+        active_store=store,
+        run_id=run_id,
+    )
+    assert "ev-current-run-1" in selected
+    assert f"ev-{engagement_id}-web-1" in selected
+    assert "ev-other-run-1" not in selected
+    assert "ev-other-asset-1" not in selected
+
+
 def _approve_host_runtime_start_gate(
     client: TestClient,
     *,
