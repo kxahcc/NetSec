@@ -1438,7 +1438,7 @@ def _build_core_services(
     # Per-app-instance view caches: module-level caches leak responses between
     # independently constructed apps (unit tests, embedded daemons, workers).
     conversations_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
-    missions_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
+    missions_view_cache = _AppScopedViewCache(max_age_seconds=60.0)
     engagements_view_cache = _AppScopedViewCache(
         max_age_seconds=_ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS
     )

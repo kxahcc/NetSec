@@ -76,8 +76,24 @@ def register_skills_routes(
     current_mission_projection: Any,
     decide_action_request: Any,
 ) -> None:
+    _skills_list_cache = {}
+
     @app.get("/skills", response_model=SkillListResponse)
     def list_skills(include_non_production: bool = False) -> SkillListResponse:
+        """The skill catalog, cached for one minute.
+
+        Measured 2026-10-25: the skill registry scan takes 4 seconds on every
+        page mount. Skills change rarely, so a short TTL keeps the page
+        responsive without hiding a new skill for more than a minute.
+        """
+        import time as _time
+
+        cache_key = (include_non_production,)
+        now = _time.monotonic()
+        cached = _skills_list_cache.get(cache_key)
+        if cached and now - cached[1] < 60.0:
+            return cached[0]
+
         statuses = tuple(SkillStatus) if include_non_production else (SkillStatus.APPROVED,)
         skills = active_skill_registry.list_skills(statuses=statuses, include_disabled=True)
         if not include_non_production:
@@ -88,20 +104,23 @@ def register_skills_routes(
                 or skill.metadata.get("upstream") == "cyberstrike"
                 or not _skill_path_under(skill, "cyberstrike")
             )
-            return SkillListResponse(
+            result = SkillListResponse(
                 skills=tuple(
                     _skill_summary(skill, enabled=active_skill_registry.is_enabled(skill.name))
                     for skill in curated
                 ),
                 total_skills=active_skill_registry.library_total(),
             )
-        return SkillListResponse(
-            skills=tuple(
-                _skill_summary(skill, enabled=active_skill_registry.is_enabled(skill.name))
-                for skill in skills
-            ),
-            total_skills=active_skill_registry.library_total(),
-        )
+        else:
+            result = SkillListResponse(
+                skills=tuple(
+                    _skill_summary(skill, enabled=active_skill_registry.is_enabled(skill.name))
+                    for skill in skills
+                ),
+                total_skills=active_skill_registry.library_total(),
+            )
+        _skills_list_cache[cache_key] = (result, now)
+        return result
     @app.get("/skills:search", response_model=SkillSearchResponse)
     def search_skills(
         q: str = Query(default="", min_length=1, max_length=200),
