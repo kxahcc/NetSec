@@ -60,6 +60,26 @@ def test_extra_urls_expand_the_inventory() -> None:
     assert {row["param"] for row in coverage["untested"]} == {"q", "lang"}
 
 
+def test_tool_summary_starting_with_a_url_is_not_parsed_as_a_url() -> None:
+    summary = (
+        "http://127.0.0.1:9100 [302 Found] Apache[2.4.25] "
+        "RedirectLocation[login.php] http://127.0.0.1:9100/login.php [200 OK]"
+    )
+    events = (_Event("agent_runtime.tool_call_completed", {"summary": summary}),)
+
+    coverage = build_input_coverage(events, extra_urls=["http://h/search?q=1"])
+
+    assert coverage["discovered_count"] == 1
+    assert coverage["untested_count"] == 1
+
+
+def test_malformed_url_values_are_ignored_not_fatal() -> None:
+    coverage = build_input_coverage((), extra_urls=["http://127.0.0.1:9100::::"])
+
+    assert coverage["discovered_count"] == 0
+    assert coverage["untested_count"] == 0
+
+
 def test_form_inputs_join_the_same_inventory() -> None:
     """A form field derived by the surface model is part of the same count as a
     query parameter (design review 03 §4.2/4.3)."""

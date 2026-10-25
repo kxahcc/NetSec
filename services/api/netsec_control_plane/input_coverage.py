@@ -30,7 +30,11 @@ MAX_LISTED = 60
 
 def _iter_urls(value: Any) -> Iterable[str]:
     if isinstance(value, str):
-        if value.startswith(("http://", "https://")):
+        # Tool summaries and previews often begin with the target URL and then
+        # continue with prose ("http://host [302] Apache ...").  They are not
+        # URL values, and handing them to the URL parser made the whole report
+        # fail on ``ValueError: Invalid IPv6 URL``.
+        if value.startswith(("http://", "https://")) and not any(char.isspace() for char in value):
             yield value
         return
     if isinstance(value, (list, tuple)):
@@ -43,7 +47,10 @@ def _iter_urls(value: Any) -> Iterable[str]:
 
 
 def _endpoint_of(url: str) -> str:
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return ""
     if not parsed.scheme or not parsed.netloc:
         return ""
     return f"{parsed.scheme}://{parsed.netloc}{parsed.path or '/'}"
