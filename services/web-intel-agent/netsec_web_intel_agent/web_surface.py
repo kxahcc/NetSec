@@ -3560,11 +3560,16 @@ def _dedupe_relation_hints(values: Iterable[WebSurfaceRelationHint]) -> list[Web
 WEB_CONTEXT_CANDIDATE_CATEGORIES = frozenset(
     {
         "fingerprinthub-web-fingerprints",
+        "cdn",
+        "cdn-detect",
+        "cdn-detected",
         "missing-security-headers",
         "php-detect",
         "security-header-misconfiguration",
         "tech-detect",
         "technology-disclosure",
+        "waf",
+        "waf-detect",
         "waf-detected",
     }
 )

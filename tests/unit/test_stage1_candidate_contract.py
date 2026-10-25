@@ -60,7 +60,7 @@ def test_stage1_context_rows_do_not_become_proof_obligations() -> None:
             ],
             "web_assessment": {
                 "candidate_findings": [
-                    {"finding_id": "waf-1", "category": "waf-detected", "url": "https://app.example.test/"},
+                    {"finding_id": "waf-1", "category": "waf-detect", "url": "https://app.example.test/"},
                     {"finding_id": "upload-1", "category": "file_upload", "url": "https://app.example.test/upload"},
                 ]
             },

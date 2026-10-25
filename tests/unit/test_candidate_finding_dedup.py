@@ -89,6 +89,18 @@ def test_distinct_claims_are_not_collapsed() -> None:
     assert len(merged) == 4
 
 
+def test_login_surface_and_auth_claim_merge_into_one_obligation() -> None:
+    url = "http://target.test/login"
+    merged = _merge_candidate_findings(
+        (),
+        (
+            _finding("finding_httpx_login", url=url, param="", category="login-interface"),
+            _finding("candidate:asm-auth", url=url, param="", category="auth"),
+        ),
+    )
+    assert len(merged) == 1
+
+
 def test_identity_ignores_the_generated_id_and_trailing_slash() -> None:
     assert _candidate_claim_identity(_finding("candidate:one")) == _candidate_claim_identity(
         _finding("candidate:two")

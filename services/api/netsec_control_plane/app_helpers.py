@@ -969,6 +969,13 @@ def _candidate_claim_identity(row: Any) -> str:
     category = str(
         getattr(row, "category", "") or getattr(row, "vulnerability_class", "") or ""
     ).strip().casefold()
+    # Surface parsers name the same reachable login surface "login-interface";
+    # the deterministic surface mapper names the testable claim "auth". They
+    # are one Host proof obligation for the same URL, method and input.
+    category = {
+        "login-interface": "auth",
+        "login_form": "auth",
+    }.get(category, category)
     if not url:
         return str(getattr(row, "finding_id", "") or "").strip().casefold()
     param = str(getattr(row, "param", "") or "").strip().casefold()
