@@ -300,6 +300,57 @@ def test_an_unvisited_node_is_never_replaced_by_the_terminal_fallback() -> None:
     assert entry == "web_existence_validation"
 
 
+def test_a_failed_run_resumes_from_the_route_frontier_not_the_terminal_node() -> None:
+    """A run with only failed graph passes still has a completed node board.
+
+    The historical execution list is built from successful graph-pass summaries,
+    so a run that failed every pass has none.  The resolver must not therefore
+    fall through to report recovery while validation/repair work is still open.
+    """
+
+    state = _state(
+        attack_channels=({"channel_type": "login_form", "url": "http://example.test/login"},),
+        work_order_refs=("wo-1",),
+        web_existence_refs=("existence-1",),
+        web_access_refs=("access-1",),
+        l3_candidate_refs=("l3-1",),
+        poc_strategy_refs=("poc-1",),
+        command_primitive_refs=(),
+        failure_attribution_refs=("failure-1",),
+        blockers=("command_primitive_refs_missing",),
+        metadata={
+            "latest_host_stage_node": "close",
+            "latest_host_stage_node_status": "completed",
+        },
+    )
+    completed = {
+        "host_context_bootstrap": "completed",
+        "web_attack_channel_review": "completed",
+        "web_existence_validation": "completed",
+        "web_access_validation": "completed",
+        "l2_hypothesis_generation": "completed",
+        "l3_safe_validation": "completed",
+        "poc_strategy_selection": "completed",
+        "host_high_risk_gate": "completed",
+        "command_primitive_verification": "planned",
+        "host_evidence_judge": "completed",
+        "host_repair_reflection": "interrupted",
+        "l4_control_validation": "planned",
+        "l5_impact_validation": "planned",
+        "host_checkpoint_resume": "planned",
+        "host_report_recovery": "planned",
+    }
+
+    entry = _host_stage_run_entrypoint(
+        build_host_pentest_graph_spec(),
+        state,
+        requested="auto",
+        node_task_statuses=completed,
+    )
+
+    assert entry == "command_primitive_verification"
+
+
 def test_history_walk_uses_the_route_functions_not_graph_order() -> None:
     """r18's decision time, exactly: the projection has no usable latest node.
 

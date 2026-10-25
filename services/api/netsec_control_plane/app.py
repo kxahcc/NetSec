@@ -3274,7 +3274,7 @@ def _host_stage_run_entrypoint(
         for key, value in dict(node_task_statuses or {}).items()
         if str(key).strip()
     }
-    pending_statuses = {"ready", "running", "leased", "claimed", "queued", "deferred", "waiting_user", "waiting_worker", "waiting_agent", "blocked"}
+    pending_statuses = {"planned", "ready", "running", "leased", "claimed", "queued", "deferred", "waiting_user", "waiting_worker", "waiting_agent", "blocked"}
     completed_nodes = {
         node_id for node_id, status in statuses.items() if status == "completed"
     }
@@ -3364,6 +3364,22 @@ def _host_stage_run_entrypoint(
                 )
             lg_state = host_stage_state_to_langgraph_state(state)
             successor = host_stage_successor_node(successor, lg_state)
+    # When the durable graph-pass history is unavailable (for example a run has
+    # only failed passes, so no ``host_stage_run_completed`` event exists), the
+    # completed node board still encodes the frontier.  Walk the route functions
+    # from the entrypoint instead of choosing the first planned node by graph
+    # order: a Web-led run and a direct Host run share the board but not the
+    # same branch.
+    if graph.entrypoint in completed_nodes and not executed_order:
+        frontier = graph.entrypoint
+        lg_state = host_stage_state_to_langgraph_state(state)
+        for _hop in range(16):
+            successor = host_stage_successor_node(frontier, lg_state)
+            if not successor or successor not in node_ids:
+                break
+            if successor not in completed_nodes:
+                return note("frontier_from_completed_board", successor, from_node=frontier)
+            frontier = successor
     for candidate in (
         str(state.metadata.get("recovery_latest_phase") or "").strip(),
         str(state.phase or "").strip(),
