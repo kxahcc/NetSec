@@ -16303,6 +16303,11 @@ def _analytics_by_host_node(events: tuple[AgentEvent, ...]) -> list[dict[str, An
     by_node: dict[str, dict[str, Any]] = {}
     for execution_id, entry in executions.items():
         node_id = entry["node"] or "unknown"
+        if node_id == "unknown":
+            # Non-Host workers (for example the standalone Evidence Judge
+            # preflight) also use execution ids.  They belong in worker-kind
+            # analytics, not in the Host graph node cost table.
+            continue
         row = by_node.setdefault(
             node_id,
             {

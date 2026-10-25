@@ -203,6 +203,21 @@ def test_run_analytics_reports_cost_and_components_by_host_node() -> None:
             event_id="ev-l2-turn",
             created_at=base.replace(second=12),
         ),
+        _event(
+            "agent_runtime.model_call_completed",
+            {
+                "task_id": "evidence-judge-task",
+                "execution_id": "exec-evidence-judge",
+                "turn_index": 1,
+                "provider": "zhipu",
+                "model": "glm-5.3-flash",
+                "worker_kind": "evidence_judge",
+                "duration_ms": 500,
+                "usage": {"prompt_tokens": 50, "completion_tokens": 5},
+            },
+            event_id="ev-evidence-judge-model",
+            created_at=base.replace(second=20),
+        ),
     )
 
     payload = _engagement_run_analytics_payload(events)
@@ -212,6 +227,7 @@ def test_run_analytics_reports_cost_and_components_by_host_node() -> None:
     assert llm["cache_hit_rate"] == round(110 / 300, 4)
 
     nodes = {row["node_id"]: row for row in payload["by_host_node"]}
+    assert "unknown" not in nodes
     bootstrap = nodes["host_context_bootstrap"]
     assert bootstrap["execution_count"] == 1
     assert bootstrap["model_call_count"] == 1
