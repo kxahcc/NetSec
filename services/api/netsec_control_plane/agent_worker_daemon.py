@@ -1585,13 +1585,14 @@ class AgentWorkerDaemon:
             return {"claimed_ids": claimed, "errors": errors, "success": success}
         self._set_state(active_engagement_id=engagement_id)
         structurally_finished = _row_structurally_finished(row)
+        own_running_host_runs = int((row.get("metrics") or {}).get("running_host_run_count") or 0)
         try:
             summaries, poll_tasks = self._run_engagement_workers(
                 client,
                 engagement_id=engagement_id,
                 demo_mode=bool(row.get("demo_mode")),
                 global_running_host_runs=global_running_hosts,
-                own_running_host_runs=int((row.get("metrics") or {}).get("running_host_run_count") or 0),
+                own_running_host_runs=own_running_host_runs,
                 structurally_finished=structurally_finished,
                 uncached_llm_tokens=int((row.get("metrics") or {}).get("uncached_llm_tokens") or 0),
                 estimated_cost_usd=float((row.get("metrics") or {}).get("estimated_cost_usd") or 0.0),
