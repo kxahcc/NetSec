@@ -5301,10 +5301,19 @@ def _normalize_node_contract(
             # write.  They used to be filled in later by the report side (hence "unknown
             # CWE" and platform-written text); a row that omits one is handed back inside
             # this run, with a worked example, instead of being patched downstream.
+            # Inventory facts (login-interface exists, technology detected) have no
+            # CVE to name: requiring CWE on them made the judge retry until it gave
+            # up, which is measured on eng_phase1e_final_20261025 as three contract
+            # failures ending in "no judgement at all" and zero vulnerability
+            # verdicts.  A CWE is required only for a row that claims a
+            # vulnerability class, not for a row that records inventory.
+            from .class_vocabulary import is_vulnerability_class  # noqa: PLC0415
+
             missing_cwe = tuple(
                 _judgement_row_label(row, index=index)
                 for index, row in accepted_rows
-                if not _row_text(row, ("cwe", "cwe_id"))
+                if is_vulnerability_class(_judgement_row_class(row))
+                and not _row_text(row, ("cwe", "cwe_id"))
             )
             missing_severity = tuple(
                 _judgement_row_label(row, index=index)
