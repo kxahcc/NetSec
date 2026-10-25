@@ -914,7 +914,10 @@ class AgentWorkerDaemon:
         # generations).  The kickoff itself refuses while real work is active and is
         # debounced per engagement, so this is the same rule for the first generation
         # and for the re-drive after the lane goes idle.
-        if not structurally_finished:
+        # A running Host subgraph owns execution.  Starting the global graph
+        # beside it replays enumeration and burns control-plane model hooks
+        # without producing a claimable worker task.
+        if not structurally_finished and own_running_host_runs == 0:
             self._kick_off_unstarted_pool_graph(
                 client, engagement_id=engagement_id, rows=tasks, phase=current_phase
             )
@@ -1709,12 +1712,13 @@ class AgentWorkerDaemon:
                     for summary in summaries:
                         self._continue_authoritative_graphs(advance_client, engagement_id=engagement_id, tasks=summary.tasks)
                     self._continue_idle_host_graph(advance_client, engagement_id=engagement_id)
-                    self._continue_idle_global_graph(
-                        advance_client,
-                        engagement_id=engagement_id,
-                        tasks=poll_tasks,
-                        phase=str(row.get("current_phase") or ""),
-                    )
+                    if own_running_host_runs == 0:
+                        self._continue_idle_global_graph(
+                            advance_client,
+                            engagement_id=engagement_id,
+                            tasks=poll_tasks,
+                            phase=str(row.get("current_phase") or ""),
+                        )
             for summary in summaries:
                 for task in getattr(summary, "tasks", ()) or ():
                     task_id = str(getattr(task, "task_id", "") or "")

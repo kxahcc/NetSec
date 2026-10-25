@@ -172,6 +172,42 @@ def test_idle_global_advance_does_not_kick_off_review_projects():
     assert client.posts == []
 
 
+def test_running_host_subgraph_suppresses_global_graph_kickoff():
+    """The Host lane owns execution; the global graph must not replay Stage 1."""
+
+    from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
+        AgentWorkerDaemon,
+        AgentWorkerDaemonConfig,
+    )
+
+    class _RunningHostClient:
+        def __init__(self) -> None:
+            self.posts: list[str] = []
+
+        def get_json(self, path: str) -> dict:
+            if path.endswith("/agent-runtime?lightweight=1"):
+                return {"tasks": []}
+            return {}
+
+        def post_json(self, path: str, payload: dict) -> dict:
+            self.posts.append(path)
+            return {}
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane"))
+    client = _RunningHostClient()
+
+    daemon._run_engagement_workers(
+        client,
+        engagement_id="eng-running-host",
+        own_running_host_runs=1,
+        structurally_finished=False,
+        pool_policy={"enabled": True, "paused": False},
+        current_phase="host_pentest_running",
+    )
+
+    assert not any("agent-framework/graph:run" in path for path in client.posts)
+
+
 def _task(*, status="ready", worker_kind="host_pentest", run_id="", node=None, source="host_stage_langgraph_materializer", owner="agent_worker"):
     metadata = {
         "source": source,
