@@ -1439,6 +1439,7 @@ def _build_core_services(
     # independently constructed apps (unit tests, embedded daemons, workers).
     conversations_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
     missions_view_cache = _AppScopedViewCache(max_age_seconds=60.0)
+    knowledge_catalog_view_cache = _AppScopedViewCache(max_age_seconds=30.0)
     engagements_view_cache = _AppScopedViewCache(
         max_age_seconds=_ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS
     )
@@ -1560,6 +1561,7 @@ def _build_core_services(
         active_store=active_store,
         conversations_view_cache=conversations_view_cache,
         missions_view_cache=missions_view_cache,
+        knowledge_catalog_view_cache=knowledge_catalog_view_cache,
         engagements_view_cache=engagements_view_cache,
         channel_graph_view_cache=channel_graph_view_cache,
         report_writer_single_flight=report_writer_single_flight,
@@ -20738,6 +20740,7 @@ def create_app(
     active_store = _core.active_store
     conversations_view_cache = _core.conversations_view_cache
     missions_view_cache = _core.missions_view_cache
+    knowledge_catalog_view_cache = _core.knowledge_catalog_view_cache
     engagements_view_cache = _core.engagements_view_cache
     channel_graph_view_cache = _core.channel_graph_view_cache
     report_writer_single_flight = _core.report_writer_single_flight
@@ -22483,6 +22486,26 @@ def create_app(
                 except Exception:  # noqa: BLE001 - a warm-up must never be fatal
                     pass
             try:
+                from netsec_knowledge_service import KnowledgeCatalogResponse
+
+                knowledge_catalog_view_cache.set(
+                    "knowledge:system:1:1",
+                    KnowledgeCatalogResponse(
+                        entries=active_knowledge_catalog_store.list_catalog(
+                            statuses=tuple(KnowledgeStatus),
+                            include_expired=True,
+                            owner=None,
+                        )
+                    ),
+                )
+                if active_knowledge_document_service is not None:
+                    knowledge_catalog_view_cache.set(
+                        "knowledge:reconciliation:system",
+                        active_knowledge_document_service.reconcile_catalog(),
+                    )
+            except Exception:  # noqa: BLE001 - knowledge warm-up must never be fatal
+                pass
+            try:
                 for record in active_store.list_engagements():
                     try:
                         current_mission_projection_with_events(
@@ -23590,6 +23613,7 @@ def create_app(
         active_agent_runtime_config_store=active_agent_runtime_config_store,
         knowledge_maintenance_daemon=knowledge_maintenance_daemon,
         knowledge_reindex_pending=knowledge_reindex_pending,
+        knowledge_catalog_view_cache=knowledge_catalog_view_cache,
     )
     register_model_provider_routes(
         app,

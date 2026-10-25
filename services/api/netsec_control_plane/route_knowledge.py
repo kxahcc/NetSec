@@ -98,6 +98,7 @@ def register_knowledge_routes(
     active_agent_runtime_config_store: Any,
     knowledge_maintenance_daemon: Any,
     knowledge_reindex_pending: Any,
+    knowledge_catalog_view_cache: Any,
 ) -> None:
     @app.get("/knowledge/sources", response_model=KnowledgeSourceListResponse)
     def list_knowledge_sources(include_non_production: bool = False, include_expired: bool = False) -> KnowledgeSourceListResponse:
@@ -111,36 +112,27 @@ def register_knowledge_routes(
         include_non_production: bool = True,
         include_expired: bool = True,
     ) -> KnowledgeCatalogResponse:
-        """The knowledge catalog, cached for half a minute.
+        """The knowledge catalog, served stale while it revalidates.
 
         Measured 2026-10-25: the underlying catalog rebuild takes 14s when the
-        parsed-source cache misses, and the frontend calls this endpoint on every
-        knowledge-page mount.  A short TTL cache keeps the page responsive while
-        still picking up newly ingested documents within half a minute; it is
-        per-owner and per-filter so it cannot leak one tenant's catalog.
+        parsed-source cache misses. Expiring the entry and rebuilding inside the
+        request made the knowledge page stall on every mount after the short TTL;
+        the cached view is now served immediately and refreshed in the background.
         """
-        import time as _time
-
         owner, _is_admin = _tenant_owner_from_request(request)
         statuses = tuple(KnowledgeStatus) if include_non_production else (KnowledgeStatus.ACTIVE,)
-        cache_key = (owner, statuses, include_expired)
-        now = _time.monotonic()
-        cached = list_knowledge_catalog._cache.get(cache_key)
-        if cached and now - cached[1] < 30.0:
-            return cached[0]
-        response = KnowledgeCatalogResponse(
-            entries=active_knowledge_catalog_store.list_catalog(
-                statuses=statuses,
-                include_expired=include_expired,
-                owner=owner,
-            )
-        )
-        list_knowledge_catalog._cache[cache_key] = (response, now)
-        if len(list_knowledge_catalog._cache) > 64:
-            list_knowledge_catalog._cache.clear()
-        return response
+        cache_key = f"knowledge:{owner or 'system'}:{int(include_non_production)}:{int(include_expired)}"
 
-    list_knowledge_catalog._cache = {}
+        def _build() -> KnowledgeCatalogResponse:
+            return KnowledgeCatalogResponse(
+                entries=active_knowledge_catalog_store.list_catalog(
+                    statuses=statuses,
+                    include_expired=include_expired,
+                    owner=owner,
+                )
+            )
+
+        return knowledge_catalog_view_cache.serve(cache_key, _build)
     @app.get("/knowledge/sources/{source_id}", response_model=KnowledgeSourceDocumentResponse)
     def load_knowledge_source_document(request: Request, source_id: str) -> KnowledgeSourceDocumentResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
@@ -327,7 +319,12 @@ def register_knowledge_routes(
         return KnowledgeDocumentListResponse(documents=documents)
     @app.get("/knowledge/reconciliation", response_model=KnowledgeCatalogReconciliationResponse)
     def reconcile_knowledge_catalog() -> KnowledgeCatalogReconciliationResponse:
-        return _require_knowledge_document_service(active_knowledge_document_service).reconcile_catalog()
+        return knowledge_catalog_view_cache.serve(
+            "knowledge:reconciliation:system",
+            lambda: _require_knowledge_document_service(
+                active_knowledge_document_service
+            ).reconcile_catalog(),
+        )
     @app.post(
         "/knowledge/documents:reconcile-projections",
         response_model=KnowledgeProjectionReconciliationResponse,

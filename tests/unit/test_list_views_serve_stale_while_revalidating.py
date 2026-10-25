@@ -125,3 +125,19 @@ def test_cold_start_warms_the_two_global_list_caches() -> None:
     ).read_text(encoding="utf-8")
     assert "missions_view_cache.set(" in source
     assert "conversations_view_cache.set(" in source
+
+
+def test_knowledge_catalog_uses_the_stale_path() -> None:
+    """Wiring pin: the catalog must not rebuild synchronously after TTL expiry."""
+
+    from pathlib import Path
+
+    source = (
+        Path(__file__).resolve().parents[2]
+        / "services"
+        / "api"
+        / "netsec_control_plane"
+        / "route_knowledge.py"
+    ).read_text(encoding="utf-8")
+    assert "knowledge_catalog_view_cache.serve(" in source
+    assert "knowledge:reconciliation:system" in source
