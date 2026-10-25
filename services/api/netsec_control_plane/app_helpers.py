@@ -11041,7 +11041,13 @@ def _host_run_context_fingerprint(
 
 def _host_stage_target_label(host_run: HostRunRecord) -> str:
     target = host_run.handoff.target
-    base = target.url or target.host or target.ip or target.asset_id
+    # A URL already carries its host, port and path.  Appending the structured
+    # port/service fields to it produced labels such as
+    # ``http://host:9100/:9100/http``; those labels then leaked into prompts and
+    # made target parsing unnecessarily brittle.
+    if target.url:
+        return target.url
+    base = target.host or target.ip or target.asset_id
     if target.port:
         base = f"{base}:{target.port}"
     if target.service:

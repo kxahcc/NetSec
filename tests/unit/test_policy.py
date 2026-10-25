@@ -35,6 +35,33 @@ def test_allows_allowed_target() -> None:
     assert decision.decision == "allow"
 
 
+def test_endpoint_scope_blocks_another_port_on_the_allowed_host() -> None:
+    scope = Scope(
+        allowed_hosts=("127.0.0.1",),
+        allowed_endpoints=("127.0.0.1:9100",),
+    )
+    policy = PolicyEngine(scope, mode="safe_mode")
+
+    allowed = policy.evaluate(
+        _tool("httpx_probe", risk="low"),
+        ToolCall(tool_id="httpx_probe", arguments={"url": "http://127.0.0.1:9100/login.php"}),
+    )
+    blocked_url = policy.evaluate(
+        _tool("httpx_probe", risk="low"),
+        ToolCall(tool_id="httpx_probe", arguments={"url": "http://127.0.0.1:8000/"}),
+    )
+    blocked_host_port = policy.evaluate(
+        _tool("nmap_service_scan"),
+        ToolCall(tool_id="nmap_service_scan", arguments={"host": "127.0.0.1", "port": 8000}),
+    )
+
+    assert allowed.decision == "allow"
+    assert blocked_url.decision == "block"
+    assert "outside allowed endpoints" in blocked_url.reasons[0]
+    assert blocked_host_port.decision == "block"
+    assert "outside allowed endpoints" in blocked_host_port.reasons[0]
+
+
 def test_allows_subdomain_of_allowed_root_domain() -> None:
     policy = PolicyEngine(Scope(allowed_hosts=("scu.edu.cn",)), mode="safe_mode")
     decision = policy.evaluate(

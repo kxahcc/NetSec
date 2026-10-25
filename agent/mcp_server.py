@@ -251,6 +251,11 @@ def _scope_from_params(params: dict[str, Any]) -> Scope | None:
     return Scope(
         allowed_hosts=tuple(str(item) for item in allowed) if isinstance(allowed, list) else (),
         denied_hosts=tuple(str(item) for item in denied) if isinstance(denied, list) else (),
+        allowed_endpoints=(
+            tuple(str(item) for item in raw_scope.get("allowed_endpoints"))
+            if isinstance(raw_scope.get("allowed_endpoints"), list)
+            else ()
+        ),
         allow_subnet_targets=bool(raw_scope.get("allow_subnet_targets", False)),
         max_hosts_per_run=int(raw_scope.get("max_hosts_per_run") or 1),
     )

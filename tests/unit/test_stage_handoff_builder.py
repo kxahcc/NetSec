@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "knowl
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane import build_pentest_handoff  # noqa: E402
+from netsec_control_plane.app_helpers import _host_stage_target_label  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
     Asset,
     AssetStatus,
@@ -22,6 +23,7 @@ from netsec_v2_contracts import (  # noqa: E402
     RiskMode,
     ScopePolicySnapshot,
     WebSurface,
+    WebServiceObservation,
 )
 from netsec_web_intel_agent import build_asset_assessment_package  # noqa: E402
 
@@ -87,6 +89,68 @@ def test_handoff_builder_blocks_unapproved_or_missing_target_asset() -> None:
 
     with pytest.raises(ContractViolation):
         build_pentest_handoff(package=package, scope_snapshot=scope(), target_asset_id="missing")
+
+
+def test_url_handoff_only_carries_the_target_host_and_port() -> None:
+    asset = Asset(
+        asset_id="asset-url-scope-1",
+        asset_type=AssetType.URL,
+        value="http://127.0.0.1:9100/",
+        status=AssetStatus.APPROVED,
+        scope_snapshot_id="scope-1",
+    )
+    package = build_asset_assessment_package(
+        package_id="pkg-scope-1",
+        engagement_id="eng-1",
+        scope_snapshot=scope(),
+        approved_assets=(asset,),
+        web_surface=WebSurface(
+            service_observations=(
+                WebServiceObservation(service_id="ssh", host="127.0.0.1", port=22, service="ssh"),
+                WebServiceObservation(
+                    service_id="control-plane",
+                    host="127.0.0.1",
+                    port=8000,
+                    service="http",
+                    scheme="http",
+                ),
+                WebServiceObservation(
+                    service_id="target",
+                    host="127.0.0.1",
+                    port=9100,
+                    service="http",
+                    scheme="http",
+                    url="http://127.0.0.1:9100/",
+                ),
+            )
+        ),
+    )
+
+    handoff = build_pentest_handoff(
+        package=package,
+        scope_snapshot=scope(),
+        target_asset_id=asset.asset_id,
+    )
+
+    assert [item["service_id"] for item in handoff.service_findings] == ["target"]
+
+
+def test_host_stage_target_label_does_not_duplicate_url_port() -> None:
+    class _Target:
+        asset_id = "asset-url-scope-1"
+        host = "127.0.0.1"
+        ip = None
+        url = "http://127.0.0.1:9100/"
+        port = 9100
+        service = "http"
+
+    class _Handoff:
+        target = _Target()
+
+    class _Run:
+        handoff = _Handoff()
+
+    assert _host_stage_target_label(_Run()) == "http://127.0.0.1:9100/"
 
 
 def test_focused_deep_test_filters_handoff_hypotheses_to_selected_findings() -> None:

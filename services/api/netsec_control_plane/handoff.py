@@ -156,8 +156,17 @@ def _default_port(scheme: str) -> int | None:
     return None
 
 
-def _service_findings_from_web_surface(package: AssetAssessmentPackage) -> tuple[dict, ...]:
-    if package.web_surface.service_observations:
+def _service_findings_from_web_surface(
+    package: AssetAssessmentPackage,
+    *,
+    observations: tuple[Any, ...] | None = None,
+) -> tuple[dict, ...]:
+    selected_observations = (
+        package.web_surface.service_observations
+        if observations is None
+        else observations
+    )
+    if selected_observations:
         return tuple(
             {
                 "service_id": observation.service_id,
@@ -171,9 +180,18 @@ def _service_findings_from_web_surface(package: AssetAssessmentPackage) -> tuple
                 "technologies": list(observation.technologies),
                 "evidence_ids": [ref.evidence_id for ref in observation.evidence_refs],
             }
-            for observation in package.web_surface.service_observations
+            for observation in selected_observations
         )
     return tuple({"service": service} for service in package.web_surface.services)
+
+
+def _service_observation_matches_target(observation: Any, target: PentestTarget) -> bool:
+    target_host = str(target.ip or target.host or "").strip().lower()
+    if not target_host:
+        return True
+    if str(observation.host or "").strip().lower() != target_host:
+        return False
+    return not target.port or observation.port == target.port
 
 
 def _service_findings_for_target(
@@ -182,7 +200,17 @@ def _service_findings_for_target(
     target_asset: Asset,
     target: PentestTarget,
 ) -> tuple[dict, ...]:
-    findings = list(_service_findings_from_web_surface(package))
+    target_observations = tuple(
+        observation
+        for observation in package.web_surface.service_observations
+        if _service_observation_matches_target(observation, target)
+    )
+    findings = list(
+        _service_findings_from_web_surface(
+            package,
+            observations=target_observations,
+        )
+    )
     if target.port and not findings:
         findings.append(
             {

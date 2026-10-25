@@ -3813,14 +3813,23 @@ def _build_envelope_for_result(output: ToolOutput, observation: ToolObservation,
         namespace=namespace or None,
     )
 def _scope_from_envelope(envelope: dict[str, Any], *, fallback: Scope) -> Scope:
-    target = _target_host(str(envelope.get("target") or ""))
+    target_value = str(envelope.get("target") or "")
+    target = _target_host(target_value)
     context_scope = envelope.get("context_refs") if isinstance(envelope.get("context_refs"), dict) else {}
     scope = context_scope.get("scope") if isinstance(context_scope.get("scope"), dict) else {}
     for key in ("target", "host", "ip", "url"):
         if not target:
-            target = _target_host(str(scope.get(key) or ""))
+            target_value = str(scope.get(key) or "")
+            target = _target_host(target_value)
     if target:
-        return Scope(allowed_hosts=(target,), denied_hosts=fallback.denied_hosts, allow_subnet_targets=False, max_hosts_per_run=1)
+        endpoint = _target_endpoint(target_value)
+        return Scope(
+            allowed_hosts=(target,),
+            allowed_endpoints=((endpoint,) if endpoint else ()),
+            denied_hosts=fallback.denied_hosts,
+            allow_subnet_targets=False,
+            max_hosts_per_run=1,
+        )
     return fallback
 def _target_host(value: str) -> str:
     text = str(value or "").strip()
@@ -3834,6 +3843,29 @@ def _target_host(value: str) -> str:
     if ":" in text and text.count(":") == 1:
         text = text.split(":", 1)[0]
     return text
+
+
+def _target_endpoint(value: str) -> str:
+    """Return ``host:port`` for a URL or explicit service target."""
+
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        if "://" in text:
+            parsed = urlparse(text)
+            if not parsed.hostname:
+                return ""
+            port = parsed.port or (443 if parsed.scheme == "https" else 80 if parsed.scheme == "http" else None)
+            return f"{parsed.hostname.lower()}:{port}" if port else ""
+        host_and_port = text.split("/", 1)[0]
+        if ":" in host_and_port and host_and_port.count(":") == 1:
+            host, port_text = host_and_port.rsplit(":", 1)
+            if host and port_text.isdigit():
+                return f"{host.lower()}:{int(port_text)}"
+    except ValueError:
+        return ""
+    return ""
 def _envelope_attack_channels(envelope: dict[str, Any]) -> tuple[dict[str, Any], ...]:
     context_refs = envelope.get("context_refs") if isinstance(envelope.get("context_refs"), dict) else {}
     channels = context_refs.get("attack_channels")

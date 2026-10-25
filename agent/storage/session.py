@@ -771,6 +771,7 @@ class SessionStore:
         return Scope(
             allowed_hosts=tuple(str(item) for item in payload.get("allowed_hosts", [])),
             denied_hosts=tuple(str(item) for item in payload.get("denied_hosts", [])),
+            allowed_endpoints=tuple(str(item) for item in payload.get("allowed_endpoints", [])),
             allow_subnet_targets=bool(payload.get("allow_subnet_targets", False)),
             max_hosts_per_run=int(payload.get("max_hosts_per_run", 1)),
         )

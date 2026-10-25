@@ -198,12 +198,13 @@ class PolicyEngine:
                 continue
             values = arguments[key] if isinstance(arguments[key], list) else [arguments[key]]
             for value in values:
-                host = _extract_host(str(value))
+                raw_value = str(value)
+                host = _extract_host(raw_value)
                 if not host:
                     # A value that names a target but cannot be read is not a value to skip:
                     # skipping it would fail open on the one check that keeps a tool inside
                     # the engagement's scope.
-                    text = str(value).strip()
+                    text = raw_value.strip()
                     if "://" in text:
                         errors.append(f"Target {text[:120]} is not a readable URL.")
                     continue
@@ -212,6 +213,23 @@ class PolicyEngine:
                     continue
                 if not self._is_allowed_host(host):
                     errors.append(f"Target {host} is outside allowed scope {self.scope.allowed_hosts}.")
+                    continue
+                endpoint = _extract_endpoint(raw_value)
+                if endpoint and self.scope.allowed_endpoints and endpoint not in self.scope.allowed_endpoints:
+                    errors.append(
+                        f"Target endpoint {endpoint} is outside allowed endpoints {self.scope.allowed_endpoints}."
+                    )
+        if "host" in arguments and "port" in arguments:
+            host = _extract_host(str(arguments["host"] or ""))
+            try:
+                port = int(arguments["port"])
+            except (TypeError, ValueError):
+                port = 0
+            endpoint = f"{host}:{port}" if host and 1 <= port <= 65535 else ""
+            if endpoint and self.scope.allowed_endpoints and endpoint not in self.scope.allowed_endpoints:
+                errors.append(
+                    f"Target endpoint {endpoint} is outside allowed endpoints {self.scope.allowed_endpoints}."
+                )
         return errors
 
     def _validate_command_targets(self, tool: ToolSpec, arguments: dict[str, Any]) -> list[str]:
@@ -536,6 +554,29 @@ def _extract_host(value: str) -> str | None:
         # CIDR targets are only allowed when the scope explicitly allows subnet targets.
         return value
     return value.split(":")[0].strip("[]")
+
+
+def _extract_endpoint(value: str) -> str:
+    """``host:port`` for a target value, or an empty string when absent."""
+
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        if "://" in text:
+            parsed = urlparse(text)
+            if not parsed.hostname:
+                return ""
+            port = parsed.port or (443 if parsed.scheme == "https" else 80 if parsed.scheme == "http" else None)
+            return f"{parsed.hostname.lower()}:{port}" if port else ""
+        host_and_port = text.split("/", 1)[0]
+        if ":" in host_and_port and host_and_port.count(":") == 1:
+            host, port_text = host_and_port.rsplit(":", 1)
+            if host and port_text.isdigit():
+                return f"{host.lower()}:{int(port_text)}"
+    except ValueError:
+        return ""
+    return ""
 
 
 def _extract_hosts_from_text(value: str) -> set[str]:

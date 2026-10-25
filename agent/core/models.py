@@ -17,6 +17,9 @@ class Decision(str, Enum):
 class Scope:
     allowed_hosts: tuple[str, ...]
     denied_hosts: tuple[str, ...] = ()
+    #: Exact ``host:port`` endpoints. Empty means the host-level scope is the
+    #: finest boundary the operator declared (for example an IP or root-domain).
+    allowed_endpoints: tuple[str, ...] = ()
     allow_subnet_targets: bool = False
     max_hosts_per_run: int = 1
 
