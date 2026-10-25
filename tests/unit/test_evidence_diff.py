@@ -4,6 +4,8 @@ import hashlib
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane.evidence_diff import (  # noqa: E402
@@ -55,7 +57,10 @@ def test_compare_detects_status_length_header_marker_changes() -> None:
     assert result["marker_changed"] is True
 
 
-def test_recheck_artifact_hash_and_markers(tmp_path: Path) -> None:
+def test_recheck_artifact_hash_and_markers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
     artifact_dir = tmp_path / "artifacts" / "runs" / "run-1" / "evidence"
     artifact_dir.mkdir(parents=True)
     path = artifact_dir / "000001.response.txt"
@@ -88,7 +93,22 @@ def test_recheck_artifact_hash_and_markers(tmp_path: Path) -> None:
     assert missing_marker["markers_ok"] is False
 
 
-def test_recheck_artifact_rejects_arbitrary_paths(tmp_path: Path) -> None:
+def test_recheck_artifact_allows_runtime_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    artifact_dir = tmp_path / "runtime" / "evidence"
+    artifact_dir.mkdir(parents=True)
+    path = artifact_dir / "web-surface.json"
+    path.write_text("{}", encoding="utf-8")
+    result = recheck_artifact(str(path))
+    assert result["ok"] is True
+
+
+def test_recheck_artifact_rejects_arbitrary_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
     outside = tmp_path / "secret.txt"
     outside.write_text("secret", encoding="utf-8")
     result = recheck_artifact(str(outside))
@@ -96,7 +116,10 @@ def test_recheck_artifact_rejects_arbitrary_paths(tmp_path: Path) -> None:
     assert "not_found_or_outside" in result["reason"]
 
 
-def test_independent_judgement_verification_downgrades_bad_refs(tmp_path: Path) -> None:
+def test_independent_judgement_verification_downgrades_bad_refs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
     artifact_dir = tmp_path / "artifacts" / "evidence"
     artifact_dir.mkdir(parents=True)
     path = artifact_dir / "obs.json"
@@ -135,7 +158,10 @@ def test_independent_judgement_verification_downgrades_bad_refs(tmp_path: Path) 
     assert len(notes) == 2
 
 
-def test_independent_judgement_verification_diff_pair(tmp_path: Path) -> None:
+def test_independent_judgement_verification_diff_pair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
     artifact_dir = tmp_path / "artifacts" / "evidence"
     artifact_dir.mkdir(parents=True)
     baseline = artifact_dir / "baseline.txt"

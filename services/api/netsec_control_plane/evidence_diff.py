@@ -278,8 +278,23 @@ def _resolve_artifact_path(artifact_uri: str) -> Path | None:
     if raw.startswith("file://"):
         raw = raw[len("file://") :]
     path = Path(raw).expanduser()
-    normalized = str(path.resolve()).replace("\\", "/")
-    segments = {part for part in normalized.split("/") if part}
-    if "artifacts" not in segments and "tmp" not in segments:
+    relative_uri = path.as_posix()
+    allowed_relative = (
+        relative_uri == "artifacts"
+        or relative_uri.startswith("artifacts/")
+        or relative_uri == "runtime/evidence"
+        or relative_uri.startswith("runtime/evidence/")
+    )
+    if not allowed_relative:
+        if not path.is_absolute():
+            return None
+        resolved = path.resolve()
+        allowed_roots = (
+            (Path.cwd() / "artifacts").resolve(),
+            (Path.cwd() / "runtime" / "evidence").resolve(),
+        )
+        if not any(resolved.is_relative_to(root) for root in allowed_roots):
+            return None
+    if not path.is_file():
         return None
-    return path if path.is_file() else None
+    return path
