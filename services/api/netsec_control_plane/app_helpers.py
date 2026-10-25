@@ -9969,7 +9969,15 @@ def _host_stage_blockers(
         blockers.append(f"snapshot_check_failed:{recovery.snapshot_check.reason or 'unknown'}")
     for event in host_events:
         payload = event.payload if isinstance(event.payload, dict) else {}
-        blockers.extend(_strings_from_any(payload.get("blockers")))
+        # ``blockers`` is current-state, not an append-only history.  A later
+        # task update with an empty list means the contract retry or repair
+        # succeeded; accumulating old evidence/read/source blockers across the
+        # whole event stream made recovered nodes look still blocked.
+        update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
+        if "blockers" in update:
+            blockers = list(_strings_from_any(update.get("blockers")))
+        elif "blockers" in payload:
+            blockers = list(_strings_from_any(payload.get("blockers")))
     return _dedupe_preserve_order(blockers)
 
 def _latest_pending_host_action_request(

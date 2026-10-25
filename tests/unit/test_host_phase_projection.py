@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
@@ -18,6 +19,8 @@ from netsec_control_plane.host_phase import (  # noqa: E402
     project_host_run_phase,
     settle_host_phase,
 )
+
+from netsec_control_plane.app_helpers import _host_stage_blockers  # noqa: E402
 
 
 def _task(node_id: str, status: str) -> dict:
@@ -121,3 +124,20 @@ def test_fallback_is_used_when_no_node_has_run() -> None:
         == "l1_service_recheck"
     )
     assert settle_host_phase(run_status="prepared") == BOOTSTRAP_PHASE
+
+
+def test_host_stage_blockers_use_the_latest_state_not_history() -> None:
+    """A successful contract retry must clear the old blocker projection."""
+
+    host_run = SimpleNamespace(
+        status=SimpleNamespace(value="running"),
+        execution_requested=True,
+    )
+    recovery = SimpleNamespace(snapshot_check=None)
+    events = (
+        SimpleNamespace(payload={"update": {"blockers": ["evidence_not_read:ev_1"]}}),
+        SimpleNamespace(payload={"blockers": ["source_attribution_missing:skill_search"]}),
+        SimpleNamespace(payload={"update": {"blockers": []}}),
+    )
+
+    assert _host_stage_blockers(host_run, recovery, events) == ()
