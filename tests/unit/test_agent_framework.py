@@ -2101,6 +2101,7 @@ def test_host_node_execution_envelope_carries_recorded_evidence_for_replay() -> 
         host_run_id="host-evidence-context-1",
         target="http://target.test/",
         evidence_refs=("ev-host-readback-1",),
+        tool_result_resource_refs=("artifacts/state-resource.txt",),
     )
     artifact_uri = "artifacts/runs/host-evidence-context-1/evidence/readback.txt"
     envelope = build_host_node_execution_envelope(
@@ -2126,7 +2127,8 @@ def test_host_node_execution_envelope_carries_recorded_evidence_for_replay() -> 
     record = envelope.context_refs["extra_context"]["input_evidence_records"][0]
     assert record["evidence_id"] == "ev-host-readback-1"
     assert record["artifact_hash"] == "sha256:test"
-    assert any(intent.uri == artifact_uri for intent in envelope.resource_read_plan)
+    assert envelope.resource_read_plan[0].uri == artifact_uri
+    assert any(intent.uri == "artifacts/state-resource.txt" for intent in envelope.resource_read_plan)
 
 
 def test_runtime_task_execution_envelope_covers_web_and_shared_workers() -> None:

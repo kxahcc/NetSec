@@ -163,15 +163,16 @@ def build_host_node_execution_envelope(
         for item in _list(metadata.get("input_evidence_records"))[:8]
         if isinstance(item, dict) and item.get("evidence_id")
     )
+    input_resource_refs = tuple(
+        str(item.get("artifact_uri") or "")
+        for item in input_evidence_records
+        if str(item.get("artifact_uri") or "").strip()
+    )
     resource_refs = list(
         _dedupe(
             (
+                *input_resource_refs,
                 *resource_refs,
-                *(
-                    str(item.get("artifact_uri") or "")
-                    for item in input_evidence_records
-                    if str(item.get("artifact_uri") or "").strip()
-                ),
             )
         )
     )
