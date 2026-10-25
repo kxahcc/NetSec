@@ -296,6 +296,8 @@ def test_evidence_judge_has_reasoning_output_headroom() -> None:
 
     profile = default_role_profile("evidence_judge")
     assert profile.max_output_tokens >= 8192
+    assert profile.reasoning_effort == "low"
+    assert default_role_profile("report_writer").reasoning_effort == "high"
 
 
 def test_legacy_inherited_budget_snapshot_follows_current_default() -> None:

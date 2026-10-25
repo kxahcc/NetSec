@@ -236,6 +236,7 @@ class ModelRoleProfileDocument(BaseModel):
     temperature: float | None = Field(default=None, ge=0, le=2)
     max_context_tokens: int | None = Field(default=None, ge=1024)
     max_output_tokens: int | None = Field(default=None, ge=128)
+    reasoning_effort: str | None = Field(default=None, pattern="^(low|high|max)$")
     per_run_token_budget: int | None = Field(default=None, ge=1024)
     max_tool_calls: int | None = Field(default=None, ge=0)
     fallback_chain: tuple[ModelProviderRoute, ...] = Field(default_factory=tuple)
@@ -276,6 +277,7 @@ class ModelRoleProfileUpdate(BaseModel):
     temperature: float | None = Field(default=None, ge=0, le=2)
     max_context_tokens: int | None = Field(default=None, ge=1024)
     max_output_tokens: int | None = Field(default=None, ge=128)
+    reasoning_effort: str | None = Field(default=None, pattern="^(low|high|max)$")
     per_run_token_budget: int | None = Field(default=None, ge=1024)
     max_tool_calls: int | None = Field(default=None, ge=0)
     fallback_chain: tuple[ModelProviderRoute, ...] = Field(default_factory=tuple)
@@ -389,6 +391,7 @@ class RoleModelProviderStatus(ModelProviderStatus):
     temperature: float | None = None
     max_context_tokens: int | None = None
     max_output_tokens: int | None = None
+    reasoning_effort: str | None = None
     per_run_token_budget: int | None = None
     max_tool_calls: int | None = None
     context_window_tokens: int | None = None
@@ -715,6 +718,7 @@ class LocalModelConfigStore:
             temperature=_merged("temperature", update.temperature, existing.temperature),
             max_context_tokens=_merged("max_context_tokens", update.max_context_tokens, existing.max_context_tokens),
             max_output_tokens=_merged("max_output_tokens", update.max_output_tokens, existing.max_output_tokens),
+            reasoning_effort=_merged("reasoning_effort", update.reasoning_effort, existing.reasoning_effort),
             per_run_token_budget=_merged("per_run_token_budget", update.per_run_token_budget, existing.per_run_token_budget),
             max_tool_calls=_merged("max_tool_calls", update.max_tool_calls, existing.max_tool_calls),
             fallback_chain=_merged("fallback_chain", update.fallback_chain, existing.fallback_chain),
@@ -906,6 +910,7 @@ def resolve_role_model_provider_status(
         if profile.inherit_budget_default
         else profile
     )
+    reasoning_effort = str(budget_profile.reasoning_effort or "").strip().lower() or None
     effective_context, effective_output, effective_budget, effective_calls = _model_window_bounded_role_budget(
         max_context_tokens=budget_profile.max_context_tokens,
         max_output_tokens=budget_profile.max_output_tokens,
@@ -937,6 +942,7 @@ def resolve_role_model_provider_status(
         temperature=profile.temperature,
         max_context_tokens=effective_context,
         max_output_tokens=effective_output,
+        reasoning_effort=reasoning_effort,
         per_run_token_budget=effective_budget,
         max_tool_calls=effective_calls,
         context_window_tokens=window_tokens,
@@ -1307,6 +1313,9 @@ def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument
             "notes": "Generates the mature results and process-audit reports from the evidence dossier using a strong model; never invents findings.",
         },
     }
+    for values in defaults.values():
+        values.setdefault("reasoning_effort", "low")
+    defaults["report_writer"]["reasoning_effort"] = "high"
     values = defaults[role_name]
     return ModelRoleProfileDocument(role=role_name, **values)
 

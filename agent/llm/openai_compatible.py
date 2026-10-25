@@ -21,6 +21,22 @@ from agent.llm.stream_guard import bounded_stream
 MAX_PROVIDER_RETRIES = 3
 
 
+def _supports_zhipu_reasoning_effort(config: LLMConfig) -> bool:
+    provider = str(config.provider or "").strip().lower()
+    model = str(config.model or "").strip().lower()
+    return provider in {"zhipu", "glm"} or model.startswith("glm-5.")
+
+
+def _apply_reasoning_controls(payload: dict[str, Any], config: LLMConfig) -> None:
+    effort = str(config.reasoning_effort or "").strip().lower()
+    if not effort or not _supports_zhipu_reasoning_effort(config):
+        return
+    if effort not in {"low", "high", "max"}:
+        return
+    payload["thinking"] = {"type": "enabled"}
+    payload["reasoning_effort"] = effort
+
+
 def _is_transient_provider_error(exc: BaseException) -> bool:
     """Return True for network jitter and retryable provider status codes."""
 
@@ -64,6 +80,7 @@ class OpenAICompatibleProvider:
         }
         if self.config.max_output_tokens:
             payload["max_tokens"] = int(self.config.max_output_tokens)
+        _apply_reasoning_controls(payload, self.config)
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = tool_choice
@@ -98,6 +115,7 @@ class OpenAICompatibleProvider:
         }
         if self.config.max_output_tokens:
             payload["max_tokens"] = int(self.config.max_output_tokens)
+        _apply_reasoning_controls(payload, self.config)
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = tool_choice

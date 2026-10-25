@@ -75,6 +75,7 @@ class LLMConfig:
     auth_env: str
     backend: str = "auto"
     max_output_tokens: int | None = None
+    reasoning_effort: str | None = None
     timeout_seconds: float | None = None
     local_fallback: dict[str, Any] = field(default_factory=dict)
 

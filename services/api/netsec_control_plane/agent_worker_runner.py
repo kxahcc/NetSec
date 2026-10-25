@@ -4984,6 +4984,7 @@ def _build_task_provider(
         "configured": bool(selected.get("configured", False)),
         "temperature": selected.get("temperature"),
         "max_output_tokens": selected.get("max_output_tokens"),
+        "reasoning_effort": selected.get("reasoning_effort"),
         # The role's *effective* context cap (already bounded by the model
         # window).  Without it the transcript-compaction ceiling fell back to
         # ``default=131072`` for every role, so a Stage 1 run whose cap is 65k
@@ -5067,6 +5068,7 @@ def _build_task_provider(
                         api_path=str(route.get("api_path") or "/chat/completions"),
                         auth_env=str(route.get("auth_env") or ""),
                         max_output_tokens=safe_int(route.get("max_output_tokens"), default=0) or None,
+                        reasoning_effort=str(route.get("reasoning_effort") or "") or None,
                         timeout_seconds=float(route.get("timeout_seconds") or 300.0),
                     )
                 ),

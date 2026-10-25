@@ -130,6 +130,37 @@ def test_openai_compatible_chat_retries_transient_connection_reset(monkeypatch) 
     assert result.usage["total_tokens"] == 2
 
 
+def test_openai_compatible_applies_zhipu_reasoning_effort(monkeypatch) -> None:
+    import agent.llm.openai_compatible as compatible_module
+
+    payloads: list[dict] = []
+
+    def fake_post_json(url, payload, headers):
+        payloads.append(payload)
+        return {
+            "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+        }
+
+    monkeypatch.setattr(compatible_module, "post_json", fake_post_json)
+    provider = OpenAICompatibleProvider(
+        LLMConfig(
+            provider="zhipu",
+            backend="openai_compatible",
+            base_url="https://open.bigmodel.cn/api/paas/v4",
+            api_path="/chat/completions",
+            model="glm-5.3-flash",
+            auth_env="",
+            reasoning_effort="low",
+        )
+    )
+
+    provider.chat([{"role": "user", "content": "ping"}], temperature=0)
+
+    assert payloads[0]["thinking"] == {"type": "enabled"}
+    assert payloads[0]["reasoning_effort"] == "low"
+
+
 def test_openai_compatible_chat_does_not_retry_client_error(monkeypatch) -> None:
     import agent.llm.openai_compatible as compatible_module
 
