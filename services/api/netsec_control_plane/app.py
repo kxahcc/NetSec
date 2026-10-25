@@ -22478,6 +22478,64 @@ def create_app(
             except Exception:  # noqa: BLE001 - never fatal
                 pass
             try:
+                from .agent_conversations import (
+                    AgentConversationListResponse,
+                    build_agent_conversation_summaries_from_projection,
+                )
+                from .missions import MissionListResponse
+
+                owners = {None}
+                owners.update(
+                    str(record.owner_user_id)
+                    for record in active_store.list_engagements()
+                    if record.owner_user_id
+                )
+                for owner in owners:
+                    records = active_store.list_engagements(owner_user_id=owner)
+                    missions = []
+                    conversations = []
+                    for record in records:
+                        try:
+                            projection = current_mission_projection(
+                                record.engagement_id,
+                                runtime=runtime,
+                            )
+                            missions.extend(_visible_mission_list(record.engagement_id, runtime=runtime))
+                            conversations.extend(
+                                build_agent_conversation_summaries_from_projection(
+                                    projection=projection,
+                                    include_archived=False,
+                                )
+                            )
+                        except Exception:  # noqa: BLE001 - one project must not stop warm-up
+                            continue
+                    missions_view_cache.set(
+                        f"missions:{owner or 'system'}",
+                        MissionListResponse(
+                            missions=tuple(
+                                sorted(
+                                    missions,
+                                    key=lambda item: (item.updated_at, item.created_at),
+                                    reverse=True,
+                                )
+                            )
+                        ),
+                    )
+                    conversations_view_cache.set(
+                        f"conversations:{owner or 'system'}",
+                        AgentConversationListResponse(
+                            conversations=tuple(
+                                sorted(
+                                    conversations,
+                                    key=lambda item: (item.updated_at, item.created_at),
+                                    reverse=True,
+                                )
+                            )
+                        ),
+                    )
+            except Exception:  # noqa: BLE001 - list warm-up must never be fatal
+                pass
+            try:
                 build_agent_tool_catalog(
                     agent_role="host_pentest",
                     current_phase="host_validation",

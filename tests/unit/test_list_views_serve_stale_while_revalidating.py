@@ -109,3 +109,19 @@ def test_projection_recompute_marks_list_views_stale_instead_of_clearing_them() 
     ).read_text(encoding="utf-8")
     assert "conversations_view_cache.mark_stale()" in source
     assert "missions_view_cache.mark_stale()" in source
+
+
+def test_cold_start_warms_the_two_global_list_caches() -> None:
+    """Wiring pin: warming projections alone leaves the first list request cold."""
+
+    from pathlib import Path
+
+    source = (
+        Path(__file__).resolve().parents[2]
+        / "services"
+        / "api"
+        / "netsec_control_plane"
+        / "app.py"
+    ).read_text(encoding="utf-8")
+    assert "missions_view_cache.set(" in source
+    assert "conversations_view_cache.set(" in source
