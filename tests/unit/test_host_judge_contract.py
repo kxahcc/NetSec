@@ -661,6 +661,57 @@ def test_the_content_field_retry_is_a_worked_example_not_a_platform_answer() -> 
     assert _judge_content_field_hints([]) == ""
 
 
+def test_accepted_observations_do_not_need_finding_report_fields() -> None:
+    """Surface facts and vulnerability findings use different report contracts.
+
+    A login page or technology banner is an observation. It still needs an evidence
+    shape and a reason, but it has no CWE, severity, or finding description until a
+    vulnerability is actually claimed. Requiring those fields made the judge retry
+    inventory rows until it emitted no useful verdict at all.
+    """
+
+    observation = _normalize_row(
+        _judged_row(
+            channel_id="login-page",
+            **{
+                "class": "login_form",
+                "claim_kind": "observation",
+                "cwe": "",
+                "severity": "",
+                "cvss": "",
+                "description": "",
+                "reason": "The approved target returned the login form at /login.php.",
+            },
+        )
+    )
+    observation_blockers = _blockers_of(observation)
+    assert not any(
+        blocker.startswith(
+            (
+                "judge_row_without_cwe:",
+                "judge_row_without_severity:",
+                "judge_row_without_description:",
+                "judge_row_unknown_class:",
+            )
+        )
+        for blocker in observation_blockers
+    )
+
+    finding = _normalize_row(
+        _judged_row(
+            channel_id="sqli",
+            cwe="",
+            severity="",
+            cvss="",
+            description="",
+        )
+    )
+    finding_blockers = _blockers_of(finding)
+    assert "judge_row_without_cwe:sqli" in finding_blockers
+    assert "judge_row_without_severity:sqli" in finding_blockers
+    assert "judge_row_without_description:sqli" in finding_blockers
+
+
 def test_a_class_the_table_cannot_place_is_asked_back_with_our_names() -> None:
     """F110's second half: a misspelling must not buy the looser unknown-class path.
 

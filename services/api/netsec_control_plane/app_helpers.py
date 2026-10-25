@@ -1910,13 +1910,17 @@ def _asm_candidate_finding_id(category: str, value: str) -> str:
 
 
 def _derive_candidate_findings_from_web_surface(surface: WebSurface) -> tuple[CandidateFinding, ...]:
-    """Deterministically map generic web-surface observations to candidates.
+    """Project actionable web-surface observations to stable attack channels.
 
-    The model web_surface agent may leave only raw observations. Surface the
-    protocol-level facts that already imply attack surface (login/admin/upload/
-    API endpoints, exposure signals, technology fingerprints, WAF/CDN) as
-    candidate findings so downstream Host channels and CVE lookup have stable
-    seeds. No target/lab-specific names are used.
+    The model web_surface agent may leave only raw observations. Login/admin/
+    upload/API endpoints and exposure signals are actionable channels: they name
+    a place the Host lane can probe and therefore need a stable identity. This
+    function is an identity projection, not a vulnerability judgement.
+
+    Technology, WAF and CDN fingerprints stay in ``WebSurface`` and the handoff's
+    service facts. They are context for L2 hypothesis generation; automatically
+    turning them into proof obligations made "WAF: None" and a version banner
+    consume the same validation budget as an injection point.
     """
     findings: list[CandidateFinding] = []
 
@@ -1944,39 +1948,6 @@ def _derive_candidate_findings_from_web_surface(surface: WebSurface) -> tuple[Ca
         add(url, "info_disclosure", "api_endpoint", f"API endpoint discovered: {url}")
     for signal in surface.exposure_signals or ():
         add(signal, "info_disclosure", "exposure_signal", f"Exposure signal: {signal}")
-    for tech in surface.technologies or ():
-        findings.append(
-            CandidateFinding(
-                finding_id=_asm_candidate_finding_id("technology", tech),
-                title=f"Technology fingerprint: {tech}",
-                category="technology",
-                severity_signal="info",
-                stage_cap="l3_candidate",
-                channel_type="technology",
-            )
-        )
-    if surface.waf:
-        findings.append(
-            CandidateFinding(
-                finding_id=_asm_candidate_finding_id("waf", surface.waf),
-                title=f"WAF detected: {surface.waf}",
-                category="security_misconfiguration",
-                severity_signal="info",
-                stage_cap="l3_candidate",
-                channel_type="waf",
-            )
-        )
-    if surface.cdn:
-        findings.append(
-            CandidateFinding(
-                finding_id=_asm_candidate_finding_id("cdn", surface.cdn),
-                title=f"CDN detected: {surface.cdn}",
-                category="info_disclosure",
-                severity_signal="info",
-                stage_cap="l3_candidate",
-                channel_type="cdn",
-            )
-        )
     return tuple(findings)
 
 

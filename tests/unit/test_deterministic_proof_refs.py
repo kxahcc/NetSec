@@ -166,7 +166,79 @@ def test_derive_candidate_findings_from_web_surface_is_generic():
     assert "access_control" in cats
     assert "file_upload" in cats
     assert "info_disclosure" in cats
-    assert "technology" in cats
-    assert "security_misconfiguration" in cats
+    assert "technology" not in cats
+    assert "security_misconfiguration" not in cats
+    assert not any(f.channel_type in {"technology", "waf", "cdn"} for f in findings)
     # Generic derivation must not embed target-specific module names.
     assert not any("dvwa" in f.title.lower() for f in findings)
+
+    # Fingerprints are context for hypothesis generation, not proof
+    # obligations. They remain on the surface object for L2 and reporting.
+    assert surface.technologies == ("Apache HTTP Server:2.4.25", "PHP")
+    assert surface.waf == "Cloudflare"
+    assert surface.cdn == "Cloudflare"
+
+
+def test_host_progress_uses_post_gate_judgements() -> None:
+    """A progress projection must not resurrect a downgraded model verdict."""
+
+    import json
+
+    from netsec_control_plane.agent_runtime import AgentRuntimeTask
+    from netsec_control_plane.app import _host_stage_progress_from_tool_loop_turn
+    from netsec_control_plane.app_models import AgentToolLoopTurnRequest
+
+    task = AgentRuntimeTask(
+        task_id="task-judge",
+        engagement_id="eng-1",
+        agent_role="host_pentest",
+        title="Host evidence judge",
+        objective="Judge evidence",
+        status="running",
+        phase="host_evidence_judge",
+        worker_kind="host_pentest",
+        host_run_id="run-1",
+        metadata={"host_stage_run_agent": True, "host_stage_node": "host_evidence_judge"},
+    )
+    request = AgentToolLoopTurnRequest(
+        actor_id="worker",
+        turn_index=1,
+        llm_message={
+            "role": "assistant",
+            "content": json.dumps(
+                {
+                    "evidence_judgements": [
+                        {
+                            "channel_id": "channel-1",
+                            "status": "accepted",
+                            "evidence_shape": "credential_accepted",
+                        }
+                    ]
+                }
+            ),
+        },
+        evidence_judgements=(
+            {
+                "channel_id": "channel-1",
+                "status": "needs_evidence",
+                "evidence_shape": "credential_accepted",
+                "missing": ["target_bound_ref"],
+            },
+        ),
+        status="deferred",
+        summary="Evidence replay downgraded the claim",
+        next_action="read the cited evidence",
+    )
+
+    progress = _host_stage_progress_from_tool_loop_turn(
+        task=task,
+        node_id="host_evidence_judge",
+        request=request,
+        turn_id="turn-1",
+        source_event_id="event-1",
+    )
+    statuses = {
+        str(row.get("channel_id")): str(row.get("status"))
+        for row in progress["evidence_judgements"]
+    }
+    assert statuses == {"channel-1": "needs_evidence"}

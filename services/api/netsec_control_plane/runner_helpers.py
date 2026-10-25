@@ -5228,9 +5228,12 @@ def _normalize_node_contract(
         # completed turn, so the run closed with judged=0/35 and accepted=0.
         # A missing judgement is an incomplete contract and goes through the
         # existing bounded contract retry, exactly like a missing L3 evidence id.
-        judge_rows = _dict_tuple(
-            parsed.get("evidence_judgements") or parsed.get("judgements")
-        ) + _dict_tuple(parsed.get("channel_verdicts"))
+        judge_rows = list(
+            _normalize_evidence_judgement_schema(
+                _dict_tuple(parsed.get("evidence_judgements") or parsed.get("judgements"))
+                + _dict_tuple(parsed.get("channel_verdicts"))
+                )
+            )
         if not judge_rows:
             state.status = "deferred"
             state.summary = _localized(
@@ -5303,6 +5306,11 @@ def _normalize_node_contract(
                 for index, row in enumerate(judge_rows)
                 if _judgement_row_accepts(row)
             )
+            accepted_finding_rows = tuple(
+                (index, row)
+                for index, row in accepted_rows
+                if str(row.get("claim_kind") or "").strip().lower() == "finding"
+            )
             shapeless_rows = tuple(
                 _judgement_row_label(row, index=index)
                 for index, row in accepted_rows
@@ -5343,18 +5351,18 @@ def _normalize_node_contract(
 
             missing_cwe = tuple(
                 _judgement_row_label(row, index=index)
-                for index, row in accepted_rows
+                for index, row in accepted_finding_rows
                 if is_vulnerability_class(_judgement_row_class(row))
                 and not _row_text(row, ("cwe", "cwe_id"))
             )
             missing_severity = tuple(
                 _judgement_row_label(row, index=index)
-                for index, row in accepted_rows
+                for index, row in accepted_finding_rows
                 if not _row_severity_stated(row)
             )
             missing_description = tuple(
                 _judgement_row_label(row, index=index)
-                for index, row in accepted_rows
+                for index, row in accepted_finding_rows
                 if not _row_text(row, ("description", "finding_text", "details"))
             )
             # I6.3: a class spelling the table cannot place used to fall silently
@@ -5364,7 +5372,7 @@ def _normalize_node_contract(
             # new class comes back unchanged and keeps the meta-rule.
             unknown_class_rows = tuple(
                 _judgement_row_label(row, index=index)
-                for index, row in accepted_rows
+                for index, row in accepted_finding_rows
                 if _judgement_row_class(row)
                 and not is_known_class(_judgement_row_class(row))
                 and class_alias(_judgement_row_class(row)) == _judgement_row_class(row)

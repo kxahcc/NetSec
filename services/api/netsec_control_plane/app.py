@@ -3811,7 +3811,12 @@ def _ledger_has_accepted_deep_claim(engagement_id: str, *, runtime: Any) -> bool
     """
 
     try:
-        from .judgement_ledger import DEPTH_COMMAND, DEPTH_ORDER, ledger_from_events
+        from .judgement_ledger import (
+            DEPTH_COMMAND,
+            DEPTH_ORDER,
+            JUDGEMENT_LEDGER_EVENT_TYPE,
+            ledger_from_events,
+        )
     except Exception:  # noqa: BLE001 - a missing module must not block the gate
         return False
     store = getattr(runtime, "active_store", None) or globals().get("active_store")
@@ -3840,14 +3845,31 @@ def _ledger_has_accepted_deep_claim(engagement_id: str, *, runtime: Any) -> bool
             "only the most recent 5000 events were read",
             flush=True,
         )
-    payloads = tuple(
-        event.model_dump(mode="json") if hasattr(event, "model_dump") else dict(event)
+    # Progress and worker-report projections can carry a copy of the raw model
+    # response. The gate reads only the authoritative turn (or an explicit
+    # judgement event), so a projection can never resurrect a downgraded claim.
+    authoritative_event_types = {
+        JUDGEMENT_LEDGER_EVENT_TYPE,
+        "agent_runtime.tool_loop_turn_recorded",
+    }
+    payloads: tuple[dict[str, Any], ...] = tuple(
+        (
+            event.model_dump(mode="json")
+            if hasattr(event, "model_dump")
+            else dict(event)
+        )
         for event in events
+        if str(
+            getattr(event, "event_type", None)
+            or (event.get("event_type") if isinstance(event, dict) else "")
+            or ""
+        )
+        in authoritative_event_types
     )
     ledger = ledger_from_events(payloads)
     floor = DEPTH_ORDER.get(DEPTH_COMMAND, 0)
     return any(
-        record.accepted and DEPTH_ORDER.get(record.depth, 0) >= floor
+        record.accepted_finding and DEPTH_ORDER.get(record.depth, 0) >= floor
         for record in ledger.records.values()
     )
 
@@ -7510,12 +7532,13 @@ def _host_stage_progress_from_tool_loop_turn(
     unresolved_evidence_ref_ids = _dedupe_preserve_order(
         _strings_from_any(metadata.get("unresolved_evidence_ref_ids"))
     )
-    evidence_judgements = _dedupe_host_stage_evidence_judgements(
-        (
-            *request.evidence_judgements,
-            *_dicts_from_any(parsed_content.get("evidence_judgements") or parsed_content.get("judgements")),
-        )
+    # The worker request carries the judgements after evidence replay and
+    # contract gates. Re-parsing the model message here would resurrect a raw
+    # "accepted" verdict that the authoritative turn already downgraded.
+    authoritative_judgements = tuple(request.evidence_judgements) or _dicts_from_any(
+        parsed_content.get("evidence_judgements") or parsed_content.get("judgements")
     )
+    evidence_judgements = _dedupe_host_stage_evidence_judgements(authoritative_judgements)
     judge_feedback = (
         _host_stage_evidence_judge_feedback(evidence_judgements)
         if node_id == "host_evidence_judge"
