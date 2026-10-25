@@ -5248,6 +5248,7 @@ def _remediation_section(
     *,
     response_language: ResponseLanguage = "en-US",
 ) -> ReportSection:
+    zh = response_language == "zh-CN"
     items: list[dict[str, Any]] = []
     if assessment is None:
         items.append(
