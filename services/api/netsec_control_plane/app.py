@@ -3329,22 +3329,6 @@ def _host_stage_run_entrypoint(
     pending_nodes = [
         node_id for node_id, status in statuses.items() if status in pending_statuses and node_id in node_ids
     ]
-    # A *pending* node is work that still has to happen, even when it is also
-    # the latest node: the r11 short-circuit skipped host_report_recovery
-    # because it was both "planned" and the latest node, then fell through to
-    # "finished" and closed the run mid-flight.  Only a completed/cancelled
-    # node is re-entry-protected, never a planned/ready one.
-    #
-    # Pending work is read in *graph order*, not alphabetically: the board is a
-    # set, but the graph is a sequence, and picking the alphabetically first
-    # pending node (`command_primitive_verification` before
-    # `web_existence_validation`) would run the proof loop out of order.
-    latest_status_value = statuses.get(latest_node, latest_status)
-    latest_is_reentry_protected = latest_status_value in {"completed", "cancelled", "failed"}
-    pending_nodes.sort(key=lambda item: (item == latest_node, graph_order.index(item) if item in graph_order else len(graph_order)))
-    for node_id in pending_nodes:
-        if node_id != latest_node or not latest_is_reentry_protected:
-            return note("pending_task", node_id, pending_nodes=list(pending_nodes))
     if latest_node in node_ids and latest_status in {"completed", ""} and (
         latest_status == "completed" or adopted_from_history
     ):
@@ -3355,12 +3339,13 @@ def _host_stage_run_entrypoint(
             if not successor or successor not in node_ids:
                 break
             if successor not in completed_nodes:
+                if pending_nodes and successor not in pending_nodes:
+                    break
                 return note(
                     "successor_from_history" if adopted_from_history else "successor",
                     successor,
                     from_node=latest_node,
                 )
-        latest_node = latest_node
     # Safety net: when the projection cannot name the current node, walk
     # the *executed history* backwards and take the first node that still has a
     # forward successor.  Graph order alone is not enough -- after
@@ -3377,6 +3362,8 @@ def _host_stage_run_entrypoint(
             if not successor or successor not in node_ids:
                 break
             if successor not in completed_nodes and statuses.get(successor, "") != "cancelled":
+                if pending_nodes and successor not in pending_nodes:
+                    continue
                 return note(
                     "successor_from_history",
                     successor,
@@ -3385,6 +3372,22 @@ def _host_stage_run_entrypoint(
                 )
             lg_state = host_stage_state_to_langgraph_state(state)
             successor = host_stage_successor_node(successor, lg_state)
+    # A *pending* node is work that still has to happen, even when it is also
+    # the latest node: the r11 short-circuit skipped host_report_recovery
+    # because it was both "planned" and the latest node, then fell through to
+    # "finished" and closed the run mid-flight.  Only a completed/cancelled
+    # node is re-entry-protected, never a planned/ready one.
+    #
+    # The route frontier above wins first: after a completed bootstrap, the
+    # board contains both the Web branch and direct-Host branch, and graph order
+    # would wrongly choose L1 even when handed-off attack channels require
+    # channel review.
+    latest_status_value = statuses.get(latest_node, latest_status)
+    latest_is_reentry_protected = latest_status_value in {"completed", "cancelled", "failed"}
+    pending_nodes.sort(key=lambda item: (item == latest_node, graph_order.index(item) if item in graph_order else len(graph_order)))
+    for node_id in pending_nodes:
+        if node_id != latest_node or not latest_is_reentry_protected:
+            return note("pending_task", node_id, pending_nodes=list(pending_nodes))
     # When the durable graph-pass history is unavailable (for example a run has
     # only failed passes, so no ``host_stage_run_completed`` event exists), the
     # completed node board still encodes the frontier.  Walk the route functions

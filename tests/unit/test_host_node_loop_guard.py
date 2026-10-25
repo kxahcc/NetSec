@@ -376,6 +376,34 @@ def test_history_walk_uses_the_route_functions_not_graph_order() -> None:
     assert decision["rule"] == "successor_from_history"
     assert decision["from_node"] == "web_attack_channel_review"
 
+
+def test_route_frontier_wins_over_graph_order_pending_tasks() -> None:
+    """A Web handoff must not fall into the direct-Host branch by board order."""
+
+    state = _state(
+        attack_channels=({"channel_id": "channel-1", "channel_type": "sqli"},),
+        metadata={
+            "latest_host_stage_node": "host_context_bootstrap",
+            "latest_host_stage_node_status": "completed",
+        },
+    )
+    decision: dict = {}
+    entry = _host_stage_run_entrypoint(
+        build_host_pentest_graph_spec(),
+        state,
+        requested="auto",
+        node_task_statuses={
+            "host_context_bootstrap": "completed",
+            "l1_service_recheck": "planned",
+            "web_attack_channel_review": "planned",
+        },
+        executed_nodes=("host_context_bootstrap",),
+        decision=decision,
+    )
+
+    assert entry == "web_attack_channel_review"
+    assert decision["rule"] == "successor"
+
     # A completed terminal node still ends the run: that is the B4 downgraded
     # finish, and it must stay available.
     finished = _host_stage_run_entrypoint(
