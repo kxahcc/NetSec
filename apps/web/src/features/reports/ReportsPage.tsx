@@ -9,6 +9,7 @@ import { AuditEventsPanel, EvidenceExplorerPanel, ReportPanel } from "../../comp
 import { ReportLifecyclePanel } from "../../components/report-lifecycle-panel";
 import { TaskScopeSwitcher } from "../../components/task-scope-switcher";
 import { WorkspaceOverview } from "../../components/product-workspace";
+import { netsecQueryKeys } from "../../product/query-keys";
 import type { EventListResponse, EvidenceReference, Mission, ReportResponse } from "../../types";
 
 type ReportPanelProps = ComponentProps<typeof ReportPanel>;
@@ -178,63 +179,60 @@ function ResultsReportTab({
   onOpenEvidence?: (number: number) => void;
 }) {
   const effectiveScope: "mission" | "engagement" = reportScope === "engagement" || !missionId ? "engagement" : "mission";
-  const [latest, setLatest] = useState<ReportResponse | null>(null);
   const [selected, setSelected] = useState<ReportResponse | null>(null);
   // F57: the readings come from the live view, never from the persisted snapshot
   // that backs the prose.  The panel labels which one it is showing.
   const [liveMetrics, setLiveMetrics] = useState<Record<string, string | number | boolean> | null>(null);
-  useEffect(() => {
-    let alive = true;
-    const target = effectiveScope === "engagement" ? engagementId : missionId;
-    setLatest(null);
-    setSelected(null);
-    setLiveMetrics(null);
-    if (!target) {
-      return () => {
-        alive = false;
-      };
-    }
-    const loadLive =
+  const target = effectiveScope === "engagement" ? engagementId : missionId;
+  const latestReportKey = effectiveScope === "engagement"
+    ? netsecQueryKeys.engagement.report(engagementId, responseLanguage)
+    : netsecQueryKeys.mission.report(missionId, conversationId, responseLanguage);
+  const latestQuery = useQuery({
+    queryKey: latestReportKey,
+    queryFn: () => (
       effectiveScope === "engagement"
-        ? (api.report(engagementId, { language: responseLanguage, view: "live", kind: "results" }) as Promise<ReportResponse>)
-        : (api.missionReport(missionId, {
-            engagementId,
-            language: responseLanguage,
-            conversationId,
-            view: "live",
-            kind: "results",
-          }) as Promise<ReportResponse>);
-    loadLive
-      .then((data) => {
-        if (alive && data && data.metrics) setLiveMetrics(data.metrics as Record<string, string | number | boolean>);
-      })
-      .catch(() => undefined);
-    const load =
-      effectiveScope === "engagement"
-        ? (api.report(engagementId, { language: responseLanguage, view: "latest", kind: "results" }) as Promise<ReportResponse>)
-        : (api.missionReport(missionId, {
+        ? api.report(engagementId, { language: responseLanguage, view: "latest", kind: "results" })
+        : api.missionReport(missionId, {
             engagementId,
             language: responseLanguage,
             conversationId,
             view: "latest",
             kind: "results",
-          }) as Promise<ReportResponse>);
-    load
-      .then((data) => {
-        // F56: the readings (metrics) are worth publishing even when the
-        // narrative has not been written yet -- the panel renders the numbers and
-        // says the prose is pending, instead of showing an empty page for a run
-        // that already has ~160 recorded facts.
-        if (alive && data && (data.markdown || (data.sections || []).length || Object.keys(data.metrics || {}).length)) {
-          setLatest(data as ReportResponse);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
+          })
+    ) as Promise<ReportResponse>,
+    enabled: Boolean(target),
+    staleTime: 30_000,
+  });
+  const liveQuery = useQuery({
+    queryKey: [...latestReportKey, "live"],
+    queryFn: () => (
+      effectiveScope === "engagement"
+        ? api.report(engagementId, { language: responseLanguage, view: "live", kind: "results" })
+        : api.missionReport(missionId, {
+            engagementId,
+            language: responseLanguage,
+            conversationId,
+            view: "live",
+            kind: "results",
+          })
+    ) as Promise<ReportResponse>,
+    enabled: Boolean(target),
+    staleTime: 30_000,
+  });
+  useEffect(() => {
+    setLiveMetrics(
+      liveQuery.data?.metrics
+        ? (liveQuery.data.metrics as Record<string, string | number | boolean>)
+        : null,
+    );
+  }, [liveQuery.data]);
+  useEffect(() => {
+    setSelected(null);
   }, [effectiveScope, engagementId, missionId, conversationId, responseLanguage]);
-  const report = selected || latest || null;
+  // F56: readings are still shown when the model has not written prose. The
+  // latest query is shared with the console-level report query, so this tab no
+  // longer rebuilds the same report twice on first paint.
+  const report = selected || latestQuery.data || null;
   return (
     <div className="report-tab-grid">
       <ReportLifecyclePanel

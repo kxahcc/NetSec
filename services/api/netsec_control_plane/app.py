@@ -1635,21 +1635,40 @@ def operator_intake_cache_input(
         payload["explicit_targets"] = tuple(payload.get("explicit_targets") or ())
     return payload
 
+_live_report_cache_lock = threading.RLock()
+_live_report_cache_flights: dict[str, threading.Event] = {}
+
+
 def _live_report_cached(
     cache_key: str,
     signature: str,
     builder,
 ) -> EngagementReportResponse:
-    now = time.monotonic()
-    cached = _live_report_cache.get(cache_key)
-    if cached is not None and cached[1] == signature and now - cached[0] <= 300.0:
-        return cached[2]
-    report = builder()
-    _live_report_cache[cache_key] = (now, signature, report)
-    if len(_live_report_cache) > 128:
-        for key in list(_live_report_cache)[:64]:
-            _live_report_cache.pop(key, None)
-    return report
+    while True:
+        with _live_report_cache_lock:
+            now = time.monotonic()
+            cached = _live_report_cache.get(cache_key)
+            if cached is not None and cached[1] == signature and now - cached[0] <= 300.0:
+                return cached[2]
+            flight = _live_report_cache_flights.get(cache_key)
+            if flight is None:
+                flight = threading.Event()
+                _live_report_cache_flights[cache_key] = flight
+                break
+        flight.wait()
+
+    try:
+        report = builder()
+        with _live_report_cache_lock:
+            _live_report_cache[cache_key] = (time.monotonic(), signature, report)
+            if len(_live_report_cache) > 128:
+                for key in list(_live_report_cache)[:64]:
+                    _live_report_cache.pop(key, None)
+        return report
+    finally:
+        with _live_report_cache_lock:
+            _live_report_cache_flights.pop(cache_key, None)
+            flight.set()
 
 def _report_material_signal(report: EngagementReportResponse) -> tuple:
     """Finding-level signal used to decide whether a draft deserves a revision.
