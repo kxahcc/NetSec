@@ -140,6 +140,38 @@ def test_pool_kickoff_waits_for_operator_review_phases():
     assert client.posts == []
 
 
+def test_idle_global_advance_does_not_kick_off_review_projects():
+    """The idle-advance fallback must honor the same phase boundary."""
+
+    from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
+        AgentWorkerDaemon,
+        AgentWorkerDaemonConfig,
+    )
+
+    class _KickoffClient:
+        def __init__(self) -> None:
+            self.posts: list[str] = []
+
+        def get_json(self, path: str) -> dict:
+            return {}
+
+        def post_json(self, path: str, payload: dict) -> dict:
+            self.posts.append(path)
+            return {"status": "completed", "host_stage_materializations": []}
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane"))
+    client = _KickoffClient()
+
+    daemon._continue_idle_global_graph(
+        client,
+        engagement_id="eng-awaiting-review",
+        tasks=(),
+        phase="asset_review",
+    )
+
+    assert client.posts == []
+
+
 def _task(*, status="ready", worker_kind="host_pentest", run_id="", node=None, source="host_stage_langgraph_materializer", owner="agent_worker"):
     metadata = {
         "source": source,

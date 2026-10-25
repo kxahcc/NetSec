@@ -1709,7 +1709,12 @@ class AgentWorkerDaemon:
                     for summary in summaries:
                         self._continue_authoritative_graphs(advance_client, engagement_id=engagement_id, tasks=summary.tasks)
                     self._continue_idle_host_graph(advance_client, engagement_id=engagement_id)
-                    self._continue_idle_global_graph(advance_client, engagement_id=engagement_id, tasks=poll_tasks)
+                    self._continue_idle_global_graph(
+                        advance_client,
+                        engagement_id=engagement_id,
+                        tasks=poll_tasks,
+                        phase=str(row.get("current_phase") or ""),
+                    )
             for summary in summaries:
                 for task in getattr(summary, "tasks", ()) or ():
                     task_id = str(getattr(task, "task_id", "") or "")
@@ -2557,6 +2562,7 @@ class AgentWorkerDaemon:
         *,
         engagement_id: str,
         tasks: Any = None,
+        phase: str = "",
     ) -> None:
         """Advance a stalled global generation (stage-4 real-test finding).
 
@@ -2592,7 +2598,12 @@ class AgentWorkerDaemon:
             # An enabled pool whose graph never started is not "idle": it is a
             # run that will never happen.  Start it (once) instead of printing
             # a line nobody reads.
-            self._kick_off_unstarted_pool_graph(client, engagement_id=engagement_id, rows=rows)
+            self._kick_off_unstarted_pool_graph(
+                client,
+                engagement_id=engagement_id,
+                rows=rows,
+                phase=phase,
+            )
             return
         statuses = {str(row.get("status") or "").strip().lower() for row in global_rows}
         terminal = {"completed", "failed", "cancelled", "blocked"}
