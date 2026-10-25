@@ -920,6 +920,17 @@ JUDGE_ECHO_RULE = (
 )
 
 
+JUDGE_ACCEPTANCE_POLICY = (
+    "input_evidence_records are the platform's Tool Runtime EvidenceReference records. "
+    "After you open the cited artifact or envelope, an intact record with a target binding "
+    "is sufficient evidence identity for an observation-level acceptance. Use accepted only when "
+    "the opened bytes support the row and self_review rules out the counter-hypothesis; use "
+    "needs_evidence when bytes were not opened, the record is unresolved, the counter-hypothesis "
+    "remains open, or the claim exceeds the observed level. Do not write needs_evidence merely "
+    "because the evidence id was supplied by the platform."
+)
+
+
 #: Nodes that produce or adjudicate claims, so the source behind each claim is
 # theirs to declare.  Not every node: a node that only observes has nothing
 #: to attribute, and every extra contract line is volatile prompt.
@@ -1040,6 +1051,7 @@ def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str,
             "input_evidence_refs": input_evidence_refs,
             "input_evidence_records": _judge_input_records(envelope, task),
             "evidence_echo_rule": JUDGE_ECHO_RULE,
+            "acceptance_policy": JUDGE_ACCEPTANCE_POLICY,
             "accepted_shapes": {
                 "evidence_judgements": [
                     {
@@ -1067,7 +1079,9 @@ def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str,
                 "<id>) or its artifact URI first: a judgement citing evidence this task never opened is "
                 "downgraded to needs_evidence and re-asked, because a verdict about unread bytes is not "
                 "a verdict.  Every row you accept must also carry self_review with a counter-hypothesis you "
-                "ruled out; an acceptance without one is downgraded and re-asked."
+                "ruled out; an acceptance without one is downgraded and re-asked. Once the exact supplied "
+                "evidence record is opened, intact, target-bound, and supports an observation, accepted is "
+                "the correct observation-level verdict; do not defer it to a later stage."
             ),
         }
     if worker_kind == "passive_recon":
@@ -1351,6 +1365,7 @@ def _node_output_contract_node_variant(
             "node_required_refs": ("evidence_judgements",),
             "input_evidence_records": _judge_input_records(envelope, task or {}),
             "evidence_echo_rule": JUDGE_ECHO_RULE,
+            "acceptance_policy": JUDGE_ACCEPTANCE_POLICY,
             "accepted_shapes": {
                 "evidence_judgements": [
                     {

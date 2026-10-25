@@ -68,6 +68,17 @@ def test_the_judge_is_told_to_open_what_it_cites() -> None:
     assert "opened in this task" in text
 
 
+def test_both_judge_variants_receive_the_acceptance_policy() -> None:
+    for contract in (
+        _contract("host_evidence_judge"),
+        _contract("evidence_judge", worker_kind="evidence_judge"),
+    ):
+        policy = str(contract.get("acceptance_policy") or "")
+        assert "Tool Runtime EvidenceReference" in policy
+        assert "observation-level acceptance" in policy
+        assert "Do not write needs_evidence merely" in policy
+
+
 def test_the_read_rule_is_not_shown_to_nodes_that_do_not_judge() -> None:
     import json
 
