@@ -49,16 +49,194 @@ def test_extract_usage_normalizes_deepseek_cache_fields() -> None:
     assert merged["cached_prompt_tokens"] == 12544
     assert merged["uncached_prompt_tokens"] == 13439
 
+    cached_only = extract_usage(
+        {
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 10,
+                "cached_prompt_tokens": 60,
+            }
+        }
+    )
+    assert cached_only["cached_prompt_tokens"] == 60
+    assert cached_only["uncached_prompt_tokens"] == 40
 
-def _event(event_type: str, payload: dict) -> AgentEvent:
+
+def _event(
+    event_type: str,
+    payload: dict,
+    *,
+    event_id: str | None = None,
+    created_at: datetime | None = None,
+) -> AgentEvent:
     return AgentEvent(
-        event_id=f"ev-{event_type}",
+        event_id=event_id or f"ev-{event_type}",
         engagement_id="eng",
         event_type=event_type,
         actor="test",
         payload=payload,
-        created_at=datetime.now(timezone.utc),
+        created_at=created_at or datetime.now(timezone.utc),
     )
+
+
+def test_run_analytics_normalizes_provider_cached_only_usage() -> None:
+    now = datetime.now(timezone.utc)
+    ledger = (
+        ModelUsageRecord(
+            event_id="ev-ledger-cached-only",
+            engagement_id="eng",
+            provider="zhipu",
+            model="glm-5.3-flash",
+            worker_kind="host_pentest",
+            prompt_tokens=100,
+            completion_tokens=10,
+            cached_prompt_tokens=60,
+            uncached_prompt_tokens=0,
+            duration_ms=1000,
+            created_at=now,
+        ),
+    )
+
+    payload = _engagement_run_analytics_payload((), usage_ledger=ledger)
+    llm = payload["llm_usage"]
+    assert llm["cached_prompt_tokens"] == 60
+    assert llm["uncached_prompt_tokens"] == 40
+    assert llm["cache_hit_rate"] == 0.6
+    kind = next(row for row in payload["by_worker_kind"] if row["worker_kind"] == "host_pentest")
+    assert kind["uncached_prompt_tokens"] == 40
+    assert kind["cache_hit_rate"] == 0.6
+
+
+def test_run_analytics_reports_cost_and_components_by_host_node() -> None:
+    base = datetime(2026, 10, 25, 19, 0, tzinfo=timezone.utc)
+    events = (
+        _event(
+            "agent_runtime.model_call_queued",
+            {"task_id": "run-agent", "execution_id": "exec-bootstrap", "turn_index": 1},
+            event_id="ev-bootstrap-queued",
+            created_at=base,
+        ),
+        _event(
+            "agent_runtime.model_call_completed",
+            {
+                "task_id": "run-agent",
+                "execution_id": "exec-bootstrap",
+                "turn_index": 1,
+                "provider": "zhipu",
+                "model": "glm-5.3-flash",
+                "worker_kind": "host_pentest",
+                "duration_ms": 1000,
+                "usage": {
+                    "prompt_tokens": 100,
+                    "completion_tokens": 10,
+                    "cached_prompt_tokens": 60,
+                },
+            },
+            event_id="ev-bootstrap-model",
+            created_at=base.replace(second=1),
+        ),
+        _event(
+            "agent_runtime.tool_call_started",
+            {
+                "task_id": "run-agent",
+                "execution_id": "exec-bootstrap",
+                "turn_index": 1,
+                "tool_id": "curl_http_probe",
+                "status": "started",
+            },
+            event_id="ev-bootstrap-tool-start",
+            created_at=base.replace(second=2),
+        ),
+        _event(
+            "agent_runtime.tool_call_completed",
+            {
+                "task_id": "run-agent",
+                "execution_id": "exec-bootstrap",
+                "turn_index": 1,
+                "tool_id": "curl_http_probe",
+                "status": "completed",
+                "duration_ms": 300,
+            },
+            event_id="ev-bootstrap-tool-complete",
+            created_at=base.replace(second=3),
+        ),
+        _event(
+            "agent_runtime.tool_loop_turn_recorded",
+            {
+                "task_id": "run-agent",
+                "execution_id": "exec-bootstrap",
+                "turn_index": 1,
+                "status": "completed",
+                "metadata": {"host_stage_node": "host_context_bootstrap"},
+            },
+            event_id="ev-bootstrap-turn",
+            created_at=base.replace(second=4),
+        ),
+        _event(
+            "agent_runtime.model_call_completed",
+            {
+                "task_id": "run-agent",
+                "execution_id": "exec-l2",
+                "turn_index": 1,
+                "provider": "zhipu",
+                "model": "glm-5.3-flash",
+                "worker_kind": "host_pentest",
+                "duration_ms": 2000,
+                "usage": {
+                    "prompt_tokens": 200,
+                    "completion_tokens": 20,
+                    "cached_prompt_tokens": 50,
+                },
+            },
+            event_id="ev-l2-model",
+            created_at=base.replace(second=10),
+        ),
+        _event(
+            "agent_runtime.tool_loop_turn_recorded",
+            {
+                "task_id": "run-agent",
+                "execution_id": "exec-l2",
+                "turn_index": 1,
+                "status": "deferred",
+                "metadata": {"host_stage_node": "l2_hypothesis_generation"},
+            },
+            event_id="ev-l2-turn",
+            created_at=base.replace(second=12),
+        ),
+    )
+
+    payload = _engagement_run_analytics_payload(events)
+    llm = payload["llm_usage"]
+    assert llm["cached_prompt_tokens"] == 110
+    assert llm["uncached_prompt_tokens"] == 190
+    assert llm["cache_hit_rate"] == round(110 / 300, 4)
+
+    nodes = {row["node_id"]: row for row in payload["by_host_node"]}
+    bootstrap = nodes["host_context_bootstrap"]
+    assert bootstrap["execution_count"] == 1
+    assert bootstrap["model_call_count"] == 1
+    assert bootstrap["total_tokens"] == 110
+    assert bootstrap["cached_prompt_tokens"] == 60
+    assert bootstrap["uncached_prompt_tokens"] == 40
+    assert bootstrap["cache_hit_rate"] == 0.6
+    assert bootstrap["model_duration_ms"] == 1000
+    assert bootstrap["tool_call_count"] == 1
+    assert bootstrap["tool_duration_ms"] == 300
+    assert bootstrap["tool_wall_ms"] == 300
+    assert bootstrap["end_to_end_ms"] == 4000
+    assert bootstrap["framework_or_wait_ms"] == 2700
+    assert bootstrap["retry_turn_count"] == 0
+    assert bootstrap["tools"] == [{"tool_id": "curl_http_probe", "call_count": 1}]
+
+    l2 = nodes["l2_hypothesis_generation"]
+    assert l2["model_call_count"] == 1
+    assert l2["cached_prompt_tokens"] == 50
+    assert l2["uncached_prompt_tokens"] == 150
+    assert l2["retry_turn_count"] == 1
+    assert l2["terminal_status"] == "deferred"
+
+    tool_rows = {row["tool_id"]: row for row in payload["tool_costs"]}
+    assert tool_rows["curl_http_probe"]["call_count"] == 1
 
 
 def test_run_analytics_aggregates_llm_usage_from_model_call_events() -> None:

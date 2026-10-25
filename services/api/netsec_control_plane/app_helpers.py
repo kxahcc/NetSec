@@ -15643,6 +15643,29 @@ def _analytics_task_rows(events: tuple[AgentEvent, ...]) -> dict[str, dict[str, 
     return tasks
 
 
+def _analytics_cache_counts(prompt: int, cached: int, uncached: int) -> tuple[int, int]:
+    """Normalize provider cache counters without inventing unknown cache data.
+
+    OpenAI-compatible providers may return only ``cached_prompt_tokens``.  When
+    the prompt total is present, the uncached remainder is deterministic; older
+    ledger rows and legacy events must not therefore report a false 100% cache
+    hit rate.
+    """
+
+    prompt = max(0, int(prompt or 0))
+    cached = max(0, int(cached or 0))
+    uncached = max(0, int(uncached or 0))
+    if prompt <= 0:
+        return cached, uncached
+    if cached > 0 and uncached == 0:
+        uncached = max(0, prompt - cached)
+    elif uncached > 0 and cached == 0:
+        cached = max(0, prompt - uncached)
+    cached = min(cached, prompt)
+    uncached = min(uncached, max(0, prompt - cached))
+    return cached, uncached
+
+
 def _analytics_by_worker_kind(
     events: tuple[AgentEvent, ...],
     tasks: dict[str, dict[str, Any]],
@@ -15721,6 +15744,7 @@ def _analytics_by_worker_kind(
         duration: int,
     ) -> None:
         bucket = _bucket_for(kind)
+        cached, uncached = _analytics_cache_counts(prompt, cached, uncached)
         bucket["total_tokens"] += prompt + completion
         bucket["cached_prompt_tokens"] += cached
         bucket["uncached_prompt_tokens"] += uncached
@@ -15955,6 +15979,7 @@ def _analytics_llm_usage(
         total = max(0, int(call.get("total") or 0))
         cached = max(0, int(call.get("cached") or 0))
         uncached = max(0, int(call.get("uncached") or 0))
+        cached, uncached = _analytics_cache_counts(prompt, cached, uncached)
         duration = max(0, int(call.get("duration") or 0))
         for bucket in (model_totals,):
             bucket["model_call_count"] += 1
@@ -16122,6 +16147,10 @@ def _analytics_tool_costs(events: tuple[AgentEvent, ...], tasks: dict[str, dict[
         payload = event.payload if isinstance(event.payload, dict) else {}
         tool_id = str(payload.get("tool_id") or payload.get("tool") or "unknown")
         status = str(payload.get("status") or "completed")
+        if status not in {"completed", "failed", "waiting_user"}:
+            # ``started`` is a lifecycle half-event, not another call. Counting
+            # both made the tool table report exactly twice the real volume.
+            continue
         duration_ms = max(0, int(payload.get("duration_ms") or 0))
         task_id = str(payload.get("task_id") or "")
         worker_kind = str(
@@ -16161,6 +16190,202 @@ def _analytics_tool_costs(events: tuple[AgentEvent, ...], tasks: dict[str, dict[
     return sorted(tool_costs.values(), key=lambda row: -int(row.get("total_duration_ms") or 0))
 
 
+def _analytics_by_host_node(events: tuple[AgentEvent, ...]) -> list[dict[str, Any]]:
+    """Aggregate execution cost and latency by Host graph node.
+
+    The persistent Host run-agent owns every node, so worker-kind analytics
+    cannot answer "which node was expensive".  Model/tool events carry the same
+    ``execution_id`` as the terminal tool-loop turn; that id provides the
+    node binding without asking the frontend to infer it from timestamps.
+    """
+
+    executions: dict[str, dict[str, Any]] = {}
+
+    def _execution(execution_id: str) -> dict[str, Any]:
+        return executions.setdefault(
+            execution_id,
+            {
+                "node": "",
+                "first_at": None,
+                "last_at": None,
+                "model_calls": 0,
+                "model_duration_ms": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "cached_prompt_tokens": 0,
+                "uncached_prompt_tokens": 0,
+                "tool_calls": 0,
+                "tool_duration_ms": 0,
+                "tool_wall_by_turn": {},
+                "turn_statuses": [],
+                "tool_counts": {},
+                "providers": {},
+            },
+        )
+
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        execution_id = str(payload.get("execution_id") or "").strip()
+        if not execution_id:
+            continue
+        entry = _execution(execution_id)
+        created_at = getattr(event, "created_at", None)
+        if created_at is not None:
+            if entry["first_at"] is None or created_at < entry["first_at"]:
+                entry["first_at"] = created_at
+            if entry["last_at"] is None or created_at > entry["last_at"]:
+                entry["last_at"] = created_at
+
+        if event.event_type == "agent_runtime.tool_loop_turn_recorded":
+            metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+            node_id = str(
+                metadata.get("host_stage_node")
+                or payload.get("host_stage_node")
+                or metadata.get("node_id")
+                or payload.get("node_id")
+                or ""
+            ).strip()
+            if node_id:
+                entry["node"] = node_id
+            entry["turn_statuses"].append(
+                {
+                    "turn_index": int(payload.get("turn_index") or 0),
+                    "status": str(payload.get("status") or ""),
+                    "created_at": created_at,
+                }
+            )
+            continue
+
+        if event.event_type == "agent_runtime.model_call_completed":
+            usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+
+            def _usage_number(key: str, *aliases: str) -> int:
+                for name in (key, *aliases):
+                    try:
+                        return max(0, int(usage.get(name) or 0))
+                    except (TypeError, ValueError):
+                        continue
+                return 0
+
+            prompt = _usage_number("prompt_tokens", "prompt")
+            completion = _usage_number("completion_tokens", "completion")
+            cached = _usage_number("cached_prompt_tokens", "prompt_cache_hit_tokens")
+            uncached = _usage_number("uncached_prompt_tokens", "prompt_cache_miss_tokens")
+            cached, uncached = _analytics_cache_counts(prompt, cached, uncached)
+            entry["model_calls"] += 1
+            entry["prompt_tokens"] += prompt
+            entry["completion_tokens"] += completion
+            entry["cached_prompt_tokens"] += cached
+            entry["uncached_prompt_tokens"] += uncached
+            entry["model_duration_ms"] += max(0, int(payload.get("duration_ms") or 0))
+            provider = str(payload.get("provider") or "unknown")
+            model = str(payload.get("model") or "unknown")
+            route = f"{provider}/{model}"
+            entry["providers"][route] = entry["providers"].get(route, 0) + 1
+            continue
+
+        if str(event.event_type or "").startswith(
+            ("agent_worker.tool_call_", "agent_runtime.tool_call_")
+        ):
+            status = str(payload.get("status") or "")
+            if status not in {"completed", "failed", "waiting_user"}:
+                continue
+            tool_id = str(payload.get("tool_id") or payload.get("tool") or "unknown")
+            duration = max(0, int(payload.get("duration_ms") or 0))
+            turn_index = int(payload.get("turn_index") or 0)
+            entry["tool_calls"] += 1
+            entry["tool_duration_ms"] += duration
+            entry["tool_wall_by_turn"][turn_index] = max(
+                int(entry["tool_wall_by_turn"].get(turn_index) or 0), duration
+            )
+            entry["tool_counts"][tool_id] = int(entry["tool_counts"].get(tool_id) or 0) + 1
+
+    by_node: dict[str, dict[str, Any]] = {}
+    for execution_id, entry in executions.items():
+        node_id = entry["node"] or "unknown"
+        row = by_node.setdefault(
+            node_id,
+            {
+                "node_id": node_id,
+                "execution_count": 0,
+                "turn_count": 0,
+                "completed_turn_count": 0,
+                "retry_turn_count": 0,
+                "model_call_count": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "cached_prompt_tokens": 0,
+                "uncached_prompt_tokens": 0,
+                "cache_hit_rate": 0.0,
+                "model_duration_ms": 0,
+                "tool_call_count": 0,
+                "tool_duration_ms": 0,
+                "tool_wall_ms": 0,
+                "framework_or_wait_ms": 0,
+                "end_to_end_ms": 0,
+                "first_event_at": None,
+                "last_event_at": None,
+                "providers": {},
+                "tools": {},
+                "terminal_status": "",
+            },
+        )
+        first_at = entry["first_at"]
+        last_at = entry["last_at"]
+        span_ms = 0
+        if first_at is not None and last_at is not None:
+            span_ms = max(0, int((last_at - first_at).total_seconds() * 1000))
+        tool_wall_ms = sum(int(value or 0) for value in entry["tool_wall_by_turn"].values())
+        framework_ms = max(0, span_ms - int(entry["model_duration_ms"] or 0) - tool_wall_ms)
+
+        row["execution_count"] += 1
+        row["turn_count"] += len(entry["turn_statuses"])
+        for turn in entry["turn_statuses"]:
+            status = str(turn.get("status") or "")
+            if status == "completed":
+                row["completed_turn_count"] += 1
+            if status in {"ready", "deferred", "failed"}:
+                row["retry_turn_count"] += 1
+            if turn.get("created_at") is not None:
+                row["terminal_status"] = status
+        row["model_call_count"] += int(entry["model_calls"] or 0)
+        row["prompt_tokens"] += int(entry["prompt_tokens"] or 0)
+        row["completion_tokens"] += int(entry["completion_tokens"] or 0)
+        row["total_tokens"] += int(entry["prompt_tokens"] or 0) + int(entry["completion_tokens"] or 0)
+        row["cached_prompt_tokens"] += int(entry["cached_prompt_tokens"] or 0)
+        row["uncached_prompt_tokens"] += int(entry["uncached_prompt_tokens"] or 0)
+        row["model_duration_ms"] += int(entry["model_duration_ms"] or 0)
+        row["tool_call_count"] += int(entry["tool_calls"] or 0)
+        row["tool_duration_ms"] += int(entry["tool_duration_ms"] or 0)
+        row["tool_wall_ms"] += tool_wall_ms
+        row["framework_or_wait_ms"] += framework_ms
+        row["end_to_end_ms"] += span_ms
+        if first_at is not None and (row["first_event_at"] is None or first_at < row["first_event_at"]):
+            row["first_event_at"] = first_at
+        if last_at is not None and (row["last_event_at"] is None or last_at > row["last_event_at"]):
+            row["last_event_at"] = last_at
+        for provider, count in entry["providers"].items():
+            row["providers"][provider] = int(row["providers"].get(provider) or 0) + int(count)
+        for tool_id, count in entry["tool_counts"].items():
+            row["tools"][tool_id] = int(row["tools"].get(tool_id) or 0) + int(count)
+
+    for row in by_node.values():
+        cached = int(row.get("cached_prompt_tokens") or 0)
+        uncached = int(row.get("uncached_prompt_tokens") or 0)
+        if cached + uncached > 0:
+            row["cache_hit_rate"] = round(cached / (cached + uncached), 4)
+        row["tools"] = [
+            {"tool_id": tool_id, "call_count": count}
+            for tool_id, count in sorted(row["tools"].items(), key=lambda item: (-int(item[1]), str(item[0])))
+        ]
+        row["providers"] = [
+            {"route": route, "model_call_count": count}
+            for route, count in sorted(row["providers"].items(), key=lambda item: (-int(item[1]), str(item[0])))
+        ]
+    return sorted(by_node.values(), key=lambda row: str(row.get("first_event_at") or ""))
+
+
 def _engagement_run_analytics_payload(
     events: tuple[AgentEvent, ...],
     *,
@@ -16178,6 +16403,7 @@ def _engagement_run_analytics_payload(
         "totals": _analytics_totals(tasks, by_kind),
         "llm_usage": _analytics_llm_usage(events, stage, usage_ledger),
         "tool_costs": _analytics_tool_costs(events, tasks, stage),
+        "by_host_node": _analytics_by_host_node(events),
     }
 
 _passive_discovery_bootstrap_lock = threading.Lock()

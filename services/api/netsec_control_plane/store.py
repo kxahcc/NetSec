@@ -134,6 +134,17 @@ def _model_usage_from_payload(event_id: str, engagement_id: str, payload: dict[s
     completion = _num(usage.get("completion_tokens")) or _num(usage.get("completion"))
     cached = _num(usage.get("cached_prompt_tokens")) or _num(usage.get("prompt_cache_hit_tokens"))
     uncached = _num(usage.get("uncached_prompt_tokens")) or _num(usage.get("prompt_cache_miss_tokens"))
+    if prompt > 0:
+        # Some OpenAI-compatible providers return only the cached prompt count.
+        # The missing side is still deterministic from prompt_tokens; without
+        # this fallback the ledger recorded uncached=0 and dashboards reported
+        # a false 100% cache-hit rate.
+        if cached > 0 and uncached == 0:
+            uncached = max(0, prompt - cached)
+        elif uncached > 0 and cached == 0:
+            cached = max(0, prompt - uncached)
+        cached = min(cached, prompt)
+        uncached = min(uncached, max(0, prompt - cached))
     if prompt == 0 and completion == 0 and cached == 0 and uncached == 0:
         return None
     return ModelUsageRecord(

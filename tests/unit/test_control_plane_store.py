@@ -165,6 +165,30 @@ def test_store_model_usage_ledger_records_and_survives_delete() -> None:
     assert len(store.list_model_usage()) == 1
 
 
+def test_store_model_usage_derives_missing_uncached_prompt_tokens() -> None:
+    store, engagement_id, _asset_id = populated_store()
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.model_call_completed",
+        actor="worker",
+        payload={
+            "task_id": "t1",
+            "provider": "zhipu",
+            "model": "glm-5.3-flash",
+            "worker_kind": "host_pentest",
+            "duration_ms": 1200,
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 10,
+                "cached_prompt_tokens": 60,
+            },
+        },
+    )
+    row = store.list_model_usage(engagement_id)[0]
+    assert row.cached_prompt_tokens == 60
+    assert row.uncached_prompt_tokens == 40
+
+
 def test_sync_host_runs_with_pool_state_pauses_and_resumes_running_run() -> None:
     store, engagement_id, asset_id = populated_store()
     store.approve_assets(engagement_id, (asset_id,), actor_id="operator")

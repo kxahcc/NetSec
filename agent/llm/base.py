@@ -95,6 +95,7 @@ def extract_usage(raw: dict[str, Any]) -> dict[str, int]:
     cached_tokens = _first_usage_int(
         usage,
         "prompt_cache_hit_tokens",
+        "cached_prompt_tokens",
         "cache_read_input_tokens",
         "cached_tokens",
     )
@@ -103,10 +104,21 @@ def extract_usage(raw: dict[str, Any]) -> dict[str, int]:
     uncached_tokens = _first_usage_int(
         usage,
         "prompt_cache_miss_tokens",
+        "uncached_prompt_tokens",
         "cache_creation_input_tokens",
     )
+    prompt_tokens = _usage_int(result.get("prompt_tokens"))
+    if cached_tokens is None and uncached_tokens is not None and prompt_tokens is not None:
+        cached_tokens = max(0, prompt_tokens - uncached_tokens)
     if uncached_tokens is not None:
         result.setdefault("uncached_prompt_tokens", uncached_tokens)
+    elif cached_tokens is not None and prompt_tokens is not None:
+        uncached_tokens = max(0, prompt_tokens - cached_tokens)
+        result.setdefault("uncached_prompt_tokens", uncached_tokens)
+    if cached_tokens is not None and prompt_tokens is not None:
+        result.setdefault("cached_prompt_tokens", min(cached_tokens, prompt_tokens))
+        if uncached_tokens is not None:
+            result["uncached_prompt_tokens"] = min(uncached_tokens, max(0, prompt_tokens - cached_tokens))
     return result
 
 
