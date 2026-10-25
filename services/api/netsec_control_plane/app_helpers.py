@@ -5253,22 +5253,26 @@ def _build_framework_context_assembly(
     except AgentFrameworkAdapterDependencyError:
         return None
 
-#: Platform phases in the vocabulary of the two-stage methodology graph.  The
-#: obligation graph names its nodes after roles instead, so it projects onto its
-#: own entrypoint until the projection layer reads the graph's cursor directly.
+#: Platform phases mapped onto the obligation graph's five roles.  The roles are
+#: the graph's own vocabulary (E1 deleted the legacy-node seam), so the projection
+#: reads the same names the spec, the ledger and the handler events use.  A phase
+#: the table has never heard of projects onto the graph's entrypoint, which
+#: re-derives its own work from the ledger.
 _PLATFORM_PHASE_NODES = (
-    ({"scope_confirmation"}, "scope_confirmation"),
-    ({"asset_review"}, "asset_review"),
-    ({"asset_discovery", "passive_discovery"}, "web_asset_discovery"),
+    # Everything before the handoff produces obligations: the enumeration role.
+    ({"scope_confirmation", "asset_discovery", "passive_discovery", "asset_review"}, "enumerate"),
     (
-        {"web_surface_assessment", "web_surface_coverage", "safe_validation"},
-        "web_surface_assessment",
+        {"web_surface_assessment", "web_surface_coverage", "safe_validation", "stage1_summary"},
+        "enumerate",
     ),
-    ({"stage1_summary"}, "stage1_summary"),
-    ({"stage2_handoff", "host_run_start"}, "target_selection"),
-    ({"host_pentest_running", "host_run_review", "host_pentest"}, "host_pentest"),
-    ({"evidence_judge"}, "evidence_judge"),
-    ({"report"}, "report_recovery"),
+    # The handoff is decide's decision: which targets enter the disposal lane.
+    ({"stage2_handoff", "host_run_start"}, "decide"),
+    # Host/Web testing is prove's domain.
+    ({"host_pentest_running", "host_run_review", "host_pentest"}, "prove"),
+    # The evidence judge is verify.
+    ({"evidence_judge"}, "verify"),
+    # The report is close's deliverable.
+    ({"report"}, "close"),
 )
 
 

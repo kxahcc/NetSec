@@ -221,8 +221,10 @@ def test_the_projection_only_names_a_node_of_the_active_graph() -> None:
         "a_phase_the_table_never_heard_of",
     ):
         assert _agent_framework_node_for_phase(phase) in node_ids
-    assert _agent_framework_node_for_phase("host_pentest_running") == spec.entrypoint
-    assert _agent_framework_node_for_phase("asset_discovery") == spec.entrypoint
+    # The phase table now maps platform phases onto the graph's own role names,
+    # so these readings are the roles, not the entrypoint fallback.
+    assert _agent_framework_node_for_phase("host_pentest_running") == "prove"
+    assert _agent_framework_node_for_phase("asset_discovery") == "enumerate"
 
 
 def test_routing_never_leaves_the_active_graph() -> None:
