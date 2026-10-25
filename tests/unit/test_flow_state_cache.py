@@ -26,6 +26,7 @@ def test_flow_state_signature_invalidates_on_gate_and_task_events() -> None:
     base = (_event("assets.ingested", "e1"), _event("agent_framework.graph_run", "e2"))
     signature = _stateful_event_signature(base)
     assert _stateful_event_signature(base + (_event("agent_runtime.task_released", "e3"),)) != signature
+    assert _stateful_event_signature(base + (_event("agent_runtime.task_heartbeat", "e3"),)) != signature
     assert _stateful_event_signature(base + (_event("action_request.created", "e3"),)) != signature
     assert _stateful_event_signature(base + (_event("agent_runtime.tool_loop_turn_recorded", "e3"),)) == signature
 

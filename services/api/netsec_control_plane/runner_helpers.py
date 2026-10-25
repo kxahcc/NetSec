@@ -1045,7 +1045,7 @@ def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str,
         input_evidence_refs = list(_strings(metadata.get("input_evidence_refs") or task.get("evidence_refs")))[:12]
         return {
             **base,
-            "node_required_refs": ("evidence_judgements",),
+            "node_required_refs": ("evidence_judgements", "judgement_counts"),
             "source_usage": [dict(row) for row in SOURCE_USAGE_SHAPE],
             "source_usage_boundary": SOURCE_USAGE_BOUNDARY,
             "input_evidence_refs": input_evidence_refs,
@@ -1053,6 +1053,16 @@ def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str,
             "evidence_echo_rule": JUDGE_ECHO_RULE,
             "acceptance_policy": JUDGE_ACCEPTANCE_POLICY,
             "accepted_shapes": {
+                "judgement_counts": {
+                    "accepted": 0,
+                    "needs_evidence": 0,
+                    "rejected": 0,
+                    "downgraded": 0,
+                    "refuted": 0,
+                    "inconclusive": 0,
+                    "other": 0,
+                    "total": 0,
+                },
                 "evidence_judgements": [
                     {
                         "evidence_id": "one exact id from input_evidence_refs",
@@ -1071,6 +1081,11 @@ def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str,
             "cardinality": (
                 "Return exactly one compact judgement for every input_evidence_ref, and cite "
                 "only evidence you opened in this task."
+            ),
+            "count_boundary": (
+                "judgement_counts must be derived from the evidence_judgements rows in the "
+                "same response. The summary may explain the result, but these structured "
+                "counts are the authoritative statement used for consistency checks."
             ),
             "final_response_boundary": (
                 "Do not repeat resource_read calls, tool_calls, artifact contents or analysis. "
@@ -1362,11 +1377,21 @@ def _node_output_contract_node_variant(
         # natural vocabulary *is* the contract instead of a second dialect.
         return {
             **base,
-            "node_required_refs": ("evidence_judgements",),
+            "node_required_refs": ("evidence_judgements", "judgement_counts"),
             "input_evidence_records": _judge_input_records(envelope, task or {}),
             "evidence_echo_rule": JUDGE_ECHO_RULE,
             "acceptance_policy": JUDGE_ACCEPTANCE_POLICY,
             "accepted_shapes": {
+                "judgement_counts": {
+                    "accepted": 0,
+                    "needs_evidence": 0,
+                    "rejected": 0,
+                    "downgraded": 0,
+                    "refuted": 0,
+                    "inconclusive": 0,
+                    "other": 0,
+                    "total": 0,
+                },
                 "evidence_judgements": [
                     {
                         "channel_id": "the channel judged (exact id from attack_channels / work orders)",
@@ -1424,6 +1449,12 @@ def _node_output_contract_node_variant(
                 "explain the same bytes another way and say whether you ruled it out.  An acceptance without "
                 "a ruled-out counter-hypothesis is downgraded to needs_evidence -- the platform asks again "
                 "rather than accepting it."
+            ),
+            "count_boundary": (
+                "judgement_counts must count the evidence_judgements and channel_verdicts rows "
+                "in the same response; confirmed counts as accepted and unresolved counts as "
+                "inconclusive. The summary may explain the result, but these structured counts "
+                "are the authoritative statement used for consistency checks."
             ),
         }
     if node_id == "l2_hypothesis_generation":
@@ -4821,6 +4852,100 @@ class _FinalResponseState:
     evidence_judgements: tuple[dict[str, Any], ...]
 
 
+_JUDGEMENT_COUNT_KEYS = (
+    "accepted",
+    "needs_evidence",
+    "rejected",
+    "downgraded",
+    "refuted",
+    "inconclusive",
+    "other",
+    "total",
+)
+
+
+def _judgement_status_bucket(status: str) -> str:
+    value = status.strip().lower()
+    if value in {"accepted", "confirmed", "validated", "supported", "completed", "verified", "proven"}:
+        return "accepted"
+    if value in {"needs_evidence", "insufficient", "missing_evidence", "candidate_only"}:
+        return "needs_evidence"
+    if value in {"rejected", "invalid"}:
+        return "rejected"
+    if value in {"downgraded", "downgrade", "demoted"}:
+        return "downgraded"
+    if value == "refuted":
+        return "refuted"
+    if value in {"inconclusive", "unresolved"}:
+        return "inconclusive"
+    return "other"
+
+
+def _judgement_count_contract(
+    parsed: dict[str, Any],
+    judgements: tuple[dict[str, Any], ...],
+) -> tuple[tuple[str, ...], dict[str, int], dict[str, int] | None]:
+    """Validate the model's declared judgement counts against its own rows.
+
+    The summary is prose and must not be parsed for a verdict.  The model instead
+    declares the same count in a structured field, and this deterministic check
+    compares that declaration with ``evidence_judgements``.  It never rewrites a
+    verdict; a mismatch is handed back through the bounded contract-retry lane.
+    """
+
+    actual = {key: 0 for key in _JUDGEMENT_COUNT_KEYS}
+    for row in judgements:
+        if not isinstance(row, dict):
+            actual["other"] += 1
+            continue
+        actual[_judgement_status_bucket(str(row.get("status") or ""))] += 1
+    actual["total"] = len(judgements)
+
+    declared_raw = parsed.get("judgement_counts")
+    if not isinstance(declared_raw, dict):
+        return ("judgement_counts_missing",), actual, None
+    declared: dict[str, int] = {}
+    blockers: list[str] = []
+    for key in _JUDGEMENT_COUNT_KEYS:
+        if key not in declared_raw:
+            blockers.append(f"judgement_counts_missing:{key}")
+            continue
+        try:
+            declared[key] = int(declared_raw[key])
+        except (TypeError, ValueError):
+            blockers.append(f"judgement_counts_invalid:{key}")
+            continue
+        if declared[key] != actual[key]:
+            blockers.append(f"judge_count_mismatch:{key}:{declared[key]}!={actual[key]}")
+    return tuple(_dedupe_strings(blockers)), actual, declared
+
+
+def _apply_judgement_count_contract(
+    state: _FinalResponseState,
+    parsed: dict[str, Any],
+    judgements: tuple[dict[str, Any], ...] | None = None,
+) -> None:
+    blockers, actual, declared = _judgement_count_contract(
+        parsed,
+        state.evidence_judgements if judgements is None else judgements,
+    )
+    state.metadata["judgement_counts_actual"] = actual
+    if declared is not None:
+        state.metadata["judgement_counts_declared"] = declared
+    if not blockers:
+        return
+    state.failure_attribution = {
+        **state.failure_attribution,
+        "category": "structured_output_invalid",
+        "blockers": _dedupe_strings(
+            (*_strings(state.failure_attribution.get("blockers")), *blockers)
+        ),
+    }
+    state.repair_actions = list(
+        _dedupe_strings((*state.repair_actions, "emit_judgement_counts_matching_rows"))
+    )
+
+
 _DISTILLED_SKILL_NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
 _DISTILLED_SKILL_NAME_MAX = 96
 
@@ -5205,6 +5330,8 @@ def _normalize_worker_kind_contract(
                 state.metadata["attack_paths_degraded"] = True
                 state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_structured_attack_paths")))
     elif worker_kind == "evidence_judge":
+        if state.status == "completed":
+            _apply_judgement_count_contract(state, parsed)
         task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
         expected_refs = _dedupe_strings(
             task_metadata.get("input_evidence_refs") or task.get("evidence_refs") or ()
@@ -5360,6 +5487,7 @@ def _normalize_node_contract(
             )
             state.blocker = state.blocker or "host_judge_emitted_no_judgement"
         else:
+            _apply_judgement_count_contract(state, parsed, judge_rows)
             # a row that names its channel/evidence but leaves the class empty is
             # a *recoverable* contract gap.  r21's judge wrote accepted rows with no
             # class and the only consequence was that the row was not promoted --

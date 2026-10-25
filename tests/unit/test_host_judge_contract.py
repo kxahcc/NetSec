@@ -79,6 +79,141 @@ def test_both_judge_variants_receive_the_acceptance_policy() -> None:
         assert "Do not write needs_evidence merely" in policy
 
 
+def test_both_judge_variants_require_structured_judgement_counts() -> None:
+    for contract in (
+        _contract("host_evidence_judge"),
+        _contract("evidence_judge", worker_kind="evidence_judge"),
+    ):
+        required = tuple(contract.get("node_required_refs") or ())
+        assert "evidence_judgements" in required
+        assert "judgement_counts" in required
+        counts = contract["accepted_shapes"]["judgement_counts"]
+        assert {
+            "accepted",
+            "needs_evidence",
+            "rejected",
+            "downgraded",
+            "refuted",
+            "inconclusive",
+            "other",
+            "total",
+        } <= set(counts)
+        assert "same response" in str(contract.get("count_boundary") or "")
+
+
+def test_stage1_judge_count_mismatch_is_a_contract_retry_not_a_prose_guess() -> None:
+    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+
+    parsed = {
+        "status": "completed",
+        "summary": "Five observations were accepted.",
+        "next_action": "continue",
+        "evidence_judgements": [
+            {
+                "evidence_id": "ev_1",
+                "level": "observation",
+                "status": "accepted",
+                "information_source": "observation",
+                "reason": "The opened artifact supports the observation.",
+                "self_review": {"counter_hypothesis": "wrong target", "ruled_out": True},
+            }
+        ],
+    }
+    normalized = _normalize_final_agent_response(
+        parsed,
+        message={"role": "assistant", "content": "judged"},
+        envelope={"agent_role": "evidence_judge", "node_id": "evidence_judge", "response_language": "en-US"},
+        task={"task_id": "t-judge", "worker_kind": "evidence_judge", "metadata": {"input_evidence_refs": ["ev_1"]}},
+    )
+    blockers = [str(item) for item in ((normalized.get("failure_attribution") or {}).get("blockers") or [])]
+    assert "judgement_counts_missing" in blockers
+    assert (normalized.get("failure_attribution") or {}).get("category") == "structured_output_invalid"
+    assert normalized["metadata"]["judgement_counts_actual"]["accepted"] == 1
+    assert "emit_judgement_counts_matching_rows" in (normalized.get("metadata") or {}).get("repair_actions", [])
+
+
+def test_host_judge_count_mismatch_covers_both_judgement_dialects() -> None:
+    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+
+    parsed = {
+        "status": "completed",
+        "summary": "judged",
+        "next_action": "continue",
+        "channel_verdicts": [
+            {
+                "channel": "c-1",
+                "verdict": "confirmed",
+                "class": "sqli",
+                "evidence": ["ev_1"],
+                "evidence_shape": "differential",
+                "note": "The response changed with the payload.",
+            },
+            {
+                "channel": "c-2",
+                "verdict": "unresolved",
+                "class": "xss",
+                "evidence": ["ev_2"],
+                "note": "No execution evidence yet.",
+            },
+        ],
+        "judgement_counts": {
+            "accepted": 2,
+            "needs_evidence": 0,
+            "rejected": 0,
+            "downgraded": 0,
+            "refuted": 0,
+            "inconclusive": 0,
+            "other": 0,
+            "total": 2,
+        },
+    }
+    normalized = _normalize_final_agent_response(
+        parsed,
+        message={"role": "assistant", "content": "judged"},
+        envelope={
+            "agent_role": "host_pentest",
+            "node_id": "host_evidence_judge",
+            "response_language": "en-US",
+        },
+        task={
+            "task_id": "t-host-judge",
+            "worker_kind": "host_pentest",
+            "metadata": {"host_stage_node": "host_evidence_judge"},
+        },
+    )
+    blockers = [str(item) for item in ((normalized.get("failure_attribution") or {}).get("blockers") or [])]
+    assert "judge_count_mismatch:accepted:2!=1" in blockers
+    assert "judge_count_mismatch:inconclusive:0!=1" in blockers
+    assert normalized["metadata"]["judgement_counts_actual"]["total"] == 2
+
+
+def test_judge_count_retry_names_the_structured_field() -> None:
+    from netsec_control_plane.agent_worker_runner import _contract_retry_plan
+
+    class _Config:
+        max_total_turns_per_task = 48
+
+    normalized = {
+        "status": "completed",
+        "summary": "judged",
+        "failure_attribution": {
+            "category": "structured_output_invalid",
+            "blockers": ["judge_count_mismatch:accepted:5!=3"],
+        },
+    }
+    plan = _contract_retry_plan(
+        normalized,
+        {},
+        envelope={"response_language": "en-US"},
+        turn_index=1,
+        config=_Config(),
+    )
+    assert plan is not None
+    assert "judgement_counts" in plan["correction"]
+    assert "accepted" in plan["correction"]
+    assert "Do not change a verdict merely to make a prose summary agree" in plan["correction"]
+
+
 def test_the_read_rule_is_not_shown_to_nodes_that_do_not_judge() -> None:
     import json
 
@@ -591,6 +726,16 @@ def _normalize_row(row: dict) -> dict:
             "summary": "judged",
             "next_action": "continue",
             "evidence_judgements": [row],
+            "judgement_counts": {
+                "accepted": 1,
+                "needs_evidence": 0,
+                "rejected": 0,
+                "downgraded": 0,
+                "refuted": 0,
+                "inconclusive": 0,
+                "other": 0,
+                "total": 1,
+            },
         },
         message={"role": "assistant", "content": "judged"},
         envelope={

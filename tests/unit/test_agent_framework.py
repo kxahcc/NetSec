@@ -2386,6 +2386,16 @@ def test_evidence_judge_requires_one_structured_judgement_per_input_ref() -> Non
                     "information_source": "observation",
                 }
             ],
+                "judgement_counts": {
+                    "accepted": 1,
+                    "needs_evidence": 0,
+                    "rejected": 0,
+                    "downgraded": 0,
+                    "refuted": 0,
+                    "inconclusive": 0,
+                    "other": 0,
+                    "total": 1,
+                },
         },
         message={"role": "assistant", "content": "{}"},
         envelope={"response_language": "en-US", "node_id": "evidence_judge"},

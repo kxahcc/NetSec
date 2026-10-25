@@ -12862,6 +12862,7 @@ _STATEFUL_EVENT_PREFIXES = (
     "conversation.",
     "agent_runtime.task_created",
     "agent_runtime.task_leased",
+    "agent_runtime.task_heartbeat",
     "agent_runtime.task_updated",
     "agent_runtime.task_released",
     "agent_runtime.host_stage_",

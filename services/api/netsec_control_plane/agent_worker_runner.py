@@ -6272,6 +6272,15 @@ def _contract_retry_plan(
         if blocker.startswith("repeated_call_without_new_evidence:")
     ]
     repeated_list = ", ".join(repeated_tools)
+    count_contract_failures = [
+        blocker
+        for blocker in blockers
+        if blocker == "judgement_counts_missing"
+        or blocker.startswith("judgement_counts_missing:")
+        or blocker.startswith("judgement_counts_invalid:")
+        or blocker.startswith("judge_count_mismatch:")
+    ]
+    count_failure_list = ", ".join(count_contract_failures)
     previous_excerpt = _contract_previous_response_excerpt(normalized)
     # A retry that needs NEW target-facing observations (missing channel
     # verdicts, evidence refs, coverage) must allow tool calls: repair-only
@@ -6311,6 +6320,15 @@ def _contract_retry_plan(
         "previous_response_excerpt": previous_excerpt,
         "correction": (
             (
+                "Your previous judgement_counts did not match the judgement rows: "
+                f"{count_failure_list}. Recount evidence_judgements (and channel_verdicts for "
+                "the Host judge) in this response and emit every required count: accepted, "
+                "needs_evidence, rejected, downgraded, refuted, inconclusive, other, total. "
+                "Do not change a verdict merely to make a prose summary agree; change the "
+                "structured count or the rows so they state the same result."
+            )
+            if count_contract_failures
+            else (
                 "This turn repeated calls that had already run and returned nothing new: "
                 f"{repeated_list}. Change the tool, the parameters, or the hypothesis -- or "
                 "state what you concluded and stop. An identical call repeated again is "
@@ -6376,7 +6394,7 @@ def _contract_retry_plan(
                 "do not restate the summary instead of the contract."
             )
             )
-        )
+            )
         + _judge_content_field_hints(blockers),
         "refresh_context": attempt >= 2,
         "repair_only": not needs_evidence,
