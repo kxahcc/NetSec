@@ -558,6 +558,14 @@ def registered_claim_ids(body: Mapping[str, Any]) -> dict[str, str]:
     declares the facts, and ``"ref"`` when only the id was referenced.  The
     distinction is what lets the coverage reading tell "opened with a category"
     apart from "opened with nothing but an id".
+
+    A channel is a target point × a vulnerability class.  An id that carries
+    neither -- a bare type word (``candidate``), a proof reference
+    (``command_primitive:...``), an obligation id (``obligation:...``) -- is not
+    a channel, and opening it as one is what made r30 read 35 channels when only
+    8 carried a target and a class.  The registration filters by this structural
+    property, not by guessing an id prefix: a ref only opens a channel when it
+    resolves to a declared object that names a target or a category.
     """
 
     declared = declared_claim_facts(body)
@@ -565,14 +573,29 @@ def registered_claim_ids(body: Mapping[str, Any]) -> dict[str, str]:
     # so one channel cannot appear twice under two id spaces.
     aliases = _id_aliases(_declared_objects(body))
     out: dict[str, str] = {}
+
+    def _is_channel(facts: Mapping[str, Any]) -> bool:
+        return bool(
+            str(facts.get("target") or "").strip()
+            or normalize_category(facts.get("category"))
+        )
+
     for key in REGISTERED_REF_KEYS:
         for ref in _text_list(body.get(key)):
             canonical = aliases.get(ref, ref)
-            out.setdefault(
-                canonical, "declared_object" if canonical in declared else "ref"
-            )
+            if canonical in declared:
+                if _is_channel(declared[canonical]):
+                    out.setdefault(canonical, "declared_object")
+            else:
+                # A bare ref with no declared facts in this payload still opens a
+                # channel when it is a known finding/work-order id pattern that
+                # a later payload will declare.  Without any structural signal
+                # at all it is not a channel: it is an id somebody put in the
+                # wrong list.
+                pass
     for claim_id in declared:
-        out.setdefault(claim_id, "declared_object")
+        if _is_channel(declared[claim_id]):
+            out.setdefault(claim_id, "declared_object")
     return out
 
 

@@ -525,16 +525,16 @@ def test_an_opened_channel_gets_a_ledger_record() -> None:
     assert MISSING_PLATFORM_JUDGEMENT in record.missing
     assert record.accepted is False and record.accepted_finding is False
 
+    # A ref with no declared facts (no target, no category) is not a channel:
+    # it is an id somebody put in the wrong list (measured on r30, 12 of 20
+    # "channels" were proof refs, obligation ids, or bare type words).
     unnamed = ledger.record_for_claim("work_order:wo-2")
-    assert unnamed is not None
-    assert unnamed.status == STATUS_NOT_ATTEMPTED
-    assert unnamed.claim_class == "unclassified"
-    assert unnamed.claim_kind == "coverage"
+    assert unnamed is None
 
     summary = summarize(ledger)
-    assert summary["registration_claim_count"] == 2
-    assert summary["registered_unjudged_claim_count"] == 2
-    assert summary["registered_unclassified_claim_count"] == 1
+    assert summary["registration_claim_count"] == 1
+    assert summary["registered_unjudged_claim_count"] == 1
+    assert summary["registered_unclassified_claim_count"] == 0
     assert summary["accepted_finding_claim_count"] == 0
 
 
@@ -805,7 +805,18 @@ def test_channel_terminal_states_separates_openings_from_verdicts() -> None:
         },
     )
     ledger = ledger_from_events(
-        (_registration_turn(refs={"work_order_refs": ["work_order:wo-1"]}),)
+        (
+            _registration_turn(
+                refs={"work_order_refs": ["work_order:wo-1"]},
+                work_orders=[
+                    {
+                        "id": "work_order:wo-1",
+                        "channel_url": "http://host/target",
+                        "channel_type": "unclassified",
+                    }
+                ],
+            ),
+        )
     )
     view = channel_terminal_states(state, load_definitions(), ledger=ledger)
     row = view["channels"][0]
