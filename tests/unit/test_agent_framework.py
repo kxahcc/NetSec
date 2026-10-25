@@ -9304,6 +9304,50 @@ def test_l2_requires_work_order_per_handed_off_attack_channel() -> None:
     assert complete["status"] == "completed"
 
 
+def test_l2_retry_correction_names_each_uncovered_channel() -> None:
+    from netsec_control_plane.agent_worker_runner import _contract_retry_plan
+
+    class _Config:
+        max_total_turns_per_task = 48
+
+    normalized = {
+        "status": "completed",
+        "summary": "L2 hypotheses",
+        "failure_attribution": {
+            "category": "structured_output_invalid",
+            "blockers": [
+                "host_l2_channels_uncovered",
+                "source_attribution_missing:skill_search",
+            ],
+            "missing_channels": [
+                {
+                    "finding_id": "candidate:web_access:sensitive_data_exposure_config_index",
+                    "category": "sensitive_data_exposure",
+                    "url": "http://127.0.0.1:9100/config/",
+                },
+                {
+                    "finding_id": "candidate:web_access:sensitive_data_exposure_gitignore",
+                    "category": "sensitive_data_exposure",
+                    "url": "http://127.0.0.1:9100/.gitignore",
+                },
+            ],
+        },
+    }
+    plan = _contract_retry_plan(
+        normalized,
+        {},
+        envelope={"response_language": "en-US"},
+        turn_index=1,
+        config=_Config(),
+    )
+    assert plan is not None
+    assert "candidate:web_access:sensitive_data_exposure_config_index" in plan["correction"]
+    assert "candidate:web_access:sensitive_data_exposure_gitignore" in plan["correction"]
+    assert "channel_finding_id" in plan["correction"]
+    assert "work_order_refs" in plan["correction"]
+    assert "source_usage" in plan["correction"]
+
+
 def test_web_verdict_minimum_effort_and_mode_change_request_are_enforced() -> None:
     from netsec_control_plane.agent_worker_runner import _normalize_final_agent_response
 

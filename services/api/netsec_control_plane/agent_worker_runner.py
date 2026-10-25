@@ -6272,6 +6272,22 @@ def _contract_retry_plan(
         if blocker.startswith("repeated_call_without_new_evidence:")
     ]
     repeated_list = ", ".join(repeated_tools)
+    l2_missing_channels = [
+        item
+        for item in (failure_attribution.get("missing_channels") or ())
+        if isinstance(item, dict)
+    ]
+    l2_missing_labels = [
+        str(
+            item.get("finding_id")
+            or item.get("category")
+            or item.get("url")
+            or item.get("channel_id")
+            or "?"
+        )
+        for item in l2_missing_channels
+    ]
+    l2_missing_list = ", ".join(l2_missing_labels)
     count_contract_failures = [
         blocker
         for blocker in blockers
@@ -6320,6 +6336,14 @@ def _contract_retry_plan(
         "previous_response_excerpt": previous_excerpt,
         "correction": (
             (
+                "Your previous L2 response left these handed-off channels without a work order: "
+                f"{l2_missing_list}. Emit one work_orders row for each missing channel, set "
+                "channel_finding_id to the exact finding_id shown here, and copy each row id into "
+                "work_order_refs. Also declare source_usage for every lookup that informed the "
+                "strategy (or no_source_reason when it did not). Do not invent a new channel id."
+            )
+            if "host_l2_channels_uncovered" in blockers
+            else (
                 "Your previous judgement_counts did not match the judgement rows: "
                 f"{count_failure_list}. Recount evidence_judgements (and channel_verdicts for "
                 "the Host judge) in this response and emit every required count: accepted, "
