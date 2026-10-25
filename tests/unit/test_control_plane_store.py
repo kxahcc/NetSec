@@ -198,6 +198,40 @@ def test_sync_host_runs_with_pool_state_pauses_and_resumes_running_run() -> None
     assert store.get_host_run(engagement_id, "host-pool-sync-1").status is HostRunStatus.RUNNING
 
 
+def test_sync_host_runs_with_pool_state_preserves_prepared_run() -> None:
+    """A prepared run has not requested execution; pool state must not fake one."""
+
+    store, engagement_id, asset_id = populated_store()
+    store.approve_assets(engagement_id, (asset_id,), actor_id="operator")
+    record = store.get_engagement(engagement_id)
+    handoff = PentestHandoff(
+        handoff_id="handoff-pool-sync-prepared-1",
+        source_package_id="pkg-pool-sync-prepared-1",
+        target=PentestTarget(asset_id=asset_id, host="www.example.test"),
+        approved_asset_ids=(asset_id,),
+        scope_snapshot=record.scope_snapshot,
+        run_isolation=RunIsolation(
+            run_namespace="host-pool-sync-prepared-1",
+            evidence_namespace="evidence-pool-sync-prepared-1",
+            approval_queue_id="approval-pool-sync-prepared-1",
+        ),
+    )
+    store.create_host_run(
+        HostRunRecord(run_id="host-pool-sync-prepared-1", engagement_id=engagement_id, handoff=handoff),
+        actor="operator",
+    )
+
+    _sync_host_runs_with_pool_state(engagement_id, paused=True, actor_id="operator", active_store=store)
+    prepared = store.get_host_run(engagement_id, "host-pool-sync-prepared-1")
+    assert prepared.status is HostRunStatus.PREPARED
+    assert prepared.execution_requested is False
+
+    _sync_host_runs_with_pool_state(engagement_id, paused=False, actor_id="operator", active_store=store)
+    resumed = store.get_host_run(engagement_id, "host-pool-sync-prepared-1")
+    assert resumed.status is HostRunStatus.PREPARED
+    assert resumed.execution_requested is False
+
+
 def test_engagement_worker_pool_paused_projects_session_pause() -> None:
     store = InMemoryControlPlaneStore()
     engagement = store.create_engagement(

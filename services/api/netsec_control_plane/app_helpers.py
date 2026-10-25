@@ -9593,13 +9593,18 @@ def _sync_host_runs_with_pool_state(
     terminal and irreversible.
     """
     paused_status = "paused"
-    running_statuses = {"running", "queued", "prepared"}
+    running_statuses = {"running", "queued"}
     for record in active_store.list_host_runs(engagement_id):
         status = str(getattr(record, "status", "") or "")
         if not paused and status == paused_status:
+            resumed_status = (
+                HostRunStatus.RUNNING
+                if record.execution_requested
+                else HostRunStatus.PREPARED
+            )
             updated = record.model_copy(
                 update={
-                    "status": HostRunStatus.RUNNING,
+                    "status": resumed_status,
                     "last_message": f"Host Mission resumed: {actor_id} resumed worker pool",
                     "updated_at": datetime.now(timezone.utc),
                 }
