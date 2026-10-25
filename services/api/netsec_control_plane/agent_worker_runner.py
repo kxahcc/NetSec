@@ -2597,6 +2597,103 @@ def _run_claimed_task_impl(
         pending_reflection = None
         route_meta = llm_route_metadata(result)
         usage = usage_from_result(result)
+        if _model_output_budget_exhausted(
+            message=message,
+            usage=usage,
+            max_output_tokens=max_output_tokens,
+            tool_call_count=len(tool_calls),
+        ):
+            output_budget_summary = _localized(
+                envelope,
+                "模型输出预算耗尽且未返回最终内容；本次结果不能作为 Agent 判定。",
+                "The model exhausted its output budget without returning final content; this result cannot be an Agent judgement.",
+            )
+            output_budget_next_action = _localized(
+                envelope,
+                "请提高该角色的 max_output_tokens 后重试；不要把空响应当作无判定或已验证。",
+                "Raise the role's max_output_tokens and retry; do not treat an empty response as no verdict or verified evidence.",
+            )
+            _post_model_call_event(
+                client,
+                config,
+                task_path=task_path,
+                execution_id=execution_id,
+                turn_index=turn_index,
+                status="failed",
+                provider_meta=provider_meta,
+                route_meta=route_meta,
+                duration_ms=max(0, round((time.perf_counter() - model_call_started) * 1000)),
+                usage=usage,
+                cache_status=_model_cache_status(usage),
+                metadata={
+                    "prompt_prefix": prompt_diagnostics,
+                    "prompt_trim": dict(prompt_assembly.get("prompt_trim") or {}),
+                    "model_output_budget_exhausted": True,
+                    "max_output_tokens": max_output_tokens,
+                },
+                summary=output_budget_summary,
+            )
+            _post_tool_loop_turn(
+                client,
+                config,
+                task_path=task_path,
+                task=task,
+                lease_id=lease_id,
+                worker_id=worker_id,
+                holder_id=holder_id,
+                execution_id=execution_id,
+                turn_index=turn_index,
+                llm_message={"role": "assistant", "content": ""},
+                status="failed",
+                summary=output_budget_summary,
+                next_action=output_budget_next_action,
+                failure_attribution={
+                    "category": "model_output_budget_exhausted",
+                    "blockers": ("model_output_budget_exhausted",),
+                },
+                repair_actions=("raise_role_max_output_tokens", "retry_runtime_task"),
+                update_task=True,
+                release_lease=True,
+                metadata={
+                    "provider": provider_meta,
+                    "route": route_meta,
+                    "runner_id": runner_id,
+                    "model_output_budget_exhausted": True,
+                    "max_output_tokens": max_output_tokens,
+                    "completion_tokens": safe_int(usage.get("completion_tokens"), default=0),
+                },
+            )
+            _persist_run_agent_transcript(
+                client,
+                config,
+                task_path,
+                task,
+                messages,
+                transcript_persist_from,
+                _transcript_context_ceiling(provider_meta),
+            )
+            return AgentWorkerTaskSummary(
+                task_id=task_id,
+                agent_role=str(task.get("agent_role") or ""),
+                worker_kind=str(task.get("worker_kind") or ""),
+                host_run_id=str(task.get("host_run_id") or ""),
+                lease_id=lease_id,
+                status="failed",
+                turn_count=turn_index,
+                tool_call_count=total_tool_calls,
+                envelope_count=total_envelopes,
+                summary=output_budget_summary,
+                next_action=output_budget_next_action,
+                blocker="model_output_budget_exhausted",
+                execution_id=execution_id,
+                llm_provider=str(provider_meta.get("provider") or ""),
+                llm_model=str(provider_meta.get("model") or ""),
+                dry_run_llm=_effective_dry_run_llm(config),
+                execute_tools=config.execute_tools,
+                mission_id=str(task.get("mission_id") or ""),
+                conversation_id=str(task.get("conversation_id") or ""),
+                graph_run_id=str(task.get("graph_run_id") or ""),
+            )
         _post_model_call_event(
             client,
             config,
@@ -4656,6 +4753,32 @@ def _claim_next_task(
             "include_waiting_user": config.include_waiting_user,
             "note": config.reason,
         },
+    )
+
+
+def _model_output_budget_exhausted(
+    *,
+    message: Mapping[str, Any],
+    usage: Mapping[str, Any],
+    max_output_tokens: int,
+    tool_call_count: int,
+) -> bool:
+    """Detect a reasoning response that spent the entire output budget.
+
+    Some OpenAI-compatible reasoning models report ``completion_tokens`` equal
+    to the requested maximum while returning an empty final ``content`` (and
+    private reasoning separately). That is not a model judgement, and treating
+    it as a valid final response turns a configuration failure into "the Agent
+    emitted no verdict".
+    """
+
+    content = str(message.get("content") or "").strip()
+    completion_tokens = safe_int(usage.get("completion_tokens"), default=0)
+    return (
+        max_output_tokens > 0
+        and tool_call_count == 0
+        and not content
+        and completion_tokens >= max_output_tokens
     )
 
 

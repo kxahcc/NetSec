@@ -288,6 +288,15 @@ def test_role_provider_status_budget_follows_model_window() -> None:
     assert status.per_run_token_budget == 700000
     assert status.max_tool_calls == 160
 
+
+def test_evidence_judge_has_reasoning_output_headroom() -> None:
+    """A judge result must survive reasoning models that spend hidden tokens."""
+
+    from netsec_control_plane.model_config import default_role_profile
+
+    profile = default_role_profile("evidence_judge")
+    assert profile.max_output_tokens >= 8192
+
 def test_model_provider_tenant_override_is_isolated(tmp_path) -> None:
     """A tenant override must live in its own file, be visible only to that
     owner, and reset cleanly back to the global default."""
