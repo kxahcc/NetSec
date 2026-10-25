@@ -195,6 +195,7 @@ export function AgentConversation({
             events={events}
             waitingForUser={waitingForUser}
             missionStatus={missionStatus}
+            liveModelStream={liveModelStream}
           />
         ) : null}
         {!restoringConversation && plan && !taskCreated ? (

@@ -74,6 +74,7 @@ export function AgentExecutionActivity({
   events,
   waitingForUser,
   missionStatus,
+  liveModelStream,
 }: {
   L: Localizer;
   task: AgentRuntimeTask | null;
@@ -83,6 +84,7 @@ export function AgentExecutionActivity({
   events: AgentEvent[];
   waitingForUser: boolean;
   missionStatus?: string;
+  liveModelStream: { active: boolean; text: string };
 }) {
   if (!task && !session) return null;
 
@@ -149,8 +151,6 @@ export function AgentExecutionActivity({
   const latestGraphEvent = [...events]
     .reverse()
     .find((event) => event.event_type === "agent_framework.graph_run");
-  const liveModelStream = useLiveModelStream(task, events);
-
   // The board answers "is a task claimed"; the operator is asking "is anything working".
   // A stage whose work runs inside the graph (the obligation roles, the Host lane's run
   // agent) has no claimed task while it works, so a run proving obligations every 30 seconds
