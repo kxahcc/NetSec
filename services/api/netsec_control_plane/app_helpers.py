@@ -965,7 +965,9 @@ def _candidate_claim_identity(row: Any) -> str:
     only identity they have.
     """
 
-    url = str(getattr(row, "url", "") or getattr(row, "endpoint", "") or "").strip().rstrip("/")
+    raw_url = str(getattr(row, "url", "") or getattr(row, "endpoint", "") or "").strip()
+    parsed = urlparse(raw_url if "//" in raw_url else f"//{raw_url}")
+    url = (parsed.netloc or raw_url).casefold() + (parsed.path or "").rstrip("/").casefold()
     category = str(
         getattr(row, "category", "") or getattr(row, "vulnerability_class", "") or ""
     ).strip().casefold()
@@ -8448,6 +8450,11 @@ def _host_stage_attack_channels(
     seen_urls = {str(ch.get("url") or "").strip().lower() for ch in channels}
     for path in observed_paths:
         low = path.lower().strip()
+        # The engagement root is already the target boundary. Re-adding it as
+        # an observed channel duplicates root exposure candidates and makes the
+        # Host lane prove the same target twice.
+        if low in {"/", ""}:
+            continue
         if not low or low in seen_urls:
             continue
         module = _observed_path_module(low)

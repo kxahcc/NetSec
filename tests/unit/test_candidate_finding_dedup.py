@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane.app_helpers import (  # noqa: E402
     _candidate_claim_identity,
+    _host_stage_attack_channels,
     _merge_candidate_findings,
 )
 from netsec_v2_contracts import (  # noqa: E402
@@ -30,6 +31,7 @@ from netsec_v2_contracts import (  # noqa: E402
     EvidenceStage,
     EvidenceType,
     TargetBinding,
+    WebSurface,
 )
 
 
@@ -99,6 +101,59 @@ def test_login_surface_and_auth_claim_merge_into_one_obligation() -> None:
         ),
     )
     assert len(merged) == 1
+
+
+def test_bare_host_and_full_url_for_the_same_endpoint_merge() -> None:
+    merged = _merge_candidate_findings(
+        (),
+        (
+            _finding(
+                "finding_bare_host",
+                url="127.0.0.1:9100",
+                param="",
+                category="exposed-config",
+            ),
+            _finding(
+                "finding_full_url",
+                url="http://127.0.0.1:9100/",
+                param="",
+                category="exposed-config",
+            ),
+        ),
+    )
+    assert len(merged) == 1
+
+
+def test_observed_root_does_not_duplicate_the_target_boundary() -> None:
+    from types import SimpleNamespace
+
+    host_run = SimpleNamespace(
+        engagement_id="eng-root",
+        run_id="host-root",
+        handoff=SimpleNamespace(
+            hypotheses=(
+                CandidateFinding(
+                    finding_id="root-exposure",
+                    title="Root exposure",
+                    category="exposed-config",
+                    url="http://127.0.0.1:9100/",
+                ),
+            ),
+            scope_snapshot=None,
+        ),
+    )
+    store = SimpleNamespace(
+        get_web_assessment=lambda engagement_id: SimpleNamespace(
+            web_surface=WebSurface(observed_paths=("/", "/admin/"))
+        )
+    )
+
+    channels = _host_stage_attack_channels(host_run, (), store=store)
+
+    assert [channel["url"] for channel in channels if channel["url"] in {"/", "http://127.0.0.1:9100/"}] == [
+        "http://127.0.0.1:9100/"
+    ]
+    assert any(channel["url"] == "/admin/" for channel in channels)
 
 
 def test_identity_ignores_the_generated_id_and_trailing_slash() -> None:
