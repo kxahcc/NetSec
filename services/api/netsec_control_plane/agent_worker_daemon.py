@@ -2085,6 +2085,10 @@ class AgentWorkerDaemon:
         demo_mode: bool = False,
     ) -> Any:
         try:
+            # The poll client intentionally has a short timeout.  A model/tool
+            # turn must use the runner's own long-budget client; sharing the
+            # poll client made a healthy final commit time out at 30 seconds
+            # and leave its lease active.
             return run_agent_worker_runner(
                 AgentWorkerRunnerConfig(
                     control_plane_url=self.config.control_plane_url,
@@ -2137,7 +2141,6 @@ class AgentWorkerDaemon:
                     max_context_assembly_retries=1,
                     reason="embedded product Agent worker daemon",
                 ),
-                client=client,
                 stop_requested=self._stop.is_set,
             )
         except Exception as exc:  # noqa: BLE001 - worker failures must be visible.

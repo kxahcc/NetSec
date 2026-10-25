@@ -18,6 +18,43 @@ class _RecordingClient:
         return {"task": {"task_id": "retry-1"}, "event": {}, "snapshot": {}}
 
 
+def test_worker_uses_its_own_long_http_client(monkeypatch) -> None:
+    """A model turn must not inherit the daemon poll client's short timeout."""
+
+    import netsec_control_plane.agent_worker_daemon as daemon_module
+
+    captured: dict[str, object] = {}
+
+    def fake_run(config, *, client=None, stop_requested=None):
+        captured["config"] = config
+        captured["client"] = client
+        captured["stop_requested"] = stop_requested
+        return {"ok": True}
+
+    monkeypatch.setattr(daemon_module, "run_agent_worker_runner", fake_run)
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000")
+    )
+
+    result = daemon._run_single_worker(
+        SimpleNamespace(),
+        engagement_id="eng-worker-http-budget",
+        runner_index=1,
+        max_tasks=1,
+        max_parallel=4,
+        max_turns=8,
+        max_total_turns=48,
+        host_run_id=None,
+        worker_kinds=(),
+        force_single_task=True,
+        demo_mode=False,
+    )
+
+    assert result == {"ok": True}
+    assert captured["client"] is None
+    assert captured["config"].http_timeout_seconds == daemon.config.http_timeout_seconds
+
+
 def test_daemon_watchdog_releases_overdue_run_agent_lease() -> None:
     # 1.3A watchdog: an overdue run agent is dropped from the active futures
     # and its lease is released back to ready so the next poll re-claims it.
@@ -915,7 +952,7 @@ def test_embedded_agent_worker_isolates_engagement_failures(monkeypatch) -> None
     attempted: list[str] = []
     heartbeat_modes: list[bool] = []
 
-    def fake_runner(config, *, client, stop_requested):
+    def fake_runner(config, *, client=None, stop_requested=None):
         del client, stop_requested
         attempted.append(config.engagement_id)
         heartbeat_modes.append(config.heartbeat_enabled)
@@ -977,7 +1014,7 @@ def test_embedded_worker_parallel_mode_runs_workers_concurrently(monkeypatch) ->
     config_path = _runtime_config_path(2, 2)
     threads: list[str] = []
 
-    def fake_runner(config, *, client, stop_requested):
+    def fake_runner(config, *, client=None, stop_requested=None):
         del config, client, stop_requested
         threads.append(threading.current_thread().name)
         time.sleep(0.05)
