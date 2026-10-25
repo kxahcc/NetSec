@@ -2040,6 +2040,42 @@ def test_host_node_execution_envelope_models_react_tool_loop_and_deferred_resour
     assert envelope.context_refs["state_refs"]["stale_or_superseded_tool_result_refs"] == ["toolenv-old"]
 
 
+def test_host_node_execution_envelope_carries_recorded_evidence_for_replay() -> None:
+    graph = build_host_pentest_graph_spec()
+    node = next(item for item in graph.nodes if item.node_id == "host_evidence_judge")
+    state = HostPentestStageState(
+        engagement_id="eng-host-evidence-context-1",
+        host_run_id="host-evidence-context-1",
+        target="http://target.test/",
+        evidence_refs=("ev-host-readback-1",),
+    )
+    artifact_uri = "artifacts/runs/host-evidence-context-1/evidence/readback.txt"
+    envelope = build_host_node_execution_envelope(
+        node=node,
+        state=state,
+        objective="Judge recorded evidence",
+        task_metadata={
+            "input_evidence_refs": ["ev-host-readback-1"],
+            "input_evidence_records": [
+                {
+                    "evidence_id": "ev-host-readback-1",
+                    "stage": "host_pentest",
+                    "evidence_type": "readback",
+                    "artifact_uri": artifact_uri,
+                    "artifact_hash": "sha256:test",
+                    "target_binding": {"asset_id": "asset-1", "run_id": "host-evidence-context-1"},
+                }
+            ],
+        },
+    )
+
+    assert envelope.context_refs["extra_context"]["input_evidence_refs"] == ["ev-host-readback-1"]
+    record = envelope.context_refs["extra_context"]["input_evidence_records"][0]
+    assert record["evidence_id"] == "ev-host-readback-1"
+    assert record["artifact_hash"] == "sha256:test"
+    assert any(intent.uri == artifact_uri for intent in envelope.resource_read_plan)
+
+
 def test_runtime_task_execution_envelope_covers_web_and_shared_workers() -> None:
     envelope = build_runtime_task_execution_envelope(
         task={
@@ -4152,6 +4188,17 @@ def test_host_stage_framework_run_releases_worker_node_without_projecting_placeh
         if task["host_run_id"] == run_id and task["metadata"].get("host_stage_node") == "host_context_bootstrap"
     )
     assert rematerialized_bootstrap["status"] == "ready"
+    rematerialized_run_agent = next(
+        task
+        for task in rematerialized.json()["snapshot"]["tasks"]
+        if task["host_run_id"] == run_id and task["metadata"].get("host_stage_run_agent")
+    )
+    assert "ev-eng-host-stage-run-1-web-1" in rematerialized_run_agent["metadata"]["input_evidence_refs"]
+    assert any(
+        row.get("evidence_id") == "ev-eng-host-stage-run-1-web-1"
+        and row.get("artifact_uri") == "runtime://web/ev-eng-host-stage-run-1-web-1.json"
+        for row in rematerialized_run_agent["metadata"]["input_evidence_records"]
+    )
 
     events = client.get("/engagements/eng-host-stage-run-1/events").json()["events"][event_count_before_start:]
     assert not any(

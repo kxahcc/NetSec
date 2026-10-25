@@ -158,6 +158,23 @@ def build_host_node_execution_envelope(
     metadata = task_metadata or {}
     node_id = node.node_id
     resource_refs = _strings(getattr(state, "tool_result_resource_refs", ()), limit=16)
+    input_evidence_records = tuple(
+        dict(item)
+        for item in _list(metadata.get("input_evidence_records"))[:8]
+        if isinstance(item, dict) and item.get("evidence_id")
+    )
+    resource_refs = list(
+        _dedupe(
+            (
+                *resource_refs,
+                *(
+                    str(item.get("artifact_uri") or "")
+                    for item in input_evidence_records
+                    if str(item.get("artifact_uri") or "").strip()
+                ),
+            )
+        )
+    )
     stale_refs = _stale_or_superseded_tool_refs(getattr(state, "metadata", {}) or {})
     response_contract = {
         "format": "json",
@@ -218,6 +235,7 @@ def build_host_node_execution_envelope(
             context_plan_summary=context_plan,
             framework_summary=framework_summary,
             task_metadata=metadata,
+            input_evidence_records=input_evidence_records,
             stale_refs=stale_refs,
             available_skill_catalog=available_skill_catalog,
             forced_skill_contents=forced_skill_contents,
@@ -1344,10 +1362,17 @@ def _context_refs(
     context_plan_summary: dict[str, Any],
     framework_summary: dict[str, Any],
     task_metadata: dict[str, Any],
+    input_evidence_records: tuple[dict[str, Any], ...],
     stale_refs: tuple[str, ...],
     available_skill_catalog: tuple[dict[str, Any], ...],
     forced_skill_contents: tuple[dict[str, Any], ...],
 ) -> dict[str, Any]:
+    input_evidence_refs = _strings(task_metadata.get("input_evidence_refs"), limit=24)
+    extra_context: dict[str, Any] = {}
+    if input_evidence_refs:
+        extra_context["input_evidence_refs"] = list(input_evidence_refs)
+    if input_evidence_records:
+        extra_context["input_evidence_records"] = [dict(item) for item in input_evidence_records]
     return {
         "scope": {
             "engagement_id": getattr(state, "engagement_id", ""),
@@ -1402,6 +1427,7 @@ def _context_refs(
                 "tool calls, and load referenced bundled resources through resource_read only as needed."
             ),
         },
+        "extra_context": extra_context,
         "framework_context_assembly": {
             "available": bool(framework_summary.get("available")),
             "assembly_fingerprint": framework_summary.get("assembly_fingerprint") or "",

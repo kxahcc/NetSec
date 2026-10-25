@@ -4358,17 +4358,10 @@ def _dispatch_passive_recon_worker(
         events=new_events,
     )
 
-def _runtime_task_input_evidence_context(
+def _input_evidence_context_from_refs(
     engagement_id: str,
-    task: AgentRuntimeTask, *, active_store,
+    input_ids: tuple[str, ...], *, active_store,
 ) -> dict[str, Any]:
-    input_ids = tuple(
-        _dedupe_preserve_order(
-            str(item).strip()
-            for item in task.metadata.get("input_evidence_refs", ())
-            if str(item).strip()
-        )
-    )[:24]
     if not input_ids:
         return {"input_evidence_refs": [], "input_evidence_records": []}
     assessment = active_store.get_web_assessment(engagement_id)
@@ -4391,12 +4384,6 @@ def _runtime_task_input_evidence_context(
                     "stage",
                     "evidence_type",
                     "artifact_uri",
-                    # ``EvidenceReference`` spells the digest ``artifact_hash``; asking for
-                    # ``content_hash`` produced a record with no digest at all, and the
-                    # replay reads a hashless record as "our record is not trustworthy" --
-                    # so a judgement resting on a perfectly good artifact was downgraded to
-                    # ``needs_evidence`` (measured on r22: the judge's two acceptances came
-                    # back ``record_missing`` and never confirmed).
                     "artifact_hash",
                     "observed_at",
                     "target_binding",
@@ -4407,6 +4394,23 @@ def _runtime_task_input_evidence_context(
         "input_evidence_refs": list(input_ids),
         "input_evidence_records": records,
     }
+
+def _runtime_task_input_evidence_context(
+    engagement_id: str,
+    task: AgentRuntimeTask, *, active_store,
+) -> dict[str, Any]:
+    input_ids = tuple(
+        _dedupe_preserve_order(
+            str(item).strip()
+            for item in task.metadata.get("input_evidence_refs", ())
+            if str(item).strip()
+        )
+    )[:24]
+    return _input_evidence_context_from_refs(
+        engagement_id,
+        input_ids,
+        active_store=active_store,
+    )
 
 def _build_evidence_material_index(engagement_id: str, *, active_store) -> dict[str, dict[str, str]]:
     """Map evidence ids to structured material from tool envelopes.
@@ -10350,6 +10354,14 @@ def _sync_host_stage_run_agent_after_graph(
         # An active lease means a worker currently owns the run agent;
         # a released lease (report done) must not block re-arming it.
         return None
+    input_evidence_context = _input_evidence_context_from_refs(
+        engagement_id,
+        _host_stage_recorded_evidence_ids(
+            engagement_id=engagement_id,
+            active_store=active_store,
+        ),
+        active_store=active_store,
+    )
     target_status = (
         "completed"
         if force_complete
@@ -10390,6 +10402,7 @@ def _sync_host_stage_run_agent_after_graph(
         "requires_explicit_host_runtime_start": _host_stage_requires_explicit_runtime_start(state),
         "graph_run_id": run_agent.graph_run_id or state.graph_run_id,
         "checkpoint_id": str(state.metadata.get("latest_checkpoint") or ""),
+        **input_evidence_context,
     }
     if (
         run_agent.status == target_status
@@ -13918,6 +13931,14 @@ def _materialize_host_stage_runtime_tasks(
     updated_events: list[AgentEvent] = []
     created_task_ids: list[str] = []
     reused_task_ids: list[str] = []
+    input_evidence_context = _input_evidence_context_from_refs(
+        engagement_id,
+        _host_stage_recorded_evidence_ids(
+            engagement_id=engagement_id,
+            active_store=runtime.active_store,
+        ),
+        active_store=runtime.active_store,
+    )
     if root_task is None or not root_task.metadata.get("host_stage_run_agent"):
         # 1.3A invariant: the persistent run-agent task is the only
         # claimable execution unit per Host run.  It must be created as a
@@ -13976,6 +13997,7 @@ def _materialize_host_stage_runtime_tasks(
                 "knowledge_refs": list(state.state.knowledge_refs),
                 "skill_refs": list(state.state.skill_refs),
                 "tool_result_envelope_refs": list(state.state.tool_result_envelope_refs[:24]),
+                **input_evidence_context,
                 "checkpoint_refs": list(state.state.checkpoint_refs[:12]),
                 "resume_plan_refs": list(state.state.resume_plan_refs[:12]),
                 "failure_attribution_refs": list(state.state.failure_attribution_refs[:12]),
@@ -14023,6 +14045,7 @@ def _materialize_host_stage_runtime_tasks(
             "requires_explicit_host_runtime_start": _host_stage_requires_explicit_runtime_start(state.state),
             "graph_run_id": root_task.graph_run_id or state.state.graph_run_id,
             "checkpoint_id": str(state.state.metadata.get("latest_checkpoint") or ""),
+            **input_evidence_context,
         }
         needs_sync = (
             root_task.status != run_agent_status
@@ -14061,9 +14084,10 @@ def _materialize_host_stage_runtime_tasks(
         include_completed=include_completed,
         include_terminal_nodes=include_terminal_nodes,
         reason=reason,
-        input_evidence_refs=_host_stage_recorded_evidence_ids(
-            engagement_id=engagement_id,
-            active_store=runtime.active_store,
+        input_evidence_refs=tuple(
+            str(item)
+            for item in (input_evidence_context.get("input_evidence_refs") or ())
+            if str(item).strip()
         ),
     ):
         existing_task = existing.get(str(spec.metadata.get("host_stage_dedupe_key") or ""))
