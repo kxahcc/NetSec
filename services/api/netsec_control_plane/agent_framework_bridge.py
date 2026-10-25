@@ -2809,6 +2809,46 @@ def _with_obligation_roles(
             from .obligations import is_surface_fact_class  # noqa: PLC0415
 
             class_obligation = not is_surface_fact_class(record.key.claim_class)
+            # A disposal lane that is already running is the proof for this class
+            # obligation.  Re-running the experiment or the lane-entry logic on every
+            # graph pass is the "phase 1 keeps being driven after the handoff" gap:
+            # the model gets asked the same question it already handed to the lane.
+            # This is the prove-side twin of verify's ``proof_in_flight`` guard.
+            if class_obligation:
+                active_runs = tuple(
+                    str(run.run_id)
+                    for run in store.list_host_runs(engagement_id)
+                    if str(
+                        getattr(getattr(run, "status", None), "value", None)
+                        or getattr(run, "status", "")
+                        or ""
+                    )
+                    not in {"succeeded", "failed", "cancelled"}
+                )
+                if active_runs:
+                    return AgentGraphServiceResult(
+                        node_id=str(getattr(call, "node_id", "") or ""),
+                        status="deferred",
+                        blockers=(),
+                        notes=(
+                            f"The disposal lane is already running for this target "
+                            f"({', '.join(active_runs[:3])}); the obligation "
+                            f"{record.obligation_id} closes when the judge records a verdict.",
+                        ),
+                        state_patch={
+                            "metadata": {
+                                "obligation_lane": {
+                                    "obligation_id": current_id,
+                                    "domain": record.key.domain,
+                                    "lane": plan["lane"],
+                                    "gap": "",
+                                    "node_id": "prove",
+                                    "host_run_ids": list(active_runs[:5]),
+                                    "in_flight": True,
+                                }
+                            }
+                        },
+                    )
             if not class_obligation:
                 # The model's own experiment comes first for a surface fact: it is the cheap,
                 # direct path to evidence ("try this request on this unit"), and the lane
