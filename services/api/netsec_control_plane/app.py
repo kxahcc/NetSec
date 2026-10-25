@@ -3548,6 +3548,15 @@ def _host_stage_state_from_langgraph_state(
     ):
         if field_name in graph_state:
             updates[field_name] = graph_state.get(field_name) or ""
+    if "attack_channels" in graph_state:
+        # A checkpoint created before the durable handoff projection was merged
+        # can carry an empty channel list.  The handoff is the authoritative
+        # floor: losing it makes the router believe there is nothing to validate
+        # and sends the run straight to the evidence judge.
+        updates["attack_channels"] = _dedupe_host_attack_channels(
+            getattr(base, "attack_channels", ()),
+            graph_state.get("attack_channels") or (),
+        )
     cumulative_ref_fields = (
         "service_finding_refs",
         "hypothesis_refs",
@@ -3597,6 +3606,23 @@ def _host_stage_state_from_langgraph_state(
         metadata["host_stage_visited_nodes"] = [str(item) for item in visited]
     updates["metadata"] = metadata
     return base.model_copy(update=updates)
+
+
+def _dedupe_host_attack_channels(*groups: Iterable[Any]) -> tuple[dict[str, Any], ...]:
+    """Merge channel dictionaries by their full structural identity."""
+
+    ordered: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for group in groups:
+        for item in group or ():
+            if not isinstance(item, dict):
+                continue
+            identity = json.dumps(item, ensure_ascii=False, sort_keys=True, default=str)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            ordered.append(dict(item))
+    return tuple(ordered)
 
 def _host_stage_status_from_worker_status(status: str) -> str:
     if status == "completed":
@@ -12949,7 +12975,13 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
                 status = str((result or {}).get("status") or "")
                 if status not in {"completed", "already_completed", "skipped_no_model"}:
                     print(f"[report-writer] direct run {engagement_id}: status={status}", flush=True)
-                    return
+                task_status = (
+                    "completed"
+                    if status in {"completed", "already_completed"}
+                    else "blocked"
+                    if status == "skipped_no_model"
+                    else "deferred"
+                )
                 try:
                     runtime.active_store.append_event(
                         engagement_id,
@@ -12958,9 +12990,15 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
                         payload={
                             "task_id": task_id,
                             "update": {
-                                "status": "completed",
+                                "status": task_status,
+                                "blockers": [
+                                    str(item)
+                                    for item in (result or {}).get("blockers", ())
+                                    if str(item)
+                                ],
+                                "next_action": str((result or {}).get("reason") or status),
                                 "metadata": {
-                                    "report_writer_completed": True,
+                                    "report_writer_completed": task_status == "completed",
                                     "report_writer_status": status,
                                 },
                             },
@@ -15970,6 +16008,47 @@ def _host_stage_report_recovery(
     )
 
 
+def _completed_host_nodes(event_dicts: list[dict[str, Any]]) -> set[str]:
+    """Host graph nodes with a completed durable execution record."""
+
+    return {
+        str(payload.get("node_id") or "")
+        for event in event_dicts
+        if str(event.get("event_type") or "")
+        in {"agent_runtime.host_stage_node_executed", "agent_framework.service_handler_executed"}
+        and isinstance(event.get("payload"), dict)
+        and str((event.get("payload") or {}).get("status") or "") == "completed"
+    }
+
+
+def _host_stage_owed_validation_node(
+    stage_state: Any,
+    *,
+    completed_nodes: set[str],
+) -> str:
+    """The first validation stage a channel-bearing Host run still owes.
+
+    This is a progression floor, not a tool choice: the model still decides how
+    to test inside the node.  It prevents report recovery from downgrading a run
+    before any validation node has executed.
+    """
+
+    if not getattr(stage_state, "attack_channels", None):
+        return ""
+    stages = (
+        ("web_existence_validation", "web_existence_refs"),
+        ("web_access_validation", "web_access_refs"),
+        ("l3_safe_validation", "l3_candidate_refs"),
+        ("poc_strategy_selection", "poc_strategy_refs"),
+    )
+    for node_id, refs_field in stages:
+        refs = getattr(stage_state, refs_field, None)
+        if refs:
+            continue
+        return "" if node_id in completed_nodes else node_id
+    return ""
+
+
 def _host_report_recovery_completion_gate(
     *,
     engagement_id: str,
@@ -16079,16 +16158,49 @@ def _host_report_recovery_completion_gate(
                 )[:20],
             },
         )
-    # Only explicit terminal/operator/repair-budget paths may report what they
-    # have. Ordinary evidence/coverage blockers must still pass completion.
-    terminal_bypass_tokens = {
+    # Runtime cancellation and an explicit operator rejection end the run; a
+    # repair-budget/coverage downgrade does not.  Those softer escapes used to
+    # skip validation entirely, then terminal closure cancelled the unvisited
+    # L1-L5 tasks and published a "succeeded" Host run with zero tests.
+    hard_terminal_bypass_tokens = {
         "host_runtime_failed",
         "host_runtime_cancelled",
         "operator_rejected_or_paused",
-        "repair_budget_exhausted",
     }
     if any(
-        any(token in str(blocker or "").lower() for token in terminal_bypass_tokens)
+        any(token in str(blocker or "").lower() for token in hard_terminal_bypass_tokens)
+        for blocker in (getattr(stage_state, "blockers", None) or ())
+    ):
+        return None
+    completed_nodes = _completed_host_nodes(event_dicts)
+    owed_validation_node = _host_stage_owed_validation_node(
+        stage_state,
+        completed_nodes=completed_nodes,
+    )
+    if owed_validation_node:
+        return emit(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            node_id=node_id,
+            actor_id=actor_id,
+            status="deferred",
+            summary=(
+                "Host report recovery cannot downgrade channels before the validation "
+                f"stage `{owed_validation_node}` has run."
+            ),
+            next_action=f"run_{owed_validation_node}",
+            blockers=(f"{owed_validation_node}_not_executed",),
+            evidence_refs=stage_state.evidence_refs,
+            metrics=context_summary,
+            metadata={
+                "failure_category": "validation_stage_missing",
+                "owed_validation_node": owed_validation_node,
+            },
+        )
+    # After the required validation stages have actually run, an exhausted repair
+    # budget may publish an honest downgraded result.
+    if any(
+        any(token in str(blocker or "").lower() for token in {"repair_budget_exhausted", "coverage_downgraded"})
         for blocker in (getattr(stage_state, "blockers", None) or ())
     ):
         return None

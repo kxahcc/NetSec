@@ -463,6 +463,32 @@ def test_finished_engagement_keeps_its_pause_and_still_gets_its_report():
     )
 
 
+def test_report_writer_queued_is_not_treated_as_completion():
+    """``queued`` means the background writer launched, not that a report exists."""
+
+    from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
+        AgentWorkerDaemon,
+        AgentWorkerDaemonConfig,
+    )
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane"))
+    client = _PausedPoolClient(paused=False)
+
+    daemon._dispatch_report_writer_task(
+        client,
+        engagement_id="eng-report-queued",
+        task={"task_id": "task.report.writer.eng-report-queued"},
+    )
+
+    enqueue_posts = [
+        (path, payload)
+        for path, payload in client.posts
+        if path.endswith("/report-writer:enqueue")
+    ]
+    assert len(enqueue_posts) == 1
+    assert not any(":update" in path for path, _payload in client.posts)
+
+
 def test_active_engagement_keeps_its_worker_pool_pause():
     """运行中的暂停必须被尊重，不能被终态逻辑误清除。"""
     from netsec_control_plane.agent_worker_daemon import (  # noqa: E402

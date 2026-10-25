@@ -36,7 +36,8 @@ def test_web_surface_tools_use_correct_json_flags() -> None:
     # (``*session_args``), so assert the machine-readable output contract rather
     # than an exact tuple.
     assert 'argv=("katana", "-u", url, "-jsonl", "-silent"' in web_surface
-    assert 'argv=("naabu", "-host", host, "-json", "-silent", "-top-ports", "100")' in web_surface
+    assert 'naabu_ports = ("-port", str(exact_port)) if exact_port else ("-top-ports", "100")' in web_surface
+    assert 'nmap_ports = ("-p", str(exact_port)) if exact_port else ("--top-ports", "100")' in web_surface
     assert 'argv=("tlsx", "-json", "-silent")' in web_surface
 
 

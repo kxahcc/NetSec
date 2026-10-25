@@ -189,6 +189,31 @@ def test_cdncheck_and_katana_commands_use_jsonl_flag() -> None:
     assert "-json" not in katana.argv
 
 
+def test_exact_url_scope_does_not_scan_other_host_ports() -> None:
+    """A URL target authorizes its own endpoint, not the host's whole surface."""
+
+    asset = approved_asset(AssetType.URL, "http://127.0.0.1:9100/")
+    profile = WebSurfaceProbeProfile(
+        dry_run=True,
+        include_httpx=False,
+        include_tlsx=True,
+        include_wafw00f=False,
+        include_cdncheck=True,
+        include_naabu=True,
+        include_nmap=True,
+    )
+    commands = tuple(_commands_for_asset(asset, "http://127.0.0.1:9100/", profile=profile))
+    tool_names = {command.tool_name for command in commands}
+
+    assert tool_names == {"naabu", "nmap"}
+    naabu = next(command for command in commands if command.tool_name == "naabu")
+    nmap = next(command for command in commands if command.tool_name == "nmap")
+    assert naabu.argv[naabu.argv.index("-port") + 1] == "9100"
+    assert "-top-ports" not in naabu.argv
+    assert nmap.argv[nmap.argv.index("-p") + 1] == "9100"
+    assert "--top-ports" not in nmap.argv
+
+
 def test_httpx_parser_generates_baseline_findings_without_lab_profile() -> None:
     parsed = parse_httpx_jsonl(
         "\n".join(

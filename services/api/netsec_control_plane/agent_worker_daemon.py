@@ -1510,7 +1510,12 @@ class AgentWorkerDaemon:
             )
             return
         status = str((result or {}).get("status") or "")
-        if status in {"queued", "completed", "already_completed", "skipped_no_model"}:
+        # ``queued`` only means a background writer was launched. Treating it as
+        # completion made a deferred/blocked writer disappear from the board
+        # while no report body was persisted.
+        if status == "queued":
+            return
+        if status in {"completed", "already_completed"}:
             try:
                 client.post_json(
                     f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/tasks/{quote(task_id, safe='')}:update",
@@ -1528,6 +1533,27 @@ class AgentWorkerDaemon:
                     f"[daemon] report-writer mark-complete {task_id}: {type(exc).__name__}: {exc}",
                     flush=True,
                 )
+            return
+        if status == "skipped_no_model":
+            try:
+                client.post_json(
+                    f"/engagements/{quote(engagement_id, safe='')}/agent-runtime/tasks/{quote(task_id, safe='')}:update",
+                    {
+                        "actor_id": "embedded_agent_worker",
+                        "status": "blocked",
+                        "blockers": ["report_writer_model_unavailable"],
+                        "metadata": {
+                            "report_writer_completed": False,
+                            "report_writer_status": status,
+                        },
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001
+                print(
+                    f"[daemon] report-writer mark-blocked {task_id}: {type(exc).__name__}: {exc}",
+                    flush=True,
+                )
+            return
         else:
             print(f"[daemon] report-writer {engagement_id}: status={status}", flush=True)
 

@@ -1771,6 +1771,7 @@ def _commands_for_asset(
     session_args = _session_header_args(profile)
     urls = _candidate_urls(target)
     host = _host_for_tools(target)
+    exact_port = _exact_target_port(asset, target)
     if profile.include_httpx and _tool_enabled("httpx", selected):
         dit_model = Path.home() / ".dit" / "model.json"
         tech_detect = bool(profile.httpx_tech_detect and dit_model.is_file())
@@ -1799,7 +1800,12 @@ def _commands_for_asset(
     # No fixed-path index probing: an index root is recognised from the response
     # shape (`looks_like_directory_index`) wherever the crawl happens to reach
     # it, so the same code works on a target whose modules live under any name.
-    if profile.include_tlsx and host and _tool_enabled("tlsx", selected):
+    if (
+        profile.include_tlsx
+        and host
+        and _tool_enabled("tlsx", selected)
+        and exact_port in {None, 443}
+    ):
         yield WebSurfaceProbeCommand(
             tool_name="tlsx",
             asset_id=asset.asset_id,
@@ -1815,7 +1821,12 @@ def _commands_for_asset(
                 argv=("wafw00f", url, "-o", "-", "-f", "json"),
                 evidence_hint=f"web-surface://{asset.asset_id}/wafw00f/{url}",
             )
-    if profile.include_cdncheck and host and _tool_enabled("cdncheck", selected):
+    if (
+        profile.include_cdncheck
+        and host
+        and _tool_enabled("cdncheck", selected)
+        and exact_port in {None, 80, 443}
+    ):
         yield WebSurfaceProbeCommand(
             tool_name="cdncheck",
             asset_id=asset.asset_id,
@@ -1823,17 +1834,19 @@ def _commands_for_asset(
             evidence_hint=f"web-surface://{asset.asset_id}/cdncheck/{host}",
         )
     if profile.include_naabu and host and _tool_enabled("naabu", selected):
+        naabu_ports = ("-port", str(exact_port)) if exact_port else ("-top-ports", "100")
         yield WebSurfaceProbeCommand(
             tool_name="naabu",
             asset_id=asset.asset_id,
-            argv=("naabu", "-host", host, "-json", "-silent", "-top-ports", "100"),
+            argv=("naabu", "-host", host, "-json", "-silent", *naabu_ports),
             evidence_hint=f"web-surface://{asset.asset_id}/naabu/{host}",
         )
     if profile.include_nmap and host and _tool_enabled("nmap", selected):
+        nmap_ports = ("-p", str(exact_port)) if exact_port else ("--top-ports", "100")
         yield WebSurfaceProbeCommand(
             tool_name="nmap",
             asset_id=asset.asset_id,
-            argv=("nmap", "-Pn", "-sV", "--version-light", "--top-ports", "100", "-oX", "-", host),
+            argv=("nmap", "-Pn", "-sV", "--version-light", *nmap_ports, "-oX", "-", host),
             evidence_hint=f"web-surface://{asset.asset_id}/nmap/{host}",
         )
     if profile.include_katana and _tool_enabled("katana", selected):
@@ -2066,6 +2079,34 @@ def _host_for_tools(target: str) -> str | None:
     if _looks_like_url(target):
         return urlsplit(target).hostname
     return target
+
+
+def _exact_target_port(asset: Asset, target: str) -> int | None:
+    """The only port an exact URL/service asset authorizes.
+
+    A domain or IP scope may legitimately map a bounded top-port set.  An exact
+    URL or service target does not: scanning its host for other ports reaches
+    infrastructure the operator never approved.
+    """
+
+    if asset.asset_type is AssetType.URL:
+        if not _looks_like_url(target):
+            return None
+        parsed = urlsplit(target)
+        if parsed.port:
+            return int(parsed.port)
+        if parsed.scheme == "https":
+            return 443
+        if parsed.scheme == "http":
+            return 80
+        return None
+    if asset.asset_type is AssetType.SERVICE:
+        text = str(target or "").split("/", 1)[0]
+        if ":" in text and text.count(":") == 1:
+            host, port = text.rsplit(":", 1)
+            if host and port.isdigit():
+                return int(port)
+    return None
 
 
 def _looks_like_url(value: str) -> bool:

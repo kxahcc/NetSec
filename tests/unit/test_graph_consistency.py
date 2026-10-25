@@ -309,11 +309,17 @@ def test_host_routes_do_not_advance_waiting_worker_or_deferred():
     assert _route_after_bootstrap({"status": "completed", "attack_channels": [{"channel_type": "web"}]}) == "web_attack_channels_present"
 
 
-def test_web_channel_review_requires_model_work_orders():
+def test_web_channel_review_routes_handed_off_channels_to_validation():
     from netsec_agent_framework.host_stage_graph import _route_after_web_channel_review
 
     assert _route_after_web_channel_review({"work_order_refs": ["wo:1"]}) == "work_orders_ready"
-    assert _route_after_web_channel_review({"attack_channels": [{"channel_type": "sqli"}]}) == "no_work_orders"
+    assert (
+        _route_after_web_channel_review(
+            {"attack_channels": [{"channel_type": "sqli"}], "work_order_refs": []}
+        )
+        == "work_orders_ready"
+    )
+    assert _route_after_web_channel_review({"attack_channels": [], "work_order_refs": []}) == "no_work_orders"
 
 
 def test_l2_route_uses_repair_edge_when_hypotheses_missing():

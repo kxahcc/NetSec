@@ -122,6 +122,16 @@ def _draft(client: TestClient, engagement_id: str) -> dict:
     return response.json()
 
 
+def test_direct_report_writer_task_keeps_deferred_visible() -> None:
+    """A completion-gate deferral must stay on the task board, not vanish."""
+
+    source = (ROOT / "services" / "api" / "netsec_control_plane" / "app.py").read_text(
+        encoding="utf-8"
+    )
+    assert '"deferred"' in source
+    assert '"report_writer_completed": task_status == "completed"' in source
+
+
 @pytest.mark.allow_model_provider
 def test_the_writer_is_asked_again_before_the_platform_gives_up(tmp_path, monkeypatch) -> None:
     """A failed writer call must be retried -- with the same facts -- not replaced by prose."""

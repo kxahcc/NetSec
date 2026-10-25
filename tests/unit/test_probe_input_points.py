@@ -61,6 +61,28 @@ def test_listing_pages_without_forms_only_yield_query_params() -> None:
     assert [(item.location, item.name) for item in points] == [("query", "page")]
 
 
+def test_scanner_json_metadata_is_not_an_application_input() -> None:
+    """A tool's own JSON report is not a request body the target accepts.
+
+    Measured on eng_phase1e_final_20261025: httpx's stdout fields such as
+    ``content_length``, ``lines`` and ``knowledgebase.pHash`` were flattened
+    into 46 fake ``body_json`` obligations.  Those are scanner metadata, not
+    application inputs, and they inflated every class-coverage gap.
+    """
+
+    probe_run = _ProbeRun(
+        results=(
+            _Result(
+                ("httpx", "-json", "http://h/"),
+                '[{"url":"http://h/","content_length":12,"lines":3,"knowledgebase":{"PageType":"login"}}]',
+            ),
+        ),
+        urls=("http://h/",),
+    )
+
+    assert _derive_probe_input_points(probe_run) == ()
+
+
 def test_recorded_points_are_bounded_and_unique() -> None:
     html = "<form method='post'>" + "".join(
         f"<input name='f{index}'>" for index in range(MAX_RECORDED_INPUT_POINTS + 50)
