@@ -103,7 +103,15 @@ nohup python -m netsec_control_plane --host 127.0.0.1 --port 8000 \
   > /tmp/netsec-control.log 2>&1 &
 echo $! > /tmp/netsec-control.pid
 sleep 22
-curl -fsS -m 5 http://127.0.0.1:8000/health | head -c 100
+for _ in $(seq 1 60); do
+  curl -fsS -m 2 http://127.0.0.1:8000/health >/dev/null 2>&1 && break
+  sleep 1
+done
+if ! curl -fsS -m 5 http://127.0.0.1:8000/health; then
+  echo
+  echo "control plane did not become healthy within the startup window" >&2
+  exit 5
+fi
 echo
 # A capability that failed to bind is a fact the deploy has to state, not something the
 # operator discovers when a blind-XSS confirmation never arrives.
