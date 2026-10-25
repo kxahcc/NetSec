@@ -9348,6 +9348,72 @@ def test_l2_retry_correction_names_each_uncovered_channel() -> None:
     assert "source_usage" in plan["correction"]
 
 
+def test_l2_requires_handoff_channels_not_derived_workbench_channels() -> None:
+    from netsec_control_plane.agent_worker_runner import _declares_source_usage
+    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+
+    envelope = {
+        "node_id": "l2_hypothesis_generation",
+        "node_phase": "l2_hypothesis_generation",
+        "response_language": "en-US",
+        "context_refs": {
+            "attack_channels": [
+                {
+                    "finding_id": "finding-base",
+                    "source": "stage1_handoff",
+                    "url": "http://target.test/login",
+                    "category": "login-interface",
+                },
+                {
+                    "finding_id": "derived-work-order",
+                    "source": "l2_work_order",
+                    "url": "http://target.test/login",
+                    "category": "weak_authentication",
+                },
+                {
+                    "finding_id": "candidate:l3",
+                    "source": "l3_candidate",
+                    "url": "",
+                    "category": "other",
+                },
+            ]
+        },
+    }
+    task = {"task_id": "task-l2", "agent_role": "host_pentest", "worker_kind": "host_pentest"}
+    normalized = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "L2 plan",
+            "hypothesis_refs": ["hypothesis:default-credentials"],
+            "work_order_refs": ["work-order:login"],
+            "work_orders": [
+                {
+                    "id": "work-order:login",
+                    "channel_finding_id": "finding-base",
+                    "objective": "Validate the login channel",
+                    "validation_strategy": "web_login_form with a bounded credential pair",
+                }
+            ],
+            "source_usage": [
+                {
+                    "claim_id": "default-credentials",
+                    "sources": ["skill"],
+                    "query": "DVWA default credentials",
+                    "outcome": "The skill identified admin/password as the lab default.",
+                }
+            ],
+        },
+        message={"role": "assistant", "content": "L2 plan"},
+        envelope=envelope,
+        task=task,
+    )
+
+    blockers = [str(item) for item in ((normalized.get("failure_attribution") or {}).get("blockers") or ())]
+    assert "host_l2_channels_uncovered" not in blockers
+    assert normalized["metadata"]["source_usage"][0]["claim_id"] == "default-credentials"
+    assert _declares_source_usage(normalized) is True
+
+
 def test_web_verdict_minimum_effort_and_mode_change_request_are_enforced() -> None:
     from netsec_control_plane.agent_worker_runner import _normalize_final_agent_response
 

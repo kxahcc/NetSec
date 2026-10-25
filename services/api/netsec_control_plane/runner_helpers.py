@@ -5407,6 +5407,16 @@ def _normalize_node_contract(
 
     if node_id == "l2_hypothesis_generation" and state.status == "completed":
         channels = _envelope_attack_channels(envelope)
+        # L2 owes work orders for the channels handed into the Host lane.
+        # Derived L2 work orders and L3 candidates are later-stage workbench
+        # inputs, not new L2 obligations; requiring them here created duplicate
+        # identities for the same surface and made a correct plan look partial.
+        channels = tuple(
+            channel
+            for channel in channels
+            if str(channel.get("source") or "").strip().lower()
+            not in {"l2_work_order", "l3_candidate"}
+        )
         if channels:
             work_orders = list(parsed.get("work_orders")) if isinstance(parsed.get("work_orders"), list) else []
             missing_channels = _uncovered_attack_channels(channels, work_orders)
@@ -6121,6 +6131,14 @@ def _normalize_final_agent_response(
         "agent_final_node_id": node_id,
         "learned_payloads": list(structured_refs.get("learned_payloads") or ()),
     }
+    source_usage = parsed.get("source_usage")
+    if not isinstance(source_usage, list) and isinstance(parsed.get("metadata"), dict):
+        source_usage = parsed["metadata"].get("source_usage")
+    if isinstance(source_usage, list):
+        # The output contract asks for source attribution, so a valid model
+        # declaration must survive normalization.  Dropping it here made the
+        # runner re-ask for a field the model had already emitted.
+        metadata["source_usage"] = redact_secrets(source_usage)
     # Persist any structured case results the model returns, regardless of the
     # worker kind.  The main agent may produce discoveries, findings and a web
     # assessment in one comprehensive response; those candidates feed the asset
