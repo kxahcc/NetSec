@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "services" / "knowledge-service"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
+    _engagement_pool_allows_polling,
     _is_real_ready_task,
     plan_worker_submissions,
 )
@@ -67,6 +68,40 @@ def test_idle_daemon_reports_free_slots_from_capacity(tmp_path):
 
     assert daemon._state_value("free_slots") == 4
     assert daemon._in_flight_worker_count() == 0
+
+
+def test_disabled_or_paused_pool_without_running_host_is_not_poll_demand():
+    """Old stage2_handoff rows must not delay live work when their pool is off."""
+
+    assert not _engagement_pool_allows_polling(
+        {
+            "current_phase": "stage2_handoff",
+            "metrics": {"running_host_run_count": 0},
+            "worker_pool": {"enabled": False, "paused": True},
+        }
+    )
+    assert not _engagement_pool_allows_polling(
+        {
+            "current_phase": "stage2_handoff",
+            "metrics": {"running_host_run_count": 0},
+            "worker_pool": {"enabled": True, "paused": True},
+        }
+    )
+    # A running Host run still needs lease hygiene and watchdog attention.
+    assert _engagement_pool_allows_polling(
+        {
+            "current_phase": "host_pentest_running",
+            "metrics": {"running_host_run_count": 1},
+            "worker_pool": {"enabled": True, "paused": True},
+        }
+    )
+    assert _engagement_pool_allows_polling(
+        {
+            "current_phase": "stage2_handoff",
+            "metrics": {"running_host_run_count": 0},
+            "worker_pool": {"enabled": True, "paused": False},
+        }
+    )
 
 
 def test_budget_exhaustion_pauses_pool_once():

@@ -100,6 +100,24 @@ def _is_projection_row(row: dict[str, Any]) -> bool:
     return str(metadata.get("execution_owner") or "").strip().lower() == "projection_only"
 
 
+def _engagement_pool_allows_polling(row: dict[str, Any]) -> bool:
+    """Whether a row's pool switch permits daemon demand.
+
+    A disabled or paused pool with no running Host run is intentionally idle.
+    Old projects whose phase still reads ``stage2_handoff`` must not consume a
+    daemon poll slot (and delay live work) when their pool is off.
+    """
+
+    pool = row.get("worker_pool")
+    if not isinstance(pool, dict):
+        return True
+    pool_active = bool(pool.get("enabled", True)) and not bool(pool.get("paused", False))
+    if pool_active:
+        return True
+    metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
+    return safe_int(metrics.get("running_host_run_count"), default=0) > 0
+
+
 def _rows_of(value: Any) -> list[dict[str, Any]]:
     """Task rows from whatever sequence the caller actually holds.
 
@@ -595,6 +613,8 @@ class AgentWorkerDaemon:
             metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
             running = int(metrics.get("running_host_run_count") or 0)
             phase = str(row.get("current_phase") or "")
+            if not _engagement_pool_allows_polling(row):
+                return False
             if running > 0:
                 return True
             if phase in _ACTIVE_PHASES:
