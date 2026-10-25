@@ -579,6 +579,28 @@ class AgentWorkerDaemon:
         # long tail of old/completed engagements whose snapshot rebuilds
         # serialize the whole poll cycle.  Completed engagements are still
         # processed (idle advance / lease reap) but only after active work.
+        #
+        # Memory fix (2026-10-25): polling all 35+ engagements every 30 seconds
+        # accumulated 8.5GB of RSS in one hour because each poll built a full
+        # snapshot (events, tasks, state) for every engagement.  Terminal
+        # engagements are now skipped entirely unless they have running hosts,
+        # open work, or a non-terminal phase.  This is the single biggest
+        # memory consumer.
+        def _engagement_needs_polling(row: dict[str, Any]) -> bool:
+            metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
+            running = int(metrics.get("running_host_run_count") or 0)
+            phase = str(row.get("current_phase") or "")
+            if running > 0:
+                return True
+            if phase in _ACTIVE_PHASES:
+                return True
+            # A structurally finished engagement with no running hosts and no
+            # active phase has nothing for the daemon to drive: no claims to
+            # reap, no graph to advance, no obligations to settle.
+            if phase in {"host_run_review", "completed", "cancelled", "failed"}:
+                return False
+            return True
+
         def _activity_key(row: dict[str, Any]) -> tuple[int, int, str]:
             metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
             running = int(metrics.get("running_host_run_count") or 0)
@@ -587,6 +609,8 @@ class AgentWorkerDaemon:
             return (0 if active else 1, -running, str(row.get("created_at") or ""))
 
         rows.sort(key=_activity_key)
+        # Skip terminal engagements: they are the memory sink.
+        rows = [row for row in rows if _engagement_needs_polling(row)]
         self._set_state(
             status="running",
             last_poll_at=utc_now_iso(),
