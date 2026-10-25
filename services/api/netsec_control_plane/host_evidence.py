@@ -228,6 +228,17 @@ def collect_host_evidence_refs(events: tuple[AgentEvent, ...]) -> tuple[Evidence
             for ref in record.evidence_refs
             if ref.stage is EvidenceStage.HOST_PENTEST and not _is_checkpoint_projection(ref)
         )
+    # Tool-result envelopes are durable attempt evidence even before a terminal
+    # Host evidence sync has been written. Reading only ``event.evidence_refs``
+    # made a judge cite a signed envelope reference and then see ``record_missing``
+    # because the nested envelope evidence had not yet been projected onto the
+    # event itself.
+    for envelope in _tool_result_envelopes(events):
+        refs.extend(
+            ref
+            for ref in envelope.evidence_refs
+            if ref.stage is EvidenceStage.HOST_PENTEST and not _is_checkpoint_projection(ref)
+        )
     return _sort_evidence_refs(refs)
 
 
