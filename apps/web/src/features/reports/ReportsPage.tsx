@@ -180,9 +180,6 @@ function ResultsReportTab({
 }) {
   const effectiveScope: "mission" | "engagement" = reportScope === "engagement" || !missionId ? "engagement" : "mission";
   const [selected, setSelected] = useState<ReportResponse | null>(null);
-  // F57: the readings come from the live view, never from the persisted snapshot
-  // that backs the prose.  The panel labels which one it is showing.
-  const [liveMetrics, setLiveMetrics] = useState<Record<string, string | number | boolean> | null>(null);
   const target = effectiveScope === "engagement" ? engagementId : missionId;
   const latestReportKey = effectiveScope === "engagement"
     ? netsecQueryKeys.engagement.report(engagementId, responseLanguage)
@@ -216,22 +213,20 @@ function ResultsReportTab({
             kind: "results",
           })
     ) as Promise<ReportResponse>,
-    enabled: Boolean(target),
+    enabled: Boolean(target) && latestQuery.data?.lifecycle_status !== "live_summary",
     staleTime: 30_000,
   });
   useEffect(() => {
-    setLiveMetrics(
-      liveQuery.data?.metrics
-        ? (liveQuery.data.metrics as Record<string, string | number | boolean>)
-        : null,
-    );
-  }, [liveQuery.data]);
-  useEffect(() => {
     setSelected(null);
   }, [effectiveScope, engagementId, missionId, conversationId, responseLanguage]);
+  // F57: readings come from the live view. When no persisted revision exists,
+  // ``latest`` *is`` the live summary, so the tab does not issue a second
+  // report build merely to read the same metrics.
+  const liveMetrics = latestQuery.data?.lifecycle_status === "live_summary"
+    ? (latestQuery.data.metrics as Record<string, string | number | boolean> | undefined) || null
+    : (liveQuery.data?.metrics as Record<string, string | number | boolean> | undefined) || null;
   // F56: readings are still shown when the model has not written prose. The
-  // latest query is shared with the console-level report query, so this tab no
-  // longer rebuilds the same report twice on first paint.
+  // latest query is shared with the console-level report query.
   const report = selected || latestQuery.data || null;
   return (
     <div className="report-tab-grid">
