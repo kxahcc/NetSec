@@ -243,6 +243,13 @@ def test_run_analytics_reports_cost_and_components_by_host_node() -> None:
     assert bootstrap["framework_or_wait_ms"] == 2700
     assert bootstrap["retry_turn_count"] == 0
     assert bootstrap["tools"] == [{"tool_id": "curl_http_probe", "call_count": 1}]
+    assert len(bootstrap["executions"]) == 1
+    execution = bootstrap["executions"][0]
+    assert execution["execution_id"] == "exec-bootstrap"
+    assert execution["terminal_status"] == "completed"
+    assert execution["cache_hit_rate"] == 0.6
+    assert execution["framework_or_wait_ms"] == 2700
+    assert execution["end_to_end_ms"] == 4000
 
     l2 = nodes["l2_hypothesis_generation"]
     assert l2["model_call_count"] == 1

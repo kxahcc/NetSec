@@ -16333,6 +16333,7 @@ def _analytics_by_host_node(events: tuple[AgentEvent, ...]) -> list[dict[str, An
                 "last_event_at": None,
                 "providers": {},
                 "tools": {},
+                "executions": [],
                 "terminal_status": "",
             },
         )
@@ -16343,6 +16344,46 @@ def _analytics_by_host_node(events: tuple[AgentEvent, ...]) -> list[dict[str, An
             span_ms = max(0, int((last_at - first_at).total_seconds() * 1000))
         tool_wall_ms = sum(int(value or 0) for value in entry["tool_wall_by_turn"].values())
         framework_ms = max(0, span_ms - int(entry["model_duration_ms"] or 0) - tool_wall_ms)
+        entry_terminal_status = ""
+        for turn in entry["turn_statuses"]:
+            if turn.get("created_at") is not None:
+                entry_terminal_status = str(turn.get("status") or "")
+        execution_cached = int(entry["cached_prompt_tokens"] or 0)
+        execution_uncached = int(entry["uncached_prompt_tokens"] or 0)
+        row["executions"].append(
+            {
+                "execution_id": execution_id,
+                "turn_count": len(entry["turn_statuses"]),
+                "terminal_status": entry_terminal_status,
+                "model_call_count": int(entry["model_calls"] or 0),
+                "prompt_tokens": int(entry["prompt_tokens"] or 0),
+                "completion_tokens": int(entry["completion_tokens"] or 0),
+                "total_tokens": int(entry["prompt_tokens"] or 0) + int(entry["completion_tokens"] or 0),
+                "cached_prompt_tokens": execution_cached,
+                "uncached_prompt_tokens": execution_uncached,
+                "cache_hit_rate": (
+                    round(execution_cached / (execution_cached + execution_uncached), 4)
+                    if execution_cached + execution_uncached
+                    else 0.0
+                ),
+                "model_duration_ms": int(entry["model_duration_ms"] or 0),
+                "tool_call_count": int(entry["tool_calls"] or 0),
+                "tool_duration_ms": int(entry["tool_duration_ms"] or 0),
+                "tool_wall_ms": tool_wall_ms,
+                "framework_or_wait_ms": framework_ms,
+                "end_to_end_ms": span_ms,
+                "first_event_at": first_at,
+                "last_event_at": last_at,
+                "providers": [
+                    {"route": route, "model_call_count": count}
+                    for route, count in sorted(entry["providers"].items(), key=lambda item: (-int(item[1]), str(item[0])))
+                ],
+                "tools": [
+                    {"tool_id": tool_id, "call_count": count}
+                    for tool_id, count in sorted(entry["tool_counts"].items(), key=lambda item: (-int(item[1]), str(item[0])))
+                ],
+            }
+        )
 
         row["execution_count"] += 1
         row["turn_count"] += len(entry["turn_statuses"])
