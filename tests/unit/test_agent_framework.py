@@ -5,10 +5,12 @@ import pytest
 pytestmark = pytest.mark.slow
 
 import json
+import hashlib
 import sys
 from types import SimpleNamespace
 from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -4556,6 +4558,8 @@ def test_host_l4_action_request_approval_releases_worker_owned_l4_node(
         if task["host_run_id"] == run_id and task["metadata"].get("host_stage_run_agent")
     )
     assert run_agent["status"] == "ready"
+    assert run_agent["lease"]["status"] == "released"
+    assert run_agent["metadata"]["host_stage_node"] == "l1_service_recheck"
     assert run_agent["metadata"]["host_stage_node"] == "l4_control_validation"
 
     # The production Agent Worker commits consumable tool-loop progress for
@@ -5596,8 +5600,141 @@ def test_run_agent_ready_after_node_report_releases_lease(tmp_path: Path) -> Non
     # same bootstrap node forever - so the run agent must be re-armed to the
     # next proof-loop node.
     assert run_agent["status"] == "ready"
-    assert run_agent["lease"]["status"] == "released"
-    assert run_agent["metadata"]["host_stage_node"] == "l1_service_recheck"
+
+
+def test_evidence_judge_accepts_bound_input_evidence_records() -> None:
+    """Input evidence is valid observation material, not a fabricated citation."""
+
+    store = InMemoryControlPlaneStore()
+    engagement_id = "eng-judge-input-evidence-1"
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id=engagement_id, root_domains=("example.test",))
+    )
+
+    artifact_dir = ROOT / "artifacts" / "test-temp" / "judge-input-evidence"
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    artifact_rel = f"artifacts/test-temp/judge-input-evidence/{uuid4().hex}.json"
+    artifact_path = ROOT / artifact_rel
+    artifact_text = '{"status":"success","url":"http://example.test/login"}'
+    artifact_path.write_text(artifact_text, encoding="utf-8")
+    evidence_id = "ev-judge-input-evidence-1"
+    missing_evidence_id = "ev-judge-input-evidence-missing-1"
+    evidence_ref = EvidenceReference(
+        evidence_id=evidence_id,
+        stage=EvidenceStage.WEB_ASSET,
+        target_binding=TargetBinding(asset_id="asset-url-1", url="http://example.test/"),
+        artifact_uri=artifact_rel,
+        artifact_hash="sha256:" + hashlib.sha256(artifact_text.encode("utf-8")).hexdigest(),
+        evidence_type=EvidenceType.RAW_OUTPUT,
+        observed_at=datetime.now(timezone.utc),
+    )
+    store.record_web_assessment(
+        engagement_id,
+        web_surface=WebSurface(),
+        evidence_refs=(evidence_ref,),
+        actor="web_asset_agent",
+    )
+
+    client = TestClient(create_app(store=store))
+    try:
+        created = client.post(
+            f"/engagements/{engagement_id}/agent-runtime/tasks",
+            json={
+                "agent_role": "evidence_judge",
+                "worker_kind": "evidence_judge",
+                "status": "ready",
+                "title": "Judge bound input evidence",
+                "objective": "Judge the task-bound observation without target-facing execution.",
+                "phase": "evidence_judge",
+                "priority": 100,
+                "actor_id": "operator",
+                "metadata": {"input_evidence_refs": [evidence_id, missing_evidence_id]},
+            },
+        )
+        assert created.status_code == 200, created.text
+        task = created.json()["task"]
+
+        claim = client.post(
+            f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+            json={
+                "agent_role": "evidence_judge",
+                "worker_kind": "evidence_judge",
+                "execution_owner": "agent_worker",
+                "actor_id": "agent_worker",
+                "worker_id": "w-judge-input",
+                "holder_id": "h-judge-input",
+                "ttl_seconds": 900,
+                "include_planned": True,
+            },
+        )
+        assert claim.status_code == 200, claim.text
+        assert claim.json()["claimed"] is True
+        lease = claim.json()["task"]["lease"]
+
+        turn = client.post(
+            f"/engagements/{engagement_id}/agent-runtime/tasks/{task['task_id']}/tool-loop:turn",
+            json={
+                "actor_id": "agent_worker",
+                "execution_id": "judge-input-exec",
+                "turn_index": 1,
+                "llm_message": {"role": "assistant", "content": "observation accepted"},
+                "thought_summary": "observation accepted",
+                "chosen_action": "none",
+                "tool_calls": [],
+                "tool_result_envelopes": [],
+                "evidence_refs": [],
+                "evidence_judgements": [
+                    {
+                        "evidence_id": evidence_id,
+                        "level": "observation",
+                        "status": "accepted",
+                        "information_source": "observation",
+                        "reason": "The bound artifact records a successful response for the approved URL.",
+                        "self_review": {
+                            "counter_hypothesis": "The artifact belongs to another target",
+                            "ruled_out": True,
+                        },
+                    },
+                    {
+                        "evidence_id": missing_evidence_id,
+                        "level": "observation",
+                        "status": "accepted",
+                        "information_source": "observation",
+                        "reason": "This citation has no bound record.",
+                        "self_review": {
+                            "counter_hypothesis": "The record is missing",
+                            "ruled_out": True,
+                        },
+                    }
+                ],
+                "failure_attribution": {},
+                "repair_actions": [],
+                "status": "completed",
+                "summary": "observation accepted",
+                "next_action": "continue",
+                "update_task": True,
+                "release_lease": True,
+                "lease_id": lease["lease_id"],
+                "worker_id": "w-judge-input",
+                "holder_id": "h-judge-input",
+                "metadata": {},
+            },
+        )
+        assert turn.status_code == 200, turn.text
+        snapshot = turn.json()["snapshot"]
+        stored_task = next(item for item in snapshot["tasks"] if item["task_id"] == task["task_id"])
+        metadata = stored_task["metadata"]
+        assert metadata["input_evidence_ref_ids"] == [evidence_id]
+        assert metadata["accepted_input_evidence_ref_ids"] == [evidence_id]
+        judgements = {
+            row["evidence_id"]: row for row in metadata["evidence_judgements"]
+        }
+        assert judgements[evidence_id]["status"] == "accepted"
+        assert "exact target-bound EvidenceReference" not in judgements[evidence_id]["reason"]
+        assert judgements[missing_evidence_id]["status"] == "needs_evidence"
+        assert "exact target-bound EvidenceReference" in judgements[missing_evidence_id]["reason"]
+    finally:
+        artifact_path.unlink(missing_ok=True)
 
 
 def test_host_evidence_judge_needs_evidence_feedback_defers_task() -> None:

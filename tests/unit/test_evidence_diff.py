@@ -71,6 +71,14 @@ def test_recheck_artifact_hash_and_markers(tmp_path: Path) -> None:
     assert ok["ok"] is True
     assert ok["sha256"] == sha256
 
+    prefixed = recheck_artifact(
+        str(path),
+        expected_sha256=f"sha256:{sha256}",
+        expected_markers=("nc-abc",),
+    )
+    assert prefixed["ok"] is True
+    assert prefixed["hash_ok"] is True
+
     bad_hash = recheck_artifact(str(path), expected_sha256="0" * 64)
     assert bad_hash["ok"] is False
     assert bad_hash["hash_ok"] is False

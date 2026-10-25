@@ -156,7 +156,8 @@ def recheck_artifact(
         {"marker": marker, "present": marker in preview}
         for marker in expected_markers
     ]
-    hash_ok = (not expected_sha256) or sha256 == expected_sha256.lower()
+    expected_digest = expected_sha256.lower().removeprefix("sha256:")
+    hash_ok = (not expected_digest) or sha256 == expected_digest
     markers_ok = all(item["present"] for item in marker_results)
     return {
         "ok": hash_ok and markers_ok,

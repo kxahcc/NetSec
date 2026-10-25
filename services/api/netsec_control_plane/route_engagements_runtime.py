@@ -63,6 +63,10 @@ from .operator_intake import (
 from .evidence_diff import (
     verify_evidence_judgements_independently,
 )
+from .evidence_replay import (
+    artifact_index_from_records,
+    evidence_records_from_envelope,
+)
 from .engagement_lifecycle import engagement_cancelled
 from .payload_generator import (
     auto_learn_payload_candidates,
@@ -1792,6 +1796,35 @@ def register_engagement_agent_runtime_routes(
         except Exception:  # noqa: BLE001 - learning must never fail a turn commit
             pass
         prior_events = active_store.list_recent_events(engagement_id, limit=5000)
+        # A judging task may be asked to adjudicate evidence produced by an
+        # earlier lane.  Those records are part of the task's immutable input
+        # contract, not references this claim minted itself, so read them from
+        # the cached execution envelope before normalizing the model verdict.
+        input_evidence_records: tuple[Mapping[str, Any], ...] = ()
+        if task.worker_kind == "evidence_judge" or task.metadata.get("input_evidence_refs"):
+            envelope_payload, _context_fingerprint, _warnings, _cache_hit = (
+                _cached_runtime_task_agent_execution_envelope(engagement_id, task)
+            )
+            input_evidence_records = evidence_records_from_envelope(
+                envelope_payload,
+                task_metadata=task.metadata,
+            )
+        bound_input_evidence_ids = {
+            str(record.get("evidence_id") or "").strip()
+            for record in input_evidence_records
+            if isinstance(record.get("target_binding"), dict)
+            and any(
+                record["target_binding"].get(key)
+                for key in ("asset_id", "ip", "url", "service", "run_id")
+            )
+        }
+        input_evidence_artifacts = {
+            evidence_id: located
+            for evidence_id, located in artifact_index_from_records(input_evidence_records).items()
+            if evidence_id in bound_input_evidence_ids
+            and located.get("artifact_uri")
+            and located.get("artifact_hash")
+        }
         combined_evidence_refs, observation_evidence_refs, unresolved_evidence_refs = _accepted_tool_loop_evidence_refs(
             task=task,
             events=prior_events,
@@ -1803,11 +1836,18 @@ def register_engagement_agent_runtime_routes(
         # ``ev:*`` string in an Evidence Judge response.  Keep that claim in
         # the audit trail as an explicit insufficient-evidence judgement, but
         # never persist it as ``accepted``.  The accepted state is reserved
-        # for an exact EvidenceReference produced by this task's Tool Runtime
-        # (or a previously accepted reference in this same task).
+        # for an exact EvidenceReference produced by this task's Tool Runtime,
+        # a previously accepted reference in this same task, or a target-bound
+        # input evidence record attached to the task's execution envelope.
         normalized_judgements = _normalize_evidence_judgements(
             request.evidence_judgements,
-            candidate_ids=frozenset((*evidence_ref_ids, *observation_evidence_ref_ids)),
+            candidate_ids=frozenset(
+                (
+                    *evidence_ref_ids,
+                    *observation_evidence_ref_ids,
+                    *input_evidence_artifacts,
+                )
+            ),
         )
         evidence_ref_dicts = {
             ref.evidence_id: {
@@ -1816,6 +1856,7 @@ def register_engagement_agent_runtime_routes(
             }
             for ref in combined_evidence_refs
         }
+        evidence_ref_dicts.update(input_evidence_artifacts)
         try:
             canary_status_map = {
                 record.canary_id: record.status
@@ -1828,6 +1869,21 @@ def register_engagement_agent_runtime_routes(
             evidence_by_id=evidence_ref_dicts,
             canary_status_by_id=canary_status_map,
         )
+        accepted_input_evidence_ref_ids = _dedupe_preserve_order(
+            ref_id
+            for row in verified_judgements
+            if isinstance(row, dict)
+            and str(row.get("status") or "").lower() in {"accepted", "confirmed", "validated"}
+            for ref_id in (
+                str(
+                    row.get("evidence_id")
+                    or row.get("evidence_ref_id")
+                    or row.get("ref")
+                    or ""
+                ).strip(),
+            )
+            if ref_id in input_evidence_artifacts
+        )
         request = request.model_copy(
             update={
                 "evidence_refs": combined_evidence_refs,
@@ -1837,7 +1893,11 @@ def register_engagement_agent_runtime_routes(
                     "evidence_ref_ids": list(evidence_ref_ids),
                     "observation_evidence_ref_ids": list(observation_evidence_ref_ids),
                     "unresolved_evidence_ref_ids": list(unresolved_evidence_refs),
-                    "evidence_acceptance_policy": "judge_accepted_or_previously_accepted_only",
+                    "input_evidence_ref_ids": list(input_evidence_artifacts),
+                    "accepted_input_evidence_ref_ids": list(accepted_input_evidence_ref_ids),
+                    "evidence_acceptance_policy": (
+                        "task_tool_runtime_or_bound_input_evidence_only"
+                    ),
                     "independent_evidence_verification": {
                         "verified": len(verified_judgements),
                         "downgraded_count": sum(
