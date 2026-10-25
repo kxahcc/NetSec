@@ -2999,7 +2999,7 @@ def test_control_plane_builds_agent_framework_state_from_engagement_events() -> 
 
     assert state_response.status_code == 200
     state_payload = state_response.json()
-    assert state_payload["global_state"]["current_node"] == "web_asset_discovery"
+    assert state_payload["global_state"]["current_node"] == "enumerate"
     assert state_payload["global_state"]["candidate_asset_ids"] == [ingestion.assets[0].asset_id]
     assert state_payload["global_state"]["context_cache_key"]
     assert context_response.status_code == 200

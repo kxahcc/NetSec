@@ -5262,7 +5262,7 @@ def _derive_current_node_and_phase_raw(
             return "evidence_judge", "evidence_judge"
         return "host_pentest", "host_pentest"
     if selected_target_ids:
-        return "target_selection", "target_selection"
+        return "decide", "stage2_handoff"
     if candidate_asset_ids:
         ownership_status = graph_worker_generation_status(
             events,
@@ -5270,8 +5270,8 @@ def _derive_current_node_and_phase_raw(
             target_asset_ids=_dedupe_tuple((*candidate_asset_ids, *approved_asset_ids)),
         )
         if ownership_status != "completed":
-            return "web_asset_discovery", "asset_discovery"
-        return "asset_review", "asset_review"
+            return "enumerate", "asset_discovery"
+        return "enumerate", "asset_review"
     # Stage 1 completes only when every approved Web/domain asset has been
     # measured (successful coverage or a recorded no-response attempt).
     # Direct IP/service readiness must NOT shortcut this: a URL asset that is
@@ -5289,22 +5289,22 @@ def _derive_current_node_and_phase_raw(
         # through, so a scope where discovery cannot run still progresses
         # instead of looping on the node.
         if not _stage1_discovery_attempted(events):
-            return "web_asset_discovery", "asset_discovery"
-        return "web_surface_assessment", "web_surface_assessment"
+            return "enumerate", "asset_discovery"
+        return "enumerate", "web_surface_assessment"
     if assessment is not None:
-        return "stage1_summary", "stage1_summary"
+        return "decide", "stage1_summary"
     if approved_asset_ids:
         if stage2_ready_asset_ids:
-            return "target_selection", "target_selection"
+            return "decide", "stage2_handoff"
         if _stage1_discovery_generation_status(events) != "completed":
             # Auto-approval of the intake seed root must not skip discovery:
             # a fresh engagement still needs the passive/ownership generation
             # before Web surface assessment can be meaningful.
-            return "web_asset_discovery", "asset_discovery"
-        return "web_surface_assessment", "web_surface_assessment"
+            return "enumerate", "asset_discovery"
+        return "enumerate", "web_surface_assessment"
     if stage2_ready_asset_ids:
-        return "target_selection", "target_selection"
-    return "operator_intake", "intake"
+        return "decide", "stage2_handoff"
+    return "enumerate", "intake"
 
 
 def _stage1_discovery_generation_status(
