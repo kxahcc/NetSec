@@ -407,6 +407,18 @@ def _declared_objects(body: Mapping[str, Any]) -> Iterable[Mapping[str, Any]]:
         for item in source.get(key) or ():
             if isinstance(item, Mapping):
                 yield item
+    # The execution envelope carries the attack channels Stage 1 handed off, three
+    # levels deep in metadata.  Without this path the channel registry sees only
+    # the bare ids and every ASM candidate reads "unclassified" with no target —
+    # measured on eng_phase1d_clean_20261025: 22 channels, 22 without class, 12
+    # with empty targets, while the envelope itself carried category="technology".
+    envelope = metadata.get("agent_execution_envelope")
+    if isinstance(envelope, Mapping):
+        context_refs = envelope.get("context_refs")
+        if isinstance(context_refs, Mapping):
+            for item in context_refs.get("attack_channels") or ():
+                if isinstance(item, Mapping):
+                    yield item
 
 
 #: Keys that point at the channel (Stage 1 finding / candidate) a declared
@@ -582,6 +594,12 @@ def registered_claim_ids(body: Mapping[str, Any]) -> dict[str, str]:
 
     for key in REGISTERED_REF_KEYS:
         for ref in _text_list(body.get(key)):
+            # An obligation id names work the ledger already tracks; it is not a
+            # channel.  Measured on eng_phase1d_clean_20261025: the model wrote
+            # obligation:web:endpoint:... into work_order_refs, which opened
+            # channels with no target and no class.
+            if ref.startswith("obligation:"):
+                continue
             canonical = aliases.get(ref, ref)
             if canonical in declared:
                 if _is_channel(declared[canonical]):
