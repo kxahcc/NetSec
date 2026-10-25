@@ -4370,13 +4370,40 @@ def _input_evidence_context_from_refs(
         host_events=active_store.list_events(engagement_id),
     )
     by_id = {ref.evidence_id: ref for ref in all_refs}
+    events = active_store.list_events(engagement_id)
+    tool_metadata: dict[str, dict[str, Any]] = {}
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        holders = [payload]
+        metadata = payload.get("metadata")
+        if isinstance(metadata, dict):
+            holders.append(metadata)
+        for holder in holders:
+            envelopes = holder.get("tool_result_envelopes")
+            if not isinstance(envelopes, list):
+                continue
+            for envelope in envelopes:
+                if not isinstance(envelope, dict):
+                    continue
+                for evidence_ref in envelope.get("evidence_refs") or ():
+                    if not isinstance(evidence_ref, dict):
+                        continue
+                    evidence_id = str(evidence_ref.get("evidence_id") or "").strip()
+                    if evidence_id:
+                        tool_metadata[evidence_id] = {
+                            "tool_id": str(envelope.get("tool_id") or ""),
+                            "tool_status": str(envelope.get("status") or ""),
+                            "tool_summary": str(envelope.get("summary") or ""),
+                            "evidence_level": str(envelope.get("evidence_level") or ""),
+                            "key_facts": list(envelope.get("key_facts") or ())[:8],
+                        }
     records = []
     for evidence_id in input_ids:
         ref = by_id.get(evidence_id)
         if ref is None:
             records.append({"evidence_id": evidence_id, "status": "unresolved"})
             continue
-        records.append(
+        record = (
             ref.model_dump(
                 mode="json",
                 include={
@@ -4390,6 +4417,8 @@ def _input_evidence_context_from_refs(
                 },
             )
         )
+        record.update(tool_metadata.get(evidence_id, {}))
+        records.append(record)
     return {
         "input_evidence_refs": list(input_ids),
         "input_evidence_records": records,

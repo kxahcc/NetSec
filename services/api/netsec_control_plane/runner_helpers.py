@@ -795,6 +795,11 @@ _JUDGE_RECORD_KEYS: tuple[str, ...] = (
     "status",
     "artifact_uri",
     "observed_at",
+    "tool_id",
+    "tool_status",
+    "tool_summary",
+    "evidence_level",
+    "key_facts",
 )
 
 
@@ -884,8 +889,11 @@ def _judge_input_records(
             row: dict[str, Any] = {}
             for key in _JUDGE_RECORD_KEYS:
                 value = item.get(key)
-                if isinstance(value, str) and value.strip():
-                    row[key] = _bounded_text(value, 200)
+                if key == "key_facts":
+                    if isinstance(value, list) and value:
+                        row[key] = value[:6]
+                elif isinstance(value, str) and value.strip():
+                    row[key] = _bounded_text(value, 240)
             binding = item.get("target_binding")
             if isinstance(binding, Mapping):
                 compact = {
