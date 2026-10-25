@@ -32,8 +32,14 @@ export PATH
 # is behind its upstream, so "ran it without updating" cannot happen.
 export NETSEC_BUILD_TIME="$(date -Is)"
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  git fetch --quiet origin "$(git rev-parse --abbrev-ref HEAD)" 2>/dev/null || true
-  if git rev-parse --verify --quiet '@{u}' >/dev/null 2>&1; then
+  BRANCH="$(git rev-parse --abbrev-ref HEAD)"
+  if timeout 10s git fetch --quiet origin "$BRANCH" 2>/dev/null; then
+    FETCH_OK=1
+  else
+    FETCH_OK=0
+    echo "warning: origin fetch timed out or failed; continuing with the explicitly deployed clean checkout" >&2
+  fi
+  if [ "$FETCH_OK" = "1" ] && git rev-parse --verify --quiet '@{u}' >/dev/null 2>&1; then
     LOCAL_SHA="$(git rev-parse @)"
     UPSTREAM_SHA="$(git rev-parse '@{u}')"
     if [ "$LOCAL_SHA" != "$UPSTREAM_SHA" ]; then
