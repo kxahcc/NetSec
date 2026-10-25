@@ -965,12 +965,13 @@ def _candidate_claim_identity(row: Any) -> str:
     only identity they have.
     """
 
-    raw_url = str(getattr(row, "url", "") or getattr(row, "endpoint", "") or "").strip()
+    def _field(name: str) -> Any:
+        return row.get(name) if isinstance(row, Mapping) else getattr(row, name, "")
+
+    raw_url = str(_field("url") or _field("endpoint") or "").strip()
     parsed = urlparse(raw_url if "//" in raw_url else f"//{raw_url}")
     url = (parsed.netloc or raw_url).casefold() + (parsed.path or "").rstrip("/").casefold()
-    category = str(
-        getattr(row, "category", "") or getattr(row, "vulnerability_class", "") or ""
-    ).strip().casefold()
+    category = str(_field("category") or _field("vulnerability_class") or "").strip().casefold()
     # Surface parsers name the same reachable login surface "login-interface";
     # the deterministic surface mapper names the testable claim "auth". They
     # are one Host proof obligation for the same URL, method and input.
@@ -979,9 +980,9 @@ def _candidate_claim_identity(row: Any) -> str:
         "login_form": "auth",
     }.get(category, category)
     if not url:
-        return str(getattr(row, "finding_id", "") or "").strip().casefold()
-    param = str(getattr(row, "param", "") or "").strip().casefold()
-    method = str(getattr(row, "method", "") or "").strip().upper()
+        return str(_field("finding_id") or "").strip().casefold()
+    param = str(_field("param") or "").strip().casefold()
+    method = str(_field("method") or "").strip().upper()
     return f"{url.casefold()}|{method}|{param}|{category}"
 
 
@@ -8363,6 +8364,14 @@ def _host_stage_attack_channels(
         for finding in host_run.handoff.hypotheses
         if finding.channel_type or finding.url
     ]
+    # Stage 1 can describe the same endpoint as a bare host:port and as a full
+    # URL. The judgement ledger already uses claim identity; the Host channel
+    # workbench must use it too or it asks the Agent to settle the same claim
+    # twice.
+    channels_by_claim: dict[str, dict[str, Any]] = {}
+    for channel in channels:
+        channels_by_claim.setdefault(_candidate_claim_identity(channel), channel)
+    channels = list(channels_by_claim.values())
     # De-duplicate by identity, not by URL: two work orders about the same URL
     # are *two* units when they name different input points, and collapsing them
     # by URL is how "which parameter is untested" stopped being answerable.
@@ -8448,6 +8457,20 @@ def _host_stage_attack_channels(
     # candidate. Add each as a channel awaiting a verdict so the proof loop
     # never silently skips a module the scanner already found.
     seen_urls = {str(ch.get("url") or "").strip().lower() for ch in channels}
+
+    def _channel_path_key(value: str) -> str:
+        raw = str(value or "").strip()
+        if raw.startswith("/"):
+            path = raw
+        else:
+            parsed = urlparse(raw if "//" in raw else f"//{raw}")
+            if parsed.netloc:
+                path = parsed.path or "/"
+            else:
+                path = raw
+        return path.rstrip("/").lower() or "/"
+
+    seen_paths = {_channel_path_key(str(ch.get("url") or "")) for ch in channels}
     for path in observed_paths:
         low = path.lower().strip()
         # The engagement root is already the target boundary. Re-adding it as
@@ -8456,6 +8479,8 @@ def _host_stage_attack_channels(
         if low in {"/", ""}:
             continue
         if not low or low in seen_urls:
+            continue
+        if _channel_path_key(low) in seen_paths:
             continue
         module = _observed_path_module(low)
         # No name-based classification any more (P1/P4): an observed endpoint is
@@ -8468,6 +8493,7 @@ def _host_stage_attack_channels(
             continue
         seen_finding_ids.add(fid.lower())
         seen_urls.add(low)
+        seen_paths.add(_channel_path_key(low))
         channels.append(
             {
                 "finding_id": fid,

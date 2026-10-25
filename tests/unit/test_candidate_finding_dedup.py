@@ -138,13 +138,19 @@ def test_observed_root_does_not_duplicate_the_target_boundary() -> None:
                     category="exposed-config",
                     url="http://127.0.0.1:9100/",
                 ),
+                CandidateFinding(
+                    finding_id="login-exposure",
+                    title="Login surface",
+                    category="login-interface",
+                    url="http://127.0.0.1:9100/login.php",
+                ),
             ),
             scope_snapshot=None,
         ),
     )
     store = SimpleNamespace(
         get_web_assessment=lambda engagement_id: SimpleNamespace(
-            web_surface=WebSurface(observed_paths=("/", "/admin/"))
+            web_surface=WebSurface(observed_paths=("/", "/login.php", "/admin/"))
         )
     )
 
@@ -152,6 +158,9 @@ def test_observed_root_does_not_duplicate_the_target_boundary() -> None:
 
     assert [channel["url"] for channel in channels if channel["url"] in {"/", "http://127.0.0.1:9100/"}] == [
         "http://127.0.0.1:9100/"
+    ]
+    assert [channel["url"] for channel in channels if "login.php" in channel["url"]] == [
+        "http://127.0.0.1:9100/login.php"
     ]
     assert any(channel["url"] == "/admin/" for channel in channels)
 
