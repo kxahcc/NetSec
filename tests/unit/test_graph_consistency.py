@@ -326,6 +326,15 @@ def test_l2_route_uses_repair_edge_when_hypotheses_missing():
     from netsec_agent_framework.host_stage_graph import _route_after_l2
 
     assert _route_after_l2({"blockers": ["host_l2_hypothesis_refs_missing"]}) == "l2_repair_needed"
+    assert (
+        _route_after_l2(
+            {
+                "blockers": ["host_l2_channels_uncovered"],
+                "hypothesis_refs": ["hypothesis:partial"],
+            }
+        )
+        == "l2_repair_needed"
+    )
     assert _route_after_l2({"hypothesis_refs": ["hypothesis:1"]}) == "hypotheses_ready"
     assert _route_after_l2({}) == "blocked_no_hypotheses"
 
