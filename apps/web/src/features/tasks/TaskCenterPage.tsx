@@ -133,6 +133,10 @@ export function TaskCenterPage({
   const queryClient = useQueryClient();
   const [missionTypeFilter, setMissionTypeFilter] = useState<"all" | "web_asset" | "host_pentest" | "proj">("all");
   const [missionStatusFilter, setMissionStatusFilter] = useState<string>("all");
+  const [projectSearch, setProjectSearch] = useState("");
+  const [projectSort, setProjectSort] = useState<"latest" | "oldest" | "name_asc" | "name_desc">("latest");
+  const [missionSearch, setMissionSearch] = useState("");
+  const [missionSort, setMissionSort] = useState<"latest" | "oldest" | "name_asc" | "name_desc">("latest");
   const { data: engagementsData } = useQuery({
     queryKey: ["netsec", "engagements"],
     queryFn: () => api.listEngagements() as Promise<{ engagements?: EngagementSummary[] }>,
@@ -145,6 +149,8 @@ export function TaskCenterPage({
   // "0 任务 / 暂无项目", which reads as real state and made operators think
   // their projects had disappeared after a control-plane restart.
   const catalogSyncing = engagementsData === undefined || !engagementCatalogLoaded || !missionsLoaded;
+  const projectSearchText = projectSearch.trim().toLowerCase();
+  const missionSearchText = missionSearch.trim().toLowerCase();
   const leftProjects = engagements.filter((project) => {
     if (missionTypeFilter !== "all" && missionTypeFilter !== "proj") {
       if (
@@ -161,7 +167,31 @@ export function TaskCenterPage({
       const projectMissions = missions.filter((mission) => mission.engagement_id === project.engagement_id);
       if (projectStatus(projectMissions, project) !== missionStatusFilter) return false;
     }
+    if (
+      projectSearchText &&
+      ![
+        projectDisplayTitle(project),
+        projectTargetLabel(project),
+        project.engagement_id,
+      ].some((value) => value.toLowerCase().includes(projectSearchText))
+    ) {
+      return false;
+    }
     return true;
+  }).sort((left, right) => {
+    if (projectSort === "name_asc" || projectSort === "name_desc") {
+      const compared = projectDisplayTitle(left).localeCompare(projectDisplayTitle(right), undefined, { numeric: true });
+      return projectSort === "name_asc" ? compared : -compared;
+    }
+    const projectActivity = (project: EngagementSummary) => {
+      const projectMissions = missions.filter((mission) => mission.engagement_id === project.engagement_id);
+      return Math.max(
+        new Date(project.created_at).getTime(),
+        ...projectMissions.map((mission) => new Date(mission.updated_at).getTime()),
+      );
+    };
+    const compared = projectActivity(left) - projectActivity(right);
+    return projectSort === "latest" ? -compared : compared;
   });
   const activeProjectId = projectFilter !== "all" ? projectFilter : leftProjects[0]?.engagement_id || "";
   const activeProject = engagements.find((engagement) => engagement.engagement_id === activeProjectId) || null;
@@ -172,6 +202,26 @@ export function TaskCenterPage({
           (missionTypeFilter === "all" || missionTypeFilter === "proj" || mission.mission_type === missionTypeFilter) &&
           (missionStatusFilter === "all" || mission.status === missionStatusFilter),
       )
+      .filter((mission) => {
+        if (!missionSearchText) return true;
+        return [
+          missionProductTitle(mission, L),
+          missionProductObjective(mission, L),
+          mission.mission_id,
+        ].some((value) => value.toLowerCase().includes(missionSearchText));
+      })
+      .sort((left, right) => {
+        if (missionSort === "name_asc" || missionSort === "name_desc") {
+          const compared = missionProductTitle(left, L).localeCompare(
+            missionProductTitle(right, L),
+            undefined,
+            { numeric: true },
+          );
+          return missionSort === "name_asc" ? compared : -compared;
+        }
+        const compared = new Date(left.updated_at).getTime() - new Date(right.updated_at).getTime();
+        return missionSort === "latest" ? -compared : compared;
+      })
     : [];
 
   const { user: currentUser } = useAuth();
@@ -387,6 +437,46 @@ export function TaskCenterPage({
               { value: "completed", label: L("generated.completed") },
               { value: "failed", label: L("generated.failed") },
               { value: "not_started", label: L("settings.status.not_started") },
+            ]}
+          />
+          <Input
+            size="small"
+            allowClear
+            style={{ width: 190 }}
+            placeholder={L("task.searchProjects")}
+            value={projectSearch}
+            onChange={(event) => setProjectSearch(event.target.value)}
+          />
+          <Select
+            size="small"
+            style={{ width: 138 }}
+            value={projectSort}
+            onChange={setProjectSort}
+            options={[
+              { value: "latest", label: L("task.sortLatestActivity") },
+              { value: "oldest", label: L("task.sortOldestActivity") },
+              { value: "name_asc", label: L("task.sortNameAsc") },
+              { value: "name_desc", label: L("task.sortNameDesc") },
+            ]}
+          />
+          <Input
+            size="small"
+            allowClear
+            style={{ width: 190 }}
+            placeholder={L("task.searchMissions")}
+            value={missionSearch}
+            onChange={(event) => setMissionSearch(event.target.value)}
+          />
+          <Select
+            size="small"
+            style={{ width: 138 }}
+            value={missionSort}
+            onChange={setMissionSort}
+            options={[
+              { value: "latest", label: L("task.sortLatestActivity") },
+              { value: "oldest", label: L("task.sortOldestActivity") },
+              { value: "name_asc", label: L("task.sortNameAsc") },
+              { value: "name_desc", label: L("task.sortNameDesc") },
             ]}
           />
         </Space>

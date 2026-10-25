@@ -127,6 +127,9 @@ export function ScopePage({
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
   const [templateLoadedFrom, setTemplateLoadedFrom] = useState("");
+  const [projectSearch, setProjectSearch] = useState("");
+  const [projectStatusFilter, setProjectStatusFilter] = useState<string>("all");
+  const [projectSort, setProjectSort] = useState<"latest" | "oldest" | "name_asc" | "name_desc">("latest");
   const { responseLanguage } = useI18n();
 
   /**
@@ -291,6 +294,46 @@ export function ScopePage({
       },
     });
   }
+
+  const projectSearchText = projectSearch.trim().toLowerCase();
+  const visibleProjects = engagements.filter((engagement) => {
+    if (
+      projectSearchText &&
+      ![
+        projectDisplayTitle(engagement),
+        projectTargetLabel(engagement),
+        engagement.engagement_id,
+      ].some((value) => value.toLowerCase().includes(projectSearchText))
+    ) {
+      return false;
+    }
+    if (projectStatusFilter !== "all") {
+      const status = projectStatus(
+        missions.filter((mission) => mission.engagement_id === engagement.engagement_id),
+        engagement,
+      );
+      if (status !== projectStatusFilter) return false;
+    }
+    return true;
+  }).sort((left, right) => {
+    if (projectSort === "name_asc" || projectSort === "name_desc") {
+      const compared = projectDisplayTitle(left).localeCompare(
+        projectDisplayTitle(right),
+        undefined,
+        { numeric: true },
+      );
+      return projectSort === "name_asc" ? compared : -compared;
+    }
+    const latestActivity = (engagement: EngagementSummary) => {
+      const projectMissions = missions.filter((mission) => mission.engagement_id === engagement.engagement_id);
+      return Math.max(
+        new Date(engagement.created_at).getTime(),
+        ...projectMissions.map((mission) => new Date(mission.updated_at).getTime()),
+      );
+    };
+    const compared = latestActivity(left) - latestActivity(right);
+    return projectSort === "latest" ? -compared : compared;
+  });
 
   return (
     <>
@@ -492,9 +535,47 @@ export function ScopePage({
 
           <div className="scope-side-column">
           <Panel title={L("scope.myProjects")} eyebrow={L("scope.projectsEyebrow")} span="span-5">
-            {engagements.length ? (
+            <Space style={{ marginBottom: 12, width: "100%" }} wrap>
+              <Input
+                size="small"
+                allowClear
+                style={{ width: 190 }}
+                placeholder={L("scope.searchProjects")}
+                value={projectSearch}
+                onChange={(event) => setProjectSearch(event.target.value)}
+              />
+              <Select
+                size="small"
+                style={{ width: 132 }}
+                value={projectStatusFilter}
+                onChange={setProjectStatusFilter}
+                options={[
+                  { value: "all", label: L("generated.allProgress") },
+                  { value: "running", label: L("generated.running") },
+                  { value: "waiting_user", label: L("generated.needsReview.a45e4822") },
+                  { value: "paused", label: L("settings.status.paused") },
+                  { value: "completed", label: L("generated.completed") },
+                  { value: "failed", label: L("generated.failed") },
+                  { value: "cancelled", label: L("generated.cancelled") },
+                  { value: "not_started", label: L("settings.status.not_started") },
+                ]}
+              />
+              <Select
+                size="small"
+                style={{ width: 138 }}
+                value={projectSort}
+                onChange={setProjectSort}
+                options={[
+                  { value: "latest", label: L("task.sortLatestActivity") },
+                  { value: "oldest", label: L("task.sortOldestActivity") },
+                  { value: "name_asc", label: L("task.sortNameAsc") },
+                  { value: "name_desc", label: L("task.sortNameDesc") },
+                ]}
+              />
+            </Space>
+            {visibleProjects.length ? (
               <div className="scope-project-list" style={{ display: "grid", gap: 10, maxHeight: 560, overflow: "auto" }}>
-                {engagements.map((engagement) => (
+                {visibleProjects.map((engagement) => (
                   <Card key={engagement.engagement_id} size="small" className="project-card mission-card">
                     <Flex vertical gap={6} style={{ minWidth: 0 }}>
                       <Typography.Text strong ellipsis style={{ fontSize: 14 }}>{projectDisplayTitle(engagement)}</Typography.Text>
@@ -554,7 +635,11 @@ export function ScopePage({
                 ))}
               </div>
             ) : (
-              <Alert type="info" showIcon message={L("scope.noProject")} />
+              <Alert
+                type="info"
+                showIcon
+                message={engagements.length ? L("scope.noMatchingProjects") : L("scope.noProject")}
+              />
             )}
           </Panel>
           <Panel title={L("generated.runtimeQuotas")} eyebrow={L("generated.activeProbingLimits")} span="span-5">
