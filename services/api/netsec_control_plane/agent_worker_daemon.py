@@ -1863,6 +1863,14 @@ class AgentWorkerDaemon:
             if not task_id:
                 continue
             metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+            # A persistent Host run-agent is a durable identity, not a generic
+            # worker row. Minting a retry successor creates a second runnable
+            # identity for the same host_run_id; the claim path then has to guess
+            # which row owns execution. The worker already performs in-place
+            # contract retries, and the Host graph re-arms this same task after
+            # repair/reflection. Do not branch it here.
+            if bool(metadata.get("host_stage_run_agent")) and str(task.get("host_run_id") or "").strip():
+                continue
             blockers = tuple(
                 str(item).strip().lower()
                 for item in (*task.get("blockers", ()), *metadata.get("blockers", ()))

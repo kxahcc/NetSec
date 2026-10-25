@@ -152,6 +152,33 @@ def test_daemon_auto_retries_repairable_deferred_task() -> None:
     assert payload["metadata"]["automatic_retry"] is True
 
 
+def test_daemon_does_not_branch_a_persistent_host_run_agent() -> None:
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000"))
+    client = _RecordingClient()
+    daemon._auto_retry_repairable_tasks(
+        client,
+        engagement_id="eng-host",
+        tasks=[
+            {
+                "task_id": "host_stage.eng-1.host-1.run_agent",
+                "status": "deferred",
+                "attempt": 1,
+                "host_run_id": "host-1",
+                "blockers": ("host_evidence_needs_evidence",),
+                "metadata": {
+                    "host_stage_run_agent": True,
+                    "host_stage_node": "host_evidence_judge",
+                    "repair_actions": ("bind_claim_to_target_bound_evidence_ref",),
+                },
+            }
+        ],
+    )
+
+    assert client.posts == []
+
+
 def test_daemon_skips_operator_gate_and_attempt_limit() -> None:
     from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 
