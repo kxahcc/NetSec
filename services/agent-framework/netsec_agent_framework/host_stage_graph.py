@@ -769,6 +769,18 @@ def _route_after_web_channel_review(state: HostPentestLangGraphState) -> str:
     waiting = _waiting_route(state)
     if waiting:
         return waiting
+    # Measured on eng_phase1e_final_20261025: the model reviewed 8 attack
+    # channels, said "start_validation_nodes" as its next action, but did not
+    # emit the ``work_order_refs`` field in its structured output.  The router
+    # read that as "no work orders" and sent the run to the evidence judge,
+    # which then had nothing to judge — zero vulnerability tests ran.
+
+    # If the handoff carried attack channels, validation runs regardless of
+    # whether the review's structured output spelled the work_order_refs field.
+    # The judge is for runs with nothing to test, not for runs whose reviewer
+    # used a different spelling.
+    if state.get("attack_channels"):
+        return "work_orders_ready"
     return "work_orders_ready" if state.get("work_order_refs") else "no_work_orders"
 
 
