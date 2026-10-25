@@ -72,6 +72,54 @@ def register_missions_routes(
     missions_view_cache: Any,
     update_engagement_skill_selection: Any,
 ) -> None:
+    def _mission_report_response(
+        *,
+        engagement_id: str,
+        mission_id: str,
+        selected_conversation_id: str,
+        response_language: str,
+        report_kind: Literal["results", "audit"],
+        view: Literal["live", "latest", "final"],
+    ) -> EngagementReportResponse:
+        document_id = report_document_id(
+            engagement_id,
+            mission_id,
+            selected_conversation_id,
+            response_language,
+            report_kind=report_kind,
+        )
+        if view != "live":
+            events = active_store.list_events(engagement_id)
+            projection_reports = project_report_lifecycle(
+                events,
+                engagement_id=engagement_id,
+                mission_id=mission_id,
+                conversation_id=selected_conversation_id,
+                document_id=document_id,
+            )
+            selected = projection_reports.latest_final if view == "final" else projection_reports.latest
+            if selected is not None:
+                payload = lifecycle_report_payload(events, selected.report_id)
+                if payload is not None:
+                    report = EngagementReportResponse.model_validate(readable_report_payload(payload))
+                    is_current = True
+                    for event in events:
+                        if event.created_at <= report.generated_at:
+                            continue
+                        if str(event.event_type or "").startswith(("report.", "agent_runtime.report_")):
+                            continue
+                        is_current = False
+                        break
+                    return report.model_copy(update={"is_source_current": is_current})
+        live = current_mission_report(
+            mission_id,
+            engagement_id=engagement_id,
+            conversation_id=selected_conversation_id,
+            response_language=response_language,
+            report_kind=report_kind,
+        )
+        return _resolve_report_view(live, view=view)
+
     @app.get("/missions", response_model=MissionListResponse)
     def list_missions(request: Request) -> MissionListResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
@@ -180,43 +228,44 @@ def register_missions_routes(
                 projection=projection,
                 requested_conversation_id=conversation_id,
             )
-        document_id = report_document_id(
-            engagement_id,
-            mission_id,
-            selected_conversation_id,
-            response_language,
-            report_kind=kind,
-        )
-        if view != "live":
-            events = active_store.list_events(engagement_id)
-            projection_reports = project_report_lifecycle(
-                events,
-                engagement_id=engagement_id,
-                mission_id=mission_id,
-                conversation_id=selected_conversation_id,
-                document_id=document_id,
-            )
-            selected = projection_reports.latest_final if view == "final" else projection_reports.latest
-            if selected is not None:
-                payload = lifecycle_report_payload(events, selected.report_id)
-                if payload is not None:
-                    report = EngagementReportResponse.model_validate(readable_report_payload(payload))
-                    is_current = True
-                    for event in events:
-                        if event.created_at <= report.generated_at:
-                            continue
-                        if str(event.event_type or "").startswith(("report.", "agent_runtime.report_")):
-                            continue
-                        is_current = False
-                        break
-                    return report.model_copy(update={"is_source_current": is_current})
-        live = current_mission_report(
-            mission_id,
-            conversation_id=conversation_id,
+        return _mission_report_response(
+            engagement_id=engagement_id,
+            mission_id=mission_id,
+            selected_conversation_id=selected_conversation_id,
             response_language=response_language,
             report_kind=kind,
+            view=view,
         )
-        return _resolve_report_view(live, view=view)
+    @app.get(
+        "/engagements/{engagement_id}/missions/{mission_id}/report",
+        response_model=EngagementReportResponse,
+    )
+    def get_engagement_mission_report(
+        engagement_id: str,
+        mission_id: str,
+        language: str = Query("en-US"),
+        conversation_id: str = Query(default="", max_length=180),
+        kind: Literal["results", "audit"] = Query("results"),
+        view: Literal["live", "latest", "final"] = Query("live"),
+    ) -> EngagementReportResponse:
+        active_store.get_engagement(engagement_id)
+        projection = current_mission_projection(engagement_id)
+        mission = next((item for item in projection.missions if item.mission_id == mission_id), None)
+        if mission is None:
+            raise ValueError(f"unknown mission {mission_id} in engagement {engagement_id}")
+        selected_conversation_id = _mission_conversation_id(
+            mission=mission,
+            projection=projection,
+            requested_conversation_id=conversation_id,
+        )
+        return _mission_report_response(
+            engagement_id=engagement_id,
+            mission_id=mission_id,
+            selected_conversation_id=selected_conversation_id,
+            response_language=normalize_response_language(language),
+            report_kind=kind,
+            view=view,
+        )
     @app.get("/missions/{mission_id}/report.csv", response_class=PlainTextResponse)
     def download_mission_report_findings(
         mission_id: str,
@@ -306,6 +355,40 @@ def register_missions_routes(
                 projection=projection,
                 requested_conversation_id=conversation_id,
             )
+        return _report_lifecycle_projection(
+            engagement_id=engagement_id,
+            mission_id=mission_id,
+            conversation_id=selected_conversation_id,
+            document_id=report_document_id(
+                engagement_id,
+                mission_id,
+                selected_conversation_id,
+                normalize_response_language(language),
+                report_kind=kind,
+            ),
+            active_store=active_store,
+        )
+    @app.get(
+        "/engagements/{engagement_id}/missions/{mission_id}/reports",
+        response_model=ReportLifecycleListResponse,
+    )
+    def list_engagement_mission_reports(
+        engagement_id: str,
+        mission_id: str,
+        conversation_id: str = Query(default="", max_length=180),
+        language: str = Query("en-US"),
+        kind: Literal["results", "audit"] = Query("results"),
+    ) -> ReportLifecycleListResponse:
+        active_store.get_engagement(engagement_id)
+        projection = current_mission_projection(engagement_id)
+        mission = next((item for item in projection.missions if item.mission_id == mission_id), None)
+        if mission is None:
+            raise ValueError(f"unknown mission {mission_id} in engagement {engagement_id}")
+        selected_conversation_id = _mission_conversation_id(
+            mission=mission,
+            projection=projection,
+            requested_conversation_id=conversation_id,
+        )
         return _report_lifecycle_projection(
             engagement_id=engagement_id,
             mission_id=mission_id,

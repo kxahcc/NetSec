@@ -198,6 +198,7 @@ function ResultsReportTab({
       effectiveScope === "engagement"
         ? (api.report(engagementId, { language: responseLanguage, view: "live", kind: "results" }) as Promise<ReportResponse>)
         : (api.missionReport(missionId, {
+            engagementId,
             language: responseLanguage,
             conversationId,
             view: "live",
@@ -212,6 +213,7 @@ function ResultsReportTab({
       effectiveScope === "engagement"
         ? (api.report(engagementId, { language: responseLanguage, view: "latest", kind: "results" }) as Promise<ReportResponse>)
         : (api.missionReport(missionId, {
+            engagementId,
             language: responseLanguage,
             conversationId,
             view: "latest",
@@ -297,6 +299,7 @@ function AuditReportTab({
       effectiveScope === "engagement"
         ? (api.report(engagementId, { language: responseLanguage, view: "latest", kind: "audit" }) as Promise<ReportResponse>)
         : (api.missionReport(missionId, {
+            engagementId,
             language: responseLanguage,
             conversationId,
             view: "latest",

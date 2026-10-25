@@ -11261,8 +11261,8 @@ def current_mission_projection_with_events(engagement_id: str, *, active_model_c
     # cache aged out).  Drop the product list caches so archived/restored
     # conversations, new missions and phase transitions become visible
     # immediately instead of lingering behind their TTL.
-    conversations_view_cache.invalidate()
-    missions_view_cache.invalidate()
+    conversations_view_cache.mark_stale()
+    missions_view_cache.mark_stale()
     # Full ledger, not a fixed window: action requests, host-run gates and
     # missions created earlier than the last ~1000 events otherwise
     # silently vanish from the projection and cannot be decided/resumed
@@ -11396,11 +11396,22 @@ def locate_mission(mission_id: str, *, runtime):
 def current_mission_report(
     mission_id: str,
     *,
+    engagement_id: str = "",
     conversation_id: str = "",
     response_language: ResponseLanguage = "en-US",
     report_kind: Literal["results", "audit"] = "results", runtime
 ) -> EngagementReportResponse:
-    engagement_id, mission, projection = locate_mission(mission_id, runtime=runtime)
+    if engagement_id:
+        runtime.active_store.get_engagement(engagement_id)
+        projection = current_mission_projection(engagement_id, runtime=runtime)
+        mission = next(
+            (item for item in projection.missions if item.mission_id == mission_id),
+            None,
+        )
+        if mission is None:
+            raise ValueError(f"unknown mission {mission_id} in engagement {engagement_id}")
+    else:
+        engagement_id, mission, projection = locate_mission(mission_id, runtime=runtime)
     selected_conversation_id = _mission_conversation_id(
         mission=mission,
         projection=projection,
@@ -19399,6 +19410,7 @@ def _run_host_stage_framework(
             notes=(str(exc),),
         )
     except Exception as exc:  # pragma: no cover - defensive FastAPI boundary
+        logger.exception("Host LangGraph execution failed")
         event = runtime.active_store.append_event(
             engagement_id,
             event_type="agent_runtime.host_stage_run_failed",

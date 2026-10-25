@@ -52,7 +52,7 @@ export function ReportLifecyclePanel({
     queryFn: () => (
       reportScope === "engagement"
         ? api.engagementReports(engagementId, responseLanguage, reportKind)
-        : api.missionReports(missionId, conversationId, responseLanguage, reportKind)
+        : api.missionReports(engagementId, missionId, conversationId, responseLanguage, reportKind)
     ) as Promise<ReportLifecycleListResponse>,
     enabled: scopeReady,
   });
@@ -68,7 +68,7 @@ export function ReportLifecyclePanel({
     queryFn: () => (
       reportScope === "engagement"
         ? api.engagementReports(engagementId, otherLanguage, reportKind)
-        : api.missionReports(missionId, conversationId, otherLanguage, reportKind)
+        : api.missionReports(engagementId, missionId, conversationId, otherLanguage, reportKind)
     ) as Promise<ReportLifecycleListResponse>,
     enabled: scopeReady,
   });
@@ -85,7 +85,7 @@ export function ReportLifecyclePanel({
     queryFn: () => (
       reportScope === "engagement"
         ? api.engagementReports(engagementId, responseLanguage, siblingKind)
-        : api.missionReports(missionId, conversationId, responseLanguage, siblingKind)
+        : api.missionReports(engagementId, missionId, conversationId, responseLanguage, siblingKind)
     ) as Promise<ReportLifecycleListResponse>,
     enabled: scopeReady,
   });

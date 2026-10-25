@@ -962,14 +962,17 @@ export const api = {
     const suffix = params.toString() ? `?${params.toString()}` : "";
     return requestJson(`/engagements/${encodeURIComponent(engagementId)}/report${suffix}`);
   },
-  missionReport: (missionId: string, options: { language?: string; conversationId?: string; view?: "live" | "latest" | "final"; kind?: "results" | "audit" } = {}) => {
+  missionReport: (missionId: string, options: { engagementId?: string; language?: string; conversationId?: string; view?: "live" | "latest" | "final"; kind?: "results" | "audit" } = {}) => {
     const params = new URLSearchParams();
     if (options.language) params.set("language", options.language);
     if (options.conversationId) params.set("conversation_id", options.conversationId);
     if (options.view) params.set("view", options.view);
     if (options.kind) params.set("kind", options.kind);
     const suffix = params.toString() ? `?${params.toString()}` : "";
-    return requestJson(`/missions/${encodeURIComponent(missionId)}/report${suffix}`);
+    const path = options.engagementId
+      ? `/engagements/${encodeURIComponent(options.engagementId)}/missions/${encodeURIComponent(missionId)}/report${suffix}`
+      : `/missions/${encodeURIComponent(missionId)}/report${suffix}`;
+    return requestJson(path);
   },
   engagementReports: (engagementId: string, language = "en-US", kind: "results" | "audit" = "results") =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/reports?language=${encodeURIComponent(language)}&kind=${kind}`),
@@ -988,11 +991,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  missionReports: (missionId: string, conversationId = "", language = "en-US", kind: "results" | "audit" = "results") => {
+  missionReports: (engagementId: string, missionId: string, conversationId = "", language = "en-US", kind: "results" | "audit" = "results") => {
     const params = new URLSearchParams({ language });
     if (conversationId) params.set("conversation_id", conversationId);
     params.set("kind", kind);
-    return requestJson(`/missions/${encodeURIComponent(missionId)}/reports?${params.toString()}`);
+    return requestJson(`/engagements/${encodeURIComponent(engagementId)}/missions/${encodeURIComponent(missionId)}/reports?${params.toString()}`);
   },
   createMissionReportDraft: (missionId: string, body: unknown) =>
     requestJson(`/missions/${encodeURIComponent(missionId)}/reports:draft`, {

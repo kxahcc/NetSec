@@ -64,6 +64,22 @@ def test_the_first_call_still_builds_in_request() -> None:
     assert cache.get("k") == "built"
 
 
+def test_marking_stale_keeps_the_value_for_the_next_request() -> None:
+    cache = _AppScopedViewCache(max_age_seconds=60.0)
+    cache.set("k", "old")
+    calls: list[str] = []
+
+    cache.mark_stale()
+    started = time.monotonic()
+    result = cache.serve("k", lambda: calls.append("rebuilt") or "new")
+    elapsed = time.monotonic() - started
+
+    assert result == "old", "a stale projection should not clear its cached list view"
+    assert elapsed < 0.05, f"the stale list view was rebuilt synchronously ({elapsed:.3f}s)"
+    assert _wait_for(lambda: calls == ["rebuilt"]), "the stale list view was not refreshed in background"
+    assert _wait_for(lambda: cache.get("k") == "new")
+
+
 def test_the_three_list_routes_go_through_the_stale_path() -> None:
     """Wiring pin: the cache is useless if the routes still call ``get``/``set`` directly."""
 
@@ -77,3 +93,19 @@ def test_the_three_list_routes_go_through_the_stale_path() -> None:
     ):
         source = (root / filename).read_text(encoding="utf-8")
         assert key in source, f"{filename} does not serve stale while revalidating"
+
+
+def test_projection_recompute_marks_list_views_stale_instead_of_clearing_them() -> None:
+    """Wiring pin: a projection refresh must not recreate the synchronous rebuild."""
+
+    from pathlib import Path
+
+    source = (
+        Path(__file__).resolve().parents[2]
+        / "services"
+        / "api"
+        / "netsec_control_plane"
+        / "app.py"
+    ).read_text(encoding="utf-8")
+    assert "conversations_view_cache.mark_stale()" in source
+    assert "missions_view_cache.mark_stale()" in source

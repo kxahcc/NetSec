@@ -2520,6 +2520,20 @@ class _AppScopedViewCache:
                 for stale in list(self._keyed)[:prune_to]:
                     self._keyed.pop(stale, None)
 
+    def mark_stale(self) -> None:
+        """Keep the current value, but make the next read refresh in background.
+
+        A projection becoming stale is not a product mutation. Clearing the
+        entry here turns a cheap stale-while-revalidate read back into a full
+        synchronous rebuild, which is exactly the page stall this cache exists
+        to prevent.
+        """
+
+        with self._lock:
+            if self._single is not None:
+                self._single = (self._single[0], self._single[1], 0.0)
+            self._keyed = {key: (0.0, value) for key, (_, value) in self._keyed.items()}
+
     def invalidate(self) -> None:
         with self._lock:
             self._single = None

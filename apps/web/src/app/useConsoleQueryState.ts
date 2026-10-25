@@ -192,6 +192,7 @@ export function useConsoleQueryState({
     mission.report(scopedMissionId, scopedConversationId, responseLanguage),
     () =>
       api.missionReport(scopedMissionId, {
+        engagementId: scopedEngagementId,
         language: responseLanguage,
         conversationId: scopedConversationId,
         view: "latest",
