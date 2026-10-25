@@ -1418,22 +1418,9 @@ def parse_httpx_jsonl(stdout: str) -> ParsedWebSurfaceResult:
                         classification=classification,
                     )
                 )
-                doc_webserver = _coerce_str(document.get("webserver"))
-                doc_waf = ", ".join(
-                    _extract_named_values(document, ("waf", "waf_name", "waf_provider", "firewall"))
-                )
                 doc_headers = _security_headers_from_httpx(document)
                 if doc_headers:
                     security_headers.update(doc_headers)
-                findings.extend(
-                    _deterministic_http_findings(
-                        source_tool="httpx",
-                        url=discovered_url,
-                        webserver=doc_webserver,
-                        waf=doc_waf,
-                        security_headers=doc_headers,
-                    )
-                )
         tech_values = document.get("tech")
         if isinstance(tech_values, list):
             technologies.extend(str(item) for item in tech_values if str(item).strip())
@@ -1560,6 +1547,7 @@ def parse_nuclei_jsonl(
                 category=category,
                 severity_signal=severity,
                 stage_cap="l3_candidate",
+                url=matched_at,
             )
         )
     return ParsedWebSurfaceResult(candidate_findings=tuple(_dedupe_candidate_findings(findings)), warnings=tuple(warnings))
@@ -2722,6 +2710,8 @@ def _candidate_finding(
         category=category,
         severity_signal=severity,
         stage_cap="l3_candidate",
+        url=url,
+        method="GET",
     )
 
 
@@ -2744,46 +2734,6 @@ def _security_headers_from_httpx(document: dict[str, Any]) -> dict[str, str]:
         if isinstance(value, str) and value.strip():
             out[key] = value.strip()
     return out
-
-
-def _deterministic_http_findings(
-    *,
-    source_tool: str,
-    url: str,
-    webserver: str,
-    waf: str,
-    security_headers: Mapping[str, str],
-) -> tuple[CandidateFinding, ...]:
-    """Deterministic coverage-floor findings from httpx fingerprint/headers.
-
-    Version disclosure, WAF presence and missing security headers must not
-    depend on the LLM; they are produced deterministically from the probe
-    output (V2-D C2 fixes technology_waf/web_surface finding regression).
-    """
-    findings: list[CandidateFinding] = []
-    if webserver:
-        findings.append(
-            _candidate_finding(
-                source_tool=source_tool,
-                url=url,
-                category="technology-disclosure",
-                title=f"Web server disclosure: {webserver}",
-                severity="info",
-            )
-        )
-    if waf:
-        findings.append(
-            _candidate_finding(
-                source_tool=source_tool,
-                url=url,
-                category="waf-detected",
-                title=f"WAF/CDN detected: {waf}",
-                severity="info",
-            )
-        )
-    # Missing security headers are left to the nuclei_safe detector so the
-    # deterministic httpx pass does not duplicate that finding when both run.
-    return tuple(findings)
 
 
 def _dedupe_candidate_family_tuples(values: Iterable[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
@@ -3607,9 +3557,51 @@ def _dedupe_relation_hints(values: Iterable[WebSurfaceRelationHint]) -> list[Web
     return [by_key[key] for key in sorted(by_key)]
 
 
+WEB_CONTEXT_CANDIDATE_CATEGORIES = frozenset(
+    {
+        "fingerprinthub-web-fingerprints",
+        "missing-security-headers",
+        "php-detect",
+        "security-header-misconfiguration",
+        "tech-detect",
+        "technology-disclosure",
+        "waf-detected",
+    }
+)
+
+
+def is_actionable_web_candidate_finding(value: CandidateFinding | Mapping[str, Any]) -> bool:
+    """Whether a Web candidate names a target-facing testable channel.
+
+    Fingerprints, WAF/CDN identity and header readings are Stage-1 context.
+    They already live on ``WebSurface`` and can inform an L2 hypothesis, but
+    making them candidate findings sends context through the Host proof loop
+    as if it were an exploitable obligation.
+    """
+
+    category_value = value.get("category") if isinstance(value, Mapping) else value.category
+    url_value = value.get("url") if isinstance(value, Mapping) else value.url
+    category = str(category_value or "").strip().lower().replace("_", "-")
+    if category in WEB_CONTEXT_CANDIDATE_CATEGORIES:
+        return False
+    return bool(str(url_value or "").strip())
+
+
+def is_web_context_candidate_finding(value: CandidateFinding | Mapping[str, Any]) -> bool:
+    category_value = value.get("category") if isinstance(value, Mapping) else value.category
+    category = str(category_value or "").strip().lower().replace("_", "-")
+    return category in WEB_CONTEXT_CANDIDATE_CATEGORIES
+
+
+def _is_actionable_candidate_finding(value: CandidateFinding) -> bool:
+    return is_actionable_web_candidate_finding(value)
+
+
 def _dedupe_candidate_findings(values: Iterable[CandidateFinding]) -> list[CandidateFinding]:
     by_id: dict[str, CandidateFinding] = {}
     for value in values:
+        if not _is_actionable_candidate_finding(value):
+            continue
         current = by_id.get(value.finding_id)
         if current is None:
             by_id[value.finding_id] = value

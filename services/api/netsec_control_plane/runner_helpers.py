@@ -34,6 +34,10 @@ from agent.integrations.mcp import (
     mcp_tools_to_deepseek_tools,
 )
 from netsec_v2_contracts import ToolResourceReadResponse
+from netsec_web_intel_agent.web_surface import (
+    is_actionable_web_candidate_finding,
+    is_web_context_candidate_finding,
+)
 from .claim_registry import (
     PROOF_CHANNEL_BINDING_KEYS,
     PROOF_OBJECT_KEYS,
@@ -4824,6 +4828,34 @@ def _normalized_distilled_skill_name(skill_draft: dict[str, Any]) -> tuple[str, 
     return candidate, candidate != raw
 
 
+def _partition_stage1_candidate_findings(
+    rows: Sequence[Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Split Stage-1 model candidates into proof channels and surface context.
+
+    A row without a URL is not executable by the Host lane. Known fingerprint,
+    WAF/CDN and header readings remain useful context, but they must not be
+    handed to the proof loop as obligations. Unknown non-context rows missing a
+    URL are returned separately so the worker contract can ask the model for
+    the exact target rather than silently inventing one.
+    """
+
+    actionable: list[dict[str, Any]] = []
+    context: list[dict[str, Any]] = []
+    needs_url: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            needs_url.append({"row": row, "reason": "candidate_finding_not_object"})
+            continue
+        if is_web_context_candidate_finding(row):
+            context.append(row)
+        elif is_actionable_web_candidate_finding(row):
+            actionable.append(row)
+        else:
+            needs_url.append(row)
+    return actionable, context, needs_url
+
+
 def _normalize_worker_kind_contract(
     state: _FinalResponseState,
     *,
@@ -4983,9 +5015,26 @@ def _normalize_worker_kind_contract(
             state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_structured_ownership_conclusions_if_more_evidence")))
     elif worker_kind in {"web_surface", "technology_waf"}:
         assessment = parsed.get("web_assessment") if isinstance(parsed.get("web_assessment"), dict) else None
+        needs_url: list[dict[str, Any]] = []
+        candidate_rows = state.metadata.get("candidate_findings")
+        if isinstance(candidate_rows, list):
+            actionable, context, missing_url = _partition_stage1_candidate_findings(candidate_rows)
+            needs_url.extend(missing_url)
+            state.metadata["candidate_findings"] = redact_secrets(actionable)
+            if context:
+                state.metadata["surface_context_findings"] = redact_secrets(context)
+        if assessment is not None:
+            assessment = dict(assessment)
+            nested_rows = assessment.get("candidate_findings")
+            if isinstance(nested_rows, list):
+                actionable, context, missing_url = _partition_stage1_candidate_findings(nested_rows)
+                needs_url.extend(missing_url)
+                assessment["candidate_findings"] = redact_secrets(actionable)
+                if context:
+                    assessment["surface_context_findings"] = redact_secrets(context)
         if assessment:
             state.metadata["web_assessment_candidate"] = redact_secrets(assessment)
-        elif state.status == "completed":
+        elif state.status == "completed" and not needs_url:
             # The web_assessment object is an OPTIONAL enrichment: the
             # deterministic bootstrap already records surface facts, and the
             # control plane assembles the durable assessment from those
@@ -5004,6 +5053,29 @@ def _normalize_worker_kind_contract(
             )
             state.metadata["web_assessment_degraded"] = True
             state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_structured_web_assessment_if_more_evidence")))
+        if needs_url and state.status == "completed":
+            state.status = "deferred"
+            state.summary = _localized(
+                envelope,
+                "Stage 1 候选发现缺少可执行 URL；无法作为 Host proof obligation 交接。",
+                "Stage 1 candidate findings lack an executable URL; they cannot be handed off as Host proof obligations.",
+            )
+            state.next_action = _localized(
+                envelope,
+                "请为每个非上下文 candidate_findings 补充 exact url；技术栈/WAF/头信息保留在 web_surface 或 surface_context_findings。",
+                "Add the exact URL to every non-context candidate_findings row; technology, WAF and header facts stay in web_surface or surface_context_findings.",
+            )
+            state.failure_attribution = {
+                **state.failure_attribution,
+                "category": state.failure_attribution.get("category") or "structured_output_invalid",
+                "blockers": _dedupe_strings(
+                    (*_strings(state.failure_attribution.get("blockers")), "stage1_candidate_url_missing")
+                ),
+            }
+            state.repair_actions = list(
+                _dedupe_strings((*state.repair_actions, "emit_exact_url_for_every_candidate_finding"))
+            )
+            state.blocker = state.blocker or "stage1_candidate_url_missing"
     elif worker_kind == "safe_validation":
         results = parsed.get("validation_results") if isinstance(parsed.get("validation_results"), list) else None
         if isinstance(results, list):

@@ -223,7 +223,9 @@ def test_httpx_parser_generates_baseline_findings_without_lab_profile() -> None:
         )
     )
     categories = {finding.category for finding in parsed.candidate_findings}
-    assert "technology-disclosure" in categories
+    assert categories == {"login-interface"}
+    assert "Apache HTTP Server 2.4.41" in parsed.web_surface.technologies
+    assert "PHP" in parsed.web_surface.technologies
     assert "login-interface" in categories
     assert parsed.web_surface.urls == ("https://www.example.test/login.php",)
 
@@ -446,7 +448,7 @@ def test_web_surface_probe_executes_runner_persists_artifacts_and_merges_surface
     runner = FakeWebSurfaceRunner(
         {
             "httpx": '{"url":"https://www.example.test","status_code":200,"tech":["nginx","Next.js"],"title":"Portal"}\n',
-            "nuclei_safe": '{"template-id":"http-missing-security-headers","info":{"name":"Missing security headers","severity":"low"},"matched-at":"https://www.example.test"}\n',
+                "nuclei_safe": '{"template-id":"exposed-panel","info":{"name":"Exposed panel","severity":"medium"},"matched-at":"https://www.example.test/admin"}\n',
         }
     )
 
@@ -464,7 +466,7 @@ def test_web_surface_probe_executes_runner_persists_artifacts_and_merges_surface
     assert {command.tool_name for command in runner.commands} == {"httpx", "nuclei_safe"}
     assert "https://www.example.test" in result.web_surface.urls
     assert "nginx" in result.web_surface.technologies
-    assert result.candidate_findings[0].title == "Missing security headers"
+    assert result.candidate_findings[0].title == "Exposed panel"
     assert result.candidate_findings[0].stage_cap == "l3_candidate"
     assert result.evidence_refs
     assert result.evidence_refs[0].artifact_hash.startswith("sha256:")
@@ -477,7 +479,7 @@ def test_web_surface_probe_executes_runner_persists_artifacts_and_merges_surface
     assert httpx_envelope.context_policy.raw_body_in_prompt is False
     assert httpx_envelope.resource_hints[0].uri == httpx_envelope.artifact_refs[0].artifact_uri
     assert nuclei_envelope.evidence_level == "l3_candidate"
-    assert nuclei_envelope.parsed_findings_preview[0]["title"] == "Missing security headers"
+    assert nuclei_envelope.parsed_findings_preview[0]["title"] == "Exposed panel"
 
 
 def test_httpx_jsonl_parser_extracts_urls_services_and_technologies() -> None:
@@ -639,7 +641,7 @@ def test_nuclei_jsonl_parser_normalizes_common_web_families() -> None:
     parsed = parse_nuclei_jsonl(
         "\n".join(
             [
-                '{"template-id":"http-missing-security-headers","info":{"name":"Missing security headers","severity":"low","tags":"misconfig,headers"}}',
+                '{"template-id":"http-missing-security-headers","info":{"name":"Missing security headers","severity":"low","tags":"misconfig,headers"},"matched-at":"https://app.example.test"}',
                 '{"template-id":"cors-misconfiguration","info":{"name":"CORS Misconfiguration","severity":"medium","tags":["cors"]}}',
                 '{"template-id":"s3-bucket-exposure","info":{"name":"S3 Bucket Exposure","severity":"medium","tags":["cloud","exposure"]}}',
             ]
@@ -651,8 +653,10 @@ def test_nuclei_jsonl_parser_normalizes_common_web_families() -> None:
     assert {finding.category for finding in parsed.candidate_findings} == {
         "cloud-exposure",
         "cors-misconfiguration",
-        "missing-security-headers",
     }
+    assert not any(
+        finding.category == "missing-security-headers" for finding in parsed.candidate_findings
+    )
 
 
 def test_tlsx_jsonl_parser_extracts_certificate_name_relations() -> None:
@@ -724,15 +728,16 @@ def test_httpx_html_response_at_root_is_not_api_endpoint() -> None:
     assert "http://target:9090/" not in result.web_surface.api_endpoints
 
 
-def test_httpx_jsonl_parser_promotes_deterministic_http_findings() -> None:
+def test_httpx_fingerprints_stay_context_not_proof_obligations() -> None:
     parsed = parse_httpx_jsonl(
         '{"url":"https://app.example.test","status_code":200,"webserver":"Apache/2.4.25",'
         '"waf":"AWS WAF",'
         '"header":{"server":"Apache/2.4.25","strict-transport-security":"max-age=31536000"}}\n'
     )
     categories = {finding.category for finding in parsed.candidate_findings}
-    assert "technology-disclosure" in categories
-    assert "waf-detected" in categories
+    assert categories == set()
+    assert "Apache HTTP Server 2.4.25" in parsed.web_surface.technologies
+    assert parsed.web_surface.waf == "AWS WAF"
     assert parsed.web_surface.security_headers.get("strict-transport-security") == "max-age=31536000"
 
 
