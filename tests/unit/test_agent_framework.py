@@ -8,7 +8,7 @@ import json
 import hashlib
 import sys
 from types import SimpleNamespace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -103,6 +103,7 @@ from agent.core.models import ToolOutput  # noqa: E402
 from agent.storage.evidence import EvidenceStore  # noqa: E402
 from agent.storage.session import SessionStore  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
+    AgentEvent,
     Asset,
     AssetStatus,
     AssetType,
@@ -9412,6 +9413,46 @@ def test_l2_requires_handoff_channels_not_derived_workbench_channels() -> None:
     assert "host_l2_channels_uncovered" not in blockers
     assert normalized["metadata"]["source_usage"][0]["claim_id"] == "default-credentials"
     assert _declares_source_usage(normalized) is True
+
+
+def test_tool_loop_history_orders_persistent_agent_turns_by_event_time() -> None:
+    from netsec_control_plane.app import _agent_tool_loop_turn_records
+
+    now = datetime.now(timezone.utc)
+    events = (
+        AgentEvent(
+            event_id="ev-old",
+            engagement_id="eng",
+            event_type="agent_runtime.tool_loop_turn_recorded",
+            actor="worker",
+            payload={
+                "task_id": "run-agent",
+                "turn_id": "turn-old",
+                "turn_index": 2,
+                "status": "completed",
+                "metadata": {"host_stage_node": "web_access_validation"},
+            },
+            created_at=now - timedelta(minutes=5),
+        ),
+        AgentEvent(
+            event_id="ev-new",
+            engagement_id="eng",
+            event_type="agent_runtime.tool_loop_turn_recorded",
+            actor="worker",
+            payload={
+                "task_id": "run-agent",
+                "turn_id": "turn-new",
+                "turn_index": 1,
+                "status": "completed",
+                "metadata": {"host_stage_node": "l2_hypothesis_generation"},
+            },
+            created_at=now,
+        ),
+    )
+
+    records = _agent_tool_loop_turn_records(events, task_id="run-agent", limit=10)
+    assert [record.event_id for record in records] == ["ev-old", "ev-new"]
+    assert records[-1].metadata["host_stage_node"] == "l2_hypothesis_generation"
 
 
 def test_web_verdict_minimum_effort_and_mode_change_request_are_enforced() -> None:

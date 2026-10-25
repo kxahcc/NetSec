@@ -9766,7 +9766,10 @@ def _agent_tool_loop_turn_records(
                 metadata=compact_metadata,
             )
         )
-    return tuple(sorted(records, key=lambda item: (item.turn_index, item.created_at, item.turn_id))[-limit:])
+    # The persistent Host run-agent resets turn_index for each graph node.
+    # Ordering by turn_index made an older node with index 2 look newer than a
+    # just-completed node with index 1; event time is the actual chronology.
+    return tuple(sorted(records, key=lambda item: (item.created_at, item.event_id, item.turn_id))[-limit:])
 
 
 def _host_stage_recorded_evidence_ids(
@@ -16117,7 +16120,7 @@ def _completed_host_nodes(event_dicts: list[dict[str, Any]]) -> set[str]:
     """Host graph nodes with a completed durable execution record."""
 
     return {
-        str(payload.get("node_id") or "")
+        str((event.get("payload") or {}).get("node_id") or "")
         for event in event_dicts
         if str(event.get("event_type") or "")
         in {"agent_runtime.host_stage_node_executed", "agent_framework.service_handler_executed"}
