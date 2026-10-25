@@ -877,6 +877,21 @@ class AgentWorkerDaemon:
             # Operator paused/disabled the runtime worker pool (e.g. from the
             # cockpit pause control). The embedded daemon honors it: paused
             # sessions/tasks stay queued until resumed.
+            # A pause must not preserve a lease from a dead process. Reaping is
+            # hygiene, not work execution: the sweep only releases leases that
+            # expired or were heartbeated before this control-plane process
+            # booted, and the paused pool still claims nothing afterwards.
+            try:
+                client.post_json(
+                    f"/engagements/{quote(engagement_id, safe='')}/agent-runtime:reap-expired-leases",
+                    {
+                        "actor_id": "embedded_agent_worker",
+                        "reason": "paused pool hygiene: release leases from a dead worker process",
+                        "task_ids": [],
+                    },
+                )
+            except Exception:  # noqa: BLE001 - paused pools must not resume because hygiene failed.
+                pass
             return [], ()
         try:
             snapshot = client.get_json(

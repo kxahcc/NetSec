@@ -179,6 +179,31 @@ def test_daemon_does_not_branch_a_persistent_host_run_agent() -> None:
     assert client.posts == []
 
 
+def test_paused_pool_reaps_dead_worker_leases_without_claiming() -> None:
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000"))
+    client = _RecordingClient()
+    result = daemon._run_engagement_workers(
+        client,
+        engagement_id="eng-paused",
+        global_running_host_runs=0,
+        own_running_host_runs=0,
+        structurally_finished=False,
+        uncached_llm_tokens=0,
+        estimated_cost_usd=0.0,
+        tool_call_count=0,
+        pool_policy={"enabled": True, "paused": True},
+        current_phase="host_pentest_running",
+    )
+
+    assert result == ([], ())
+    assert len(client.posts) == 1
+    path, payload = client.posts[0]
+    assert path.endswith("/agent-runtime:reap-expired-leases")
+    assert payload["task_ids"] == []
+
+
 def test_daemon_skips_operator_gate_and_attempt_limit() -> None:
     from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 
