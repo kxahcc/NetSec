@@ -297,6 +297,42 @@ def test_evidence_judge_has_reasoning_output_headroom() -> None:
     profile = default_role_profile("evidence_judge")
     assert profile.max_output_tokens >= 8192
 
+
+def test_legacy_inherited_budget_snapshot_follows_current_default() -> None:
+    """Old config files must not freeze role budgets at obsolete defaults."""
+
+    from netsec_control_plane.model_config import (
+        ModelProviderDefaults,
+        ModelRoleProfileDocument,
+        default_role_profile,
+        resolve_role_model_provider_status,
+    )
+
+    defaults = ModelProviderDefaults(
+        provider="zhipu",
+        backend="auto",
+        model="glm-5.3-flash",
+        base_url="https://open.bigmodel.cn/api/paas/v4",
+        auth_env="ZHIPUAI_API_KEY",
+    )
+    legacy = default_role_profile("evidence_judge").model_copy(
+        update={"max_output_tokens": 2048}
+    )
+
+    inherited = resolve_role_model_provider_status(
+        defaults,
+        legacy,
+        environ={"ZHIPUAI_API_KEY": "secret"},
+    )
+    custom = resolve_role_model_provider_status(
+        defaults,
+        legacy.model_copy(update={"inherit_budget_default": False}),
+        environ={"ZHIPUAI_API_KEY": "secret"},
+    )
+
+    assert inherited.max_output_tokens == 8192
+    assert custom.max_output_tokens == 2048
+
 def test_model_provider_tenant_override_is_isolated(tmp_path) -> None:
     """A tenant override must live in its own file, be visible only to that
     owner, and reset cleanly back to the global default."""

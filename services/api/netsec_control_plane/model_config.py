@@ -221,6 +221,12 @@ class ModelRoleProfileDocument(BaseModel):
 
     role: ModelAgentRole
     inherit_default: bool = True
+    #: Routing inheritance and budget inheritance are separate decisions. Old
+    #: config files copied the then-current budget defaults into every role while
+    #: still saying ``inherit_default=true``, which made later code-side budget
+    #: fixes invisible. A missing field defaults to true, so those legacy rows
+    #: follow the current role defaults unless an operator explicitly locks one.
+    inherit_budget_default: bool = True
     provider: str | None = Field(default=None, min_length=1)
     backend: str | None = Field(default=None, min_length=1)
     model: str | None = Field(default=None, min_length=1)
@@ -260,6 +266,7 @@ class ModelRoleProfileUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     inherit_default: bool = True
+    inherit_budget_default: bool = True
     provider: str | None = Field(default=None, min_length=1)
     backend: str | None = Field(default=None, min_length=1)
     model: str | None = Field(default=None, min_length=1)
@@ -366,6 +373,7 @@ class RoleModelProviderStatus(ModelProviderStatus):
 
     role: ModelAgentRole
     inherited_from_default: bool
+    inherit_budget_default: bool = True
     profile_provider: str | None = None
     profile_backend: str | None = None
     profile_model: str | None = None
@@ -669,6 +677,19 @@ class LocalModelConfigStore:
         role_name = _validate_role(role)
         current_document = self.get_config_document(owner)
         existing = current_document.role_profiles.get(role_name) or default_role_profile(role_name)
+        current_default = default_role_profile(role_name)
+        budget_fields = (
+            "max_context_tokens",
+            "max_output_tokens",
+            "per_run_token_budget",
+            "max_tool_calls",
+        )
+        budget_custom = any(
+            field in update.model_fields_set
+            and getattr(update, field) is not None
+            and getattr(update, field) != getattr(current_default, field)
+            for field in budget_fields
+        )
 
         def _merged(field_name: str, new_value: Any, existing_value: Any) -> Any:
             # Only fields the caller actually supplied are applied; everything
@@ -680,6 +701,11 @@ class LocalModelConfigStore:
         profile = ModelRoleProfileDocument(
             role=role_name,
             inherit_default=_merged("inherit_default", update.inherit_default, existing.inherit_default),
+            inherit_budget_default=(
+                update.inherit_budget_default
+                if "inherit_budget_default" in update.model_fields_set
+                else existing.inherit_budget_default and not budget_custom
+            ),
             provider=_empty_to_none(_merged("provider", update.provider, existing.provider)),
             backend=_empty_to_none(_merged("backend", update.backend, existing.backend)),
             model=_empty_to_none(_merged("model", update.model, existing.model)),
@@ -875,11 +901,16 @@ def resolve_role_model_provider_status(
                 selected = fallback_status
                 break
     window_tokens = _context_window_hint(selected.model)
+    budget_profile = (
+        default_role_profile(profile.role)
+        if profile.inherit_budget_default
+        else profile
+    )
     effective_context, effective_output, effective_budget, effective_calls = _model_window_bounded_role_budget(
-        max_context_tokens=profile.max_context_tokens,
-        max_output_tokens=profile.max_output_tokens,
-        per_run_token_budget=profile.per_run_token_budget,
-        max_tool_calls=profile.max_tool_calls,
+        max_context_tokens=budget_profile.max_context_tokens,
+        max_output_tokens=budget_profile.max_output_tokens,
+        per_run_token_budget=budget_profile.per_run_token_budget,
+        max_tool_calls=budget_profile.max_tool_calls,
         window_tokens=window_tokens,
     )
     selected_payload = selected.model_dump(mode="python")
@@ -889,6 +920,7 @@ def resolve_role_model_provider_status(
         **selected_payload,
         role=profile.role,
         inherit_default=profile.inherit_default,
+        inherit_budget_default=profile.inherit_budget_default,
         inherited_from_default=profile.inherit_default and not _has_override(profile.overrides()),
         profile_provider=profile.provider,
         profile_backend=profile.backend,
