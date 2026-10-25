@@ -7647,12 +7647,18 @@ def _stable_execution_id(engagement_id: str, task_id: str, fingerprint: str) -> 
     return f"agent-worker-exec-{hashlib.sha256(encoded).hexdigest()[:16]}"
 def _synthetic_finding(*, tool_id: str, status: str, summary: str, payload: Any) -> dict[str, Any]:
     if tool_id == "resource_read" and isinstance(payload, dict):
+        text = str(payload.get("text") or "").strip()
+        if not text and payload.get("json_value") is not None:
+            text = json.dumps(payload["json_value"], ensure_ascii=False, indent=2, default=str)
         return {
             "type": "resource_read_result",
+            "status": str(payload.get("status") or status),
+            "artifact_hash": str(payload.get("artifact_hash") or ""),
+            "truncated": bool(payload.get("truncated")),
             "resource": {
                 "uri": str(payload.get("uri") or ""),
                 "mimeType": str(payload.get("mimeType") or payload.get("mime_type") or "application/json"),
-                "text": json.dumps(payload, ensure_ascii=False, indent=2, default=str),
+                "text": text,
             },
         }
     return {
