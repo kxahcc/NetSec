@@ -111,6 +111,35 @@ def test_budget_pause_latch_clears_on_resume():
     assert len(client.put_calls) == 2
 
 
+def test_pool_kickoff_waits_for_operator_review_phases():
+    """A candidate awaiting approval is not an executable generation."""
+
+    from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
+        AgentWorkerDaemon,
+        AgentWorkerDaemonConfig,
+    )
+
+    class _KickoffClient:
+        def __init__(self) -> None:
+            self.posts: list[str] = []
+
+        def post_json(self, path: str, payload: dict) -> dict:
+            self.posts.append(path)
+            return {"status": "completed", "host_stage_materializations": []}
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane"))
+    client = _KickoffClient()
+
+    daemon._kick_off_unstarted_pool_graph(
+        client,
+        engagement_id="eng-awaiting-review",
+        rows=(),
+        phase="asset_review",
+    )
+
+    assert client.posts == []
+
+
 def _task(*, status="ready", worker_kind="host_pentest", run_id="", node=None, source="host_stage_langgraph_materializer", owner="agent_worker"):
     metadata = {
         "source": source,

@@ -30,6 +30,11 @@ _ACTIVE_PHASES = {
     "host_pentest_running", "reporting",
 }
 
+# A pool kickoff is an operator-start signal, not a way to turn every historical
+# non-terminal projection back on.  Review/confirmation phases wait for the
+# operator; only an execution phase may start a missing generation.
+_POOL_KICKOFF_PHASES = _ACTIVE_PHASES | {"asset_discovery"}
+
 #: How many graph nodes one advance may execute.  The node handlers run in process, so an
 #: advance's duration is what its slowest model turn decides, and the driver's cadence is a
 #: minute.  Measured on eng_accept_20260919_dvwa_full_r23: advances asked for 24 nodes,
@@ -731,6 +736,7 @@ class AgentWorkerDaemon:
         estimated_cost_usd: float = 0.0,
         tool_call_count: int = 0,
         pool_policy: Any = None,
+        current_phase: str = "",
     ) -> list[Any]:
         """Claim and run tasks for one engagement without blocking on stragglers.
 
@@ -910,7 +916,7 @@ class AgentWorkerDaemon:
         # and for the re-drive after the lane goes idle.
         if not structurally_finished:
             self._kick_off_unstarted_pool_graph(
-                client, engagement_id=engagement_id, rows=tasks
+                client, engagement_id=engagement_id, rows=tasks, phase=current_phase
             )
         try:
             client.post_json(
@@ -1590,6 +1596,7 @@ class AgentWorkerDaemon:
                 # The switch the list carried for this project; ``None`` falls back to the
                 # per-project endpoint so an older control plane still works.
                 pool_policy=row.get("worker_pool"),
+                current_phase=str(row.get("current_phase") or ""),
             )
             if any(
                 int(getattr(item, "completed_count", 0) or 0) > 0
@@ -2431,6 +2438,7 @@ class AgentWorkerDaemon:
         *,
         engagement_id: str,
         rows: Any,
+        phase: str = "",
     ) -> None:
         """Start the authoritative graph for a pool that was enabled but never ran.
 
@@ -2453,6 +2461,9 @@ class AgentWorkerDaemon:
         # returns tuples), so accept any sequence -- an ``isinstance(rows, list)``
         # guard here silently disabled the whole kickoff.
         if not isinstance(rows, (list, tuple)):
+            return
+        normalized_phase = str(phase or "").strip()
+        if normalized_phase and normalized_phase not in _POOL_KICKOFF_PHASES:
             return
         active_statuses = {"running", "waiting_user", "blocked", "deferred"}
         # Only *real* tasks count as live work.  The derived worker-plan
