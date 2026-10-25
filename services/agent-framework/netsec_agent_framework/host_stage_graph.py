@@ -788,6 +788,11 @@ def _route_after_web_existence(state: HostPentestLangGraphState) -> str:
     waiting = _waiting_route(state)
     if waiting:
         return waiting
+    # Same lesson as the channel-review router: the handoff's attack channels
+    # are the work order; a missing ref field in the model's output spelling
+    # must not send the run to the judge before it tested anything.
+    if state.get("attack_channels"):
+        return "existence_refs_ready"
     return "existence_refs_ready" if state.get("web_existence_refs") else "no_existence_refs"
 
 
@@ -795,6 +800,10 @@ def _route_after_web_access(state: HostPentestLangGraphState) -> str:
     waiting = _waiting_route(state)
     if waiting:
         return waiting
+    # Same lesson: the disposal lane's channels are the candidate; a missing
+    # ref field in the output spelling must not short-circuit to the judge.
+    if state.get("attack_channels"):
+        return "candidate_validated"
     return "candidate_validated" if state.get("web_access_refs") else "no_validated_candidate"
 
 
