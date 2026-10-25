@@ -213,7 +213,9 @@ function ResultsReportTab({
             kind: "results",
           })
     ) as Promise<ReportResponse>,
-    enabled: Boolean(target) && latestQuery.data?.lifecycle_status !== "live_summary",
+    enabled: Boolean(target)
+      && latestQuery.data !== undefined
+      && latestQuery.data.lifecycle_status !== "live_summary",
     staleTime: 30_000,
   });
   useEffect(() => {
