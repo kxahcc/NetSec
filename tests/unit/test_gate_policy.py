@@ -60,8 +60,7 @@ def test_host_high_risk_gate_safe_mode_blocks():
 
 
 def test_declared_refs_alone_do_not_satisfy_the_high_risk_gate():
-    """Design review 01 §4.2: routing follows accepted evidence, not the model
-    declaring a Command-Primitive reference."""
+    """Evidence readiness is not operator authorization in manual review."""
 
     decision = decide_host_high_risk_gate(
         risk_mode="manual_review",
@@ -69,16 +68,8 @@ def test_declared_refs_alone_do_not_satisfy_the_high_risk_gate():
         gate_approved=False,
     )
     assert decision.status == "waiting_user"
-
-    # An accepted judgement at Command-Primitive depth (or deeper) does satisfy it.
-    satisfied = decide_host_high_risk_gate(
-        risk_mode="manual_review",
-        has_command_primitive_refs=False,
-        gate_approved=False,
-        ledger_accepted_deep_claim=True,
-    )
-    assert satisfied.status == "completed"
-    assert "host_high_risk_action" in satisfied.resolved_gate_ids
+    assert decision.requires_user_confirmation is True
+    assert decision.pending_gate_ids == ("host_high_risk_action",)
 
 
 def test_open_mode_without_auto_approval_asks_the_operator():

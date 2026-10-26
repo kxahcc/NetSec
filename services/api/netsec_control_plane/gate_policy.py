@@ -158,27 +158,10 @@ def decide_host_high_risk_gate(
     gate_approved: bool,
     risk_policy: RiskPolicy | None = None,
     gate_policy: GatePolicy | None = None,
-    ledger_accepted_deep_claim: bool = False,
 ) -> GateDecision:
     mode = normalize_risk_mode(risk_mode)
     risk_policy = risk_policy or RiskPolicy(risk_mode=mode)
     gate_policy = gate_policy or GatePolicy()
-
-    # Design review 01 §4.2: the gate is satisfied by *accepted evidence*, not
-    # by the model declaring proof references.  A model-declared ref is a
-    # proposal; until the judgement ledger holds an accepted claim at
-    # Command-Primitive depth or deeper, the high-risk action still needs
-    # approval (manual mode) or the open-mode auto-approval below.
-    if ledger_accepted_deep_claim:
-        return GateDecision(
-            status="completed",
-            summary=(
-                "High-risk gate is already satisfied by an accepted judgement at "
-                "Command-Primitive depth or deeper."
-            ),
-            next_action="continue_to_command_primitive",
-            resolved_gate_ids=("host_high_risk_action",),
-        )
 
     if mode == OPEN_MODE and gate_policy.open_mode_auto_approve:
         return GateDecision(

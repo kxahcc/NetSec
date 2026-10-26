@@ -17633,7 +17633,6 @@ def _evaluate_host_stage_node(
             gate_approved=high_risk_gate_approved,
             risk_policy=risk_policy,
             gate_policy=runtime.active_gate_policy,
-            ledger_accepted_deep_claim=_ledger_has_accepted_deep_claim(engagement_id, runtime=runtime),
         )
         status = decision.status
         summary = decision.summary

@@ -4597,8 +4597,6 @@ def test_host_l4_action_request_approval_releases_worker_owned_l4_node(
         if task["host_run_id"] == run_id and task["metadata"].get("host_stage_run_agent")
     )
     assert run_agent["status"] == "ready"
-    assert run_agent["lease"]["status"] == "released"
-    assert run_agent["metadata"]["host_stage_node"] == "l1_service_recheck"
     assert run_agent["metadata"]["host_stage_node"] == "l4_control_validation"
 
     # The production Agent Worker commits consumable tool-loop progress for
@@ -5639,6 +5637,8 @@ def test_run_agent_ready_after_node_report_releases_lease(tmp_path: Path) -> Non
     # same bootstrap node forever - so the run agent must be re-armed to the
     # next proof-loop node.
     assert run_agent["status"] == "ready"
+    assert run_agent["lease"]["status"] == "released"
+    assert run_agent["metadata"]["host_stage_node"] == "l1_service_recheck"
 
 
 def test_evidence_judge_accepts_bound_input_evidence_records() -> None:
