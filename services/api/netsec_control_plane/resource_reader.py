@@ -1009,10 +1009,18 @@ def _resolve_resource_path(
     # governed roots back onto this workspace; arbitrary absolute file paths
     # remain blocked.
     looks_like_absolute_workspace = path.is_absolute() or (
-        len(path.parts) >= 3 and path.parts[0] in {"/", "\\"}
+        len(path.parts) >= 2 and path.parts[0] in {"/", "\\"}
     )
-    if looks_like_absolute_workspace and len(path.parts) >= 3 and path.parts[1] == "workspace":
-        workspace_relative = Path(*path.parts[2:])
+    if (
+        looks_like_absolute_workspace
+        and len(path.parts) >= 2
+        and path.parts[1] in {"workspace", *DEFAULT_ALLOWED_ROOTS}
+    ):
+        workspace_relative = (
+            Path(*path.parts[2:])
+            if path.parts[1] == "workspace"
+            else Path(*path.parts[1:])
+        )
         if workspace_relative.parts and workspace_relative.parts[0] in DEFAULT_ALLOWED_ROOTS:
             path = workspace_root / workspace_relative
     # Run-scoped workers sometimes cite the logical package path
