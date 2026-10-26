@@ -19547,8 +19547,15 @@ def _run_host_stage_framework(
             },
         }
         graph_input: Any = graph_state
-        effective_resume_checkpoint_id = request.resume_from_checkpoint_id or str(
-            host_record.resume_checkpoint_id or ""
+        # An explicit start node is an operator/graph instruction to begin at
+        # that node.  Replacing its input with ``Command(resume=...)`` makes
+        # LangGraph honor the old checkpoint's interrupted node instead, which
+        # replayed completed web_access_validation even when L3 was requested.
+        explicit_start_node = str(request.start_node or "").strip() not in {"", "auto", "current"}
+        effective_resume_checkpoint_id = (
+            str(request.resume_from_checkpoint_id or "")
+            if request.resume_from_checkpoint_id
+            else ("" if explicit_start_node else str(host_record.resume_checkpoint_id or ""))
         )
         if effective_resume_checkpoint_id:
             from langgraph.types import Command

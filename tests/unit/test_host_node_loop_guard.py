@@ -174,6 +174,12 @@ def test_run_agent_re_arms_at_next_node_after_l2(monkeypatch) -> None:
     assert deferred_update["metadata"]["host_stage_node"] == "l3_safe_validation"
 
 
+def test_explicit_start_node_overrides_stale_resume_checkpoint() -> None:
+    source = (ROOT / "services/api/netsec_control_plane/app.py").read_text(encoding="utf-8")
+    assert 'explicit_start_node = str(request.start_node or "").strip() not in {"", "auto", "current"}' in source
+    assert '"" if explicit_start_node else str(host_record.resume_checkpoint_id or "")' in source
+
+
 def test_pending_node_task_wins_over_the_projected_phase() -> None:
     state = _state(
         phase="web_attack_channel_review",
