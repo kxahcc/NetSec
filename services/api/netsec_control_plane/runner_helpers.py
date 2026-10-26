@@ -4153,6 +4153,30 @@ def _l3_coverage_problems(
     refuted_norms = {_proof_channel_normalized_token(r) for r in refuted}
     refuted_keys, unresolved_keys = _channel_verdict_coverage_keys(parsed.get("channel_verdicts"))
     verdict_keys = refuted_keys | unresolved_keys
+    accepted_judgement_keys: set[str] = set()
+    accepted_judgement_blob: list[str] = []
+    for item in _dict_tuple(parsed.get("evidence_judgements")):
+        status = str(item.get("status") or item.get("verdict") or "").strip().lower()
+        if status not in {"accepted", "confirmed", "validated"}:
+            continue
+        if not str(item.get("evidence_ref") or item.get("evidence_id") or "").strip():
+            continue
+        values = [
+            item.get("finding_id"),
+            item.get("claim_id"),
+            item.get("channel_id"),
+            item.get("reason"),
+        ]
+        for value in values:
+            text = str(value or "").strip().lower()
+            if not text:
+                continue
+            accepted_judgement_blob.append(text)
+            accepted_judgement_keys.add(text)
+            norm = _proof_channel_normalized_token(text)
+            if norm:
+                accepted_judgement_keys.add(norm)
+    accepted_judgement_text = " ".join(accepted_judgement_blob)
     downgrade_blob = " ".join(str(a) for a in repair_actions).lower()
     problems: list[str] = []
     for ch in channels:
@@ -4162,7 +4186,15 @@ def _l3_coverage_problems(
         norm = _proof_channel_normalized_token(fid) or _proof_channel_normalized_token(title)
         if norm and (norm in l3_norms or norm in refuted_norms or norm in verdict_keys or norm in downgrade_blob):
             continue
+        if norm and norm in accepted_judgement_keys:
+            continue
+        if fid and fid in accepted_judgement_text:
+            continue
+        if title and title in accepted_judgement_text:
+            continue
         if url and (url in verdict_keys or url in downgrade_blob):
+            continue
+        if url and url in accepted_judgement_text:
             continue
         problems.append(fid or title or url or norm or "?")
     return problems

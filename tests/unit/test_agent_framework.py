@@ -5981,6 +5981,49 @@ def test_host_l3_candidate_without_evidence_ref_is_deferred() -> None:
     assert not progress_events[-1]["payload"]["evidence_ref_ids"]
 
 
+def test_l3_coverage_accepts_evidence_bound_judgement_urls() -> None:
+    from netsec_control_plane.runner_helpers import _l3_coverage_problems
+
+    envelope = {
+        "context_refs": {
+            "attack_channels": [
+                {
+                    "finding_id": "finding_web_surface_exposed_config_index",
+                    "title": "Sensitive Configuration Files Listing",
+                    "url": "http://127.0.0.1:9100/config/",
+                }
+            ]
+        }
+    }
+    parsed = {
+        "evidence_judgements": [
+            {
+                "level": "l3_candidate",
+                "status": "accepted",
+                "finding_id": "candidate:web_access:sensitive_data_exposure_config_index",
+                "evidence_ref": "ev_tool_084c27a4e1c42a4b4ff6d275",
+                "reason": "curl returned 200 for http://127.0.0.1:9100/config/ with an index listing",
+            }
+        ]
+    }
+
+    assert _l3_coverage_problems(envelope, parsed, {}, []) == []
+
+    evidence_less = {
+        "evidence_judgements": [
+            {
+                "level": "l3_candidate",
+                "status": "accepted",
+                "finding_id": "candidate:web_access:sensitive_data_exposure_config_index",
+                "reason": "curl returned 200 for http://127.0.0.1:9100/config/",
+            }
+        ]
+    }
+    assert _l3_coverage_problems(envelope, evidence_less, {}, []) == [
+        "finding_web_surface_exposed_config_index"
+    ]
+
+
 def test_host_l3_observation_is_only_promoted_after_exact_judge_acceptance() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(
