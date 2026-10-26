@@ -10653,7 +10653,11 @@ def _sync_host_stage_run_agent_after_graph(
             requested="auto",
             node_task_statuses=node_task_statuses,
             executed_nodes=(last_executed_node,) if last_executed_node else (),
-            reopen_nodes=_host_stage_reopen_node_ids(state_response.node_tasks),
+            reopen_nodes=tuple(
+                node.node_id
+                for node in build_host_pentest_graph_spec().nodes
+                if _host_stage_node_requires_reopen(node.node_id, state)
+            ),
         )
     phase_fallback = str(state.phase or "").strip()
     current_node = (
@@ -19368,7 +19372,11 @@ def _run_host_stage_framework(
         node_task_statuses={
             str(task.node_id): str(task.status) for task in materialization.state.node_tasks
         },
-        reopen_nodes=_host_stage_reopen_node_ids(materialization.state.node_tasks),
+        reopen_nodes=tuple(
+            node.node_id
+            for node in graph.nodes
+            if _host_stage_node_requires_reopen(node.node_id, current_state)
+        ),
         # Which nodes have actually executed (cumulative).  A node this run has
         # never executed is outstanding work; without this the resolver could
         # only see the *latest* execution and fell back to the terminal node
