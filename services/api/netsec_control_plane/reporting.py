@@ -3196,7 +3196,16 @@ def _host_finding_row(row: dict[str, Any], response_language: ResponseLanguage) 
     }
 
 
-_PROOF_STAGE_DEPTH = {"l3": 1, "candidate": 1, "l4": 2, "command": 3, "l5": 4}
+_PROOF_STAGE_DEPTH = {
+    "l3": 1,
+    "candidate": 1,
+    "l4": 2,
+    "command": 3,
+    "l5": 4,
+    "l4_control": 2,
+    "command_primitive": 3,
+    "l5_impact": 4,
+}
 
 
 def _host_finding_verification(row: dict[str, Any]) -> tuple[bool, str]:
