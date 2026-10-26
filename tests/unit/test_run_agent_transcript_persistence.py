@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _bound_persisted_turns,
+    _initial_evidence_artifacts_and_reads,
     _is_run_agent_task,
     _load_persisted_evidence_records,
     _load_persisted_tool_loop_turns,
@@ -161,6 +162,24 @@ def test_persisted_evidence_index_round_trip_and_validation() -> None:
             "artifact_hash": "sha256:good",
         }
     }
+
+
+def test_persisted_evidence_is_replayable_and_already_read() -> None:
+    task = _run_agent_task()
+    task["metadata"]["persisted_tool_loop_evidence_records"] = {
+        "ev-good": {
+            "artifact_uri": "artifacts/good.json",
+            "artifact_hash": "sha256:good",
+        }
+    }
+
+    artifacts, reads = _initial_evidence_artifacts_and_reads({}, task)
+
+    assert artifacts["ev-good"] == {
+        "artifact_uri": "artifacts/good.json",
+        "artifact_hash": "sha256:good",
+    }
+    assert reads == {"ev-good"}
 
 
 def test_bound_persisted_turns_drops_oldest_pairs() -> None:

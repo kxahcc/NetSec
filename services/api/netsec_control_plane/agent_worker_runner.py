@@ -854,6 +854,24 @@ def _load_persisted_evidence_records(task: dict[str, Any]) -> dict[str, dict[str
     return records
 
 
+def _initial_evidence_artifacts_and_reads(
+    envelope: Mapping[str, Any],
+    task: dict[str, Any],
+) -> tuple[dict[str, dict[str, str]], set[str]]:
+    """Seed replay state from task inputs and prior successful tool evidence."""
+
+    evidence_artifacts = artifact_index_from_records(
+        evidence_records_from_envelope(
+            envelope,
+            task_metadata=task.get("metadata") if isinstance(task.get("metadata"), dict) else None,
+        )
+    )
+    persisted_evidence = _load_persisted_evidence_records(task)
+    for evidence_id, located in persisted_evidence.items():
+        evidence_artifacts.setdefault(evidence_id, located)
+    return evidence_artifacts, set(persisted_evidence)
+
+
 def _is_run_agent_task(task: dict[str, Any]) -> bool:
     """Whether this task's transcript must survive a claim boundary.
 
@@ -1662,17 +1680,13 @@ def _run_claimed_task_impl(
     # A judging task never ran the probe itself, so the platform's
     # ``input_evidence_records`` seed the index first: an empty index is not the
     # same fact as a missing record.
-    evidence_artifacts: dict[str, dict[str, str]] = artifact_index_from_records(
-        evidence_records_from_envelope(
-            envelope,
-            task_metadata=task.get("metadata") if isinstance(task.get("metadata"), dict) else None,
-        )
+    evidence_artifacts, persisted_evidence_reads = _initial_evidence_artifacts_and_reads(
+        envelope,
+        task,
     )
-    for evidence_id, located in _load_persisted_evidence_records(task).items():
-        evidence_artifacts.setdefault(evidence_id, located)
     # evidence ids this task actually opened with resource_read, so a
     # judgement can only cite what the judge looked at.
-    evidence_reads: set[str] = set()
+    evidence_reads: set[str] = set(persisted_evidence_reads)
     last_stall_nudge_turn = 0
     consecutive_failed_turns = 0
     last_replan_turn = 0
