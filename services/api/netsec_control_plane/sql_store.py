@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import time
-import traceback
 from datetime import datetime
 from typing import Any
 from uuid import uuid4
@@ -1105,52 +1103,19 @@ class SqlControlPlaneStore:
 
     def get_host_run(self, engagement_id: str, run_id: str) -> HostRunRecord:
         missing_run_error: ContractViolation | None = None
-        requested_run_id = str(run_id).strip()
-        for attempt in range(5):
-            try:
-                with self.engine.connect() as conn:
-                    self._get_engagement(conn, engagement_id)
-                    return self._get_host_run(conn, engagement_id, run_id)
-            except ContractViolation as exc:
-                missing_run_error = exc
+        try:
+            with self.engine.connect() as conn:
+                self._get_engagement(conn, engagement_id)
+                return self._get_host_run(conn, engagement_id, run_id)
+        except ContractViolation as exc:
+            missing_run_error = exc
 
-            # A fresh connection can still observe a transient snapshot during
-            # a graph/worker write. Retry after closing the connection; an API
-            # caller must never observe a phantom-missing Host run while the
-            # list endpoint can read the same row.
-            records = self.list_host_runs(engagement_id)
-            for record in records:
-                candidate_run_id = str(record.run_id).strip()
-                print(
-                    f"[sql-store] host run candidate requested={ascii(requested_run_id)} "
-                    f"candidate={ascii(candidate_run_id)} equal={candidate_run_id == requested_run_id} "
-                    f"requested_len={len(requested_run_id)} candidate_len={len(candidate_run_id)} "
-                    f"bytes_equal={candidate_run_id.encode('utf-8') == requested_run_id.encode('utf-8')}",
-                    flush=True,
-                )
-                if candidate_run_id == requested_run_id or ascii(candidate_run_id) == ascii(requested_run_id):
-                    return record
-            print(
-                f"[sql-store] host run retry miss attempt={attempt + 1} "
-                f"engagement={engagement_id!r} run={run_id!r} list_count={len(records)} "
-                f"requested_ascii={ascii(requested_run_id)} "
-                f"list_ids={[ascii(str(record.run_id).strip()) for record in records]}",
-                flush=True,
-            )
-            if attempt < 4:
-                time.sleep(0.2)
-
-        visible_records = self.list_host_runs(engagement_id)
-        visible_ids = ",".join(repr(record.run_id) for record in visible_records)
-        print(
-            f"[sql-store] host run read miss engagement={engagement_id!r} run={run_id!r} "
-            f"engagement_len={len(engagement_id)} run_len={len(run_id)} visible=[{visible_ids}]",
-            flush=True,
-        )
-        print(
-            "[sql-store] host run read miss stack:\n" + "".join(traceback.format_stack()),
-            flush=True,
-        )
+        # Retry only after the first read connection is closed. A pooled read
+        # can expose a stale snapshot while the list view still sees the row;
+        # the API must never report a phantom-missing Host run in that case.
+        for record in self.list_host_runs(engagement_id):
+            if record.run_id == run_id:
+                return record
         raise missing_run_error
 
     def update_host_run(
