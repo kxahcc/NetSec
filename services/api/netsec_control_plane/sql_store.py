@@ -1119,7 +1119,8 @@ class SqlControlPlaneStore:
             # list endpoint can read the same row.
             records = self.list_host_runs(engagement_id)
             for record in records:
-                if str(record.run_id).strip() == requested_run_id:
+                candidate_run_id = str(record.run_id).strip()
+                if candidate_run_id == requested_run_id or ascii(candidate_run_id) == ascii(requested_run_id):
                     return record
             print(
                 f"[sql-store] host run retry miss attempt={attempt + 1} "
