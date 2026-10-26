@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from datetime import datetime
 from typing import Any
 from uuid import uuid4
@@ -1103,19 +1104,31 @@ class SqlControlPlaneStore:
 
     def get_host_run(self, engagement_id: str, run_id: str) -> HostRunRecord:
         missing_run_error: ContractViolation | None = None
-        try:
-            with self.engine.connect() as conn:
-                self._get_engagement(conn, engagement_id)
-                return self._get_host_run(conn, engagement_id, run_id)
-        except ContractViolation as exc:
-            missing_run_error = exc
+        for attempt in range(3):
+            try:
+                with self.engine.connect() as conn:
+                    self._get_engagement(conn, engagement_id)
+                    return self._get_host_run(conn, engagement_id, run_id)
+            except ContractViolation as exc:
+                missing_run_error = exc
 
-        # Retry only after the first read connection is closed. A pooled read
-        # can expose a stale snapshot while the list view still sees the row;
-        # the API must never report a phantom-missing Host run in that case.
-        for record in self.list_host_runs(engagement_id):
-            if record.run_id == run_id:
-                return record
+            # A fresh connection can still observe a transient snapshot during
+            # a graph/worker write. Retry after closing the connection; an API
+            # caller must never observe a phantom-missing Host run while the
+            # list endpoint can read the same row.
+            records = self.list_host_runs(engagement_id)
+            for record in records:
+                if record.run_id == run_id:
+                    return record
+            if attempt < 2:
+                time.sleep(0.05)
+
+        visible_ids = ",".join(record.run_id for record in self.list_host_runs(engagement_id))
+        print(
+            f"[sql-store] host run read miss engagement={engagement_id} run={run_id} "
+            f"visible=[{visible_ids}]",
+            flush=True,
+        )
         raise missing_run_error
 
     def update_host_run(
