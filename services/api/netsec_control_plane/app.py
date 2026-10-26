@@ -13988,13 +13988,26 @@ def _materialize_host_stage_runtime_tasks(
     updated_events: list[AgentEvent] = []
     created_task_ids: list[str] = []
     reused_task_ids: list[str] = []
-    input_evidence_context = _input_evidence_context_from_refs(
-        engagement_id,
-        _host_stage_recorded_evidence_ids(
+    # The persistent run-agent's input contract is immutable.  Re-reading every
+    # recorded evidence id on each graph sync let later resource_read outputs
+    # displace the original handoff evidence in the L3 read plan, so the model
+    # opened the right bytes while the replay index no longer recognized the ids.
+    stable_input_evidence_ids = (
+        tuple(
+            str(item).strip()
+            for item in (root_task.metadata.get("input_evidence_refs") or ())
+            if str(item).strip()
+        )
+        if root_task is not None and root_task.metadata.get("host_stage_run_agent")
+        else _host_stage_recorded_evidence_ids(
             engagement_id=engagement_id,
             active_store=runtime.active_store,
             run_id=run_id,
-        ),
+        )
+    )
+    input_evidence_context = _input_evidence_context_from_refs(
+        engagement_id,
+        stable_input_evidence_ids,
         active_store=runtime.active_store,
     )
     if root_task is None or not root_task.metadata.get("host_stage_run_agent"):

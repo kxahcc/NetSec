@@ -4267,6 +4267,34 @@ def test_host_stage_framework_run_releases_worker_node_without_projecting_placeh
         and row.get("artifact_uri") == "runtime://web/ev-eng-host-stage-run-1-web-1.json"
         for row in rematerialized_run_agent["metadata"]["input_evidence_records"]
     )
+    original_input_refs = list(rematerialized_run_agent["metadata"]["input_evidence_refs"])
+    later_observation = EvidenceReference(
+        evidence_id="ev-later-resource-read-output",
+        stage=EvidenceStage.HOST_PENTEST,
+        target_binding=TargetBinding(asset_id="asset-url-1", run_id=run_id),
+        artifact_uri="artifacts/runs/later/resource-read.json",
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+    store.append_event(
+        "eng-host-stage-run-1",
+        event_type="host_run.evidence_recorded",
+        actor="tool_runtime",
+        run_id=run_id,
+        payload={"schema_version": "netsec.evidence/1"},
+        evidence_refs=(later_observation,),
+    )
+    rematerialized_again = client.post(
+        f"/engagements/eng-host-stage-run-1/host-runs/{run_id}/agent-framework:materialize",
+        json={"actor_id": "operator", "reason": "verify run-agent input evidence remains immutable"},
+    )
+    assert rematerialized_again.status_code == 200, rematerialized_again.text
+    rematerialized_again_run_agent = next(
+        task
+        for task in rematerialized_again.json()["snapshot"]["tasks"]
+        if task["host_run_id"] == run_id and task["metadata"].get("host_stage_run_agent")
+    )
+    assert rematerialized_again_run_agent["metadata"]["input_evidence_refs"] == original_input_refs
+    assert "ev-later-resource-read-output" not in rematerialized_again_run_agent["metadata"]["input_evidence_refs"]
 
     events = client.get("/engagements/eng-host-stage-run-1/events").json()["events"][event_count_before_start:]
     assert not any(
