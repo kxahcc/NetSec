@@ -10472,7 +10472,13 @@ def _sync_host_stage_run_agent_after_graph(
     # and writes the task update itself.  The materializer path is
     # idempotent too, but can read a snapshot whose cache signature does
     # not yet include this request's own graph events.
-    state = _build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=active_model_config_store, active_store=active_store).state
+    state_response = _build_host_stage_framework_state(
+        engagement_id,
+        run_id,
+        active_model_config_store=active_model_config_store,
+        active_store=active_store,
+    )
+    state = state_response.state
     run_agent = _host_stage_run_agent_task(engagement_id, run_id, active_model_config_store=active_model_config_store, active_store=active_store)
     if run_agent is None or (
         run_agent.lease is not None and run_agent.lease.status == "active"
@@ -10506,21 +10512,25 @@ def _sync_host_stage_run_agent_after_graph(
             approved_gate_ids=approved_gate_ids,
         )
     )
-    # Use the node the graph actually executed last (a consumed gate's
-    # successor), not the in-request framework phase, which can lag while
-    # the ActionRequest completion event is appended after the resume.
-    # ``state.phase`` is a *phase* ("host_pentest"), not a node id, so it is only
-    # a last resort and only when it really names a graph node -- r18 showed the
-    # run agent carrying a phase name as its node, which is the same confusion
-    # that made the entrypoint resolver jump to the terminal node.
-    from .app_helpers import _host_stage_graph_node_ids
-
-    known_nodes = _host_stage_graph_node_ids()
+    # Reuse the graph resolver instead of naming the last executed node.  A
+    # completed L2 pass used to re-arm the persistent run agent as L2 again;
+    # the worker then executed the old node contract while L3's work orders
+    # were already waiting.  The resolver already owns the "never re-enter a
+    # completed node" invariant and understands durable task readiness.
+    node_task_statuses = {
+        str(node.node_id): str(node.status or "")
+        for node in state_response.node_tasks
+    }
+    entrypoint = _host_stage_run_entrypoint(
+        build_host_pentest_graph_spec(),
+        state,
+        requested="auto",
+        node_task_statuses=node_task_statuses,
+        executed_nodes=(last_executed_node,) if last_executed_node else (),
+    )
     phase_fallback = str(state.phase or "").strip()
-    if known_nodes and phase_fallback not in known_nodes:
-        phase_fallback = ""
     current_node = (
-        last_executed_node
+        entrypoint
         or str(state.metadata.get("latest_host_stage_node") or "").strip()
         or phase_fallback
         or "host_context_bootstrap"

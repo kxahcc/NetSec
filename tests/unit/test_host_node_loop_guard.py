@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
@@ -27,6 +28,7 @@ from netsec_control_plane.app import (  # noqa: E402
     _host_stage_node_visit_count,
     _host_stage_node_waiting_pass_count,
     _host_stage_run_entrypoint,
+    _sync_host_stage_run_agent_after_graph,
 )
 
 
@@ -80,6 +82,80 @@ def test_completed_node_is_never_re_entered() -> None:
         },
     )
     assert entry != "web_attack_channel_review"
+
+
+def test_run_agent_re_arms_at_next_node_after_l2(monkeypatch) -> None:
+    state = _state(
+        phase="l2_hypothesis_generation",
+        metadata={
+            "latest_host_stage_node": "l2_hypothesis_generation",
+            "latest_host_stage_node_status": "completed",
+            "recovery_latest_phase": "l3_safe_validation",
+        },
+    )
+    state_response = SimpleNamespace(
+        state=state,
+        node_tasks=(
+            SimpleNamespace(node_id="l2_hypothesis_generation", status="completed"),
+            SimpleNamespace(node_id="l3_safe_validation", status="planned"),
+        ),
+    )
+    run_agent = SimpleNamespace(
+        task_id="run-agent-1",
+        mission_id="mission-loop",
+        conversation_id="session-loop",
+        graph_run_id="graph-loop",
+        status="ready",
+        phase="l2_hypothesis_generation",
+        next_action="continue",
+        lease=None,
+        metadata={"input_evidence_refs": ("ev-1",)},
+    )
+    appended: dict[str, object] = {}
+
+    monkeypatch.setattr(
+        "netsec_control_plane.app._build_host_stage_framework_state",
+        lambda *args, **kwargs: state_response,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_run_agent_task",
+        lambda *args, **kwargs: run_agent,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._input_evidence_context_from_refs",
+        lambda *args, **kwargs: {"input_evidence_refs": ("ev-1",)},
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_run_agent_task_status",
+        lambda *args, **kwargs: "ready",
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_node_waits_for_runtime_start",
+        lambda *args, **kwargs: False,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_requires_explicit_runtime_start",
+        lambda *args, **kwargs: False,
+    )
+
+    class Store:
+        @staticmethod
+        def append_event(*args: object, **kwargs: object) -> dict[str, object]:
+            appended.update(kwargs)
+            return appended
+
+    _sync_host_stage_run_agent_after_graph(
+        engagement_id="eng-loop",
+        run_id="host-loop",
+        actor_id="embedded_agent_worker",
+        last_executed_node="l2_hypothesis_generation",
+        active_model_config_store=SimpleNamespace(),
+        active_store=Store,
+    )
+
+    update = appended["payload"]["update"]  # type: ignore[index]
+    assert update["phase"] == "l3_safe_validation"
+    assert update["metadata"]["host_stage_node"] == "l3_safe_validation"
 
 
 def test_pending_node_task_wins_over_the_projected_phase() -> None:
@@ -205,8 +281,6 @@ def test_successor_map_matches_the_graph_edges() -> None:
 
 
 def test_visit_and_output_signature_helpers() -> None:
-    from types import SimpleNamespace
-
     events = (
         SimpleNamespace(
             event_type="agent_runtime.host_stage_node_executed",
