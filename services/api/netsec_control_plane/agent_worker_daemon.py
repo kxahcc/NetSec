@@ -390,7 +390,7 @@ class AgentWorkerDaemonConfig:
     #: so this ceiling is above the slowest healthy advance seen and the circuit breaker
     #: below handles the rest.
     graph_advance_timeout_seconds: float = 300.0
-    max_task_wall_clock_seconds: float = 1500.0
+    max_task_wall_clock_seconds: float = 900.0
     auth_bearer_token: str | None = None
     runner_id: str = field(default_factory=lambda: f"embedded-agent-worker:{socket.gethostname()}")
     # Recorded-LLM fixtures are test/demo artifacts, not product configuration:

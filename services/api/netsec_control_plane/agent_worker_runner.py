@@ -389,7 +389,7 @@ class AgentWorkerRunnerConfig:
     # Hard ceiling for one claim: when exceeded at a safe boundary the task is
     # released back to the claimable queue with its accumulated observations,
     # so a stuck worker can never freeze the daemon's claim cycle forever.
-    max_task_wall_clock_seconds: float = 1500.0
+    max_task_wall_clock_seconds: float = 900.0
     # Hard ceiling for cumulative tool execution time inside one claim.  When
     # exceeded the worker cancels live background jobs and releases the task
     # (G18) so leaked listeners/helpers cannot run past the Agent budget.
