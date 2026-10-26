@@ -12818,6 +12818,7 @@ def _projected_runtime_explicit_tasks(
     events: tuple[Any, ...],
     *,
     current_phase: str,
+    host_runs: tuple[Any, ...] = (),
 ) -> tuple[AgentRuntimeTask, ...] | None:
     """Return incrementally projected explicit tasks, or None to rebuild fully.
 
@@ -12835,11 +12836,16 @@ def _projected_runtime_explicit_tasks(
     with _runtime_projection_lock:
         entry = _runtime_task_projection.get(engagement_id)
         if entry is not None and str(entry.get("watermark") or "") == latest_id:
-            return tuple(entry.get("tasks") or ())
+            projected = tuple(entry.get("tasks") or ())
+            if _runtime_projection_has_required_host_tasks(projected, host_runs):
+                return projected
+            return None
         watermark = str((entry or {}).get("watermark") or "")
         base_tasks = tuple((entry or {}).get("tasks") or ()) if entry else ()
         stored_phase = str((entry or {}).get("phase") or "")
     if not base_tasks or not watermark:
+        return None
+    if not _runtime_projection_has_required_host_tasks(base_tasks, host_runs):
         return None
     # Watermark must still be inside the event window; otherwise the history
     # was truncated or reset and the projection must be rebuilt from scratch.
@@ -12882,6 +12888,43 @@ def _projected_runtime_explicit_tasks(
             "phase": stored_phase or current_phase,
         }
     return built
+
+
+def _runtime_projection_has_required_host_tasks(
+    tasks: tuple[AgentRuntimeTask, ...],
+    host_runs: tuple[Any, ...],
+) -> bool:
+    """Whether an incremental projection still owns every live Host run.
+
+    A warm projection can outlive the recent-event window that created its
+    first tasks. If all Host task_created events fall outside that window and
+    the projection is later rebuilt from a partial window, a long run can lose
+    its persistent run-agent and become unclaimable. A non-terminal Host run
+    must therefore always have a run-agent row in the projection; otherwise the
+    caller must replay the full event ledger.
+    """
+
+    for host_run in host_runs:
+        status_value = str(
+            getattr(getattr(host_run, "status", None), "value", getattr(host_run, "status", ""))
+            or ""
+        )
+        if status_value in {"succeeded", "failed", "cancelled"}:
+            continue
+        run_id = str(getattr(host_run, "run_id", "") or "")
+        if not run_id:
+            continue
+        run_tasks = [
+            task for task in tasks if str(getattr(task, "host_run_id", "") or "") == run_id
+        ]
+        if not run_tasks:
+            return False
+        if not any(
+            bool((getattr(task, "metadata", None) or {}).get("host_stage_run_agent"))
+            for task in run_tasks
+        ):
+            return False
+    return True
 
 def _store_runtime_projection(
     engagement_id: str,

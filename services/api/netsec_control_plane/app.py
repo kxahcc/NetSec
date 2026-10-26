@@ -6801,6 +6801,7 @@ def current_engagement_agent_runtime(
         engagement_id,
         events,
         current_phase="unknown",
+        host_runs=host_runs,
     )
     if prebuilt is not None:
         result = build_current_engagement_agent_runtime(
