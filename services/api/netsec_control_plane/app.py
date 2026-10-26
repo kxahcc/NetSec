@@ -10793,6 +10793,11 @@ def _sync_host_stage_run_agent_after_graph(
         for node in state_response.node_tasks
     }
     last_executed_status = node_task_statuses.get(last_executed_node, "")
+    recovery_node = (
+        str(run_agent.metadata.get("host_stage_node") or "").strip()
+        if bool(run_agent.metadata.get("node_budget_recovery"))
+        else ""
+    )
     if last_executed_node and last_executed_status not in {"", "completed", "cancelled"}:
         # A graph pass can defer the node it just attempted (for example L3
         # waiting for its worker).  The persistent run agent must re-arm that
@@ -10814,7 +10819,8 @@ def _sync_host_stage_run_agent_after_graph(
         )
     phase_fallback = str(state.phase or "").strip()
     current_node = (
-        entrypoint
+        recovery_node
+        or entrypoint
         or str(state.metadata.get("latest_host_stage_node") or "").strip()
         or phase_fallback
         or "host_context_bootstrap"
