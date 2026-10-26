@@ -4314,7 +4314,11 @@ def _attach_ledger_records(
         record = None
         for ref in row.get("evidence_refs") or ():
             candidate = ledger.record_for_evidence(str(ref))
-            if candidate is None:
+            # An observation record is not a vulnerability verdict. Matching
+            # proof-level rows to unrelated observation claims made every L4/L5
+            # proof read as ``needs_evidence`` even though the row carried the
+            # model's proof reference and target-bound evidence.
+            if candidate is None or candidate.claim_kind != LEDGER_KIND_FINDING:
                 continue
             if record is None or candidate.accepted:
                 record = candidate
