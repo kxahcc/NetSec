@@ -50,6 +50,16 @@ def test_a_refusal_names_the_reason_and_the_repair() -> None:
     assert any(blocker.startswith("host_") for blocker in feedback["blockers"])
 
 
+def test_unresolved_and_inconclusive_verdicts_still_request_repair() -> None:
+    """A non-verdict is not an accepted verdict and must not close the loop."""
+
+    for status in ("unresolved", "inconclusive"):
+        feedback = _host_stage_evidence_judge_feedback((_row(status=status, missing=""),))
+
+        assert any(blocker.startswith("host_") for blocker in feedback["blockers"]), status
+        assert feedback["repair_actions"], status
+
+
 def test_several_reasons_each_add_their_own_instruction() -> None:
     feedback = _host_stage_evidence_judge_feedback(
         (_row(status="needs_evidence", missing="record_missing; class_unstated"),)

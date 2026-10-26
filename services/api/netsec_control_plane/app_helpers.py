@@ -10843,7 +10843,7 @@ def _host_stage_evidence_judge_feedback(judgements: tuple[dict[str, Any], ...]) 
         })
         if status in {"accepted", "supported", "valid", "completed", "verified", "proven"}:
             continue
-        if status in {"needs_evidence", "insufficient", "missing_evidence", "candidate_only"}:
+        if status in {"needs_evidence", "insufficient", "missing_evidence", "candidate_only", "unresolved", "inconclusive"}:
             blockers.append(_host_stage_judge_blocker_for_level(level, suffix="needs_evidence"))
             repair_actions.append(_host_stage_judge_repair_for_level(level))
         elif status in {"downgraded", "downgrade", "demoted"}:
