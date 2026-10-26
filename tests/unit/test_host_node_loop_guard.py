@@ -24,6 +24,7 @@ from netsec_agent_framework.host_stage_graph import (  # noqa: E402
 )
 from netsec_control_plane.app import (  # noqa: E402
     _host_stage_node_last_output_signature,
+    _host_stage_node_requires_reopen,
     _host_stage_node_output_signature,
     _host_stage_node_visit_count,
     _host_stage_node_waiting_pass_count,
@@ -231,6 +232,26 @@ def test_interrupted_node_is_pending_for_successor_resolution() -> None:
         },
     )
     assert entry == "host_evidence_judge"
+
+
+def test_active_poc_strategies_reopen_empty_command_primitive() -> None:
+    state = _state(
+        poc_strategy_refs=("poc_strategy:sqli_safe", "poc_strategy:evidence_only_disclosures"),
+        command_primitive_refs=(),
+    )
+    assert _host_stage_node_requires_reopen("command_primitive_verification", state) is True
+
+    state = _state(
+        poc_strategy_refs=("poc_strategy:evidence_only_disclosures",),
+        command_primitive_refs=(),
+    )
+    assert _host_stage_node_requires_reopen("command_primitive_verification", state) is False
+
+    state = _state(
+        poc_strategy_refs=("poc_strategy:sqli_safe",),
+        command_primitive_refs=("command_primitive:sqli_readback",),
+    )
+    assert _host_stage_node_requires_reopen("command_primitive_verification", state) is False
 
 
 def test_completed_node_resumes_at_its_deterministic_successor() -> None:

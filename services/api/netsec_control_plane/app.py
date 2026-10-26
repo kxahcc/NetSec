@@ -9917,6 +9917,9 @@ def _host_stage_runtime_task_specs(
         if node.node_id == "host_report_recovery" and not include_terminal_nodes:
             continue
         status = _host_stage_node_task_status(state, node.node_id)
+        requires_reopen = _host_stage_node_requires_reopen(node.node_id, state)
+        if requires_reopen:
+            status = "ready"
         # V2 Host proof-loop nodes must remain visible to the Web UI,
         # Worker Pool and recorded replay even when a prior projection
         # already has enough facts to mark the node completed.  Skipping a
@@ -9931,6 +9934,8 @@ def _host_stage_runtime_task_specs(
         dedupe_key = f"host_stage:{engagement_id}:{run_id}:{graph.graph_id}:{node.node_id}"
         requires_explicit_host_runtime_start = _host_stage_node_waits_for_runtime_start(state, node.node_id)
         task_blockers = tuple(state.blockers) if status in {"blocked", "waiting_user"} else ()
+        if requires_reopen:
+            task_blockers = ("command_primitive_refs_missing",)
         if requires_explicit_host_runtime_start:
             task_blockers = _dedupe_preserve_order((*task_blockers, "host_runtime_start_required"))
         execution_envelope = _host_stage_agent_execution_envelope(
@@ -10032,10 +10037,26 @@ def _host_stage_runtime_task_specs(
                     "agent_tool_intent_count": len(execution_envelope.tool_intents),
                     "agent_resource_read_intent_count": len(execution_envelope.resource_read_plan),
                     "reason": reason,
+                    "host_stage_reopen_reason": (
+                        "active_poc_strategy_without_command_primitive" if requires_reopen else ""
+                    ),
                 },
             )
         )
     return tuple(specs)
+
+
+def _host_stage_node_requires_reopen(node_id: str, state: HostPentestStageState) -> bool:
+    """Whether repair produced new work for a node that previously closed empty."""
+
+    if node_id != "command_primitive_verification":
+        return False
+    active_strategies = tuple(
+        strategy
+        for strategy in state.poc_strategy_refs
+        if "evidence_only" not in str(strategy).lower()
+    )
+    return bool(active_strategies and not state.command_primitive_refs)
 
 
 def _dispatch_web_surface_worker(
@@ -14272,6 +14293,12 @@ def _materialize_host_stage_runtime_tasks(
                 and spec.status != existing_task.status
             ):
                 target_status = spec.status
+            if (
+                existing_task.status == "completed"
+                and spec.status == "ready"
+                and str(spec.metadata.get("host_stage_reopen_reason") or "")
+            ):
+                target_status = "ready"
             synced_metadata = {
                 "graph_released": target_status == "ready",
                 "requires_explicit_host_runtime_start": bool(
@@ -14301,6 +14328,7 @@ def _materialize_host_stage_runtime_tasks(
                                 "next_action": (
                                     spec.next_action
                                     if existing_task.status in {"planned", "ready"}
+                                    or str(spec.metadata.get("host_stage_reopen_reason") or "")
                                     else existing_task.next_action
                                 ),
                                 "blockers": list(spec.blockers),
