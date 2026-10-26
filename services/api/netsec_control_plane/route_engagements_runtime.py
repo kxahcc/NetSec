@@ -1320,6 +1320,11 @@ def register_engagement_agent_runtime_routes(
         actor_id: str = Query(default="worker", min_length=1, max_length=120),
     ) -> AgentRuntimeTaskExecutionEnvelopeResponse:
         task = _runtime_task_by_id(engagement_id, task_id)
+        if task.metadata.get("host_stage_run_agent"):
+            # The persistent run-agent changes node identity on the same task
+            # id. A stale runtime snapshot must not hand the worker the prior
+            # node's contract and tool catalog.
+            task = _runtime_task_by_id(engagement_id, task_id, force_refresh=True)
         started_at = time.monotonic()
         start_event = active_store.append_event(
             engagement_id,

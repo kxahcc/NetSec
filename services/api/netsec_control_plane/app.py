@@ -6787,13 +6787,14 @@ def current_engagement_agent_runtime(
     engagement_id: str,
     *,
     lightweight: bool = False,
+    force_refresh: bool = False,
  active_model_config_store, active_store) -> AgentRuntimeSnapshot:
     cache_key = f"{engagement_id}:{1 if lightweight else 0}"
     events = active_store.list_recent_events(engagement_id, limit=600)
     signature = _stateful_event_signature(events)
     with _agent_runtime_cache_lock:
         cached = _agent_runtime_cache.get(cache_key)
-        if (
+        if not force_refresh and (
             cached is not None
             and cached[1] == signature
             and time.monotonic() - cached[0] <= _AGENT_RUNTIME_CACHE_MAX_AGE_SECONDS
@@ -8802,8 +8803,20 @@ def _host_stage_agent_execution_envelope(
     )
 
 
-def _runtime_task_by_id(engagement_id: str, task_id: str, *, active_model_config_store, active_store) -> AgentRuntimeTask:
-    snapshot = current_engagement_agent_runtime(engagement_id, active_model_config_store=active_model_config_store, active_store=active_store)
+def _runtime_task_by_id(
+    engagement_id: str,
+    task_id: str,
+    *,
+    active_model_config_store,
+    active_store,
+    force_refresh: bool = False,
+) -> AgentRuntimeTask:
+    snapshot = current_engagement_agent_runtime(
+        engagement_id,
+        active_model_config_store=active_model_config_store,
+        active_store=active_store,
+        force_refresh=force_refresh,
+    )
     task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
     if task is None:
         raise ContractViolation(f"unknown agent runtime task {task_id}")
@@ -15736,7 +15749,13 @@ def _cached_runtime_task_agent_execution_envelope(
     builder = False
     with runtime.task_execution_envelope_cache_lock:
         cached = runtime.task_execution_envelope_cache.get(cache_key)
-        if cached is not None and now - cached[0] <= cache_ttl:
+        cached_node = str((cached[1] or {}).get("node_id") or "") if cached is not None else ""
+        current_node = str(task.metadata.get("host_stage_node") or "")
+        if (
+            cached is not None
+            and now - cached[0] <= cache_ttl
+            and (not is_run_agent or cached_node == current_node)
+        ):
             return cached[1], cached[2], cached[3], True
         flight = runtime.task_execution_envelope_flights.get(cache_key)
         if flight is None:

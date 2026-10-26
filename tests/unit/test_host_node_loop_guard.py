@@ -254,6 +254,16 @@ def test_reopened_host_node_is_not_closed_by_history() -> None:
     assert 'if not reopened and record.get("concluded")' in source
     assert '"host_stage_reopen_reason": str(' in source
 
+
+def test_run_agent_execution_envelope_uses_fresh_node_identity() -> None:
+    app_source = (ROOT / "services/api/netsec_control_plane/app.py").read_text(encoding="utf-8")
+    route_source = (
+        ROOT / "services/api/netsec_control_plane/route_engagements_runtime.py"
+    ).read_text(encoding="utf-8")
+    assert "force_refresh: bool = False" in app_source
+    assert "not is_run_agent or cached_node == current_node" in app_source
+    assert "_runtime_task_by_id(engagement_id, task_id, force_refresh=True)" in route_source
+
     state = _state(
         poc_strategy_refs=("poc_strategy:sqli_safe",),
         command_primitive_refs=("command_primitive:sqli_readback",),
