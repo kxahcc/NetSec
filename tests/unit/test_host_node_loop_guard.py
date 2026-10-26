@@ -518,7 +518,7 @@ def test_successor_map_matches_the_graph_edges() -> None:
     ) == "web_access_validation"
     assert host_stage_successor_node(
         "web_access_validation", {"web_access_refs": ["x"], "status": "running"}
-    ) == "poc_strategy_selection"
+    ) == "l3_safe_validation"
 
 
 def test_visit_and_output_signature_helpers() -> None:

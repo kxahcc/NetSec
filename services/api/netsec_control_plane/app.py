@@ -17194,6 +17194,39 @@ def _evaluate_host_stage_node(
             extra_events=(),
             active_store=runtime.active_store,
         )
+    operator_forced_reopen = (
+        node_id != "host_report_recovery"
+        and bool(run_agent_metadata.get("node_budget_recovery"))
+        and str(run_agent_metadata.get("host_stage_node") or "") == node_id
+        and safe_int(
+            (run_agent_metadata.get("host_stage_node_model_call_count") or {}).get(node_id),
+            default=0,
+        )
+        == 0
+    )
+    if operator_forced_reopen:
+        return _host_stage_node_execution(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            node_id=node_id,
+            actor_id=actor_id,
+            status="waiting_worker",
+            summary=f"Host {node_id} is queued for a targeted operator recovery execution.",
+            next_action="wait_for_worker_result_then_resume",
+            evidence_refs=stage_state.evidence_refs,
+            metrics={
+                **context_summary,
+                "waiting_for_agent_worker": True,
+                "operator_forced_reopen": True,
+            },
+            metadata={
+                "awaiting_agent_worker": True,
+                "worker_task_id": node_task.task_id if node_task is not None else "",
+                "operator_forced_reopen": True,
+            },
+            extra_events=(),
+            active_store=runtime.active_store,
+        )
     web_repair_budget_exceeded = (
         node_id in {"web_attack_channel_review", "web_existence_validation", "web_access_validation"}
         and _host_stage_node_failed_repair_visits(
