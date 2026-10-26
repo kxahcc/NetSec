@@ -3507,9 +3507,10 @@ def _host_stage_node_task_summaries(
         # running when the run closed -- neither is "not used on this route".
         record = (node_records or {}).get(node.node_id) or {}
         status = str(task.status)
-        if record.get("concluded"):
+        reopened = bool(task.metadata.get("host_stage_reopen_reason"))
+        if not reopened and record.get("concluded"):
             status = "completed"
-        elif record.get("dispatched"):
+        elif not reopened and record.get("dispatched"):
             # Dispatched, and the run closed before the lane concluded: started
             # and interrupted, which is neither "not executed" nor "running".
             status = "interrupted"
@@ -14303,6 +14304,9 @@ def _materialize_host_stage_runtime_tasks(
                 "graph_released": target_status == "ready",
                 "requires_explicit_host_runtime_start": bool(
                     spec.metadata.get("requires_explicit_host_runtime_start")
+                ),
+                "host_stage_reopen_reason": str(
+                    spec.metadata.get("host_stage_reopen_reason") or ""
                 ),
             }
             needs_sync = (

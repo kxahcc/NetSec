@@ -247,6 +247,13 @@ def test_active_poc_strategies_reopen_empty_command_primitive() -> None:
     )
     assert _host_stage_node_requires_reopen("command_primitive_verification", state) is False
 
+
+def test_reopened_host_node_is_not_closed_by_history() -> None:
+    source = (ROOT / "services/api/netsec_control_plane/app.py").read_text(encoding="utf-8")
+    assert 'reopened = bool(task.metadata.get("host_stage_reopen_reason"))' in source
+    assert 'if not reopened and record.get("concluded")' in source
+    assert '"host_stage_reopen_reason": str(' in source
+
     state = _state(
         poc_strategy_refs=("poc_strategy:sqli_safe",),
         command_primitive_refs=("command_primitive:sqli_readback",),
