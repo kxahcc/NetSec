@@ -1104,7 +1104,7 @@ class SqlControlPlaneStore:
 
     def get_host_run(self, engagement_id: str, run_id: str) -> HostRunRecord:
         missing_run_error: ContractViolation | None = None
-        for attempt in range(3):
+        for attempt in range(5):
             try:
                 with self.engine.connect() as conn:
                     self._get_engagement(conn, engagement_id)
@@ -1120,8 +1120,8 @@ class SqlControlPlaneStore:
             for record in records:
                 if record.run_id == run_id:
                     return record
-            if attempt < 2:
-                time.sleep(0.05)
+            if attempt < 4:
+                time.sleep(0.2)
 
         visible_ids = ",".join(record.run_id for record in self.list_host_runs(engagement_id))
         print(
