@@ -591,7 +591,7 @@ class AgentWorkerDaemon:
         )
         if not model_configured:
             return
-        engagements_payload = client.get_json("/engagements")
+        engagements_payload = client.get_json("/engagements?daemon=1")
         engagements = engagements_payload.get("engagements") if isinstance(engagements_payload, dict) else []
         rows = [item for item in engagements if isinstance(item, dict)] if isinstance(engagements, list) else []
         global_running_hosts = sum(

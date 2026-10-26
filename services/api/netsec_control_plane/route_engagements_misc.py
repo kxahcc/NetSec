@@ -531,8 +531,92 @@ def register_engagement_misc_routes(
         active_store.get_engagement(engagement_id)
         return _operator_intake_history_response(engagement_id, active_store.list_events(engagement_id))
     @app.get("/engagements", response_model=EngagementListResponse)
-    def list_engagements(request: Request) -> EngagementListResponse:
+    def list_engagements(
+        request: Request,
+        daemon: bool = Query(default=False),
+    ) -> EngagementListResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
+        if daemon:
+            projection_started = time.monotonic()
+            records = active_store.list_engagements(owner_user_id=owner)
+
+            def _daemon_summary(record: Any) -> EngagementSummary:
+                host_runs = active_store.list_host_runs(record.engagement_id)
+                statuses = tuple(
+                    str(getattr(run.status, "value", run.status) or "")
+                    for run in host_runs
+                )
+                graph_events = active_store.list_recent_events(
+                    record.engagement_id,
+                    limit=1,
+                    event_type_prefix="agent_framework.graph_run",
+                )
+                graph_payload = (
+                    graph_events[-1].payload
+                    if graph_events and isinstance(graph_events[-1].payload, dict)
+                    else {}
+                )
+                lifecycle_events = active_store.list_recent_events(
+                    record.engagement_id,
+                    limit=40,
+                    event_type_prefix="engagement.",
+                )
+                cancelled = any(
+                    event.event_type == "engagement.cancelled"
+                    for event in lifecycle_events
+                )
+                running = sum(status == "running" for status in statuses)
+                prepared = sum(status == "prepared" for status in statuses)
+                if cancelled:
+                    current_phase = "cancelled"
+                elif running:
+                    current_phase = "host_pentest_running"
+                elif prepared:
+                    current_phase = "host_run_start"
+                elif host_runs:
+                    current_phase = "host_run_review"
+                else:
+                    current_phase = str(graph_payload.get("current_phase") or "asset_discovery")
+                return EngagementSummary(
+                    engagement_id=record.engagement_id,
+                    scope_snapshot=record.scope_snapshot,
+                    created_at=record.created_at,
+                    current_phase=current_phase,
+                    ready_for_handoff=False,
+                    metrics={
+                        "host_run_count": len(host_runs),
+                        "running_host_run_count": running,
+                        "prepared_host_run_count": prepared,
+                        "completed_host_run_count": sum(
+                            status == "succeeded" for status in statuses
+                        ),
+                        "failed_host_run_count": sum(
+                            status == "failed" for status in statuses
+                        ),
+                        "cancelled_host_run_count": sum(
+                            status == "cancelled" for status in statuses
+                        ),
+                        "latest_graph_run_status": str(
+                            graph_payload.get("status") or ""
+                        ),
+                    },
+                    demo_mode=record.demo_mode,
+                    cancelled=cancelled,
+                    worker_pool=_engagement_worker_pool_switch(
+                        record,
+                        active_store=active_store,
+                    ),
+                )
+
+            result = EngagementListResponse(
+                engagements=tuple(_daemon_summary(record) for record in records)
+            )
+            time_list_projection(
+                "engagements-daemon",
+                projection_started,
+                detail=f"engagements={len(result.engagements)}",
+            )
+            return result
         # Fixed-key TTL cache: engagement summaries refresh at most every
         # max_age_seconds even while an active run continuously appends events.
         # A mutation-versioned key made every poll rebuild all 14 summaries

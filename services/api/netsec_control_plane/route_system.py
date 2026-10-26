@@ -193,7 +193,7 @@ def register_system_routes(
         role_statuses = active_model_config_store.list_role_statuses()
         knowledge_entries = _cached_stage(
             "knowledge_catalog",
-            15.0,
+            60.0,
             lambda: active_knowledge_catalog_store.list_catalog(
                 statuses=tuple(KnowledgeStatus),
                 include_expired=True,
@@ -205,12 +205,12 @@ def register_system_routes(
         except Exception as exc:
             skill_draft_count = 0
             skill_draft_error = str(exc)
-        passive_tools = _cached_stage("passive_tools", 30.0, lambda: LocalPassiveCommandRunner().inspect_tools())
-        web_tools = _cached_stage("web_tools", 30.0, lambda: LocalWebSurfaceCommandRunner().inspect_tools())
-        mcp_status = _cached_stage("mcp_connectors", 15.0, active_mcp_connector_store.response)
+        passive_tools = _cached_stage("passive_tools", 300.0, lambda: LocalPassiveCommandRunner().inspect_tools())
+        web_tools = _cached_stage("web_tools", 300.0, lambda: LocalWebSurfaceCommandRunner().inspect_tools())
+        mcp_status = _cached_stage("mcp_connectors", 60.0, active_mcp_connector_store.response)
         tool_inventory = _cached_stage(
             "tool_inventory",
-            10.0,
+            300.0,
             lambda: build_platform_tool_inventory(
                 tools_path=active_settings.tools_path,
                 mcp_servers_path=active_mcp_connector_store.catalog_path(),
@@ -219,13 +219,13 @@ def register_system_routes(
         )
         embedding_config = active_settings.knowledge_embedding
         knowledge_schema = (
-            _cached_stage("knowledge_schema", 30.0, active_knowledge_sql_store.schema_status)
+            _cached_stage("knowledge_schema", 120.0, active_knowledge_sql_store.schema_status)
             if active_knowledge_sql_store is not None
             else None
         )
         database_status = _cached_stage(
             "database_runtime_status",
-            15.0,
+            30.0,
             lambda: database_runtime_status(
                 active_settings.database_url,
                 engine=getattr(active_store, "engine", None),
@@ -268,10 +268,10 @@ def register_system_routes(
         agent_worker_status = _timed_stage("agent_worker_status", _agent_worker_status_snapshot)
         skills_approved = _cached_stage(
             "skill_registry",
-            15.0,
+            60.0,
             lambda: active_skill_registry.list_skills(statuses=(SkillStatus.APPROVED,)),
         )
-        configuration_snapshot = _cached_stage("configuration", 30.0, runtime_config_snapshot)
+        configuration_snapshot = _cached_stage("configuration", 120.0, runtime_config_snapshot)
         return {
             "schema_version": "netsec.system_status/2",
             "generated_at": datetime.now(timezone.utc).isoformat(),

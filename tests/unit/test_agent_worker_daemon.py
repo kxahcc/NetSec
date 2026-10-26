@@ -604,7 +604,7 @@ class _FakeControlPlaneClient:
     def get_json(self, path: str) -> dict[str, object]:
         if path == "/system/status":
             return {"model": {"configured": True}}
-        if path == "/engagements":
+        if path in {"/engagements", "/engagements?daemon=1"}:
             return {
                 "engagements": [
                     {"engagement_id": "eng-broken"},

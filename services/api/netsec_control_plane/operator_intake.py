@@ -1036,14 +1036,11 @@ def _initial_discoveries(targets: Sequence[OperatorIntakeTarget]) -> tuple[Disco
 def _risk_mode_for_request(request: OperatorIntakeRequest, targets: Sequence[OperatorIntakeTarget]) -> RiskMode:
     if request.risk_mode is not None:
         return request.risk_mode
-    lowered = request.message.lower()
-    if any(word in lowered for word in ("open_mode", "l5", "impact", "打到shell", "拿到shell", "getshell")):
-        return RiskMode.OPEN_MODE
-    if any(word in lowered for word in ("rce", "shell", "exploit", "利用", "getshell")):
-        return RiskMode.MANUAL_REVIEW
-    if any(target.target_type in {"cidr", "asn"} for target in targets):
-        return RiskMode.SAFE_MODE
-    return RiskMode.MANUAL_REVIEW
+    # An intake request without an explicit mode defaults to full autonomy
+    # inside the authorized scope. The Web composer always sends its selected
+    # risk mode, so this branch is only an API/no-input fallback; it must not
+    # infer authorization from wording in the message.
+    return RiskMode.OPEN_MODE
 
 
 

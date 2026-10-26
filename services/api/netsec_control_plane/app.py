@@ -6532,16 +6532,22 @@ def runtime_config_snapshot(*, active_embedding_secret_fingerprint, active_knowl
     saved_document = active_system_config_store.get_document()
     saved_status = active_system_config_store.safe_status(saved_document)
     saved_database_url = active_system_config_store.effective_database_url(saved_document)
+    knowledge_schema_status = (
+        active_knowledge_sql_store.schema_status()
+        if active_knowledge_sql_store is not None
+        else {}
+    )
+    saved_environment = active_system_config_store.effective_environment()
     active_database = database_runtime_status(
         active_settings.database_url,
         engine=getattr(active_store, "engine", None),
         embedding_enabled=active_settings.knowledge_embedding.provider != "disabled",
         pgvector_retrieval_enabled=bool(
             active_knowledge_sql_store
-            and active_knowledge_sql_store.schema_status().get("retrieval_backend") == "pgvector_ann"
+            and knowledge_schema_status.get("retrieval_backend") == "pgvector_ann"
         ),
         pgvector_retrieval_backend=(
-            str(active_knowledge_sql_store.schema_status().get("retrieval_backend") or "")
+            str(knowledge_schema_status.get("retrieval_backend") or "")
             if active_knowledge_sql_store is not None
             else ""
         ),
@@ -6558,7 +6564,6 @@ def runtime_config_snapshot(*, active_embedding_secret_fingerprint, active_knowl
     saved_knowledge_graph = saved_document.knowledge_graph.model_dump(mode="json")
     active_object_storage = active_settings.knowledge_object_storage.model_dump(mode="json")
     saved_object_storage = saved_document.object_storage.model_dump(mode="json")
-    saved_environment = active_system_config_store.effective_environment()
     database_pending = saved_database_url != active_settings.database_url
     saved_embedding_secret_fingerprint = _runtime_secret_fingerprint(
         saved_environment.get(saved_document.embedding.auth_env or "")
@@ -6620,7 +6625,7 @@ def runtime_config_snapshot(*, active_embedding_secret_fingerprint, active_knowl
     active_vector_index_status = {
         **active_vector_index,
         "schema": (
-            active_knowledge_sql_store.schema_status()
+            knowledge_schema_status
             if active_knowledge_sql_store is not None
             else {"ann_algorithm": "exact", "ann_index_available": False, "retrieval_backend": "disabled"}
         ),
@@ -6637,7 +6642,7 @@ def runtime_config_snapshot(*, active_embedding_secret_fingerprint, active_knowl
         **active_search_index,
         "enabled": active_settings.knowledge_search_index.provider != "disabled",
         "password_configured": bool(
-            active_system_config_store.effective_environment().get(
+            saved_environment.get(
                 active_settings.knowledge_search_index.password_env
             )
         ),
@@ -6646,12 +6651,12 @@ def runtime_config_snapshot(*, active_embedding_secret_fingerprint, active_knowl
         **active_knowledge_graph,
         "enabled": True,
         "password_configured": bool(
-            active_system_config_store.effective_environment().get(
+            saved_environment.get(
                 active_settings.knowledge_graph.password_env
             )
         ),
         "sql_graph": (
-            active_knowledge_sql_store.schema_status().get("knowledge_graph")
+            knowledge_schema_status.get("knowledge_graph")
             if active_knowledge_sql_store is not None
             else {"entity_count": 0, "mention_count": 0, "relation_count": 0}
         ),
@@ -22838,78 +22843,12 @@ def create_app(
                     )
             except Exception:  # noqa: BLE001 - knowledge warm-up must never be fatal
                 pass
-            try:
-                for record in active_store.list_engagements():
-                    try:
-                        current_mission_projection_with_events(
-                            record.engagement_id,
-                            active_model_config_store=active_model_config_store,
-                            active_store=active_store,
-                            conversations_view_cache=conversations_view_cache,
-                            missions_view_cache=missions_view_cache,
-                        )
-                    except Exception:  # noqa: BLE001 - one bad engagement must not stop warm-up
-                        continue
-            except Exception:  # noqa: BLE001 - never fatal
-                pass
-            try:
-                from .agent_conversations import (
-                    AgentConversationListResponse,
-                    build_agent_conversation_summaries_from_projection,
-                )
-                from .missions import MissionListResponse
-
-                owners = {None}
-                owners.update(
-                    str(record.owner_user_id)
-                    for record in active_store.list_engagements()
-                    if record.owner_user_id
-                )
-                for owner in owners:
-                    records = active_store.list_engagements(owner_user_id=owner)
-                    missions = []
-                    conversations = []
-                    for record in records:
-                        try:
-                            projection = current_mission_projection(
-                                record.engagement_id,
-                                runtime=runtime,
-                            )
-                            missions.extend(_visible_mission_list(record.engagement_id, runtime=runtime))
-                            conversations.extend(
-                                build_agent_conversation_summaries_from_projection(
-                                    projection=projection,
-                                    include_archived=False,
-                                )
-                            )
-                        except Exception:  # noqa: BLE001 - one project must not stop warm-up
-                            continue
-                    missions_view_cache.set(
-                        f"missions:{owner or 'system'}",
-                        MissionListResponse(
-                            missions=tuple(
-                                sorted(
-                                    missions,
-                                    key=lambda item: (item.updated_at, item.created_at),
-                                    reverse=True,
-                                )
-                            )
-                        ),
-                    )
-                    conversations_view_cache.set(
-                        f"conversations:{owner or 'system'}",
-                        AgentConversationListResponse(
-                            conversations=tuple(
-                                sorted(
-                                    conversations,
-                                    key=lambda item: (item.updated_at, item.created_at),
-                                    reverse=True,
-                                )
-                            )
-                        ),
-                    )
-            except Exception:  # noqa: BLE001 - list warm-up must never be fatal
-                pass
+            # Per-engagement mission and conversation projections are no longer
+            # warmed at startup. Rebuilding every historical project before the
+            # port opened made restarts take tens of seconds and consumed the
+            # same workers that live requests needed; those list routes already
+            # serve stale values and refresh in the background once a cache
+            # exists.
             try:
                 build_agent_tool_catalog(
                     agent_role="host_pentest",
