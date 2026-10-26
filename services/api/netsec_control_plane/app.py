@@ -8585,6 +8585,7 @@ def _report_writer_full_markdown(
                 )
 
     last_error = ""
+    markdown = ""
     for attempt in range(3):
         effective_user = user
         if len(effective_user) > 90000:

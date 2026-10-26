@@ -157,3 +157,19 @@ def test_complete_report_is_accepted_with_rewritten_titles() -> None:
     markdown = _report_writer_full_markdown(provider, _dossier(), "results", "zh-CN")
     assert "SQL 注入" in markdown
     assert provider.calls == 1
+
+
+def test_provider_failure_after_retries_is_a_report_error_not_unbound_markdown() -> None:
+    class _TimeoutProvider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def chat(self, messages, temperature=0.1):  # noqa: ANN001 - mirrors the provider API
+            self.calls += 1
+            raise TimeoutError("model read timed out")
+
+    provider = _TimeoutProvider()
+    with pytest.raises(ValueError) as excinfo:
+        _report_writer_full_markdown(provider, _dossier(), "results", "zh-CN")
+    assert "模型调用失败" in str(excinfo.value)
+    assert provider.calls == 3
