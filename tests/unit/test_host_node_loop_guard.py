@@ -23,6 +23,7 @@ from netsec_agent_framework.host_stage_graph import (  # noqa: E402
     host_stage_successor_node,
 )
 from netsec_control_plane.app import (  # noqa: E402
+    _host_stage_l2_category_coverage_missing,
     _host_stage_node_last_output_signature,
     _host_stage_node_requires_reopen,
     _host_stage_node_output_signature,
@@ -178,7 +179,8 @@ def test_run_agent_re_arms_at_next_node_after_l2(monkeypatch) -> None:
 def test_explicit_start_node_overrides_stale_resume_checkpoint() -> None:
     source = (ROOT / "services/api/netsec_control_plane/app.py").read_text(encoding="utf-8")
     assert 'explicit_start_node = str(request.start_node or "").strip() not in {"", "auto", "current"}' in source
-    assert '"" if explicit_start_node else str(host_record.resume_checkpoint_id or "")' in source
+    assert "explicit_start_uses_resume" in source
+    assert "if (not explicit_start_node or explicit_start_uses_resume)" in source
 
 
 def test_waiting_worker_pass_publishes_new_checkpoint() -> None:
@@ -263,6 +265,54 @@ def test_run_agent_execution_envelope_uses_fresh_node_identity() -> None:
     assert "force_refresh: bool = False" in app_source
     assert "not is_run_agent or cached_node == current_node" in app_source
     assert "_runtime_task_by_id(engagement_id, task_id, force_refresh=True)" in route_source
+
+
+def test_authenticated_surface_reopens_l2_when_core_classes_are_missing() -> None:
+    state = _state(
+        credential_accepted_refs=("credential:accepted",),
+        authenticated_surface_refs=("authenticated:surface",),
+        attack_channels=(
+            {
+                "channel_id": "sqli",
+                "title": "SQL injection",
+                "category": "sqli",
+                "validation_strategy": "sqlmap_safe_probe",
+            },
+            {
+                "channel_id": "csrf",
+                "title": "CSRF",
+                "category": "csrf",
+                "validation_strategy": "session pair",
+            },
+        ),
+        repair_actions=(),
+    )
+
+    missing = _host_stage_l2_category_coverage_missing(state)
+    assert "command_injection" in missing
+    assert "xss" in missing
+    assert _host_stage_node_requires_reopen("l2_hypothesis_generation", state) is True
+
+
+def test_ready_reopened_node_wins_over_planned_branch() -> None:
+    state = _state(
+        metadata={
+            "latest_host_stage_node": "host_high_risk_gate",
+            "latest_host_stage_node_status": "completed",
+        },
+    )
+    entry = _host_stage_run_entrypoint(
+        build_host_pentest_graph_spec(),
+        state,
+        requested="auto",
+        node_task_statuses={
+            "l1_service_recheck": "planned",
+            "l2_hypothesis_generation": "ready",
+            "command_primitive_verification": "ready",
+        },
+        reopen_nodes=("l2_hypothesis_generation",),
+    )
+    assert entry == "l2_hypothesis_generation"
 
     state = _state(
         poc_strategy_refs=("poc_strategy:sqli_safe",),

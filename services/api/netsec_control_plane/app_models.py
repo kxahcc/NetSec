@@ -2141,6 +2141,7 @@ class HostStageNodeRuntimeTaskSummary(BaseModel):
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
     next_action: str = ""
     requires_human_gate: bool = False
+    host_stage_reopen_reason: str = ""
     context_fingerprint: str = ""
     agent_execution_envelope_id: str = ""
     reasoning_patterns: tuple[str, ...] = Field(default_factory=tuple)

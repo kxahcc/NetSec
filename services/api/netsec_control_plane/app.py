@@ -3240,6 +3240,7 @@ def _host_stage_run_entrypoint(
     requested: str,
     node_task_statuses: Mapping[str, str] | None = None,
     executed_nodes: Iterable[str] | None = None,
+    reopen_nodes: Iterable[str] | None = None,
     decision: dict[str, Any] | None = None,
 ) -> str:
     """Resolve the node a Host graph pass should start from.
@@ -3301,6 +3302,22 @@ def _host_stage_run_entrypoint(
         if str(key).strip()
     }
     pending_statuses = {"planned", "ready", "running", "leased", "claimed", "queued", "deferred", "waiting_user", "waiting_worker", "waiting_agent", "blocked", "interrupted"}
+    reopened_nodes = {
+        str(node or "").strip()
+        for node in (reopen_nodes or ())
+        if str(node or "").strip() in node_ids
+    }
+    if reopened_nodes:
+        candidates = [
+            node for node in reopened_nodes
+            if statuses.get(node, "") in pending_statuses
+        ]
+        if candidates:
+            chosen = min(
+                candidates,
+                key=lambda node: graph_order.index(node) if node in graph_order else len(graph_order),
+            )
+            return note("reopened_node", chosen, reopened=sorted(reopened_nodes))
     completed_nodes = {
         node_id for node_id, status in statuses.items() if status == "completed"
     }
@@ -3334,6 +3351,13 @@ def _host_stage_run_entrypoint(
     pending_nodes = [
         node_id for node_id, status in statuses.items() if status in pending_statuses and node_id in node_ids
     ]
+    pending_nodes.sort(
+        key=lambda item: (
+            0 if statuses.get(item) in {"ready", "running", "leased", "claimed"} else 1,
+            item == latest_node,
+            graph_order.index(item) if item in graph_order else len(graph_order),
+        )
+    )
     if latest_node in node_ids and latest_status in {"completed", ""} and (
         latest_status == "completed" or adopted_from_history
     ):
@@ -3389,7 +3413,6 @@ def _host_stage_run_entrypoint(
     # channel review.
     latest_status_value = statuses.get(latest_node, latest_status)
     latest_is_reentry_protected = latest_status_value in {"completed", "cancelled", "failed"}
-    pending_nodes.sort(key=lambda item: (item == latest_node, graph_order.index(item) if item in graph_order else len(graph_order)))
     for node_id in pending_nodes:
         if node_id != latest_node or not latest_is_reentry_protected:
             return note("pending_task", node_id, pending_nodes=list(pending_nodes))
@@ -3537,6 +3560,7 @@ def _host_stage_node_task_summaries(
                 evidence_refs=task.evidence_refs,
                 next_action=task.next_action,
                 requires_human_gate=bool(task.metadata.get("requires_human_gate")),
+                host_stage_reopen_reason=str(task.metadata.get("host_stage_reopen_reason") or ""),
                 context_fingerprint=task.context_fingerprint,
                 agent_execution_envelope_id=str(task.metadata.get("agent_execution_envelope_id") or ""),
                 reasoning_patterns=tuple(_strings_from_any(task.metadata.get("agent_reasoning_patterns"))),
@@ -9949,7 +9973,7 @@ def _host_stage_runtime_task_specs(
         requires_explicit_host_runtime_start = _host_stage_node_waits_for_runtime_start(state, node.node_id)
         task_blockers = tuple(state.blockers) if status in {"blocked", "waiting_user"} else ()
         if requires_reopen:
-            task_blockers = ("command_primitive_refs_missing",)
+            task_blockers = (_host_stage_reopen_blocker(node.node_id, state),)
         if requires_explicit_host_runtime_start:
             task_blockers = _dedupe_preserve_order((*task_blockers, "host_runtime_start_required"))
         execution_envelope = _host_stage_agent_execution_envelope(
@@ -10052,7 +10076,9 @@ def _host_stage_runtime_task_specs(
                     "agent_resource_read_intent_count": len(execution_envelope.resource_read_plan),
                     "reason": reason,
                     "host_stage_reopen_reason": (
-                        "active_poc_strategy_without_command_primitive" if requires_reopen else ""
+                        _host_stage_reopen_blocker(node.node_id, state)
+                        if requires_reopen
+                        else ""
                     ),
                 },
             )
@@ -10063,6 +10089,8 @@ def _host_stage_runtime_task_specs(
 def _host_stage_node_requires_reopen(node_id: str, state: HostPentestStageState) -> bool:
     """Whether repair produced new work for a node that previously closed empty."""
 
+    if node_id == "l2_hypothesis_generation":
+        return bool(_host_stage_l2_category_coverage_missing(state))
     if node_id != "command_primitive_verification":
         return False
     active_strategies = tuple(
@@ -10071,6 +10099,57 @@ def _host_stage_node_requires_reopen(node_id: str, state: HostPentestStageState)
         if "evidence_only" not in str(strategy).lower()
     )
     return bool(active_strategies and not state.command_primitive_refs)
+
+
+_L2_WEB_CATEGORY_TOKENS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("sql_injection", ("sqli", "sql injection")),
+    ("command_injection", ("command injection", "rce", "exec")),
+    ("xss", ("xss", "cross-site scripting")),
+    ("file_inclusion_upload", ("file inclusion", "upload", "path traversal")),
+    ("auth_csrf", ("csrf", "authentication", "session")),
+    ("access_control", ("access control", "idor", "authorization")),
+)
+
+
+def _host_stage_l2_category_coverage_missing(
+    state: HostPentestStageState,
+) -> tuple[str, ...]:
+    """Core Web classes L2 must either plan or explicitly rule out."""
+
+    if not (state.credential_accepted_refs and state.authenticated_surface_refs):
+        return ()
+    channel_text = " ".join(
+        str(value or "")
+        for channel in state.attack_channels
+        for value in channel.values()
+    ).lower()
+    repair_text = " ".join(str(value or "") for value in state.repair_actions).lower()
+    missing: list[str] = []
+    for category, tokens in _L2_WEB_CATEGORY_TOKENS:
+        if not any(token in channel_text or token in repair_text for token in tokens):
+            missing.append(category)
+    return tuple(missing)
+
+
+def _host_stage_reopen_blocker(
+    node_id: str,
+    state: HostPentestStageState,
+) -> str:
+    if node_id == "l2_hypothesis_generation":
+        return "l2_category_coverage_missing:" + ",".join(
+            _host_stage_l2_category_coverage_missing(state)
+        )
+    return "command_primitive_refs_missing"
+
+
+def _host_stage_reopen_node_ids(node_tasks: Iterable[Any]) -> tuple[str, ...]:
+    """Durable nodes explicitly reopened by a repair contract."""
+
+    return tuple(
+        str(getattr(task, "node_id", "") or "").strip()
+        for task in node_tasks
+        if str(getattr(task, "host_stage_reopen_reason", "") or "").strip()
+    )
 
 
 def _dispatch_web_surface_worker(
@@ -10570,6 +10649,7 @@ def _sync_host_stage_run_agent_after_graph(
             requested="auto",
             node_task_statuses=node_task_statuses,
             executed_nodes=(last_executed_node,) if last_executed_node else (),
+            reopen_nodes=_host_stage_reopen_node_ids(state_response.node_tasks),
         )
     phase_fallback = str(state.phase or "").strip()
     current_node = (
@@ -19284,6 +19364,7 @@ def _run_host_stage_framework(
         node_task_statuses={
             str(task.node_id): str(task.status) for task in materialization.state.node_tasks
         },
+        reopen_nodes=_host_stage_reopen_node_ids(materialization.state.node_tasks),
         # Which nodes have actually executed (cumulative).  A node this run has
         # never executed is outstanding work; without this the resolver could
         # only see the *latest* execution and fell back to the terminal node
@@ -19603,10 +19684,19 @@ def _run_host_stage_framework(
         # LangGraph honor the old checkpoint's interrupted node instead, which
         # replayed completed web_access_validation even when L3 was requested.
         explicit_start_node = str(request.start_node or "").strip() not in {"", "auto", "current"}
+        explicit_start_uses_resume = (
+            str(request.start_node or "").strip()
+            == "host_checkpoint_resume"
+            or bool(request.approved_gate_ids)
+        )
         effective_resume_checkpoint_id = (
             str(request.resume_from_checkpoint_id or "")
             if request.resume_from_checkpoint_id
-            else ("" if explicit_start_node else str(host_record.resume_checkpoint_id or ""))
+            else (
+                str(host_record.resume_checkpoint_id or "")
+                if (not explicit_start_node or explicit_start_uses_resume)
+                else ""
+            )
         )
         if effective_resume_checkpoint_id:
             from langgraph.types import Command
@@ -19945,29 +20035,36 @@ def _run_host_stage_framework(
     if (
         run_status == "waiting_worker"
         and checkpoint_id
-        and str(host_record.resume_checkpoint_id or "") != checkpoint_id
     ):
         # A bounded pass that stops for its worker must publish the checkpoint
         # it just reached.  Otherwise the next auto pass resumes the older
         # checkpoint and replays a completed node even though the run agent was
         # correctly re-armed at the successor.
-        host_record = host_record.model_copy(
-            update={
-                "resume_checkpoint_id": checkpoint_id,
-                "last_message": f"LangGraph worker checkpoint {checkpoint_id}",
-                "updated_at": datetime.now(timezone.utc),
-            }
-        )
-        runtime.active_store.update_host_run(
-            host_record,
-            actor=request.actor_id,
-            event_type="host_run.resume_checkpoint_updated",
-            payload={
-                "checkpoint_id": checkpoint_id,
-                "waiting_node": execution_records[-1].node_id if execution_records else entrypoint,
-                "reason": request.reason,
-            },
-        )
+        # A node handler may have transitioned the durable run (for example
+        # checkpoint resume prepares it). Re-read the record and never overwrite
+        # that transition with the pre-graph snapshot.
+        current_host_record = runtime.active_store.get_host_run(engagement_id, run_id)
+        if (
+            current_host_record.status is HostRunStatus.RUNNING
+            and str(current_host_record.resume_checkpoint_id or "") != checkpoint_id
+        ):
+            current_host_record = current_host_record.model_copy(
+                update={
+                    "resume_checkpoint_id": checkpoint_id,
+                    "last_message": f"LangGraph worker checkpoint {checkpoint_id}",
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            )
+            runtime.active_store.update_host_run(
+                current_host_record,
+                actor=request.actor_id,
+                event_type="host_run.resume_checkpoint_updated",
+                payload={
+                    "checkpoint_id": checkpoint_id,
+                    "waiting_node": execution_records[-1].node_id if execution_records else entrypoint,
+                    "reason": request.reason,
+                },
+            )
 
     context_file, stage_context_file, context_fingerprint = _refresh_host_stage_context_files(
         engagement_id=engagement_id,
