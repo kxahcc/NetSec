@@ -1104,6 +1104,7 @@ class SqlControlPlaneStore:
 
     def get_host_run(self, engagement_id: str, run_id: str) -> HostRunRecord:
         missing_run_error: ContractViolation | None = None
+        requested_run_id = str(run_id).strip()
         for attempt in range(5):
             try:
                 with self.engine.connect() as conn:
@@ -1118,7 +1119,7 @@ class SqlControlPlaneStore:
             # list endpoint can read the same row.
             records = self.list_host_runs(engagement_id)
             for record in records:
-                if record.run_id == run_id:
+                if str(record.run_id).strip() == requested_run_id:
                     return record
             print(
                 f"[sql-store] host run retry miss attempt={attempt + 1} "
