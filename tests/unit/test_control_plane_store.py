@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,7 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore  # noqa: E402
 from netsec_control_plane.app_helpers import _sync_host_runs_with_pool_state  # noqa: E402
 from netsec_control_plane.agent_runtime import _engagement_worker_pool_paused  # noqa: E402
+from netsec_control_plane.store import _normalize_event_created_at  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
+    AgentEvent,
     AssetStatus,
     AssetType,
     ContractViolation,
@@ -61,6 +63,29 @@ def test_store_creates_engagement_and_append_only_event() -> None:
     events = store.list_events("eng-1")
     assert len(events) == 1
     assert events[0].event_type == "engagement.created"
+
+
+def test_far_off_event_clocks_are_normalized_to_control_plane_utc() -> None:
+    now = datetime.now(timezone.utc)
+    normal = AgentEvent(
+        event_id="evt-normal",
+        engagement_id="eng-1",
+        event_type="test.event",
+        actor="tester",
+        created_at=now,
+    )
+    future = normal.model_copy(
+        update={"event_id": "evt-future", "created_at": now + timedelta(hours=6)}
+    )
+    past = normal.model_copy(
+        update={"event_id": "evt-past", "created_at": now - timedelta(hours=6)}
+    )
+
+    assert _normalize_event_created_at(normal) is normal
+    for event in (future, past):
+        normalized = _normalize_event_created_at(event)
+        assert normalized.created_at != event.created_at
+        assert abs((normalized.created_at - datetime.now(timezone.utc)).total_seconds()) < 5
 
 
 def test_store_ingests_and_deduplicates_candidate_assets() -> None:

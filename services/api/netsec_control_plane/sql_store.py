@@ -68,6 +68,7 @@ from .store import (
     WebAssessmentRecord,
     _DEFAULT_VIEW_PAYLOAD_TYPES,
     _model_usage_from_payload,
+    _normalize_event_created_at,
     _utc_now,
 )
 
@@ -1333,6 +1334,7 @@ class SqlControlPlaneStore:
             payload=payload,
             evidence_refs=evidence_refs,
         )
+        event = _normalize_event_created_at(event)
         conn.execute(
             events.insert().values(
                 event_id=event.event_id,

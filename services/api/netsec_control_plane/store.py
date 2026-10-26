@@ -85,6 +85,28 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+MAX_EVENT_CLOCK_SKEW_SECONDS = 300.0
+
+
+def _normalize_event_created_at(event: AgentEvent) -> AgentEvent:
+    """Reject far-off caller clocks at the durable event boundary.
+
+    Event producers should construct ``AgentEvent`` without overriding
+    ``created_at``. If a caller nevertheless supplies a clock far from the
+    control plane's UTC clock, persisting it verbatim corrupts ordering,
+    dashboards and lease calculations. Five minutes allows normal process and
+    database latency without accepting a local-time timestamp mislabeled as UTC.
+    """
+
+    created_at = event.created_at
+    if created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=timezone.utc)
+    skew = (created_at - _utc_now()).total_seconds()
+    if abs(skew) <= MAX_EVENT_CLOCK_SKEW_SECONDS:
+        return event
+    return event.model_copy(update={"created_at": _utc_now()})
+
+
 @dataclass(frozen=True)
 class ModelUsageRecord:
     """Durable per-call LLM usage that survives event trimming/deletion.
@@ -954,6 +976,7 @@ class InMemoryControlPlaneStore:
             payload=payload,
             evidence_refs=evidence_refs,
         )
+        event = _normalize_event_created_at(event)
         self._events[engagement_id].append(event)
         if event_type == "agent_runtime.model_call_completed":
             usage_record = _model_usage_from_payload(event.event_id, engagement_id, payload, event.created_at)
