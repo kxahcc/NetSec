@@ -10,6 +10,7 @@ and the run closed with ``judged=0/35`` / ``accepted=0``.
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -132,6 +133,9 @@ def test_l3_contract_requires_exact_input_evidence_ids() -> None:
     assert "evidence_ref_ids" in tuple(contract.get("node_required_refs") or ())
     assert contract["input_evidence_refs"] == ["ev_tool_084c27a4e1c42a4b4ff6d275"]
     assert contract["input_evidence_records"][0]["evidence_id"] == "ev_tool_084c27a4e1c42a4b4ff6d275"
+    assert "copy one exact finding_id from input_channel_finding_ids" in json.dumps(
+        contract["accepted_shapes"], ensure_ascii=False
+    )
     policy = str(contract.get("evidence_binding_policy") or "")
     assert "Copy evidence ids verbatim" in policy
     assert "Do not abbreviate" in policy

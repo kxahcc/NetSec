@@ -6001,6 +6001,7 @@ def test_l3_coverage_accepts_evidence_bound_judgement_urls() -> None:
                 "level": "l3_candidate",
                 "status": "accepted",
                 "finding_id": "candidate:web_access:sensitive_data_exposure_config_index",
+                "channel_finding_id": "finding_web_surface_exposed_config_index",
                 "evidence_ref": "ev_tool_084c27a4e1c42a4b4ff6d275",
                 "reason": "curl returned 200 for http://127.0.0.1:9100/config/ with an index listing",
             }

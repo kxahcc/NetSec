@@ -1676,11 +1676,19 @@ def _node_output_contract_node_variant(
         l3_input_evidence_refs = list(
             _strings(task_metadata.get("input_evidence_refs") or task.get("evidence_refs"))
         )[:24]
+        l3_channel_finding_ids = list(
+            {
+                str(channel.get("finding_id") or "").strip()
+                for channel in l3_channels
+                if str(channel.get("finding_id") or "").strip()
+            }
+        )[:32]
         return {
             **base,
             "node_required_refs": ("l3_candidate_refs", "evidence_ref_ids"),
             "input_evidence_refs": l3_input_evidence_refs,
             "input_evidence_records": _judge_input_records(envelope, task),
+            "input_channel_finding_ids": l3_channel_finding_ids,
             "evidence_binding_policy": L3_EVIDENCE_BINDING_POLICY,
             "accepted_shapes": {
                 "l3_candidate_refs": ["candidate:<stable-id>"],
@@ -1690,6 +1698,7 @@ def _node_output_contract_node_variant(
                         "level": "l3_candidate",
                         "status": "accepted|rejected|needs_evidence",
                         "finding_id": "candidate:<id>",
+                        "channel_finding_id": "copy one exact finding_id from input_channel_finding_ids",
                         "evidence_ref": "copy one exact evidence_id from input_evidence_records when accepted",
                         "reason": "cite exact output/resource ref if available",
                     }
@@ -4163,6 +4172,7 @@ def _l3_coverage_problems(
             continue
         values = [
             item.get("finding_id"),
+            item.get("channel_finding_id"),
             item.get("claim_id"),
             item.get("channel_id"),
             item.get("reason"),
