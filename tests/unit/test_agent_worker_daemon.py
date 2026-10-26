@@ -53,6 +53,24 @@ def test_operator_review_phases_do_not_generate_daemon_demand() -> None:
         )
         is True
     )
+
+
+def test_daemon_does_not_restart_old_asset_discovery_graphs() -> None:
+    class _NoPostClient:
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            raise AssertionError((path, payload))
+
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000")
+    )
+
+    daemon._kick_off_unstarted_pool_graph(
+        _NoPostClient(),
+        engagement_id="eng-old-asset-discovery",
+        rows=(),
+        phase="asset_discovery",
+        latest_graph_run_status="interrupted",
+    )
     assert (
         _engagement_row_needs_polling(
             {

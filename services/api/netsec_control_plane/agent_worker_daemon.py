@@ -770,6 +770,7 @@ class AgentWorkerDaemon:
         tool_call_count: int = 0,
         pool_policy: Any = None,
         current_phase: str = "",
+        latest_graph_run_status: str = "",
     ) -> list[Any]:
         """Claim and run tasks for one engagement without blocking on stragglers.
 
@@ -967,7 +968,11 @@ class AgentWorkerDaemon:
         # without producing a claimable worker task.
         if not structurally_finished and own_running_host_runs == 0:
             self._kick_off_unstarted_pool_graph(
-                client, engagement_id=engagement_id, rows=tasks, phase=current_phase
+                client,
+                engagement_id=engagement_id,
+                rows=tasks,
+                phase=current_phase,
+                latest_graph_run_status=latest_graph_run_status,
             )
         try:
             client.post_json(
@@ -1649,6 +1654,9 @@ class AgentWorkerDaemon:
                 # per-project endpoint so an older control plane still works.
                 pool_policy=row.get("worker_pool"),
                 current_phase=str(row.get("current_phase") or ""),
+                latest_graph_run_status=str(
+                    (row.get("metrics") or {}).get("latest_graph_run_status") or ""
+                ),
             )
             if any(
                 int(getattr(item, "completed_count", 0) or 0) > 0
@@ -1767,6 +1775,9 @@ class AgentWorkerDaemon:
                             engagement_id=engagement_id,
                             tasks=poll_tasks,
                             phase=str(row.get("current_phase") or ""),
+                            latest_graph_run_status=str(
+                                (row.get("metrics") or {}).get("latest_graph_run_status") or ""
+                            ),
                         )
             for summary in summaries:
                 for task in getattr(summary, "tasks", ()) or ():
@@ -2508,6 +2519,7 @@ class AgentWorkerDaemon:
         engagement_id: str,
         rows: Any,
         phase: str = "",
+        latest_graph_run_status: str = "",
     ) -> None:
         """Start the authoritative graph for a pool that was enabled but never ran.
 
@@ -2533,6 +2545,14 @@ class AgentWorkerDaemon:
             return
         normalized_phase = str(phase or "").strip()
         if normalized_phase and normalized_phase not in _POOL_KICKOFF_PHASES:
+            return
+        # Asset discovery is an entry phase. Once it has any recorded graph
+        # generation, an interrupted historical project must wait for an explicit
+        # operator resume; the daemon must not mint a new generation every poll.
+        if (
+            normalized_phase == "asset_discovery"
+            and str(latest_graph_run_status or "").strip()
+        ):
             return
         active_statuses = {"running", "waiting_user", "blocked", "deferred"}
         # Only *real* tasks count as live work.  The derived worker-plan
@@ -2627,6 +2647,7 @@ class AgentWorkerDaemon:
         engagement_id: str,
         tasks: Any = None,
         phase: str = "",
+        latest_graph_run_status: str = "",
     ) -> None:
         """Advance a stalled global generation (stage-4 real-test finding).
 
@@ -2667,6 +2688,7 @@ class AgentWorkerDaemon:
                 engagement_id=engagement_id,
                 rows=rows,
                 phase=phase,
+                latest_graph_run_status=latest_graph_run_status,
             )
             return
         statuses = {str(row.get("status") or "").strip().lower() for row in global_rows}

@@ -599,6 +599,11 @@ def register_engagement_misc_routes(
                         "latest_graph_run_status": str(
                             graph_payload.get("status") or ""
                         ),
+                        "latest_graph_run_at": (
+                            graph_events[-1].created_at.isoformat()
+                            if graph_events
+                            else ""
+                        ),
                     },
                     demo_mode=record.demo_mode,
                     cancelled=cancelled,
