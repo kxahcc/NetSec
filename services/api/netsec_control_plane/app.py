@@ -17982,17 +17982,40 @@ def _evaluate_host_stage_node(
                     "tool_result_resource_refs": list(stage_state.tool_result_resource_refs[:24]),
                 },
             )
+        if stage_state.attack_channels or stage_state.work_order_refs or stage_state.web_access_refs:
+            # L3's output refs are produced by the worker. Requiring them as a
+            # precondition makes the node impossible: it defers before the model
+            # can run, then the second graph pass treats that defer as no new
+            # output and downgrades the node. Inputs from channel review/access
+            # validation are sufficient to release the L3 worker.
+            return emit(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="waiting_worker",
+                summary="L3 safe validation is queued for the production Agent Worker.",
+                next_action="wait_for_worker_result_then_resume",
+                evidence_refs=stage_state.evidence_refs,
+                metrics={**context_summary, "waiting_for_agent_worker": True},
+                metadata={
+                    "awaiting_agent_worker": True,
+                    "input_channel_count": len(stage_state.attack_channels),
+                    "work_order_ref_count": len(stage_state.work_order_refs),
+                    "web_access_ref_count": len(stage_state.web_access_refs),
+                },
+            )
         return emit(
             engagement_id=engagement_id,
             run_id=run_id,
             node_id=node_id,
             actor_id=actor_id,
             status="deferred",
-            summary="L3 safe validation needs current-run candidate validation refs and target-bound evidence before PoC strategy selection.",
-            next_action="run_bounded_validation_or_import_web_evidence",
-            blockers=("host_l3_evidence_missing",),
+            summary="L3 safe validation has no channels, work orders, or access evidence to validate.",
+            next_action="produce_attack_channels_before_validation",
+            blockers=("host_l3_inputs_missing",),
             metrics=context_summary,
-            metadata={"failure_category": "evidence_gap", "tool_names": ["nuclei", "nmap", "tool_runtime"]},
+            metadata={"failure_category": "coverage_empty"},
         )
 
     if node_id == "poc_strategy_selection":
