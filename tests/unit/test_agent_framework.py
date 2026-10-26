@@ -6025,6 +6025,29 @@ def test_l3_coverage_accepts_evidence_bound_judgement_urls() -> None:
     ]
 
 
+def test_l3_coverage_does_not_require_prior_l3_candidates() -> None:
+    from netsec_control_plane.runner_helpers import _l3_coverage_problems
+
+    envelope = {
+        "context_refs": {
+            "attack_channels": [
+                {
+                    "finding_id": "finding-handoff",
+                    "source": "stage1_handoff",
+                    "url": "http://target.test/login",
+                },
+                {
+                    "finding_id": "candidate:previous-l3-output",
+                    "source": "l3_candidate",
+                    "url": "",
+                },
+            ]
+        }
+    }
+
+    assert _l3_coverage_problems(envelope, {}, {}, []) == ["finding-handoff"]
+
+
 def test_host_l3_observation_is_only_promoted_after_exact_judge_acceptance() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(

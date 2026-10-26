@@ -4157,6 +4157,17 @@ def _l3_coverage_problems(
     channels = _envelope_attack_channels(envelope)
     if not channels:
         return []
+    # L3 candidates are this node's outputs.  Feeding them back as required L3
+    # inputs made each attempt create new obligations for the next attempt.
+    # Handoff channels and L2 work orders remain mandatory; later proof nodes
+    # can still see L3 candidates through the workbench channel projection.
+    channels = tuple(
+        channel
+        for channel in channels
+        if str(channel.get("source") or "").strip().lower() != "l3_candidate"
+    )
+    if not channels:
+        return []
     l3_norms = {_proof_channel_normalized_token(r) for r in _strings(structured_refs.get("l3_candidate_refs"))}
     refuted = _strings(parsed.get("refuted_refs") or structured_refs.get("refuted_refs"))
     refuted_norms = {_proof_channel_normalized_token(r) for r in refuted}
