@@ -4298,7 +4298,7 @@ _engagement_tool_catalog_cache_lock = threading.Lock()
 # "QueuePool limit ... reached" 500s.  One shared, small pool keeps the total
 # fan-out concurrency (and therefore peak connection demand) bounded no matter
 # how many list requests arrive together.
-_ENGAGEMENT_FANOUT_POOL_LIMIT = 6
+_ENGAGEMENT_FANOUT_POOL_LIMIT = 3
 
 _engagement_fanout_pool = ThreadPoolExecutor(
     max_workers=_ENGAGEMENT_FANOUT_POOL_LIMIT,
@@ -14647,7 +14647,7 @@ _live_report_cache: dict[str, tuple[float, str, EngagementReportResponse]] = {}
 
 _AGENT_RUNTIME_CACHE_MAX_AGE_SECONDS = 15.0
 
-_ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS = 15.0
+_ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS = 30.0
 
 _mission_projection_cache: dict[str, tuple[float, str, Any, tuple[AgentEvent, ...]]] = {}
 

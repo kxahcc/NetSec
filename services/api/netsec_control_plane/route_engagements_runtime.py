@@ -1144,6 +1144,9 @@ def register_engagement_agent_runtime_routes(
             actor_id=request.actor_id,
             active_store=active_store,
         )
+        switch_cache = getattr(app.state, "worker_pool_switch_cache", None)
+        if isinstance(switch_cache, dict):
+            switch_cache.pop(engagement_id, None)
         status = _runtime_worker_pool_status(engagement_id)
         return AgentRuntimeWorkerPoolUpdateResponse(**status.model_dump(), event=event)
     @app.post(

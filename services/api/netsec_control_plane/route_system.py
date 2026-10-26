@@ -80,6 +80,7 @@ def _make_stage_cache() -> Any:
     entries: dict[str, tuple[float, Any]] = {}
     build_locks: dict[str, threading.Lock] = {}
     lock = threading.Lock()
+    refresh_semaphore = threading.Semaphore(1)
 
     def _build(label: str, max_age_seconds: float, call: Any, label_lock: Any) -> None:
         with label_lock:
@@ -93,9 +94,14 @@ def _make_stage_cache() -> Any:
 
     def _refresh(label: str, max_age_seconds: float, call: Any) -> None:
         try:
-            with lock:
-                label_lock = build_locks.setdefault(label, threading.Lock())
-            _build(label, max_age_seconds, call, label_lock)
+            # Stage refreshes are filesystem/database heavy. Starting all of
+            # them at once made /system/status compete with the active Host
+            # worker for the whole core; serial refreshes preserve the stale
+            # response while bounding background load.
+            with refresh_semaphore:
+                with lock:
+                    label_lock = build_locks.setdefault(label, threading.Lock())
+                _build(label, max_age_seconds, call, label_lock)
         except Exception:  # noqa: BLE001 - a background refresh must never be fatal
             _LOGGER.warning("system/status stage %s background refresh failed", label, exc_info=True)
 

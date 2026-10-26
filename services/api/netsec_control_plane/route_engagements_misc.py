@@ -288,6 +288,25 @@ def register_engagement_misc_routes(
     route_callbacks: dict[str, Any] | None = None,
 ) -> None:
     route_callbacks = route_callbacks if route_callbacks is not None else {}
+    worker_pool_switch_cache: dict[str, tuple[float, Any]] = {}
+    worker_pool_switch_cache_lock = threading.Lock()
+    app.state.worker_pool_switch_cache = worker_pool_switch_cache
+    app.state.worker_pool_switch_cache_lock = worker_pool_switch_cache_lock
+
+    def _cached_worker_pool_switch(record: Any) -> Any:
+        cache_key = str(record.engagement_id)
+        now = time.monotonic()
+        with worker_pool_switch_cache_lock:
+            cached = worker_pool_switch_cache.get(cache_key)
+        if cached is not None and now - cached[0] <= 30.0:
+            return cached[1]
+
+        switch = _engagement_worker_pool_switch(record, active_store=active_store)
+        if switch is not None:
+            with worker_pool_switch_cache_lock:
+                worker_pool_switch_cache[cache_key] = (now, switch)
+        return switch
+
     @app.post(
         "/engagements/{engagement_id}/action-requests:propose",
         response_model=ActionRequestProposalResponse,
@@ -608,10 +627,7 @@ def register_engagement_misc_routes(
                     },
                     demo_mode=record.demo_mode,
                     cancelled=cancelled,
-                    worker_pool=_engagement_worker_pool_switch(
-                        record,
-                        active_store=active_store,
-                    ),
+                    worker_pool=_cached_worker_pool_switch(record),
                 )
 
             def _build_daemon_engagement_list() -> EngagementListResponse:
@@ -657,7 +673,7 @@ def register_engagement_misc_routes(
                     usage_ledger=active_store.list_model_usage(record.engagement_id),
                     # The scheduler's switch travels with the row it already reads, so one poll
                     # costs one list call instead of one list call plus one projection per project.
-                    worker_pool=_engagement_worker_pool_switch(record, active_store=active_store),
+                    worker_pool=_cached_worker_pool_switch(record),
                 )
 
             summaries = engagement_fanout_map(_build_engagement_summary, records)
