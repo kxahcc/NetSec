@@ -10775,6 +10775,11 @@ def _sync_host_stage_run_agent_after_graph(
         stable_input_evidence_ids,
         active_store=active_store,
     )
+    recovery_node = (
+        str(run_agent.metadata.get("host_stage_node") or "").strip()
+        if bool(run_agent.metadata.get("node_budget_recovery"))
+        else ""
+    )
     target_status = (
         "completed"
         if force_complete
@@ -10783,6 +10788,8 @@ def _sync_host_stage_run_agent_after_graph(
             approved_gate_ids=approved_gate_ids,
         )
     )
+    if recovery_node:
+        target_status = "ready"
     # Reuse the graph resolver instead of naming the last executed node.  A
     # completed L2 pass used to re-arm the persistent run agent as L2 again;
     # the worker then executed the old node contract while L3's work orders
@@ -10793,11 +10800,6 @@ def _sync_host_stage_run_agent_after_graph(
         for node in state_response.node_tasks
     }
     last_executed_status = node_task_statuses.get(last_executed_node, "")
-    recovery_node = (
-        str(run_agent.metadata.get("host_stage_node") or "").strip()
-        if bool(run_agent.metadata.get("node_budget_recovery"))
-        else ""
-    )
     if last_executed_node and last_executed_status not in {"", "completed", "cancelled"}:
         # A graph pass can defer the node it just attempted (for example L3
         # waiting for its worker).  The persistent run agent must re-arm that
