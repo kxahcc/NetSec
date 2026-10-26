@@ -1123,7 +1123,9 @@ class SqlControlPlaneStore:
                 candidate_run_id = str(record.run_id).strip()
                 print(
                     f"[sql-store] host run candidate requested={ascii(requested_run_id)} "
-                    f"candidate={ascii(candidate_run_id)} equal={candidate_run_id == requested_run_id}",
+                    f"candidate={ascii(candidate_run_id)} equal={candidate_run_id == requested_run_id} "
+                    f"requested_len={len(requested_run_id)} candidate_len={len(candidate_run_id)} "
+                    f"bytes_equal={candidate_run_id.encode('utf-8') == requested_run_id.encode('utf-8')}",
                     flush=True,
                 )
                 if candidate_run_id == requested_run_id or ascii(candidate_run_id) == ascii(requested_run_id):
