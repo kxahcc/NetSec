@@ -3300,7 +3300,7 @@ def _host_stage_run_entrypoint(
         for key, value in dict(node_task_statuses or {}).items()
         if str(key).strip()
     }
-    pending_statuses = {"planned", "ready", "running", "leased", "claimed", "queued", "deferred", "waiting_user", "waiting_worker", "waiting_agent", "blocked"}
+    pending_statuses = {"planned", "ready", "running", "leased", "claimed", "queued", "deferred", "waiting_user", "waiting_worker", "waiting_agent", "blocked", "interrupted"}
     completed_nodes = {
         node_id for node_id, status in statuses.items() if status == "completed"
     }

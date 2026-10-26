@@ -209,6 +209,30 @@ def test_pending_node_task_wins_over_the_projected_phase() -> None:
     assert entry == "web_access_validation"
 
 
+def test_interrupted_node_is_pending_for_successor_resolution() -> None:
+    state = _state(
+        l3_candidate_refs=("l3-1",),
+        metadata={
+            "latest_host_stage_node": "l3_safe_validation",
+            "latest_host_stage_node_status": "completed",
+        },
+    )
+    entry = _host_stage_run_entrypoint(
+        build_host_pentest_graph_spec(),
+        state,
+        requested="auto",
+        node_task_statuses={
+            "l3_safe_validation": "completed",
+            "poc_strategy_selection": "completed",
+            "host_high_risk_gate": "completed",
+            "command_primitive_verification": "completed",
+            "host_evidence_judge": "interrupted",
+            "l1_service_recheck": "planned",
+        },
+    )
+    assert entry == "host_evidence_judge"
+
+
 def test_completed_node_resumes_at_its_deterministic_successor() -> None:
     state = _state(
         work_order_refs=("wo-1",),
