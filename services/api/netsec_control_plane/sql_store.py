@@ -1125,8 +1125,8 @@ class SqlControlPlaneStore:
 
         visible_ids = ",".join(record.run_id for record in self.list_host_runs(engagement_id))
         print(
-            f"[sql-store] host run read miss engagement={engagement_id} run={run_id} "
-            f"visible=[{visible_ids}]",
+            f"[sql-store] host run read miss engagement={engagement_id!r} run={run_id!r} "
+            f"engagement_len={len(engagement_id)} run_len={len(run_id)} visible=[{visible_ids}]",
             flush=True,
         )
         raise missing_run_error
