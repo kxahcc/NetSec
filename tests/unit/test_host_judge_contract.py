@@ -149,6 +149,8 @@ def test_l3_contract_requires_exact_input_evidence_ids() -> None:
     assert "ev:" in policy
     assert "Existing web_access observations may support" in policy
     assert "resource_read in this task" in policy
+    assert "Do not place an id in top-level evidence_ref_ids" in policy
+    assert "self_review" in policy
 
 
 def test_stage1_judge_count_mismatch_is_a_contract_retry_not_a_prose_guess() -> None:

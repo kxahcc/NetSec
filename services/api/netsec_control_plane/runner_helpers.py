@@ -939,7 +939,9 @@ L3_EVIDENCE_BINDING_POLICY = (
     "observations may support an L3 candidate when their exact evidence id is copied. "
     "Before accepting an input evidence record, open its artifact_uri with "
     "resource_read in this task; an acceptance without this task's read is "
-    "downgraded to needs_evidence."
+    "downgraded to needs_evidence. Do not place an id in top-level evidence_ref_ids "
+    "unless this task opened that exact artifact. Every accepted row must also carry "
+    "self_review with a counter_hypothesis and ruled_out=true."
 )
 
 
@@ -1714,6 +1716,10 @@ def _node_output_contract_node_variant(
                         "finding_id": "candidate:<id>",
                         "channel_finding_id": "copy one exact finding_id from input_channel_finding_ids",
                         "evidence_ref": "copy one exact evidence_id from input_evidence_records when accepted",
+                        "self_review": {
+                            "counter_hypothesis": "what else could explain the same bytes?",
+                            "ruled_out": True,
+                        },
                         "reason": "cite exact output/resource ref if available",
                     }
                 ],
