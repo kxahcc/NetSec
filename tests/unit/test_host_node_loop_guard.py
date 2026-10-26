@@ -180,6 +180,13 @@ def test_explicit_start_node_overrides_stale_resume_checkpoint() -> None:
     assert '"" if explicit_start_node else str(host_record.resume_checkpoint_id or "")' in source
 
 
+def test_waiting_worker_pass_publishes_new_checkpoint() -> None:
+    source = (ROOT / "services/api/netsec_control_plane/app.py").read_text(encoding="utf-8")
+    assert 'run_status == "waiting_worker"' in source
+    assert '"resume_checkpoint_id": checkpoint_id' in source
+    assert 'event_type="host_run.resume_checkpoint_updated"' in source
+
+
 def test_pending_node_task_wins_over_the_projected_phase() -> None:
     state = _state(
         phase="web_attack_channel_review",

@@ -19891,6 +19891,33 @@ def _run_host_stage_framework(
             notes=(f"{type(exc).__name__}: {exc}",),
         )
 
+    if (
+        run_status == "waiting_worker"
+        and checkpoint_id
+        and str(host_record.resume_checkpoint_id or "") != checkpoint_id
+    ):
+        # A bounded pass that stops for its worker must publish the checkpoint
+        # it just reached.  Otherwise the next auto pass resumes the older
+        # checkpoint and replays a completed node even though the run agent was
+        # correctly re-armed at the successor.
+        host_record = host_record.model_copy(
+            update={
+                "resume_checkpoint_id": checkpoint_id,
+                "last_message": f"LangGraph worker checkpoint {checkpoint_id}",
+                "updated_at": datetime.now(timezone.utc),
+            }
+        )
+        runtime.active_store.update_host_run(
+            host_record,
+            actor=request.actor_id,
+            event_type="host_run.resume_checkpoint_updated",
+            payload={
+                "checkpoint_id": checkpoint_id,
+                "waiting_node": execution_records[-1].node_id if execution_records else entrypoint,
+                "reason": request.reason,
+            },
+        )
+
     context_file, stage_context_file, context_fingerprint = _refresh_host_stage_context_files(
         engagement_id=engagement_id,
         run_id=run_id,
