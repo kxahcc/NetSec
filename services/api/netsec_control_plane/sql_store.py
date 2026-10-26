@@ -1120,6 +1120,11 @@ class SqlControlPlaneStore:
             for record in records:
                 if record.run_id == run_id:
                     return record
+            print(
+                f"[sql-store] host run retry miss attempt={attempt + 1} "
+                f"engagement={engagement_id!r} run={run_id!r} list_count={len(records)}",
+                flush=True,
+            )
             if attempt < 4:
                 time.sleep(0.2)
 
