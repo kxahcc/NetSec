@@ -255,6 +255,7 @@ def test_reopened_host_node_is_not_closed_by_history() -> None:
     assert 'reopened = bool(task.metadata.get("host_stage_reopen_reason"))' in source
     assert 'if not reopened and record.get("concluded")' in source
     assert '"host_stage_reopen_reason": str(' in source
+    assert "not _host_stage_node_requires_reopen(node_id, stage_state)" in source
 
 
 def test_run_agent_execution_envelope_uses_fresh_node_identity() -> None:

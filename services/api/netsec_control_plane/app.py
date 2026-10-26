@@ -10364,6 +10364,8 @@ def _host_stage_node_waits_for_agent_worker(
         # consume it and advance instead of waiting for a second execution
         # (which would loop the run agent on the same node forever).
         if (
+            not _host_stage_node_requires_reopen(node_id, stage_state)
+            and
             _latest_host_stage_tool_loop_progress_event(
                 engagement_id=stage_state.engagement_id,
                 run_id=stage_state.host_run_id,
