@@ -1612,6 +1612,8 @@ def _node_output_contract_node_variant(
             "node_required_refs": ("web_access_refs", "l3_candidate_refs", "channel_verdicts"),
             "accepted_shapes": {
                 "web_access_refs": ["web_access:<stable-id>"],
+                "credential_accepted_refs": ["ev:<target-bound-id>"],
+                "authenticated_surface_refs": ["authenticated_surface:<stable-id>"],
                 "l3_candidate_refs": ["candidate:<stable-id>"],
                 "web_access_validations": [
                     {
@@ -1629,6 +1631,16 @@ def _node_output_contract_node_variant(
                             }
                         ],
                         "verdict": "confirmed|refuted|unresolved",
+                        "credential_accepted": "true|false",
+                        "shape": "credential_accepted|unauthenticated_reachable|response_delta",
+                        "authenticated_surface": [
+                            {
+                                "id": "authenticated_surface:<id>",
+                                "url": "exact authenticated URL",
+                                "input_surface": "form|parameter|upload|api",
+                                "evidence_ref": "ev:<target-bound-id>"
+                            }
+                        ],
                     }
                 ],
                 "channel_verdicts": [
@@ -1651,6 +1663,10 @@ def _node_output_contract_node_variant(
                 "finding. Client-side hints alone are hypotheses. A verdict without these fields will not finish the node."
             ),
             "channel_coverage_requirement": (
+                "If credential_accepted is true or shape is credential_accepted, do NOT finish after the login "
+                "redirect. Use the established session/cookie jar to enumerate the authenticated entry page and "
+                "its linked input surfaces, emit authenticated_surface_refs for every discovered module/input "
+                "endpoint, and bind each one to exact evidence. Only then may this node complete. "
                 "Do NOT finish this node with only auth-wall or content-discovery evidence. Validate EVERY "
                 "attack_channel listed in context_refs AND every injection-relevant endpoint you discover or "
                 "confirm during this node (parameterized GET/POST endpoints, input forms, upload endpoints, API "
@@ -5795,6 +5811,35 @@ def _normalize_node_contract(
         state.blocker = state.blocker or "host_l3_candidate_without_evidence_ref"
 
     if node_id in {"web_existence_validation", "web_access_validation"} and state.status == "completed":
+        if (
+            node_id == "web_access_validation"
+            and structured_refs.get("credential_accepted_refs")
+            and not structured_refs.get("authenticated_surface_refs")
+        ):
+            state.status = "deferred"
+            state.summary = _localized(
+                envelope,
+                "凭据已被接受，但本节点未枚举认证后的入口页面和输入面。",
+                "Credentials were accepted, but this node did not enumerate the authenticated entry surface.",
+            )
+            state.next_action = _localized(
+                envelope,
+                "使用已建立的会话枚举认证后页面和输入面，输出 authenticated_surface_refs。",
+                "Use the established session to enumerate authenticated pages and input surfaces, then emit authenticated_surface_refs.",
+            )
+            state.failure_attribution = {
+                **state.failure_attribution,
+                "category": "structured_output_invalid",
+                "blockers": _dedupe_strings(
+                    (*_strings(state.failure_attribution.get("blockers")), "authenticated_surface_refs_missing")
+                ),
+            }
+            state.repair_actions = list(
+                _dedupe_strings(
+                    (*state.repair_actions, "enumerate_authenticated_surface_before_proof_strategy")
+                )
+            )
+            state.blocker = state.blocker or "authenticated_surface_refs_missing"
         verdicts = parsed.get("channel_verdicts")
         if not isinstance(verdicts, list):
             problems = (("channel_verdicts_missing", "channel_verdicts must be a list for every handed-off channel"),)
@@ -6584,6 +6629,8 @@ def _structured_refs_from_response(
         "work_order_refs": [],
         "web_existence_refs": [],
         "web_access_refs": [],
+        "credential_accepted_refs": [],
+        "authenticated_surface_refs": [],
         "l3_candidate_refs": [],
         "candidate_finding_refs": [],
         "poc_strategy_refs": [],
@@ -6616,6 +6663,10 @@ def _structured_refs_from_response(
     )
     for key in ("web_access_refs", "web_access_validations", "web_access_results"):
         refs["web_access_refs"].extend(_ref_strings(parsed.get(key)))
+    for key in ("credential_accepted_refs", "credential_acceptance_refs"):
+        refs["credential_accepted_refs"].extend(_ref_strings(parsed.get(key)))
+    for key in ("authenticated_surface_refs", "authenticated_surface"):
+        refs["authenticated_surface_refs"].extend(_ref_strings(parsed.get(key)))
     refs["web_access_refs"].extend(
         _refs_from_object_list(
             parsed.get("web_access_validations") or parsed.get("web_access_results"),
@@ -6635,6 +6686,12 @@ def _structured_refs_from_response(
         if confirmed_ref:
             refs["web_access_refs"].append(confirmed_ref)
             refs["web_existence_refs"].append(confirmed_ref)
+            if (
+                str(verdict.get("shape") or verdict.get("evidence_shape") or "").strip().lower()
+                == "credential_accepted"
+                or bool(verdict.get("credential_accepted"))
+            ):
+                refs["credential_accepted_refs"].append(confirmed_ref)
     for key in ("l3_candidate_refs", "validation_refs"):
         values = _ref_strings(parsed.get(key))
         refs["l3_candidate_refs"].extend(values)
@@ -6657,6 +6714,23 @@ def _structured_refs_from_response(
     ):
         if str(item.get("verdict") or item.get("status") or "").strip().lower() != "confirmed":
             continue
+        item_ref = str(
+            item.get("evidence_ref")
+            or item.get("evidence_id")
+            or item.get("id")
+            or ""
+        ).strip()
+        if (
+            str(item.get("shape") or item.get("evidence_shape") or "").strip().lower()
+            == "credential_accepted"
+            or bool(item.get("credential_accepted"))
+        ):
+            if item_ref:
+                refs["credential_accepted_refs"].append(item_ref)
+            for surface in _dict_tuple(item.get("authenticated_surface")):
+                surface_ref = str(surface.get("ref") or surface.get("id") or surface.get("url") or "").strip()
+                if surface_ref:
+                    refs["authenticated_surface_refs"].append(surface_ref)
         value = str(item.get("payload") or "").strip()
         if not value or len(value) > 2000:
             continue

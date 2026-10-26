@@ -7617,6 +7617,19 @@ def _host_stage_progress_from_tool_loop_turn(
         metadata=metadata,
         request=request,
     )
+    credential_accepted_refs = _dedupe_preserve_order(
+        (
+            *_strings_from_any(metadata.get("credential_accepted_refs")),
+            *_strings_from_any(parsed_content.get("credential_accepted_refs")),
+            *_strings_from_any(parsed_content.get("credential_acceptance_refs")),
+        )
+    )
+    authenticated_surface_refs = _dedupe_preserve_order(
+        (
+            *_strings_from_any(metadata.get("authenticated_surface_refs")),
+            *_strings_from_any(parsed_content.get("authenticated_surface_refs")),
+        )
+    )
     repair_actions = _dedupe_preserve_order(
         (
             *request.repair_actions,
@@ -7718,6 +7731,10 @@ def _host_stage_progress_from_tool_loop_turn(
     if l3_candidate_refs:
         derived["l3_candidate_refs"] = list(l3_candidate_refs)
         derived["candidate_finding_refs"] = list(l3_candidate_refs)
+    if credential_accepted_refs:
+        derived["credential_accepted_refs"] = list(credential_accepted_refs)
+    if authenticated_surface_refs:
+        derived["authenticated_surface_refs"] = list(authenticated_surface_refs)
     if poc_strategy_refs:
         derived["poc_strategy_refs"] = list(poc_strategy_refs)
     command_primitive_refs = _derive_host_command_primitive_refs(
@@ -7945,6 +7962,22 @@ def _host_stage_execution_patch(
         "web_access_refs": list(
             _dedupe_preserve_order(
                 (*state.web_access_refs, *_strings_from_any(execution.metadata.get("web_access_refs")))
+            )
+        ),
+        "credential_accepted_refs": list(
+            _dedupe_preserve_order(
+                (
+                    *state.credential_accepted_refs,
+                    *_strings_from_any(execution.metadata.get("credential_accepted_refs")),
+                )
+            )
+        ),
+        "authenticated_surface_refs": list(
+            _dedupe_preserve_order(
+                (
+                    *state.authenticated_surface_refs,
+                    *_strings_from_any(execution.metadata.get("authenticated_surface_refs")),
+                )
             )
         ),
         "l3_candidate_refs": list(
@@ -9133,6 +9166,16 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
         *_host_stage_refs_from_events(events, run_id, ("web_access_refs",)),
         *_derive_web_access_refs_from_tool_evidence(events, run_id),
     ))
+    credential_accepted_refs = _host_stage_refs_from_events(
+        events,
+        run_id,
+        ("credential_accepted_refs", "credential_acceptance_refs"),
+    )
+    authenticated_surface_refs = _host_stage_refs_from_events(
+        events,
+        run_id,
+        ("authenticated_surface_refs",),
+    )
     l3_candidate_refs = _dedupe_preserve_order((
         *_host_stage_l3_candidate_refs(events, run_id),
     ))
@@ -9174,6 +9217,8 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
         work_order_refs=work_order_refs,
         web_existence_refs=web_existence_refs,
         web_access_refs=web_access_refs,
+        credential_accepted_refs=credential_accepted_refs,
+        authenticated_surface_refs=authenticated_surface_refs,
         l3_candidate_refs=l3_candidate_refs,
         poc_strategy_refs=poc_strategy_refs,
         command_primitive_refs=command_refs,

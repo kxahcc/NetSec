@@ -81,6 +81,8 @@ class HostPentestStageState(BaseModel):
     # and, when validated, feed server-side escalation (PoC -> L4 -> L5).
     web_existence_refs: tuple[str, ...] = Field(default_factory=tuple)
     web_access_refs: tuple[str, ...] = Field(default_factory=tuple)
+    credential_accepted_refs: tuple[str, ...] = Field(default_factory=tuple)
+    authenticated_surface_refs: tuple[str, ...] = Field(default_factory=tuple)
     service_finding_refs: tuple[str, ...] = Field(default_factory=tuple)
     hypothesis_refs: tuple[str, ...] = Field(default_factory=tuple)
     work_order_refs: tuple[str, ...] = Field(default_factory=tuple)
@@ -126,6 +128,8 @@ class HostPentestLangGraphState(TypedDict, total=False):
     attack_channels: Annotated[list[dict[str, Any]], _dedupe_merge]
     web_existence_refs: Annotated[list[str], _dedupe_merge]
     web_access_refs: Annotated[list[str], _dedupe_merge]
+    credential_accepted_refs: Annotated[list[str], _dedupe_merge]
+    authenticated_surface_refs: Annotated[list[str], _dedupe_merge]
     service_finding_refs: Annotated[list[str], _dedupe_merge]
     hypothesis_refs: Annotated[list[str], _dedupe_merge]
     work_order_refs: Annotated[list[str], _dedupe_merge]
@@ -465,7 +469,15 @@ def _host_nodes() -> tuple[AgentGraphNode, ...]:
             owns_tools=True,
             owns_attack_tools=True,
             state_reads=("web_existence_refs", "work_order_refs", "tool_manifest_hashes"),
-            state_writes=("web_access_refs", "l3_candidate_refs", "evidence_refs", "repair_actions", "next_action"),
+            state_writes=(
+                "web_access_refs",
+                "credential_accepted_refs",
+                "authenticated_surface_refs",
+                "l3_candidate_refs",
+                "evidence_refs",
+                "repair_actions",
+                "next_action",
+            ),
             netsec_service="agent.core.tool_output_analyst",
         ),
         AgentGraphNode(
@@ -600,6 +612,7 @@ def _host_edges() -> tuple[AgentGraphEdge, ...]:
         AgentGraphEdge(source="web_existence_validation", target="web_access_validation", framework_target="langgraph_conditional_edge", condition="existence_refs_ready"),
         AgentGraphEdge(source="web_existence_validation", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="no_existence_refs"),
         AgentGraphEdge(source="web_access_validation", target="poc_strategy_selection", framework_target="langgraph_conditional_edge", condition="candidate_validated"),
+        AgentGraphEdge(source="web_access_validation", target="l2_hypothesis_generation", framework_target="langgraph_conditional_edge", condition="authenticated_surface_ready"),
         AgentGraphEdge(source="web_access_validation", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="no_validated_candidate"),
         AgentGraphEdge(source="l1_service_recheck", target="l2_hypothesis_generation", framework_target="langgraph_conditional_edge", condition="service_findings_ready"),
         AgentGraphEdge(source="l1_service_recheck", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="service_findings_missing"),
@@ -800,6 +813,12 @@ def _route_after_web_access(state: HostPentestLangGraphState) -> str:
     waiting = _waiting_route(state)
     if waiting:
         return waiting
+    # Successful authentication changes the surface being tested. The node must
+    # enumerate that authenticated surface and send the newly discovered modules
+    # through hypothesis/L3 planning; going straight to PoC would prove only the
+    # pre-auth observations and silently skip SQLi/XSS/upload/LFI classes.
+    if state.get("credential_accepted_refs"):
+        return "authenticated_surface_ready" if state.get("authenticated_surface_refs") else "no_validated_candidate"
     # Same lesson: the disposal lane's channels are the candidate; a missing
     # ref field in the output spelling must not short-circuit to the judge.
     if state.get("attack_channels"):
