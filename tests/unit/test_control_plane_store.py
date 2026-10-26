@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -271,3 +273,21 @@ def test_engagement_worker_pool_paused_projects_session_pause() -> None:
         payload={"policy": {"enabled": True, "paused": True}, "reason": "budget"},
     )
     assert _engagement_worker_pool_paused(store.list_events(engagement_id)) is True
+
+
+def test_worker_pool_pause_uses_ledger_order_not_mixed_timestamps() -> None:
+    stale_pause = SimpleNamespace(
+        event_type="agent_runtime.worker_pool_configured",
+        payload={"policy": {"paused": True}},
+        created_at=datetime(2026, 10, 26, 17, 31, tzinfo=timezone.utc),
+        event_id="stale-pause",
+    )
+    newer_resume = SimpleNamespace(
+        event_type="agent_runtime.worker_pool_configured",
+        payload={"policy": {"paused": False}},
+        created_at=datetime(2026, 10, 26, 11, 29, tzinfo=timezone.utc),
+        event_id="newer-resume",
+    )
+
+    assert _engagement_worker_pool_paused((stale_pause, newer_resume)) is False
+    assert _engagement_worker_pool_paused((newer_resume, stale_pause)) is True

@@ -2975,7 +2975,9 @@ def _session_is_explicitly_paused(events: tuple[AgentEvent, ...], session_id: st
     )
     if not controls:
         return False
-    latest = max(controls, key=lambda event: (event.created_at, event.event_id))
+    # Control events are state transitions in an append-only ledger.  Mixed
+    # UTC/local timestamps must not make an older pause win over a newer resume.
+    latest = controls[-1]
     return latest.event_type == "agent_runtime.session_paused"
 
 
@@ -2994,7 +2996,9 @@ def _engagement_worker_pool_paused(events: tuple[AgentEvent, ...]) -> bool:
     )
     if not controls:
         return False
-    latest = max(controls, key=lambda event: (event.created_at, event.event_id))
+    # Ledger order is authoritative for worker-pool policy; a bad legacy
+    # timestamp must not resurrect an old pause after a newer resume.
+    latest = controls[-1]
     policy = latest.payload.get("policy") if isinstance(latest.payload, dict) else {}
     return bool(policy.get("paused"))
 
