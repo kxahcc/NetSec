@@ -949,11 +949,17 @@ class AgentWorkerDaemon:
         except Exception:  # noqa: BLE001 - snapshot preflight is best-effort.
             snapshot = {}
         tasks = snapshot.get("tasks") if isinstance(snapshot, dict) else ()
-        if self._preclaim_sync_ready_host_run_agents(
+        preclaim_sync = self._preclaim_sync_ready_host_run_agents(
             client,
             engagement_id=engagement_id,
             tasks=tasks,
-        ):
+        )
+        if preclaim_sync is False:
+            # The graph call may still be running server-side after a client
+            # failure. Claiming in the same poll recreates the worker/graph
+            # overlap that this sync exists to prevent.
+            tasks = ()
+        elif preclaim_sync:
             try:
                 snapshot = client.get_json(
                     f"/engagements/{quote(engagement_id, safe='')}/agent-runtime?lightweight=1"
@@ -1297,12 +1303,20 @@ class AgentWorkerDaemon:
         *,
         engagement_id: str,
         tasks: Any,
-    ) -> bool:
+        sync_client: Any | None = None,
+    ) -> bool | None:
         """Rematerialize a ready Host run-agent once after daemon restart."""
 
         if self._engagement_has_in_flight_worker(engagement_id):
-            return False
+            return None
         synced = False
+        failed = False
+        if sync_client is None:
+            sync_client = UrlLibJsonHttpClient(
+                self.config.control_plane_url,
+                timeout_seconds=self.config.http_timeout_seconds,
+                bearer_token=self.config.auth_bearer_token,
+            )
         for row in _rows_of(tasks):
             metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
             run_id = str(row.get("host_run_id") or "").strip()
@@ -1316,9 +1330,8 @@ class AgentWorkerDaemon:
             if key in self._preclaim_host_synced:
                 continue
             self._preclaim_host_synced.add(key)
-            synced = True
             try:
-                client.post_json(
+                sync_client.post_json(
                     f"/engagements/{quote(engagement_id, safe='')}/host-runs/{quote(run_id, safe='')}/agent-framework:run",
                     {
                         "actor_id": "embedded_agent_worker",
@@ -1331,13 +1344,15 @@ class AgentWorkerDaemon:
                         "reason": "sync ready Host run agent before first claim after restart",
                     },
                 )
+                synced = True
             except Exception as exc:  # noqa: BLE001 - the normal claim path still runs.
+                failed = True
                 print(
                     f"[daemon] preclaim-host-sync {engagement_id}/{run_id}: "
                     f"{type(exc).__name__}: {exc}",
                     flush=True,
                 )
-        return synced
+        return False if failed else (True if synced else None)
 
     def _advance_circuit_is_open(self, engagement_id: str) -> bool:
         """Whether this engagement's advance is currently held back.

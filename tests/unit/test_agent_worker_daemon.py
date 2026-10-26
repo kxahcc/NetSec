@@ -63,14 +63,43 @@ def test_ready_host_run_agent_is_synced_once_before_claim() -> None:
     )
 
     assert daemon._preclaim_sync_ready_host_run_agents(
-        Client(), engagement_id="eng-live", tasks=tasks
+        Client(), engagement_id="eng-live", tasks=tasks, sync_client=Client()
     ) is True
     assert daemon._preclaim_sync_ready_host_run_agents(
-        Client(), engagement_id="eng-live", tasks=tasks
-    ) is False
+        Client(), engagement_id="eng-live", tasks=tasks, sync_client=Client()
+    ) is None
     assert len(posts) == 1
     assert posts[0][0] == "/engagements/eng-live/host-runs/host-run/agent-framework:run"
     assert posts[0][1]["start_node"] == "auto"
+
+
+def test_failed_preclaim_host_sync_reports_unsafe_to_claim() -> None:
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test")
+    )
+
+    class FailingClient:
+        @staticmethod
+        def post_json(path: str, payload: dict[str, object]) -> dict[str, object]:
+            raise TimeoutError("graph still running")
+
+    tasks = (
+        {
+            "task_id": "run-agent",
+            "status": "ready",
+            "host_run_id": "host-run",
+            "metadata": {"host_stage_run_agent": True},
+        },
+    )
+    assert (
+        daemon._preclaim_sync_ready_host_run_agents(
+            FailingClient(),
+            engagement_id="eng-live",
+            tasks=tasks,
+            sync_client=FailingClient(),
+        )
+        is False
+    )
 
 
 def test_operator_review_phases_do_not_generate_daemon_demand() -> None:
