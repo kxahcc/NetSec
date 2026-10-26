@@ -119,6 +119,12 @@ def test_host_stage_golden_path_reaches_report() -> None:
         "host_report_recovery",
     }
     assert expected <= {node.node_id for node in spec.nodes}
+    candidate_edge = next(
+        edge
+        for edge in spec.edges
+        if edge.source == "web_access_validation" and edge.condition == "candidate_validated"
+    )
+    assert candidate_edge.target == "l3_safe_validation"
 
     visited: list[str] = []
     initial = host_stage_state_to_langgraph_state(_state())
@@ -142,9 +148,13 @@ def test_judge_owes_an_unvalidated_channel_before_report_recovery() -> None:
     lg["web_existence_refs"] = ["existence-1"]
     assert _route_after_host_evidence(lg) == "repair_web_access"
 
-    # Once both proofs exist the judge is back to its normal decision, and a run
-    # with no handed-off channels is unaffected by the owed-work ladder.
+    # Once existence/access proofs exist, a handed-off channel still owes L3
+    # unless that validation stage has already run. This is the missing edge
+    # that let PoC downgrade, the judge accept, and report recovery repeatedly
+    # defer because L3 had never executed.
     lg["web_access_refs"] = ["access-1"]
+    assert _route_after_host_evidence(lg) == "repair_validation"
+    lg["metadata"] = {**lg.get("metadata", {}), "host_stage_visited_nodes": ["l3_safe_validation"]}
     assert _route_after_host_evidence(lg) == "evidence_accepted_or_blocked"
     no_channels = {**lg, "attack_channels": (), "work_order_refs": ()}
     assert _route_after_host_evidence(no_channels) == "evidence_accepted_or_blocked"

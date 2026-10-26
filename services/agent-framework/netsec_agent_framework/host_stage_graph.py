@@ -611,7 +611,7 @@ def _host_edges() -> tuple[AgentGraphEdge, ...]:
         AgentGraphEdge(source="web_attack_channel_review", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="no_work_orders"),
         AgentGraphEdge(source="web_existence_validation", target="web_access_validation", framework_target="langgraph_conditional_edge", condition="existence_refs_ready"),
         AgentGraphEdge(source="web_existence_validation", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="no_existence_refs"),
-        AgentGraphEdge(source="web_access_validation", target="poc_strategy_selection", framework_target="langgraph_conditional_edge", condition="candidate_validated"),
+        AgentGraphEdge(source="web_access_validation", target="l3_safe_validation", framework_target="langgraph_conditional_edge", condition="candidate_validated"),
         AgentGraphEdge(source="web_access_validation", target="l2_hypothesis_generation", framework_target="langgraph_conditional_edge", condition="authenticated_surface_ready"),
         AgentGraphEdge(source="web_access_validation", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="no_validated_candidate"),
         AgentGraphEdge(source="l1_service_recheck", target="l2_hypothesis_generation", framework_target="langgraph_conditional_edge", condition="service_findings_ready"),
@@ -945,10 +945,18 @@ def _owed_proof_route(state: HostPentestLangGraphState) -> str:
 
     if not (state.get("attack_channels") or state.get("work_order_refs")):
         return ""
-    if not state.get("web_existence_refs"):
+    metadata = state.get("metadata") if isinstance(state.get("metadata"), dict) else {}
+    visited_nodes = {
+        str(node).strip()
+        for node in (metadata.get("host_stage_visited_nodes") or state.get("visited_nodes") or ())
+        if str(node).strip()
+    }
+    if not state.get("web_existence_refs") and "web_existence_validation" not in visited_nodes:
         return "repair_web_existence"
-    if not state.get("web_access_refs"):
+    if not state.get("web_access_refs") and "web_access_validation" not in visited_nodes:
         return "repair_web_access"
+    if not state.get("l3_candidate_refs") and "l3_safe_validation" not in visited_nodes:
+        return "repair_validation"
     return ""
 
 
