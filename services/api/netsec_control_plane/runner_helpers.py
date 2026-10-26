@@ -1504,6 +1504,19 @@ def _node_output_contract_node_variant(
             )
             if channels
             else None,
+            "authenticated_surface_requirement": (
+                "If credential_accepted_refs and authenticated_surface_refs exist, the session is available: "
+                "an endpoint requiring authentication is reachable work, not a reason to stop. Enumerate the "
+                "authenticated modules/input points before closing L2, and carry the session/cookie evidence "
+                "into the work orders that need it."
+            ),
+            "category_coverage_requirement": (
+                "For an interactive Web target, consider the core vulnerability classes evidenced by its "
+                "inputs and modules: SQL injection, command injection, XSS, file inclusion/upload, "
+                "authentication/session/CSRF, and access control. Emit a work order for every class with an "
+                "observable input or surface; for a class with no observable surface, record an explicit "
+                "no-surface reason instead of silently omitting it."
+            ),
         "no_channel_guidance": (
             None
             if channels
@@ -1799,6 +1812,16 @@ def _node_output_contract_node_variant(
         return {
             **base,
             "node_required_refs": ("command_primitive_refs", "evidence_ref_ids"),
+            "node_scope": (
+                "Execute the bounded proof selected by the active PoC strategies. Do not merely re-read "
+                "prior evidence or close the node because an endpoint requires authentication: if the run "
+                "recorded an accepted credential or authenticated surface, use that session state. For each "
+                "active strategy, either produce a target-bound command primitive ref (callback/readback) or "
+                "an explicit refuted/unresolved verdict with the next tool/session/method change. Use the "
+                "class-appropriate bounded tool: command injection needs a command readback/callback, SQLi "
+                "needs a differential or safe scanner result, XSS needs browser execution evidence, and "
+                "upload/file inclusion needs a request pair plus content/access readback."
+            ),
             "accepted_shapes": {
                 "command_primitive_refs": ["command_primitive:<stable-id>"],
                 "refuted_refs": ["candidate:<stable-id>"],
