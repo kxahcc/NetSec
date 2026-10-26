@@ -6,7 +6,11 @@ import threading
 import time
 from types import SimpleNamespace
 
-from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+from netsec_control_plane.agent_worker_daemon import (
+    AgentWorkerDaemon,
+    AgentWorkerDaemonConfig,
+    _engagement_row_needs_polling,
+)
 
 
 class _RecordingClient:
@@ -16,6 +20,49 @@ class _RecordingClient:
     def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
         self.posts.append((path, payload))
         return {"task": {"task_id": "retry-1"}, "event": {}, "snapshot": {}}
+
+
+def test_operator_review_phases_do_not_generate_daemon_demand() -> None:
+    assert (
+        _engagement_row_needs_polling(
+            {
+                "current_phase": "stage1_summary",
+                "metrics": {"running_host_run_count": 0},
+                "worker_pool": {"enabled": True, "paused": False},
+            }
+        )
+        is False
+    )
+    assert (
+        _engagement_row_needs_polling(
+            {
+                "current_phase": "host_run_review",
+                "metrics": {"running_host_run_count": 0},
+                "worker_pool": {"enabled": True, "paused": False},
+            }
+        )
+        is False
+    )
+    assert (
+        _engagement_row_needs_polling(
+            {
+                "current_phase": "stage1_summary",
+                "metrics": {"running_host_run_count": 1},
+                "worker_pool": {"enabled": True, "paused": False},
+            }
+        )
+        is True
+    )
+    assert (
+        _engagement_row_needs_polling(
+            {
+                "current_phase": "host_pentest_running",
+                "metrics": {"running_host_run_count": 0},
+                "worker_pool": {"enabled": True, "paused": False},
+            }
+        )
+        is True
+    )
 
 
 def test_worker_uses_its_own_long_http_client(monkeypatch) -> None:

@@ -35,6 +35,19 @@ _ACTIVE_PHASES = {
 # operator; only an execution phase may start a missing generation.
 _POOL_KICKOFF_PHASES = _ACTIVE_PHASES | {"asset_discovery"}
 
+# Operator decision/review phases are not daemon work. A graph interrupted at
+# stage1_summary, for example, is waiting for target selection or an explicit
+# resume; polling it after every restart only re-runs old generations and delays
+# live projects.
+_OPERATOR_REVIEW_PHASES = {
+    "scope_confirmation",
+    "stage1_summary",
+    "host_run_review",
+    "completed",
+    "cancelled",
+    "failed",
+}
+
 #: How many graph nodes one advance may execute.  The node handlers run in process, so an
 #: advance's duration is what its slowest model turn decides, and the driver's cadence is a
 #: minute.  Measured on eng_accept_20260919_dvwa_full_r23: advances asked for 24 nodes,
@@ -116,6 +129,23 @@ def _engagement_pool_allows_polling(row: dict[str, Any]) -> bool:
         return True
     metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
     return safe_int(metrics.get("running_host_run_count"), default=0) > 0
+
+
+def _engagement_row_needs_polling(row: dict[str, Any]) -> bool:
+    """Whether the daemon should build a runtime snapshot for this project."""
+
+    metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
+    running = safe_int(metrics.get("running_host_run_count"), default=0)
+    phase = str(row.get("current_phase") or "")
+    if not _engagement_pool_allows_polling(row):
+        return False
+    if running > 0:
+        return True
+    if phase in _ACTIVE_PHASES:
+        return True
+    if phase in _OPERATOR_REVIEW_PHASES:
+        return False
+    return True
 
 
 def _rows_of(value: Any) -> list[dict[str, Any]]:
@@ -609,23 +639,6 @@ class AgentWorkerDaemon:
         # engagements are now skipped entirely unless they have running hosts,
         # open work, or a non-terminal phase.  This is the single biggest
         # memory consumer.
-        def _engagement_needs_polling(row: dict[str, Any]) -> bool:
-            metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
-            running = int(metrics.get("running_host_run_count") or 0)
-            phase = str(row.get("current_phase") or "")
-            if not _engagement_pool_allows_polling(row):
-                return False
-            if running > 0:
-                return True
-            if phase in _ACTIVE_PHASES:
-                return True
-            # A structurally finished engagement with no running hosts and no
-            # active phase has nothing for the daemon to drive: no claims to
-            # reap, no graph to advance, no obligations to settle.
-            if phase in {"host_run_review", "completed", "cancelled", "failed"}:
-                return False
-            return True
-
         def _activity_key(row: dict[str, Any]) -> tuple[int, int, str]:
             metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
             running = int(metrics.get("running_host_run_count") or 0)
@@ -635,7 +648,7 @@ class AgentWorkerDaemon:
 
         rows.sort(key=_activity_key)
         # Skip terminal engagements: they are the memory sink.
-        rows = [row for row in rows if _engagement_needs_polling(row)]
+        rows = [row for row in rows if _engagement_row_needs_polling(row)]
         self._set_state(
             status="running",
             last_poll_at=utc_now_iso(),
