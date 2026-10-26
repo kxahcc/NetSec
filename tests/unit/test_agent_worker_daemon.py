@@ -680,8 +680,8 @@ def _runtime_config_path(max_tasks: int, max_parallel: int) -> str:
 
 class _FakeControlPlaneClient:
     def get_json(self, path: str) -> dict[str, object]:
-        if path == "/system/status":
-            return {"model": {"configured": True}}
+        if path == "/model-provider":
+            return {"model_provider": {"configured": True}}
         if path in {"/engagements", "/engagements?daemon=1"}:
             return {
                 "engagements": [

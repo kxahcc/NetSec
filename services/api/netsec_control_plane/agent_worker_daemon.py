@@ -598,8 +598,15 @@ class AgentWorkerDaemon:
         self._set_state(status="stopped", active_engagement_id="")
 
     def _poll_once(self, client: UrlLibJsonHttpClient) -> None:
-        status_payload = client.get_json("/system/status")
-        model = status_payload.get("model") if isinstance(status_payload.get("model"), dict) else {}
+        # The scheduler only needs the model availability bit. Calling the
+        # full system status here rebuilt knowledge/skill/tool projections on
+        # every poll and competed with active Host workers for CPU.
+        model_payload = client.get_json("/model-provider")
+        model = (
+            model_payload.get("model_provider")
+            if isinstance(model_payload.get("model_provider"), dict)
+            else {}
+        )
         model_configured = bool(model.get("configured"))
         # Publish remaining worker capacity once per poll.  The per-engagement
         # path only refreshed it when an engagement actually reached the claim
