@@ -17065,6 +17065,27 @@ def _evaluate_host_stage_node(
         progress_payload = real_progress_event.payload if isinstance(real_progress_event.payload, dict) else {}
         node_task = real_progress_node_task
         effective_status = _host_stage_effective_status_from_real_progress(progress_payload, node_task)
+        effective_blockers = _host_stage_real_progress_blockers(progress_payload, node_task)
+        effective_next_action = _host_stage_real_progress_next_action(progress_payload, node_task)
+        effective_summary = _host_stage_real_progress_summary(progress_payload, node_task)
+        if (
+            node_id == "l3_safe_validation"
+            and effective_status == "completed"
+            and _strings_from_any(progress_payload.get("l3_candidate_refs"))
+            and not _strings_from_any(progress_payload.get("evidence_ref_ids"))
+        ):
+            # L3 completion is scoped to this node's evidence bindings.  The
+            # cumulative state may already contain candidates from web_access;
+            # those are inputs to L3, not proof that this node finished.
+            effective_status = "deferred"
+            effective_blockers = _dedupe_preserve_order(
+                (*effective_blockers, "host_l3_candidate_without_evidence_ref")
+            )
+            effective_next_action = "bind_exact_evidence_before_strategy"
+            effective_summary = (
+                "L3 safe validation produced candidates but did not bind exact "
+                "target-bound evidence ids in this node's final response."
+            )
         progress_metadata = _host_stage_real_progress_metadata(
             progress_payload,
             progress_event=real_progress_event,
@@ -17077,9 +17098,9 @@ def _evaluate_host_stage_node(
             node_id=node_id,
             actor_id=actor_id,
             status=effective_status,
-            summary=_host_stage_real_progress_summary(progress_payload, node_task),
-            next_action=_host_stage_real_progress_next_action(progress_payload, node_task),
-            blockers=_host_stage_real_progress_blockers(progress_payload, node_task),
+            summary=effective_summary,
+            next_action=effective_next_action,
+            blockers=effective_blockers,
             evidence_refs=_dedupe_preserve_order(
                 (
                     *stage_state.evidence_refs,
