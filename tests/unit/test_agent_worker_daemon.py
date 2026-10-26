@@ -863,6 +863,82 @@ def test_embedded_worker_continues_global_graph_after_host_graph_completes() -> 
     assert calls[1][0].endswith("/agent-framework/graph:run")
 
 
+def test_host_graph_continuation_uses_budgeted_http_without_retry() -> None:
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test"))
+    calls: list[tuple[str, dict[str, object], int, int]] = []
+
+    class _BudgetedClient:
+        def get_json(self, path: str) -> dict[str, object]:
+            assert path.endswith("/agent-runtime")
+            return {
+                "tasks": [
+                    {
+                        "task_id": "host-task",
+                        "host_run_id": "host-run",
+                        "status": "completed",
+                        "metadata": {"host_stage_node": "host_context_bootstrap"},
+                    }
+                ]
+            }
+
+        def post_json_with_budget(
+            self,
+            path: str,
+            payload: dict[str, object],
+            *,
+            timeout_seconds: int,
+            max_retries: int,
+        ) -> dict[str, object]:
+            calls.append((path, payload, timeout_seconds, max_retries))
+            return {"status": "waiting_worker", "metrics": {"executed_node_count": 1}}
+
+    daemon._continue_authoritative_graphs(
+        _BudgetedClient(),
+        engagement_id="eng-host-budget",
+        tasks=(SimpleNamespace(task_id="host-task", host_run_id="host-run"),),
+    )
+
+    assert len(calls) == 1
+    path, _payload, timeout_seconds, max_retries = calls[0]
+    assert path.endswith("/host-runs/host-run/agent-framework:run")
+    assert timeout_seconds == daemon.config.graph_advance_timeout_seconds
+    assert max_retries == 0
+
+
+def test_host_graph_continuation_timeout_does_not_abort_engagement_poll() -> None:
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test"))
+
+    class _TimeoutClient:
+        def get_json(self, path: str) -> dict[str, object]:
+            assert path.endswith("/agent-runtime")
+            return {
+                "tasks": [
+                    {
+                        "task_id": "host-task",
+                        "host_run_id": "host-run",
+                        "status": "completed",
+                        "metadata": {"host_stage_node": "host_context_bootstrap"},
+                    }
+                ]
+            }
+
+        def post_json_with_budget(
+            self,
+            path: str,
+            payload: dict[str, object],
+            *,
+            timeout_seconds: int,
+            max_retries: int,
+        ) -> dict[str, object]:
+            raise TimeoutError("host graph still running")
+
+    daemon._continue_authoritative_graphs(
+        _TimeoutClient(),
+        engagement_id="eng-host-timeout",
+        tasks=(SimpleNamespace(task_id="host-task", host_run_id="host-run"),),
+    )
+
+
 def test_embedded_worker_parks_global_graph_while_global_task_is_deferred() -> None:
     """G25: a deferred global task must keep the authoritative graph parked."""
 

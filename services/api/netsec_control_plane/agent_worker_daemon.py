@@ -2332,21 +2332,32 @@ class AgentWorkerDaemon:
             # stops releasing new nodes so one worker report cannot leave the
             # run parked at a ready successor that nobody materialized.
             for _ in range(3):
-                host_graph = client.post_json(
-                    f"/engagements/{quote(engagement_id, safe='')}/host-runs/{quote(run_id, safe='')}/agent-framework:run",
-                    {
-                        "actor_id": "embedded_agent_worker",
-                        # Consume the just-reported node and let LangGraph release
-                        # exactly one successor for the next worker tick.
-                        "max_nodes": 2,
-                        "require_langgraph": True,
-                        "start_node": "auto",
-                        "include_completed": False,
-                        "include_terminal_nodes": True,
-                        "approved_gate_ids": [],
-                        "reason": "continue Host LangGraph after production LLM tool-loop result",
-                    },
-                )
+                try:
+                    host_graph = _post_graph_run(
+                        client,
+                        f"/engagements/{quote(engagement_id, safe='')}/host-runs/{quote(run_id, safe='')}/agent-framework:run",
+                        {
+                            "actor_id": "embedded_agent_worker",
+                            # Consume the just-reported node and let LangGraph release
+                            # exactly one successor for the next worker tick.
+                            "max_nodes": 2,
+                            "require_langgraph": True,
+                            "start_node": "auto",
+                            "include_completed": False,
+                            "include_terminal_nodes": True,
+                            "approved_gate_ids": [],
+                            "reason": "continue Host LangGraph after production LLM tool-loop result",
+                        },
+                        timeout_seconds=self.config.graph_advance_timeout_seconds,
+                    )
+                except Exception as exc:  # noqa: BLE001 - one Host advance must not abort the whole poll.
+                    self._note_advance_failure(engagement_id, exc)
+                    print(
+                        f"[daemon] continue-host {engagement_id}/{run_id}: "
+                        f"{type(exc).__name__}: {exc}",
+                        flush=True,
+                    )
+                    break
                 completed_host_graph = completed_host_graph or str(host_graph.get("status") or "") == "completed"
                 executed_count = int((host_graph.get("metrics") or {}).get("executed_node_count") or 0)
                 # A node that dispatched work to a run agent has nothing more to
@@ -2589,7 +2600,8 @@ class AgentWorkerDaemon:
             # run-agent.  Advancing further here would execute the successor
             # without its LLM run agent.
             try:
-                host_graph = client.post_json(
+                host_graph = _post_graph_run(
+                    client,
                     f"/engagements/{quote(engagement_id, safe='')}/host-runs/{quote(run_id, safe='')}/agent-framework:run",
                     {
                         "actor_id": "embedded_agent_worker",
@@ -2601,6 +2613,7 @@ class AgentWorkerDaemon:
                         "approved_gate_ids": [],
                         "reason": "recover parked Host LangGraph after run-agent completion",
                     },
+                    timeout_seconds=self.config.graph_advance_timeout_seconds,
                 )
             except Exception as exc:  # noqa: BLE001 - best-effort
                 print(
