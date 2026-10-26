@@ -41,6 +41,38 @@ def test_engagement_in_flight_worker_is_detected_for_runs_and_lanes() -> None:
     assert daemon._engagement_has_in_flight_worker("eng-live") is False
 
 
+def test_ready_host_run_agent_is_synced_once_before_claim() -> None:
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test")
+    )
+    posts: list[tuple[str, dict[str, object]]] = []
+
+    class Client:
+        @staticmethod
+        def post_json(path: str, payload: dict[str, object]) -> dict[str, object]:
+            posts.append((path, payload))
+            return {}
+
+    tasks = (
+        {
+            "task_id": "run-agent",
+            "status": "ready",
+            "host_run_id": "host-run",
+            "metadata": {"host_stage_run_agent": True},
+        },
+    )
+
+    assert daemon._preclaim_sync_ready_host_run_agents(
+        Client(), engagement_id="eng-live", tasks=tasks
+    ) is True
+    assert daemon._preclaim_sync_ready_host_run_agents(
+        Client(), engagement_id="eng-live", tasks=tasks
+    ) is False
+    assert len(posts) == 1
+    assert posts[0][0] == "/engagements/eng-live/host-runs/host-run/agent-framework:run"
+    assert posts[0][1]["start_node"] == "auto"
+
+
 def test_operator_review_phases_do_not_generate_daemon_demand() -> None:
     assert (
         _engagement_row_needs_polling(

@@ -505,6 +505,10 @@ class AgentWorkerDaemon:
         self._engagement_poll_interval: dict[str, float] = {}
         self._engagement_last_poll_at: dict[str, float] = {}
         self._ENGAGEMENT_IDLE_POLL_INTERVAL = 60.0
+        # One post-restart sync per Host run. A ready run-agent can carry a
+        # node identity from before the process restarted; claiming it before
+        # LangGraph rematerializes the board executes the wrong node.
+        self._preclaim_host_synced: set[tuple[str, str]] = set()
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -945,6 +949,18 @@ class AgentWorkerDaemon:
         except Exception:  # noqa: BLE001 - snapshot preflight is best-effort.
             snapshot = {}
         tasks = snapshot.get("tasks") if isinstance(snapshot, dict) else ()
+        if self._preclaim_sync_ready_host_run_agents(
+            client,
+            engagement_id=engagement_id,
+            tasks=tasks,
+        ):
+            try:
+                snapshot = client.get_json(
+                    f"/engagements/{quote(engagement_id, safe='')}/agent-runtime?lightweight=1"
+                )
+                tasks = snapshot.get("tasks") if isinstance(snapshot, dict) else ()
+            except Exception:  # noqa: BLE001 - claim the previously observed board.
+                pass
         if isinstance(tasks, list):
             report_writer_tasks = [
                 item for item in tasks if isinstance(item, dict) and _is_report_writer_task(item) and str(item.get("status") or "").lower() == "ready"
@@ -1274,6 +1290,54 @@ class AgentWorkerDaemon:
                 not future.done()
                 for future in self._engagement_futures.get(engagement_id, ())
             )
+
+    def _preclaim_sync_ready_host_run_agents(
+        self,
+        client: UrlLibJsonHttpClient,
+        *,
+        engagement_id: str,
+        tasks: Any,
+    ) -> bool:
+        """Rematerialize a ready Host run-agent once after daemon restart."""
+
+        if self._engagement_has_in_flight_worker(engagement_id):
+            return False
+        synced = False
+        for row in _rows_of(tasks):
+            metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+            run_id = str(row.get("host_run_id") or "").strip()
+            if (
+                not bool(metadata.get("host_stage_run_agent"))
+                or str(row.get("status") or "").strip().lower() != "ready"
+                or not run_id
+            ):
+                continue
+            key = (engagement_id, run_id)
+            if key in self._preclaim_host_synced:
+                continue
+            self._preclaim_host_synced.add(key)
+            synced = True
+            try:
+                client.post_json(
+                    f"/engagements/{quote(engagement_id, safe='')}/host-runs/{quote(run_id, safe='')}/agent-framework:run",
+                    {
+                        "actor_id": "embedded_agent_worker",
+                        "max_nodes": 2,
+                        "require_langgraph": True,
+                        "start_node": "auto",
+                        "include_completed": False,
+                        "include_terminal_nodes": True,
+                        "approved_gate_ids": [],
+                        "reason": "sync ready Host run agent before first claim after restart",
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 - the normal claim path still runs.
+                print(
+                    f"[daemon] preclaim-host-sync {engagement_id}/{run_id}: "
+                    f"{type(exc).__name__}: {exc}",
+                    flush=True,
+                )
+        return synced
 
     def _advance_circuit_is_open(self, engagement_id: str) -> bool:
         """Whether this engagement's advance is currently held back.
