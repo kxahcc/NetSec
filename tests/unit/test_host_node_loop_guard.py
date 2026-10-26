@@ -30,6 +30,7 @@ from netsec_control_plane.app import (  # noqa: E402
     _host_stage_node_visit_count,
     _host_stage_node_waiting_pass_count,
     _host_stage_node_budget_guard,
+    _host_stage_effective_resume_checkpoint_id,
     _host_stage_reopen_counts,
     _host_stage_run_entrypoint,
     _sync_host_stage_run_agent_after_graph,
@@ -178,11 +179,12 @@ def test_run_agent_re_arms_at_next_node_after_l2(monkeypatch) -> None:
     assert deferred_update["metadata"]["host_stage_node"] == "l3_safe_validation"
 
 
-def test_explicit_start_node_overrides_stale_resume_checkpoint() -> None:
+def test_host_graph_resume_policy_is_centralized() -> None:
     source = (ROOT / "services/api/netsec_control_plane/app.py").read_text(encoding="utf-8")
-    assert 'explicit_start_node = str(request.start_node or "").strip() not in {"", "auto", "current"}' in source
-    assert "explicit_start_uses_resume" in source
-    assert "if (not explicit_start_node or explicit_start_uses_resume)" in source
+    assert "def _host_stage_effective_resume_checkpoint_id" in source
+    assert "_host_stage_effective_resume_checkpoint_id(" in source
+    assert "requested_start_node=" in source
+    assert "approved_gate_ids=" in source
 
 
 def test_waiting_worker_pass_publishes_new_checkpoint() -> None:
@@ -352,6 +354,44 @@ def test_node_context_budget_guard_is_node_scoped() -> None:
 
     assert _host_stage_node_budget_guard("l3_safe_validation", metadata) is None
     assert _host_stage_node_budget_guard("host_report_recovery", metadata) is None
+
+
+def test_automatic_continuation_does_not_resume_stale_checkpoint() -> None:
+    kwargs = {
+        "requested_start_node": "auto",
+        "requested_resume_checkpoint_id": "",
+        "approved_gate_ids": (),
+        "host_resume_checkpoint_id": "checkpoint-stale",
+    }
+    assert _host_stage_effective_resume_checkpoint_id(**kwargs) == ""
+
+    assert (
+        _host_stage_effective_resume_checkpoint_id(
+            **{
+                **kwargs,
+                "requested_start_node": "host_checkpoint_resume",
+            }
+        )
+        == "checkpoint-stale"
+    )
+    assert (
+        _host_stage_effective_resume_checkpoint_id(
+            **{
+                **kwargs,
+                "approved_gate_ids": ("host_high_risk_gate",),
+            }
+        )
+        == "checkpoint-stale"
+    )
+    assert (
+        _host_stage_effective_resume_checkpoint_id(
+            **{
+                **kwargs,
+                "requested_resume_checkpoint_id": "checkpoint-explicit",
+            }
+        )
+        == "checkpoint-explicit"
+    )
 
 
 def test_ready_reopened_node_wins_over_planned_branch() -> None:

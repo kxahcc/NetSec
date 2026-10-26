@@ -255,6 +255,7 @@ class WebLoginAttemptResponse(BaseModel):
     cookie_names: tuple[str, ...] = ()
     post_login_url: str = ""
     detail: str = ""
+    observations: dict[str, Any] = Field(default_factory=dict)
 
 
 def attempt_form_login(

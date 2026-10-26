@@ -19451,6 +19451,31 @@ def _host_run_executed_node_ids(
     return tuple(seen)
 
 
+def _host_stage_effective_resume_checkpoint_id(
+    *,
+    requested_start_node: str,
+    requested_resume_checkpoint_id: str,
+    approved_gate_ids: tuple[str, ...],
+    host_resume_checkpoint_id: str,
+) -> str:
+    """When a Host graph pass should resume a LangGraph checkpoint.
+
+    An ordinary automatic continuation already has an authoritative durable
+    entrypoint.  Resuming an older checkpoint in that case makes LangGraph replay
+    the checkpoint's interrupted branch even though the resolver selected a
+    different node, which can turn a completed validation into a graph loop.
+    Resume is reserved for an explicit checkpoint request or a gate approval.
+    """
+
+    if requested_resume_checkpoint_id:
+        return requested_resume_checkpoint_id
+    explicit_gate_resume = (
+        str(requested_start_node or "").strip() == "host_checkpoint_resume"
+        or bool(approved_gate_ids)
+    )
+    return host_resume_checkpoint_id if explicit_gate_resume else ""
+
+
 def _run_host_stage_framework(
     *,
     engagement_id: str,
@@ -19888,24 +19913,15 @@ def _run_host_stage_framework(
             },
         }
         graph_input: Any = graph_state
-        # An explicit start node is an operator/graph instruction to begin at
-        # that node.  Replacing its input with ``Command(resume=...)`` makes
-        # LangGraph honor the old checkpoint's interrupted node instead, which
-        # replayed completed web_access_validation even when L3 was requested.
-        explicit_start_node = str(request.start_node or "").strip() not in {"", "auto", "current"}
-        explicit_start_uses_resume = (
-            str(request.start_node or "").strip()
-            == "host_checkpoint_resume"
-            or bool(request.approved_gate_ids)
-        )
-        effective_resume_checkpoint_id = (
-            str(request.resume_from_checkpoint_id or "")
-            if request.resume_from_checkpoint_id
-            else (
-                str(host_record.resume_checkpoint_id or "")
-                if (not explicit_start_node or explicit_start_uses_resume)
-                else ""
-            )
+        # An automatic continuation already has an authoritative durable
+        # entrypoint. Resuming an older checkpoint makes LangGraph replay that
+        # checkpoint's interrupted branch instead, even when the resolver selected
+        # a different node; reserve resume for explicit checkpoint/gate requests.
+        effective_resume_checkpoint_id = _host_stage_effective_resume_checkpoint_id(
+            requested_start_node=str(request.start_node or ""),
+            requested_resume_checkpoint_id=str(request.resume_from_checkpoint_id or ""),
+            approved_gate_ids=tuple(request.approved_gate_ids),
+            host_resume_checkpoint_id=str(host_record.resume_checkpoint_id or ""),
         )
         if effective_resume_checkpoint_id:
             from langgraph.types import Command

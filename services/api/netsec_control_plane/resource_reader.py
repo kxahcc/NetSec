@@ -1004,6 +1004,17 @@ def _resolve_resource_path(
     path = _path_from_uri(uri, workspace_root=workspace_root)
     if path is None:
         return None, "", [f"unsupported resource uri scheme for local artifact read: {uri}"]
+    # Tool adapters can report their logical workspace as ``/workspace`` even
+    # when the control plane runs from another checkout path. Map only the
+    # governed roots back onto this workspace; arbitrary absolute file paths
+    # remain blocked.
+    looks_like_absolute_workspace = path.is_absolute() or (
+        len(path.parts) >= 3 and path.parts[0] in {"/", "\\"}
+    )
+    if looks_like_absolute_workspace and len(path.parts) >= 3 and path.parts[1] == "workspace":
+        workspace_relative = Path(*path.parts[2:])
+        if workspace_relative.parts and workspace_relative.parts[0] in DEFAULT_ALLOWED_ROOTS:
+            path = workspace_root / workspace_relative
     # Run-scoped workers sometimes cite the logical package path
     # ``artifacts/<name>`` while the artifact actually lives under
     # ``artifacts/runs/<run_id>/artifacts/<name>``. Resolve that exact

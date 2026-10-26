@@ -6924,6 +6924,80 @@ def test_control_plane_resource_read_supports_netsec_artifacts_uri(tmp_path: Pat
     assert '"example.test"' in response.text
 
 
+def test_control_plane_resource_read_maps_logical_workspace_file_uri(tmp_path: Path) -> None:
+    from netsec_control_plane.resource_reader import read_engagement_resource
+    from netsec_v2_contracts import ToolResourceReadMode, ToolResourceReadRequest
+
+    artifact = tmp_path / "artifacts" / "runs" / "run-a" / "evidence" / "000001.tool.stdout.txt"
+    artifact.parent.mkdir(parents=True)
+    artifact.write_text("status=completed\n", encoding="utf-8")
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-logical-workspace-uri-1", root_domains=("example.test",))
+    )
+
+    response = read_engagement_resource(
+        store,
+        engagement.engagement_id,
+        ToolResourceReadRequest(
+            actor_id="operator",
+            uri="file:/workspace/artifacts/runs/run-a/evidence/000001.tool.stdout.txt",
+            mode=ToolResourceReadMode.HEAD,
+            line_count=20,
+            reason="verify adapter logical workspace mapping",
+        ),
+        workspace_root=tmp_path,
+    )
+
+    assert response.status == "ok"
+    assert response.resolved_uri == str(artifact)
+    assert "status=completed" in response.text
+
+
+def test_web_login_attempt_response_carries_observations(monkeypatch) -> None:
+    from netsec_control_plane import route_engagements_browser_sessions as routes
+
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-web-login-observations-1", root_domains=("example.test",))
+    )
+    client = TestClient(create_app(store=store))
+    observations = {
+        "http_status": 200,
+        "session_cookie_set": True,
+        "login_form_still_served": True,
+        "page_signals": [],
+    }
+
+    def fake_run_form_login(**kwargs):  # noqa: ANN003
+        return {
+            "origin": "http://127.0.0.1:9100",
+            "outcome": "failed",
+            "reason": "login_form_still_served",
+            "attempts_used": 1,
+            "attempts_allowed": 5,
+            "session_id": "",
+            "cookie_names": [],
+            "post_login_url": "http://127.0.0.1:9100/login.php",
+            "observations": observations,
+        }
+
+    monkeypatch.setattr(routes, "run_form_login", fake_run_form_login)
+    response = client.post(
+        f"/engagements/{engagement.engagement_id}/web-login:attempt",
+        json={
+            "actor_id": "operator",
+            "target": "http://127.0.0.1:9100/login.php",
+            "username": "admin",
+            "password": "password",
+            "reason": "unit test login observations",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["observations"] == observations
+
+
 def test_control_plane_resource_read_uses_virtual_resource_loader(tmp_path: Path) -> None:
     from netsec_control_plane.resource_reader import read_engagement_resource
     from netsec_v2_contracts import ToolResourceReadMode, ToolResourceReadRequest

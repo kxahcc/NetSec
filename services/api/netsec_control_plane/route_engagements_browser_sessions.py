@@ -85,6 +85,7 @@ def register_engagement_browser_session_routes(
             cookie_names=tuple(reading["cookie_names"]),
             post_login_url=reading["post_login_url"],
             detail=detail,
+            observations=dict(reading.get("observations") or {}),
         )
     @app.get(
         "/engagements/{engagement_id}/browser-sessions",
