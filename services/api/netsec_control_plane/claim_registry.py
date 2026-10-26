@@ -87,8 +87,8 @@ def is_registration_source(source: Any) -> bool:
 #: the structured substitute for a "same class word" match: the model says which
 #: channel it is about instead of the platform guessing from text.
 PROOF_CHANNEL_BINDING_KEYS: tuple[str, ...] = (
-    "channel_finding_id",
     "channel_id",
+    "channel_finding_id",
     "control_channel",
     "finding_id",
     "channel",

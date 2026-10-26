@@ -84,6 +84,7 @@ from .app_helpers import (
     _derive_web_access_refs_from_tool_evidence,
     _derive_web_existence_refs_from_tool_evidence,
     _dicts_from_any,
+    _evidence_judgement_ref,
     _engagement_claim_lock,
     _host_stage_tool_result_resource_refs,
     _normalize_evidence_judgements,
@@ -1875,12 +1876,7 @@ def register_engagement_agent_runtime_routes(
             if isinstance(row, dict)
             and str(row.get("status") or "").lower() in {"accepted", "confirmed", "validated"}
             for ref_id in (
-                str(
-                    row.get("evidence_id")
-                    or row.get("evidence_ref_id")
-                    or row.get("ref")
-                    or ""
-                ).strip(),
+                _evidence_judgement_ref(row),
             )
             if ref_id in input_evidence_artifacts
         )

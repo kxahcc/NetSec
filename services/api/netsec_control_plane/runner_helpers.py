@@ -1681,12 +1681,12 @@ def _node_output_contract_node_variant(
         l3_input_evidence_refs = list(
             _strings(task_metadata.get("input_evidence_refs") or task.get("evidence_refs"))
         )[:24]
-        l3_channel_finding_ids = list(
-            {
-                str(channel.get("finding_id") or "").strip()
+        l3_channel_ids = list(
+            dict.fromkeys(
+                str(channel.get("channel_id") or channel.get("finding_id") or "").strip()
                 for channel in l3_channels
-                if str(channel.get("finding_id") or "").strip()
-            }
+                if str(channel.get("channel_id") or channel.get("finding_id") or "").strip()
+            )
         )[:32]
         l3_evidence_records = _judge_input_records(envelope, task)
         l3_evidence_read_plan = [
@@ -1704,7 +1704,7 @@ def _node_output_contract_node_variant(
             "input_evidence_refs": l3_input_evidence_refs,
             "input_evidence_records": l3_evidence_records,
             "input_evidence_read_plan": l3_evidence_read_plan,
-            "input_channel_finding_ids": l3_channel_finding_ids,
+            "input_channel_ids": l3_channel_ids,
             "evidence_binding_policy": L3_EVIDENCE_BINDING_POLICY,
             "accepted_shapes": {
                 "l3_candidate_refs": ["candidate:<stable-id>"],
@@ -1714,7 +1714,7 @@ def _node_output_contract_node_variant(
                         "level": "l3_candidate",
                         "status": "accepted|rejected|needs_evidence",
                         "finding_id": "candidate:<id>",
-                        "channel_finding_id": "copy one exact finding_id from input_channel_finding_ids",
+                        "channel_id": "copy one exact channel_id from input_channel_ids",
                         "evidence_ref": "copy one exact evidence_id from input_evidence_records when accepted",
                         "self_review": {
                             "counter_hypothesis": "what else could explain the same bytes?",
@@ -4019,8 +4019,8 @@ def _channel_verdict_coverage_keys(verdicts: Any) -> tuple[set[str], set[str]]:
         if verdict not in {"confirmed", "refuted", "unresolved"}:
             continue
         cid = str(
-            item.get("channel_finding_id")
-            or item.get("channel_id")
+            item.get("channel_id")
+            or item.get("channel_finding_id")
             or item.get("channel")
             or item.get("finding_id")
             or ""
@@ -4188,56 +4188,67 @@ def _l3_coverage_problems(
     )
     if not channels:
         return []
+    finding_id_counts: dict[str, int] = {}
+    for channel in channels:
+        finding_id = str(channel.get("finding_id") or "").strip().lower()
+        if finding_id:
+            finding_id_counts[finding_id] = finding_id_counts.get(finding_id, 0) + 1
     l3_norms = {_proof_channel_normalized_token(r) for r in _strings(structured_refs.get("l3_candidate_refs"))}
     refuted = _strings(parsed.get("refuted_refs") or structured_refs.get("refuted_refs"))
     refuted_norms = {_proof_channel_normalized_token(r) for r in refuted}
     refuted_keys, unresolved_keys = _channel_verdict_coverage_keys(parsed.get("channel_verdicts"))
     verdict_keys = refuted_keys | unresolved_keys
     accepted_judgement_keys: set[str] = set()
-    accepted_judgement_blob: list[str] = []
     for item in _dict_tuple(parsed.get("evidence_judgements")):
         status = str(item.get("status") or item.get("verdict") or "").strip().lower()
         if status not in {"accepted", "confirmed", "validated"}:
             continue
         if not str(item.get("evidence_ref") or item.get("evidence_id") or "").strip():
             continue
-        values = [
-            item.get("finding_id"),
+        for value in (
+            item.get("channel_id"),
             item.get("channel_finding_id"),
             item.get("claim_id"),
-            item.get("channel_id"),
-            item.get("reason"),
-        ]
-        for value in values:
+        ):
             text = str(value or "").strip().lower()
             if not text:
                 continue
-            accepted_judgement_blob.append(text)
             accepted_judgement_keys.add(text)
             norm = _proof_channel_normalized_token(text)
             if norm:
                 accepted_judgement_keys.add(norm)
-    accepted_judgement_text = " ".join(accepted_judgement_blob)
     downgrade_blob = " ".join(str(a) for a in repair_actions).lower()
     problems: list[str] = []
     for ch in channels:
+        channel_id = str(ch.get("channel_id") or "").strip().lower()
         fid = str(ch.get("finding_id") or "").strip().lower()
+        category = str(ch.get("category") or "").strip().lower()
         title = str(ch.get("title") or "").strip().lower()
         url = str(ch.get("url") or "").strip().lower()
-        norm = _proof_channel_normalized_token(fid) or _proof_channel_normalized_token(title)
-        if norm and (norm in l3_norms or norm in refuted_norms or norm in verdict_keys or norm in downgrade_blob):
+        legacy_composite = f"{fid}|{category}" if fid and category else ""
+        identity_values = {
+            value
+            for value in (
+                channel_id,
+                legacy_composite,
+                fid if finding_id_counts.get(fid, 0) == 1 else "",
+                title if not channel_id else "",
+                url if not channel_id else "",
+            )
+            if value
+        }
+        identity_norms = {
+            _proof_channel_normalized_token(value)
+            for value in identity_values
+            if _proof_channel_normalized_token(value)
+        }
+        if identity_norms & (l3_norms | refuted_norms | verdict_keys | accepted_judgement_keys):
             continue
-        if norm and norm in accepted_judgement_keys:
+        if identity_values & (verdict_keys | accepted_judgement_keys):
             continue
-        if fid and fid in accepted_judgement_text:
+        if any(value in downgrade_blob for value in identity_values):
             continue
-        if title and title in accepted_judgement_text:
-            continue
-        if url and (url in verdict_keys or url in downgrade_blob):
-            continue
-        if url and url in accepted_judgement_text:
-            continue
-        problems.append(fid or title or url or norm or "?")
+        problems.append(channel_id or fid or title or url or "?")
     return problems
 def _uncovered_attack_channels(
     channels: tuple[dict[str, Any], ...],

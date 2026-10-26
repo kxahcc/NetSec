@@ -6053,6 +6053,43 @@ def test_l3_coverage_accepts_evidence_bound_judgement_urls() -> None:
     ]
 
 
+def test_l3_coverage_does_not_let_duplicate_finding_ids_close_sibling_channels() -> None:
+    from netsec_control_plane.runner_helpers import _l3_coverage_problems
+
+    envelope = {
+        "context_refs": {
+            "attack_channels": [
+                {
+                    "finding_id": "finding-login",
+                    "channel_id": "obligation:web:login:interface",
+                    "category": "login-interface",
+                    "url": "http://target.test/login",
+                },
+                {
+                    "finding_id": "finding-login",
+                    "channel_id": "obligation:web:login:weak-auth",
+                    "category": "weak_authentication",
+                    "url": "http://target.test/login",
+                },
+            ]
+        }
+    }
+    parsed = {
+        "evidence_judgements": [
+            {
+                "level": "l3_candidate",
+                "status": "accepted",
+                "channel_id": "obligation:web:login:interface",
+                "evidence_ref": "ev_tool_interface",
+            }
+        ]
+    }
+
+    assert _l3_coverage_problems(envelope, parsed, {}, []) == [
+        "obligation:web:login:weak-auth"
+    ]
+
+
 def test_l3_coverage_does_not_require_prior_l3_candidates() -> None:
     from netsec_control_plane.runner_helpers import _l3_coverage_problems
 

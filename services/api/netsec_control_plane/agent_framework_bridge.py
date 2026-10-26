@@ -52,6 +52,7 @@ from .conversation_memory import ConversationMemoryQuery, build_conversation_mem
 from .coverage_guidance import coverage_gap_guidance
 from .status_digest import build_status_digest
 from .host_evidence import collect_evidence_refs
+from .evidence_diff import evidence_judgement_ref
 from .mission_identity import (
     graph_run_id_for,
     graph_thread_id_for,
@@ -3780,7 +3781,7 @@ def _host_run_evidence_lifecycle(
                     continue
                 if str(judgement.get("information_source") or "observation").strip().lower() != "observation":
                     continue
-                evidence_id = str(judgement.get("evidence_id") or judgement.get("evidence_ref_id") or "").strip()
+                evidence_id = evidence_judgement_ref(judgement)
                 if evidence_id:
                     accepted_refs_by_run[run_id].append(evidence_id)
         if event.event_type == "host_run.completed":

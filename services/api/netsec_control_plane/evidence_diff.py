@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -172,6 +172,23 @@ def recheck_artifact(
 
 
 _ACCEPTED_JUDGEMENT_STATUSES = frozenset({"accepted", "confirmed", "validated"})
+_EVIDENCE_JUDGEMENT_REF_KEYS = (
+    "evidence_ref",
+    "evidence_ref_id",
+    "evidence_id",
+    "ref",
+    "finding_id",
+)
+
+
+def evidence_judgement_ref(judgement: Mapping[str, Any]) -> str:
+    """Return the evidence id cited by a judgement under its contract keys."""
+
+    for key in _EVIDENCE_JUDGEMENT_REF_KEYS:
+        value = str(judgement.get(key) or "").strip()
+        if value:
+            return value
+    return ""
 
 
 def verify_evidence_judgements_independently(
@@ -202,12 +219,7 @@ def verify_evidence_judgements_independently(
             normalized.append(item)
             continue
         failures: list[str] = []
-        ref_id = str(
-            item.get("evidence_id")
-            or item.get("evidence_ref_id")
-            or item.get("ref")
-            or ""
-        ).strip()
+        ref_id = evidence_judgement_ref(item)
         ref = evidence_by_id.get(ref_id)
         if ref and ref.get("artifact_uri"):
             recheck = recheck_artifact(

@@ -11,9 +11,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 from netsec_control_plane.evidence_diff import (  # noqa: E402
     ResponseSnapshot,
     compare_response_snapshots,
+    evidence_judgement_ref,
     recheck_artifact,
     verify_evidence_judgements_independently,
 )
+from netsec_control_plane.app_helpers import _normalize_evidence_judgements  # noqa: E402
 
 
 def test_compare_identical_responses_is_not_differential() -> None:
@@ -156,6 +158,52 @@ def test_independent_judgement_verification_downgrades_bad_refs(
     passthrough = [item for item in judgements if item["status"] == "needs_evidence" and "Independent" not in item.get("reason", "")]
     assert len(passthrough) == 1
     assert len(notes) == 2
+
+
+def test_independent_verification_reads_contract_evidence_ref(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    artifact_dir = tmp_path / "artifacts" / "evidence"
+    artifact_dir.mkdir(parents=True)
+    path = artifact_dir / "obs.json"
+    content = '{"url": "http://example.test/config/"}'
+    path.write_bytes(content.encode("utf-8"))
+    sha256 = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    judgement = {
+        "level": "l3_candidate",
+        "status": "accepted",
+        "finding_id": "candidate:config-index",
+        "evidence_ref": "ev_tool_real-1",
+    }
+
+    assert evidence_judgement_ref(judgement) == "ev_tool_real-1"
+    verified, notes = verify_evidence_judgements_independently(
+        (judgement,),
+        evidence_by_id={
+            "ev_tool_real-1": {"artifact_uri": str(path), "artifact_hash": sha256}
+        },
+    )
+
+    assert verified[0]["status"] == "accepted"
+    assert notes == ()
+
+
+def test_normalization_accepts_contract_evidence_ref_field() -> None:
+    judgements = _normalize_evidence_judgements(
+        (
+            {
+                "level": "l3_candidate",
+                "status": "accepted",
+                "information_source": "observation",
+                "finding_id": "candidate:config-index",
+                "evidence_ref": "ev_tool_real-1",
+            },
+        ),
+        candidate_ids=frozenset({"ev_tool_real-1"}),
+    )
+
+    assert judgements[0]["status"] == "accepted"
 
 
 def test_independent_judgement_verification_diff_pair(

@@ -72,6 +72,7 @@ from netsec_agent_framework.langchain_adapters import AgentFrameworkDependencyEr
 
 from netsec_skill_service import NetSecSkill, SkillRegistry, SkillStatus
 from .engagement_lifecycle import engagement_cancelled
+from .evidence_diff import evidence_judgement_ref
 from .evidence_standard import EVIDENCE_SHAPE_VOCABULARY
 
 #: The shapes a proof may be *stated* in, rendered from the one list the judge
@@ -10231,23 +10232,10 @@ def _derive_host_l5_impact_refs(
             refs.append(ref or _stable_host_stage_ref("l5_impact", task, node_id, json.dumps(judgement, sort_keys=True)))
     return _dedupe_preserve_order(refs)
 
-_EVIDENCE_JUDGEMENT_REF_KEYS = ("ref", "evidence_id", "finding_id", "evidence_ref", "evidence_ref_id")
-
-
 def _evidence_judgement_ref(judgement: Mapping[str, Any]) -> str:
-    """The evidence reference a judgement cites, under any of its known keys.
+    """The evidence id cited by a judgement, using the shared contract keys."""
 
-    Measured shapes in production: ``ref``, ``evidence_id``, ``finding_id`` and
- ``evidence_ref``.  Reading only the first three silently dropped every
-    accepted Host judgement, which is why the evidence chain read as empty while
-    SQLi/cmdi/LFI/XSS proofs were being accepted.
-    """
-
-    for key in _EVIDENCE_JUDGEMENT_REF_KEYS:
-        value = str(judgement.get(key) or "").strip()
-        if value:
-            return value
-    return ""
+    return evidence_judgement_ref(judgement)
 
 
 def _judgement_is_observation_evidence(judgement: Mapping[str, Any]) -> bool:
@@ -10391,12 +10379,7 @@ def _accepted_evidence_ids_from_judgements(
         status = str(judgement.get("status") or judgement.get("decision") or "").strip().lower()
         if status not in _ACCEPTED_EVIDENCE_JUDGEMENT_STATUSES:
             continue
-        ref_id = str(
-            judgement.get("evidence_id")
-            or judgement.get("evidence_ref_id")
-            or judgement.get("ref")
-            or ""
-        ).strip()
+        ref_id = _evidence_judgement_ref(judgement)
         if not ref_id:
             continue
         information_source = str(judgement.get("information_source") or "").strip().lower()
@@ -10430,12 +10413,7 @@ def _normalize_evidence_judgements(
             continue
         item = dict(raw)
         status = str(item.get("status") or item.get("decision") or "").strip().lower()
-        ref_id = str(
-            item.get("evidence_id")
-            or item.get("evidence_ref_id")
-            or item.get("ref")
-            or ""
-        ).strip()
+        ref_id = _evidence_judgement_ref(item)
         source = str(item.get("information_source") or "").strip().lower()
         if status in accepted and (
             source == "knowledge"

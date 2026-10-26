@@ -11,6 +11,7 @@ import ast
 import copy
 from typing import Any, Mapping, Sequence
 
+from .evidence_diff import evidence_judgement_ref
 from .workspace_state import WorkspaceState
 
 
@@ -240,7 +241,7 @@ def judgements_to_workspace_effects(judgements: Sequence[Mapping[str, Any]]) -> 
     """Map legacy Evidence Judge verdicts into workspace transition effects."""
     effects: list[dict[str, Any]] = []
     for judgement in judgements:
-        evidence_id = _as_str(judgement.get("evidence_id") or judgement.get("evidence_ref_id") or judgement.get("ref"))
+        evidence_id = evidence_judgement_ref(judgement)
         if not evidence_id:
             continue
         level = _as_str(judgement.get("level") or judgement.get("evidence_level")).lower()

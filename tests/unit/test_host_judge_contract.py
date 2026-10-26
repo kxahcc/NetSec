@@ -140,7 +140,7 @@ def test_l3_contract_requires_exact_input_evidence_ids() -> None:
             "artifact_hash": "",
         }
     ]
-    assert "copy one exact finding_id from input_channel_finding_ids" in json.dumps(
+    assert "copy one exact channel_id from input_channel_ids" in json.dumps(
         contract["accepted_shapes"], ensure_ascii=False
     )
     policy = str(contract.get("evidence_binding_policy") or "")
