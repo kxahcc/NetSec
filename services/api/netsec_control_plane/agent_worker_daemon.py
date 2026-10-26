@@ -381,7 +381,7 @@ class AgentWorkerDaemonConfig:
     #: call took 527s, then 638s, then more than 900s as the run grew.  Against the old
     #: 360s every kickoff failed while the server finished the work anyway -- the run moved,
     #: but the daemon reported `degraded` and could not tell progress from a stall.
-    http_timeout_seconds: float = 1200.0
+    http_timeout_seconds: float = 300.0
     #: One authoritative graph advance gets its own budget, and it is not retried.  The
     #: advance keeps running *in the control plane* after the client gives up, so a retry
     #: repeats work the server is already doing: measured 2026-09-21, three advance call
