@@ -936,7 +936,10 @@ L3_EVIDENCE_BINDING_POLICY = (
     "Do not abbreviate them, add an ev: prefix, or invent a new id. An accepted "
     "l3_candidate must cite an exact target-bound evidence id in top-level "
     "evidence_ref_ids and in its evidence_judgements row. Existing web_access "
-    "observations may support an L3 candidate when their exact evidence id is copied."
+    "observations may support an L3 candidate when their exact evidence id is copied. "
+    "Before accepting an input evidence record, open its artifact_uri with "
+    "resource_read in this task; an acceptance without this task's read is "
+    "downgraded to needs_evidence."
 )
 
 
@@ -1683,11 +1686,22 @@ def _node_output_contract_node_variant(
                 if str(channel.get("finding_id") or "").strip()
             }
         )[:32]
+        l3_evidence_records = _judge_input_records(envelope, task)
+        l3_evidence_read_plan = [
+            {
+                "evidence_id": str(record.get("evidence_id") or ""),
+                "artifact_uri": str(record.get("artifact_uri") or ""),
+                "artifact_hash": str(record.get("artifact_hash") or ""),
+            }
+            for record in l3_evidence_records
+            if record.get("evidence_id") and record.get("artifact_uri")
+        ][:16]
         return {
             **base,
             "node_required_refs": ("l3_candidate_refs", "evidence_ref_ids"),
             "input_evidence_refs": l3_input_evidence_refs,
-            "input_evidence_records": _judge_input_records(envelope, task),
+            "input_evidence_records": l3_evidence_records,
+            "input_evidence_read_plan": l3_evidence_read_plan,
             "input_channel_finding_ids": l3_channel_finding_ids,
             "evidence_binding_policy": L3_EVIDENCE_BINDING_POLICY,
             "accepted_shapes": {

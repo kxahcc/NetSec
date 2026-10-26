@@ -133,6 +133,13 @@ def test_l3_contract_requires_exact_input_evidence_ids() -> None:
     assert "evidence_ref_ids" in tuple(contract.get("node_required_refs") or ())
     assert contract["input_evidence_refs"] == ["ev_tool_084c27a4e1c42a4b4ff6d275"]
     assert contract["input_evidence_records"][0]["evidence_id"] == "ev_tool_084c27a4e1c42a4b4ff6d275"
+    assert contract["input_evidence_read_plan"] == [
+        {
+            "evidence_id": "ev_tool_084c27a4e1c42a4b4ff6d275",
+            "artifact_uri": "runtime/evidence/l3.json",
+            "artifact_hash": "",
+        }
+    ]
     assert "copy one exact finding_id from input_channel_finding_ids" in json.dumps(
         contract["accepted_shapes"], ensure_ascii=False
     )
@@ -141,6 +148,7 @@ def test_l3_contract_requires_exact_input_evidence_ids() -> None:
     assert "Do not abbreviate" in policy
     assert "ev:" in policy
     assert "Existing web_access observations may support" in policy
+    assert "resource_read in this task" in policy
 
 
 def test_stage1_judge_count_mismatch_is_a_contract_retry_not_a_prose_guess() -> None:
