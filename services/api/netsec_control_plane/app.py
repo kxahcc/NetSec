@@ -3469,6 +3469,8 @@ def _host_stage_node_task_summaries(
     snapshot: AgentRuntimeSnapshot,
     run_id: str,
     node_records: Mapping[str, Mapping[str, bool]] | None = None,
+    *,
+    pending_node_id: str = "",
 ) -> tuple[HostStageNodeRuntimeTaskSummary, ...]:
     graph = build_host_pentest_graph_spec()
     order = {node.node_id: index for index, node in enumerate(graph.nodes)}
@@ -3489,6 +3491,7 @@ def _host_stage_node_task_summaries(
         ):
             latest_by_node[node_id] = task
     summaries: list[HostStageNodeRuntimeTaskSummary] = []
+    pending_node_index = order.get(pending_node_id, -1)
     for node in sorted(graph.nodes, key=lambda item: order.get(item.node_id, 999)):
         task = latest_by_node.get(node.node_id)
         if task is None:
@@ -3506,6 +3509,12 @@ def _host_stage_node_task_summaries(
             # Dispatched, and the run closed before the lane concluded: started
             # and interrupted, which is neither "not executed" nor "running".
             status = "interrupted"
+        if pending_node_index >= 0:
+            node_index = order.get(node.node_id, -1)
+            if node_index == pending_node_index:
+                status = "waiting_user"
+            elif node_index > pending_node_index:
+                status = "planned"
         summaries.append(
             HostStageNodeRuntimeTaskSummary(
                 node_id=node.node_id,
@@ -9277,6 +9286,11 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
         ),
         run_id,
         _host_stage_node_records(host_events),
+        pending_node_id=(
+            str(state.metadata.get("pending_action_request_node_id") or "")
+            if state.status == "waiting_user"
+            else ""
+        ),
     )
     return HostStageFrameworkStateResponse(
         engagement_id=engagement_id,
