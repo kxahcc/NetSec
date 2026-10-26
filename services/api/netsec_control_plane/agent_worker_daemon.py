@@ -145,6 +145,10 @@ def _engagement_row_needs_polling(row: dict[str, Any]) -> bool:
         return True
     if phase in _OPERATOR_REVIEW_PHASES:
         return False
+    if phase == "asset_discovery" and str(
+        metrics.get("latest_graph_run_status") or ""
+    ).strip():
+        return False
     return True
 
 

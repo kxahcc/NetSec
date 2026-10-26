@@ -53,6 +53,19 @@ def test_operator_review_phases_do_not_generate_daemon_demand() -> None:
         )
         is True
     )
+    assert (
+        _engagement_row_needs_polling(
+            {
+                "current_phase": "asset_discovery",
+                "metrics": {
+                    "running_host_run_count": 0,
+                    "latest_graph_run_status": "interrupted",
+                },
+                "worker_pool": {"enabled": True, "paused": False},
+            }
+        )
+        is False
+    )
 
 
 def test_daemon_does_not_restart_old_asset_discovery_graphs() -> None:
