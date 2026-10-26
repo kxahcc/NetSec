@@ -5539,6 +5539,14 @@ def _normalize_node_contract(
     evidence_ref_ids: tuple[str, ...],
 ) -> None:
     """Apply node-id-specific contract checks to the shared state."""
+    l2_category_tokens = (
+        ("sql_injection", ("sqli", "sql injection")),
+        ("command_injection", ("command injection", "rce", "exec")),
+        ("xss", ("xss", "cross-site scripting")),
+        ("file_inclusion_upload", ("file inclusion", "upload", "path traversal")),
+        ("auth_csrf", ("csrf", "authentication", "session")),
+        ("access_control", ("access control", "idor", "authorization")),
+    )
     if node_id == "l2_hypothesis_generation" and state.status == "completed" and not (
         structured_refs.get("hypothesis_refs") or structured_refs.get("work_order_refs")
     ):
@@ -5613,6 +5621,86 @@ def _normalize_node_contract(
                     _dedupe_strings((*state.repair_actions, "emit_one_work_order_per_handed_off_channel"))
                 )
                 state.blocker = state.blocker or "host_l2_channels_uncovered"
+
+    if (
+        node_id == "l2_hypothesis_generation"
+        and state.status == "completed"
+    ):
+        work_orders = parsed.get("work_orders") if isinstance(parsed.get("work_orders"), list) else []
+        hypotheses = parsed.get("hypotheses") if isinstance(parsed.get("hypotheses"), list) else []
+        work_order_text = " ".join(
+            str(value or "")
+            for work_order in work_orders
+            if isinstance(work_order, dict)
+            for value in work_order.values()
+        ).lower()
+        hypothesis_text = " ".join(
+            str(value or "")
+            for hypothesis in hypotheses
+            if isinstance(hypothesis, dict)
+            for value in hypothesis.values()
+        ).lower()
+        missing_category_work_orders = tuple(
+            category
+            for category, tokens in l2_category_tokens
+            if any(token in hypothesis_text for token in tokens)
+            and not any(token in work_order_text for token in tokens)
+        )
+        no_surface_text = " ".join(
+            str(value or "")
+            for value in (*state.repair_actions, *_strings(parsed.get("repair_actions")))
+            if "no_surface" in str(value or "").lower() or "no-surface" in str(value or "").lower()
+        ).lower()
+        missing_category_coverage = tuple(
+            category
+            for category, tokens in l2_category_tokens
+            if not any(
+                token in text
+                for text in (hypothesis_text, work_order_text, no_surface_text)
+                for token in tokens
+            )
+        )
+        missing_categories = tuple(
+            dict.fromkeys((*missing_category_work_orders, *missing_category_coverage))
+        )
+        if missing_categories:
+            state.status = "deferred"
+            state.summary = (
+                "Host L2 did not cover every core Web vulnerability class: "
+                + ", ".join(missing_categories)
+            )
+            state.next_action = "emit_work_order_or_no_surface_for_every_core_class"
+            state.failure_attribution = {
+                **state.failure_attribution,
+                "category": "structured_output_invalid",
+                "blockers": _dedupe_strings(
+                    (
+                        *_strings(state.failure_attribution.get("blockers")),
+                        *(
+                            f"l2_category_work_order_missing:{item}"
+                            for item in missing_category_work_orders
+                        ),
+                        *(
+                            f"l2_category_coverage_missing:{item}"
+                            for item in missing_category_coverage
+                        ),
+                    )
+                ),
+            }
+            state.repair_actions = list(
+                _dedupe_strings(
+                    (
+                        *state.repair_actions,
+                        "emit_work_order_for_every_hypothesis_class",
+                        "record_no_surface_for_unobserved_core_classes",
+                    )
+                )
+            )
+            state.blocker = state.blocker or (
+                f"l2_category_work_order_missing:{missing_category_work_orders[0]}"
+                if missing_category_work_orders
+                else f"l2_category_coverage_missing:{missing_category_coverage[0]}"
+            )
 
     if node_id == "host_evidence_judge" and state.status == "completed":
         # The acceptance authority has to *state* something.  r20: a judge turn
