@@ -8310,6 +8310,7 @@ def _compact_message_history_for_budget(
     used_tokens: int,
     budget_tokens: int,
     max_output_tokens: int,
+    preamble: int = 2,
 ) -> tuple[list[dict[str, Any]] | None, int, bool]:
     """Compress the in-claim history when the next request exceeds the budget.
 
@@ -8332,7 +8333,7 @@ def _compact_message_history_for_budget(
         estimated_request_tokens=current,
     ):
         return messages, current, False
-    preamble = 2 if len(messages) >= 2 else len(messages)
+    preamble = max(0, min(preamble, len(messages)))
     for tail_size in _COMPACTION_TAIL_SIZES:
         if tail_size >= len(messages) - preamble:
             continue

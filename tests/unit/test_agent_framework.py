@@ -2123,6 +2123,24 @@ def test_host_node_context_refs_are_sliced_by_node_contract() -> None:
     assert "command_primitive:sqli" in envelope.task_prompt
 
 
+def test_host_node_state_ref_order_is_deterministic() -> None:
+    from netsec_agent_framework.agent_execution import (
+        _HOST_NODE_BASE_REF_FIELDS,
+        _host_node_state_ref_fields,
+    )
+
+    fields = _host_node_state_ref_fields("l4_control_validation")
+    assert isinstance(fields, tuple)
+    assert fields[: len(_HOST_NODE_BASE_REF_FIELDS)] == _HOST_NODE_BASE_REF_FIELDS
+    assert fields == (
+        *_HOST_NODE_BASE_REF_FIELDS,
+        "work_order_refs",
+        "poc_strategy_refs",
+        "command_primitive_refs",
+        "l4_control_refs",
+    )
+
+
 def test_host_node_execution_envelope_carries_recorded_evidence_for_replay() -> None:
     graph = build_host_pentest_graph_spec()
     node = next(item for item in graph.nodes if item.node_id == "host_evidence_judge")

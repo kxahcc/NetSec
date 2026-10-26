@@ -956,3 +956,52 @@ def test_claimed_task_assembly_is_pointer_append_at_the_claim_boundary() -> None
     assert boundary["prefix_ratio"] >= 0.99, boundary["prefix_ratio"]
     assert boundary["head"]["stable"] is True
     assert volatile_block  # the claim still carries its own volatile tail
+    assert _task["metadata"]["tool_schema_hash"] == _schema_hash
+
+
+def test_tool_loop_turn_carries_tool_schema_hash_for_cache_guard() -> None:
+    from netsec_control_plane.agent_worker_runner import (
+        AgentWorkerRunnerConfig,
+        _post_tool_loop_turn,
+    )
+
+    posts: list[tuple[str, dict]] = []
+
+    class _Client:
+        def post_json(self, path: str, payload: dict) -> dict:
+            posts.append((path, payload))
+            return {}
+
+    task = {
+        "task_id": "task.host.run_agent",
+        "metadata": {
+            "host_stage_run_agent": True,
+            "host_stage_node": "l4_control_validation",
+            "tool_schema_hash": "schema-hash-1",
+        },
+    }
+    _post_tool_loop_turn(
+        _Client(),
+        AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-cache-contract",
+            actor_id="test",
+        ),
+        task_path="/engagements/eng-cache-contract/agent-runtime/tasks/task.host.run_agent",
+        task=task,
+        lease_id="lease_1",
+        worker_id="worker_1",
+        holder_id="holder_1",
+        execution_id="exec_1",
+        turn_index=1,
+        llm_message={"role": "assistant", "content": "probe"},
+        status="running",
+        summary="probe",
+        next_action="continue",
+        update_task=False,
+        release_lease=False,
+        metadata={"usage": {}},
+    )
+    assert posts
+    assert posts[0][1]["metadata"]["tool_schema_hash"] == "schema-hash-1"
+    assert task["metadata"]["tool_schema_hash"] == "schema-hash-1"

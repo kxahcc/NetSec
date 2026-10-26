@@ -62,6 +62,33 @@ def test_g2_compaction_folds_old_turns_and_fits_budget() -> None:
     assert estimate <= full - 1
 
 
+def test_compaction_preserves_claim_prefix_when_preamble_is_explicit() -> None:
+    history = _long_history()
+    messages = [
+        {"role": "system", "content": history[0]["content"]},
+        {"role": "user", "content": "stable policy"},
+        {"role": "user", "content": "scope"},
+        {"role": "user", "content": "task"},
+        *history[2:],
+    ]
+    tools: list[dict[str, object]] = []
+    full = _estimate_llm_request_tokens(messages, tools, max_output_tokens=128)
+    compacted, estimate, did_compact = _compact_message_history_for_budget(
+        messages,
+        tools,
+        used_tokens=0,
+        budget_tokens=full - 1,
+        max_output_tokens=128,
+        preamble=4,
+    )
+    assert did_compact is True
+    assert compacted is not None
+    assert compacted[:4] == messages[:4]
+    assert compacted[4]["role"] == "user"
+    assert "Compressed earlier turns" in str(compacted[4]["content"])
+    assert estimate <= full - 1
+
+
 def test_g20_compaction_returns_none_when_budget_is_impossible() -> None:
     messages = _long_history()
     result, _estimate, did_compact = _compact_message_history_for_budget(

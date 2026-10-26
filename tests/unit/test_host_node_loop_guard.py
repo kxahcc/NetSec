@@ -29,6 +29,7 @@ from netsec_control_plane.app import (  # noqa: E402
     _host_stage_node_output_signature,
     _host_stage_node_visit_count,
     _host_stage_node_waiting_pass_count,
+    _host_stage_node_budget_guard,
     _host_stage_reopen_counts,
     _host_stage_run_entrypoint,
     _sync_host_stage_run_agent_after_graph,
@@ -336,6 +337,21 @@ def test_l2_reopen_budget_stops_after_two_durable_reopens() -> None:
     )
     assert _host_stage_l2_category_coverage_missing(state)
     assert _host_stage_node_requires_reopen("l2_hypothesis_generation", state) is False
+
+
+def test_node_context_budget_guard_is_node_scoped() -> None:
+    metadata = {
+        "host_stage_node_context_oversized": {
+            "l2_hypothesis_generation": True,
+        }
+    }
+    guard = _host_stage_node_budget_guard("l2_hypothesis_generation", metadata)
+    assert guard is not None
+    assert guard["loop_guard"] == "node_context_budget_exhausted"
+    assert guard["node_context_oversized"] is True
+
+    assert _host_stage_node_budget_guard("l3_safe_validation", metadata) is None
+    assert _host_stage_node_budget_guard("host_report_recovery", metadata) is None
 
 
 def test_ready_reopened_node_wins_over_planned_branch() -> None:

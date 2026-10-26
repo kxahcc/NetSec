@@ -10172,6 +10172,48 @@ def _host_stage_reopen_counts(events: Iterable[Any]) -> dict[str, int]:
     return counts
 
 
+def _host_stage_node_budget_guard(
+    node_id: str,
+    run_agent_metadata: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Return the structured node budget guard, if this node must stop."""
+
+    if node_id == "host_report_recovery":
+        return None
+    node_call_count = safe_int(
+        (run_agent_metadata.get("host_stage_node_model_call_count") or {}).get(node_id),
+        default=0,
+    )
+    node_uncached_tokens = safe_int(
+        (run_agent_metadata.get("host_stage_node_uncached_tokens") or {}).get(node_id),
+        default=0,
+    )
+    node_context_oversized = bool(
+        (run_agent_metadata.get("host_stage_node_context_oversized") or {}).get(node_id)
+    )
+    if not (
+        node_call_count >= MAX_HOST_STAGE_NODE_MODEL_CALLS
+        or node_uncached_tokens >= MAX_HOST_STAGE_NODE_UNCACHED_TOKENS
+        or node_context_oversized
+    ):
+        return None
+    loop_guard = (
+        "node_context_budget_exhausted"
+        if node_context_oversized
+        else (
+            "node_uncached_token_budget_exhausted"
+            if node_uncached_tokens >= MAX_HOST_STAGE_NODE_UNCACHED_TOKENS
+            else "node_model_call_budget_exhausted"
+        )
+    )
+    return {
+        "node_call_count": node_call_count,
+        "node_uncached_tokens": node_uncached_tokens,
+        "node_context_oversized": node_context_oversized,
+        "loop_guard": loop_guard,
+    }
+
+
 _L2_WEB_CATEGORY_TOKENS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("sql_injection", ("sqli", "sql injection")),
     ("command_injection", ("command injection", "rce", "exec")),
@@ -10795,13 +10837,14 @@ def _sync_host_stage_run_agent_lightweight(
     provider prompt cache before the next model call.
     """
 
-    event = _sync_host_stage_run_agent_after_graph(
-        engagement_id=engagement_id,
-        run_id=run_id,
-        actor_id=request.actor_id,
-        active_model_config_store=runtime.active_model_config_store,
-        active_store=runtime.active_store,
-    )
+    with _engagement_claim_lock(engagement_id):
+        event = _sync_host_stage_run_agent_after_graph(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            actor_id=request.actor_id,
+            active_model_config_store=runtime.active_model_config_store,
+            active_store=runtime.active_store,
+        )
     return HostStageRunAgentSyncResponse(
         engagement_id=engagement_id,
         run_id=run_id,
@@ -17068,21 +17111,12 @@ def _evaluate_host_stage_node(
         if run_agent is not None and isinstance(run_agent.metadata, dict)
         else {}
     )
-    node_call_count = safe_int(
-        (run_agent_metadata.get("host_stage_node_model_call_count") or {}).get(node_id),
-        default=0,
-    )
-    node_uncached_tokens = safe_int(
-        (run_agent_metadata.get("host_stage_node_uncached_tokens") or {}).get(node_id),
-        default=0,
-    )
-    if (
-        node_id != "host_report_recovery"
-        and (
-            node_call_count >= MAX_HOST_STAGE_NODE_MODEL_CALLS
-            or node_uncached_tokens >= MAX_HOST_STAGE_NODE_UNCACHED_TOKENS
-        )
-    ):
+    budget_guard = _host_stage_node_budget_guard(node_id, run_agent_metadata)
+    if budget_guard is not None:
+        node_call_count = int(budget_guard["node_call_count"])
+        node_uncached_tokens = int(budget_guard["node_uncached_tokens"])
+        node_context_oversized = bool(budget_guard["node_context_oversized"])
+        loop_guard = str(budget_guard["loop_guard"])
         return _host_stage_node_execution(
             engagement_id=engagement_id,
             run_id=run_id,
@@ -17102,12 +17136,16 @@ def _evaluate_host_stage_node(
                 "coverage_downgraded": True,
                 "node_model_call_count": node_call_count,
                 "node_uncached_tokens": node_uncached_tokens,
+                "node_context_oversized": node_context_oversized,
+                "loop_guard": loop_guard,
             },
             metadata={
                 "failure_category": "coverage_downgraded",
                 "repair_actions": ["downgrade_proof_node_to_evidence_only"],
                 "node_model_call_count": node_call_count,
                 "node_uncached_tokens": node_uncached_tokens,
+                "node_context_oversized": node_context_oversized,
+                "loop_guard": loop_guard,
             },
             extra_events=(),
             active_store=runtime.active_store,

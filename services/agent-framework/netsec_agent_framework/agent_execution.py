@@ -1461,9 +1461,9 @@ _HOST_NODE_STATE_REF_FIELDS: dict[str, tuple[str, ...]] = {
 }
 
 
-def _host_node_state_ref_fields(node_id: str) -> frozenset[str]:
+def _host_node_state_ref_fields(node_id: str) -> tuple[str, ...]:
     specific = _HOST_NODE_STATE_REF_FIELDS.get(node_id, ())
-    return frozenset((*_HOST_NODE_BASE_REF_FIELDS, *specific))
+    return (*_HOST_NODE_BASE_REF_FIELDS, *specific)
 
 
 def _host_node_uses_attack_channels(node_id: str) -> bool:

@@ -1461,6 +1461,10 @@ def _assemble_claimed_task_messages_and_tools(
     first_llm_turn = 1
     tool_schema_hash = _tool_schema_fingerprint(tools)
     recorded_schema_hash = str((task.get("metadata") or {}).get("tool_schema_hash") or "")
+    if not recorded_schema_hash:
+        task_metadata = dict(task.get("metadata") or {})
+        task_metadata["tool_schema_hash"] = tool_schema_hash
+        task = {**task, "metadata": task_metadata}
     assembly["recorded_tool_schema_hash"] = recorded_schema_hash
     stable_catalog_violation = bool(
         stable_catalog and recorded_schema_hash and recorded_schema_hash != tool_schema_hash
@@ -2084,6 +2088,7 @@ def _run_claimed_task_impl(
                     used_tokens=0,
                     budget_tokens=node_context_budget,
                     max_output_tokens=max_output_tokens,
+                    preamble=max(2, transcript_prefix_start),
                 )
             )
             context_compacted = context_compacted or node_context_compacted
@@ -2126,7 +2131,7 @@ def _run_claimed_task_impl(
                         "host_stage_node": claim_host_node,
                         "node_context_budget_tokens": node_context_budget,
                         "estimated_request_tokens": estimated_request_tokens,
-                        "node_context_oversized": True,
+                        "host_stage_node_context_oversized": {claim_host_node: True},
                         "request_skipped": True,
                     },
                 )
@@ -2152,6 +2157,7 @@ def _run_claimed_task_impl(
                 used_tokens=0,
                 budget_tokens=max_context_tokens,
                 max_output_tokens=max_output_tokens,
+                preamble=max(2, transcript_prefix_start),
             )
             claim_context_compacted = claim_context_compacted or bool(context_compacted)
         if messages is None:
@@ -5614,6 +5620,15 @@ def _post_tool_loop_turn(
     # counters cannot drift apart.
     usage_meta = (metadata or {}).get("usage")
     provider_usage = usage_meta if isinstance(usage_meta, dict) else {}
+    task_metadata_for_usage = (
+        task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    )
+    tool_schema_hash = str(task_metadata_for_usage.get("tool_schema_hash") or "")
+    if tool_schema_hash:
+        metadata = {
+            **(metadata or {}),
+            "tool_schema_hash": tool_schema_hash,
+        }
     if provider_usage:
         metadata = {
             **(metadata or {}),
@@ -5635,6 +5650,7 @@ def _post_tool_loop_turn(
             "host_stage_node_model_call_count",
             "host_stage_node_uncached_tokens",
             "last_model_call_at",
+            "tool_schema_hash",
         ):
             if key in metadata:
                 task_metadata[key] = metadata[key]
