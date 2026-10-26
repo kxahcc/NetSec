@@ -5416,6 +5416,7 @@ def _llm_usage_breakdown(
     cached_prompt = 0
     uncached_prompt = 0
     completion = 0
+    duration_ms = 0
     source = "events"
     calls = 0
     if usage_ledger:
@@ -5424,6 +5425,7 @@ def _llm_usage_breakdown(
             cached_prompt += row.cached_prompt_tokens
             uncached_prompt += row.uncached_prompt_tokens
             completion += row.completion_tokens
+            duration_ms += max(0, int(row.duration_ms))
         calls = len(usage_ledger)
     else:
         for event in events:
@@ -5445,6 +5447,7 @@ def _llm_usage_breakdown(
                 usage.get("prompt_cache_miss_tokens")
             )
             completion += _num(usage.get("completion_tokens")) or _num(usage.get("completion"))
+            duration_ms += _num(payload.get("duration_ms")) or _num(usage.get("duration_ms"))
             calls += 1
     prompt_total = cached_prompt + uncached_prompt
     return {
@@ -5455,6 +5458,9 @@ def _llm_usage_breakdown(
         "total_llm_tokens": prompt_total + completion,
         "uncached_llm_tokens": uncached_prompt + completion,
         "model_call_count": calls,
+        "model_duration_ms": duration_ms,
+        "model_duration_ms_per_call": round(duration_ms / calls, 1) if calls else 0,
+        "prompt_cache_hit_ratio": round(cached_prompt / prompt_total, 4) if prompt_total else 0,
         "usage_source": source,
     }
 
@@ -13283,6 +13289,9 @@ def _build_flow_state(
             # hard-coded ``len(usage_ledger)`` reported 0 completed calls for a
             # run that had already made 80 of them.
             "model_call_count": _usage_breakdown["model_call_count"],
+            "model_duration_ms": _usage_breakdown["model_duration_ms"],
+            "model_duration_ms_per_call": _usage_breakdown["model_duration_ms_per_call"],
+            "prompt_cache_hit_ratio": _usage_breakdown["prompt_cache_hit_ratio"],
             # Tool calls are counted per engagement: Stage 1's tools are invoked
             # by the derived worker tasks, so a per-run-agent counter never sees
             # them.  The engagement-level tool budget reads this number.
