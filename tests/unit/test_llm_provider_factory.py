@@ -213,7 +213,24 @@ def test_openai_compatible_chat_honors_config_timeout_and_retry_count(monkeypatc
     with pytest.raises(urllib.error.URLError):
         provider.chat([{"role": "user", "content": "ping"}], temperature=0)
 
-    assert calls == [{"timeout": 17}]
+    assert calls == [{"timeout": 17}, {"timeout": 17}]
+
+    calls.clear()
+    provider = OpenAICompatibleProvider(
+        LLMConfig(
+            provider="zhipu",
+            backend="openai_compatible",
+            base_url="https://open.bigmodel.cn/api/paas/v4",
+            api_path="/chat/completions",
+            model="glm-5.3-flash",
+            auth_env="",
+            timeout_seconds=19,
+            max_retries=0,
+        )
+    )
+    with pytest.raises(urllib.error.URLError):
+        provider.chat([{"role": "user", "content": "ping"}], temperature=0)
+    assert calls == [{"timeout": 19}]
 
 
 def test_openai_compatible_stream_retries_pre_first_byte_reset(monkeypatch) -> None:

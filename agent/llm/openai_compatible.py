@@ -92,17 +92,18 @@ class OpenAICompatibleProvider:
         retry_count = (
             self.config.max_retries
             if self.config.max_retries is not None
-            else MAX_PROVIDER_RETRIES
+            else max(0, MAX_PROVIDER_RETRIES - 1)
         )
         retry_count = max(0, int(retry_count))
-        for attempt in range(1, retry_count + 1):
+        attempt_count = retry_count + 1
+        for attempt in range(1, attempt_count + 1):
             try:
                 raw = post_json(url, payload, headers=headers, timeout=timeout_seconds)
                 message, tool_calls = extract_message_and_tool_calls(raw)
                 return LLMResult(raw=raw, message=message, tool_calls=tool_calls, usage=extract_usage(raw))
             except Exception as exc:  # noqa: BLE001 - provider transport errors are classified below.
                 last_exc = exc
-                if attempt >= retry_count or not _is_transient_provider_error(exc):
+                if attempt >= attempt_count or not _is_transient_provider_error(exc):
                     raise
                 time.sleep(_provider_retry_delay(attempt))
         raise RuntimeError("no provider attempt was made") from last_exc
@@ -132,10 +133,11 @@ class OpenAICompatibleProvider:
         retry_count = (
             self.config.max_retries
             if self.config.max_retries is not None
-            else MAX_PROVIDER_RETRIES
+            else max(0, MAX_PROVIDER_RETRIES - 1)
         )
         retry_count = max(0, int(retry_count))
-        for attempt in range(1, retry_count + 1):
+        attempt_count = retry_count + 1
+        for attempt in range(1, attempt_count + 1):
             yielded_any = False
             try:
                 for chunk in bounded_stream(
@@ -151,7 +153,7 @@ class OpenAICompatibleProvider:
                 # Never retry a stream that already yielded tokens: the caller
                 # already saw partial content, so a fresh request would
                 # duplicate observations.  Retry only pre-first-byte resets.
-                if yielded_any or attempt >= retry_count or not _is_transient_provider_error(exc):
+                if yielded_any or attempt >= attempt_count or not _is_transient_provider_error(exc):
                     raise
                 time.sleep(_provider_retry_delay(attempt))
         raise RuntimeError("no provider attempt was made") from last_exc
