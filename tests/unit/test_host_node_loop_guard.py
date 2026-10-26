@@ -293,6 +293,11 @@ def test_authenticated_surface_reopens_l2_when_core_classes_are_missing() -> Non
     assert "xss" in missing
     assert _host_stage_node_requires_reopen("l2_hypothesis_generation", state) is True
 
+    advisory_only = state.model_copy(
+        update={"repair_actions": ("consider command injection later",)}
+    )
+    assert "command_injection" in _host_stage_l2_category_coverage_missing(advisory_only)
+
 
 def test_ready_reopened_node_wins_over_planned_branch() -> None:
     state = _state(

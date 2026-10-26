@@ -10123,10 +10123,14 @@ def _host_stage_l2_category_coverage_missing(
         for channel in state.attack_channels
         for value in channel.values()
     ).lower()
-    repair_text = " ".join(str(value or "") for value in state.repair_actions).lower()
+    no_surface_text = " ".join(
+        str(value or "")
+        for value in state.repair_actions
+        if "no_surface" in str(value or "").lower() or "no-surface" in str(value or "").lower()
+    ).lower()
     missing: list[str] = []
     for category, tokens in _L2_WEB_CATEGORY_TOKENS:
-        if not any(token in channel_text or token in repair_text for token in tokens):
+        if not any(token in channel_text or token in no_surface_text for token in tokens):
             missing.append(category)
     return tuple(missing)
 
