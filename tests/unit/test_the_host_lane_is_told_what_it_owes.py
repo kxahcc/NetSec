@@ -74,6 +74,29 @@ def test_a_lane_with_no_obligations_says_so(monkeypatch) -> None:
     assert "Obligations this lane owes (unit|class): none recorded for this target" in prompt
 
 
+def test_the_prompt_uses_the_exact_channel_id_not_a_composite_label() -> None:
+    class _State:
+        target = "http://127.0.0.1:9100"
+        risk_mode = "manual_review"
+        autonomy_mode = "balanced_verification"
+        attack_channels = (
+            {
+                "channel_id": "obligation:web:login",
+                "finding_id": "finding-login",
+                "category": "login-interface",
+                "channel_type": "login_form",
+                "method": "GET",
+                "url": "http://127.0.0.1:9100/login.php",
+                "param": "",
+            },
+        )
+
+    prompt = _host_node_task_prompt(node_id="l3_safe_validation", state=_State())
+
+    assert "channel_id=obligation:web:login" in prompt
+    assert "finding-login|login-interface" not in prompt
+
+
 def test_only_the_targets_open_obligations_are_listed(monkeypatch) -> None:
     import netsec_control_plane.obligation_runtime as runtime_module
 

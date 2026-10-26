@@ -1860,11 +1860,14 @@ def _host_node_task_prompt(
             else "Obligations this lane owes (unit|class): none recorded for this target"
         ),
         (
-            "Attack channels from Stage 1: "
+            "Attack channels from Stage 1 (channel_id is the exact binding id): "
             + "; ".join(
-                f"{str(ch.get('finding_id') or '')}|{str(ch.get('category') or '')}|"
-                f"{str(ch.get('channel_type') or '')}|{str(ch.get('method') or '')} "
-                f"{str(ch.get('url') or '')}?{str(ch.get('param') or '')}"
+                "channel_id="
+                + str(ch.get("channel_id") or ch.get("finding_id") or "")
+                + f"; category={str(ch.get('category') or '')}"
+                + f"; method={str(ch.get('method') or '')}"
+                + f"; url={str(ch.get('url') or '')}"
+                + f"; param={str(ch.get('param') or '')}"
                 for ch in channels[:8]
             )
             if channels
