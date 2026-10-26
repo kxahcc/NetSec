@@ -10521,13 +10521,21 @@ def _sync_host_stage_run_agent_after_graph(
         str(node.node_id): str(node.status or "")
         for node in state_response.node_tasks
     }
-    entrypoint = _host_stage_run_entrypoint(
-        build_host_pentest_graph_spec(),
-        state,
-        requested="auto",
-        node_task_statuses=node_task_statuses,
-        executed_nodes=(last_executed_node,) if last_executed_node else (),
-    )
+    last_executed_status = node_task_statuses.get(last_executed_node, "")
+    if last_executed_node and last_executed_status not in {"", "completed", "cancelled"}:
+        # A graph pass can defer the node it just attempted (for example L3
+        # waiting for its worker).  The persistent run agent must re-arm that
+        # exact node; generic pending-task order would otherwise jump to an
+        # unrelated planned branch such as L1.
+        entrypoint = last_executed_node
+    else:
+        entrypoint = _host_stage_run_entrypoint(
+            build_host_pentest_graph_spec(),
+            state,
+            requested="auto",
+            node_task_statuses=node_task_statuses,
+            executed_nodes=(last_executed_node,) if last_executed_node else (),
+        )
     phase_fallback = str(state.phase or "").strip()
     current_node = (
         entrypoint

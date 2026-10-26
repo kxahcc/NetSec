@@ -157,6 +157,22 @@ def test_run_agent_re_arms_at_next_node_after_l2(monkeypatch) -> None:
     assert update["phase"] == "l3_safe_validation"
     assert update["metadata"]["host_stage_node"] == "l3_safe_validation"
 
+    # The same state also covers the deferred case: when L3 itself was the last
+    # graph attempt and is still pending, the run agent must stay on L3 instead
+    # of jumping to an unrelated planned branch such as L1.
+    appended.clear()
+    _sync_host_stage_run_agent_after_graph(
+        engagement_id="eng-loop",
+        run_id="host-loop",
+        actor_id="embedded_agent_worker",
+        last_executed_node="l3_safe_validation",
+        active_model_config_store=SimpleNamespace(),
+        active_store=Store,
+    )
+    deferred_update = appended["payload"]["update"]  # type: ignore[index]
+    assert deferred_update["phase"] == "l3_safe_validation"
+    assert deferred_update["metadata"]["host_stage_node"] == "l3_safe_validation"
+
 
 def test_pending_node_task_wins_over_the_projected_phase() -> None:
     state = _state(
