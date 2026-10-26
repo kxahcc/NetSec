@@ -67,6 +67,8 @@ __all__ = [
     'MAX_ARTIFACT_READS',
     'MAX_CONTRACT_AUTO_RETRIES',
     'MAX_EVAL_ROUNDS',
+    'MAX_HOST_STAGE_NODE_MODEL_CALLS',
+    'MAX_HOST_STAGE_NODE_UNCACHED_TOKENS',
     'MAX_RESOURCE_READS_PER_TASK',
     'POC_TOOL_IDS',
     'ROUTE_HEALTH_REGISTRY',
@@ -336,6 +338,8 @@ DEFAULT_PER_CLAIM_TOOL_CALLS = 256
 # which is how a single Stage 1 run reached 5.28M total tokens while staying
 # under the operator's *uncached*-token budget.
 DEFAULT_PER_CLAIM_LLM_TOKENS = 250_000
+MAX_HOST_STAGE_NODE_MODEL_CALLS = 6
+MAX_HOST_STAGE_NODE_UNCACHED_TOKENS = 200_000
 
 
 def is_persistent_run_agent(task: dict[str, Any] | None) -> bool:
@@ -371,6 +375,8 @@ def accumulate_run_agent_usage(
     *,
     usage_tokens: int,
     tool_call_count: int,
+    model_call_count: int = 0,
+    uncached_tokens: int = 0,
 ) -> dict[str, Any]:
     """Add this turn's tokens *and* tool calls to the run-agent's running totals.
 
@@ -393,6 +399,26 @@ def accumulate_run_agent_usage(
         merged["run_cumulative_tool_calls"] = (
             safe_int(task_metadata.get("run_cumulative_tool_calls"), default=0) + tool_call_count
         )
+    node_id = str(task_metadata.get("host_stage_node") or "").strip()
+    if node_id and (model_call_count > 0 or uncached_tokens > 0):
+        call_counts = (
+            dict(task_metadata.get("host_stage_node_model_call_count"))
+            if isinstance(task_metadata.get("host_stage_node_model_call_count"), dict)
+            else {}
+        )
+        uncached_totals = (
+            dict(task_metadata.get("host_stage_node_uncached_tokens"))
+            if isinstance(task_metadata.get("host_stage_node_uncached_tokens"), dict)
+            else {}
+        )
+        if model_call_count > 0:
+            call_counts[node_id] = safe_int(call_counts.get(node_id), default=0) + model_call_count
+            merged["host_stage_node_model_call_count"] = call_counts
+        if uncached_tokens > 0:
+            uncached_totals[node_id] = (
+                safe_int(uncached_totals.get(node_id), default=0) + uncached_tokens
+            )
+            merged["host_stage_node_uncached_tokens"] = uncached_totals
     return merged
 
 
@@ -418,6 +444,25 @@ def _run_agent_budget_blocker(task: dict[str, Any], provider_meta: dict[str, Any
     used_tools = safe_int(metadata.get("run_cumulative_tool_calls"), default=0)
     if per_claim_tools > 0 and used_tools >= per_claim_tools * RUN_AGENT_BUDGET_MULTIPLIER:
         return "run_tool_call_budget_exhausted"
+    node_id = str(metadata.get("host_stage_node") or "").strip()
+    if node_id:
+        call_counts = (
+            metadata.get("host_stage_node_model_call_count")
+            if isinstance(metadata.get("host_stage_node_model_call_count"), dict)
+            else {}
+        )
+        uncached_totals = (
+            metadata.get("host_stage_node_uncached_tokens")
+            if isinstance(metadata.get("host_stage_node_uncached_tokens"), dict)
+            else {}
+        )
+        if safe_int(call_counts.get(node_id), default=0) >= MAX_HOST_STAGE_NODE_MODEL_CALLS:
+            return "host_stage_node_model_call_budget_exhausted"
+        if (
+            safe_int(uncached_totals.get(node_id), default=0)
+            >= MAX_HOST_STAGE_NODE_UNCACHED_TOKENS
+        ):
+            return "host_stage_node_uncached_token_budget_exhausted"
     return ""
 def _apply_subagent_token_budget(provider_meta: dict[str, Any], task: dict[str, Any]) -> dict[str, Any]:
     """Merge the profile token cap into the provider's per-run budget."""
@@ -3282,14 +3327,14 @@ def _initial_messages_parts_with_trim(
         tool_catalog_refreshed,
         contract_context_refresh,
     )
-    # The run-agent transcript is the authoritative source of current state, so
-    # per-claim ephemeral context (evidence refs, channel journal, read plans,
-    # tool intents) must not be re-injected into the prompt: each of these
-    # changes every claim and would break the byte-stable prefix. The node and
-    # node output contract stay in the dynamic suffix because they only change
-    # when the Host stage advances to a new node.
+    # The run-agent transcript is authoritative for work already performed, but
+    # node-scoped state pointers and deferred resource URIs are still required:
+    # they are the compact handoff into the next node and are deliberately kept
+    # in the volatile tail. Tool intents duplicate the provider tool schema and
+    # the channel journal duplicates the current-node transcript, so those two
+    # remain excluded.
     if bool((task.get("metadata") or {}).get("host_stage_run_agent")):
-        for key in ("context_refs", "resource_read_plan", "tool_intents", "channel_journal"):
+        for key in ("tool_intents", "channel_journal"):
             user.pop(key, None)
     # Stable policy is identical for every worker of every role/node, so it is
     # emitted as its own prefix message (after the system prompt, before the
@@ -5651,10 +5696,25 @@ def _normalize_node_contract(
             for value in (*state.repair_actions, *_strings(parsed.get("repair_actions")))
             if "no_surface" in str(value or "").lower() or "no-surface" in str(value or "").lower()
         ).lower()
+        context_refs = (
+            envelope.get("context_refs")
+            if isinstance(envelope.get("context_refs"), dict)
+            else {}
+        )
+        state_refs = (
+            context_refs.get("state_refs")
+            if isinstance(context_refs.get("state_refs"), dict)
+            else {}
+        )
+        authenticated_surface_ready = bool(
+            _strings(state_refs.get("credential_accepted_refs"))
+            and _strings(state_refs.get("authenticated_surface_refs"))
+        )
         missing_category_coverage = tuple(
             category
             for category, tokens in l2_category_tokens
-            if not any(
+            if authenticated_surface_ready
+            and not any(
                 token in text
                 for text in (hypothesis_text, work_order_text, no_surface_text)
                 for token in tokens

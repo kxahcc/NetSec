@@ -569,7 +569,7 @@ def test_initial_messages_parts_split_stable_and_dynamic() -> None:
     assert "node_output_contract" not in stable_user
 
 
-def test_run_agent_drops_per_claim_ephemeral_context() -> None:
+def test_run_agent_keeps_node_state_pointers_and_drops_duplicate_ephemeral_context() -> None:
     import json as _json
 
     from netsec_control_plane.runner_helpers import _initial_messages_parts
@@ -592,10 +592,12 @@ def test_run_agent_drops_per_claim_ephemeral_context() -> None:
         },
     )
     dynamic_user = _json.loads(dynamic[0]["content"])
-    # Per-claim ephemeral state must be absent so the prompt prefix stays
-    # byte-stable across claims; only node / node_output_contract remain.
-    assert "context_refs" not in dynamic_user
-    assert "resource_read_plan" not in dynamic_user
+    # Node state pointers and deferred resource URIs are the compact handoff
+    # into the next node. Duplicated execution metadata must stay out of the
+    # prompt: tool intents duplicate the provider schemas and the channel
+    # journal duplicates the current-node transcript.
+    assert "context_refs" in dynamic_user
+    assert "resource_read_plan" in dynamic_user
     assert "tool_intents" not in dynamic_user
     assert "channel_journal" not in dynamic_user
     assert "node" in dynamic_user
@@ -821,6 +823,24 @@ def test_claim_boundary_prompt_is_an_append_of_the_previous_claim() -> None:
     claim_2 = _serialize([*prefix, *_claim_tail_messages(task_2, dynamic_2)])
     assert claim_2.startswith(claim_1)
     assert claim_2[len(claim_1) :].startswith(json.dumps(dynamic_2[0], ensure_ascii=False, separators=(",", ":")))
+
+
+def test_node_scoped_transcript_is_reset_at_node_boundaries() -> None:
+    from netsec_control_plane.agent_worker_runner import (
+        _load_node_scoped_persisted_tool_loop_turns,
+    )
+
+    transcript = [{"role": "assistant", "content": "previous node"}]
+    task = {
+        "metadata": {
+            "host_stage_run_agent": True,
+            "host_stage_node": "l4_control_validation",
+            "persisted_tool_loop_transcript": transcript,
+        }
+    }
+    assert _load_node_scoped_persisted_tool_loop_turns(task) == transcript
+    task["metadata"]["persisted_tool_loop_host_stage_node"] = "command_primitive_verification"
+    assert _load_node_scoped_persisted_tool_loop_turns(task) == []
 
 
 def test_claimed_task_assembly_is_pointer_append_at_the_claim_boundary() -> None:

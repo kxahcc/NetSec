@@ -32,6 +32,8 @@ from .app_models import (
     HostStageMaterializeResponse,
     HostStageRunRequest,
     HostStageRunResponse,
+    HostStageRunAgentSyncRequest,
+    HostStageRunAgentSyncResponse,
 )
 
 
@@ -43,6 +45,7 @@ def register_agent_framework_routes(
     _execute_engagement_agent_graph: Any,
     _materialize_host_stage_runtime_tasks: Any,
     _run_host_stage_framework: Any,
+    _sync_host_stage_run_agent: Any,
     active_knowledge_embedding_provider: Any,
     active_settings: Any,
     active_store: Any,
@@ -131,6 +134,20 @@ def register_agent_framework_routes(
             include_completed=request.include_completed,
             include_terminal_nodes=request.include_terminal_nodes,
             reason=request.reason,
+        )
+    @app.post(
+        "/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:sync-run-agent",
+        response_model=HostStageRunAgentSyncResponse,
+    )
+    def sync_host_stage_run_agent(
+        engagement_id: str,
+        run_id: str,
+        request: HostStageRunAgentSyncRequest,
+    ) -> HostStageRunAgentSyncResponse:
+        return _sync_host_stage_run_agent(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            request=request,
         )
     @app.post(
         "/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:run",

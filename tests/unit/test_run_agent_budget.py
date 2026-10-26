@@ -18,6 +18,8 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane.runner_helpers import (  # noqa: E402
     DEFAULT_PER_CLAIM_TOOL_CALLS,
+    MAX_HOST_STAGE_NODE_MODEL_CALLS,
+    MAX_HOST_STAGE_NODE_UNCACHED_TOKENS,
     RUN_AGENT_BUDGET_MULTIPLIER,
     _run_agent_budget_blocker,
     accumulate_run_agent_usage,
@@ -93,3 +95,49 @@ def test_plain_tasks_do_not_get_run_level_counters() -> None:
     merged = accumulate_run_agent_usage({"metadata": {}}, {}, usage_tokens=250, tool_call_count=3)
     assert "run_cumulative_llm_tokens" not in merged
     assert "run_cumulative_tool_calls" not in merged
+
+
+def test_host_node_model_calls_and_uncached_tokens_accumulate_by_node() -> None:
+    task = {
+        "metadata": {
+            "host_stage_run_agent": True,
+            "host_stage_node": "l2_hypothesis_generation",
+            "run_cumulative_llm_tokens": 100,
+            "host_stage_node_model_call_count": {"l2_hypothesis_generation": 1},
+            "host_stage_node_uncached_tokens": {"l2_hypothesis_generation": 1_000},
+        }
+    }
+    merged = accumulate_run_agent_usage(
+        task,
+        {},
+        usage_tokens=100,
+        tool_call_count=1,
+        model_call_count=1,
+        uncached_tokens=2_000,
+    )
+    assert merged["host_stage_node_model_call_count"]["l2_hypothesis_generation"] == 2
+    assert merged["host_stage_node_uncached_tokens"]["l2_hypothesis_generation"] == 3_000
+
+
+def test_host_node_budget_blocks_before_the_next_model_call() -> None:
+    task = {
+        "metadata": {
+            "host_stage_run_agent": True,
+            "host_stage_node": "l2_hypothesis_generation",
+            "host_stage_node_model_call_count": {
+                "l2_hypothesis_generation": MAX_HOST_STAGE_NODE_MODEL_CALLS
+            },
+        }
+    }
+    assert (
+        _run_agent_budget_blocker(task, PROVIDER)
+        == "host_stage_node_model_call_budget_exhausted"
+    )
+    task["metadata"]["host_stage_node_model_call_count"] = {"l2_hypothesis_generation": 1}
+    task["metadata"]["host_stage_node_uncached_tokens"] = {
+        "l2_hypothesis_generation": MAX_HOST_STAGE_NODE_UNCACHED_TOKENS
+    }
+    assert (
+        _run_agent_budget_blocker(task, PROVIDER)
+        == "host_stage_node_uncached_token_budget_exhausted"
+    )

@@ -29,6 +29,7 @@ from netsec_control_plane.app import (  # noqa: E402
     _host_stage_node_output_signature,
     _host_stage_node_visit_count,
     _host_stage_node_waiting_pass_count,
+    _host_stage_reopen_counts,
     _host_stage_run_entrypoint,
     _sync_host_stage_run_agent_after_graph,
 )
@@ -305,6 +306,36 @@ def test_authenticated_surface_reopens_l2_when_core_classes_are_missing() -> Non
         update={"repair_actions": ("consider command injection later",)}
     )
     assert "command_injection" in _host_stage_l2_category_coverage_missing(advisory_only)
+
+
+def test_l2_reopen_budget_stops_after_two_durable_reopens() -> None:
+    events = tuple(
+        SimpleNamespace(
+            event_type="agent_runtime.task_updated",
+            engagement_id="eng-loop",
+            run_id="host-loop",
+            payload={
+                "task_id": "task-id",
+                "update": {
+                    "status": "ready",
+                    "metadata": {
+                        "host_stage_node": "l2_hypothesis_generation",
+                        "host_stage_reopen_reason": "l2_category_coverage_missing:xss",
+                    },
+                },
+            },
+        )
+        for _ in range(2)
+    )
+    assert _host_stage_reopen_counts(events) == {"l2_hypothesis_generation": 2}
+
+    state = _state(
+        credential_accepted_refs=("credential:accepted",),
+        authenticated_surface_refs=("authenticated:surface",),
+        metadata={"host_stage_reopen_counts": {"l2_hypothesis_generation": 2}},
+    )
+    assert _host_stage_l2_category_coverage_missing(state)
+    assert _host_stage_node_requires_reopen("l2_hypothesis_generation", state) is False
 
 
 def test_ready_reopened_node_wins_over_planned_branch() -> None:

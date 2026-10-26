@@ -955,9 +955,9 @@ class AgentWorkerDaemon:
             tasks=tasks,
         )
         if preclaim_sync is False:
-            # The graph call may still be running server-side after a client
-            # failure. Claiming in the same poll recreates the worker/graph
-            # overlap that this sync exists to prevent.
+            # A failed synchronization may still be running server-side after a
+            # client timeout. Claiming in the same poll recreates worker/graph
+            # overlap; the next poll retries the lightweight sync.
             tasks = ()
         elif preclaim_sync:
             try:
@@ -1305,7 +1305,7 @@ class AgentWorkerDaemon:
         tasks: Any,
         sync_client: Any | None = None,
     ) -> bool | None:
-        """Rematerialize a ready Host run-agent once after daemon restart."""
+        """Synchronize a ready Host run-agent once without executing graph nodes."""
 
         if self._engagement_has_in_flight_worker(engagement_id):
             return None
@@ -1332,20 +1332,15 @@ class AgentWorkerDaemon:
             self._preclaim_host_synced.add(key)
             try:
                 sync_client.post_json(
-                    f"/engagements/{quote(engagement_id, safe='')}/host-runs/{quote(run_id, safe='')}/agent-framework:run",
+                    f"/engagements/{quote(engagement_id, safe='')}/host-runs/{quote(run_id, safe='')}/agent-framework:sync-run-agent",
                     {
                         "actor_id": "embedded_agent_worker",
-                        "max_nodes": 2,
-                        "require_langgraph": True,
-                        "start_node": "auto",
-                        "include_completed": False,
-                        "include_terminal_nodes": True,
-                        "approved_gate_ids": [],
                         "reason": "sync ready Host run agent before first claim after restart",
                     },
                 )
                 synced = True
             except Exception as exc:  # noqa: BLE001 - the normal claim path still runs.
+                self._preclaim_host_synced.discard(key)
                 failed = True
                 print(
                     f"[daemon] preclaim-host-sync {engagement_id}/{run_id}: "

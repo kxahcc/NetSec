@@ -9900,16 +9900,34 @@ def _host_stage_selected_resume_checkpoint(
     checkpoint_refs: tuple[str, ...],
 ) -> str:
     if recovery.latest_checkpoint and recovery.latest_checkpoint.checkpoint_id:
-        return recovery.latest_checkpoint.checkpoint_id
+        checkpoint = _durable_resume_checkpoint(recovery.latest_checkpoint.checkpoint_id)
+        if checkpoint:
+            return checkpoint
     if recovery.session_index.source_checkpoint_id:
-        return recovery.session_index.source_checkpoint_id
+        checkpoint = _durable_resume_checkpoint(recovery.session_index.source_checkpoint_id)
+        if checkpoint:
+            return checkpoint
     if recovery.flow.latest_checkpoint:
-        return recovery.flow.latest_checkpoint
+        checkpoint = _durable_resume_checkpoint(recovery.flow.latest_checkpoint)
+        if checkpoint:
+            return checkpoint
     for ref in checkpoint_refs:
-        text = str(ref or "").strip()
-        if text:
-            return text
+        checkpoint = _durable_resume_checkpoint(ref)
+        if checkpoint:
+            return checkpoint
     return ""
+
+
+def _durable_resume_checkpoint(value: Any) -> str:
+    """Normalize a checkpoint reference and reject display-truncated strings."""
+
+    text = str(value or "").strip()
+    if not text or "..." in text or any(character.isspace() for character in text):
+        return ""
+    if "/" in text or "\\" in text:
+        text = Path(text).stem
+    return text if text else ""
+
 
 def _host_stage_phase(
     host_run: HostRunRecord,

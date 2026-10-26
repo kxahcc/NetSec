@@ -2096,6 +2096,33 @@ def test_host_node_execution_envelope_models_react_tool_loop_and_deferred_resour
     assert envelope.context_refs["state_refs"]["stale_or_superseded_tool_result_refs"] == ["toolenv-old"]
 
 
+def test_host_node_context_refs_are_sliced_by_node_contract() -> None:
+    graph = build_host_pentest_graph_spec()
+    node = next(item for item in graph.nodes if item.node_id == "l4_control_validation")
+    state = HostPentestStageState(
+        engagement_id="eng-host-context-slice-1",
+        host_run_id="host-context-slice-1",
+        target="http://target.test/",
+        attack_channels=({"channel_id": "channel-1", "category": "sqli"},),
+        hypothesis_refs=("hypothesis:old",),
+        work_order_refs=("work_order:sqli",),
+        l3_candidate_refs=("l3_candidate:sqli",),
+        poc_strategy_refs=("poc_strategy:sqli",),
+        command_primitive_refs=("command_primitive:sqli",),
+        l4_control_refs=("l4_control:none",),
+        evidence_refs=("ev-command",),
+    )
+    envelope = build_host_node_execution_envelope(node=node, state=state)
+    state_refs = envelope.context_refs["state_refs"]
+    assert state_refs["command_primitive_refs"] == ["command_primitive:sqli"]
+    assert state_refs["poc_strategy_refs"] == ["poc_strategy:sqli"]
+    assert "hypothesis_refs" not in state_refs
+    assert "l3_candidate_refs" not in state_refs
+    assert envelope.context_refs["attack_channels"] == ()
+    assert "hypothesis:old" not in envelope.task_prompt
+    assert "command_primitive:sqli" in envelope.task_prompt
+
+
 def test_host_node_execution_envelope_carries_recorded_evidence_for_replay() -> None:
     graph = build_host_pentest_graph_spec()
     node = next(item for item in graph.nodes if item.node_id == "host_evidence_judge")

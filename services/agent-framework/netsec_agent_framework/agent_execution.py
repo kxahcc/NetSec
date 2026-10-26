@@ -232,6 +232,7 @@ def build_host_node_execution_envelope(
         ),
         response_contract=response_contract,
         context_refs=_context_refs(
+            node_id=node_id,
             state=state,
             context_plan_summary=context_plan,
             framework_summary=framework_summary,
@@ -1357,8 +1358,127 @@ def _node_objective(node_id: str, state: Any) -> str:
     return objectives.get(node_id, f"Execute Host stage node {node_id} for {target}.")
 
 
+_HOST_NODE_BASE_REF_FIELDS = (
+    "evidence_refs",
+    "tool_result_envelope_refs",
+    "tool_result_resource_refs",
+    "knowledge_refs",
+    "skill_refs",
+    "stale_or_superseded_tool_result_refs",
+)
+
+_HOST_NODE_STATE_REF_FIELDS: dict[str, tuple[str, ...]] = {
+    "host_context_bootstrap": ("service_finding_refs",),
+    "web_attack_channel_review": ("service_finding_refs", "hypothesis_refs", "work_order_refs"),
+    "web_existence_validation": (
+        "service_finding_refs",
+        "hypothesis_refs",
+        "work_order_refs",
+        "web_existence_refs",
+    ),
+    "web_access_validation": (
+        "service_finding_refs",
+        "hypothesis_refs",
+        "work_order_refs",
+        "web_existence_refs",
+        "web_access_refs",
+        "credential_accepted_refs",
+        "authenticated_surface_refs",
+    ),
+    "l1_service_recheck": ("service_finding_refs",),
+    "l2_hypothesis_generation": (
+        "service_finding_refs",
+        "hypothesis_refs",
+        "work_order_refs",
+        "web_existence_refs",
+        "web_access_refs",
+        "credential_accepted_refs",
+        "authenticated_surface_refs",
+    ),
+    "l3_safe_validation": (
+        "hypothesis_refs",
+        "work_order_refs",
+        "web_existence_refs",
+        "web_access_refs",
+        "credential_accepted_refs",
+        "authenticated_surface_refs",
+        "l3_candidate_refs",
+    ),
+    "poc_strategy_selection": (
+        "hypothesis_refs",
+        "work_order_refs",
+        "l3_candidate_refs",
+        "poc_strategy_refs",
+    ),
+    "host_high_risk_gate": (
+        "work_order_refs",
+        "l3_candidate_refs",
+        "poc_strategy_refs",
+        "command_primitive_refs",
+        "l4_control_refs",
+        "l5_impact_refs",
+        "pending_gate_ids",
+    ),
+    "command_primitive_verification": (
+        "work_order_refs",
+        "l3_candidate_refs",
+        "poc_strategy_refs",
+        "command_primitive_refs",
+    ),
+    "l4_control_validation": (
+        "work_order_refs",
+        "poc_strategy_refs",
+        "command_primitive_refs",
+        "l4_control_refs",
+    ),
+    "l5_impact_validation": (
+        "command_primitive_refs",
+        "l4_control_refs",
+        "l5_impact_refs",
+    ),
+    "host_evidence_judge": (
+        "l3_candidate_refs",
+        "poc_strategy_refs",
+        "command_primitive_refs",
+        "l4_control_refs",
+        "l5_impact_refs",
+    ),
+    "host_repair_reflection": (
+        "failure_attribution_refs",
+        "repair_actions",
+    ),
+    "host_checkpoint_resume": ("checkpoint_refs", "resume_plan_refs"),
+    "host_report_recovery": (
+        "service_finding_refs",
+        "hypothesis_refs",
+        "work_order_refs",
+        "l3_candidate_refs",
+        "poc_strategy_refs",
+        "command_primitive_refs",
+        "l4_control_refs",
+        "l5_impact_refs",
+    ),
+}
+
+
+def _host_node_state_ref_fields(node_id: str) -> frozenset[str]:
+    specific = _HOST_NODE_STATE_REF_FIELDS.get(node_id, ())
+    return frozenset((*_HOST_NODE_BASE_REF_FIELDS, *specific))
+
+
+def _host_node_uses_attack_channels(node_id: str) -> bool:
+    return node_id in {
+        "web_attack_channel_review",
+        "web_existence_validation",
+        "web_access_validation",
+        "l2_hypothesis_generation",
+        "l3_safe_validation",
+    }
+
+
 def _context_refs(
     *,
+    node_id: str,
     state: Any,
     context_plan_summary: dict[str, Any],
     framework_summary: dict[str, Any],
@@ -1374,6 +1494,32 @@ def _context_refs(
         extra_context["input_evidence_refs"] = list(input_evidence_refs)
     if input_evidence_records:
         extra_context["input_evidence_records"] = [dict(item) for item in input_evidence_records]
+    state_ref_fields = _host_node_state_ref_fields(node_id)
+    all_state_refs = {
+        "service_finding_refs": _strings(getattr(state, "service_finding_refs", ()), limit=12),
+        "hypothesis_refs": _strings(getattr(state, "hypothesis_refs", ()), limit=12),
+        "work_order_refs": _strings(getattr(state, "work_order_refs", ()), limit=12),
+        "web_existence_refs": _strings(getattr(state, "web_existence_refs", ()), limit=12),
+        "web_access_refs": _strings(getattr(state, "web_access_refs", ()), limit=12),
+        "credential_accepted_refs": _strings(getattr(state, "credential_accepted_refs", ()), limit=12),
+        "authenticated_surface_refs": _strings(getattr(state, "authenticated_surface_refs", ()), limit=12),
+        "l3_candidate_refs": _strings(getattr(state, "l3_candidate_refs", ()), limit=12),
+        "poc_strategy_refs": _strings(getattr(state, "poc_strategy_refs", ()), limit=12),
+        "command_primitive_refs": _strings(getattr(state, "command_primitive_refs", ()), limit=12),
+        "l4_control_refs": _strings(getattr(state, "l4_control_refs", ()), limit=12),
+        "l5_impact_refs": _strings(getattr(state, "l5_impact_refs", ()), limit=12),
+        "evidence_refs": _strings(getattr(state, "evidence_refs", ()), limit=24),
+        "checkpoint_refs": _strings(getattr(state, "checkpoint_refs", ()), limit=12),
+        "resume_plan_refs": _strings(getattr(state, "resume_plan_refs", ()), limit=12),
+        "failure_attribution_refs": _strings(getattr(state, "failure_attribution_refs", ()), limit=12),
+        "tool_result_envelope_refs": _strings(getattr(state, "tool_result_envelope_refs", ()), limit=24),
+        "tool_result_resource_refs": _strings(getattr(state, "tool_result_resource_refs", ()), limit=24),
+        "knowledge_refs": _strings(getattr(state, "knowledge_refs", ()), limit=16),
+        "skill_refs": _strings(getattr(state, "skill_refs", ()), limit=16),
+        "pending_gate_ids": _strings(getattr(state, "pending_gate_ids", ()), limit=12),
+        "repair_actions": _strings(getattr(state, "repair_actions", ()), limit=12),
+        "stale_or_superseded_tool_result_refs": list(stale_refs),
+    }
     return {
         "scope": {
             "engagement_id": getattr(state, "engagement_id", ""),
@@ -1381,27 +1527,15 @@ def _context_refs(
             "target_asset_id": getattr(state, "target_asset_id", ""),
             "target": getattr(state, "target", ""),
         },
-        "attack_channels": tuple(getattr(state, "attack_channels", ()) or ()),
+        "attack_channels": (
+            tuple(getattr(state, "attack_channels", ()) or ())
+            if _host_node_uses_attack_channels(node_id)
+            else ()
+        ),
         "state_refs": {
-            "service_finding_refs": _strings(getattr(state, "service_finding_refs", ()), limit=12),
-            "hypothesis_refs": _strings(getattr(state, "hypothesis_refs", ()), limit=12),
-            "work_order_refs": _strings(getattr(state, "work_order_refs", ()), limit=12),
-            "l3_candidate_refs": _strings(getattr(state, "l3_candidate_refs", ()), limit=12),
-            "poc_strategy_refs": _strings(getattr(state, "poc_strategy_refs", ()), limit=12),
-            "command_primitive_refs": _strings(getattr(state, "command_primitive_refs", ()), limit=12),
-            "l4_control_refs": _strings(getattr(state, "l4_control_refs", ()), limit=12),
-            "l5_impact_refs": _strings(getattr(state, "l5_impact_refs", ()), limit=12),
-            "evidence_refs": _strings(getattr(state, "evidence_refs", ()), limit=24),
-            "checkpoint_refs": _strings(getattr(state, "checkpoint_refs", ()), limit=12),
-            "resume_plan_refs": _strings(getattr(state, "resume_plan_refs", ()), limit=12),
-            "failure_attribution_refs": _strings(getattr(state, "failure_attribution_refs", ()), limit=12),
-            "tool_result_envelope_refs": _strings(getattr(state, "tool_result_envelope_refs", ()), limit=24),
-            "tool_result_resource_refs": _strings(getattr(state, "tool_result_resource_refs", ()), limit=24),
-            "knowledge_refs": _strings(getattr(state, "knowledge_refs", ()), limit=16),
-            "skill_refs": _strings(getattr(state, "skill_refs", ()), limit=16),
-            "pending_gate_ids": _strings(getattr(state, "pending_gate_ids", ()), limit=12),
-            "repair_actions": _strings(getattr(state, "repair_actions", ()), limit=12),
-            "stale_or_superseded_tool_result_refs": list(stale_refs),
+            key: value
+            for key, value in all_state_refs.items()
+            if key in state_ref_fields
         },
         "context_plan": {
             "fingerprint": task_metadata.get("context_fingerprint") or getattr(state, "metadata", {}).get("context_fingerprint", ""),
@@ -1844,6 +1978,34 @@ def _host_node_task_prompt(
     obligations: tuple[tuple[str, str], ...] = (),
 ) -> str:
     channels = tuple(getattr(state, "attack_channels", ()) or ())
+    state_ref_fields = _host_node_state_ref_fields(node_id)
+    state_ref_sources = {
+        "service_finding_refs": getattr(state, "service_finding_refs", ()),
+        "hypothesis_refs": getattr(state, "hypothesis_refs", ()),
+        "work_order_refs": getattr(state, "work_order_refs", ()),
+        "web_existence_refs": getattr(state, "web_existence_refs", ()),
+        "web_access_refs": getattr(state, "web_access_refs", ()),
+        "credential_accepted_refs": getattr(state, "credential_accepted_refs", ()),
+        "authenticated_surface_refs": getattr(state, "authenticated_surface_refs", ()),
+        "l3_candidate_refs": getattr(state, "l3_candidate_refs", ()),
+        "poc_strategy_refs": getattr(state, "poc_strategy_refs", ()),
+        "command_primitive_refs": getattr(state, "command_primitive_refs", ()),
+        "l4_control_refs": getattr(state, "l4_control_refs", ()),
+        "l5_impact_refs": getattr(state, "l5_impact_refs", ()),
+        "evidence_refs": getattr(state, "evidence_refs", ()),
+        "checkpoint_refs": getattr(state, "checkpoint_refs", ()),
+        "resume_plan_refs": getattr(state, "resume_plan_refs", ()),
+        "failure_attribution_refs": getattr(state, "failure_attribution_refs", ()),
+        "tool_result_envelope_refs": getattr(state, "tool_result_envelope_refs", ()),
+        "tool_result_resource_refs": getattr(state, "tool_result_resource_refs", ()),
+        "knowledge_refs": getattr(state, "knowledge_refs", ()),
+        "skill_refs": getattr(state, "skill_refs", ()),
+    }
+    state_ref_lines = [
+        f"{field}: {', '.join(_strings(state_ref_sources.get(field, ()), limit=8)) or 'none'}"
+        for field in state_ref_fields
+        if field != "stale_or_superseded_tool_result_refs"
+    ]
     facts = [
         f"Host node: {node_id}",
         f"Target: {getattr(state, 'target', '')}",
@@ -1872,17 +2034,10 @@ def _host_node_task_prompt(
             )
             if channels
             else "Attack channels from Stage 1: none"
-        ),
-        f"Service refs: {', '.join(_strings(getattr(state, 'service_finding_refs', ()), limit=8)) or 'none'}",
-        f"Hypothesis refs: {', '.join(_strings(getattr(state, 'hypothesis_refs', ()), limit=8)) or 'none'}",
-        f"Web existence refs: {', '.join(_strings(getattr(state, 'web_existence_refs', ()), limit=8)) or 'none'}",
-        f"Web access refs: {', '.join(_strings(getattr(state, 'web_access_refs', ()), limit=8)) or 'none'}",
-        f"Evidence refs: {', '.join(_strings(getattr(state, 'evidence_refs', ()), limit=8)) or 'none'}",
-        f"Checkpoint refs: {', '.join(_strings(getattr(state, 'checkpoint_refs', ()), limit=8)) or 'none'}",
-        f"Resume plan refs: {', '.join(_strings(getattr(state, 'resume_plan_refs', ()), limit=8)) or 'none'}",
-        f"Failure attribution refs: {', '.join(_strings(getattr(state, 'failure_attribution_refs', ()), limit=8)) or 'none'}",
-        f"Tool envelopes: {', '.join(_strings(getattr(state, 'tool_result_envelope_refs', ()), limit=8)) or 'none'}",
-        f"Deferred resources: {', '.join(_strings(getattr(state, 'tool_result_resource_refs', ()), limit=8)) or 'none'}",
+        )
+        if _host_node_uses_attack_channels(node_id)
+        else "Attack channels from Stage 1: not part of this node's input contract",
+        *state_ref_lines,
         f"Next action: {getattr(state, 'next_action', '')}",
     ]
     prompt = "\n".join([line for line in (base_prompt, *facts) if line])

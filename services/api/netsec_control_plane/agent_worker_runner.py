@@ -739,6 +739,27 @@ def _fetch_channel_journal_summary(
 
 
 _PERSISTED_TRANSCRIPT_KEY = "persisted_tool_loop_transcript"
+_PERSISTED_TRANSCRIPT_NODE_KEY = "persisted_tool_loop_host_stage_node"
+_HOST_STAGE_NODE_TRANSCRIPT_TOKEN_LIMITS = {
+    "l2_hypothesis_generation": 24_000,
+    "web_access_validation": 36_000,
+    "l3_safe_validation": 32_000,
+    "poc_strategy_selection": 24_000,
+    "command_primitive_verification": 32_000,
+    "l4_control_validation": 32_000,
+    "l5_impact_validation": 32_000,
+    "host_evidence_judge": 28_000,
+}
+_HOST_STAGE_NODE_CONTEXT_BUDGETS = {
+    "l2_hypothesis_generation": 30_000,
+    "web_access_validation": 40_000,
+    "l3_safe_validation": 40_000,
+    "poc_strategy_selection": 30_000,
+    "command_primitive_verification": 40_000,
+    "l4_control_validation": 40_000,
+    "l5_impact_validation": 40_000,
+    "host_evidence_judge": 32_000,
+}
 # The sha of the prompt that was actually sent last in this task.  The durable
 # transcript alone cannot prove the *bytes* match: the prefix diagnostics compare
 # the new prompt against a baseline the runner rebuilds from the same inputs, so
@@ -830,6 +851,25 @@ def _load_persisted_tool_loop_turns(task: dict[str, Any]) -> list[dict[str, Any]
     if not isinstance(transcript, list):
         return []
     return [item for item in transcript if isinstance(item, dict)]
+
+
+def _load_node_scoped_persisted_tool_loop_turns(task: dict[str, Any]) -> list[dict[str, Any]]:
+    """Load only the transcript owned by the current Host node."""
+
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    current_node = str(metadata.get("host_stage_node") or "").strip()
+    persisted_node = str(metadata.get(_PERSISTED_TRANSCRIPT_NODE_KEY) or "").strip()
+    if current_node and persisted_node and current_node != persisted_node:
+        return []
+    return _load_persisted_tool_loop_turns(task)
+
+
+def _host_stage_node_transcript_limit(node_id: str) -> int:
+    return _HOST_STAGE_NODE_TRANSCRIPT_TOKEN_LIMITS.get(node_id, 24_000)
+
+
+def _host_stage_node_context_budget(node_id: str) -> int:
+    return _HOST_STAGE_NODE_CONTEXT_BUDGETS.get(node_id, 0)
 
 
 def _load_persisted_evidence_records(task: dict[str, Any]) -> dict[str, dict[str, str]]:
@@ -930,7 +970,7 @@ def _claim_tail_messages(
     it.  Guarded by ``test_volatile_block_does_not_invalidate_transcript``.
     """
 
-    return [*_load_persisted_tool_loop_turns(task), *dynamic_messages]
+    return [*_load_node_scoped_persisted_tool_loop_turns(task), *dynamic_messages]
 
 
 def _transcript_context_ceiling(provider_meta: dict[str, Any] | None) -> int:
@@ -1075,7 +1115,15 @@ def _persist_run_agent_transcript(
     if not _is_run_agent_task(task):
         return
     new_turns = list(messages[turn_start:])
-    previous_turns = [] if replace_previous else _load_persisted_tool_loop_turns(task)
+    task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    current_node = str(task_metadata.get("host_stage_node") or "").strip()
+    persisted_node = str(task_metadata.get(_PERSISTED_TRANSCRIPT_NODE_KEY) or "").strip()
+    node_changed = bool(current_node and persisted_node and current_node != persisted_node)
+    previous_turns = (
+        []
+        if replace_previous or node_changed
+        else _load_node_scoped_persisted_tool_loop_turns(task)
+    )
     persisted_evidence = _load_persisted_evidence_records(task)
     for evidence_id, located in (evidence_artifacts or {}).items():
         artifact_uri = str(located.get("artifact_uri") or "").strip()
@@ -1096,6 +1144,8 @@ def _persist_run_agent_transcript(
     # `_transcript_context_ceiling`), and the extra headroom means a long host run
     # finishes its node without compacting the transcript mid-claim.
     ceiling = int(max(0, max_context_tokens) * 0.9) or 100_000
+    if current_node:
+        ceiling = min(ceiling, _host_stage_node_transcript_limit(current_node))
     # Measure before bounding.  The previous claim recorded the character count
     # of the prompt the provider actually billed, so it can be converted with
     # the observed ratio (~0.34 tokens/char for this prompt mix; measured on r8:
@@ -1123,6 +1173,7 @@ def _persist_run_agent_transcript(
                 "status": None,
                 "metadata": {
                     _PERSISTED_TRANSCRIPT_KEY: bounded,
+                    _PERSISTED_TRANSCRIPT_NODE_KEY: current_node,
                     # What actually went out, so the next claim can prove (or
                     # disprove) that the rebuilt baseline equals reality.
                     _PERSISTED_SENT_PROMPT_SHA_KEY: hashlib.sha256(
@@ -1209,7 +1260,7 @@ def _assemble_claimed_task_messages_and_tools(
     # _persist_run_agent_transcript).  That makes the next claim's prompt a
     # byte-for-byte extension of this claim's prompt -- the provider prefix
     # cache then covers everything except the new claim's own bytes.
-    persisted_turns = _load_persisted_tool_loop_turns(task)
+    persisted_turns = _load_node_scoped_persisted_tool_loop_turns(task)
     claim_prefix_messages = list(messages)
     claim_baseline_prompt = (
         json.dumps(
@@ -1410,6 +1461,7 @@ def _assemble_claimed_task_messages_and_tools(
     first_llm_turn = 1
     tool_schema_hash = _tool_schema_fingerprint(tools)
     recorded_schema_hash = str((task.get("metadata") or {}).get("tool_schema_hash") or "")
+    assembly["recorded_tool_schema_hash"] = recorded_schema_hash
     stable_catalog_violation = bool(
         stable_catalog and recorded_schema_hash and recorded_schema_hash != tool_schema_hash
     )
@@ -1829,19 +1881,41 @@ def _run_claimed_task_impl(
             _used_tools = safe_int(
                 (task.get("metadata") or {}).get("run_cumulative_tool_calls"), default=0
             )
-            final_summary = _localized(
-                envelope,
-                f"本次 run 已耗尽 run 级预算（{_used_tokens} tokens / {_used_tools} 次工具调用，"
-                f"触发：{run_budget_blocker}），已暂停等待操作员审核。",
-                f"This run exhausted its run-level budget "
-                f"({_used_tokens} tokens / {_used_tools} tool calls; trigger: {run_budget_blocker}); "
-                "paused for operator review.",
-            )
-            final_next_action = _localized(
-                envelope,
-                "请在会话中批准更高的 run 预算，或关闭本次 run 并基于当前 findings 生成报告。",
-                "Approve a higher run budget in the conversation, or close the run with a report from current findings.",
-            )
+            node_budget_blocker = run_budget_blocker.startswith("host_stage_node_")
+            if node_budget_blocker:
+                _node_id = str(task_metadata.get("host_stage_node") or "")
+                _node_calls = safe_int(
+                    ((task.get("metadata") or {}).get("host_stage_node_model_call_count") or {}).get(
+                        _node_id
+                    ),
+                    default=0,
+                )
+                final_summary = _localized(
+                    envelope,
+                    f"Host 节点 {_node_id} 已达到节点预算（{_node_calls} 次模型调用），"
+                    f"停止重复执行并记录 coverage gap（触发：{run_budget_blocker}）。",
+                    f"Host node {_node_id} reached its node budget ({_node_calls} model calls); "
+                    f"repeated execution stopped and a coverage gap was recorded (trigger: {run_budget_blocker}).",
+                )
+                final_next_action = _localized(
+                    envelope,
+                    "由 Host 图消费该结构化终态，继续后续节点或在报告中记录缺口。",
+                    "Let the Host graph consume this structured terminal state and continue or record the gap.",
+                )
+            else:
+                final_summary = _localized(
+                    envelope,
+                    f"本次 run 已耗尽 run 级预算（{_used_tokens} tokens / {_used_tools} 次工具调用，"
+                    f"触发：{run_budget_blocker}），已暂停等待操作员审核。",
+                    f"This run exhausted its run-level budget "
+                    f"({_used_tokens} tokens / {_used_tools} tool calls; trigger: {run_budget_blocker}); "
+                    "paused for operator review.",
+                )
+                final_next_action = _localized(
+                    envelope,
+                    "请在会话中批准更高的 run 预算，或关闭本次 run 并基于当前 findings 生成报告。",
+                    "Approve a higher run budget in the conversation, or close the run with a report from current findings.",
+                )
             final_blocker = run_budget_blocker
             _post_tool_loop_turn(
                 client,
@@ -1858,10 +1932,14 @@ def _run_claimed_task_impl(
                 summary=final_summary,
                 next_action=final_next_action,
                 failure_attribution={
-                    "category": "token_budget_exhausted",
+                    "category": "node_budget_exhausted" if node_budget_blocker else "token_budget_exhausted",
                     "blockers": (run_budget_blocker,),
                 },
-                repair_actions=("raise_run_token_budget_or_finalize_report",),
+                repair_actions=(
+                    ("continue_host_graph_with_coverage_gap",)
+                    if node_budget_blocker
+                    else ("raise_run_token_budget_or_finalize_report",)
+                ),
                 update_task=True,
                 release_lease=True,
                 metadata={
@@ -1872,6 +1950,14 @@ def _run_claimed_task_impl(
                     "run_cumulative_llm_tokens": safe_int(
                         (task.get("metadata") or {}).get("run_cumulative_llm_tokens"), default=0
                     ),
+                    "host_stage_node": str(task_metadata.get("host_stage_node") or ""),
+                    "host_stage_node_model_call_count": dict(
+                        (task.get("metadata") or {}).get("host_stage_node_model_call_count") or {}
+                    ),
+                    "host_stage_node_uncached_tokens": dict(
+                        (task.get("metadata") or {}).get("host_stage_node_uncached_tokens") or {}
+                    ),
+                    "node_budget_exhausted": node_budget_blocker,
                 },
             )
             break
@@ -1988,6 +2074,63 @@ def _run_claimed_task_impl(
         estimated_request_tokens = _estimate_llm_request_tokens(
             messages, tools, max_output_tokens=max_output_tokens
         )
+        node_context_budget = _host_stage_node_context_budget(claim_host_node)
+        node_context_compacted = False
+        if node_context_budget > 0 and estimated_request_tokens > node_context_budget:
+            messages, estimated_request_tokens, node_context_compacted = (
+                _compact_message_history_for_budget(
+                    messages,
+                    tools,
+                    used_tokens=0,
+                    budget_tokens=node_context_budget,
+                    max_output_tokens=max_output_tokens,
+                )
+            )
+            context_compacted = context_compacted or node_context_compacted
+            if messages is None:
+                final_summary = _localized(
+                    envelope,
+                    f"Host 节点 {claim_host_node} 的上下文超出节点预算，压缩后仍无法放进 "
+                    f"{node_context_budget} tokens；已停止请求并记录上下文缺口。",
+                    f"Host node {claim_host_node} exceeded its node context budget and could not fit "
+                    f"within {node_context_budget} tokens after compaction; the request was stopped and the gap recorded.",
+                )
+                _post_tool_loop_turn(
+                    client,
+                    config,
+                    task_path=task_path,
+                    task=task,
+                    lease_id=lease_id,
+                    worker_id=worker_id,
+                    holder_id=holder_id,
+                    execution_id=execution_id,
+                    turn_index=max(1, turn_index),
+                    llm_message={"role": "assistant", "content": final_summary},
+                    status="blocked",
+                    summary=final_summary,
+                    next_action=_localized(
+                        envelope,
+                        "收窄该节点输入或让图记录 coverage gap，不要继续放大上下文。",
+                        "Narrow this node's inputs or let the graph record a coverage gap; do not keep growing context.",
+                    ),
+                    failure_attribution={
+                        "category": "node_context_oversized",
+                        "blockers": ("node_context_oversized",),
+                    },
+                    repair_actions=("narrow_node_context_or_record_coverage_gap",),
+                    update_task=True,
+                    release_lease=True,
+                    metadata={
+                        "provider": provider_meta,
+                        "runner_id": runner_id,
+                        "host_stage_node": claim_host_node,
+                        "node_context_budget_tokens": node_context_budget,
+                        "estimated_request_tokens": estimated_request_tokens,
+                        "node_context_oversized": True,
+                        "request_skipped": True,
+                    },
+                )
+                break
         # Two budgets can forbid the next provider request, and the operator needs
         # to be told which one. The per-task budget is this role's allowance for one
         # claim; the engagement budget is the project's, and the pool gate that
@@ -2183,6 +2326,39 @@ def _run_claimed_task_impl(
                 baseline_kind=baseline_kind,
                 tools=tools,
             )
+            if node_context_budget > 0:
+                prompt_diagnostics = {
+                    **prompt_diagnostics,
+                    "node_context_budget_tokens": node_context_budget,
+                    "node_context_compacted": node_context_compacted,
+                }
+            cache_guard: list[str] = []
+            if str(prompt_diagnostics.get("divergence") or "") == "head_changed":
+                cache_guard.append("stable_prefix_changed")
+            recorded_schema_hash = str(prompt_assembly.get("recorded_tool_schema_hash") or "")
+            if recorded_schema_hash and recorded_schema_hash != tool_schema_hash:
+                cache_guard.append("tool_catalog_changed")
+            last_model_call_at = str(task_metadata.get("last_model_call_at") or "")
+            if last_model_call_at:
+                try:
+                    last_model_call_time = datetime.fromisoformat(last_model_call_at)
+                    if last_model_call_time.tzinfo is None:
+                        last_model_call_time = last_model_call_time.replace(tzinfo=timezone.utc)
+                    model_call_gap_seconds = (
+                        datetime.now(timezone.utc) - last_model_call_time
+                    ).total_seconds()
+                    if model_call_gap_seconds > 60:
+                        cache_guard.append("long_gap_cache_expired")
+                        prompt_diagnostics["model_call_gap_seconds"] = round(
+                            model_call_gap_seconds,
+                            3,
+                        )
+                except ValueError:
+                    pass
+            if node_context_compacted:
+                cache_guard.append("node_context_oversized_before_compaction")
+            if cache_guard:
+                prompt_diagnostics["cache_guard"] = cache_guard
             baseline_kind = "previous_call"
             stream_call = getattr(provider, "chat_stream", None)
             pending_text: list[str] = []
@@ -5437,12 +5613,31 @@ def _post_tool_loop_turn(
     # Tokens and tool calls are updated together in one helper so the two
     # counters cannot drift apart.
     usage_meta = (metadata or {}).get("usage")
+    provider_usage = usage_meta if isinstance(usage_meta, dict) else {}
+    if provider_usage:
+        metadata = {
+            **(metadata or {}),
+            "last_model_call_at": datetime.now(timezone.utc).isoformat(),
+        }
     metadata = accumulate_run_agent_usage(
         task,
         metadata,
-        usage_tokens=_usage_total_tokens(usage_meta if isinstance(usage_meta, dict) else {}),
+        usage_tokens=_usage_total_tokens(provider_usage),
         tool_call_count=len(bounded_tool_calls),
+        model_call_count=1 if isinstance(usage_meta, dict) else 0,
+        uncached_tokens=_usage_uncached_tokens(provider_usage),
     )
+    if is_persistent_run_agent(task) and isinstance(task.get("metadata"), dict):
+        task_metadata = task["metadata"]
+        for key in (
+            "run_cumulative_llm_tokens",
+            "run_cumulative_tool_calls",
+            "host_stage_node_model_call_count",
+            "host_stage_node_uncached_tokens",
+            "last_model_call_at",
+        ):
+            if key in metadata:
+                task_metadata[key] = metadata[key]
     return client.post_json(
         f"{task_path}/tool-loop:turn",
         {

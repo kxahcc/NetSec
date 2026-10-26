@@ -105,9 +105,14 @@ class HostRunScheduler:
         record = self.store.get_host_run(engagement_id, run_id)
         if record.status is HostRunStatus.RUNNING:
             raise ContractViolation(f"host run {run_id} is currently running and cannot be resumed yet")
-        available = self._graph_checkpoint_ids(engagement_id, run_id)
-        if not available:
-            available = self._session_checkpoint_ids(record)
+        available = tuple(
+            dict.fromkeys(
+                (
+                    *self._graph_checkpoint_ids(engagement_id, run_id),
+                    *self._session_checkpoint_ids(record),
+                )
+            )
+        )
         selected_checkpoint = checkpoint or (available[-1] if available else record.resume_checkpoint_id)
         if not selected_checkpoint:
             raise ContractViolation("no durable LangGraph checkpoint is available to resume from")
@@ -634,11 +639,12 @@ def _checkpoint_ids_from_value(value: Any, *, depth: int = 0) -> list[str]:
     if isinstance(value, dict):
         result: list[str] = []
         for key, item in value.items():
-            if key in {"checkpoint_id", "materialized_checkpoint_id", "resume_from_checkpoint_id"} and isinstance(item, str) and item:
-                result.append(item)
+            if key in {"checkpoint_id", "materialized_checkpoint_id", "resume_from_checkpoint_id"} and isinstance(item, str):
+                if _is_durable_checkpoint_id(item):
+                    result.append(item)
             elif key in {"checkpoint_ids", "checkpoint_refs", "materialized_checkpoint_ids"} and isinstance(item, (list, tuple)):
                 for child in item:
-                    if isinstance(child, str) and child:
+                    if isinstance(child, str) and _is_durable_checkpoint_id(child):
                         result.append(child)
                     elif isinstance(child, dict):
                         result.extend(_checkpoint_ids_from_value(child, depth=depth + 1))
@@ -652,6 +658,13 @@ def _checkpoint_ids_from_value(value: Any, *, depth: int = 0) -> list[str]:
                 result.extend(_checkpoint_ids_from_value(item, depth=depth + 1))
         return result
     return []
+
+
+def _is_durable_checkpoint_id(value: str) -> bool:
+    """Reject display-truncated checkpoint strings from event summaries."""
+
+    text = str(value or "").strip()
+    return bool(text) and "..." not in text and not any(character.isspace() for character in text)
 
 
 def _is_terminal(status: HostRunStatus) -> bool:

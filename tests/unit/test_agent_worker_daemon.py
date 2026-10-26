@@ -69,8 +69,11 @@ def test_ready_host_run_agent_is_synced_once_before_claim() -> None:
         Client(), engagement_id="eng-live", tasks=tasks, sync_client=Client()
     ) is None
     assert len(posts) == 1
-    assert posts[0][0] == "/engagements/eng-live/host-runs/host-run/agent-framework:run"
-    assert posts[0][1]["start_node"] == "auto"
+    assert posts[0][0] == "/engagements/eng-live/host-runs/host-run/agent-framework:sync-run-agent"
+    assert posts[0][1] == {
+        "actor_id": "embedded_agent_worker",
+        "reason": "sync ready Host run agent before first claim after restart",
+    }
 
 
 def test_failed_preclaim_host_sync_reports_unsafe_to_claim() -> None:

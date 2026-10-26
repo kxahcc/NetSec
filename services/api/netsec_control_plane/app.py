@@ -25,6 +25,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from agent.core.common import safe_int
 from agent.core.config import apply_network_context_environment, apply_runtime_environment, load_app_config
 from agent.core.models import LLMConfig
 from agent.llm.factory import build_provider
@@ -586,12 +587,18 @@ from .app_models import (
     HostStageNodeRuntimeTaskSummary,
     HostStageRunRequest,
     HostStageRunResponse,
+    HostStageRunAgentSyncRequest,
+    HostStageRunAgentSyncResponse,
     PassiveDiscoveryRequest,
     SkillDraftDistillationResponse,
     WebSurfaceProbeRequest,
     _AppScopedViewCache,
 )
 from .app_helpers import bootstrap_host_session, select_skills_for_host_node, spawn_subagent_fanout
+from .runner_helpers import (
+    MAX_HOST_STAGE_NODE_MODEL_CALLS,
+    MAX_HOST_STAGE_NODE_UNCACHED_TOKENS,
+)
 from .benchmark_oracle import (
     OracleContract,
     base_url_of,
@@ -9169,6 +9176,7 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
         and isinstance(pending_action_request.get("resume_payload"), dict)
         else {}
     )
+    reopen_counts = _host_stage_reopen_counts(host_events)
     tool_loop_summary = _host_stage_tool_loop_summary(host_events)
     # Single projection (see host_phase): whatever the run has actually reached
     # wins over the evidence-derived fallback.  A *completed* node still counts --
@@ -9353,8 +9361,20 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
             "tool_result_envelope_summaries": [
                 _tool_result_envelope_summary(envelope) for envelope in tool_result_envelopes[:12]
             ],
+            "host_stage_reopen_counts": dict(reopen_counts),
         },
     )
+    if (
+        safe_int(reopen_counts.get("l2_hypothesis_generation"), default=0) >= 2
+        and _host_stage_l2_category_coverage_missing(state)
+    ):
+        state.metadata["l2_coverage_gap_terminal"] = True
+        state.blockers = _dedupe_preserve_order(
+            (*state.blockers, "l2_reopen_budget_exhausted")
+        )
+        state.terminal_markers = _dedupe_preserve_order(
+            (*state.terminal_markers, "l2_coverage_gap_terminal")
+        )
     source_sha256 = hashlib.sha256(
         json.dumps(
             {
@@ -10090,6 +10110,13 @@ def _host_stage_node_requires_reopen(node_id: str, state: HostPentestStageState)
     """Whether repair produced new work for a node that previously closed empty."""
 
     if node_id == "l2_hypothesis_generation":
+        reopen_counts = (
+            state.metadata.get("host_stage_reopen_counts")
+            if isinstance(state.metadata.get("host_stage_reopen_counts"), dict)
+            else {}
+        )
+        if safe_int(reopen_counts.get(node_id), default=0) >= 2:
+            return False
         return bool(_host_stage_l2_category_coverage_missing(state))
     if node_id != "command_primitive_verification":
         return False
@@ -10099,6 +10126,45 @@ def _host_stage_node_requires_reopen(node_id: str, state: HostPentestStageState)
         if "evidence_only" not in str(strategy).lower()
     )
     return bool(active_strategies and not state.command_primitive_refs)
+
+
+def _host_stage_reopen_counts(events: Iterable[Any]) -> dict[str, int]:
+    """Count completed-to-ready reopen transitions from the durable event ledger."""
+
+    graph = build_host_pentest_graph_spec()
+    counts: dict[str, int] = {}
+    for event in events:
+        if str(getattr(event, "event_type", "") or "") != "agent_runtime.task_updated":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
+        if str(update.get("status") or "") != "ready":
+            continue
+        update_metadata = (
+            update.get("metadata") if isinstance(update.get("metadata"), dict) else {}
+        )
+        if not str(update_metadata.get("host_stage_reopen_reason") or "").strip():
+            continue
+        node_id = str(update_metadata.get("host_stage_node") or "").strip()
+        if not node_id:
+            task_id = str(payload.get("task_id") or "")
+            node_id = next(
+                (
+                    node.node_id
+                    for node in graph.nodes
+                    if task_id
+                    == _stable_task_id(
+                        "host_stage",
+                        str(getattr(event, "engagement_id", "") or ""),
+                        str(getattr(event, "run_id", "") or ""),
+                        node.node_id,
+                    )
+                ),
+                "",
+            )
+        if node_id:
+            counts[node_id] = safe_int(counts.get(node_id), default=0) + 1
+    return counts
 
 
 _L2_WEB_CATEGORY_TOKENS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -10707,6 +10773,36 @@ def _sync_host_stage_run_agent_after_graph(
                 "metadata": target_metadata,
             },
         },
+    )
+
+
+def _sync_host_stage_run_agent_lightweight(
+    *,
+    engagement_id: str,
+    run_id: str,
+    request: HostStageRunAgentSyncRequest, runtime
+) -> HostStageRunAgentSyncResponse:
+    """Synchronize only the persistent Host run-agent without executing graph nodes.
+
+    This is the pre-claim path.  It must not compile or stream the Host graph,
+    because graph execution can run capability probes and structural discovery
+    for minutes.  Those side effects both delay the worker and invalidate the
+    provider prompt cache before the next model call.
+    """
+
+    event = _sync_host_stage_run_agent_after_graph(
+        engagement_id=engagement_id,
+        run_id=run_id,
+        actor_id=request.actor_id,
+        active_model_config_store=runtime.active_model_config_store,
+        active_store=runtime.active_store,
+    )
+    return HostStageRunAgentSyncResponse(
+        engagement_id=engagement_id,
+        run_id=run_id,
+        status="synced" if event is not None else "no_change",
+        task_updated=event is not None,
+        event_id=str(getattr(event, "event_id", "") or ""),
     )
 
 
@@ -14408,6 +14504,7 @@ def _materialize_host_stage_runtime_tasks(
                 "requires_explicit_host_runtime_start": bool(
                     spec.metadata.get("requires_explicit_host_runtime_start")
                 ),
+                "host_stage_node": str(spec.metadata.get("host_stage_node") or ""),
                 "host_stage_reopen_reason": str(
                     spec.metadata.get("host_stage_reopen_reason") or ""
                 ),
@@ -16952,6 +17049,61 @@ def _evaluate_host_stage_node(
             next_action="wait_for_subagent_verdicts",
             metrics={**context_summary, "waiting_for_fanout_subagents": True},
             metadata={"awaiting_fanout_subagents": True},
+            extra_events=(),
+            active_store=runtime.active_store,
+        )
+    run_agent = _host_stage_run_agent_task(
+        engagement_id,
+        run_id,
+        active_model_config_store=runtime.active_model_config_store,
+        active_store=runtime.active_store,
+    )
+    run_agent_metadata = (
+        run_agent.metadata
+        if run_agent is not None and isinstance(run_agent.metadata, dict)
+        else {}
+    )
+    node_call_count = safe_int(
+        (run_agent_metadata.get("host_stage_node_model_call_count") or {}).get(node_id),
+        default=0,
+    )
+    node_uncached_tokens = safe_int(
+        (run_agent_metadata.get("host_stage_node_uncached_tokens") or {}).get(node_id),
+        default=0,
+    )
+    if (
+        node_id != "host_report_recovery"
+        and (
+            node_call_count >= MAX_HOST_STAGE_NODE_MODEL_CALLS
+            or node_uncached_tokens >= MAX_HOST_STAGE_NODE_UNCACHED_TOKENS
+        )
+    ):
+        return _host_stage_node_execution(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            node_id=node_id,
+            actor_id=actor_id,
+            status="completed",
+            summary=(
+                f"Host {node_id} reached its node model budget "
+                f"({node_call_count} calls / {node_uncached_tokens} uncached tokens); "
+                "closing with an explicit coverage gap."
+            ),
+            next_action="route_to_evidence_judge_downgraded",
+            blockers=("node_model_budget_exhausted",),
+            evidence_refs=stage_state.evidence_refs,
+            metrics={
+                **context_summary,
+                "coverage_downgraded": True,
+                "node_model_call_count": node_call_count,
+                "node_uncached_tokens": node_uncached_tokens,
+            },
+            metadata={
+                "failure_category": "coverage_downgraded",
+                "repair_actions": ["downgrade_proof_node_to_evidence_only"],
+                "node_model_call_count": node_call_count,
+                "node_uncached_tokens": node_uncached_tokens,
+            },
             extra_events=(),
             active_store=runtime.active_store,
         )
@@ -24200,6 +24352,7 @@ def create_app(
         _execute_engagement_agent_graph=partial(_execute_engagement_agent_graph, runtime=runtime),
         _materialize_host_stage_runtime_tasks=partial(_materialize_host_stage_runtime_tasks, runtime=runtime),
         _run_host_stage_framework=partial(_run_host_stage_framework, runtime=runtime),
+        _sync_host_stage_run_agent=partial(_sync_host_stage_run_agent_lightweight, runtime=runtime),
         active_knowledge_embedding_provider=active_knowledge_embedding_provider,
         active_settings=active_settings,
         active_store=active_store,

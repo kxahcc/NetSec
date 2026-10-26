@@ -2187,6 +2187,28 @@ class HostStageMaterializeResponse(BaseModel):
     snapshot: AgentRuntimeSnapshot
     metrics: dict[str, int | str | bool] = Field(default_factory=dict)
 
+class HostStageRunAgentSyncRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="embedded_agent_worker", min_length=1, max_length=120)
+    reason: str = Field(
+        default="sync ready Host run agent before claim",
+        max_length=800,
+    )
+
+class HostStageRunAgentSyncResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["netsec.host_stage_run_agent_sync/1"] = (
+        "netsec.host_stage_run_agent_sync/1"
+    )
+    engagement_id: str
+    run_id: str
+    status: Literal["synced", "no_change"]
+    task_updated: bool = False
+    event_id: str = ""
+
+
 class HostStageRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
