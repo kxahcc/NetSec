@@ -13002,13 +13002,19 @@ def _stateful_event_signature(events: tuple[AgentEvent, ...] | list[AgentEvent])
 
     parts: list[str] = []
     tool_calls = 0
+    latest_task_mutation_id = ""
     for event in events:
         event_type = str(getattr(event, "event_type", "") or "")
         if event_type.startswith(_STATEFUL_EVENT_PREFIXES):
             parts.append(f"{getattr(event, 'event_id', '')}:{event_type}")
+            if event_type.startswith("agent_runtime.task_"):
+                latest_task_mutation_id = str(getattr(event, "event_id", "") or "")
         if event_type in _TOOL_CALL_EVENT_TYPES:
             tool_calls += 1
-    payload = f"tools={tool_calls}|" + "|".join(parts[-80:])
+    payload = (
+        f"tools={tool_calls}|task={latest_task_mutation_id}|"
+        + "|".join(parts[-80:])
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
 
 def _host_runs_signature(host_runs: tuple[Any, ...]) -> str:

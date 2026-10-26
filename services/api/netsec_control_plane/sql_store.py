@@ -1104,7 +1104,18 @@ class SqlControlPlaneStore:
     def get_host_run(self, engagement_id: str, run_id: str) -> HostRunRecord:
         with self.engine.begin() as conn:
             self._get_engagement(conn, engagement_id)
-            return self._get_host_run(conn, engagement_id, run_id)
+            try:
+                return self._get_host_run(conn, engagement_id, run_id)
+            except ContractViolation:
+                # A pooled connection can occasionally expose a stale snapshot
+                # to the single-row query while the same table is visible to
+                # the list query. If the list view contains the exact run id,
+                # return that record rather than reporting a phantom missing
+                # Host run to the API caller.
+                for record in self.list_host_runs(engagement_id):
+                    if record.run_id == run_id:
+                        return record
+                raise
 
     def update_host_run(
         self,

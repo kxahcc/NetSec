@@ -10,8 +10,11 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane.agent_runtime import AgentRuntimeTask  # noqa: E402
 from netsec_control_plane.app_helpers import (  # noqa: E402
+    _stateful_event_signature,
     _runtime_projection_has_required_host_tasks,
 )
+from netsec_v2_contracts import AgentEvent  # noqa: E402
+from datetime import datetime, timezone  # noqa: E402
 
 
 def _host_run(run_id: str, status: str = "running") -> SimpleNamespace:
@@ -58,3 +61,30 @@ def test_terminal_host_run_does_not_force_full_rebuild() -> None:
         )
         is True
     )
+
+
+def test_task_mutation_outside_the_last_80_events_changes_signature() -> None:
+    old_events = tuple(
+        AgentEvent(
+            event_id=f"flow-{index}",
+            engagement_id="eng-1",
+            event_type=f"flow_state.progress.{index}",
+            actor="system",
+            payload={},
+            created_at=datetime(2026, 10, 26, tzinfo=timezone.utc),
+        )
+        for index in range(100)
+    )
+    task_event = AgentEvent(
+        event_id="task-update-old",
+        engagement_id="eng-1",
+        event_type="agent_runtime.task_updated",
+        actor="worker",
+        payload={},
+        created_at=datetime(2026, 10, 26, tzinfo=timezone.utc),
+    )
+
+    without_task = _stateful_event_signature(old_events)
+    with_task = _stateful_event_signature((task_event, *old_events))
+
+    assert with_task != without_task
