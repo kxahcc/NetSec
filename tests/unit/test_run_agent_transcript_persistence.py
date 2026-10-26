@@ -106,6 +106,33 @@ def test_persist_accumulates_previous_and_new_turns() -> None:
     assert persisted[3]["tool_call_id"] == "c1"
 
 
+def test_context_compaction_replaces_the_persisted_baseline() -> None:
+    task = _run_agent_task()
+    task["metadata"]["persisted_tool_loop_transcript"] = [
+        {"role": "assistant", "content": "old-uncompacted-turn"}
+    ]
+    messages = [
+        {"role": "system", "content": "prefix"},
+        {"role": "user", "content": "compacted-baseline"},
+        {"role": "assistant", "content": "new"},
+    ]
+    client = _FakePersistClient()
+
+    _persist_run_agent_transcript(
+        client,
+        _FakeConfig(),
+        "/engagements/e/tasks/t",
+        task,
+        messages,
+        turn_start=1,
+        max_context_tokens=131072,
+        replace_previous=True,
+    )
+
+    persisted = client.posts[0][1]["metadata"]["persisted_tool_loop_transcript"]
+    assert persisted == messages[1:]
+
+
 def test_bound_persisted_turns_drops_oldest_pairs() -> None:
     turns = [
         {"role": "assistant", "content": "a" * 4000},

@@ -2916,7 +2916,12 @@ _VOLATILE_NON_CONTRACT_BUDGET_CHARS = 20_000
 #: to live inside ``node_output_contract``, which is exempt from the volatile budget,
 #: so a judge task carrying evidence made the *exempt* block exceed the budget and the
 #: only honest reading the trimmer had was a warning.
-_CONTRACT_INPUT_KEYS: tuple[str, ...] = ("input_evidence_refs", "input_evidence_records")
+_CONTRACT_INPUT_KEYS: tuple[str, ...] = (
+    "input_evidence_refs",
+    "input_evidence_records",
+    "input_evidence_read_plan",
+    "input_channel_ids",
+)
 
 
 #: Volatile keys that are *guidance*, so the trimmer may summarise them before size
@@ -2924,6 +2929,7 @@ _CONTRACT_INPUT_KEYS: tuple[str, ...] = ("input_evidence_refs", "input_evidence_
 #: task's inputs are usually larger than the advice about them -- summarising the inputs
 #: (what the model is answering about) to keep the advice would be exactly backwards.
 _TRIMMABLE_FIRST_KEYS: frozenset[str] = frozenset({"tool_selection_hints"})
+_NON_TRIMMABLE_INPUT_KEYS = frozenset({"input_channel_ids", "input_evidence_read_plan"})
 
 
 def _split_contract_inputs(
@@ -3108,7 +3114,11 @@ def trim_oversized_dynamic_block(
     # to fit.  Each round shrinks the largest remaining value, first to a
     # shape-preserving stub and then to a pointer; a value that can shrink no
     # further leaves the candidate set so the loop always terminates.
-    candidates = list(_non_contract_subset(trimmed))
+    candidates = [
+        key
+        for key in _non_contract_subset(trimmed)
+        if key not in _NON_TRIMMABLE_INPUT_KEYS
+    ]
     while candidates:
         if _dynamic_block_size(_non_contract_subset(trimmed)) <= budget_chars:
             break

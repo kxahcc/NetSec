@@ -1019,6 +1019,8 @@ def _persist_run_agent_transcript(
     messages: list[dict[str, Any]],
     turn_start: int,
     max_context_tokens: int,
+    *,
+    replace_previous: bool = False,
 ) -> None:
     """Persist the claim's volatile block plus its new turns for the next claim.
 
@@ -1030,7 +1032,7 @@ def _persist_run_agent_transcript(
     if not _is_run_agent_task(task):
         return
     new_turns = list(messages[turn_start:])
-    previous_turns = _load_persisted_tool_loop_turns(task)
+    previous_turns = [] if replace_previous else _load_persisted_tool_loop_turns(task)
     combined = previous_turns + new_turns
     if not combined:
         return
@@ -1270,6 +1272,7 @@ def _assemble_claimed_task_messages_and_tools(
         # begin there so the next claim sees the block appended to the
         # transcript instead of re-sent ahead of it.
         "persist_from": len(claim_prefix_messages) + len(persisted_turns),
+        "prefix_length": len(claim_prefix_messages),
         "baseline_prompt": claim_baseline_prompt,
         # What the volatile budget cost this claim: which keys were summarised and by
         # how many characters.  It travels with the claim's model-call event so the
@@ -1602,6 +1605,8 @@ def _run_claimed_task_impl(
     # replayed as part of the append-only transcript instead of being re-sent
     # ahead of it (which would break the prefix on every node change).
     transcript_persist_from = int(prompt_assembly.get("persist_from") or transcript_turn_start)
+    transcript_prefix_start = int(prompt_assembly.get("prefix_length") or 0)
+    claim_context_compacted = False
     total_tool_calls = 0
     total_tool_seconds = 0.0
     total_envelopes = 0
@@ -1950,6 +1955,7 @@ def _run_claimed_task_impl(
                 budget_tokens=max_context_tokens,
                 max_output_tokens=max_output_tokens,
             )
+            claim_context_compacted = claim_context_compacted or bool(context_compacted)
         if messages is None:
             if engagement_budget_stop:
                 final_summary = _localized(
@@ -2414,8 +2420,9 @@ def _run_claimed_task_impl(
                 task_path,
                 task,
                 messages,
-                transcript_persist_from,
+                transcript_prefix_start if claim_context_compacted else transcript_persist_from,
                 _transcript_context_ceiling(provider_meta),
+                replace_previous=claim_context_compacted,
             )
             return AgentWorkerTaskSummary(
                 task_id=task_id,
@@ -2544,8 +2551,9 @@ def _run_claimed_task_impl(
                 task_path,
                 task,
                 messages,
-                transcript_persist_from,
+                transcript_prefix_start if claim_context_compacted else transcript_persist_from,
                 _transcript_context_ceiling(provider_meta),
+                replace_previous=claim_context_compacted,
             )
             return AgentWorkerTaskSummary(
                 task_id=task_id,
@@ -2669,8 +2677,9 @@ def _run_claimed_task_impl(
                 task_path,
                 task,
                 messages,
-                transcript_persist_from,
+                transcript_prefix_start if claim_context_compacted else transcript_persist_from,
                 _transcript_context_ceiling(provider_meta),
+                replace_previous=claim_context_compacted,
             )
             return AgentWorkerTaskSummary(
                 task_id=task_id,
@@ -3723,8 +3732,9 @@ def _run_claimed_task_impl(
         task_path,
         task,
         messages,
-        transcript_persist_from,
+        transcript_prefix_start if claim_context_compacted else transcript_persist_from,
         _transcript_context_ceiling(provider_meta),
+        replace_previous=claim_context_compacted,
     )
 
     return AgentWorkerTaskSummary(

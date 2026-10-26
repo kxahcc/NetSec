@@ -336,6 +336,37 @@ def test_a_tasks_inputs_are_not_part_of_its_output_contract() -> None:
     assert {key: value for key, value in contract.items() if key not in inputs} == split
 
 
+def test_l3_input_plan_and_channel_ids_are_not_output_contract() -> None:
+    contract = {
+        "common_keys": ["status"],
+        "input_evidence_read_plan": [{"evidence_id": "ev-1"}],
+        "input_channel_ids": ["obligation:web:login"],
+    }
+    split, inputs = _split_contract_inputs(contract)
+
+    assert sorted(inputs) == ["input_channel_ids", "input_evidence_read_plan"]
+    assert split == {"common_keys": ["status"]}
+
+
+def test_exact_l3_input_ids_survive_volatile_trimming() -> None:
+    from netsec_control_plane.runner_helpers import trim_oversized_dynamic_block
+
+    trimmed, omitted = trim_oversized_dynamic_block(
+        {
+            "input_channel_ids": ["obligation:web:login"],
+            "input_evidence_read_plan": [{"evidence_id": "ev-1", "artifact_uri": "a"}],
+            "large_guidance": "x" * 30_000,
+        },
+        budget_chars=2_000,
+    )
+
+    assert trimmed["input_channel_ids"] == ["obligation:web:login"]
+    assert trimmed["input_evidence_read_plan"] == [
+        {"evidence_id": "ev-1", "artifact_uri": "a"}
+    ]
+    assert "large_guidance" in omitted
+
+
 def test_the_assembled_payload_publishes_inputs_beside_the_contract() -> None:
     """The model still sees the inputs -- under their own name, not the contract's."""
 
