@@ -88,17 +88,24 @@ class OpenAICompatibleProvider:
         url = self.config.base_url.rstrip("/") + "/" + self.config.api_path.lstrip("/")
         headers = bearer_headers(self.config.auth_env)
         last_exc: BaseException | None = None
-        for attempt in range(1, MAX_PROVIDER_RETRIES + 1):
+        timeout_seconds = int(self.config.timeout_seconds or 90)
+        retry_count = (
+            self.config.max_retries
+            if self.config.max_retries is not None
+            else MAX_PROVIDER_RETRIES
+        )
+        retry_count = max(0, int(retry_count))
+        for attempt in range(1, retry_count + 1):
             try:
-                raw = post_json(url, payload, headers=headers)
+                raw = post_json(url, payload, headers=headers, timeout=timeout_seconds)
                 message, tool_calls = extract_message_and_tool_calls(raw)
                 return LLMResult(raw=raw, message=message, tool_calls=tool_calls, usage=extract_usage(raw))
             except Exception as exc:  # noqa: BLE001 - provider transport errors are classified below.
                 last_exc = exc
-                if attempt >= MAX_PROVIDER_RETRIES or not _is_transient_provider_error(exc):
+                if attempt >= retry_count or not _is_transient_provider_error(exc):
                     raise
                 time.sleep(_provider_retry_delay(attempt))
-        raise RuntimeError("unreachable") from last_exc
+        raise RuntimeError("no provider attempt was made") from last_exc
 
     def chat_stream(
         self,
@@ -122,7 +129,13 @@ class OpenAICompatibleProvider:
         url = self.config.base_url.rstrip("/") + "/" + self.config.api_path.lstrip("/")
         headers = bearer_headers(self.config.auth_env)
         last_exc: BaseException | None = None
-        for attempt in range(1, MAX_PROVIDER_RETRIES + 1):
+        retry_count = (
+            self.config.max_retries
+            if self.config.max_retries is not None
+            else MAX_PROVIDER_RETRIES
+        )
+        retry_count = max(0, int(retry_count))
+        for attempt in range(1, retry_count + 1):
             yielded_any = False
             try:
                 for chunk in bounded_stream(
@@ -138,10 +151,10 @@ class OpenAICompatibleProvider:
                 # Never retry a stream that already yielded tokens: the caller
                 # already saw partial content, so a fresh request would
                 # duplicate observations.  Retry only pre-first-byte resets.
-                if yielded_any or attempt >= MAX_PROVIDER_RETRIES or not _is_transient_provider_error(exc):
+                if yielded_any or attempt >= retry_count or not _is_transient_provider_error(exc):
                     raise
                 time.sleep(_provider_retry_delay(attempt))
-        raise RuntimeError("unreachable") from last_exc
+        raise RuntimeError("no provider attempt was made") from last_exc
 
     def _require_api_key(self) -> None:
         if self.config.auth_env and not os.environ.get(self.config.auth_env):

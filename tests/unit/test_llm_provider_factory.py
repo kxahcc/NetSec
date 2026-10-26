@@ -103,7 +103,7 @@ def test_openai_compatible_chat_retries_transient_connection_reset(monkeypatch) 
 
     calls: list[object] = []
 
-    def fake_post_json(url, payload, headers):
+    def fake_post_json(url, payload, headers, **kwargs):
         calls.append(url)
         if len(calls) < 3:
             raise urllib.error.URLError(socket.gaierror(104, "Connection reset by peer"))
@@ -135,7 +135,7 @@ def test_openai_compatible_applies_zhipu_reasoning_effort(monkeypatch) -> None:
 
     payloads: list[dict] = []
 
-    def fake_post_json(url, payload, headers):
+    def fake_post_json(url, payload, headers, **kwargs):
         payloads.append(payload)
         return {
             "choices": [{"message": {"role": "assistant", "content": "ok"}}],
@@ -166,7 +166,7 @@ def test_openai_compatible_chat_does_not_retry_client_error(monkeypatch) -> None
 
     calls: list[object] = []
 
-    def fake_post_json(url, payload, headers):
+    def fake_post_json(url, payload, headers, **kwargs):
         calls.append(url)
         raise urllib.error.HTTPError(url, 400, "Bad Request", {}, None)
 
@@ -185,6 +185,35 @@ def test_openai_compatible_chat_does_not_retry_client_error(monkeypatch) -> None
     with pytest.raises(urllib.error.HTTPError):
         provider.chat([{"role": "user", "content": "ping"}], temperature=0)
     assert len(calls) == 1
+
+
+def test_openai_compatible_chat_honors_config_timeout_and_retry_count(monkeypatch) -> None:
+    import agent.llm.openai_compatible as compatible_module
+
+    calls: list[dict] = []
+
+    def fake_post_json(url, payload, headers, **kwargs):
+        calls.append(dict(kwargs))
+        raise urllib.error.URLError("timed out")
+
+    monkeypatch.setattr(compatible_module, "post_json", fake_post_json)
+    provider = OpenAICompatibleProvider(
+        LLMConfig(
+            provider="zhipu",
+            backend="openai_compatible",
+            base_url="https://open.bigmodel.cn/api/paas/v4",
+            api_path="/chat/completions",
+            model="glm-5.3-flash",
+            auth_env="",
+            timeout_seconds=17,
+            max_retries=1,
+        )
+    )
+
+    with pytest.raises(urllib.error.URLError):
+        provider.chat([{"role": "user", "content": "ping"}], temperature=0)
+
+    assert calls == [{"timeout": 17}]
 
 
 def test_openai_compatible_stream_retries_pre_first_byte_reset(monkeypatch) -> None:
@@ -386,7 +415,7 @@ def test_the_direct_client_strips_only_the_routes_own_prefix() -> None:
 def test_the_direct_client_sends_the_bare_zhipu_model(monkeypatch) -> None:
     seen: dict[str, object] = {}
 
-    def fake_post_json(url, payload, headers=None):
+    def fake_post_json(url, payload, headers=None, **kwargs):
         seen["url"] = url
         seen["payload"] = payload
         return {"choices": [{"message": {"role": "assistant", "content": "ok"}}], "usage": {}}

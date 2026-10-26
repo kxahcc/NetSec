@@ -6179,6 +6179,7 @@ def _with_report_narrative(live_report: EngagementReportResponse, *, active_mode
             auth_env=status.auth_env or "",
             backend=status.backend or "auto",
             timeout_seconds=60.0,
+            max_retries=0,
         )
         provider = build_provider(config)
         if live_report.report_kind == "audit":
@@ -13144,7 +13145,9 @@ def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenera
             model=status.model,
             auth_env=status.auth_env or "",
             backend=status.backend or "auto",
-            timeout_seconds=120.0,
+            timeout_seconds=300.0,
+            max_output_tokens=int(getattr(status, "max_output_tokens", 0) or 8192),
+            max_retries=0,
         )
         provider = build_provider(config)
     except Exception as exc:  # noqa: BLE001
