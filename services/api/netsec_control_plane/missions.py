@@ -732,6 +732,20 @@ def action_requests_from_events(events: tuple[AgentEvent, ...]) -> tuple[ActionR
                         "updated_at": event.created_at,
                     }
                 )
+        elif event.event_type == "action_request.superseded":
+            action_request_id = str(event.payload.get("action_request_id") or "")
+            current = requests.get(action_request_id)
+            if current is not None:
+                requests[action_request_id] = current.model_copy(
+                    update={
+                        "status": ActionRequestStatus.SUPERSEDED,
+                        "decision_reason": str(
+                            event.payload.get("reason")
+                            or "Superseded before an operator decision."
+                        ),
+                        "updated_at": event.created_at,
+                    }
+                )
     return tuple(sorted(requests.values(), key=lambda item: item.created_at, reverse=True))
 
 
