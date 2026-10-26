@@ -630,7 +630,10 @@ def register_engagement_agent_runtime_routes(
         request: AgentRuntimeTaskClaimRequest,
     ) -> AgentRuntimeTaskClaimResponse:
         with _engagement_claim_lock(engagement_id):
-            snapshot = current_engagement_agent_runtime(engagement_id)
+            # The lease boundary must not trust a snapshot cached before a
+            # worker-pool pause/resume event.  A stale ``session=paused`` here
+            # leaves a ready run-agent unclaimed forever.
+            snapshot = current_engagement_agent_runtime(engagement_id, force_refresh=True)
             task, skipped_task_ids, reason = claimable_task_from_snapshot(snapshot, request)
             if task is None:
                 _record_claim_miss(

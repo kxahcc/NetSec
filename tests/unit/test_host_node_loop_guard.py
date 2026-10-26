@@ -258,6 +258,13 @@ def test_reopened_host_node_is_not_closed_by_history() -> None:
     assert "not _host_stage_node_requires_reopen(node_id, stage_state)" in source
 
 
+def test_claim_next_refreshes_runtime_snapshot() -> None:
+    source = (
+        ROOT / "services/api/netsec_control_plane/route_engagements_runtime.py"
+    ).read_text(encoding="utf-8")
+    assert "current_engagement_agent_runtime(engagement_id, force_refresh=True)" in source
+
+
 def test_run_agent_execution_envelope_uses_fresh_node_identity() -> None:
     app_source = (ROOT / "services/api/netsec_control_plane/app.py").read_text(encoding="utf-8")
     route_source = (
