@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+import traceback
 from datetime import datetime
 from typing import Any
 from uuid import uuid4
@@ -1137,6 +1138,10 @@ class SqlControlPlaneStore:
         print(
             f"[sql-store] host run read miss engagement={engagement_id!r} run={run_id!r} "
             f"engagement_len={len(engagement_id)} run_len={len(run_id)} visible=[{visible_ids}]",
+            flush=True,
+        )
+        print(
+            "[sql-store] host run read miss stack:\n" + "".join(traceback.format_stack()),
             flush=True,
         )
         raise missing_run_error
