@@ -671,6 +671,10 @@ def register_engagement_misc_routes(
                         record.engagement_id, limit=40, event_type_prefix="engagement."
                     ),
                     usage_ledger=active_store.list_model_usage(record.engagement_id),
+                    tool_call_count=active_store.count_events(
+                        record.engagement_id,
+                        "agent_runtime.tool_call_started",
+                    ),
                     # The scheduler's switch travels with the row it already reads, so one poll
                     # costs one list call instead of one list call plus one projection per project.
                     worker_pool=_cached_worker_pool_switch(record),

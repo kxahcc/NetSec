@@ -275,6 +275,29 @@ def test_engagement_worker_pool_paused_projects_session_pause() -> None:
     assert _engagement_worker_pool_paused(store.list_events(engagement_id)) is True
 
 
+def test_count_events_filters_by_event_type() -> None:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-count-events-1", root_domains=("example.test",))
+    )
+    for _ in range(3):
+        store.append_event(
+            engagement.engagement_id,
+            event_type="agent_runtime.tool_call_started",
+            actor="worker",
+            payload={},
+        )
+    store.append_event(
+        engagement.engagement_id,
+        event_type="agent_runtime.model_call_completed",
+        actor="worker",
+        payload={},
+    )
+
+    assert store.count_events(engagement.engagement_id) == 5
+    assert store.count_events(engagement.engagement_id, "agent_runtime.tool_call_started") == 3
+
+
 def test_worker_pool_pause_uses_ledger_order_not_mixed_timestamps() -> None:
     stale_pause = SimpleNamespace(
         event_type="agent_runtime.worker_pool_configured",

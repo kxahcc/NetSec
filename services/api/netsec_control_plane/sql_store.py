@@ -841,12 +841,15 @@ class SqlControlPlaneStore:
             ).scalar_one_or_none()
             return value is not None
 
-    def count_events(self, engagement_id: str) -> int:
+    def count_events(self, engagement_id: str, event_type: str | None = None) -> int:
         with self.engine.begin() as conn:
             self._get_engagement(conn, engagement_id)
+            query = select(func.count()).select_from(events).where(events.c.engagement_id == engagement_id)
+            if event_type is not None:
+                query = query.where(events.c.event_type == event_type)
             return int(
                 conn.execute(
-                    select(func.count()).select_from(events).where(events.c.engagement_id == engagement_id)
+                    query
                 ).scalar_one()
             )
 

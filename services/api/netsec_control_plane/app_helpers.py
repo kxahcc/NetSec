@@ -5470,6 +5470,7 @@ def _engagement_summary(
     usage_ledger: tuple[ModelUsageRecord, ...] = (),
     lifecycle_events: tuple[AgentEvent, ...] | None = None,
     worker_pool: Any = None,
+    tool_call_count: int | None = None,
 ) -> EngagementSummary:
     flow_state = _build_flow_state(
         record.engagement_id,
@@ -5493,13 +5494,16 @@ def _engagement_summary(
             scope_snapshot = record.scope_snapshot.model_copy(update={"title": renamed_title})
         except Exception:  # noqa: BLE001 - display-only fallback
             scope_snapshot = record.scope_snapshot
+    metrics = flow_state.metrics
+    if tool_call_count is not None:
+        metrics = {**metrics, "tool_call_count": int(tool_call_count)}
     return EngagementSummary(
         engagement_id=record.engagement_id,
         scope_snapshot=scope_snapshot,
         created_at=record.created_at,
         current_phase=flow_state.current_phase,
         ready_for_handoff=flow_state.ready_for_handoff,
-        metrics=flow_state.metrics,
+        metrics=metrics,
         demo_mode=record.demo_mode,
         # The project-level decision, derived from the events this summary already reads:
         # the console shows "cancelled" and swaps its button to restore on this, and a

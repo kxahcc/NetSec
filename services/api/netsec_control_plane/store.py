@@ -372,7 +372,7 @@ class ControlPlaneStore(Protocol):
 
     def event_exists(self, engagement_id: str, event_id: str) -> bool: ...
 
-    def count_events(self, engagement_id: str) -> int: ...
+    def count_events(self, engagement_id: str, event_type: str | None = None) -> int: ...
 
     def event_ledger_signature(self, engagement_id: str) -> tuple[int, int]:
         """Cheap change signal for one Engagement's event ledger.
@@ -858,8 +858,11 @@ class InMemoryControlPlaneStore:
     def event_exists(self, engagement_id: str, event_id: str) -> bool:
         return any(event.event_id == event_id for event in self.list_events(engagement_id))
 
-    def count_events(self, engagement_id: str) -> int:
-        return len(self.list_events(engagement_id))
+    def count_events(self, engagement_id: str, event_type: str | None = None) -> int:
+        events = self.list_events(engagement_id)
+        if event_type is None:
+            return len(events)
+        return sum(1 for event in events if event.event_type == event_type)
 
     def list_model_usage(self, engagement_id: str | None = None) -> tuple[ModelUsageRecord, ...]:
         rows = list(self._model_usage.values())
