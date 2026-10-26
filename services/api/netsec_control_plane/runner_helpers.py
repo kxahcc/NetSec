@@ -931,6 +931,15 @@ JUDGE_ACCEPTANCE_POLICY = (
 )
 
 
+L3_EVIDENCE_BINDING_POLICY = (
+    "Copy evidence ids verbatim from input_evidence_records / input_evidence_refs. "
+    "Do not abbreviate them, add an ev: prefix, or invent a new id. An accepted "
+    "l3_candidate must cite an exact target-bound evidence id in top-level "
+    "evidence_ref_ids and in its evidence_judgements row. Existing web_access "
+    "observations may support an L3 candidate when their exact evidence id is copied."
+)
+
+
 #: Nodes that produce or adjudicate claims, so the source behind each claim is
 # theirs to declare.  Not every node: a node that only observes has nothing
 #: to attribute, and every extra contract line is volatile prompt.
@@ -1663,18 +1672,25 @@ def _node_output_contract_node_variant(
         }
     if node_id == "l3_safe_validation":
         l3_channels = _envelope_attack_channels(envelope)
+        task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+        l3_input_evidence_refs = list(
+            _strings(task_metadata.get("input_evidence_refs") or task.get("evidence_refs"))
+        )[:24]
         return {
             **base,
             "node_required_refs": ("l3_candidate_refs", "evidence_ref_ids"),
+            "input_evidence_refs": l3_input_evidence_refs,
+            "input_evidence_records": _judge_input_records(envelope, task),
+            "evidence_binding_policy": L3_EVIDENCE_BINDING_POLICY,
             "accepted_shapes": {
                 "l3_candidate_refs": ["candidate:<stable-id>"],
-                "evidence_ref_ids": ["ev:<target-bound-id>"],
+                "evidence_ref_ids": ["copy one exact evidence_id from input_evidence_records"],
                 "evidence_judgements": [
                     {
                         "level": "l3_candidate",
                         "status": "accepted|rejected|needs_evidence",
                         "finding_id": "candidate:<id>",
-                        "evidence_ref": "ev:<target-bound-id> when accepted",
+                        "evidence_ref": "copy one exact evidence_id from input_evidence_records when accepted",
                         "reason": "cite exact output/resource ref if available",
                     }
                 ],

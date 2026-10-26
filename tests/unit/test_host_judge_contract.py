@@ -101,6 +101,44 @@ def test_both_judge_variants_require_structured_judgement_counts() -> None:
         assert "same response" in str(contract.get("count_boundary") or "")
 
 
+def test_l3_contract_requires_exact_input_evidence_ids() -> None:
+    contract = _node_output_contract(
+        envelope={
+            "agent_role": "host_pentest",
+            "node_id": "l3_safe_validation",
+            "context_refs": {
+                "extra_context": {
+                    "input_evidence_records": [
+                        {
+                            "evidence_id": "ev_tool_084c27a4e1c42a4b4ff6d275",
+                            "artifact_uri": "runtime/evidence/l3.json",
+                            "artifact_hash": "sha256:abc",
+                            "target_binding": {"url": "http://target.test/config/"},
+                        }
+                    ]
+                }
+            },
+        },
+        task={
+            "task_id": "t-l3",
+            "worker_kind": "host_pentest",
+            "metadata": {
+                "input_evidence_refs": ["ev_tool_084c27a4e1c42a4b4ff6d275"]
+            },
+        },
+    )
+
+    assert "l3_candidate_refs" in tuple(contract.get("node_required_refs") or ())
+    assert "evidence_ref_ids" in tuple(contract.get("node_required_refs") or ())
+    assert contract["input_evidence_refs"] == ["ev_tool_084c27a4e1c42a4b4ff6d275"]
+    assert contract["input_evidence_records"][0]["evidence_id"] == "ev_tool_084c27a4e1c42a4b4ff6d275"
+    policy = str(contract.get("evidence_binding_policy") or "")
+    assert "Copy evidence ids verbatim" in policy
+    assert "Do not abbreviate" in policy
+    assert "ev:" in policy
+    assert "Existing web_access observations may support" in policy
+
+
 def test_stage1_judge_count_mismatch_is_a_contract_retry_not_a_prose_guess() -> None:
     from netsec_control_plane.runner_helpers import _normalize_final_agent_response
 
