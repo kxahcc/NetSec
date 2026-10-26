@@ -1494,6 +1494,11 @@ def _context_refs(
         extra_context["input_evidence_refs"] = list(input_evidence_refs)
     if input_evidence_records:
         extra_context["input_evidence_records"] = [dict(item) for item in input_evidence_records]
+    proof_candidates = task_metadata.get("proof_candidates")
+    if isinstance(proof_candidates, list) and proof_candidates:
+        extra_context["proof_candidates"] = [
+            dict(item) for item in proof_candidates[:16] if isinstance(item, dict)
+        ]
     state_ref_fields = _host_node_state_ref_fields(node_id)
     all_state_refs = {
         "service_finding_refs": _strings(getattr(state, "service_finding_refs", ()), limit=12),

@@ -1421,6 +1421,13 @@ def _node_output_contract_node_variant(
             "source_usage_boundary": SOURCE_USAGE_BOUNDARY,
         }
     if node_id == "host_evidence_judge":
+        context_refs = envelope.get("context_refs") if isinstance(envelope.get("context_refs"), dict) else {}
+        extra_context = (
+            context_refs.get("extra_context")
+            if isinstance(context_refs.get("extra_context"), dict)
+            else {}
+        )
+        proof_candidates = extra_context.get("proof_candidates")
         # The Host judge runs on the persistent Run Agent (worker_kind
         # ``host_pentest``), so the ``evidence_judge`` worker variant never
         # applied to it: the node had **no output contract at all**.  Measured
@@ -1438,6 +1445,11 @@ def _node_output_contract_node_variant(
             **base,
             "node_required_refs": ("evidence_judgements", "judgement_counts"),
             "input_evidence_records": _judge_input_records(envelope, task or {}),
+            **(
+                {"proof_candidates": [dict(item) for item in proof_candidates[:16] if isinstance(item, dict)]}
+                if isinstance(proof_candidates, list) and proof_candidates
+                else {}
+            ),
             "evidence_echo_rule": JUDGE_ECHO_RULE,
             "acceptance_policy": JUDGE_ACCEPTANCE_POLICY,
             "accepted_shapes": {
@@ -1514,6 +1526,18 @@ def _node_output_contract_node_variant(
                 "in the same response; confirmed counts as accepted and unresolved counts as "
                 "inconclusive. The summary may explain the result, but these structured counts "
                 "are the authoritative statement used for consistency checks."
+            ),
+            **(
+                {
+                    "proof_candidate_boundary": (
+                        "For every proof_candidates row, emit one evidence_judgement. Copy one exact "
+                        "evidence_ref from that row, state the vulnerability class, choose "
+                        "accepted/needs_evidence/refuted/inconclusive, and provide self_review. "
+                        "A proof row without an exact evidence_ref or class is needs_evidence, not accepted."
+                    )
+                }
+                if isinstance(proof_candidates, list) and proof_candidates
+                else {}
             ),
         }
     if node_id == "l2_hypothesis_generation":

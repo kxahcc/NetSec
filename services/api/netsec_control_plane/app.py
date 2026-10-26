@@ -299,6 +299,7 @@ from .reporting import (
     apply_report_finding_texts,
     build_engagement_report,
     build_report_writer_workspace_context,
+    _host_validation_findings,
     create_report_draft,
     evidence_number_map_for,
     report_lifecycle_revision,
@@ -8801,6 +8802,7 @@ def _host_stage_agent_execution_envelope(
     agent_context: AgentContextResponse | None = None,
     task_metadata: dict[str, Any] | None = None,
     obligations: tuple[tuple[str, str], ...] = (),
+    active_store: Any = None,
 ) -> AgentNodeExecutionEnvelope:
     context_plan_summary = _runtime_task_context_plan_summary(agent_context) if agent_context is not None else {}
     framework_summary = (
@@ -8812,6 +8814,38 @@ def _host_stage_agent_execution_envelope(
         agent_context.available_skill_catalog if agent_context else (),
         agent_context.forced_skill_contents if agent_context else (),
     )
+    task_metadata = dict(task_metadata or {})
+    if str(getattr(node, "node_id", "") or "") == "host_evidence_judge" and active_store is not None:
+        proof_rows = _host_validation_findings(
+            tuple(active_store.list_events(state.engagement_id))
+        )
+        proof_candidates = [
+            {
+                "proof_ref": str((row.get("proof_refs") or [""])[0] or ""),
+                "category": str(row.get("category") or ""),
+                "channel": str(row.get("channel") or ""),
+                "evidence_refs": list(row.get("evidence_refs") or ())[:12],
+                "summary": str(row.get("summary") or "")[:600],
+            }
+            for row in proof_rows
+            if row.get("proof_refs") and row.get("evidence_refs")
+        ]
+        if proof_candidates:
+            task_metadata["proof_candidates"] = proof_candidates[:16]
+            proof_evidence_ids = tuple(
+                dict.fromkeys(
+                    evidence_id
+                    for row in proof_candidates
+                    for evidence_id in row["evidence_refs"]
+                    if str(evidence_id).strip()
+                )
+            )[:24]
+            input_evidence_context = _input_evidence_context_from_refs(
+                state.engagement_id,
+                proof_evidence_ids,
+                active_store=active_store,
+            )
+            task_metadata.update(input_evidence_context)
     proof_loop_nodes = {"command_primitive_verification", "l4_control_validation", "l5_impact_validation"}
     if str(getattr(node, "node_id", "") or "") in proof_loop_nodes:
         state = state.model_copy(
@@ -9969,6 +10003,7 @@ def _host_stage_runtime_task_specs(
     include_terminal_nodes: bool,
     reason: str,
     input_evidence_refs: tuple[str, ...] = (),
+    active_store: Any = None,
 ) -> tuple[AgentRuntimeTask, ...]:
     graph = build_host_pentest_graph_spec()
     root_task_id = root_task.task_id if root_task else None
@@ -10012,6 +10047,7 @@ def _host_stage_runtime_task_specs(
                 "source": "host_stage_langgraph_materializer",
                 "reason": reason,
             },
+            active_store=active_store,
         )
         execution_envelope_summary = compact_agent_execution_envelope(execution_envelope)
         specs.append(
@@ -14531,6 +14567,7 @@ def _materialize_host_stage_runtime_tasks(
             for item in (input_evidence_context.get("input_evidence_refs") or ())
             if str(item).strip()
         ),
+        active_store=runtime.active_store,
     ):
         existing_task = existing.get(str(spec.metadata.get("host_stage_dedupe_key") or ""))
         if existing_task is not None:
@@ -15903,6 +15940,7 @@ def _runtime_task_agent_execution_envelope(
                 target=str(getattr(state, "target", "") or ""),
                 active_store=runtime.active_store,
             ),
+            active_store=runtime.active_store,
             agent_context=context,
             task_metadata=task.metadata,
         )
@@ -15923,6 +15961,7 @@ def _runtime_task_agent_execution_envelope(
             objective=task.objective,
             agent_context=context,
             task_metadata=task.metadata,
+            active_store=runtime.active_store,
         )
         payload = envelope.model_dump(mode="json")
         payload["conversation_memory"] = _compact_conversation_memory_for_prompt(
@@ -17403,6 +17442,7 @@ def _evaluate_host_stage_node(
             "source": "host_stage_node_evaluator",
             "approved_gate_ids": list(approved_gate_ids),
         },
+        active_store=runtime.active_store,
     )
     agent_execution_summary = compact_agent_execution_envelope(agent_execution_envelope)
     plan_event = runtime.active_store.append_event(
