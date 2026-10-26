@@ -74,6 +74,9 @@ def test_the_web_projection_drops_the_resume_buffer_and_keeps_the_reading() -> N
         {
             "persisted_tool_loop_transcript": [{"turn": 1, "body": "x" * 5000}],
             "persisted_tool_loop_sent_message_heads": ["head"],
+            "persisted_tool_loop_evidence_records": {
+                "ev-1": {"artifact_uri": "artifacts/1.json", "artifact_hash": "sha256:1"}
+            },
             "host_stage_node": "web_access_validation",
             "evidence_judgements": [{"evidence_id": "ev_tool_1"}],
         }
@@ -83,6 +86,7 @@ def test_the_web_projection_drops_the_resume_buffer_and_keeps_the_reading() -> N
 
     assert "persisted_tool_loop_transcript" not in projected.metadata
     assert "persisted_tool_loop_sent_message_heads" not in projected.metadata
+    assert "persisted_tool_loop_evidence_records" not in projected.metadata
     # What the board renders stays exactly as it was.
     assert projected.metadata["host_stage_node"] == "web_access_validation"
     assert projected.metadata["evidence_judgements"] == [{"evidence_id": "ev_tool_1"}]

@@ -6090,6 +6090,46 @@ def test_l3_coverage_does_not_let_duplicate_finding_ids_close_sibling_channels()
     ]
 
 
+def test_l3_coverage_accepts_reasoned_needs_evidence_verdicts() -> None:
+    from netsec_control_plane.runner_helpers import _l3_coverage_problems
+
+    envelope = {
+        "context_refs": {
+            "attack_channels": [
+                {
+                    "finding_id": "finding-login",
+                    "channel_id": "obligation:web:login:weak-auth",
+                    "category": "weak_authentication",
+                }
+            ]
+        }
+    }
+    parsed = {
+        "evidence_judgements": [
+            {
+                "level": "l3_candidate",
+                "status": "needs_evidence",
+                "channel_id": "obligation:web:login:weak-auth",
+                "reason": "Credential acceptance requires a bounded login request pair.",
+            }
+        ]
+    }
+    reasonless = {
+        "evidence_judgements": [
+            {
+                "level": "l3_candidate",
+                "status": "needs_evidence",
+                "channel_id": "obligation:web:login:weak-auth",
+            }
+        ]
+    }
+
+    assert _l3_coverage_problems(envelope, parsed, {}, []) == []
+    assert _l3_coverage_problems(envelope, reasonless, {}, []) == [
+        "obligation:web:login:weak-auth"
+    ]
+
+
 def test_l3_coverage_does_not_require_prior_l3_candidates() -> None:
     from netsec_control_plane.runner_helpers import _l3_coverage_problems
 

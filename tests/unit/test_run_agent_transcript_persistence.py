@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _bound_persisted_turns,
     _is_run_agent_task,
+    _load_persisted_evidence_records,
     _load_persisted_tool_loop_turns,
     _persist_run_agent_transcript,
 )
@@ -111,6 +112,9 @@ def test_context_compaction_replaces_the_persisted_baseline() -> None:
     task["metadata"]["persisted_tool_loop_transcript"] = [
         {"role": "assistant", "content": "old-uncompacted-turn"}
     ]
+    task["metadata"]["persisted_tool_loop_evidence_records"] = {
+        "ev-old": {"artifact_uri": "artifacts/old.json", "artifact_hash": "sha256:old"}
+    }
     messages = [
         {"role": "system", "content": "prefix"},
         {"role": "user", "content": "compacted-baseline"},
@@ -127,10 +131,36 @@ def test_context_compaction_replaces_the_persisted_baseline() -> None:
         turn_start=1,
         max_context_tokens=131072,
         replace_previous=True,
+        evidence_artifacts={
+            "ev-new": {"artifact_uri": "artifacts/new.json", "artifact_hash": "sha256:new"}
+        },
     )
 
     persisted = client.posts[0][1]["metadata"]["persisted_tool_loop_transcript"]
     assert persisted == messages[1:]
+    assert client.posts[0][1]["metadata"]["persisted_tool_loop_evidence_records"] == {
+        "ev-old": {"artifact_uri": "artifacts/old.json", "artifact_hash": "sha256:old"},
+        "ev-new": {"artifact_uri": "artifacts/new.json", "artifact_hash": "sha256:new"}
+    }
+
+
+def test_persisted_evidence_index_round_trip_and_validation() -> None:
+    task = _run_agent_task()
+    task["metadata"]["persisted_tool_loop_evidence_records"] = {
+        "ev-good": {
+            "artifact_uri": "artifacts/good.json",
+            "artifact_hash": "sha256:good",
+        },
+        "ev-missing-hash": {"artifact_uri": "artifacts/bad.json"},
+        "not-a-record": "bad",
+    }
+
+    assert _load_persisted_evidence_records(task) == {
+        "ev-good": {
+            "artifact_uri": "artifacts/good.json",
+            "artifact_hash": "sha256:good",
+        }
+    }
 
 
 def test_bound_persisted_turns_drops_oldest_pairs() -> None:

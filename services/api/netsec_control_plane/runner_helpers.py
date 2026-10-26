@@ -4208,12 +4208,23 @@ def _l3_coverage_problems(
     refuted_norms = {_proof_channel_normalized_token(r) for r in refuted}
     refuted_keys, unresolved_keys = _channel_verdict_coverage_keys(parsed.get("channel_verdicts"))
     verdict_keys = refuted_keys | unresolved_keys
-    accepted_judgement_keys: set[str] = set()
+    judgement_coverage_keys: set[str] = set()
     for item in _dict_tuple(parsed.get("evidence_judgements")):
         status = str(item.get("status") or item.get("verdict") or "").strip().lower()
-        if status not in {"accepted", "confirmed", "validated"}:
+        if status not in {
+            "accepted",
+            "confirmed",
+            "validated",
+            "needs_evidence",
+            "rejected",
+            "refuted",
+        }:
             continue
-        if not str(item.get("evidence_ref") or item.get("evidence_id") or "").strip():
+        evidence_ref = str(item.get("evidence_ref") or item.get("evidence_id") or "").strip()
+        reason = str(item.get("reason") or item.get("summary") or "").strip()
+        if status in {"accepted", "confirmed", "validated"} and not evidence_ref:
+            continue
+        if status == "needs_evidence" and not reason:
             continue
         for value in (
             item.get("channel_id"),
@@ -4223,10 +4234,10 @@ def _l3_coverage_problems(
             text = str(value or "").strip().lower()
             if not text:
                 continue
-            accepted_judgement_keys.add(text)
+            judgement_coverage_keys.add(text)
             norm = _proof_channel_normalized_token(text)
             if norm:
-                accepted_judgement_keys.add(norm)
+                judgement_coverage_keys.add(norm)
     downgrade_blob = " ".join(str(a) for a in repair_actions).lower()
     problems: list[str] = []
     for ch in channels:
@@ -4252,9 +4263,9 @@ def _l3_coverage_problems(
             for value in identity_values
             if _proof_channel_normalized_token(value)
         }
-        if identity_norms & (l3_norms | refuted_norms | verdict_keys | accepted_judgement_keys):
+        if identity_norms & (l3_norms | refuted_norms | verdict_keys | judgement_coverage_keys):
             continue
-        if identity_values & (verdict_keys | accepted_judgement_keys):
+        if identity_values & (verdict_keys | judgement_coverage_keys):
             continue
         if any(value in downgrade_blob for value in identity_values):
             continue

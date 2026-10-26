@@ -1855,7 +1855,7 @@ def register_engagement_agent_runtime_routes(
                 "artifact_uri": ref.artifact_uri,
                 "artifact_hash": ref.artifact_hash or "",
             }
-            for ref in combined_evidence_refs
+            for ref in (*combined_evidence_refs, *observation_evidence_refs)
         }
         evidence_ref_dicts.update(input_evidence_artifacts)
         try:

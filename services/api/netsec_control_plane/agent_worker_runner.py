@@ -755,6 +755,8 @@ _PERSISTED_SENT_PROMPT_CHARS_KEY = "persisted_tool_loop_sent_prompt_chars"
 # the substitution is inside the durable transcript region.
 _PERSISTED_SENT_MESSAGE_SHAS_KEY = "persisted_tool_loop_sent_message_shas"
 _PERSISTED_SENT_MESSAGE_HEADS_KEY = "persisted_tool_loop_sent_message_heads"
+_PERSISTED_EVIDENCE_RECORDS_KEY = "persisted_tool_loop_evidence_records"
+_MAX_PERSISTED_EVIDENCE_RECORDS = 256
 #: Chunk shas of the system message.  The per-message sha only says "this
 #: claim-invariant message changed"; the heads only cover the first 120 chars
 # (measured r13: both heads were byte-identical while the message differed).
@@ -828,6 +830,28 @@ def _load_persisted_tool_loop_turns(task: dict[str, Any]) -> list[dict[str, Any]
     if not isinstance(transcript, list):
         return []
     return [item for item in transcript if isinstance(item, dict)]
+
+
+def _load_persisted_evidence_records(task: dict[str, Any]) -> dict[str, dict[str, str]]:
+    """Load the compact replay index retained across persistent run-agent claims."""
+
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    raw = metadata.get(_PERSISTED_EVIDENCE_RECORDS_KEY)
+    if not isinstance(raw, dict):
+        return {}
+    records: dict[str, dict[str, str]] = {}
+    for evidence_id, located in raw.items():
+        if not isinstance(located, dict):
+            continue
+        artifact_uri = str(located.get("artifact_uri") or "").strip()
+        artifact_hash = str(located.get("artifact_hash") or "").strip()
+        if not evidence_id or not artifact_uri or not artifact_hash:
+            continue
+        records[str(evidence_id)] = {
+            "artifact_uri": artifact_uri,
+            "artifact_hash": artifact_hash,
+        }
+    return records
 
 
 def _is_run_agent_task(task: dict[str, Any]) -> bool:
@@ -1021,6 +1045,7 @@ def _persist_run_agent_transcript(
     max_context_tokens: int,
     *,
     replace_previous: bool = False,
+    evidence_artifacts: Mapping[str, Mapping[str, str]] | None = None,
 ) -> None:
     """Persist the claim's volatile block plus its new turns for the next claim.
 
@@ -1033,6 +1058,19 @@ def _persist_run_agent_transcript(
         return
     new_turns = list(messages[turn_start:])
     previous_turns = [] if replace_previous else _load_persisted_tool_loop_turns(task)
+    persisted_evidence = _load_persisted_evidence_records(task)
+    for evidence_id, located in (evidence_artifacts or {}).items():
+        artifact_uri = str(located.get("artifact_uri") or "").strip()
+        artifact_hash = str(located.get("artifact_hash") or "").strip()
+        if not evidence_id or not artifact_uri or not artifact_hash:
+            continue
+        persisted_evidence[str(evidence_id)] = {
+            "artifact_uri": artifact_uri,
+            "artifact_hash": artifact_hash,
+        }
+    persisted_evidence = dict(
+        list(persisted_evidence.items())[:_MAX_PERSISTED_EVIDENCE_RECORDS]
+    )
     combined = previous_turns + new_turns
     if not combined:
         return
@@ -1073,6 +1111,7 @@ def _persist_run_agent_transcript(
                         sent_prompt.encode("utf-8")
                     ).hexdigest()[:16],
                     _PERSISTED_SENT_PROMPT_CHARS_KEY: len(sent_prompt),
+                    _PERSISTED_EVIDENCE_RECORDS_KEY: persisted_evidence,
                     _PERSISTED_SENT_MESSAGE_SHAS_KEY: [
                         hashlib.sha256(
                             json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -1629,6 +1668,8 @@ def _run_claimed_task_impl(
             task_metadata=task.get("metadata") if isinstance(task.get("metadata"), dict) else None,
         )
     )
+    for evidence_id, located in _load_persisted_evidence_records(task).items():
+        evidence_artifacts.setdefault(evidence_id, located)
     # evidence ids this task actually opened with resource_read, so a
     # judgement can only cite what the judge looked at.
     evidence_reads: set[str] = set()
@@ -2423,6 +2464,7 @@ def _run_claimed_task_impl(
                 transcript_prefix_start if claim_context_compacted else transcript_persist_from,
                 _transcript_context_ceiling(provider_meta),
                 replace_previous=claim_context_compacted,
+                evidence_artifacts=evidence_artifacts,
             )
             return AgentWorkerTaskSummary(
                 task_id=task_id,
@@ -2554,6 +2596,7 @@ def _run_claimed_task_impl(
                 transcript_prefix_start if claim_context_compacted else transcript_persist_from,
                 _transcript_context_ceiling(provider_meta),
                 replace_previous=claim_context_compacted,
+                evidence_artifacts=evidence_artifacts,
             )
             return AgentWorkerTaskSummary(
                 task_id=task_id,
@@ -2680,6 +2723,7 @@ def _run_claimed_task_impl(
                 transcript_prefix_start if claim_context_compacted else transcript_persist_from,
                 _transcript_context_ceiling(provider_meta),
                 replace_previous=claim_context_compacted,
+                evidence_artifacts=evidence_artifacts,
             )
             return AgentWorkerTaskSummary(
                 task_id=task_id,
@@ -3735,6 +3779,7 @@ def _run_claimed_task_impl(
         transcript_prefix_start if claim_context_compacted else transcript_persist_from,
         _transcript_context_ceiling(provider_meta),
         replace_previous=claim_context_compacted,
+        evidence_artifacts=evidence_artifacts,
     )
 
     return AgentWorkerTaskSummary(
