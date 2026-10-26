@@ -1121,6 +1121,11 @@ class SqlControlPlaneStore:
             records = self.list_host_runs(engagement_id)
             for record in records:
                 candidate_run_id = str(record.run_id).strip()
+                print(
+                    f"[sql-store] host run candidate requested={ascii(requested_run_id)} "
+                    f"candidate={ascii(candidate_run_id)} equal={candidate_run_id == requested_run_id}",
+                    flush=True,
+                )
                 if candidate_run_id == requested_run_id or ascii(candidate_run_id) == ascii(requested_run_id):
                     return record
             print(
