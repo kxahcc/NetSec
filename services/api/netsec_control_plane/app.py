@@ -1453,7 +1453,12 @@ def _build_core_services(
     # The daemon polls more frequently than the console and only needs scheduler
     # facts.  A short stale-while-revalidate window keeps it responsive without
     # reusing the operator list's longer staleness semantics.
-    daemon_engagements_view_cache = _AppScopedViewCache(max_age_seconds=15.0)
+    # The daemon polls about every 30 seconds. A 15-second TTL made the cached
+    # engagement board rebuild in the background on nearly every poll even when
+    # no engagement had changed, which kept a large historical dataset hot on
+    # CPU and memory. Keep stale-while-refresh semantics, but space rebuilds at
+    # roughly every other daemon poll.
+    daemon_engagements_view_cache = _AppScopedViewCache(max_age_seconds=45.0)
     channel_graph_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
     # Report Writer single-flight: the Host terminal path launches generation
     # directly in a background thread (no daemon poll round-trip), and the
