@@ -85,6 +85,30 @@ def test_channel_coverage_retry_names_exact_channel_ids() -> None:
     assert plan["repair_only"] is False
 
 
+def test_channel_coverage_progress_includes_the_missing_channel_set() -> None:
+    normalized = {
+        "status": "deferred",
+        "failure_attribution": {
+            "category": "structured_output_invalid",
+            "blockers": ["l3_channel_coverage_incomplete"],
+            "unverdict_channels": ["obligation:web:login:weak-auth"],
+        },
+    }
+    plan = _contract_retry_plan(
+        normalized,
+        {
+            "contract_failure_count": 1,
+            "contract_failure_signature": "l3_channel_coverage_incomplete",
+        },
+        envelope={"response_language": "en-US"},
+        turn_index=1,
+        config=_Config(),
+    )
+
+    assert plan is not None
+    assert "uncovered:obligation:web:login:weak-auth" in plan["contract_failure_signature"]
+
+
 def test_the_excerpt_is_bounded_and_names_the_keys_first() -> None:
     excerpt = _contract_previous_response_excerpt(
         {**{f"k{i}": "v" for i in range(40)}, "summary": "x" * 5000}

@@ -6214,13 +6214,23 @@ def _contract_retry_plan(
         if str(task_metadata.get("source") or "") == "coverage_fanout"
         else MAX_CONTRACT_AUTO_RETRIES
     )
+    coverage_channels = tuple(
+        _strings(failure_attribution.get("unverdict_channels"))[:10]
+    )
     # Decision 5 (2026-09-17): reflexion is not "one fixed retry".  The loop
     # keeps going while the model's next attempt fails *differently* -- that is
     # progress -- and stops as soon as the same failure comes back (repeating
     # the identical mistake is what burns tokens).  The numeric cap stays only
     # as a backstop against a runaway that keeps producing new-but-useless
     # shapes, so a progressing chain is allowed two extra rounds.
-    signature = "|".join(sorted(blockers_now)) or str(
+    signature = "|".join(
+        sorted(
+            (
+                *blockers_now,
+                *(f"uncovered:{channel}" for channel in coverage_channels),
+            )
+        )
+    ) or str(
         failure_attribution.get("category") or ""
     )
     previous_signature = str(task_metadata.get("contract_failure_signature") or "")
@@ -6235,9 +6245,6 @@ def _contract_retry_plan(
         return None
     attempt = previous_attempts + 1
     blockers = blockers_now
-    coverage_channels = tuple(
-        _strings(failure_attribution.get("unverdict_channels"))[:10]
-    )
     coverage_channel_list = ", ".join(coverage_channels)
     missing_hint = ", ".join(blockers) if blockers else str(
         failure_attribution.get("category") or "the required output contract"
