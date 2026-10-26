@@ -3251,7 +3251,11 @@ def _host_finding_verification(row: dict[str, Any]) -> tuple[bool, str]:
                 return True, ""
             return False, "observation_not_finding"
         return False, f"ledger_{ledger_status}"
-    stage = str((row.get("proof_refs") or [""])[0]).lower().split("/", 1)[0]
+    stage = re.split(
+        r"[:/]",
+        str((row.get("proof_refs") or [""])[0]).lower(),
+        maxsplit=1,
+    )[0]
     if (
         _PROOF_STAGE_DEPTH.get(stage, 0) < 2
         and not str(row.get("finding_id") or "").startswith("evidence_signal:")
