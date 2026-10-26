@@ -1261,6 +1261,20 @@ class AgentWorkerDaemon:
             runs = sum(1 for future in self._run_futures.values() if not future.done())
         return lanes + runs
 
+    def _engagement_has_in_flight_worker(self, engagement_id: str) -> bool:
+        """Whether this engagement currently owns a live worker future."""
+
+        with self._pool_lock:
+            if any(
+                key[0] == engagement_id and not future.done()
+                for key, future in self._run_futures.items()
+            ):
+                return True
+            return any(
+                not future.done()
+                for future in self._engagement_futures.get(engagement_id, ())
+            )
+
     def _advance_circuit_is_open(self, engagement_id: str) -> bool:
         """Whether this engagement's advance is currently held back.
 
@@ -1771,7 +1785,12 @@ class AgentWorkerDaemon:
                 pool_will_drive = (
                     bool(pool_state[0]) and not bool(pool_state[1]) if pool_state else False
                 )
-                if not retired and pool_will_drive:
+                if self._engagement_has_in_flight_worker(engagement_id):
+                    # The worker owns the current Host node. Advancing the
+                    # graph in the same poll made both sides rebuild context
+                    # and tool catalogs concurrently, duplicating model work.
+                    pass
+                elif not retired and pool_will_drive:
                     # Reuse the poll client so graph continuation goes through
                     # the same configured HTTP boundary (and is testable with a
                     # fake client). A separate client here previously bypassed

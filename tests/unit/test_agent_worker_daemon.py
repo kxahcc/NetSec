@@ -4,6 +4,7 @@ import json
 import tempfile
 import threading
 import time
+from concurrent.futures import Future
 from types import SimpleNamespace
 
 from netsec_control_plane.agent_worker_daemon import (
@@ -20,6 +21,24 @@ class _RecordingClient:
     def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
         self.posts.append((path, payload))
         return {"task": {"task_id": "retry-1"}, "event": {}, "snapshot": {}}
+
+
+def test_engagement_in_flight_worker_is_detected_for_runs_and_lanes() -> None:
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test"))
+    run_future = Future()
+    lane_future = Future()
+
+    daemon._run_futures[("eng-live", "host-run")] = run_future
+    assert daemon._engagement_has_in_flight_worker("eng-live") is True
+
+    run_future.set_result(None)
+    assert daemon._engagement_has_in_flight_worker("eng-live") is False
+
+    daemon._engagement_futures["eng-live"] = {lane_future}
+    assert daemon._engagement_has_in_flight_worker("eng-live") is True
+
+    lane_future.set_result(None)
+    assert daemon._engagement_has_in_flight_worker("eng-live") is False
 
 
 def test_operator_review_phases_do_not_generate_daemon_demand() -> None:
