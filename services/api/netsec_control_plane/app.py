@@ -1446,7 +1446,7 @@ def _build_core_services(
     # The daemon polls more frequently than the console and only needs scheduler
     # facts.  A short stale-while-revalidate window keeps it responsive without
     # reusing the operator list's longer staleness semantics.
-    daemon_engagements_view_cache = _AppScopedViewCache(max_age_seconds=5.0)
+    daemon_engagements_view_cache = _AppScopedViewCache(max_age_seconds=15.0)
     channel_graph_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
     # Report Writer single-flight: the Host terminal path launches generation
     # directly in a background thread (no daemon poll round-trip), and the

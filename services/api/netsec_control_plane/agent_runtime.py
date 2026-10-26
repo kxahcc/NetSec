@@ -3020,8 +3020,14 @@ def _link_child_tasks(tasks: tuple[AgentRuntimeTask, ...]) -> tuple[AgentRuntime
     for task in tasks:
         if task.parent_task_id:
             child_ids.setdefault(task.parent_task_id, []).append(task.task_id)
+    if not child_ids:
+        return tuple(sorted(tasks, key=lambda item: (-item.priority, item.created_at, item.task_id)))
     return tuple(
-        task.model_copy(update={"child_task_ids": tuple(sorted(child_ids.get(task.task_id, ())))})
+        (
+            task
+            if task.task_id not in child_ids
+            else task.model_copy(update={"child_task_ids": tuple(sorted(child_ids[task.task_id]))})
+        )
         for task in sorted(tasks, key=lambda item: (-item.priority, item.created_at, item.task_id))
     )
 
