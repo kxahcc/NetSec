@@ -1128,7 +1128,8 @@ class SqlControlPlaneStore:
             if attempt < 4:
                 time.sleep(0.2)
 
-        visible_ids = ",".join(record.run_id for record in self.list_host_runs(engagement_id))
+        visible_records = self.list_host_runs(engagement_id)
+        visible_ids = ",".join(repr(record.run_id) for record in visible_records)
         print(
             f"[sql-store] host run read miss engagement={engagement_id!r} run={run_id!r} "
             f"engagement_len={len(engagement_id)} run_len={len(run_id)} visible=[{visible_ids}]",
