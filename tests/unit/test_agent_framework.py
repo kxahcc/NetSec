@@ -6076,6 +6076,21 @@ def test_l3_coverage_does_not_require_prior_l3_candidates() -> None:
     assert _l3_coverage_problems(envelope, {}, {}, []) == ["finding-handoff"]
 
 
+def test_successful_tool_evidence_is_already_read() -> None:
+    from netsec_control_plane.agent_worker_runner import _successful_tool_evidence_ids
+
+    envelope = {
+        "status": "success",
+        "evidence_refs": [
+            {"evidence_id": "ev_tool_fresh_curl"},
+            {"evidence_id": ""},
+            "not-a-mapping",
+        ],
+    }
+    assert _successful_tool_evidence_ids(envelope) == ("ev_tool_fresh_curl",)
+    assert _successful_tool_evidence_ids({**envelope, "status": "failed"}) == ()
+
+
 def test_host_l3_observation_is_only_promoted_after_exact_judge_acceptance() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(

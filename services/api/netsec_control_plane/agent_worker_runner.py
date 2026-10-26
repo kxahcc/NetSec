@@ -3304,6 +3304,9 @@ def _run_claimed_task_impl(
                 for evidence_id, located in artifact_index_from_envelopes([envelope_payload]).items():
                     evidence_artifacts.setdefault(evidence_id, located)
                     turn_evidence_ids.add(str(evidence_id))
+                # Evidence minted by a successful tool call was observed by this
+                # task directly; it does not need a second resource_read.
+                evidence_reads.update(_successful_tool_evidence_ids(envelope_payload))
             # remember what this task actually opened (a read is only a read
             # if the runtime returned bytes -- suppressed repeats never did).
             for read_uri in read_uris_from_tool_records((call_record,)):
@@ -6068,6 +6071,22 @@ def _gate_judge_acceptances(
     )
     metadata["channel_verdicts"] = verdicts
     return merge_replay_reports(judgements_report, verdicts_report)
+
+
+def _successful_tool_evidence_ids(envelope: Mapping[str, Any]) -> tuple[str, ...]:
+    """Evidence ids minted by a successful tool call in this task.
+
+    Those records were observed directly when the tool returned; they do not
+    need a second resource_read before the same task can judge them.
+    """
+
+    if str(envelope.get("status") or "").lower() not in {"success", "completed", "ok"}:
+        return ()
+    return tuple(
+        str(ref.get("evidence_id") or "").strip()
+        for ref in (envelope.get("evidence_refs") or ())
+        if isinstance(ref, Mapping) and str(ref.get("evidence_id") or "").strip()
+    )
 
 
 def _gate_self_review(normalized: dict[str, Any]) -> dict[str, Any]:
