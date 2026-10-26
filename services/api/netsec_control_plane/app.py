@@ -20,8 +20,6 @@ from uuid import uuid4
 from types import SimpleNamespace
 from functools import partial
 
-import anyio
-
 from fastapi import Body, FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -21301,17 +21299,19 @@ def create_app(
             daemon=True,
         )
         knowledge_reindex_thread.start()
-        # Warm the cold-cache projections before Uvicorn starts serving.  The
-        # first console request after a restart used to race a background
-        # thread for the same filesystem scan and cost 46s; running the warm-up
-        # in the startup hook means no request is ever served from a cold
-        # projection.  A failure here must never block startup.
+        # Warm cold caches without blocking the port. The expensive stage cache
+        # is single-flight per label, so an early request shares the same build
+        # instead of racing a duplicate scan. Serving health quickly is more
+        # important than pre-building every status projection before the first
+        # request: the old synchronous warm-up kept the port unavailable for
+        # about ten seconds on the current deployment.
         warm_cold_start = getattr(app.state, "warm_cold_start", None)
         if callable(warm_cold_start):
-            try:
-                await anyio.to_thread.run_sync(warm_cold_start)
-            except Exception:  # noqa: BLE001 - warm-up must never be fatal
-                pass
+            threading.Thread(
+                target=warm_cold_start,
+                name="control-plane-cold-start-warm",
+                daemon=True,
+            ).start()
         try:
             yield
         finally:
@@ -22811,11 +22811,9 @@ def create_app(
     )
 
     if enable_background_services:
-        # Warm the expensive read projections a console page needs, so no
-        # request ever pays for every cold cache at once (measured before: the
-        # first /system/status after a restart took 46s, 29.5s of it the cold
-        # knowledge catalog and 13.0s the cold Skill catalog).  Called from the
-        # lifespan startup hook, i.e. before the port serves, and never fatal.
+        # Warm the expensive system-status stages in the background. The stage
+        # cache is single-flight per label, so the first request shares the same
+        # build instead of racing a duplicate filesystem scan.
         def _warm_expensive_projections() -> None:
             status_warmer = getattr(app.state, "system_status_warm", None)
             if callable(status_warmer):
@@ -22823,26 +22821,10 @@ def create_app(
                     status_warmer()
                 except Exception:  # noqa: BLE001 - a warm-up must never be fatal
                     pass
-            try:
-                from netsec_knowledge_service import KnowledgeCatalogResponse
-
-                knowledge_catalog_view_cache.set(
-                    "knowledge:system:1:1",
-                    KnowledgeCatalogResponse(
-                        entries=active_knowledge_catalog_store.list_catalog(
-                            statuses=tuple(KnowledgeStatus),
-                            include_expired=True,
-                            owner=None,
-                        )
-                    ),
-                )
-                if active_knowledge_document_service is not None:
-                    knowledge_catalog_view_cache.set(
-                        "knowledge:reconciliation:system",
-                        active_knowledge_document_service.reconcile_catalog(),
-                    )
-            except Exception:  # noqa: BLE001 - knowledge warm-up must never be fatal
-                pass
+            # The system-status warmer above already populates the knowledge
+            # catalog stage. Do not scan and parse the same YAML corpus a second
+            # time here; measured on the 39-project deployment, that duplicate
+            # scan plus reconciliation added roughly another eight seconds.
             # Per-engagement mission and conversation projections are no longer
             # warmed at startup. Rebuilding every historical project before the
             # port opened made restarts take tens of seconds and consumed the
