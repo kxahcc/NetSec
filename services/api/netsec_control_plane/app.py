@@ -496,6 +496,7 @@ _duplicate_host_action_request_ids,
     _latest_intake_is_direct_host,
     _latest_operator_intake_event,
     _latest_pending_host_action_request,
+    _latest_completed_run_agent_next_action,
     _load_report_language,
     _merge_agent_web_surfaces,
     _merge_contract_rows,
@@ -19510,6 +19511,10 @@ def _run_host_stage_framework(
                     interrupt_payload=interrupt_payload,
                     checkpoint_id=checkpoint_id,
                     graph_thread_id=graph_thread_id,
+                    model_next_action=_latest_completed_run_agent_next_action(
+                        runtime.active_store.list_events(engagement_id),
+                        run_id,
+                    ),
                 )
                 projection = current_mission_projection(engagement_id, runtime=runtime)
                 existing_request = next(
@@ -19546,8 +19551,19 @@ def _run_host_stage_framework(
                     and existing_request.status
                     in {ActionRequestStatus.PROPOSED, ActionRequestStatus.WAITING_USER}
                 ):
-                    action_request = existing_request
-                    action_event = None
+                    # The same interrupt ID may already be waiting. Re-emit the
+                    # enriched payload under that ID so the projection replaces
+                    # an older generic prompt without creating a duplicate gate.
+                    action_event = runtime.active_store.append_event(
+                        engagement_id,
+                        event_type="action_request.created",
+                        actor="agent_runtime",
+                        run_id=run_id,
+                        mission_id=current_state.mission_id,
+                        conversation_id=current_state.conversation_id,
+                        graph_run_id=current_state.graph_run_id,
+                        payload={"action_request": action_request.model_dump(mode="json")},
+                    )
                 else:
                     action_event = runtime.active_store.append_event(
                         engagement_id,

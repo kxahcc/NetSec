@@ -11389,6 +11389,32 @@ def _first_langgraph_interrupt_payload(value: Any) -> dict[str, Any]:
             return dict(payload)
     return {}
 
+
+def _latest_completed_run_agent_next_action(
+    events: tuple[AgentEvent, ...],
+    run_id: str,
+) -> str:
+    """The model's concrete proposal from the last completed run-agent node."""
+
+    generic_actions = {
+        "",
+        "continue_evidence_driven_proof_loop",
+        "continue_routing_or_judge_evidence",
+    }
+    for event in reversed(events):
+        if event.event_type != "agent_runtime.task_updated" or event.run_id != run_id:
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if not str(payload.get("task_id") or "").endswith(".run_agent"):
+            continue
+        update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
+        if str(update.get("status") or "") != "completed":
+            continue
+        next_action = str(update.get("next_action") or "").strip()
+        if next_action and next_action not in generic_actions:
+            return next_action
+    return ""
+
 def _host_interrupt_action_request(
     *,
     engagement_id: str,
@@ -11397,9 +11423,20 @@ def _host_interrupt_action_request(
     interrupt_payload: dict[str, Any],
     checkpoint_id: str,
     graph_thread_id: str,
+    model_next_action: str = "",
 ) -> ActionRequest:
     gate_type = str(interrupt_payload.get("gate_type") or node_id)
     interrupt_id = str(interrupt_payload.get("interrupt_id") or stable_product_id("interrupt", state.graph_run_id, node_id))
+    proposed_action = str(interrupt_payload.get("reason") or "Review the proposed Host graph transition.")
+    if gate_type == "high_risk_action":
+        proposal = model_next_action.strip() or state.next_action.strip()
+        evidence_refs = ", ".join(state.evidence_refs[:6])
+        proposed_action = (
+            f"Approve one bounded high-risk Host action for {state.target or 'the authorized target'}. "
+            f"Agent proposal: {proposal or 'continue the evidence-driven proof loop'}. "
+            f"Supporting evidence: {evidence_refs or 'none recorded'}. "
+            "Approval is single-use and remains inside the authorized scope."
+        )
     return ActionRequest(
         action_request_id=stable_product_id(
             "action_request",
@@ -11420,7 +11457,12 @@ def _host_interrupt_action_request(
             "l5_impact_validation": "Review L5 impact validation",
             "resume_or_fork": "Resume or fork Host checkpoint",
         }.get(gate_type, "Review Host Agent action"),
-        proposed_action=str(interrupt_payload.get("reason") or "Review the proposed Host graph transition."),
+        proposed_action=proposed_action,
+        target=(
+            TargetBinding(asset_id=state.target_asset_id, url=state.target)
+            if state.target_asset_id or state.target
+            else None
+        ),
         status=ActionRequestStatus.WAITING_USER,
         resume_payload={
             "graph_kind": "host",
