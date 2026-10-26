@@ -1443,6 +1443,10 @@ def _build_core_services(
     engagements_view_cache = _AppScopedViewCache(
         max_age_seconds=_ENGAGEMENTS_LIST_CACHE_MAX_AGE_SECONDS
     )
+    # The daemon polls more frequently than the console and only needs scheduler
+    # facts.  A short stale-while-revalidate window keeps it responsive without
+    # reusing the operator list's longer staleness semantics.
+    daemon_engagements_view_cache = _AppScopedViewCache(max_age_seconds=5.0)
     channel_graph_view_cache = _AppScopedViewCache(max_age_seconds=10.0)
     # Report Writer single-flight: the Host terminal path launches generation
     # directly in a background thread (no daemon poll round-trip), and the
@@ -1563,6 +1567,7 @@ def _build_core_services(
         missions_view_cache=missions_view_cache,
         knowledge_catalog_view_cache=knowledge_catalog_view_cache,
         engagements_view_cache=engagements_view_cache,
+        daemon_engagements_view_cache=daemon_engagements_view_cache,
         channel_graph_view_cache=channel_graph_view_cache,
         report_writer_single_flight=report_writer_single_flight,
         report_writer_single_flight_guard=report_writer_single_flight_guard,
@@ -21124,6 +21129,7 @@ def create_app(
     missions_view_cache = _core.missions_view_cache
     knowledge_catalog_view_cache = _core.knowledge_catalog_view_cache
     engagements_view_cache = _core.engagements_view_cache
+    daemon_engagements_view_cache = _core.daemon_engagements_view_cache
     channel_graph_view_cache = _core.channel_graph_view_cache
     report_writer_single_flight = _core.report_writer_single_flight
     report_writer_single_flight_guard = _core.report_writer_single_flight_guard
@@ -24315,6 +24321,7 @@ def create_app(
         current_engagement_agent_runtime=partial(current_engagement_agent_runtime, active_model_config_store=active_model_config_store, active_store=active_store),
         current_mission_projection=partial(current_mission_projection, runtime=runtime),
         engagements_view_cache=engagements_view_cache,
+        daemon_engagements_view_cache=daemon_engagements_view_cache,
         http_exchange_store=http_exchange_store,
         missions_view_cache=missions_view_cache,
         report_writer_single_flight=report_writer_single_flight,

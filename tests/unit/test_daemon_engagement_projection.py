@@ -37,3 +37,21 @@ def test_daemon_engagement_projection_is_lightweight_but_sufficient() -> None:
     assert row["metrics"]["host_run_count"] == 0
     assert row["metrics"]["running_host_run_count"] == 0
     assert row["worker_pool"] == {"enabled": True, "paused": False}
+
+    # Creation must invalidate the daemon cache.  The scheduler must never be
+    # handed a stale project list immediately after an operator creates work.
+    created_again = client.post(
+        "/engagements",
+        json={
+            "engagement_id": "eng-daemon-projection-2",
+            "root_domains": ["example.test"],
+            "risk_mode": "open_mode",
+        },
+    )
+    listed_again = client.get("/engagements", params={"daemon": "1"})
+
+    assert created_again.status_code == 200, created_again.text
+    assert listed_again.status_code == 200, listed_again.text
+    assert {
+        row["engagement_id"] for row in listed_again.json()["engagements"]
+    } == {"eng-daemon-projection-1", "eng-daemon-projection-2"}

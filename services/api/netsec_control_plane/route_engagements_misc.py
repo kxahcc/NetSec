@@ -279,6 +279,7 @@ def register_engagement_misc_routes(
     current_engagement_agent_runtime: Any,
     current_mission_projection: Any,
     engagements_view_cache: Any,
+    daemon_engagements_view_cache: Any,
     http_exchange_store: Any,
     missions_view_cache: Any,
     report_writer_single_flight: Any,
@@ -613,15 +614,21 @@ def register_engagement_misc_routes(
                     ),
                 )
 
-            result = EngagementListResponse(
-                engagements=tuple(_daemon_summary(record) for record in records)
+            def _build_daemon_engagement_list() -> EngagementListResponse:
+                result = EngagementListResponse(
+                    engagements=tuple(_daemon_summary(record) for record in records)
+                )
+                time_list_projection(
+                    "engagements-daemon",
+                    projection_started,
+                    detail=f"engagements={len(result.engagements)}",
+                )
+                return result
+
+            return daemon_engagements_view_cache.serve(
+                f"daemon:{owner or 'system'}",
+                _build_daemon_engagement_list,
             )
-            time_list_projection(
-                "engagements-daemon",
-                projection_started,
-                detail=f"engagements={len(result.engagements)}",
-            )
-            return result
         # Fixed-key TTL cache: engagement summaries refresh at most every
         # max_age_seconds even while an active run continuously appends events.
         # A mutation-versioned key made every poll rebuild all 14 summaries
@@ -670,6 +677,7 @@ def register_engagement_misc_routes(
     def create_engagement(request: Request, body: EngagementCreateRequest) -> EngagementResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
         engagements_view_cache.invalidate()
+        daemon_engagements_view_cache.invalidate()
         conversations_view_cache.invalidate()
         missions_view_cache.invalidate()
         record = active_store.create_engagement(body, owner_user_id=owner)
@@ -738,6 +746,7 @@ def register_engagement_misc_routes(
         if not title.strip():
             raise ContractViolation("engagement title must not be empty")
         engagements_view_cache.invalidate()
+        daemon_engagements_view_cache.invalidate()
         missions_view_cache.invalidate()
         record, _event = active_store.rename_engagement(
             engagement_id,
@@ -758,6 +767,7 @@ def register_engagement_misc_routes(
         reason: str = Query(default="delete engagement from Web UI", max_length=800),
     ) -> EngagementDeleteResponse:
         engagements_view_cache.invalidate()
+        daemon_engagements_view_cache.invalidate()
         conversations_view_cache.invalidate()
         missions_view_cache.invalidate()
         active_store.get_engagement(engagement_id)
