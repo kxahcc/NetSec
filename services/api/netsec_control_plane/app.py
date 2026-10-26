@@ -10410,13 +10410,22 @@ def _sync_host_stage_run_agent_after_graph(
         # An active lease means a worker currently owns the run agent;
         # a released lease (report done) must not block re-arming it.
         return None
-    input_evidence_context = _input_evidence_context_from_refs(
-        engagement_id,
-        _host_stage_recorded_evidence_ids(
+    stable_input_evidence_ids = (
+        tuple(
+            str(item).strip()
+            for item in (run_agent.metadata.get("input_evidence_refs") or ())
+            if str(item).strip()
+        )
+        if run_agent.metadata.get("input_evidence_refs")
+        else _host_stage_recorded_evidence_ids(
             engagement_id=engagement_id,
             active_store=active_store,
             run_id=run_id,
-        ),
+        )
+    )
+    input_evidence_context = _input_evidence_context_from_refs(
+        engagement_id,
+        stable_input_evidence_ids,
         active_store=active_store,
     )
     target_status = (
