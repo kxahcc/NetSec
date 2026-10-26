@@ -9699,6 +9699,7 @@ def test_proof_node_refutation_requires_bound_evidence() -> None:
     )
     assert bare["status"] == "deferred"
     assert bare["blocker"] == "proof_channel_coverage_incomplete"
+    assert bare["failure_attribution"]["category"] == "structured_output_invalid"
     assert any("xss" in item for item in bare["failure_attribution"]["unverdict_channels"])
 
     # A proof that only names a *class* no longer closes a channel: the deleted
@@ -9725,6 +9726,7 @@ def test_proof_node_refutation_requires_bound_evidence() -> None:
         task=task,
     )
     assert class_only["status"] == "deferred"
+    assert class_only["failure_attribution"]["category"] == "structured_output_invalid"
     assert any(
         "sqli" in item for item in class_only["failure_attribution"]["unverdict_channels"]
     )

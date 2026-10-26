@@ -56,6 +56,35 @@ def test_the_retry_plan_echoes_the_rejected_response_and_the_gap() -> None:
     assert "node_output_contract.accepted_shapes" in plan["correction"]
 
 
+def test_channel_coverage_retry_names_exact_channel_ids() -> None:
+    normalized = {
+        "status": "deferred",
+        "summary": "L3 coverage incomplete",
+        "failure_attribution": {
+            "category": "structured_output_invalid",
+            "blockers": ["l3_channel_coverage_incomplete"],
+            "unverdict_channels": [
+                "obligation:web:login:interface",
+                "obligation:web:login:weak-auth",
+            ],
+        },
+    }
+    plan = _contract_retry_plan(
+        normalized,
+        {},
+        envelope={"response_language": "en-US"},
+        turn_index=1,
+        config=_Config(),
+    )
+
+    assert plan is not None
+    assert "obligation:web:login:interface" in plan["correction"]
+    assert "obligation:web:login:weak-auth" in plan["correction"]
+    assert "evidence_judgements[].channel_id" in plan["correction"]
+    assert "do not use finding_id" in plan["correction"]
+    assert plan["repair_only"] is False
+
+
 def test_the_excerpt_is_bounded_and_names_the_keys_first() -> None:
     excerpt = _contract_previous_response_excerpt(
         {**{f"k{i}": "v" for i in range(40)}, "summary": "x" * 5000}

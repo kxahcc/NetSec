@@ -6235,6 +6235,10 @@ def _contract_retry_plan(
         return None
     attempt = previous_attempts + 1
     blockers = blockers_now
+    coverage_channels = tuple(
+        _strings(failure_attribution.get("unverdict_channels"))[:10]
+    )
+    coverage_channel_list = ", ".join(coverage_channels)
     missing_hint = ", ".join(blockers) if blockers else str(
         failure_attribution.get("category") or "the required output contract"
     )
@@ -6355,6 +6359,15 @@ def _contract_retry_plan(
         "previous_response_excerpt": previous_excerpt,
         "correction": (
             (
+                "Your previous response left these registered channels without an exact verdict: "
+                f"{coverage_channel_list}. Copy each channel_id verbatim into "
+                "evidence_judgements[].channel_id (or channel_verdicts[].channel_id); do not use "
+                "finding_id, a category suffix, or a candidate label as the channel identity. "
+                "Bind every accepted verdict to an exact evidence_ref and keep self_review."
+            )
+            if coverage_channels
+            else (
+            (
                 "Your previous L2 response left these handed-off channels without a work order: "
                 f"{l2_missing_list}. Emit one work_orders row for each missing channel, set "
                 "channel_finding_id to the exact finding_id shown here, and copy each row id into "
@@ -6435,6 +6448,7 @@ def _contract_retry_plan(
                 f"Your previous response was rejected: {missing_hint}. Re-read "
                 "node_output_contract.accepted_shapes in this prompt and emit exactly those keys; "
                 "do not restate the summary instead of the contract."
+            )
             )
             )
             )

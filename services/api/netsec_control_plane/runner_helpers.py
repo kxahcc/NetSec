@@ -5960,7 +5960,7 @@ def _normalize_node_contract(
                 )
                 state.failure_attribution = {
                     **state.failure_attribution,
-                    "category": state.failure_attribution.get("category") or "coverage_incomplete",
+                    "category": "structured_output_invalid",
                     "blockers": _dedupe_strings(
                         (*_strings(state.failure_attribution.get("blockers")), "proof_channel_coverage_incomplete")
                     ),
@@ -5988,7 +5988,7 @@ def _normalize_node_contract(
             )
             state.failure_attribution = {
                 **state.failure_attribution,
-                "category": state.failure_attribution.get("category") or "coverage_incomplete",
+                "category": "structured_output_invalid",
                 "blockers": _dedupe_strings(
                     (*_strings(state.failure_attribution.get("blockers")), "l3_channel_coverage_incomplete")
                 ),
