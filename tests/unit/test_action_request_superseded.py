@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_v2_contracts import ActionRequest, ActionRequestStatus, AgentEvent  # noqa: E402
 from netsec_control_plane.missions import action_requests_from_events  # noqa: E402
+from netsec_control_plane.app_helpers import _duplicate_host_action_request_ids  # noqa: E402
 
 
 def _request() -> ActionRequest:
@@ -56,3 +57,26 @@ def test_superseded_action_request_is_not_an_operator_rejection() -> None:
     assert projected[0].decided_by is None
     assert projected[0].decided_at is None
     assert "high-risk gate" in (projected[0].decision_reason or "")
+
+
+def test_only_older_pending_duplicates_are_superseded() -> None:
+    current = _request()
+    old_pending = current.model_copy(
+        update={"action_request_id": "action-old-pending", "status": ActionRequestStatus.WAITING_USER}
+    )
+    old_completed = current.model_copy(
+        update={"action_request_id": "action-old-completed", "status": ActionRequestStatus.COMPLETED}
+    )
+    other_gate = current.model_copy(
+        update={
+            "action_request_id": "action-other-gate",
+            "gate_type": "high_risk_action",
+            "status": ActionRequestStatus.WAITING_USER,
+        }
+    )
+
+    assert _duplicate_host_action_request_ids(
+        (current, old_pending, old_completed, other_gate),
+        action_request=current,
+        host_run_id="host-1",
+    ) == ("action-old-pending",)

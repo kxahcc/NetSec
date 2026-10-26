@@ -436,6 +436,7 @@ from .app_helpers import (
     _dicts_from_any,
     _distill_evidence_learned_pass,
     _downgrade_action_parts,
+_duplicate_host_action_request_ids,
     _engagement_claim_lock,
     _engagement_skill_selection,
     _first_langgraph_interrupt_payload,
@@ -19496,16 +19497,54 @@ def _run_host_stage_framework(
                     checkpoint_id=checkpoint_id,
                     graph_thread_id=graph_thread_id,
                 )
-                action_event = runtime.active_store.append_event(
-                    engagement_id,
-                    event_type="action_request.created",
-                    actor="agent_runtime",
-                    run_id=run_id,
-                    mission_id=current_state.mission_id,
-                    conversation_id=current_state.conversation_id,
-                    graph_run_id=current_state.graph_run_id,
-                    payload={"action_request": action_request.model_dump(mode="json")},
+                projection = current_mission_projection(engagement_id, runtime=runtime)
+                existing_request = next(
+                    (
+                        item
+                        for item in projection.action_requests
+                        if item.action_request_id == action_request.action_request_id
+                    ),
+                    None,
                 )
+                superseded_events = []
+                for old_request_id in _duplicate_host_action_request_ids(
+                    projection.action_requests,
+                    action_request=action_request,
+                    host_run_id=run_id,
+                ):
+                    superseded_events.append(
+                        runtime.active_store.append_event(
+                            engagement_id,
+                            event_type="action_request.superseded",
+                            actor="agent_runtime",
+                            run_id=run_id,
+                            mission_id=current_state.mission_id,
+                            conversation_id=current_state.conversation_id,
+                            graph_run_id=current_state.graph_run_id,
+                            payload={
+                                "action_request_id": old_request_id,
+                                "reason": "Superseded by the newest interrupt for this Host gate.",
+                            },
+                        )
+                    )
+                if (
+                    existing_request is not None
+                    and existing_request.status
+                    in {ActionRequestStatus.PROPOSED, ActionRequestStatus.WAITING_USER}
+                ):
+                    action_request = existing_request
+                    action_event = None
+                else:
+                    action_event = runtime.active_store.append_event(
+                        engagement_id,
+                        event_type="action_request.created",
+                        actor="agent_runtime",
+                        run_id=run_id,
+                        mission_id=current_state.mission_id,
+                        conversation_id=current_state.conversation_id,
+                        graph_run_id=current_state.graph_run_id,
+                        payload={"action_request": action_request.model_dump(mode="json")},
+                    )
                 gate_task = _host_stage_runtime_task_for_node(
                     engagement_id,
                     run_id,
@@ -19537,7 +19576,9 @@ def _run_host_stage_framework(
                         },
                     )
                 execution_events.extend(
-                    event for event in (action_event, gate_task_event) if event is not None
+                    event
+                    for event in (*superseded_events, action_event, gate_task_event)
+                    if event is not None
                 )
                 execution_records.append(
                     HostStageNodeExecutionRecord(

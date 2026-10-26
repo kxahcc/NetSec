@@ -11502,6 +11502,31 @@ def _find_reusable_action_request(
             return action_request
     return None
 
+
+def _duplicate_host_action_request_ids(
+    requests: tuple[ActionRequest, ...],
+    *,
+    action_request: ActionRequest,
+    host_run_id: str,
+) -> tuple[str, ...]:
+    """Older pending Host gate requests made obsolete by this interrupt."""
+
+    return tuple(
+        item.action_request_id
+        for item in requests
+        if item.action_request_id != action_request.action_request_id
+        and item.graph_run_id == action_request.graph_run_id
+        and item.conversation_id == action_request.conversation_id
+        and item.host_run_id == host_run_id
+        and item.gate_type == action_request.gate_type
+        and item.status
+        in {
+            ActionRequestStatus.PROPOSED,
+            ActionRequestStatus.WAITING_USER,
+            ActionRequestStatus.FAILED,
+        }
+    )
+
 def _asset_target_binding(asset: Asset) -> TargetBinding:
     value = asset.value
     asset_type = asset.asset_type.value
