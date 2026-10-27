@@ -22,6 +22,7 @@ from .agent_worker_runner import (
 )
 from .agent_runtime_config import load_agent_runtime_limits
 from .agent_interrupts import signal_agent_task_interrupt
+from .runner_helpers import is_persistent_run_agent
 from .worker_pool_runner import UrlLibJsonHttpClient
 
 
@@ -2038,13 +2039,14 @@ class AgentWorkerDaemon:
             if not task_id:
                 continue
             metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-            # A persistent Host run-agent is a durable identity, not a generic
+            # A persistent run-agent is a durable identity, not a generic
             # worker row. Minting a retry successor creates a second runnable
-            # identity for the same host_run_id; the claim path then has to guess
-            # which row owns execution. The worker already performs in-place
-            # contract retries, and the Host graph re-arms this same task after
+            # identity for the same logical node; the claim path then has to
+            # guess which row owns execution and the successor starts with a
+            # cold provider cache. The worker already performs in-place
+            # contract retries, and the graph re-arms this same task after
             # repair/reflection. Do not branch it here.
-            if bool(metadata.get("host_stage_run_agent")) and str(task.get("host_run_id") or "").strip():
+            if is_persistent_run_agent(task):
                 continue
             blockers = tuple(
                 str(item).strip().lower()

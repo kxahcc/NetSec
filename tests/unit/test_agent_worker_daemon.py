@@ -440,6 +440,31 @@ def test_daemon_does_not_branch_a_persistent_host_run_agent() -> None:
     assert client.posts == []
 
 
+def test_daemon_does_not_branch_a_persistent_service_handler_task() -> None:
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000"))
+    client = _RecordingClient()
+    daemon._auto_retry_repairable_tasks(
+        client,
+        engagement_id="eng-stage1",
+        tasks=[
+            {
+                "task_id": "operator.web_asset_intelligence.web_surface.agent",
+                "status": "deferred",
+                "attempt": 1,
+                "blockers": ("web_surface_contract_missing",),
+                "metadata": {
+                    "source": "agent_framework_service_handler",
+                    "repair_actions": ("emit_structured_surface_contract",),
+                },
+            }
+        ],
+    )
+
+    assert client.posts == []
+
+
 def test_paused_pool_reaps_dead_worker_leases_without_claiming() -> None:
     from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 
