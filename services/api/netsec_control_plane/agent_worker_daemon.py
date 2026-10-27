@@ -4005,7 +4005,10 @@ def _is_closure_task(task: dict[str, Any]) -> bool:
     }:
         return True
     if bool(metadata.get("host_stage_run_agent")):
-        return False
+        return bool(
+            metadata.get("node_budget_recovery")
+            and str(metadata.get("host_stage_node") or "").strip()
+        )
     if bool(str(metadata.get("host_stage_node") or "").strip()):
         # Host stage nodes that are part of the closure (evidence judge and
         # report recovery) are allowed; proof-loop nodes are not.

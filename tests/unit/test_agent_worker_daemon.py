@@ -11,6 +11,7 @@ from netsec_control_plane.agent_worker_daemon import (
     AgentWorkerDaemon,
     AgentWorkerDaemonConfig,
     _engagement_row_needs_polling,
+    _is_closure_task,
 )
 
 
@@ -39,6 +40,22 @@ def test_engagement_in_flight_worker_is_detected_for_runs_and_lanes() -> None:
 
     lane_future.set_result(None)
     assert daemon._engagement_has_in_flight_worker("eng-live") is False
+
+
+def test_explicit_run_agent_recovery_is_closure_work() -> None:
+    task = {
+        "task_id": "run-agent",
+        "status": "ready",
+        "worker_kind": "host_pentest",
+        "metadata": {
+            "host_stage_run_agent": True,
+            "host_stage_node": "host_evidence_judge",
+        },
+    }
+
+    assert _is_closure_task(task) is False
+    task["metadata"]["node_budget_recovery"] = True
+    assert _is_closure_task(task) is True
 
 
 def test_ready_host_run_agent_is_synced_once_before_claim() -> None:
