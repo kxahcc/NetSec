@@ -8794,6 +8794,40 @@ def _host_stage_obligations_for_target(
     return tuple(dict.fromkeys(pairs))[:limit]
 
 
+def _host_stage_declared_candidate_records(
+    events: tuple[Any, ...],
+    run_id: str,
+) -> list[dict[str, Any]]:
+    """Model-declared candidate facts for later proof nodes."""
+
+    records: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    allowed_run_ids = {None, "", run_id}
+    for event in events:
+        if event.run_id not in allowed_run_ids:
+            continue
+        if str(event.event_type or "") != "agent_runtime.tool_loop_turn_recorded":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        declared = metadata.get("declared_claim_objects")
+        if not isinstance(declared, list):
+            continue
+        for raw in declared:
+            if not isinstance(raw, dict):
+                continue
+            ref = str(raw.get("id") or raw.get("ref") or "").strip()
+            if not ref or ref in seen:
+                continue
+            if not any(str(raw.get(key) or "").strip() for key in ("class", "category", "vulnerability_type")):
+                continue
+            if not any(str(raw.get(key) or "").strip() for key in ("endpoint", "url", "target")):
+                continue
+            seen.add(ref)
+            records.append(dict(raw))
+    return records
+
+
 def _host_stage_agent_execution_envelope(
     *,
     node: Any,
@@ -8822,7 +8856,12 @@ def _host_stage_agent_execution_envelope(
         proof_candidates = [
             {
                 "proof_ref": str((row.get("proof_refs") or [""])[0] or ""),
+                "channel_id": str(row.get("finding_id") or row.get("channel_ref") or ""),
+                "candidate_ref": str(row.get("candidate_ref") or ""),
                 "category": str(row.get("category") or ""),
+                "endpoint": str(row.get("target") or ""),
+                "parameter": str(row.get("param") or ""),
+                "method": str(row.get("method") or ""),
                 "channel": str(row.get("channel") or ""),
                 "evidence_refs": list(row.get("evidence_refs") or ())[:12],
                 "summary": str(row.get("summary") or "")[:600],
@@ -8847,6 +8886,14 @@ def _host_stage_agent_execution_envelope(
             )
             task_metadata.update(input_evidence_context)
     proof_loop_nodes = {"command_primitive_verification", "l4_control_validation", "l5_impact_validation"}
+    candidate_context_nodes = {"poc_strategy_selection", *proof_loop_nodes}
+    if str(getattr(node, "node_id", "") or "") in candidate_context_nodes and active_store is not None:
+        candidate_records = _host_stage_declared_candidate_records(
+            tuple(active_store.list_events(state.engagement_id)),
+            state.host_run_id,
+        )[:16]
+        if candidate_records:
+            task_metadata.setdefault("proof_candidates", candidate_records)
     if str(getattr(node, "node_id", "") or "") in proof_loop_nodes:
         state = state.model_copy(
             update={"attack_channels": _host_stage_proof_evidence_channels(state)}

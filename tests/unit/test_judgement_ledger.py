@@ -341,15 +341,18 @@ def test_an_accepted_observation_cannot_be_promoted_by_the_rows_own_class() -> N
     assert reporting._host_finding_verification(row) == (True, "")
 
 
-def test_report_row_legacy_path_is_unchanged() -> None:
+def test_unjudged_legacy_rows_need_a_stable_identity() -> None:
 
     unjudged = _turn(ref_id="l4/control/proof-2", evidence_ref="ev_unjudged")
     legacy_rows = reporting._host_validation_findings((unjudged,), ())
     assert legacy_rows
     assert legacy_rows[0]["ledger_status"] == "", "no judgement means the ledger has no verdict"
-    # The name-based path still confirms for now, which is exactly why the
-    # report counts these rows: the counter must reach zero before it is deleted.
-    assert reporting._host_finding_verification(legacy_rows[0]) == (True, "")
+    # A proof name alone is no longer a publishable finding identity.  The
+    # producer must bind class, endpoint, method, parameter, and evidence.
+    assert reporting._host_finding_verification(legacy_rows[0]) == (
+        False,
+        "finding_identity_unbound",
+    )
 
 
 def test_ledger_summary_reports_counts_and_missing_reasons() -> None:

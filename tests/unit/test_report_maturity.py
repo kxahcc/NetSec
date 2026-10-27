@@ -604,11 +604,23 @@ def test_confirmed_finding_without_evidence_is_downgraded() -> None:
     assert row["downgrade_reason"] == "confirmed_without_evidence_ref"
     assert "降级" in row["downgrade_reason_label"]
 
-    shallow = {**claimed, "evidence_refs": ["ev_tool_1"], "proof_refs": ["l3/candidate-1"]}
+    shallow = {
+        **claimed,
+        "evidence_refs": ["ev_tool_1"],
+        "proof_refs": ["l3/candidate-1"],
+        "param": "message",
+        "method": "POST",
+    }
     verified, reason = _host_finding_verification(shallow)
     assert (verified, reason) == (False, "evidence_level_below_confirmation")
 
-    backed = {**claimed, "evidence_refs": ["ev_tool_1"], "proof_refs": ["l5/impact-1"]}
+    backed = {
+        **claimed,
+        "evidence_refs": ["ev_tool_1"],
+        "proof_refs": ["l5/impact-1"],
+        "param": "message",
+        "method": "POST",
+    }
     verified, reason = _host_finding_verification(backed)
     assert (verified, reason) == (True, "")
     assert _host_finding_row(backed, "zh-CN")["verified"] is True

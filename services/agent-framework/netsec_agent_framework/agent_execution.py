@@ -1791,19 +1791,55 @@ def _expected_outputs(node_id: str) -> tuple[AgentExecutionOutputContract, ...]:
             AgentExecutionOutputContract(key="attack_work_orders", refs_field="work_order_refs", description="Stateful test branches that prevent skipped lifecycle steps.", required=True),
         ),
         "l3_safe_validation": (
-            AgentExecutionOutputContract(key="l3_candidates", refs_field="evidence_refs", description="Non-destructive validation evidence or explicit negative evidence.", required=True, evidence_level="l3_candidate"),
+            AgentExecutionOutputContract(
+                key="l3_candidates",
+                refs_field="l3_candidate_refs",
+                description=(
+                    "Validated candidate refs as objects: id, channel_ref, class, endpoint/url, "
+                    "method, parameter (empty for endpoint-level findings), and evidence_ref."
+                ),
+                required=True,
+                evidence_level="l3_candidate",
+            ),
         ),
         "poc_strategy_selection": (
             AgentExecutionOutputContract(key="poc_strategy", refs_field="poc_strategy_refs", description="Selected PoC/tool/helper strategy with evidence standard and rollback/fork notes.", required=True),
         ),
         "command_primitive_verification": (
-            AgentExecutionOutputContract(key="command_primitive", refs_field="command_primitive_refs", description="Callback/readback/session proof for command execution primitive.", required=True, evidence_level="command_primitive"),
+            AgentExecutionOutputContract(
+                key="command_primitive",
+                refs_field="command_primitive_refs",
+                description=(
+                    "Command primitive proof objects with id, channel_ref/candidate_ref, class, "
+                    "endpoint/url, method, parameter, evidence_ref, proof_type, and note."
+                ),
+                required=True,
+                evidence_level="command_primitive",
+            ),
         ),
         "l4_control_validation": (
-            AgentExecutionOutputContract(key="l4_control", refs_field="l4_control_refs", description="Feedback-capable control proof.", required=True, evidence_level="l4_control"),
+            AgentExecutionOutputContract(
+                key="l4_control",
+                refs_field="l4_control_refs",
+                description=(
+                    "Control proof objects with id, channel_ref/candidate_ref, class, endpoint/url, "
+                    "method, parameter, evidence_ref, proof_type, and note."
+                ),
+                required=True,
+                evidence_level="l4_control",
+            ),
         ),
         "l5_impact_validation": (
-            AgentExecutionOutputContract(key="l5_impact", refs_field="l5_impact_refs", description="Operator-selected before/after impact proof.", required=True, evidence_level="l5_impact"),
+            AgentExecutionOutputContract(
+                key="l5_impact",
+                refs_field="l5_impact_refs",
+                description=(
+                    "Impact proof objects with id, channel_ref/candidate_ref, class, endpoint/url, "
+                    "method, parameter, evidence_ref, proof_type, and note."
+                ),
+                required=True,
+                evidence_level="l5_impact",
+            ),
         ),
         "host_evidence_judge": (
             AgentExecutionOutputContract(key="evidence_judgements", refs_field="evidence_refs", description="Strict level judgement and repair route.", required=True),

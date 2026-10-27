@@ -5181,6 +5181,17 @@ def test_agent_worker_recorded_replay_advances_host_l2_progress(tmp_path: Path) 
                 "summary": "Recorded Host L3 safely validated an admin-interface vulnerability candidate.",
                 "next_action": "Ask Evidence Judge to preserve the L3 candidate as pre-exploit evidence.",
                 "l3_candidate_refs": ["candidate:host-l3-replay-admin-panel"],
+                "l3_candidates": [
+                    {
+                        "id": "candidate:host-l3-replay-admin-panel",
+                        "channel_ref": "channel:admin-interface",
+                        "class": "access_control",
+                        "url": "https://target.test/admin",
+                        "method": "GET",
+                        "parameter": "",
+                        "evidence_ref": f"ev-{engagement_id}-web-1",
+                    }
+                ],
                 "evidence_ref_ids": [f"ev-{engagement_id}-web-1"],
                 "evidence_judgements": [
                     {
@@ -5232,6 +5243,12 @@ def test_agent_worker_recorded_replay_advances_host_l2_progress(tmp_path: Path) 
                 "command_primitives": [
                     {
                         "id": "command_primitive:host-command-replay-readback",
+                        "channel_ref": "channel:command-input",
+                        "class": "command_injection",
+                        "url": "https://target.test/exec",
+                        "method": "POST",
+                        "parameter": "cmd",
+                        "evidence_ref": f"ev-{engagement_id}-command-1",
                         "proof_type": "readback",
                         "command": "id",
                         "summary": "Target-side command output was read back through the approved channel.",
@@ -5264,6 +5281,12 @@ def test_agent_worker_recorded_replay_advances_host_l2_progress(tmp_path: Path) 
                 "control_validations": [
                     {
                         "id": "l4_control:host-l4-replay-feedback",
+                        "channel_ref": "channel:command-input",
+                        "class": "command_injection",
+                        "url": "https://target.test/exec",
+                        "method": "POST",
+                        "parameter": "cmd",
+                        "evidence_ref": f"ev-{engagement_id}-l4-1",
                         "control_channel": "session_readback",
                         "summary": "Operator-approved feedback command produced target-bound response.",
                     }
@@ -5295,6 +5318,12 @@ def test_agent_worker_recorded_replay_advances_host_l2_progress(tmp_path: Path) 
                 "impact_validations": [
                     {
                         "id": "l5_impact:host-l5-replay-before-after",
+                        "channel_ref": "channel:command-input",
+                        "class": "command_injection",
+                        "url": "https://target.test/exec",
+                        "method": "POST",
+                        "parameter": "cmd",
+                        "evidence_ref": f"ev-{engagement_id}-l5-1",
                         "impact_type": "bounded_file_write_readback",
                         "summary": "Before/after evidence proved bounded impact inside the approved lab objective.",
                     }
@@ -9775,6 +9804,17 @@ def test_proof_node_refutation_requires_bound_evidence() -> None:
             "status": "completed",
             "summary": "sqli proven, xss refuted",
             "l4_control_refs": ["l4_control:sqli"],
+            "control_validations": [
+                {
+                    "id": "l4_control:sqli",
+                    "channel_ref": "candidate.sqli.1",
+                    "class": "sqli",
+                    "url": "https://app.example.test/search?q=test",
+                    "method": "GET",
+                    "parameter": "q",
+                    "evidence_ref": "ev:sqli-feedback",
+                }
+            ],
             "evidence_ref_ids": ["ev:sqli-feedback"],
             "refuted_refs": ["candidate.xss.1"],
         },
@@ -9826,6 +9866,11 @@ def test_proof_node_refutation_requires_bound_evidence() -> None:
             "control_validations": [
                 {
                     "id": "l4_control:sqli",
+                        "channel_ref": "candidate.sqli.1",
+                        "class": "sqli",
+                        "url": "https://app.example.test/search?q=test",
+                        "method": "GET",
+                        "parameter": "q",
                     "channel_finding_id": "candidate.sqli.1",
                     "evidence_ref": "ev:sqli-feedback",
                 }

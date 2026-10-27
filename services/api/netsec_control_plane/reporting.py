@@ -3251,9 +3251,19 @@ def _host_finding_verification(row: dict[str, Any]) -> tuple[bool, str]:
                 return True, ""
             return False, "observation_not_finding"
         return False, f"ledger_{ledger_status}"
+    if (
+        str(row.get("identity_binding_gap") or "")
+        or not str(row.get("target") or "").strip()
+        or not str(row.get("category") or "").strip()
+        or not str(row.get("method") or "").strip()
+        or "param" not in row
+        or not str(row.get("finding_id") or "").strip()
+    ):
+        return False, "finding_identity_unbound"
+    stage_source = str(row.get("channel") or (row.get("proof_refs") or [""])[0]).lower()
     stage = re.split(
         r"[:/]",
-        str((row.get("proof_refs") or [""])[0]).lower(),
+        stage_source,
         maxsplit=1,
     )[0]
     if (
@@ -3294,6 +3304,10 @@ _DOWNGRADE_REASON_LABELS: dict[str, tuple[str, str]] = {
     "confirmed_without_evidence_ref": (
         "缺少目标绑定的证据引用，已降级为候选",
         "no target-bound evidence_ref; downgraded to candidate",
+    ),
+    "finding_identity_unbound": (
+        "缺少稳定的漏洞身份绑定（类别/端点/方法/参数），已降级为候选",
+        "no stable vulnerability identity binding (class/endpoint/method/parameter); downgraded to candidate",
     ),
     "evidence_level_below_confirmation": (
         "证据等级不足（仅 L3 候选证明），已降级为候选",
@@ -4081,6 +4095,100 @@ def _evidence_url_index(events: tuple[Any, ...]) -> dict[str, str]:
     return index
 
 
+def _proof_record_index(events: tuple[Any, ...]) -> dict[str, dict[str, Any]]:
+    """Index model-declared proof objects by the ref id they name."""
+
+    records: dict[str, dict[str, Any]] = {}
+    for event in events:
+        if str(getattr(event, "event_type", "") or "") != "agent_runtime.tool_loop_turn_recorded":
+            continue
+        payload = getattr(event, "payload", None)
+        if not isinstance(payload, Mapping):
+            continue
+        metadata = payload.get("metadata")
+        if not isinstance(metadata, Mapping):
+            continue
+        declared = metadata.get("declared_claim_objects")
+        if not isinstance(declared, list):
+            continue
+        for raw in declared:
+            if not isinstance(raw, Mapping):
+                continue
+            token = str(
+                raw.get("id")
+                or raw.get("ref")
+                or raw.get("claim_id")
+                or raw.get("channel_id")
+                or raw.get("finding_id")
+                or ""
+            ).strip()
+            if not token:
+                continue
+            current = records.setdefault(token, {})
+            for key, value in raw.items():
+                if value is not None or key not in current:
+                    current[key] = value
+    return records
+
+
+def _canonical_vulnerability_identity(row: Mapping[str, Any]) -> str:
+    """The one identity for a vulnerability: unit x method x input x class."""
+
+    endpoint = str(row.get("target") or row.get("endpoint") or row.get("url") or "").strip()
+    category = normalize_class_name(
+        str(row.get("category") or row.get("class") or row.get("vulnerability_class") or "").strip()
+    )
+    if not endpoint or not category:
+        return ""
+    from .obligations import channel_key, obligation_id
+
+    return obligation_id(
+        channel_key(
+            url=endpoint,
+            method=str(row.get("method") or "").strip(),
+            param=str(row.get("param") or row.get("parameter") or "").strip(),
+            location=str(row.get("location") or "").strip(),
+            category=category,
+        )
+    )
+
+
+def _apply_proof_record_to_row(row: dict[str, Any], record: Mapping[str, Any] | None) -> None:
+    """Carry the producer's proof identity fields into the report row."""
+
+    if record is None:
+        row["identity_binding_gap"] = "proof_identity_object_missing"
+        return
+    row["candidate_ref"] = str(
+        record.get("candidate_ref")
+        or record.get("channel_ref")
+        or record.get("channel_finding_id")
+        or record.get("finding_id")
+        or ""
+    ).strip()
+    row["channel_ref"] = str(record.get("channel_id") or record.get("channel_ref") or "").strip()
+    row["category"] = str(
+        record.get("class")
+        or record.get("category")
+        or record.get("vulnerability_type")
+        or row.get("category")
+        or ""
+    ).strip()
+    row["target"] = str(
+        record.get("endpoint")
+        or record.get("url")
+        or record.get("target")
+        or row.get("target")
+        or ""
+    ).strip()
+    row["param"] = str(record.get("parameter") or record.get("param") or row.get("param") or "").strip()
+    row["method"] = str(record.get("method") or row.get("method") or "").strip()
+    row["identity_binding_gap"] = ""
+    record_evidence = str(record.get("evidence_ref") or record.get("evidence_id") or "").strip()
+    if record_evidence and record_evidence.lower() != "none":
+        row["evidence_refs"] = list(dict.fromkeys((*row.get("evidence_refs", ()), record_evidence)))
+
+
 def _host_validation_findings(
     events: tuple[AgentEvent, ...],
     candidate_findings: tuple[Any, ...] = (),
@@ -4095,6 +4203,7 @@ def _host_validation_findings(
     """
     seen_refs: set[str] = set()
     raw: list[dict[str, Any]] = []
+    proof_records = _proof_record_index(events)
     for event in events:
         if event.event_type != "agent_runtime.tool_loop_turn_recorded":
             continue
@@ -4127,36 +4236,63 @@ def _host_validation_findings(
                     "proof_type": proof_type,
                     "note": note,
                     "ref_target": parsed["target"],
-                    "evidence_refs": list(dict.fromkeys((*ref_evidence, *_strings_from_any(payload.get("evidence_ref_ids") or payload.get("evidence_refs"))))),
+                    "evidence_refs": list(
+                        dict.fromkeys(
+                            (
+                                *ref_evidence,
+                                *_strings_from_any(payload.get("evidence_ref_ids")),
+                                *_strings_from_any(payload.get("evidence_refs")),
+                                *_strings_from_any(metadata.get("evidence_ref_ids")),
+                                *_strings_from_any(metadata.get("evidence_refs")),
+                            )
+                        )
+                    ),
                     "artifact_uris": _strings_from_any(payload.get("artifact_uris") or payload.get("tool_result_resource_refs")),
                     "summary": _bounded_sentences(summary, 600),
                     "poc": _host_validation_poc(summary),
                     "repro": _host_validation_repro(summary),
                 }
-                _enrich_host_validation_from_candidates(row, [ref], candidate_findings)
+                _apply_proof_record_to_row(row, proof_records.get(ref))
+                _enrich_host_validation_from_candidates(
+                    row,
+                    [
+                        str(row.get("candidate_ref") or ""),
+                        str(row.get("channel_ref") or ""),
+                        ref,
+                    ],
+                    candidate_findings,
+                )
                 raw.append(row)
 
     grouped: dict[str, dict[str, Any]] = {}
     order: list[str] = []
     for row in raw:
-        finding_id = str(row.get("finding_id") or "").strip()
+        identity = _canonical_vulnerability_identity(row)
+        finding_id = identity or str(row.get("finding_id") or "").strip()
         ref_label = _ref_human_label(str((row.get("proof_refs") or [""])[0]))
-        key = finding_id or ref_label
+        key = identity or finding_id or ref_label
         if not key:
             continue
         if key not in grouped:
             order.append(key)
-            title = str(row.get("title") or "").strip() or ref_label
-            category = str(row.get("category") or "").strip() or _derive_host_finding_category(ref_label, str(row.get("summary") or ""))
+            title = (
+                str(row.get("title") or "").strip()
+                or _bounded_sentences(str(row.get("summary") or ""), 160)
+                or ref_label
+            )
+            category = str(row.get("category") or "").strip()
             grouped[key] = {
                 "task_id": str(row.get("task_id") or ""),
                 "status": "completed",
                 "channel": str(row.get("channel") or ""),
                 "finding_id": finding_id,
+                "candidate_ref": str(row.get("candidate_ref") or ""),
+                "channel_ref": str(row.get("channel_ref") or ""),
+                "identity_binding_gap": str(row.get("identity_binding_gap") or ""),
                 "title": title,
                 "category": category,
                 "cwe": str(row.get("cwe") or ""),
-                "risk_level": str(row.get("risk_level") or _derive_host_finding_risk(str(row.get("channel") or ""), category)),
+                "risk_level": str(row.get("risk_level") or ""),
                 "target": str(row.get("target") or ""),
                 "param": str(row.get("param") or ""),
                 "method": str(row.get("method") or ""),
@@ -4173,6 +4309,12 @@ def _host_validation_findings(
         else:
             item = grouped[key]
             item["proof_refs"].extend(row.get("proof_refs") or ())
+            for field in ("candidate_ref", "channel_ref", "target", "param", "method", "category", "cwe", "risk_level", "title"):
+                value = str(row.get(field) or "").strip()
+                if value and not str(item.get(field) or "").strip():
+                    item[field] = value
+            if not item.get("identity_binding_gap"):
+                item["identity_binding_gap"] = str(row.get("identity_binding_gap") or "")
             if str(row.get("proof_type") or "").strip() and str(row.get("proof_type") or "") not in item["proof_types"]:
                 item["proof_types"].append(str(row.get("proof_type") or ""))
             if str(row.get("note") or "").strip() and str(row.get("note") or "") not in item["notes"]:
@@ -4221,6 +4363,9 @@ def _host_validation_findings(
                 "status": "completed",
                 "channel": item["channel"],
                 "finding_id": item["finding_id"],
+                "candidate_ref": item.get("candidate_ref", ""),
+                "channel_ref": item.get("channel_ref", ""),
+                "identity_binding_gap": item.get("identity_binding_gap", ""),
                 "title": item["title"],
                 "category": item["category"],
                 "cwe": item["cwe"],
@@ -4327,17 +4472,40 @@ def _attach_ledger_records(
         record = None
         for ref in row.get("evidence_refs") or ():
             candidate = ledger.record_for_evidence(str(ref))
-            # An observation record is not a vulnerability verdict. Matching
-            # proof-level rows to unrelated observation claims made every L4/L5
-            # proof read as ``needs_evidence`` even though the row carried the
-            # model's proof reference and target-bound evidence.
-            if candidate is None or candidate.claim_kind != LEDGER_KIND_FINDING:
+            if candidate is None:
                 continue
-            if record is None or candidate.accepted:
+            # Prefer a finding verdict when one row cites both record kinds, but
+            # keep an observation-only record so the report can state why the
+            # proof is not a vulnerability finding.
+            if record is None or (
+                candidate.claim_kind == LEDGER_KIND_FINDING
+                and record.claim_kind != LEDGER_KIND_FINDING
+            ):
                 record = candidate
+            elif candidate.accepted and record.claim_kind == candidate.claim_kind:
+                record = candidate
+        enriched_target = str(row.get("target") or "").strip()
+        enriched_category = str(row.get("category") or "").strip()
+        enriched_method = str(row.get("method") or "").strip()
+        enriched_param = str(row.get("param") or "").strip()
+        if record is not None:
+            enriched_target = enriched_target or str(record.target or "").strip()
+            enriched_category = enriched_category or str(record.claim_class or "").strip()
+            from .obligations import key_from_obligation_id
+
+            obligation_key = key_from_obligation_id(record.claim_id)
+            if obligation_key is not None:
+                enriched_target = enriched_target or str(obligation_key.unit_id or "").strip()
+                enriched_category = enriched_category or str(obligation_key.claim_class or "").strip()
+                enriched_method = enriched_method or str(obligation_key.method or "").strip()
+                enriched_param = enriched_param or str(obligation_key.name or "").strip()
         attached.append(
             {
                 **row,
+                "target": enriched_target,
+                "category": enriched_category,
+                "method": enriched_method,
+                "param": enriched_param,
                 "ledger_claim_id": record.claim_id if record is not None else "",
                 "ledger_claim_kind": record.claim_kind if record is not None else "",
                 "ledger_status": record.status if record is not None else "",
@@ -4579,12 +4747,16 @@ def _enrich_host_validation_from_candidates(
 ) -> None:
     matched = None
     for ref in refs:
+        if not ref:
+            continue
         candidate = next(
             (
                 item
                 for item in candidate_findings
-                if str(getattr(item, "finding_id", "") or "") in ref
-                or str(getattr(item, "title", "") or "") in ref
+                if (
+                    candidate_id := str(getattr(item, "finding_id", "") or "")
+                )
+                and (ref == candidate_id or ref.endswith(":" + candidate_id))
             ),
             None,
         )
@@ -4593,8 +4765,10 @@ def _enrich_host_validation_from_candidates(
             break
     if matched is not None:
         row["finding_id"] = str(getattr(matched, "finding_id", "") or "")
-        row["title"] = str(getattr(matched, "title", "") or "")
-        row["category"] = str(getattr(matched, "category", "") or "")
+        if not str(row.get("title") or "").strip():
+            row["title"] = str(getattr(matched, "title", "") or "")
+        if not str(row.get("category") or "").strip():
+            row["category"] = str(getattr(matched, "category", "") or "")
         # The candidate supplies the *unit*, never the content: the row keeps the
         # CWE and the rating its own producer stated, and only takes the matched
         # candidate's value when the row has none.  Overwriting it here is how a
@@ -4605,22 +4779,23 @@ def _enrich_host_validation_from_candidates(
             row["risk_level"], row["risk_basis"] = _risk_level_for_finding(
                 getattr(matched, "category", ""), getattr(matched, "severity_signal", "")
             )
-        row["target"] = str(getattr(matched, "url", "") or "")
-        row["param"] = str(getattr(matched, "param", "") or "")
-        row["method"] = str(getattr(matched, "method", "") or "")
+        if not str(row.get("target") or "").strip():
+            row["target"] = str(getattr(matched, "url", "") or "")
+        if not str(row.get("param") or "").strip():
+            row["param"] = str(getattr(matched, "param", "") or "")
+        if not str(row.get("method") or "").strip():
+            row["method"] = str(getattr(matched, "method", "") or "")
     else:
-        row["finding_id"] = refs[0] if refs else ""
-        row["title"] = _ref_human_label(refs[0]) if refs else ""
-        row["category"] = ""
+        if not str(row.get("finding_id") or "").strip():
+            row["finding_id"] = refs[0] if refs else ""
+        if not str(row.get("title") or "").strip():
+            row["title"] = _ref_human_label(refs[0]) if refs else ""
         row["cwe"] = ""
         # No rating is stated anywhere for this row.  It used to be invented from
         # the proof reference's name ("l5_impact" -> medium), which published a
         # platform rating as if the model had given one; unstated is the honest
         # value, and the report says so.
         row["risk_level"] = str(row.get("risk_level") or "")
-        row["target"] = ""
-        row["param"] = ""
-        row["method"] = ""
 
 
 def _judgement_section(scope: Any, events: tuple[AgentEvent, ...]) -> ReportSection:
@@ -4899,9 +5074,16 @@ def _collect_contract_defaults(
 
 
 def _strings_from_any(value: Any) -> tuple[str, ...]:
+    if value is None:
+        return ()
     if isinstance(value, (list, tuple)):
-        return tuple(str(item).strip() for item in value if str(item).strip())
-    return (str(value).strip(),) if str(value).strip() else ()
+        return tuple(
+            str(item).strip()
+            for item in value
+            if str(item).strip() and str(item).strip().lower() != "none"
+        )
+    text = str(value).strip()
+    return (text,) if text and text.lower() != "none" else ()
 
 
 def _compact_text(value: str, limit: int) -> str:

@@ -1530,9 +1530,11 @@ def _node_output_contract_node_variant(
             **(
                 {
                     "proof_candidate_boundary": (
-                        "For every proof_candidates row, emit one evidence_judgement. Copy one exact "
-                        "evidence_ref from that row, state the vulnerability class, choose "
-                        "accepted/needs_evidence/refuted/inconclusive, and provide self_review. "
+                        "For every proof_candidates row, emit one evidence_judgement. Copy channel_id "
+                        "verbatim as the claim identity, copy one exact evidence_ref from that row, "
+                        "state the vulnerability class, choose accepted/needs_evidence/refuted/"
+                        "inconclusive, and provide self_review. Use the same channel_id for every "
+                        "evidence level of the same vulnerability. "
                         "A proof row without an exact evidence_ref or class is needs_evidence, not accepted."
                     )
                 }
@@ -5597,6 +5599,131 @@ def _normalize_worker_kind_contract(
             )
 
 
+_PROOF_IDENTITY_NODE_ROWS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "l3_safe_validation": (
+        "l3_candidate_refs",
+        ("l3_candidates", "candidates", "validation_results", "candidate_findings"),
+    ),
+    "command_primitive_verification": (
+        "command_primitive_refs",
+        ("command_primitives", "command_primitive_proofs", "rce_proofs"),
+    ),
+    "l4_control_validation": (
+        "l4_control_refs",
+        ("control_validations", "l4_controls", "feedback_control_proofs"),
+    ),
+    "l5_impact_validation": (
+        "l5_impact_refs",
+        ("impact_validations", "l5_impacts", "impact_proofs"),
+    ),
+}
+
+
+def _proof_identity_contract_rows(
+    parsed: dict[str, Any],
+    *,
+    list_keys: tuple[str, ...],
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for key in list_keys:
+        rows.extend(item for item in _dict_tuple(parsed.get(key)) if isinstance(item, dict))
+    observation_updates = parsed.get("observation_updates")
+    if isinstance(observation_updates, dict):
+        for key in list_keys:
+            rows.extend(item for item in _dict_tuple(observation_updates.get(key)) if isinstance(item, dict))
+    return rows
+
+
+def _proof_identity_missing_fields(
+    row: Mapping[str, Any],
+    *,
+    require_channel_ref: bool,
+) -> tuple[str, ...]:
+    missing: list[str] = []
+    if not ref_token(row):
+        missing.append("proof_ref_id")
+    if not any(str(row.get(key) or "").strip() for key in ("class", "category", "type", "vulnerability_type")):
+        missing.append("proof_class")
+    if not any(str(row.get(key) or "").strip() for key in ("endpoint", "url", "target")):
+        missing.append("proof_endpoint")
+    if not str(row.get("method") or "").strip():
+        missing.append("proof_method")
+    if not any(key in row for key in ("parameter", "param")):
+        missing.append("proof_parameter")
+    if not any(
+        str(row.get(key) or "").strip()
+        for key in ("evidence_ref", "evidence_id", "evidence")
+    ):
+        missing.append("proof_evidence_ref")
+    if require_channel_ref and not any(
+        str(row.get(key) or "").strip()
+        for key in ("channel_ref", "candidate_ref", "channel_id", "channel_finding_id", "finding_id")
+    ):
+        missing.append("proof_channel_ref")
+    return tuple(missing)
+
+
+def _enforce_proof_identity_contract(
+    state: _FinalResponseState,
+    *,
+    node_id: str,
+    parsed: dict[str, Any],
+    structured_refs: dict[str, Any],
+    envelope: dict[str, Any],
+) -> None:
+    if state.status != "completed":
+        return
+    ref_key, list_keys = _PROOF_IDENTITY_NODE_ROWS[node_id]
+    rows = _proof_identity_contract_rows(parsed, list_keys=(*list_keys, ref_key))
+    by_ref: dict[str, dict[str, Any]] = {}
+    problems: list[tuple[str, tuple[str, ...]]] = []
+    for row in rows:
+        token = ref_token(row)
+        if not token:
+            continue
+        by_ref[token] = row
+        missing = _proof_identity_missing_fields(
+            row,
+            require_channel_ref=node_id != "l3_safe_validation",
+        )
+        if missing:
+            problems.append((token, missing))
+    expected_refs = set(_strings(structured_refs.get(ref_key)))
+    for token in sorted(expected_refs - set(by_ref)):
+        problems.append((token, ("proof_identity_object_missing",)))
+    if not problems:
+        return
+    state.status = "deferred"
+    state.summary = _localized(
+        envelope,
+        "Host proof 输出缺少稳定身份绑定；每个 proof ref 都必须声明 channel_ref、class、endpoint、method、parameter 和 evidence_ref。",
+        "Host proof output lacks stable identity binding; every proof ref must declare channel_ref, class, endpoint, method, parameter, and evidence_ref.",
+    )
+    state.next_action = _localized(
+        envelope,
+        "请逐条重写 proof ref 对象，保留同一个 channel_ref，并绑定本次验证的精确 endpoint/parameter/evidence。",
+        "Rewrite each proof ref object, keep the same channel_ref, and bind the exact endpoint/parameter/evidence validated here.",
+    )
+    state.failure_attribution = {
+        **state.failure_attribution,
+        "category": "structured_output_invalid",
+        "blockers": _dedupe_strings(
+            (
+                *_strings(state.failure_attribution.get("blockers")),
+                *(f"proof_identity_invalid:{token}" for token, _ in problems[:6]),
+            )
+        ),
+        "proof_identity_problems": [
+            {"ref": token, "missing": list(missing)}
+            for token, missing in problems[:12]
+        ],
+    }
+    state.repair_actions = list(
+        _dedupe_strings((*state.repair_actions, "bind_every_proof_ref_to_a_stable_vulnerability_identity"))
+    )
+    state.blocker = state.blocker or "proof_identity_binding_missing"
+
+
 def _normalize_node_contract(
     state: _FinalResponseState,
     *,
@@ -6283,6 +6410,15 @@ def _normalize_node_contract(
                     "blockers": _dedupe_strings((*_strings(state.failure_attribution.get("blockers")), *judge_feedback["blockers"])),
                 }
                 state.blocker = state.blocker or judge_feedback["blockers"][0]
+
+    if node_id in _PROOF_IDENTITY_NODE_ROWS:
+        _enforce_proof_identity_contract(
+            state,
+            node_id=node_id,
+            parsed=parsed,
+            structured_refs=structured_refs,
+            envelope=envelope,
+        )
 
 _APPLICABILITY_RECORD_KEYS = (
     "endpoint",
@@ -6987,6 +7123,37 @@ def _structured_refs_from_response(
                 node_id=node_id,
             )
             refs[ref_key].extend(nested)
+    # Proof identity is a contract, not a report-time guess.  Keep the full
+    # declaring object for both spellings the model is allowed to use: refs may
+    # be inline objects, or the model may put the same objects in the typed
+    # result list and leave refs as strings.
+    for proof_rows in (
+        parsed.get("l3_candidates"),
+        parsed.get("candidates"),
+        parsed.get("validation_results"),
+        parsed.get("command_primitives"),
+        parsed.get("command_primitive_proofs"),
+        parsed.get("rce_proofs"),
+        parsed.get("control_validations"),
+        parsed.get("l4_controls"),
+        parsed.get("feedback_control_proofs"),
+        parsed.get("impact_validations"),
+        parsed.get("l5_impacts"),
+        parsed.get("impact_proofs"),
+        observation_updates.get("l3_candidates"),
+        observation_updates.get("candidates"),
+        observation_updates.get("validation_results"),
+        observation_updates.get("command_primitives"),
+        observation_updates.get("command_primitive_proofs"),
+        observation_updates.get("rce_proofs"),
+        observation_updates.get("control_validations"),
+        observation_updates.get("l4_controls"),
+        observation_updates.get("feedback_control_proofs"),
+        observation_updates.get("impact_validations"),
+        observation_updates.get("l5_impacts"),
+        observation_updates.get("impact_proofs"),
+    ):
+        refs["declared_claim_objects"].extend(_ref_object_facts(proof_rows))
     for key in ("poc_strategy_refs", "poc_refs", "strategy_refs"):
         refs["poc_strategy_refs"].extend(_ref_strings(parsed.get(key)))
         refs["declared_claim_objects"].extend(_ref_object_facts(parsed.get(key)))
@@ -8764,6 +8931,8 @@ _REF_OBJECT_FACT_KEYS: tuple[str, ...] = (
     "finding_id",
     "channel_finding_id",
     "work_order_id",
+    "channel_ref",
+    "candidate_ref",
     "candidate_id",
     "strategy_id",
     "hypothesis_id",
@@ -8776,11 +8945,18 @@ _REF_OBJECT_FACT_KEYS: tuple[str, ...] = (
     "url",
     "target",
     "endpoint",
+    "parameter",
+    "param",
+    "location",
     "method",
+    "proof_type",
     "evidence",
     "evidence_ref",
+    "evidence_id",
     "name",
     "title",
+    "summary",
+    "note",
 )
 
 
@@ -8795,7 +8971,7 @@ def _ref_object_facts(value: Any) -> list[dict[str, Any]]:
         row = {
             key: item[key]
             for key in _REF_OBJECT_FACT_KEYS
-            if item.get(key) not in (None, "")
+            if key in item and item[key] is not None
         }
         if row and ref_token(item):
             facts.append(row)

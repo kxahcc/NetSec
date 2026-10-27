@@ -1,0 +1,191 @@
+"""Proof refs must keep one stable vulnerability identity across levels."""
+
+from __future__ import annotations
+
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_control_plane.reporting import (  # noqa: E402
+    _host_finding_verification,
+    _host_validation_findings,
+)
+from netsec_control_plane.runner_helpers import (  # noqa: E402
+    _FinalResponseState,
+    _enforce_proof_identity_contract,
+    _structured_refs_from_response,
+)
+from netsec_control_plane.store import AgentEventView  # noqa: E402
+
+
+def test_typed_proof_lists_keep_their_declared_identity() -> None:
+    parsed = {
+        "status": "completed",
+        "l4_control_refs": ["l4_sqli"],
+        "control_validations": [
+            {
+                "id": "l4_sqli",
+                "candidate_ref": "candidate_sqli",
+                "class": "sql_injection",
+                "url": "http://target.test/vulnerabilities/sqli/",
+                "method": "GET",
+                "parameter": "id",
+                "evidence_ref": "ev_l4",
+            }
+        ],
+    }
+    refs = _structured_refs_from_response(
+        parsed,
+        envelope={"node_id": "l4_control_validation"},
+        task={"task_id": "task", "worker_kind": "host_pentest"},
+    )
+
+    declared = refs["declared_claim_objects"]
+    assert declared[0]["candidate_ref"] == "candidate_sqli"
+    assert declared[0]["parameter"] == "id"
+    assert declared[0]["evidence_ref"] == "ev_l4"
+
+
+def test_unbound_proof_contract_is_repairable_not_accepted() -> None:
+    state = _FinalResponseState(
+        status="completed",
+        summary="done",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    _enforce_proof_identity_contract(
+        state,
+        node_id="l4_control_validation",
+        parsed={
+            "l4_control_refs": [
+                {
+                    "id": "l4_sqli",
+                    "class": "sql_injection",
+                    "url": "http://target.test/vulnerabilities/sqli/",
+                    "method": "GET",
+                    "evidence_ref": "ev_l4",
+                }
+            ]
+        },
+        structured_refs={"l4_control_refs": ("l4_sqli",)},
+        envelope={"response_language": "en-US"},
+    )
+
+    assert state.status == "deferred"
+    assert state.blocker == "proof_identity_binding_missing"
+    assert state.failure_attribution["proof_identity_problems"][0]["missing"] == [
+        "proof_parameter",
+        "proof_channel_ref",
+    ]
+
+
+def test_l4_and_l5_merge_into_one_target_bound_finding() -> None:
+    sqli_endpoint = "http://target.test/vulnerabilities/sqli/"
+    events = (
+        AgentEventView(
+            event_id="evt_l4",
+            event_type="agent_runtime.tool_loop_turn_recorded",
+            actor="host",
+            created_at=datetime.now(timezone.utc),
+            payload={
+                "task_id": "task.host",
+                "status": "completed",
+                "summary": "Differential SQL response proves controlled id input.",
+                "metadata": {
+                    "l4_control_refs": ["l4_sqli"],
+                    "evidence_ref_ids": ["ev_l4"],
+                    "declared_claim_objects": [
+                        {
+                            "id": "l4_sqli",
+                            "candidate_ref": "candidate_sqli",
+                            "class": "sql_injection",
+                            "url": sqli_endpoint,
+                            "method": "GET",
+                            "parameter": "id",
+                            "evidence_ref": "ev_l4",
+                        }
+                    ],
+                },
+            },
+        ),
+        AgentEventView(
+            event_id="evt_l5",
+            event_type="agent_runtime.tool_loop_turn_recorded",
+            actor="host",
+            created_at=datetime.now(timezone.utc),
+            payload={
+                "task_id": "task.host",
+                "status": "completed",
+                "summary": "UNION readback returns the database version.",
+                "metadata": {
+                    "l5_impact_refs": ["l5_sqli"],
+                    "evidence_ref_ids": ["ev_l5"],
+                    "declared_claim_objects": [
+                        {
+                            "id": "l5_sqli",
+                            "candidate_ref": "candidate_sqli",
+                            "class": "sql_injection",
+                            "url": sqli_endpoint,
+                            "method": "GET",
+                            "parameter": "id",
+                            "evidence_ref": "ev_l5",
+                        }
+                    ],
+                },
+            },
+        ),
+    )
+    wrong_candidate = SimpleNamespace(
+        finding_id="candidate_login",
+        title="Default credentials",
+        category="auth",
+        severity_signal="high",
+        url="http://target.test/login.php",
+        param="username/password",
+        method="POST",
+    )
+
+    rows = _host_validation_findings(events, candidate_findings=(wrong_candidate,))
+
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["target"] == sqli_endpoint
+    assert row["param"] == "id"
+    assert row["method"] == "GET"
+    assert row["proof_refs"] == ["l4_sqli", "l5_sqli"]
+    assert row["finding_id"].startswith("obligation:web:input:")
+    assert row["title"] != "Default credentials"
+    assert _host_finding_verification(row) == (True, "")
+
+
+def test_unbound_proof_ref_cannot_become_a_confirmed_finding() -> None:
+    events = (
+        AgentEventView(
+            event_id="evt_unbound",
+            event_type="agent_runtime.tool_loop_turn_recorded",
+            actor="host",
+            created_at=datetime.now(timezone.utc),
+            payload={
+                "task_id": "task.host",
+                "status": "completed",
+                "summary": "A proof ref without a declared vulnerability object.",
+                "metadata": {
+                    "l4_control_refs": ["l4_unknown"],
+                    "evidence_ref_ids": ["ev_unbound"],
+                },
+            },
+        ),
+    )
+    rows = _host_validation_findings(events)
+
+    assert rows[0]["identity_binding_gap"] == "proof_identity_object_missing"
+    assert _host_finding_verification(rows[0]) == (False, "finding_identity_unbound")
