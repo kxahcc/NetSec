@@ -28,6 +28,7 @@ def test_command_primitive_contract_tells_the_model_to_reuse_sessions() -> None:
 
     assert "browser_session_list" in text
     assert "do not repeat the form login" in text
+    assert "kali_bash_exec is for local evidence processing" in text
 
 
 def test_web_login_success_names_the_reuse_path() -> None:
