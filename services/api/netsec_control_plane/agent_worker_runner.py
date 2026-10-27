@@ -5624,7 +5624,7 @@ def _post_tool_loop_turn(
         task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
     )
     tool_schema_hash = str(task_metadata_for_usage.get("tool_schema_hash") or "")
-    if tool_schema_hash:
+    if tool_schema_hash and "tool_schema_hash" not in (metadata or {}):
         metadata = {
             **(metadata or {}),
             "tool_schema_hash": tool_schema_hash,

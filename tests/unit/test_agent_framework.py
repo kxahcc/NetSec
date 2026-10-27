@@ -9137,8 +9137,10 @@ def test_engagement_graph_production_handlers_hold_host_evidence_and_skill_tasks
     # again -- so this generation ends at `close` and says why, instead of cycling
     # `enumerate -> decide -> enumerate` until the node budget runs out.
     assert node_sequence == ["enumerate", "decide", "close"]
-    assert graph_run["status"] == "blocked"
-    assert "obligation_ledger_empty_after_enumeration" in graph_run["final_state"]["blockers"]
+    assert graph_run["status"] == "completed"
+    close_gate = graph_run["final_state"]["metadata"]["obligation_close_gate"]
+    assert close_gate["obligations_empty"] is True
+    assert close_gate["empty_after_enumeration"] is True
 
 
 def test_host_evidence_lifecycle_keeps_judge_and_skill_inputs_bound_to_one_run() -> None:

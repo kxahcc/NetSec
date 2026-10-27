@@ -1005,3 +1005,53 @@ def test_tool_loop_turn_carries_tool_schema_hash_for_cache_guard() -> None:
     assert posts
     assert posts[0][1]["metadata"]["tool_schema_hash"] == "schema-hash-1"
     assert task["metadata"]["tool_schema_hash"] == "schema-hash-1"
+
+
+def test_tool_loop_turn_preserves_explicit_schema_hash_for_stability_events() -> None:
+    from netsec_control_plane.agent_worker_runner import (
+        AgentWorkerRunnerConfig,
+        _post_tool_loop_turn,
+    )
+
+    posts: list[dict] = []
+
+    class _Client:
+        def post_json(self, path: str, payload: dict) -> dict:
+            posts.append(payload)
+            return {}
+
+    task = {
+        "task_id": "task.host.run_agent",
+        "metadata": {
+            "host_stage_run_agent": True,
+            "tool_schema_hash": "recorded-hash",
+        },
+    }
+    _post_tool_loop_turn(
+        _Client(),
+        AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-cache-contract",
+            actor_id="test",
+        ),
+        task_path="/engagements/eng-cache-contract/agent-runtime/tasks/task.host.run_agent",
+        task=task,
+        lease_id="lease_1",
+        worker_id="worker_1",
+        holder_id="holder_1",
+        execution_id="exec_1",
+        turn_index=1,
+        llm_message={"role": "assistant", "content": "probe"},
+        status="running",
+        summary="probe",
+        next_action="continue",
+        update_task=False,
+        release_lease=False,
+        metadata={
+            "tool_schema_hash": "current-hash",
+            "recorded_tool_schema_hash": "recorded-hash",
+        },
+    )
+    assert posts
+    assert posts[0]["metadata"]["tool_schema_hash"] == "current-hash"
+    assert posts[0]["metadata"]["recorded_tool_schema_hash"] == "recorded-hash"

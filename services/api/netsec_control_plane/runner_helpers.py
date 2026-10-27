@@ -446,6 +446,10 @@ def _run_agent_budget_blocker(task: dict[str, Any], provider_meta: dict[str, Any
         return "run_tool_call_budget_exhausted"
     node_id = str(metadata.get("host_stage_node") or "").strip()
     if node_id:
+        explicit_node_recovery = (
+            bool(metadata.get("node_budget_recovery"))
+            and str(metadata.get("host_stage_node") or "").strip() == node_id
+        )
         call_counts = (
             metadata.get("host_stage_node_model_call_count")
             if isinstance(metadata.get("host_stage_node_model_call_count"), dict)
@@ -456,10 +460,14 @@ def _run_agent_budget_blocker(task: dict[str, Any], provider_meta: dict[str, Any
             if isinstance(metadata.get("host_stage_node_uncached_tokens"), dict)
             else {}
         )
-        if safe_int(call_counts.get(node_id), default=0) >= MAX_HOST_STAGE_NODE_MODEL_CALLS:
+        if (
+            not explicit_node_recovery
+            and safe_int(call_counts.get(node_id), default=0) >= MAX_HOST_STAGE_NODE_MODEL_CALLS
+        ):
             return "host_stage_node_model_call_budget_exhausted"
         if (
-            safe_int(uncached_totals.get(node_id), default=0)
+            not explicit_node_recovery
+            and safe_int(uncached_totals.get(node_id), default=0)
             >= MAX_HOST_STAGE_NODE_UNCACHED_TOKENS
         ):
             return "host_stage_node_uncached_token_budget_exhausted"

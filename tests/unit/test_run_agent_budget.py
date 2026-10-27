@@ -141,3 +141,28 @@ def test_host_node_budget_blocks_before_the_next_model_call() -> None:
         _run_agent_budget_blocker(task, PROVIDER)
         == "host_stage_node_uncached_token_budget_exhausted"
     )
+
+
+def test_explicit_node_recovery_bypasses_only_node_budgets() -> None:
+    task = {
+        "metadata": {
+            "host_stage_run_agent": True,
+            "host_stage_node": "host_evidence_judge",
+            "node_budget_recovery": True,
+            "host_stage_node_model_call_count": {
+                "host_evidence_judge": MAX_HOST_STAGE_NODE_MODEL_CALLS
+            },
+            "host_stage_node_uncached_tokens": {
+                "host_evidence_judge": MAX_HOST_STAGE_NODE_UNCACHED_TOKENS
+            },
+        }
+    }
+    assert _run_agent_budget_blocker(task, PROVIDER) == ""
+
+    task["metadata"]["run_cumulative_llm_tokens"] = (
+        1000 * RUN_AGENT_BUDGET_MULTIPLIER
+    )
+    assert (
+        _run_agent_budget_blocker(task, PROVIDER)
+        == "run_token_budget_exhausted"
+    )

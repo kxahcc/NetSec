@@ -434,6 +434,7 @@ from .app_helpers import (
     _derive_web_access_refs_from_tool_evidence,
     _derive_web_existence_refs_from_tool_evidence,
     _dicts_from_any,
+    _ref_strings,
     _distill_evidence_learned_pass,
     _downgrade_action_parts,
 _duplicate_host_action_request_ids,
@@ -8028,7 +8029,7 @@ def _host_stage_execution_patch(
         ),
         "l3_candidate_refs": list(
             _dedupe_preserve_order(
-                (*state.l3_candidate_refs, *_strings_from_any(execution.metadata.get("l3_candidate_refs")))
+                (*state.l3_candidate_refs, *_ref_strings(execution.metadata.get("l3_candidate_refs")))
             )
         ),
         "poc_strategy_refs": list(
@@ -8036,14 +8037,14 @@ def _host_stage_execution_patch(
         ),
         "command_primitive_refs": list(
             _dedupe_preserve_order(
-                (*state.command_primitive_refs, *_strings_from_any(execution.metadata.get("command_primitive_refs")))
+                (*state.command_primitive_refs, *_ref_strings(execution.metadata.get("command_primitive_refs")))
             )
         ),
         "l4_control_refs": list(
-            _dedupe_preserve_order((*state.l4_control_refs, *_strings_from_any(execution.metadata.get("l4_control_refs"))))
+            _dedupe_preserve_order((*state.l4_control_refs, *_ref_strings(execution.metadata.get("l4_control_refs"))))
         ),
         "l5_impact_refs": list(
-            _dedupe_preserve_order((*state.l5_impact_refs, *_strings_from_any(execution.metadata.get("l5_impact_refs"))))
+            _dedupe_preserve_order((*state.l5_impact_refs, *_ref_strings(execution.metadata.get("l5_impact_refs"))))
         ),
         "evidence_refs": list(_dedupe_preserve_order((*state.evidence_refs, *execution.evidence_refs))),
         "checkpoint_refs": list(
@@ -9871,6 +9872,72 @@ def _host_stage_run_agent_task(engagement_id: str, run_id: str, *, active_model_
     return sorted(candidates, key=lambda task: (task.updated_at, task.created_at, task.task_id), reverse=True)[0]
 
 
+def _arm_host_stage_run_agent_for_explicit_start(
+    *,
+    engagement_id: str,
+    run_id: str,
+    start_node: str,
+    actor_id: str,
+    reason: str, active_model_config_store, active_store
+) -> AgentEvent | None:
+    """Re-arm the persistent run agent for an operator-selected node.
+
+    A completed run agent is normally a terminal fact.  An explicit node
+    recovery is different: it asks for one more model-driven execution at a
+    named node.  Materialization otherwise syncs the task back to the graph's
+    current frontier, so the recovery marker must be written after it and
+    before the graph pass.
+    """
+
+    node_id = (start_node or "").strip()
+    if not node_id or node_id in {"auto", "current"}:
+        return None
+    if node_id in {"host_high_risk_gate", "host_checkpoint_resume", "host_report_recovery"}:
+        return None
+    if node_id not in {node.node_id for node in build_host_pentest_graph_spec().nodes}:
+        return None
+    run_agent = _host_stage_run_agent_task(
+        engagement_id,
+        run_id,
+        active_model_config_store=active_model_config_store,
+        active_store=active_store,
+    )
+    if run_agent is None or (
+        run_agent.lease is not None and run_agent.lease.status == "active"
+    ):
+        return None
+    metadata = run_agent.metadata if isinstance(run_agent.metadata, dict) else {}
+    if (
+        run_agent.status == "ready"
+        and bool(metadata.get("node_budget_recovery"))
+        and str(metadata.get("host_stage_node") or "") == node_id
+    ):
+        return None
+    return active_store.append_event(
+        engagement_id,
+        event_type="agent_runtime.task_updated",
+        actor=actor_id,
+        run_id=run_id,
+        mission_id=run_agent.mission_id,
+        conversation_id=run_agent.conversation_id,
+        graph_run_id=run_agent.graph_run_id,
+        payload={
+            "task_id": run_agent.task_id,
+            "update": {
+                "status": "ready",
+                "next_action": "drive_host_graph_node",
+                "blockers": [],
+                "metadata": {
+                    "host_stage_node": node_id,
+                    "node_budget_recovery": True,
+                    "node_budget_recovery_at": datetime.now(timezone.utc).isoformat(),
+                    "node_budget_recovery_reason": reason,
+                },
+            },
+        },
+    )
+
+
 def _host_stage_runtime_task_for_node(
     engagement_id: str,
     run_id: str,
@@ -10679,7 +10746,10 @@ def _host_stage_node_waits_for_agent_worker(
     node_id: str,
     task: AgentRuntimeTask | None,
     stage_state: HostPentestStageState,
-    approved_gate_ids: tuple[str, ...], active_model_config_store, active_store
+    approved_gate_ids: tuple[str, ...],
+    force_agent_worker: bool = False,
+    active_model_config_store,
+    active_store,
 ) -> bool:
     # 1.3A: with a persistent run agent, worker ownership lives on the run
     # agent task.  Node projections are UI-only and must not decide
@@ -10691,7 +10761,7 @@ def _host_stage_node_waits_for_agent_worker(
         # next worker-owned node).
         if node_id in {"host_high_risk_gate", "host_checkpoint_resume", "host_report_recovery"}:
             return False
-        if run_agent.status in {"completed", "failed", "cancelled"}:
+        if run_agent.status in {"completed", "failed", "cancelled"} and not force_agent_worker:
             return False
         approved_now = set(_strings_from_any(approved_gate_ids))
         gate_aliases = {node_id, f"{stage_state.host_run_id}:{node_id}"}
@@ -10721,7 +10791,8 @@ def _host_stage_node_waits_for_agent_worker(
         # consume it and advance instead of waiting for a second execution
         # (which would loop the run agent on the same node forever).
         if (
-            not _host_stage_node_requires_reopen(node_id, stage_state)
+            not force_agent_worker
+            and not _host_stage_node_requires_reopen(node_id, stage_state)
             and
             _latest_host_stage_tool_loop_progress_event(
                 engagement_id=stage_state.engagement_id,
@@ -10981,11 +11052,31 @@ def _sync_host_stage_run_agent_after_graph(
         stable_input_evidence_ids,
         active_store=active_store,
     )
-    recovery_node = (
-        str(run_agent.metadata.get("host_stage_node") or "").strip()
-        if bool(run_agent.metadata.get("node_budget_recovery"))
-        else ""
-    )
+    recovery_node = ""
+    recovery_started_at_raw = str(run_agent.metadata.get("node_budget_recovery_at") or "")
+    recovery_started_at: datetime | None = None
+    if recovery_started_at_raw:
+        try:
+            recovery_started_at = datetime.fromisoformat(
+                recovery_started_at_raw.replace("Z", "+00:00")
+            )
+        except ValueError:
+            recovery_started_at = None
+    if bool(run_agent.metadata.get("node_budget_recovery")):
+        recovery_node = str(run_agent.metadata.get("host_stage_node") or "").strip()
+        if recovery_started_at is not None:
+            latest_recovery_progress = _latest_host_stage_tool_loop_progress_event(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=recovery_node,
+                task_id=run_agent.task_id,
+                final_only=True,
+                production_only=True,
+                active_store=active_store,
+            )
+            progress_created_at = getattr(latest_recovery_progress, "created_at", None)
+            if progress_created_at is not None and progress_created_at >= recovery_started_at:
+                recovery_node = ""
     target_status = (
         "completed"
         if force_complete
@@ -11048,6 +11139,13 @@ def _sync_host_stage_run_agent_after_graph(
         "checkpoint_id": str(state.metadata.get("latest_checkpoint") or ""),
         **input_evidence_context,
     }
+    if not recovery_node and bool(run_agent.metadata.get("node_budget_recovery")):
+        target_metadata = {
+            **target_metadata,
+            "node_budget_recovery": False,
+            "node_budget_recovery_at": "",
+            "node_budget_recovery_reason": "",
+        }
     if (
         run_agent.status == target_status
         and run_agent.phase == current_node
@@ -16408,9 +16506,9 @@ def _append_projected_host_stage_tool_loop_turn(
         "work_order_refs": list(_strings_from_any(metadata.get("work_order_refs"))),
         "l3_candidate_refs": list(_strings_from_any(metadata.get("l3_candidate_refs"))),
         "poc_strategy_refs": list(_strings_from_any(metadata.get("poc_strategy_refs"))),
-        "command_primitive_refs": list(_strings_from_any(metadata.get("command_primitive_refs"))),
-        "l4_control_refs": list(_strings_from_any(metadata.get("l4_control_refs"))),
-        "l5_impact_refs": list(_strings_from_any(metadata.get("l5_impact_refs"))),
+        "command_primitive_refs": list(_ref_strings(metadata.get("command_primitive_refs"))),
+        "l4_control_refs": list(_ref_strings(metadata.get("l4_control_refs"))),
+        "l5_impact_refs": list(_ref_strings(metadata.get("l5_impact_refs"))),
         "evidence_ref_ids": list(evidence_ref_ids),
         "checkpoint_refs": list(_strings_from_any(metadata.get("checkpoint_refs"))),
         "resume_plan_refs": list(_strings_from_any(metadata.get("resume_plan_refs"))),
@@ -17317,6 +17415,7 @@ def _evaluate_host_stage_node(
     approved_gate_ids: tuple[str, ...] = (),
     agent_context: AgentContextResponse | None = None,
     requested_start_node: str = "",
+    requested_node_recovery: bool = False,
     runtime,
 ) -> AgentRuntimeDispatchExecution:
     host_run = runtime.active_store.get_host_run(engagement_id, run_id)
@@ -17324,6 +17423,7 @@ def _evaluate_host_stage_node(
     node = _host_stage_graph_node(node_id)
     node_task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
     explicit_start_node = str(requested_start_node or "").strip() == node_id
+    node_recovery_requested = explicit_start_node and bool(requested_node_recovery)
     if node_id == "host_report_recovery":
         # Final coverage sweep: endpoints discovered by the *last* nodes (the
         # model-driven existence/access validation) were never closed because the
@@ -17427,7 +17527,7 @@ def _evaluate_host_stage_node(
         else {}
     )
     budget_guard = _host_stage_node_budget_guard(node_id, run_agent_metadata)
-    if budget_guard is not None and not explicit_start_node:
+    if budget_guard is not None and not node_recovery_requested:
         node_call_count = int(budget_guard["node_call_count"])
         node_uncached_tokens = int(budget_guard["node_uncached_tokens"])
         node_context_oversized = bool(budget_guard["node_context_oversized"])
@@ -17469,11 +17569,6 @@ def _evaluate_host_stage_node(
         node_id != "host_report_recovery"
         and bool(run_agent_metadata.get("node_budget_recovery"))
         and str(run_agent_metadata.get("host_stage_node") or "") == node_id
-        and safe_int(
-            (run_agent_metadata.get("host_stage_node_model_call_count") or {}).get(node_id),
-            default=0,
-        )
-        == 0
     )
     if operator_forced_reopen:
         return _host_stage_node_execution(
@@ -17511,7 +17606,7 @@ def _evaluate_host_stage_node(
     node_events = runtime.active_store.list_events(engagement_id)
     stalled_no_progress = (
         node_id not in {"host_high_risk_gate", "host_checkpoint_resume", "host_report_recovery"}
-        and not explicit_start_node
+        and not node_recovery_requested
         and _host_stage_node_stalled_seconds(
             node_events,
             run_id=run_id,
@@ -17549,7 +17644,7 @@ def _evaluate_host_stage_node(
         )
     generic_proof_repair_budget_exceeded = (
         node_id in _HOST_PROOF_NODES_WITH_GENERIC_REPAIR_BUDGET
-        and not explicit_start_node
+        and not node_recovery_requested
         and _host_stage_node_failed_repair_visits(
             engagement_id,
             run_id,
@@ -17580,7 +17675,7 @@ def _evaluate_host_stage_node(
         )
     evidence_judge_repair_budget_exceeded = (
         node_id == "host_evidence_judge"
-        and not explicit_start_node
+        and not node_recovery_requested
         and _host_stage_node_failed_repair_visits(
             engagement_id,
             run_id,
@@ -17632,7 +17727,7 @@ def _evaluate_host_stage_node(
     repeated_without_new_output = (
         node_id not in _HOST_STAGE_REPEATABLE_WAIT_NODES
         and not worker_has_not_reported
-        and not explicit_start_node
+        and not node_recovery_requested
         and node_visits >= 1
         and previous_output_signature is not None
         and previous_output_signature == output_signature
@@ -17640,7 +17735,7 @@ def _evaluate_host_stage_node(
     visit_budget_exceeded = (
         node_id not in _HOST_STAGE_REPEATABLE_WAIT_NODES
         and not worker_has_not_reported
-        and not explicit_start_node
+        and not node_recovery_requested
         and visit_budget > 0
         and node_visits + 1 > visit_budget
     )
@@ -17699,7 +17794,10 @@ def _evaluate_host_stage_node(
         node_id=node_id,
         task=node_task,
         stage_state=stage_state,
-        approved_gate_ids=approved_gate_ids, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store
+        approved_gate_ids=approved_gate_ids,
+        force_agent_worker=node_recovery_requested,
+        active_model_config_store=runtime.active_model_config_store,
+        active_store=runtime.active_store,
     ):
         release_event = _release_host_stage_node_to_agent_worker(
             engagement_id=engagement_id,
@@ -18915,7 +19013,7 @@ def _evaluate_host_stage_node(
                 and str(event.run_id or "") == run_id
             )
         )
-        if judge_visits >= 3 and not explicit_start_node:
+        if judge_visits >= 3 and not node_recovery_requested:
             return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
@@ -19899,6 +19997,18 @@ def _run_host_stage_framework(
             },
             notes=("Host runtime start approval is required before any Host graph node executes.",),
         )
+    if request.node_recovery:
+        recovery_event = _arm_host_stage_run_agent_for_explicit_start(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            start_node=request.start_node,
+            actor_id=request.actor_id,
+            reason=request.reason,
+            active_model_config_store=runtime.active_model_config_store,
+            active_store=runtime.active_store,
+        )
+        if recovery_event is not None:
+            pre_events.append(recovery_event)
     if request.approved_gate_ids:
         pre_events.append(
             runtime.active_store.append_event(
@@ -20270,6 +20380,7 @@ def _run_host_stage_framework(
                 approved_gate_ids=tuple(item for item in effective_gate_ids if item),
                 agent_context=node_context,
                 requested_start_node=str(request.start_node or ""),
+                requested_node_recovery=bool(request.node_recovery),
                 runtime=runtime,
             )
             handler_results.append((node_id, execution))

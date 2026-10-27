@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ast
+
 from collections import deque
 
 
@@ -74,6 +76,7 @@ from netsec_skill_service import NetSecSkill, SkillRegistry, SkillStatus
 from .engagement_lifecycle import engagement_cancelled
 from .evidence_diff import evidence_judgement_ref
 from .evidence_standard import EVIDENCE_SHAPE_VOCABULARY
+from .claim_registry import ref_token
 
 #: The shapes a proof may be *stated* in, rendered from the one list the judge
 #: checks (``shape_vocabulary`` via ``evidence_standard``).
@@ -9426,16 +9429,16 @@ def _host_stage_refs_from_events(
             continue
         payload = event.payload if isinstance(event.payload, dict) else {}
         for key in keys:
-            refs.extend(_strings_from_any(payload.get(key)))
+            refs.extend(_ref_strings(payload.get(key)))
         metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
         for key in keys:
-            refs.extend(_strings_from_any(metadata.get(key)))
+            refs.extend(_ref_strings(metadata.get(key)))
         task = payload.get("task")
         if isinstance(task, dict):
             task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
             for key in keys:
-                refs.extend(_strings_from_any(task.get(key)))
-                refs.extend(_strings_from_any(task_metadata.get(key)))
+                refs.extend(_ref_strings(task.get(key)))
+                refs.extend(_ref_strings(task_metadata.get(key)))
     return _dedupe_preserve_order(refs)
 
 def _append_web_existence_refs_from_tool_record(
@@ -10145,8 +10148,8 @@ def _derive_host_command_primitive_refs(
     refs: list[str] = []
     if node_id == "command_primitive_verification":
         for key in ("command_primitive_refs", "command_primitive_proofs", "command_refs", "rce_refs"):
-            refs.extend(_strings_from_any(metadata.get(key)))
-            refs.extend(_strings_from_any(parsed_content.get(key)))
+            refs.extend(_ref_strings(metadata.get(key)))
+            refs.extend(_ref_strings(parsed_content.get(key)))
         raw_primitives = parsed_content.get("command_primitives") or parsed_content.get("command_primitive_proofs")
         if isinstance(raw_primitives, (list, tuple)):
             for index, item in enumerate(raw_primitives, start=1):
@@ -10187,8 +10190,8 @@ def _derive_host_l4_control_refs(
     refs: list[str] = []
     if node_id == "l4_control_validation":
         for key in ("l4_control_refs", "l4_refs", "control_refs"):
-            refs.extend(_strings_from_any(metadata.get(key)))
-            refs.extend(_strings_from_any(parsed_content.get(key)))
+            refs.extend(_ref_strings(metadata.get(key)))
+            refs.extend(_ref_strings(parsed_content.get(key)))
         raw_controls = parsed_content.get("control_validations") or parsed_content.get("l4_controls") or parsed_content.get("feedback_control_proofs")
         if isinstance(raw_controls, (list, tuple)):
             for index, item in enumerate(raw_controls, start=1):
@@ -10229,8 +10232,8 @@ def _derive_host_l5_impact_refs(
     refs: list[str] = []
     if node_id == "l5_impact_validation":
         for key in ("l5_impact_refs", "l5_refs", "impact_refs"):
-            refs.extend(_strings_from_any(metadata.get(key)))
-            refs.extend(_strings_from_any(parsed_content.get(key)))
+            refs.extend(_ref_strings(metadata.get(key)))
+            refs.extend(_ref_strings(parsed_content.get(key)))
         raw_impacts = parsed_content.get("impact_validations") or parsed_content.get("l5_impacts") or parsed_content.get("impact_proofs")
         if isinstance(raw_impacts, (list, tuple)):
             for index, item in enumerate(raw_impacts, start=1):
@@ -12038,6 +12041,33 @@ def _strings_from_any(value: Any) -> list[str]:
     if isinstance(value, (list, tuple, set)):
         return [str(item).strip() for item in value if str(item).strip()]
     return [str(value).strip()] if str(value).strip() else []
+
+
+def _ref_strings(value: Any) -> list[str]:
+    """Ref ids from strings or ref objects, without serializing mappings."""
+
+    if value is None:
+        return []
+    if isinstance(value, str):
+        if value.strip().startswith("{"):
+            try:
+                parsed = ast.literal_eval(value)
+            except (ValueError, SyntaxError):
+                return []
+            if isinstance(parsed, Mapping):
+                token = ref_token(parsed)
+                return [token] if token else []
+            return []
+        return [value.strip()] if value.strip() else []
+    if isinstance(value, Mapping):
+        token = ref_token(value)
+        return [token] if token else []
+    if isinstance(value, (list, tuple, set)):
+        tokens: list[str] = []
+        for item in value:
+            tokens.extend(_ref_strings(item))
+        return tokens
+    return []
 
 def _dicts_from_any(value: Any) -> tuple[dict[str, Any], ...]:
     if isinstance(value, dict):

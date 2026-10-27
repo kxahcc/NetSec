@@ -15,12 +15,55 @@ from netsec_control_plane.reporting import (  # noqa: E402
     _host_finding_verification,
     _host_validation_findings,
 )
+from netsec_control_plane.app_helpers import (  # noqa: E402
+    _host_stage_refs_from_events,
+    _ref_strings,
+)
 from netsec_control_plane.runner_helpers import (  # noqa: E402
     _FinalResponseState,
     _enforce_proof_identity_contract,
     _structured_refs_from_response,
 )
 from netsec_control_plane.store import AgentEventView  # noqa: E402
+
+
+def test_ref_lists_resolve_objects_without_dict_repr_pollution() -> None:
+    refs = _ref_strings(
+        [
+            "command_primitive:sqli",
+            {"id": "l4_control:sqli", "proof_type": "readback"},
+            "{'id': 'l5_impact:sqli', 'proof_type': 'readback'}",
+            {"proof_type": "readback"},
+        ]
+    )
+
+    assert refs == [
+        "command_primitive:sqli",
+        "l4_control:sqli",
+        "l5_impact:sqli",
+    ]
+
+    events = (
+        AgentEventView(
+            event_id="evt_refs",
+            event_type="agent_runtime.tool_loop_turn_recorded",
+            actor="host",
+            created_at=datetime.now(timezone.utc),
+            payload={
+                "metadata": {
+                    "l4_control_refs": [
+                        "l4_control:sqli",
+                        {"id": "l4_control:sqli", "proof_type": "readback"},
+                    ]
+                }
+            },
+        ),
+    )
+    assert _host_stage_refs_from_events(
+        events,
+        "host-run",
+        ("l4_control_refs",),
+    ) == ("l4_control:sqli",)
 
 
 def test_typed_proof_lists_keep_their_declared_identity() -> None:

@@ -9,6 +9,7 @@ actually pending.  These tests pin the resolution order and the visit backstop.
 from __future__ import annotations
 
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,7 +24,9 @@ from netsec_agent_framework.host_stage_graph import (  # noqa: E402
     host_stage_successor_node,
 )
 from netsec_control_plane.app import (  # noqa: E402
+    _arm_host_stage_run_agent_for_explicit_start,
     _host_stage_l2_category_coverage_missing,
+    _host_stage_node_waits_for_agent_worker,
     _host_stage_node_last_output_signature,
     _host_stage_node_requires_reopen,
     _host_stage_node_output_signature,
@@ -177,6 +180,195 @@ def test_run_agent_re_arms_at_next_node_after_l2(monkeypatch) -> None:
     deferred_update = appended["payload"]["update"]  # type: ignore[index]
     assert deferred_update["phase"] == "l3_safe_validation"
     assert deferred_update["metadata"]["host_stage_node"] == "l3_safe_validation"
+
+
+def test_explicit_start_re_arms_completed_run_agent(monkeypatch) -> None:
+    run_agent = SimpleNamespace(
+        task_id="run-agent-1",
+        mission_id="mission-loop",
+        conversation_id="session-loop",
+        graph_run_id="graph-loop",
+        status="completed",
+        phase="host_evidence_judge",
+        lease=None,
+        metadata={"host_stage_run_agent": True, "host_stage_node": "host_report_recovery"},
+    )
+    appended: dict[str, object] = {}
+
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_run_agent_task",
+        lambda *args, **kwargs: run_agent,
+    )
+
+    class Store:
+        @staticmethod
+        def append_event(*args: object, **kwargs: object) -> dict[str, object]:
+            appended.update(kwargs)
+            return appended
+
+    event = _arm_host_stage_run_agent_for_explicit_start(
+        engagement_id="eng-loop",
+        run_id="host-loop",
+        start_node="host_evidence_judge",
+        actor_id="operator",
+        reason="rerun judge after contract fix",
+        active_model_config_store=SimpleNamespace(),
+        active_store=Store,
+    )
+
+    assert event is not None
+    update = appended["payload"]["update"]  # type: ignore[index]
+    assert update["status"] == "ready"
+    assert update["metadata"]["host_stage_node"] == "host_evidence_judge"
+    assert update["metadata"]["node_budget_recovery"] is True
+
+
+def test_explicit_start_does_not_re_arm_human_or_graph_owned_gates(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_run_agent_task",
+        lambda *args, **kwargs: SimpleNamespace(
+            task_id="run-agent-1",
+            mission_id="mission-loop",
+            conversation_id="session-loop",
+            graph_run_id="graph-loop",
+            status="completed",
+            lease=None,
+            metadata={},
+        ),
+    )
+
+    assert _arm_host_stage_run_agent_for_explicit_start(
+        engagement_id="eng-loop",
+        run_id="host-loop",
+        start_node="host_high_risk_gate",
+        actor_id="operator",
+        reason="approve gate",
+        active_model_config_store=SimpleNamespace(),
+        active_store=SimpleNamespace(),
+    ) is None
+
+
+def test_explicit_start_overrides_historical_worker_progress(monkeypatch) -> None:
+    state = _state(phase="host_evidence_judge")
+    run_agent = SimpleNamespace(
+        task_id="run-agent-1",
+        status="ready",
+        lease=None,
+        metadata={"host_stage_run_agent": True},
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_run_agent_task",
+        lambda *args, **kwargs: run_agent,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_runtime_task_for_node",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._latest_host_stage_tool_loop_progress_event",
+        lambda **kwargs: SimpleNamespace(event_id="old-final-progress"),
+    )
+
+    assert not _host_stage_node_waits_for_agent_worker(
+        node_id="host_evidence_judge",
+        task=None,
+        stage_state=state,
+        approved_gate_ids=(),
+        force_agent_worker=False,
+        active_model_config_store=SimpleNamespace(),
+        active_store=SimpleNamespace(),
+    )
+    assert _host_stage_node_waits_for_agent_worker(
+        node_id="host_evidence_judge",
+        task=None,
+        stage_state=state,
+        approved_gate_ids=(),
+        force_agent_worker=True,
+        active_model_config_store=SimpleNamespace(),
+        active_store=SimpleNamespace(),
+    )
+
+
+def test_explicit_recovery_marker_clears_after_new_worker_result(monkeypatch) -> None:
+    state = _state(
+        phase="host_evidence_judge",
+        metadata={
+            "latest_host_stage_node": "host_evidence_judge",
+            "latest_host_stage_node_status": "completed",
+        },
+    )
+    state_response = SimpleNamespace(
+        state=state,
+        node_tasks=(SimpleNamespace(node_id="host_evidence_judge", status="completed"),),
+    )
+    recovery_started_at = datetime.now(timezone.utc)
+    run_agent = SimpleNamespace(
+        task_id="run-agent-1",
+        mission_id="mission-loop",
+        conversation_id="session-loop",
+        graph_run_id="graph-loop",
+        status="completed",
+        phase="host_evidence_judge",
+        lease=None,
+        next_action="continue",
+        metadata={
+            "host_stage_run_agent": True,
+            "host_stage_node": "host_evidence_judge",
+            "node_budget_recovery": True,
+            "node_budget_recovery_at": recovery_started_at.isoformat(),
+        },
+    )
+    appended: dict[str, object] = {}
+
+    monkeypatch.setattr(
+        "netsec_control_plane.app._build_host_stage_framework_state",
+        lambda *args, **kwargs: state_response,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_run_agent_task",
+        lambda *args, **kwargs: run_agent,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._input_evidence_context_from_refs",
+        lambda *args, **kwargs: {"input_evidence_refs": ("ev-1",)},
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._latest_host_stage_tool_loop_progress_event",
+        lambda **kwargs: SimpleNamespace(
+            created_at=recovery_started_at + timedelta(seconds=1)
+        ),
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_run_agent_task_status",
+        lambda *args, **kwargs: "completed",
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_node_waits_for_runtime_start",
+        lambda *args, **kwargs: False,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_requires_explicit_runtime_start",
+        lambda *args, **kwargs: False,
+    )
+
+    class Store:
+        @staticmethod
+        def append_event(*args: object, **kwargs: object) -> dict[str, object]:
+            appended.update(kwargs)
+            return appended
+
+    _sync_host_stage_run_agent_after_graph(
+        engagement_id="eng-loop",
+        run_id="host-loop",
+        actor_id="embedded_agent_worker",
+        last_executed_node="host_evidence_judge",
+        active_model_config_store=SimpleNamespace(),
+        active_store=Store,
+    )
+
+    update = appended["payload"]["update"]  # type: ignore[index]
+    assert update["metadata"]["node_budget_recovery"] is False
+    assert update["metadata"]["node_budget_recovery_at"] == ""
 
 
 def test_host_graph_resume_policy_is_centralized() -> None:

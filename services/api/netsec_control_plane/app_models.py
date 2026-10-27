@@ -2216,6 +2216,7 @@ class HostStageRunRequest(BaseModel):
     max_nodes: int = Field(default=6, ge=1, le=20)
     require_langgraph: bool = False
     start_node: str = Field(default="auto", max_length=120)
+    node_recovery: bool = False
     include_completed: bool = False
     include_terminal_nodes: bool = True
     approved_gate_ids: tuple[str, ...] = Field(default_factory=tuple)
