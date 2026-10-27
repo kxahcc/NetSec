@@ -4321,6 +4321,19 @@ class _TaskToolRuntime(
         effective_tool_id, _effective_arguments = _effective_tool_call(tool_id, arguments)
         return effective_tool_id == "kali_bash_exec"
 
+    def _final_contract_tool_forbidden(self) -> bool:
+        """Whether this claim is contract-only and must not execute tools."""
+
+        metadata = self.task.get("metadata") if isinstance(self.task.get("metadata"), dict) else {}
+        contract_only = bool(
+            metadata.get("tool_budget_exhausted_force_final")
+            or (
+                metadata.get("contract_repair_only")
+                and not metadata.get("contract_repair_allow_tools")
+            )
+        )
+        return contract_only
+
     def __init__(
         self,
         *,
@@ -4417,6 +4430,29 @@ class _TaskToolRuntime(
                     },
                     stderr=suppress_reason,
                     command=("tool-runtime", "suppress-repeated-failure", tool_id),
+                    request_arguments=arguments,
+                )
+            elif self._final_contract_tool_forbidden():
+                result = self._synthetic_result(
+                    tool_id=tool_id,
+                    status="blocked",
+                    summary=_localized(
+                        self.envelope,
+                        (
+                            "本段是最终契约修复段，工具调用已禁用。"
+                            "请基于已记录的 Observation 直接输出完整结构化契约。"
+                        ),
+                        (
+                            "This is the final contract segment and tool calls are disabled. "
+                            "Emit the complete structured contract from the recorded observations."
+                        ),
+                    ),
+                    stdout={
+                        "tool_id": tool_id,
+                        "blocked_reason": "final_contract_tools_disabled",
+                    },
+                    stderr="final_contract_tools_disabled",
+                    command=("tool-runtime", "block-final-contract-tool", tool_id),
                     request_arguments=arguments,
                 )
             elif self._l3_shell_tool_forbidden(tool_id, arguments):
@@ -6852,6 +6888,15 @@ def _contract_retry_plan(
         if blocker.startswith("judge_row_without_class:")
     ]
     classless_list = ", ".join(classless_rows)
+    proof_identity_rows = tuple(
+        row
+        for row in (failure_attribution.get("proof_identity_problems") or ())
+        if isinstance(row, dict) and row.get("ref")
+    )
+    proof_identity_list = "; ".join(
+        f"{row.get('ref')}: missing {', '.join(str(item) for item in (row.get('missing') or ()))}"
+        for row in proof_identity_rows[:8]
+    )
     # an accepted row must name the shape it rests on; the class standard is
     # applied to that shape, so a row that omits it is re-asked *inside this run*
     # (the bounded contract-retry lane) instead of being downgraded silently and
@@ -6961,6 +7006,16 @@ def _contract_retry_plan(
             )
             if coverage_channels
             else (
+                (
+                    "Your previous proof rows omitted required identity fields: "
+                    f"{proof_identity_list}. Re-emit each proof as an object with the exact keys "
+                    "id, channel_ref, class, endpoint or url, method, parameter, and evidence_ref. "
+                    "Copy the channel/endpoint/method/parameter from the work order or L3 candidate, "
+                    "and copy evidence_ref from this task's recorded evidence. String-only refs or rows "
+                    "with only id/target/evidence are not valid."
+                )
+                if proof_identity_rows
+                else (
             (
                 "Your previous L2 response left these handed-off channels without a work order: "
                 f"{l2_missing_list}. Emit one work_orders row for each missing channel, set "
@@ -7042,6 +7097,7 @@ def _contract_retry_plan(
                 f"Your previous response was rejected: {missing_hint}. Re-read "
                 "node_output_contract.accepted_shapes in this prompt and emit exactly those keys; "
                 "do not restate the summary instead of the contract."
+            )
             )
             )
             )

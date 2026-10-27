@@ -9014,7 +9014,22 @@ def _host_stage_agent_execution_envelope(
             key = channel_id or proof_ref or candidate_ref
             if not key or key in seen_queue_ids:
                 return
+            # Channel ids often have work-order and obligation aliases for the
+            # same endpoint/class/parameter. Judging each alias separately makes
+            # one output contract carry dozens of duplicate rows and starves the
+            # real proof candidates; the semantic identity is the judge unit.
+            semantic_key = "|".join(
+                (
+                    endpoint.strip().lower(),
+                    category.strip().lower(),
+                    method.strip().lower(),
+                    parameter.strip().lower(),
+                )
+            )
+            if semantic_key in seen_queue_ids:
+                return
             seen_queue_ids.add(key)
+            seen_queue_ids.add(semantic_key)
             judgement_queue.append(
                 {
                     "channel_id": key,
@@ -13940,6 +13955,28 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
             conversation_id=task_payload.get("conversation_id") or None,
             graph_run_id=task_payload.get("graph_run_id") or None,
             payload={"task": task_payload},
+        )
+        # The direct writer owns this visibility row while it is running. Without
+        # this transition the embedded daemon can see a ready report_writer task
+        # and start a second generic worker while the direct generation thread is
+        # still inside its model call.
+        runtime.active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_updated",
+            actor=actor_id,
+            mission_id=task_payload.get("mission_id") or None,
+            conversation_id=task_payload.get("conversation_id") or None,
+            graph_run_id=task_payload.get("graph_run_id") or None,
+            payload={
+                "task_id": task_id,
+                "update": {
+                    "status": "running",
+                    "next_action": "direct_report_writer_running",
+                    "metadata": {
+                        "report_writer_direct_launch": True,
+                    },
+                },
+            },
         )
 
         def _run_report_writer_direct() -> None:

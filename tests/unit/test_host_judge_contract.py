@@ -242,7 +242,9 @@ def test_l3_contract_requires_exact_input_evidence_ids() -> None:
     assert "Do not abbreviate" in policy
     assert "ev:" in policy
     assert "Existing web_access observations may support" in policy
-    assert "resource_read in this task" in policy
+    assert "Evidence produced by a tool call in this task is already opened" in policy
+    assert "resource_read only for prior/input evidence" in policy
+    assert "Never read a login artifact to extract a cookie" in policy
     assert "Do not place an id in top-level evidence_ref_ids" in policy
     assert "self_review" in policy
 

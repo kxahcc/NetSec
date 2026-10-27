@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 from netsec_control_plane.runner_helpers import _node_output_contract  # noqa: E402
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _apply_browser_session_to_tool_call,
+    _contract_retry_plan,
     _TaskToolRuntime,
 )
 from netsec_control_plane.runner_tool_mixins import _BrowserSessionToolMixin  # noqa: E402
@@ -50,6 +51,49 @@ def test_l3_shell_calls_are_blocked_in_favor_of_session_aware_tools() -> None:
 
     assert runtime._l3_shell_tool_forbidden("kali_bash_exec", {"command": "curl http://target.test/"}) is True
     assert runtime._l3_shell_tool_forbidden("curl_http_probe", {"url": "http://target.test/"}) is False
+
+
+def test_final_contract_segments_cannot_execute_tools() -> None:
+    runtime = _TaskToolRuntime.__new__(_TaskToolRuntime)
+    runtime.task = {"metadata": {"tool_budget_exhausted_force_final": True}}
+    assert runtime._final_contract_tool_forbidden() is True
+
+    runtime.task = {
+        "metadata": {
+            "contract_repair_only": True,
+            "contract_repair_allow_tools": True,
+        }
+    }
+    assert runtime._final_contract_tool_forbidden() is False
+
+
+def test_proof_identity_retry_names_the_exact_missing_fields() -> None:
+    class Config:
+        max_total_turns_per_task = 48
+
+    plan = _contract_retry_plan(
+        {
+            "status": "deferred",
+            "failure_attribution": {
+                "category": "structured_output_invalid",
+                "blockers": ("proof_identity_invalid:command_primitive:cmdi",),
+                "proof_identity_problems": [
+                    {
+                        "ref": "command_primitive:cmdi",
+                        "missing": ["proof_class", "proof_method", "proof_parameter"],
+                    }
+                ],
+            },
+        },
+        {},
+        envelope={"response_language": "en-US"},
+        turn_index=1,
+        config=Config(),
+    )
+
+    assert plan is not None
+    assert "command_primitive:cmdi: missing proof_class, proof_method, proof_parameter" in plan["correction"]
+    assert "id, channel_ref, class, endpoint or url, method, parameter, and evidence_ref" in plan["correction"]
 
 
 def test_web_login_success_names_the_reuse_path() -> None:
