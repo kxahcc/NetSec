@@ -354,6 +354,13 @@ def register_engagement_agent_runtime_routes(
     tick_engagement_agent_runtime_scheduler: Any,
     tool_gate_consume_lock: Any,
 ) -> None:
+    def _require_engagement_not_cancelled(engagement_id: str) -> None:
+        if engagement_cancelled(active_store.list_events(engagement_id)):
+            raise ContractViolation(
+                "engagement_cancelled: this project is cancelled; restore it before "
+                "creating or claiming work"
+            )
+
     @app.get("/engagements/{engagement_id}/agent-runtime", response_model=AgentRuntimeSnapshot)
     def get_engagement_agent_runtime(
         engagement_id: str,
@@ -629,12 +636,22 @@ def register_engagement_agent_runtime_routes(
         engagement_id: str,
         request: AgentRuntimeTaskClaimRequest,
     ) -> AgentRuntimeTaskClaimResponse:
+        _require_engagement_not_cancelled(engagement_id)
         with _engagement_claim_lock(engagement_id):
             # The lease boundary must not trust a snapshot cached before a
             # worker-pool pause/resume event.  A stale ``session=paused`` here
             # leaves a ready run-agent unclaimed forever.
             snapshot = current_engagement_agent_runtime(engagement_id, force_refresh=True)
-            task, skipped_task_ids, reason = claimable_task_from_snapshot(snapshot, request)
+            terminal_host_run_ids = frozenset(
+                record.run_id
+                for record in active_store.list_host_runs(engagement_id)
+                if record.status.value in {"succeeded", "failed", "cancelled"}
+            )
+            task, skipped_task_ids, reason = claimable_task_from_snapshot(
+                snapshot,
+                request,
+                terminal_host_run_ids=terminal_host_run_ids,
+            )
             if task is None:
                 _record_claim_miss(
                     active_store,
@@ -917,6 +934,7 @@ def register_engagement_agent_runtime_routes(
         task_id: str,
         request: AgentRuntimeTaskRetryRequest,
     ) -> AgentRuntimeMutationResponse:
+        _require_engagement_not_cancelled(engagement_id)
         snapshot = current_engagement_agent_runtime(engagement_id)
         source = next((item for item in snapshot.tasks if item.task_id == task_id), None)
         if source is None:

@@ -138,6 +138,8 @@ def _engagement_row_needs_polling(row: dict[str, Any]) -> bool:
     metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
     running = safe_int(metrics.get("running_host_run_count"), default=0)
     phase = str(row.get("current_phase") or "")
+    if phase == "cancelled":
+        return False
     if not _engagement_pool_allows_polling(row):
         return False
     if running > 0:
@@ -677,6 +679,7 @@ class AgentWorkerDaemon:
         # Skip terminal engagements: they are the memory sink.
         rows = [row for row in rows if _engagement_row_needs_polling(row)]
         rows = _prioritize_explicit_recovery_rows(rows)
+        poll_has_ready = False
         self._set_state(
             status="running",
             last_poll_at=utc_now_iso(),
@@ -751,7 +754,11 @@ class AgentWorkerDaemon:
                 claimed_ids.extend(result["claimed_ids"])
                 engagement_errors.extend(result["errors"])
                 successful_engagement_count += result["success"]
-        self._set_state(claimed_task_ids=tuple(dict.fromkeys(claimed_ids)))
+                poll_has_ready = poll_has_ready or bool(result.get("has_ready"))
+        self._set_state(
+            claimed_task_ids=tuple(dict.fromkeys(claimed_ids)),
+            has_ready=poll_has_ready,
+        )
         if engagement_errors:
             self._set_state(
                 status="degraded",
@@ -783,6 +790,46 @@ class AgentWorkerDaemon:
             self._FINISHED_ENGAGEMENT_RECHECK_INTERVAL,
             self._ENGAGEMENT_IDLE_POLL_INTERVAL * streak,
         )
+
+    def _terminal_host_run_ids(
+        self,
+        client: UrlLibJsonHttpClient,
+        *,
+        engagement_id: str,
+        tasks: Any,
+    ) -> set[str]:
+        """Host runs whose durable rows must not create worker demand.
+
+        The lease endpoint enforces the same rule, but stopping at the lease
+        boundary still submits a no-op worker and leaves ``has_ready`` true.
+        The daemon therefore removes those rows before planning submissions.
+        A failed host-run read does not block live work: the lease boundary
+        remains the hard guard.
+        """
+
+        run_ids = {
+            str(row.get("host_run_id") or "")
+            for row in _rows_of(tasks)
+            if str(row.get("host_run_id") or "")
+        }
+        if not run_ids:
+            return set()
+        try:
+            payload = client.get_json(
+                f"/engagements/{quote(engagement_id, safe='')}/host-runs"
+            )
+        except Exception:  # noqa: BLE001 - the claim boundary remains authoritative.
+            return set()
+        records = payload.get("host_runs") if isinstance(payload, dict) else ()
+        if not isinstance(records, (list, tuple)):
+            return set()
+        return {
+            str(record.get("run_id") or "")
+            for record in records
+            if isinstance(record, dict)
+            and str(record.get("status") or "").lower()
+            in {"succeeded", "failed", "cancelled"}
+        }
 
     def _run_engagement_workers(
         self,
@@ -962,6 +1009,17 @@ class AgentWorkerDaemon:
         except Exception:  # noqa: BLE001 - snapshot preflight is best-effort.
             snapshot = {}
         tasks = snapshot.get("tasks") if isinstance(snapshot, dict) else ()
+        terminal_host_run_ids = self._terminal_host_run_ids(
+            client,
+            engagement_id=engagement_id,
+            tasks=tasks,
+        )
+        if terminal_host_run_ids:
+            tasks = tuple(
+                row
+                for row in _rows_of(tasks)
+                if not str(row.get("host_run_id") or "") or str(row.get("host_run_id") or "") not in terminal_host_run_ids
+            )
         preclaim_sync = self._preclaim_sync_ready_host_run_agents(
             client,
             engagement_id=engagement_id,
@@ -1746,8 +1804,14 @@ class AgentWorkerDaemon:
         claimed: list[str] = []
         errors: list[str] = []
         success = 0
+        has_ready = False
         if self._stop.is_set():
-            return {"claimed_ids": claimed, "errors": errors, "success": success}
+            return {
+                "claimed_ids": claimed,
+                "errors": errors,
+                "success": success,
+                "has_ready": has_ready,
+            }
         self._set_state(active_engagement_id=engagement_id)
         structurally_finished = _row_structurally_finished(row)
         own_running_host_runs = int((row.get("metrics") or {}).get("running_host_run_count") or 0)
@@ -1776,6 +1840,12 @@ class AgentWorkerDaemon:
                 for item in summaries
             ):
                 self._last_worker_completion_at[engagement_id] = time.monotonic()
+            claim_task_rows = tuple(
+                task
+                for task in _rows_of(poll_tasks)
+                if not structurally_finished or _is_closure_task(task)
+            )
+            has_ready = any(_is_real_ready_task(task) for task in claim_task_rows)
             self._release_progress_stalled_tasks(client, engagement_id=engagement_id)
             self._watch_unclaimed_ready_tasks(
                 client, engagement_id=engagement_id, tasks=poll_tasks
@@ -1911,7 +1981,12 @@ class AgentWorkerDaemon:
                 last_error_at=utc_now_iso(),
                 last_error=detail,
             )
-        return {"claimed_ids": claimed, "errors": errors, "success": success}
+        return {
+            "claimed_ids": claimed,
+            "errors": errors,
+            "success": success,
+            "has_ready": has_ready,
+        }
 
     def _release_overdue_run_agent(
         self,

@@ -5,8 +5,13 @@ import tempfile
 import threading
 import time
 from concurrent.futures import Future
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
+from netsec_control_plane.agent_runtime import (
+    AgentRuntimeTaskClaimRequest,
+    claimable_task_from_snapshot,
+)
 from netsec_control_plane.agent_worker_daemon import (
     AgentWorkerDaemon,
     AgentWorkerDaemonConfig,
@@ -72,6 +77,50 @@ def test_operator_review_project_polls_only_for_explicit_recovery() -> None:
     assert _engagement_row_needs_polling(row) is False
     row["metrics"]["explicit_node_recovery"] = True
     assert _engagement_row_needs_polling(row) is True
+
+
+def test_cancelled_project_is_never_polled_even_for_explicit_recovery() -> None:
+    row = {
+        "current_phase": "cancelled",
+        "metrics": {
+            "running_host_run_count": 1,
+            "explicit_node_recovery": True,
+        },
+        "worker_pool": {"enabled": True, "paused": False},
+    }
+
+    assert _engagement_row_needs_polling(row) is False
+
+
+def test_terminal_host_run_rows_are_not_claimable() -> None:
+    task = SimpleNamespace(
+        task_id="task.host.leftover",
+        session_id="session-1",
+        status="ready",
+        priority=50,
+        created_at=datetime.now(timezone.utc),
+        blockers=(),
+        metadata={},
+        depends_on_task_ids=(),
+        lease=None,
+        host_run_id="host-run-terminal",
+    )
+    snapshot = SimpleNamespace(
+        sessions=(),
+        archived_session_ids=(),
+        tasks=(task,),
+    )
+    request = AgentRuntimeTaskClaimRequest(holder_id="worker-a")
+
+    claimed, skipped, reason = claimable_task_from_snapshot(
+        snapshot,
+        request,
+        terminal_host_run_ids={"host-run-terminal"},
+    )
+
+    assert claimed is None
+    assert skipped == ("task.host.leftover",)
+    assert reason == "no ready runtime task matched the claim criteria"
 
 
 def test_explicit_recovery_keeps_engagement_structurally_open() -> None:

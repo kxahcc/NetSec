@@ -83,3 +83,53 @@ def test_a_late_busy_project_still_reports_its_decision() -> None:
         )
 
     assert _cancelled(client, engagement_id) is True
+
+
+def test_cancelling_a_project_retires_its_runtime_tasks_and_rejects_claims() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    engagement_id = "eng-lifecycle-runtime-cancel-1"
+    assert (
+        client.post(
+            "/engagements",
+            json={"engagement_id": engagement_id, "root_domains": ["example.test"]},
+        ).status_code
+        == 200
+    )
+    created = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "must stop with the project",
+            "objective": "verify project cancellation reaches durable tasks",
+            "priority": 80,
+            "actor_id": "operator",
+        },
+    )
+    assert created.status_code == 200, created.text
+    task_id = created.json()["task"]["task_id"]
+
+    cancelled = client.post(
+        f"/engagements/{engagement_id}/lifecycle:cancel",
+        json={"actor_id": "operator", "reason": "stop everything"},
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    assert task_id in cancelled.json()["cancelled_task_ids"]
+
+    snapshot = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    task = next(item for item in snapshot["tasks"] if item["task_id"] == task_id)
+    assert task["status"] == "cancelled"
+    assert task["blockers"] == ["engagement_cancelled"]
+
+    claim = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "holder_id": "worker-a",
+            "worker_id": "worker-a",
+        },
+    )
+    assert claim.status_code == 400
+    assert "engagement_cancelled" in claim.json()["detail"]

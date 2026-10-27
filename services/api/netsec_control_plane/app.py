@@ -93,6 +93,7 @@ from netsec_knowledge_service import (
     build_langchain_query_rewriter,
     reranker_from_config,
 )
+from .engagement_lifecycle import engagement_cancelled
 from netsec_v2_contracts import (
     ActionRequest,
     ActionRequestStatus,
@@ -23545,6 +23546,11 @@ def create_app(
         request: AgentRuntimeTaskCreateRequest,
     ) -> AgentRuntimeMutationResponse:
         engagement = runtime.active_store.get_engagement(engagement_id)
+        if engagement_cancelled(runtime.active_store.list_events(engagement_id)):
+            raise ContractViolation(
+                "engagement_cancelled: this project is cancelled; restore it before "
+                "creating work"
+            )
         # F66 (I-B): a task may not be bound to a Host run that is already
         # terminal.  r21 minted 178 ``retry.report_writer.*`` tasks for a run
         # that had been finished for ~12 hours because this path never asked.
@@ -23870,6 +23876,7 @@ def create_app(
     register_engagement_lifecycle_routes(
         app,
         active_store=active_store,
+        active_host_scheduler=active_host_scheduler,
         current_engagement_agent_runtime=partial(
             current_engagement_agent_runtime,
             active_store=active_store,

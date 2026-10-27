@@ -1135,6 +1135,8 @@ def materializable_tasks_from_snapshot(
 def claimable_task_from_snapshot(
     snapshot: AgentRuntimeSnapshot,
     request: AgentRuntimeTaskClaimRequest,
+    *,
+    terminal_host_run_ids: frozenset[str] | set[str] = frozenset(),
 ) -> tuple[AgentRuntimeTask | None, tuple[str, ...], str]:
     allowed_statuses: set[str] = {"ready"}
     if request.include_planned:
@@ -1157,6 +1159,9 @@ def claimable_task_from_snapshot(
             skipped.append(task.task_id)
             continue
         if _task_is_projection_only(task):
+            skipped.append(task.task_id)
+            continue
+        if task.host_run_id and task.host_run_id in terminal_host_run_ids:
             skipped.append(task.task_id)
             continue
         if task.status not in allowed_statuses and not (

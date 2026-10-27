@@ -41,7 +41,11 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # cannot drive to a model verdict, while still refusing to write a conclusion.  It was not
 # moved with it either, so the alarm was red on HEAD from that commit on -- verified
 # 2026-09-20 by re-running this test with the day's changes stashed.
-_EXPECTED_ROUTE_COUNT = 421
+# Five product routes were added after that move: the two memory diagnostics
+# (`/system/memory` and `/system/memory:trim`), the Host run-agent sync endpoint,
+# and the two mission report reads.  They are deliberate capabilities, so the
+# alarm moves with them rather than staying red on a healthy route surface.
+_EXPECTED_ROUTE_COUNT = 426
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure
