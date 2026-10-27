@@ -17427,7 +17427,7 @@ def _evaluate_host_stage_node(
         else {}
     )
     budget_guard = _host_stage_node_budget_guard(node_id, run_agent_metadata)
-    if budget_guard is not None:
+    if budget_guard is not None and not explicit_start_node:
         node_call_count = int(budget_guard["node_call_count"])
         node_uncached_tokens = int(budget_guard["node_uncached_tokens"])
         node_context_oversized = bool(budget_guard["node_context_oversized"])
@@ -17511,6 +17511,7 @@ def _evaluate_host_stage_node(
     node_events = runtime.active_store.list_events(engagement_id)
     stalled_no_progress = (
         node_id not in {"host_high_risk_gate", "host_checkpoint_resume", "host_report_recovery"}
+        and not explicit_start_node
         and _host_stage_node_stalled_seconds(
             node_events,
             run_id=run_id,
@@ -17548,6 +17549,7 @@ def _evaluate_host_stage_node(
         )
     generic_proof_repair_budget_exceeded = (
         node_id in _HOST_PROOF_NODES_WITH_GENERIC_REPAIR_BUDGET
+        and not explicit_start_node
         and _host_stage_node_failed_repair_visits(
             engagement_id,
             run_id,
