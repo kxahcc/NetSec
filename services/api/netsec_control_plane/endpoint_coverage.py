@@ -59,6 +59,7 @@ _CAPABILITY_PROBE_SKIPPED_OUTCOMES = frozenset({"skipped", "not_run", "blocked"}
 # trailing backslash is dropped so escaped shell text does not leak into the
 # canonical form.
 _URL_RE = re.compile(r"https?://[^\s'\"<>)\]},;|\\]+", re.IGNORECASE)
+_HREF_RE = re.compile(r"""href\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
 
 # Structured places a request target may hide inside a tool-call payload.
 # Deliberately conservative: only fields that *are* the request target count.
@@ -117,12 +118,60 @@ def _target_strings(payload: Mapping[str, Any]) -> Iterable[str]:
             stack.extend(node)
 
 
-def discovered_endpoints(assessment: Any) -> dict[str, str]:
+def _observed_endpoints_from_events(events: Iterable[Any]) -> dict[str, str]:
+    """Endpoints observed in tool output, including relative HTML links.
+
+    A shell/browser tool can return an authenticated module index whose links
+    are relative.  Those links are observations even though they never entered
+    the Stage 1 assessment model; dropping them made an entire authenticated
+    surface invisible to coverage and obligation generation.
+    """
+
+    found: dict[str, str] = {}
+    for event in events or ():
+        if isinstance(event, Mapping):
+            event_type = str(event.get("event_type") or "")
+            payload = event.get("payload")
+        else:
+            event_type = str(getattr(event, "event_type", "") or "")
+            payload = getattr(event, "payload", None)
+        if event_type not in _TOOL_CALL_EVENT_TYPES or not isinstance(payload, Mapping):
+            continue
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), Mapping) else {}
+        texts = [str(payload.get("summary") or "")]
+        try:
+            texts.append(json.dumps(metadata, ensure_ascii=False, default=str))
+        except (TypeError, ValueError):
+            pass
+        blob = "\n".join(texts)
+        absolute = _URL_RE.findall(blob)
+        origin = next((_origin_of(value) for value in absolute if _origin_of(value)), "")
+
+        def _add(value: str) -> None:
+            canonical = canonical_endpoint(value)
+            if canonical and canonical not in found:
+                found[canonical] = value
+
+        for value in absolute:
+            _add(value)
+        for value in _HREF_RE.findall(blob):
+            text = str(value or "").strip()
+            if not text or text.startswith(("#", "mailto:", "javascript:", "tel:")):
+                continue
+            if text.startswith(("http://", "https://")):
+                _add(text)
+            elif origin and (text.startswith("/") or "://" not in text):
+                _add(f"{origin}/{text.lstrip('/')}")
+    return found
+
+
+def discovered_endpoints(assessment: Any, events: Iterable[Any] = ()) -> dict[str, str]:
     """Map canonical endpoint -> readable endpoint discovered by the run."""
 
+    observed_from_events = _observed_endpoints_from_events(events)
     surface = getattr(assessment, "web_surface", None) if assessment is not None else None
     if surface is None:
-        return {}
+        return observed_from_events
     raw_urls = [str(item) for item in (getattr(surface, "urls", ()) or ()) if str(item).strip()]
     origin = ""
     for candidate in raw_urls:
@@ -156,6 +205,7 @@ def discovered_endpoints(assessment: Any) -> dict[str, str]:
                 _add(f"{origin}{text}")
     for observation in getattr(surface, "service_observations", ()) or ():
         _add(str(getattr(observation, "url", "") or ""))
+    found.update(observed_from_events)
     return found
 
 
@@ -276,21 +326,26 @@ def build_endpoint_coverage(assessment: Any, events: Iterable[Any] = ()) -> dict
     "endpoint covered" for the target, and must not inflate the totals either.
     """
 
-    discovered = discovered_endpoints(assessment)
+    discovered = discovered_endpoints(assessment, events=events)
     probed = probed_endpoints(events)
-    origins = {_origin_of(value) for value in discovered.values()}
+    origins = {_origin_of(value) for value in discovered_endpoints(assessment).values()}
     origins.discard("")
+    in_scope_discovered = {
+        endpoint
+        for endpoint in discovered
+        if not origins or any(_is_same_host(endpoint, origin) for origin in origins)
+    }
     in_scope_probed = {
         endpoint
         for endpoint in probed
         if not origins or any(_is_same_host(endpoint, origin) for origin in origins)
     }
     target_probed = {endpoint for endpoint in in_scope_probed if endpoint in discovered}
-    unprobed = sorted(endpoint for endpoint in discovered if endpoint not in probed)
+    unprobed = sorted(endpoint for endpoint in in_scope_discovered if endpoint not in probed)
     unprobed_display = [discovered[endpoint] for endpoint in unprobed]
     return {
         "schema_version": ENDPOINT_COVERAGE_SCHEMA_VERSION,
-        "discovered_count": len(discovered),
+        "discovered_count": len(in_scope_discovered),
         "probed_count": len(target_probed),
         "unprobed_count": len(unprobed_display),
         "probed_off_target_count": len(probed) - len(in_scope_probed),

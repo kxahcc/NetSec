@@ -376,7 +376,7 @@ def register_engagement_report_routes(
         engagement_id: str,
         language: str = Query("en-US"),
         kind: Literal["results", "audit"] = Query("results"),
-        view: Literal["live", "latest", "final"] = Query("live"),
+        view: Literal["live", "latest", "final"] = Query("latest"),
     ) -> EngagementReportResponse:
         response_language = normalize_response_language(language)
         document_id = report_document_id(engagement_id, response_language=response_language, report_kind=kind)

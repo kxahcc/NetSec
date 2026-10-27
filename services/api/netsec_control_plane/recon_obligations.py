@@ -234,6 +234,7 @@ def build_recon_obligations(
     }
 
     endpoints = _endpoints_of(assessment)
+    endpoints.update(discovered_endpoints(assessment, events=events))
     # A probed endpoint is recorded work against it; keep the two sets distinct so
     # the denominator does not silently absorb "seen" into "done".
     probed = probed_endpoints(tuple(events) or ())

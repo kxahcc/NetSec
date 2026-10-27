@@ -854,13 +854,13 @@ def _load_persisted_tool_loop_turns(task: dict[str, Any]) -> list[dict[str, Any]
 
 
 def _load_node_scoped_persisted_tool_loop_turns(task: dict[str, Any]) -> list[dict[str, Any]]:
-    """Load only the transcript owned by the current Host node."""
+    """Load the run transcript, including turns produced by earlier nodes.
 
-    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-    current_node = str(metadata.get("host_stage_node") or "").strip()
-    persisted_node = str(metadata.get(_PERSISTED_TRANSCRIPT_NODE_KEY) or "").strip()
-    if current_node and persisted_node and current_node != persisted_node:
-        return []
+    A node change must append a new node contract after the previous request,
+    not discard the previous request.  Dropping the transcript at the boundary
+    made every Host node transition a full provider-cache miss.
+    """
+
     return _load_persisted_tool_loop_turns(task)
 
 
@@ -1117,11 +1117,9 @@ def _persist_run_agent_transcript(
     new_turns = list(messages[turn_start:])
     task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
     current_node = str(task_metadata.get("host_stage_node") or "").strip()
-    persisted_node = str(task_metadata.get(_PERSISTED_TRANSCRIPT_NODE_KEY) or "").strip()
-    node_changed = bool(current_node and persisted_node and current_node != persisted_node)
     previous_turns = (
         []
-        if replace_previous or node_changed
+        if replace_previous
         else _load_node_scoped_persisted_tool_loop_turns(task)
     )
     persisted_evidence = _load_persisted_evidence_records(task)

@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from netsec_control_plane.report_lifecycle import (  # noqa: E402
     lifecycle_report_payload,
+    project_report_lifecycle,
     report_revision_id,
 )
 
@@ -53,3 +54,54 @@ def test_an_unknown_report_id_is_still_reported_as_missing() -> None:
     report_id = report_revision_id("reportdoc_test", 2)
 
     assert lifecycle_report_payload((), report_id) is None
+
+
+def test_an_empty_in_place_refresh_cannot_hide_model_markdown() -> None:
+    report_id = report_revision_id("reportdoc_test", 1)
+    lifecycle = {
+        "document_id": "reportdoc_test",
+        "report_id": report_id,
+        "engagement_id": "eng-test",
+        "revision": 1,
+        "status": "draft",
+        "title": "Model report",
+        "source_report_id": "rpt-live",
+        "source_sha256": "a" * 64,
+        "markdown_sha256": "b" * 64,
+    }
+    model_draft = _event(
+        "report.draft_created",
+        {
+            "lifecycle": lifecycle,
+            "report": {
+                "report_id": report_id,
+                "title": "Model report",
+                "markdown": "# Model-authored report",
+                "markdown_sha256": "b" * 64,
+            },
+        },
+    )
+    empty_refresh = _event(
+        "report.draft_created",
+        {
+            "lifecycle": {**lifecycle, "markdown_sha256": ""},
+            "report": {
+                "report_id": report_id,
+                "title": "Model report",
+                "markdown": "",
+                "markdown_sha256": "",
+            },
+        },
+    )
+
+    payload = lifecycle_report_payload((model_draft, empty_refresh), report_id)
+    projection = project_report_lifecycle(
+        (model_draft, empty_refresh),
+        engagement_id="eng-test",
+        document_id="reportdoc_test",
+    )
+
+    assert payload is not None
+    assert payload["markdown"] == "# Model-authored report"
+    assert projection.latest is not None
+    assert projection.latest.markdown_sha256 == "b" * 64

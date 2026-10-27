@@ -108,6 +108,40 @@ def test_persist_accumulates_previous_and_new_turns() -> None:
     assert persisted[3]["tool_call_id"] == "c1"
 
 
+def test_persist_accumulates_turns_across_a_node_boundary() -> None:
+    previous_turns = [
+        {"role": "user", "content": "command primitive contract"},
+        {"role": "assistant", "content": "prev"},
+    ]
+    task = _run_agent_task()
+    task["metadata"].update(
+        {
+            "host_stage_node": "l4_control_validation",
+            "persisted_tool_loop_host_stage_node": "command_primitive_verification",
+            "persisted_tool_loop_transcript": previous_turns,
+        }
+    )
+    new_turns = [
+        {"role": "user", "content": "l4 control contract"},
+        {"role": "assistant", "content": "new"},
+    ]
+    client = _FakePersistClient()
+
+    _persist_run_agent_transcript(
+        client,
+        _FakeConfig(),
+        "/engagements/e/tasks/t",
+        task,
+        [{"role": "system", "content": "s"}, *previous_turns, *new_turns],
+        turn_start=3,
+        max_context_tokens=131072,
+    )
+
+    metadata = client.posts[0][1]["metadata"]
+    assert metadata["persisted_tool_loop_transcript"] == [*previous_turns, *new_turns]
+    assert metadata["persisted_tool_loop_host_stage_node"] == "l4_control_validation"
+
+
 def test_context_compaction_replaces_the_persisted_baseline() -> None:
     task = _run_agent_task()
     task["metadata"]["persisted_tool_loop_transcript"] = [

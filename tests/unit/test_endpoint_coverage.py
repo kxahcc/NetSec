@@ -109,6 +109,31 @@ def test_probed_endpoints_come_from_structured_targets_and_shell_commands() -> N
     assert coverage["unprobed_truncated"] == 0
 
 
+def test_tool_output_links_are_discovered_endpoints() -> None:
+    event = SimpleNamespace(
+        event_type="agent_runtime.tool_call_completed",
+        payload={
+            "tool_id": "kali_bash_exec",
+            "summary": (
+                "login_status=302 index_status=200 "
+                'href="vulnerabilities/exec/" href="vulnerabilities/xss_d/"'
+            ),
+            "metadata": {
+                "arguments_preview": {
+                    "command": "curl http://app.test:8080/index.php",
+                    "reason": "enumerate authenticated links",
+                }
+            },
+        },
+    )
+
+    coverage = build_endpoint_coverage(_assessment(), events=(event,))
+
+    discovered = {canonical_endpoint(item) for item in coverage["unprobed"]}
+    assert "http://app.test:8080/vulnerabilities/exec" in discovered
+    assert "http://app.test:8080/vulnerabilities/xss_d" in discovered
+
+
 def test_unprobed_list_is_bounded_but_the_count_is_not() -> None:
     paths = tuple(f"/p{index}/" for index in range(75))
     coverage = build_endpoint_coverage(_assessment(observed_paths=paths), events=())

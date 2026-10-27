@@ -250,6 +250,83 @@ def _merge_host_validation_findings(
     return tuple(ordered)
 
 
+def _dedupe_host_validation_findings(
+    rows: tuple[dict[str, Any], ...],
+) -> tuple[dict[str, Any], ...]:
+    """Merge alias rows into one vulnerability identity before ledger synthesis.
+
+    A sparse L5 proof may carry only ``channel_finding_id`` while the command
+    primitive row already carries the canonical unit/class.  Ledger-only rows
+    can likewise name a candidate alias and an obligation id for the same
+    vulnerability.  Deduping before ledger synthesis keeps one operator-facing
+    finding while preserving every accepted claim id it covers.
+    """
+
+    canonical_by_candidate: dict[str, str] = {}
+    for row in rows:
+        identity = _canonical_vulnerability_identity(row)
+        candidate_ref = str(row.get("candidate_ref") or "").strip()
+        if identity and candidate_ref:
+            canonical_by_candidate.setdefault(candidate_ref, identity)
+
+    grouped: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for row in rows:
+        candidate_ref = str(row.get("candidate_ref") or "").strip()
+        identity = _canonical_vulnerability_identity(row)
+        key = (
+            canonical_by_candidate.get(candidate_ref, "")
+            or identity
+            or str(row.get("ledger_claim_id") or "")
+            or str(row.get("finding_id") or "")
+            or str(row.get("title") or "")
+        )
+        if not key:
+            continue
+        claim_ids = list(
+            dict.fromkeys(
+                (
+                    *(_strings_from_any(row.get("ledger_claim_ids"))),
+                    *(
+                        (str(row.get("ledger_claim_id") or ""),)
+                        if str(row.get("ledger_claim_id") or "")
+                        else ()
+                    ),
+                )
+            )
+        )
+        if key not in grouped:
+            order.append(key)
+            grouped[key] = {**row, "ledger_claim_ids": claim_ids}
+            if claim_ids:
+                grouped[key]["ledger_claim_id"] = claim_ids[0]
+            continue
+
+        item = grouped[key]
+        item["ledger_claim_ids"] = list(dict.fromkeys((*item.get("ledger_claim_ids", ()), *claim_ids)))
+        if item.get("ledger_claim_ids"):
+            item["ledger_claim_id"] = item["ledger_claim_ids"][0]
+        for field in (
+            "candidate_ref",
+            "channel_ref",
+            "category",
+            "cwe",
+            "risk_level",
+            "title",
+            "target",
+            "param",
+            "method",
+            "summary",
+        ):
+            value = str(row.get(field) or "").strip()
+            if value and not str(item.get(field) or "").strip():
+                item[field] = value
+        for field in ("proof_refs", "evidence_refs", "artifact_uris", "poc_refs", "repro_refs"):
+            item[field] = list(dict.fromkeys((*item.get(field, ()), *row.get(field, ()))))
+
+    return tuple(grouped[key] for key in order)
+
+
 def _enrich_host_validation_with_workspace_state(
     rows: tuple[dict[str, Any], ...],
     state: WorkspaceState,
@@ -579,6 +656,9 @@ def build_engagement_report(
     host_validation_findings = _enrich_host_validation_with_workspace_state(
         host_validation_findings,
         workspace_state,
+    )
+    host_validation_findings = _dedupe_host_validation_findings(
+        host_validation_findings
     )
     # The ledger is authoritative: an accepted finding claim with no
     # producer row still has to appear, so the confirmed set cannot silently lose
@@ -4284,13 +4364,26 @@ def _host_validation_findings(
                 )
                 raw.append(row)
 
+    canonical_identity_by_candidate: dict[str, str] = {}
+    for row in raw:
+        identity = _canonical_vulnerability_identity(row)
+        candidate_ref = str(row.get("candidate_ref") or "").strip()
+        if identity and candidate_ref:
+            canonical_identity_by_candidate.setdefault(candidate_ref, identity)
+
     grouped: dict[str, dict[str, Any]] = {}
     order: list[str] = []
     for row in raw:
         identity = _canonical_vulnerability_identity(row)
         finding_id = identity or str(row.get("finding_id") or "").strip()
         ref_label = _ref_human_label(str((row.get("proof_refs") or [""])[0]))
-        key = identity or finding_id or ref_label
+        candidate_ref = str(row.get("candidate_ref") or "").strip()
+        key = (
+            canonical_identity_by_candidate.get(candidate_ref, "")
+            or identity
+            or finding_id
+            or ref_label
+        )
         if not key:
             continue
         if key not in grouped:
@@ -4423,19 +4516,36 @@ def report_ledger_consistency(
 
     accepted = {str(item) for item in accepted_finding_claim_ids if str(item)}
     rows = list(confirmed_rows)
+
+    def _row_claim_ids(row: Mapping[str, Any]) -> tuple[str, ...]:
+        return tuple(
+            claim_id
+            for claim_id in (
+                *_strings_from_any(row.get("ledger_claim_ids")),
+                *(
+                    (str(row.get("ledger_claim_id") or ""),)
+                    if str(row.get("ledger_claim_id") or "")
+                    else ()
+                ),
+            )
+            if claim_id
+        )
+
     row_claims = {
-        str(row.get("ledger_claim_id") or "")
+        claim_id
         for row in rows
-        if str(row.get("ledger_claim_id") or "")
+        for claim_id in _row_claim_ids(row)
     }
     unmatched = [
         row
         for row in rows
-        if str(row.get("ledger_claim_id") or "") not in accepted
+        if not _row_claim_ids(row)
+        or any(claim_id not in accepted for claim_id in _row_claim_ids(row))
     ]
     ledger_only = accepted - row_claims
     return {
         "report_ledger_confirmed_row_count": len(rows),
+        "report_ledger_covered_claim_count": len(row_claims),
         "ledger_accepted_finding_claim_count": len(accepted),
         "report_ledger_unmatched_row_count": len(unmatched),
         "report_ledger_ledger_only_claim_count": len(ledger_only),
@@ -4564,9 +4674,17 @@ def _rows_for_ledger_only_claims(
     events = tuple(events or ())
     ledger = ledger_for_events_cached(engagement_id_from_events(events), events)
     covered = {
-        str(row.get("ledger_claim_id") or "")
+        claim_id
         for row in rows
-        if str(row.get("ledger_claim_id") or "")
+        for claim_id in (
+            *_strings_from_any(row.get("ledger_claim_ids")),
+            *(
+                (str(row.get("ledger_claim_id") or ""),)
+                if str(row.get("ledger_claim_id") or "")
+                else ()
+            ),
+        )
+        if claim_id
     }
     synthesized: list[dict[str, Any]] = []
     for claim_id in sorted(ledger.accepted_finding_claim_ids()):

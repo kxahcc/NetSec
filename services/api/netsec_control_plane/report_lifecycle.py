@@ -113,6 +113,7 @@ def project_report_lifecycle(
     """Project the report lifecycle from durable append-only control-plane events."""
 
     latest_by_report: dict[str, ReportLifecycleRevision] = {}
+    latest_nonempty_by_report: dict[str, ReportLifecycleRevision] = {}
     for event in events:
         if event.event_type not in REPORT_LIFECYCLE_EVENT_TYPES:
             continue
@@ -125,13 +126,21 @@ def project_report_lifecycle(
             continue
         if revision.engagement_id != engagement_id:
             continue
-        if revision.mission_id != mission_id:
+        if mission_id and revision.mission_id != mission_id:
             continue
-        if revision.conversation_id != conversation_id:
+        if conversation_id and revision.conversation_id != conversation_id:
             continue
         if document_id and revision.document_id != document_id:
             continue
         latest_by_report[revision.report_id] = revision
+        if str(revision.markdown_sha256 or ""):
+            latest_nonempty_by_report[revision.report_id] = revision
+    for report_id, revision in list(latest_by_report.items()):
+        nonempty = latest_nonempty_by_report.get(report_id)
+        if nonempty is not None and not str(revision.markdown_sha256 or ""):
+            latest_by_report[report_id] = revision.model_copy(
+                update={"markdown_sha256": nonempty.markdown_sha256}
+            )
     revisions = tuple(
         sorted(
             latest_by_report.values(),
@@ -165,6 +174,7 @@ def lifecycle_report_payload(events: tuple[AgentEvent, ...], report_id: str) -> 
     found instead of stopping at the first metadata-only event.
     """
 
+    first_snapshot: dict[str, Any] | None = None
     for event in reversed(events):
         if event.event_type not in REPORT_LIFECYCLE_EVENT_TYPES:
             continue
@@ -173,8 +183,12 @@ def lifecycle_report_payload(events: tuple[AgentEvent, ...], report_id: str) -> 
             continue
         report = event.payload.get("report")
         if isinstance(report, dict):
-            return dict(report)
-    return None
+            snapshot = dict(report)
+            if str(snapshot.get("markdown_sha256") or ""):
+                return snapshot
+            if first_snapshot is None:
+                first_snapshot = snapshot
+    return first_snapshot
 
 
 def lifecycle_event_type(status: ReportLifecycleStatus) -> str:

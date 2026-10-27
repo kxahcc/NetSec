@@ -8837,6 +8837,10 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
         client.post(f"/reports/{report_two_id}:submit", json={"actor_id": "reviewer"})
         finalized_two = client.post(f"/reports/{report_two_id}:finalize", json={"actor_id": "reviewer"})
         assert finalized_two.json()["lifecycle_status"] == "final"
+        default_report = client.get("/engagements/eng-report-api-1/report")
+        assert default_report.status_code == 200
+        assert default_report.json()["report_id"] == report_two_id
+        assert default_report.json()["lifecycle_status"] == "final"
         lifecycle = client.get("/engagements/eng-report-api-1/reports?language=en-US")
         assert lifecycle.status_code == 200
         revisions = {item["report_id"]: item for item in lifecycle.json()["revisions"]}
@@ -8894,6 +8898,11 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
             json={"actor_id": "reviewer"},
         ).json()
         assert mission_final["lifecycle_status"] == "final"
+        engagement_reports = client.get("/engagements/eng-report-api-1/reports?language=en-US")
+        engagement_report_ids = {
+            item["report_id"] for item in engagement_reports.json()["revisions"]
+        }
+        assert {report_two_id, mission_final["report_id"]} <= engagement_report_ids
         refreshed_conversation = next(
             item
             for item in client.get("/agent-conversations").json()["conversations"]

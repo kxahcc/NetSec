@@ -71,6 +71,7 @@ from .tool_capabilities import (
     AgentToolCatalogRequest,
     build_platform_tool_inventory,
 )
+
 from .app_helpers import (
     _PASSIVE_DISCOVERY_GRAPH_CONTINUE_COOLDOWN_SECONDS,
     _active_quotas_for_engagement,
@@ -121,6 +122,9 @@ from .app_models import (
     WebSurfaceProbeRequest,
     WebSurfaceProbeResponse,
 )
+
+_daemon_summary_cache: dict[str, tuple[str, EngagementSummary]] = {}
+_daemon_summary_cache_lock = threading.Lock()
 
 
 
@@ -577,8 +581,7 @@ def register_engagement_misc_routes(
                     )
                 return False
 
-            def _daemon_summary(record: Any) -> EngagementSummary:
-                host_runs = active_store.list_host_runs(record.engagement_id)
+            def _daemon_summary(record: Any, host_runs: tuple[Any, ...]) -> EngagementSummary:
                 statuses = tuple(
                     str(getattr(run.status, "value", run.status) or "")
                     for run in host_runs
@@ -655,9 +658,35 @@ def register_engagement_misc_routes(
                     worker_pool=_cached_worker_pool_switch(record),
                 )
 
+            def _cached_daemon_summary(record: Any) -> EngagementSummary:
+                host_runs = active_store.list_host_runs(record.engagement_id)
+                try:
+                    event_count, latest_sequence = active_store.event_ledger_signature(
+                        record.engagement_id
+                    )
+                    event_signature = f"{int(event_count)}:{int(latest_sequence)}"
+                except Exception:  # noqa: BLE001 - rebuild when no cheap signature exists.
+                    event_signature = ""
+                host_signature = "|".join(
+                    f"{run.run_id}:{getattr(run.status, 'value', run.status)}"
+                    for run in host_runs
+                )
+                signature = f"{event_signature}|{host_signature}"
+                with _daemon_summary_cache_lock:
+                    cached = _daemon_summary_cache.get(record.engagement_id)
+                    if cached is not None and cached[0] == signature:
+                        return cached[1]
+                summary = _daemon_summary(record, host_runs)
+                with _daemon_summary_cache_lock:
+                    _daemon_summary_cache[record.engagement_id] = (signature, summary)
+                    if len(_daemon_summary_cache) > 256:
+                        for engagement_id in list(_daemon_summary_cache)[:128]:
+                            _daemon_summary_cache.pop(engagement_id, None)
+                return summary
+
             def _build_daemon_engagement_list() -> EngagementListResponse:
                 result = EngagementListResponse(
-                    engagements=tuple(_daemon_summary(record) for record in records)
+                    engagements=tuple(_cached_daemon_summary(record) for record in records)
                 )
                 time_list_projection(
                     "engagements-daemon",

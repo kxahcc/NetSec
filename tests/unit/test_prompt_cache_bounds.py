@@ -825,7 +825,7 @@ def test_claim_boundary_prompt_is_an_append_of_the_previous_claim() -> None:
     assert claim_2[len(claim_1) :].startswith(json.dumps(dynamic_2[0], ensure_ascii=False, separators=(",", ":")))
 
 
-def test_node_scoped_transcript_is_reset_at_node_boundaries() -> None:
+def test_run_transcript_survives_node_boundaries() -> None:
     from netsec_control_plane.agent_worker_runner import (
         _load_node_scoped_persisted_tool_loop_turns,
     )
@@ -840,7 +840,7 @@ def test_node_scoped_transcript_is_reset_at_node_boundaries() -> None:
     }
     assert _load_node_scoped_persisted_tool_loop_turns(task) == transcript
     task["metadata"]["persisted_tool_loop_host_stage_node"] = "command_primitive_verification"
-    assert _load_node_scoped_persisted_tool_loop_turns(task) == []
+    assert _load_node_scoped_persisted_tool_loop_turns(task) == transcript
 
 
 def test_claimed_task_assembly_is_pointer_append_at_the_claim_boundary() -> None:

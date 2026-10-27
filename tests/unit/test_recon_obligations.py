@@ -64,6 +64,30 @@ def test_every_discovered_unit_becomes_an_obligation_with_a_state() -> None:
     assert summary["input_discovered"] >= 2
 
 
+def test_tool_output_links_become_recon_obligations() -> None:
+    event = _Event(
+        "agent_runtime.tool_call_completed",
+        {
+            "tool_id": "kali_bash_exec",
+            "summary": 'href="vulnerabilities/exec/" href="vulnerabilities/upload/"',
+            "metadata": {
+                "arguments_preview": {
+                    "command": "curl http://h/index.php",
+                    "reason": "enumerate authenticated links",
+                }
+            },
+        },
+    )
+    ledger = build_recon_obligations(
+        events=[event],
+        assessment={"endpoints": ["http://h/"]},
+    )
+
+    unit_ids = {record.key.unit_id for record in ledger.records.values()}
+    assert "http://h/vulnerabilities/exec" in unit_ids
+    assert "http://h/vulnerabilities/upload" in unit_ids
+
+
 def test_grounded_units_reach_a_terminal_state_with_their_evidence() -> None:
     events = [_observed("http://h/item?id=1")]
     ledger = build_recon_obligations(

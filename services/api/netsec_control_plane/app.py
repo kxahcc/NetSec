@@ -6993,6 +6993,11 @@ def _create_persisted_report_draft(
     revision = max((item.revision for item in projection.revisions), default=0) + 1
     next_report_id = report_revision_id(live_report.document_id, revision)
     open_revisions = tuple(item for item in projection.revisions if item.status in {"draft", "in_review"})
+    prior_open_snapshot = (
+        _report_snapshot_by_id(open_revisions[0].report_id, active_store=active_store)
+        if in_place and open_revisions
+        else None
+    )
     supersedes_report_id = open_revisions[0].report_id if open_revisions else ""
     supersede_open_revisions = True
     if in_place and open_revisions:
@@ -7027,6 +7032,15 @@ def _create_persisted_report_draft(
         note=note,
         supersedes_report_id=supersedes_report_id,
     )
+    if (
+        prior_open_snapshot is not None
+        and str(prior_open_snapshot.markdown_sha256 or "")
+        and not str(draft.markdown_sha256 or "")
+    ):
+        # An automatic live-summary refresh must never erase a model-authored
+        # body.  Returning the prior immutable snapshot also avoids emitting a
+        # same-revision lifecycle event that would hide the writer's markdown.
+        return prior_open_snapshot
     if supersede_open_revisions:
         for current in open_revisions:
             prior = _report_snapshot_by_id(current.report_id, active_store=active_store)
@@ -12120,7 +12134,15 @@ def _process_web_agent_report(
     return tuple([*web_events, assessed_event, committed])
 
 
-def current_mission_projection_with_events(engagement_id: str, *, active_model_config_store, active_store, conversations_view_cache, missions_view_cache):
+def _current_mission_projection(
+    engagement_id: str,
+    *,
+    include_events: bool,
+    active_model_config_store,
+    active_store,
+    conversations_view_cache,
+    missions_view_cache,
+):
     engagement = active_store.get_engagement(engagement_id)
     assets = active_store.list_assets(engagement_id)
     assessment = active_store.get_web_assessment(engagement_id)
@@ -12153,7 +12175,13 @@ def current_mission_projection_with_events(engagement_id: str, *, active_model_c
             and cached[1] == signature
             and now - cached[0] <= _MISSION_PROJECTION_CACHE_MAX_AGE_SECONDS
         ):
-            return cached[2], cached[3]
+            if not include_events:
+                return cached[2], ()
+            events = (
+                active_store.list_events(engagement_id)
+                or active_store.list_recent_events(engagement_id, limit=1000)
+            )
+            return cached[2], events
     # A projection recompute means the event signature changed (or the
     # cache aged out).  Drop the product list caches so archived/restored
     # conversations, new missions and phase transitions become visible
@@ -12183,15 +12211,36 @@ def current_mission_projection_with_events(engagement_id: str, *, active_model_c
         events=events,
     )
     with _mission_projection_cache_lock:
-        _mission_projection_cache[engagement_id] = (time.monotonic(), signature, projection, events)
+        # Do not retain the full event ledger here.  The cache exists to keep
+        # the expensive projection cheap; callers that need raw events read
+        # them from the store on the current request only.
+        _mission_projection_cache[engagement_id] = (time.monotonic(), signature, projection)
         if len(_mission_projection_cache) > 64:
             for key in list(_mission_projection_cache)[:32]:
                 _mission_projection_cache.pop(key, None)
-    return projection, events
+    return projection, events if include_events else ()
+
+
+def current_mission_projection_with_events(engagement_id: str, *, active_model_config_store, active_store, conversations_view_cache, missions_view_cache):
+    return _current_mission_projection(
+        engagement_id,
+        include_events=True,
+        active_model_config_store=active_model_config_store,
+        active_store=active_store,
+        conversations_view_cache=conversations_view_cache,
+        missions_view_cache=missions_view_cache,
+    )
 
 
 def current_mission_projection(engagement_id: str, *, runtime):
-    projection, _events = current_mission_projection_with_events(engagement_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store, conversations_view_cache=runtime.conversations_view_cache, missions_view_cache=runtime.missions_view_cache)
+    projection, _events = _current_mission_projection(
+        engagement_id,
+        include_events=False,
+        active_model_config_store=runtime.active_model_config_store,
+        active_store=runtime.active_store,
+        conversations_view_cache=runtime.conversations_view_cache,
+        missions_view_cache=runtime.missions_view_cache,
+    )
     return projection
 
 
@@ -16411,7 +16460,7 @@ def _cached_runtime_task_agent_execution_envelope(
         task.updated_at.isoformat(),
         str(task.metadata.get("host_stage_node") or ""),
     )
-    cache_ttl = 60.0 if is_run_agent else 900.0
+    cache_ttl = 60.0 if is_run_agent else 300.0
     now = time.monotonic()
     builder = False
     with runtime.task_execution_envelope_cache_lock:
@@ -16463,11 +16512,14 @@ def _cached_runtime_task_agent_execution_envelope(
             expired = [
                 key
                 for key, (created, _payload, _fingerprint, _warnings) in runtime.task_execution_envelope_cache.items()
-                if time.monotonic() - created > 900
+                if time.monotonic() - created > 300
             ]
             for key in expired:
                 runtime.task_execution_envelope_cache.pop(key, None)
-            while len(runtime.task_execution_envelope_cache) > 256:
+            # Eight concurrent workers need a small hot set, not a process-wide
+            # archive of every task attempt.  Attempt keys change as tasks are
+            # updated, so an oversized cache retains stale envelope payloads.
+            while len(runtime.task_execution_envelope_cache) > 64:
                 oldest = min(runtime.task_execution_envelope_cache, key=lambda key: runtime.task_execution_envelope_cache[key][0])
                 runtime.task_execution_envelope_cache.pop(oldest, None)
         return envelope_payload, context_fingerprint, warnings, False

@@ -10,7 +10,7 @@ from .report_lifecycle import (
     ReportDraftRequest,
     ReportLifecycleListResponse,
     ReportReviewRequest,
-    report_document_id,
+    lifecycle_report_payload,
 )
 from .reporting import (
     EngagementReportResponse,
@@ -40,10 +40,38 @@ def register_reports_routes(
     ) -> ReportLifecycleListResponse:
         active_store.get_engagement(engagement_id)
         response_language = normalize_response_language(language)
-        return _report_lifecycle_projection(
+        projection = _report_lifecycle_projection(
             engagement_id=engagement_id,
-            document_id=report_document_id(engagement_id, response_language=response_language, report_kind=kind),
+            document_id="",
             active_store=active_store,
+        )
+        events = active_store.list_events(engagement_id)
+
+        def _matches_requested_report(revision: Any) -> bool:
+            payload = lifecycle_report_payload(events, revision.report_id) or {}
+            return (
+                str(payload.get("report_kind") or "") == kind
+                and str(payload.get("response_language") or "") == response_language
+            )
+
+        revisions = tuple(
+            revision
+            for revision in projection.revisions
+            if _matches_requested_report(revision)
+        )
+        active = tuple(
+            revision for revision in revisions if revision.status not in {"superseded", "deleted"}
+        )
+        return ReportLifecycleListResponse(
+            engagement_id=engagement_id,
+            mission_id="",
+            conversation_id="",
+            revisions=revisions,
+            latest=active[0] if active else (revisions[0] if revisions else None),
+            latest_final=next(
+                (revision for revision in revisions if revision.status == "final"),
+                None,
+            ),
         )
     @app.post("/engagements/{engagement_id}/reports:draft", response_model=EngagementReportResponse)
     def create_engagement_report_draft(

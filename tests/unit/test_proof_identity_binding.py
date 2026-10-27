@@ -12,8 +12,10 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane.reporting import (  # noqa: E402
+    _dedupe_host_validation_findings,
     _host_finding_verification,
     _host_validation_findings,
+    report_ledger_consistency,
 )
 from netsec_control_plane.app_helpers import (  # noqa: E402
     _host_stage_refs_from_events,
@@ -217,6 +219,107 @@ def test_l4_and_l5_merge_into_one_target_bound_finding() -> None:
     assert row["finding_id"].startswith("obligation:web:input:")
     assert row["title"] != "Default credentials"
     assert _host_finding_verification(row) == (True, "")
+
+
+def test_sparse_l5_merges_by_candidate_identity() -> None:
+    endpoint = "http://target.test/vulnerabilities/sqli/"
+    events = (
+        AgentEventView(
+            event_id="evt_l4_sparse",
+            event_type="agent_runtime.tool_loop_turn_recorded",
+            actor="host",
+            created_at=datetime.now(timezone.utc),
+            payload={
+                "task_id": "task.host",
+                "status": "completed",
+                "summary": "Differential SQL response proves controlled id input.",
+                "metadata": {
+                    "l4_control_refs": ["l4_sqli"],
+                    "evidence_ref_ids": ["ev_l4"],
+                    "declared_claim_objects": [
+                        {
+                            "id": "l4_sqli",
+                            "channel_finding_id": "candidate_sqli",
+                            "class": "sql_injection",
+                            "endpoint": endpoint,
+                            "method": "GET",
+                            "parameter": "id",
+                            "evidence_ref": "ev_l4",
+                        }
+                    ],
+                },
+            },
+        ),
+        AgentEventView(
+            event_id="evt_l5_sparse",
+            event_type="agent_runtime.tool_loop_turn_recorded",
+            actor="host",
+            created_at=datetime.now(timezone.utc),
+            payload={
+                "task_id": "task.host",
+                "status": "completed",
+                "summary": "UNION readback returns the database version.",
+                "metadata": {
+                    "l5_impact_refs": ["l5_sqli"],
+                    "evidence_ref_ids": ["ev_l5"],
+                    "declared_claim_objects": [
+                        {
+                            "id": "l5_sqli",
+                            "channel_finding_id": "candidate_sqli",
+                            "note": "Database rows were read back.",
+                        }
+                    ],
+                },
+            },
+        ),
+    )
+
+    rows = _host_validation_findings(events)
+
+    assert len(rows) == 1
+    assert rows[0]["proof_refs"] == ["l4_sqli", "l5_sqli"]
+    assert rows[0]["target"] == endpoint
+    assert rows[0]["param"] == "id"
+    assert rows[0]["candidate_ref"] == "candidate_sqli"
+
+
+def test_deduped_finding_preserves_all_covered_ledger_claims() -> None:
+    endpoint = "http://target.test/vulnerabilities/sqli/"
+    rows = _dedupe_host_validation_findings(
+        (
+            {
+                "finding_id": "obligation_sqli",
+                "candidate_ref": "candidate_sqli",
+                "category": "sqli",
+                "target": endpoint,
+                "method": "GET",
+                "param": "id",
+                "proof_refs": ["l4_sqli"],
+                "evidence_refs": ["ev_l4"],
+                "ledger_claim_id": "obligation_sqli",
+            },
+            {
+                "finding_id": "candidate_sqli",
+                "candidate_ref": "candidate_sqli",
+                "category": "sqli",
+                "target": "http://target.test/",
+                "proof_refs": ["l5_sqli"],
+                "evidence_refs": ["ev_l5"],
+                "ledger_claim_id": "candidate_sqli",
+            },
+        )
+    )
+
+    assert len(rows) == 1
+    assert rows[0]["ledger_claim_ids"] == ["obligation_sqli", "candidate_sqli"]
+    assert set(rows[0]["proof_refs"]) == {"l4_sqli", "l5_sqli"}
+    consistency = report_ledger_consistency(
+        confirmed_rows=rows,
+        accepted_finding_claim_ids=("obligation_sqli", "candidate_sqli"),
+    )
+    assert consistency["report_ledger_confirmed_row_count"] == 1
+    assert consistency["report_ledger_covered_claim_count"] == 2
+    assert consistency["report_ledger_consistent"] is True
 
 
 def test_unbound_proof_ref_cannot_become_a_confirmed_finding() -> None:
