@@ -572,7 +572,7 @@ def register_engagement_misc_routes(
                     if "node_budget_recovery" not in metadata:
                         continue
                     return bool(
-                        metadata.get("node_budget_recovery")
+                        metadata.get("node_budget_recovery") is True
                         and str(update.get("status") or "") == "ready"
                     )
                 return False

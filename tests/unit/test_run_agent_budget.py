@@ -187,6 +187,11 @@ def test_explicit_node_recovery_is_bounded_to_three_extra_calls() -> None:
         _run_agent_budget_blocker(task, PROVIDER)
         == "host_stage_node_model_call_budget_exhausted"
     )
+    task["metadata"]["node_budget_recovery"] = "judge_proof_candidate_context"
+    assert (
+        _run_agent_budget_blocker(task, PROVIDER)
+        == "host_stage_node_model_call_budget_exhausted"
+    )
 
 
 def test_explicit_recovery_contract_failure_stays_ready() -> None:
@@ -211,4 +216,9 @@ def test_explicit_recovery_contract_failure_stays_ready() -> None:
     )
     assert not _should_ready_explicit_recovery_contract_retry(
         normalized, metadata, "completed"
+    )
+    assert not _should_ready_explicit_recovery_contract_retry(
+        normalized,
+        {**metadata, "node_budget_recovery": "judge_proof_candidate_context"},
+        "deferred",
     )

@@ -9914,7 +9914,7 @@ def _arm_host_stage_run_agent_for_explicit_start(
     )
     if (
         run_agent.status == "ready"
-        and bool(metadata.get("node_budget_recovery"))
+        and metadata.get("node_budget_recovery") is True
         and str(metadata.get("host_stage_node") or "") == node_id
     ):
         return None
@@ -11070,7 +11070,7 @@ def _sync_host_stage_run_agent_after_graph(
             )
         except ValueError:
             recovery_started_at = None
-    if bool(run_agent.metadata.get("node_budget_recovery")):
+    if run_agent.metadata.get("node_budget_recovery") is True:
         recovery_node = str(run_agent.metadata.get("host_stage_node") or "").strip()
         if recovery_started_at is not None:
             latest_recovery_progress = _latest_host_stage_tool_loop_progress_event(
@@ -11161,7 +11161,7 @@ def _sync_host_stage_run_agent_after_graph(
         "checkpoint_id": str(state.metadata.get("latest_checkpoint") or ""),
         **input_evidence_context,
     }
-    if not recovery_node and bool(run_agent.metadata.get("node_budget_recovery")):
+    if not recovery_node and run_agent.metadata.get("node_budget_recovery") is True:
         target_metadata = {
             **target_metadata,
             "node_budget_recovery": False,
@@ -17589,7 +17589,7 @@ def _evaluate_host_stage_node(
         )
     operator_forced_reopen = (
         node_id != "host_report_recovery"
-        and bool(run_agent_metadata.get("node_budget_recovery"))
+        and run_agent_metadata.get("node_budget_recovery") is True
         and str(run_agent_metadata.get("host_stage_node") or "") == node_id
     )
     if operator_forced_reopen:

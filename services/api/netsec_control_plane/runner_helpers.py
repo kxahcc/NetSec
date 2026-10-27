@@ -456,7 +456,7 @@ def _run_agent_budget_blocker(task: dict[str, Any], provider_meta: dict[str, Any
             default=0,
         )
         explicit_node_recovery = (
-            bool(metadata.get("node_budget_recovery"))
+            metadata.get("node_budget_recovery") is True
             and str(metadata.get("host_stage_node") or "").strip() == node_id
             and safe_int(call_counts.get(node_id), default=0)
             < recovery_baseline + 3

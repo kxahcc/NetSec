@@ -5037,7 +5037,7 @@ def _should_ready_explicit_recovery_contract_retry(
 
     if final_status != "deferred":
         return False
-    if not bool(task_metadata.get("node_budget_recovery")):
+    if task_metadata.get("node_budget_recovery") is not True:
         return False
     if not str(task_metadata.get("host_stage_node") or "").strip():
         return False

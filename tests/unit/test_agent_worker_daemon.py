@@ -58,6 +58,8 @@ def test_explicit_run_agent_recovery_is_closure_work() -> None:
     assert _is_closure_task(task) is False
     task["metadata"]["node_budget_recovery"] = True
     assert _is_closure_task(task) is True
+    task["metadata"]["node_budget_recovery"] = "judge_proof_candidate_context"
+    assert _is_closure_task(task) is False
 
 
 def test_operator_review_project_polls_only_for_explicit_recovery() -> None:

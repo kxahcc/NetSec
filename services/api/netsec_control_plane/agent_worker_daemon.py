@@ -4020,7 +4020,7 @@ def _is_closure_task(task: dict[str, Any]) -> bool:
         return True
     if bool(metadata.get("host_stage_run_agent")):
         return bool(
-            metadata.get("node_budget_recovery")
+            metadata.get("node_budget_recovery") is True
             and str(metadata.get("host_stage_node") or "").strip()
         )
     if bool(str(metadata.get("host_stage_node") or "").strip()):
