@@ -2660,6 +2660,7 @@ def _process_stats_section(
         "stage1_asm": {"passive_recon", "dns_ownership", "web_surface", "technology_waf", "safe_validation", "attack_correlator"},
         "stage2_host": {"host_pentest", "supervisor", "subagent"},
         "knowledge_skill_evidence": {"knowledge_retriever", "skill_loader", "skill_distiller", "skill_reviewer", "evidence_judge"},
+        "reporting": {"report_writer"},
     }
     buckets: dict[str, dict[str, Any]] = {}
     for event in events:
@@ -2683,7 +2684,7 @@ def _process_stats_section(
             bucket["total_tokens"] += total
             bucket["cached_prompt_tokens"] += int(usage.get("cached_prompt_tokens") or 0)
             bucket["uncached_prompt_tokens"] += int(usage.get("uncached_prompt_tokens") or 0)
-        elif str(event.event_type or "").startswith("agent_runtime.tool_call_"):
+        elif event.event_type in {"agent_runtime.tool_call_completed", "agent_runtime.tool_call_failed"}:
             payload = event.payload if isinstance(event.payload, dict) else {}
             worker_kind = str(payload.get("worker_kind") or "unknown")
             stage = next((key for key, kinds in stage_kinds.items() if worker_kind in kinds), "other")

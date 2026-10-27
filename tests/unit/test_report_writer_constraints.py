@@ -159,6 +159,36 @@ def test_complete_report_is_accepted_with_rewritten_titles() -> None:
     assert provider.calls == 1
 
 
+def test_writer_model_usage_reaches_the_engagement_ledger() -> None:
+    class _UsageProvider:
+        def chat(self, messages, temperature=0.1):  # noqa: ANN001 - mirrors the provider API
+            return SimpleNamespace(
+                message={"content": _COMPLETE_REPORT_ZH + "<!-- coverage: confirmed=1 candidate=1 -->\n"},
+                usage={"prompt_tokens": 100, "completion_tokens": 20, "cached_prompt_tokens": 80},
+            )
+
+    calls: list[dict] = []
+
+    markdown = _report_writer_full_markdown(
+        _UsageProvider(),
+        _dossier(),
+        "results",
+        "zh-CN",
+        usage_sink=calls.append,
+        provider_name="zhipu",
+        model_name="glm-5.3-flash",
+    )
+
+    assert "SQL 注入" in markdown
+    assert len(calls) == 1
+    assert calls[0]["worker_kind"] == "report_writer"
+    assert calls[0]["provider"] == "zhipu"
+    assert calls[0]["model"] == "glm-5.3-flash"
+    assert calls[0]["report_kind"] == "results"
+    assert calls[0]["usage"]["prompt_tokens"] == 100
+    assert calls[0]["duration_ms"] >= 0
+
+
 def test_provider_failure_after_retries_is_a_report_error_not_unbound_markdown() -> None:
     class _TimeoutProvider:
         def __init__(self) -> None:

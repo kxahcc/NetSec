@@ -232,6 +232,45 @@ def test_capability_usage_summary_counts_enhancement_events() -> None:
     assert summary["cve_lookup_count"] == 1
 
 
+def test_process_stats_counts_tool_outcomes_not_lifecycle_events() -> None:
+    from netsec_control_plane.reporting import _process_stats_section
+
+    events = [
+        SimpleNamespace(
+            event_type="agent_runtime.tool_call_started",
+            payload={"worker_kind": "host_pentest"},
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.tool_call_completed",
+            payload={"worker_kind": "host_pentest"},
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.tool_call_failed",
+            payload={"worker_kind": "host_pentest"},
+        ),
+        SimpleNamespace(
+            event_type="agent_runtime.model_call_completed",
+            payload={
+                "worker_kind": "report_writer",
+                "usage": {
+                    "prompt_tokens": 100,
+                    "completion_tokens": 20,
+                    "cached_prompt_tokens": 80,
+                    "uncached_prompt_tokens": 20,
+                },
+            },
+        ),
+    ]
+
+    section = _process_stats_section(tuple(events), response_language="en-US")
+    by_stage = {item["stage"]: item for item in section.items}
+
+    assert by_stage["stage2_host"]["tool_call_count"] == 2
+    assert by_stage["reporting"]["model_call_count"] == 1
+    assert by_stage["reporting"]["total_tokens"] == 120
+    assert by_stage["reporting"]["cache_hit_rate"] == 0.8
+
+
 def test_project_report_stage_rollup_keeps_no_body_when_the_writer_is_off(monkeypatch) -> None:
     """The rollup readings reach the report; the body stays empty without a model.
 

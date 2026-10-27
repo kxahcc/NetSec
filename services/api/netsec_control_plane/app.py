@@ -8338,6 +8338,10 @@ def _report_writer_full_markdown(
     dossier: dict[str, Any],
     kind: str,
     response_language: str = "zh-CN",
+    *,
+    usage_sink: Any = None,
+    provider_name: str = "",
+    model_name: str = "",
 ) -> str:
     """One-shot mature report generation by the Report Writer Agent.
 
@@ -8598,8 +8602,21 @@ def _report_writer_full_markdown(
             {"role": "system", "content": system},
             {"role": "user", "content": effective_user},
         ]
+        started = time.perf_counter()
         try:
             result = provider.chat(messages, temperature=0.1)
+            if usage_sink is not None:
+                usage_sink(
+                    {
+                        "purpose": "report_writer",
+                        "worker_kind": "report_writer",
+                        "provider": provider_name,
+                        "model": model_name,
+                        "usage": dict(getattr(result, "usage", None) or {}),
+                        "duration_ms": max(0, round((time.perf_counter() - started) * 1000)),
+                        "report_kind": kind,
+                    }
+                )
         except Exception as exc:  # noqa: BLE001 - provider failure is retried
             last_error = f"模型调用失败：{type(exc).__name__}: {exc}"
             continue
@@ -13262,14 +13279,31 @@ def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenera
 
     results_markdown = ""
     audit_markdown = ""
+    writer_usage_sink = _hook_sink(runtime.active_store, engagement_id, actor_id)
     try:
-        results_markdown = _report_writer_full_markdown(provider, dossier, "results", response_language=response_language)
+        results_markdown = _report_writer_full_markdown(
+            provider,
+            dossier,
+            "results",
+            response_language=response_language,
+            usage_sink=writer_usage_sink,
+            provider_name=str(status.provider or ""),
+            model_name=str(status.model or ""),
+        )
         results_note = "Report Writer Agent generated full results report (LLM)."
     except Exception as exc:  # noqa: BLE001
         print(f"[report-writer] results LLM generation failed: {type(exc).__name__}: {exc}", flush=True)
         results_note = "Report Writer deterministic fallback (results LLM generation failed); fact-only structured report."
     try:
-        audit_markdown = _report_writer_full_markdown(provider, dossier, "audit", response_language=response_language)
+        audit_markdown = _report_writer_full_markdown(
+            provider,
+            dossier,
+            "audit",
+            response_language=response_language,
+            usage_sink=writer_usage_sink,
+            provider_name=str(status.provider or ""),
+            model_name=str(status.model or ""),
+        )
         audit_note = "Report Writer Agent generated full audit report (LLM)."
     except Exception as exc:  # noqa: BLE001
         print(f"[report-writer] audit LLM generation failed: {type(exc).__name__}: {exc}", flush=True)
@@ -13360,8 +13394,24 @@ def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenera
                 report_kind="audit", runtime=runtime
             )
             # Same rule as the project level: no model body, nothing persisted for that kind.
-            mission_results_md = _report_writer_full_markdown(provider, mission_dossier, "results", response_language=response_language)
-            mission_audit_md = _report_writer_full_markdown(provider, mission_dossier, "audit", response_language=response_language)
+            mission_results_md = _report_writer_full_markdown(
+                provider,
+                mission_dossier,
+                "results",
+                response_language=response_language,
+                usage_sink=writer_usage_sink,
+                provider_name=str(status.provider or ""),
+                model_name=str(status.model or ""),
+            )
+            mission_audit_md = _report_writer_full_markdown(
+                provider,
+                mission_dossier,
+                "audit",
+                response_language=response_language,
+                usage_sink=writer_usage_sink,
+                provider_name=str(status.provider or ""),
+                model_name=str(status.model or ""),
+            )
             mission_results_draft = mission_audit_draft = None
             if mission_results_md.strip():
                 mission_results = _report_with_full_markdown(mission_results, mission_results_md)
