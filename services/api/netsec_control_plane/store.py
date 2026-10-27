@@ -107,6 +107,30 @@ def _normalize_event_created_at(event: AgentEvent) -> AgentEvent:
     return event.model_copy(update={"created_at": _utc_now()})
 
 
+def _normalize_event_sequence_clocks(events: tuple[AgentEvent, ...]) -> tuple[AgentEvent, ...]:
+    """Remove old far-future timestamps that break sequence ordering.
+
+    The durable write boundary now rejects far-off clocks, but historical rows
+    written by a process that predated that guard can still contain a local-time
+    timestamp mislabeled as UTC. Sequence id is the append authority: when an
+    event claims to be hours newer than the event appended after it, readers get
+    the following event's timestamp instead of a timeline that jumps into the
+    future and back.
+    """
+
+    rows = list(events)
+    for index in range(len(rows) - 2, -1, -1):
+        current = rows[index].created_at
+        following = rows[index + 1].created_at
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        if following.tzinfo is None:
+            following = following.replace(tzinfo=timezone.utc)
+        if (current - following).total_seconds() > MAX_EVENT_CLOCK_SKEW_SECONDS:
+            rows[index] = rows[index].model_copy(update={"created_at": following})
+    return tuple(rows)
+
+
 @dataclass(frozen=True)
 class ModelUsageRecord:
     """Durable per-call LLM usage that survives event trimming/deletion.
@@ -816,7 +840,7 @@ class InMemoryControlPlaneStore:
 
     def list_events(self, engagement_id: str) -> tuple[AgentEvent, ...]:
         self.get_engagement(engagement_id)
-        return tuple(self._events[engagement_id])
+        return _normalize_event_sequence_clocks(tuple(self._events[engagement_id]))
 
     def list_recent_events(
         self,

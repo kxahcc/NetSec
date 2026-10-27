@@ -16,7 +16,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 from netsec_control_plane import EngagementCreateRequest, InMemoryControlPlaneStore  # noqa: E402
 from netsec_control_plane.app_helpers import _sync_host_runs_with_pool_state  # noqa: E402
 from netsec_control_plane.agent_runtime import _engagement_worker_pool_paused  # noqa: E402
-from netsec_control_plane.store import _normalize_event_created_at  # noqa: E402
+from netsec_control_plane.store import (  # noqa: E402
+    _normalize_event_created_at,
+    _normalize_event_sequence_clocks,
+)
 from netsec_v2_contracts import (  # noqa: E402
     AgentEvent,
     AssetStatus,
@@ -86,6 +89,38 @@ def test_far_off_event_clocks_are_normalized_to_control_plane_utc() -> None:
         normalized = _normalize_event_created_at(event)
         assert normalized.created_at != event.created_at
         assert abs((normalized.created_at - datetime.now(timezone.utc)).total_seconds()) < 5
+
+
+def test_read_side_removes_historical_future_timestamp_outliers() -> None:
+    base = datetime(2026, 10, 26, 18, 25, 21, tzinfo=timezone.utc)
+    template = AgentEvent(
+        event_id="evt-base",
+        engagement_id="eng-1",
+        event_type="test.event",
+        actor="tester",
+        created_at=base,
+    )
+    events = (
+        template,
+        template.model_copy(
+            update={"event_id": "evt-future", "created_at": base + timedelta(hours=6)}
+        ),
+        template.model_copy(
+            update={
+                "event_id": "evt-future-2",
+                "created_at": base + timedelta(hours=6, minutes=1),
+            }
+        ),
+        template.model_copy(
+            update={"event_id": "evt-next", "created_at": base + timedelta(seconds=10)}
+        ),
+    )
+
+    normalized = _normalize_event_sequence_clocks(events)
+
+    assert normalized[1].created_at == normalized[3].created_at
+    assert normalized[2].created_at == normalized[3].created_at
+    assert all(left.created_at <= right.created_at for left, right in zip(normalized, normalized[1:]))
 
 
 def test_store_ingests_and_deduplicates_candidate_assets() -> None:

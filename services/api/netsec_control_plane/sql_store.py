@@ -69,6 +69,7 @@ from .store import (
     _DEFAULT_VIEW_PAYLOAD_TYPES,
     _model_usage_from_payload,
     _normalize_event_created_at,
+    _normalize_event_sequence_clocks,
     _utc_now,
 )
 
@@ -728,7 +729,9 @@ class SqlControlPlaneStore:
             rows = conn.execute(
                 select(events.c.event).where(events.c.engagement_id == engagement_id).order_by(events.c.sequence_id)
             ).scalars()
-            return tuple(AgentEvent.model_validate(row) for row in rows)
+            return _normalize_event_sequence_clocks(
+                tuple(AgentEvent.model_validate(row) for row in rows)
+            )
 
     def list_recent_events(
         self,
@@ -757,7 +760,9 @@ class SqlControlPlaneStore:
             rows = conn.execute(
                 statement
             ).scalars()
-            return tuple(reversed([AgentEvent.model_validate(row) for row in rows]))
+            return _normalize_event_sequence_clocks(
+                tuple(reversed([AgentEvent.model_validate(row) for row in rows]))
+            )
 
     def list_recent_event_views(
         self,
@@ -791,20 +796,27 @@ class SqlControlPlaneStore:
                 .limit(max(1, min(int(limit), 20000)))
             ).all()
             rows = list(reversed(rows))
+            normalized_events = _normalize_event_sequence_clocks(
+                tuple(AgentEvent.model_validate(row.event) for row in rows)
+            )
         return tuple(
             AgentEventView(
-                event_id=row.event_id,
-                event_type=row.event_type,
-                actor=row.actor,
-                created_at=row.created_at,
-                payload=row.event.get("payload", {}) if row.event_type in relevant and isinstance(row.event, dict) else {},
+                event_id=normalized_events[index].event_id,
+                event_type=normalized_events[index].event_type,
+                actor=normalized_events[index].actor,
+                created_at=normalized_events[index].created_at,
+                payload=(
+                    normalized_events[index].payload
+                    if normalized_events[index].event_type in relevant
+                    else {}
+                ),
                 sequence_id=row.sequence_id,
-                run_id=str(row.event.get("run_id") or "") if isinstance(row.event, dict) else "",
-                mission_id=str(row.event.get("mission_id") or "") if isinstance(row.event, dict) else "",
-                conversation_id=str(row.event.get("conversation_id") or "") if isinstance(row.event, dict) else "",
-                graph_run_id=str(row.event.get("graph_run_id") or "") if isinstance(row.event, dict) else "",
+                run_id=normalized_events[index].run_id or "",
+                mission_id=normalized_events[index].mission_id or "",
+                conversation_id=normalized_events[index].conversation_id or "",
+                graph_run_id=normalized_events[index].graph_run_id or "",
             )
-            for row in rows
+            for index, row in enumerate(rows)
         )
 
     def list_events_after(
@@ -829,7 +841,9 @@ class SqlControlPlaneStore:
             rows = conn.execute(
                 query.order_by(events.c.sequence_id.asc()).limit(max(1, min(int(limit), 5000)))
             ).scalars()
-            return tuple(AgentEvent.model_validate(row) for row in rows)
+            return _normalize_event_sequence_clocks(
+                tuple(AgentEvent.model_validate(row) for row in rows)
+            )
 
     def event_exists(self, engagement_id: str, event_id: str) -> bool:
         with self.engine.begin() as conn:
