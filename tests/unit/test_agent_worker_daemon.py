@@ -12,6 +12,7 @@ from netsec_control_plane.agent_worker_daemon import (
     AgentWorkerDaemonConfig,
     _engagement_row_needs_polling,
     _is_closure_task,
+    _row_structurally_finished,
 )
 
 
@@ -68,6 +69,22 @@ def test_operator_review_project_polls_only_for_explicit_recovery() -> None:
     assert _engagement_row_needs_polling(row) is False
     row["metrics"]["explicit_node_recovery"] = True
     assert _engagement_row_needs_polling(row) is True
+
+
+def test_explicit_recovery_keeps_engagement_structurally_open() -> None:
+    row = {
+        "current_phase": "host_run_review",
+        "metrics": {
+            "host_run_count": 1,
+            "running_host_run_count": 0,
+            "prepared_host_run_count": 0,
+            "completed_host_run_count": 1,
+            "latest_graph_run_status": "completed",
+            "explicit_node_recovery": True,
+        },
+    }
+
+    assert _row_structurally_finished(row) is False
 
 
 def test_ready_host_run_agent_is_synced_once_before_claim() -> None:

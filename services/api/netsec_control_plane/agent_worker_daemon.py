@@ -3947,6 +3947,8 @@ def _row_structurally_finished(row: dict[str, Any]) -> bool:
     """
     phase = str(row.get("current_phase") or "").strip()
     metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
+    if bool(metrics.get("explicit_node_recovery")):
+        return False
     host_run_count = safe_int(metrics.get("host_run_count"), default=0)
     running = safe_int(metrics.get("running_host_run_count"), default=0)
     prepared = safe_int(metrics.get("prepared_host_run_count"), default=0)
