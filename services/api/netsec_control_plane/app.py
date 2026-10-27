@@ -17315,7 +17315,9 @@ def _evaluate_host_stage_node(
     stage_state: HostPentestStageState,
     context_fingerprint: str,
     approved_gate_ids: tuple[str, ...] = (),
-    agent_context: AgentContextResponse | None = None, runtime
+    agent_context: AgentContextResponse | None = None,
+    requested_start_node: str = "",
+    runtime,
 ) -> AgentRuntimeDispatchExecution:
     host_run = runtime.active_store.get_host_run(engagement_id, run_id)
     context_summary = _host_stage_context_summary(stage_state)
@@ -17623,9 +17625,11 @@ def _evaluate_host_stage_node(
     previous_output_signature = _host_stage_node_last_output_signature(
         node_events, run_id=run_id, node_id=node_id
     )
+    explicit_start_node = str(requested_start_node or "").strip() == node_id
     repeated_without_new_output = (
         node_id not in _HOST_STAGE_REPEATABLE_WAIT_NODES
         and not worker_has_not_reported
+        and not explicit_start_node
         and node_visits >= 1
         and previous_output_signature is not None
         and previous_output_signature == output_signature
@@ -17633,6 +17637,7 @@ def _evaluate_host_stage_node(
     visit_budget_exceeded = (
         node_id not in _HOST_STAGE_REPEATABLE_WAIT_NODES
         and not worker_has_not_reported
+        and not explicit_start_node
         and visit_budget > 0
         and node_visits + 1 > visit_budget
     )
@@ -20260,7 +20265,9 @@ def _run_host_stage_framework(
                     else projected.metadata.get("context_fingerprint", "")
                 ),
                 approved_gate_ids=tuple(item for item in effective_gate_ids if item),
-                agent_context=node_context, runtime=runtime
+                agent_context=node_context,
+                requested_start_node=str(request.start_node or ""),
+                runtime=runtime,
             )
             handler_results.append((node_id, execution))
             patch = _host_stage_execution_patch(projected, node_id=node_id, execution=execution)
