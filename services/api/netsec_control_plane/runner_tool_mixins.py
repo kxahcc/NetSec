@@ -1627,7 +1627,10 @@ class _BrowserSessionToolMixin:
                 status="failed" if outcome == "error" else "success",
                 summary=(
                     f"Form login {outcome}: {response.get('reason') or 'session recorded'} "
-                    f"(session {response.get('session_id') or '-'}){signal_note}"
+                    f"(session {response.get('session_id') or '-'}). Reuse this session with "
+                    "browser_session_list before any authenticated HTTP/scanner request; do not "
+                    "repeat the form login or reconstruct it manually."
+                    f"{signal_note}"
                 ),
                 stdout=response,
                 stderr=str(response.get("reason") or "") if outcome == "error" else "",

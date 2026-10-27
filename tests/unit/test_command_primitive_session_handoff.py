@@ -1,0 +1,67 @@
+"""Authentication must be handed to proof tools, not rediscovered blindly."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_control_plane.runner_helpers import _node_output_contract  # noqa: E402
+from netsec_control_plane.runner_tool_mixins import _BrowserSessionToolMixin  # noqa: E402
+
+
+def test_command_primitive_contract_tells_the_model_to_reuse_sessions() -> None:
+    contract = _node_output_contract(
+        envelope={"node_id": "command_primitive_verification"},
+        task={"worker_kind": "host_pentest", "metadata": {}},
+    )
+    text = json.dumps(contract, ensure_ascii=False)
+
+    assert "browser_session_list" in text
+    assert "do not repeat the form login" in text
+
+
+def test_web_login_success_names_the_reuse_path() -> None:
+    captured: dict[str, Any] = {}
+
+    class Client:
+        @staticmethod
+        def post_json(path: str, payload: dict[str, Any]) -> dict[str, Any]:
+            return {
+                "outcome": "established",
+                "reason": "session recorded",
+                "session_id": "browser-session-1",
+                "cookie_names": ("PHPSESSID", "security"),
+                "post_login_url": "http://target.test/index.php",
+                "observations": {},
+            }
+
+    class Mixer(_BrowserSessionToolMixin):
+        envelope = {"response_language": "en-US"}
+        client = Client()
+        config = SimpleNamespace(
+            engagement_id="eng-session-handoff",
+            actor_id="agent_worker",
+        )
+
+        def _synthetic_result(self, **kwargs: Any) -> dict[str, Any]:
+            captured.update(kwargs)
+            return {"ok": True}
+
+    Mixer()._call_browser_session_tool(
+        "web_login_form",
+        {
+            "target": "http://target.test/login.php",
+            "username": "admin",
+            "password": "secret",
+        },
+    )
+
+    assert "browser_session_list" in captured["summary"]
+    assert "do not repeat the form login" in captured["summary"]
