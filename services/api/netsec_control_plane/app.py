@@ -8796,11 +8796,23 @@ def _host_stage_node_stalled_seconds(
     last: datetime | None = None
     last_report: datetime | None = None
     last_consumed: datetime | None = None
+    current_node = ""
     for event in events:
         if str(event.run_id or "") != run_id:
             continue
         payload = event.payload if isinstance(event.payload, dict) else {}
         metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        if event.event_type == "agent_runtime.task_updated":
+            update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
+            update_metadata = (
+                update.get("metadata")
+                if isinstance(update.get("metadata"), dict)
+                else {}
+            )
+            updated_node = str(update_metadata.get("host_stage_node") or "").strip()
+            if updated_node:
+                current_node = updated_node
+            continue
         if event.event_type == "agent_runtime.worker_reported":
             if _host_stage_run_agent_report(payload):
                 last_report = event.created_at
@@ -8810,7 +8822,7 @@ def _host_stage_node_stalled_seconds(
         elif event.event_type in {"agent_runtime.host_stage_node_executed", "agent_framework.service_handler_executed"}:
             n = str(payload.get("node_id") or "")
         elif event.event_type in {"agent_runtime.tool_call_completed", "agent_runtime.model_call_completed"}:
-            n = str(metadata.get("host_stage_node") or "")
+            n = str(metadata.get("host_stage_node") or current_node)
             if not n:
                 continue
         else:

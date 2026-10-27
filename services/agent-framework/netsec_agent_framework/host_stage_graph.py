@@ -978,8 +978,6 @@ def _route_after_host_evidence(state: HostPentestLangGraphState) -> str:
     # that the route recognizes as terminal (metadata did not propagate).
     blockers = tuple(str(item) for item in state.get("blockers") or [])
     terminal_markers = tuple(str(item) for item in state.get("terminal_markers") or [])
-    if terminal_markers:
-        return "evidence_accepted_or_blocked"
     # A judge pass may only accept a *finished* proof chain.  Measured on the
     # 2026-09-16 r12 acceptance run: `web_existence_validation` completed while
     # owing six repair actions and producing no existence refs, the judge saw an
@@ -990,12 +988,10 @@ def _route_after_host_evidence(state: HostPentestLangGraphState) -> str:
     # missing refs of a handed-off channel are owed work, and the judge is the
     # node that has to send it back before report/recovery may be entered.
     owed_route = _owed_proof_route(state)
-    if owed_route and not any(
-        token in blocker
-        for blocker in blockers
-        for token in ("repair_budget_exhausted", "coverage_unresolved_after_repair_budget")
-    ):
+    if owed_route:
         return owed_route
+    if terminal_markers:
+        return "evidence_accepted_or_blocked"
     if not blockers:
         deterministic = "evidence_accepted_or_blocked"
     else:

@@ -62,6 +62,47 @@ def test_an_unconsumed_worker_report_is_waiting_not_stalled() -> None:
     assert stalled < _THRESHOLD
 
 
+def test_run_agent_model_and_tool_progress_resets_the_node_clock() -> None:
+    """Production progress is observable even when event metadata omits the node.
+
+    The run agent's current node is already carried by task updates.  Using it
+    prevents a graph pass from downgrading L1 while nmap/curl/model calls are
+    still arriving for that same node.
+    """
+
+    now = datetime.now(timezone.utc)
+    events = (
+        _Event(
+            "agent_runtime.host_stage_node_executed",
+            minutes_ago=12,
+            run_id="run-1",
+            payload={"node_id": "l1_service_recheck", "status": "waiting_worker"},
+        ),
+        _Event(
+            "agent_runtime.task_updated",
+            minutes_ago=11,
+            run_id="run-1",
+            payload={
+                "update": {
+                    "metadata": {"host_stage_node": "l1_service_recheck"}
+                }
+            },
+        ),
+        _Event(
+            "agent_runtime.model_call_completed",
+            minutes_ago=1,
+            run_id="run-1",
+            payload={"metadata": {}},
+        ),
+    )
+
+    stalled = _host_stage_node_stalled_seconds(
+        events, run_id="run-1", node_id="l1_service_recheck", now=now
+    )
+
+    assert stalled < _THRESHOLD
+
+
 def test_a_consumed_report_still_counts_time() -> None:
     """Pin 1, other direction: once the pass ran, the clock is real again."""
 

@@ -369,6 +369,33 @@ def is_persistent_run_agent(task: dict[str, Any] | None) -> bool:
     return str(metadata.get("source") or "").strip().lower() == "agent_framework_service_handler"
 
 
+def _is_bounded_contract_retry(metadata: Mapping[str, Any] | None) -> bool:
+    """Whether this model call was a bounded structured-contract repair.
+
+    Contract repair has its own retry ceiling.  Counting those repairs against
+    the node's productive model-call ceiling made L2 stop after its first bad
+    final spelling even though the retry was making progress, which skipped L3
+    and pushed the judge/report gates into a loop.
+    """
+
+    if not isinstance(metadata, Mapping):
+        return False
+    attribution = (
+        metadata.get("failure_attribution")
+        if isinstance(metadata.get("failure_attribution"), Mapping)
+        else {}
+    )
+    category = str(
+        metadata.get("failure_category") or attribution.get("category") or ""
+    ).strip()
+    return (
+        category == "structured_output_invalid"
+        or str(metadata.get("auto_continue_reason") or "")
+        == "structured_output_contract_retry"
+        or bool(metadata.get("contract_retry_summary"))
+    )
+
+
 def accumulate_run_agent_usage(
     task: dict[str, Any] | None,
     metadata: dict[str, Any] | None,
@@ -411,7 +438,7 @@ def accumulate_run_agent_usage(
             if isinstance(task_metadata.get("host_stage_node_uncached_tokens"), dict)
             else {}
         )
-        if model_call_count > 0:
+        if model_call_count > 0 and not _is_bounded_contract_retry(metadata):
             call_counts[node_id] = safe_int(call_counts.get(node_id), default=0) + model_call_count
             merged["host_stage_node_model_call_count"] = call_counts
         if uncached_tokens > 0:

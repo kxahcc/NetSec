@@ -119,6 +119,30 @@ def test_host_node_model_calls_and_uncached_tokens_accumulate_by_node() -> None:
     assert merged["host_stage_node_uncached_tokens"]["l2_hypothesis_generation"] == 3_000
 
 
+def test_bounded_contract_retries_do_not_consume_the_node_call_ceiling() -> None:
+    task = {
+        "metadata": {
+            "host_stage_run_agent": True,
+            "host_stage_node": "l2_hypothesis_generation",
+            "host_stage_node_model_call_count": {"l2_hypothesis_generation": 5},
+        }
+    }
+    merged = accumulate_run_agent_usage(
+        task,
+        {
+            "failure_category": "structured_output_invalid",
+            "contract_retry_summary": "work_order_missing",
+        },
+        usage_tokens=100,
+        tool_call_count=0,
+        model_call_count=1,
+        uncached_tokens=100,
+    )
+
+    assert "host_stage_node_model_call_count" not in merged
+    assert merged["host_stage_node_uncached_tokens"]["l2_hypothesis_generation"] == 100
+
+
 def test_host_node_budget_blocks_before_the_next_model_call() -> None:
     task = {
         "metadata": {

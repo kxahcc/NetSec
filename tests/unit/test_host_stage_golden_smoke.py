@@ -159,7 +159,18 @@ def test_judge_owes_an_unvalidated_channel_before_report_recovery() -> None:
     no_channels = {**lg, "attack_channels": (), "work_order_refs": ()}
     assert _route_after_host_evidence(no_channels) == "evidence_accepted_or_blocked"
 
-    # The platform's bounded repair budget still wins: a stage that cannot be
-    # made to produce anything terminates with a recorded reason, not a loop.
+    # A budget cannot skip a required stage that has never run.  It may only
+    # terminate a run after that stage has executed and failed to produce its
+    # refs; otherwise report/recovery and its own gate form an infinite loop.
     budget = {**lg, "attack_channels": _state().attack_channels, "web_existence_refs": (), "blockers": ("repair_budget_exhausted",)}
-    assert _route_after_host_evidence(budget) == "evidence_accepted_or_blocked"
+    assert _route_after_host_evidence(budget) == "repair_web_existence"
+
+    visited_failed_stage = {
+        **budget,
+        "web_access_refs": (),
+        "metadata": {
+            **budget.get("metadata", {}),
+            "host_stage_visited_nodes": ["web_existence_validation"],
+        },
+    }
+    assert _route_after_host_evidence(visited_failed_stage) == "repair_web_access"
