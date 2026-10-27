@@ -18913,7 +18913,7 @@ def _evaluate_host_stage_node(
                 and str(event.run_id or "") == run_id
             )
         )
-        if judge_visits >= 3:
+        if judge_visits >= 3 and not explicit_start_node:
             return emit(
                 engagement_id=engagement_id,
                 run_id=run_id,
