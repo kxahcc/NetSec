@@ -3224,6 +3224,14 @@ def _run_claimed_task_impl(
             final_summary = normalized["summary"]
             final_next_action = normalized["next_action"]
             final_blocker = normalized["blocker"]
+            explicit_recovery_retry = _should_ready_explicit_recovery_contract_retry(
+                normalized,
+                task_metadata,
+                final_status,
+            )
+            if explicit_recovery_retry:
+                final_status = "ready"
+                final_blocker = "structured_output_invalid_explicit_recovery_retry"
             _post_tool_loop_turn(
                 client,
                 config,
@@ -3250,6 +3258,16 @@ def _run_claimed_task_impl(
                     "usage": usage,
                     "runner_id": runner_id,
                     "final_content_json": bool(parsed.get("_parsed_json")),
+                    **(
+                        {
+                            "auto_continue_reason": "structured_output_invalid_explicit_recovery_retry",
+                            "contract_retry_summary": str(
+                                task_metadata.get("contract_retry_summary") or ""
+                            ),
+                        }
+                        if explicit_recovery_retry
+                        else {}
+                    ),
                     "evidence_replay": evidence_replay_report,
                     # how many acceptances carried a ruled-out
                     # counter-hypothesis, and which rows were re-asked for one.
@@ -5008,6 +5026,32 @@ def _claim_next_task(
             "note": config.reason,
         },
     )
+
+
+def _should_ready_explicit_recovery_contract_retry(
+    normalized: dict[str, Any],
+    task_metadata: dict[str, Any],
+    final_status: str,
+) -> bool:
+    """Keep an explicit node recovery claimable for its bounded repair lane."""
+
+    if final_status != "deferred":
+        return False
+    if not bool(task_metadata.get("node_budget_recovery")):
+        return False
+    if not str(task_metadata.get("host_stage_node") or "").strip():
+        return False
+    failure_attribution = (
+        normalized.get("failure_attribution")
+        if isinstance(normalized.get("failure_attribution"), dict)
+        else {}
+    )
+    failure_category = str(
+        failure_attribution.get("category")
+        or normalized.get("failure_category")
+        or ""
+    ).strip()
+    return failure_category == "structured_output_invalid"
 
 
 def _model_output_budget_exhausted(

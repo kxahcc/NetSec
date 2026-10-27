@@ -187,3 +187,28 @@ def test_explicit_node_recovery_is_bounded_to_three_extra_calls() -> None:
         _run_agent_budget_blocker(task, PROVIDER)
         == "host_stage_node_model_call_budget_exhausted"
     )
+
+
+def test_explicit_recovery_contract_failure_stays_ready() -> None:
+    from netsec_control_plane.agent_worker_runner import (
+        _should_ready_explicit_recovery_contract_retry,
+    )
+
+    normalized = {
+        "status": "deferred",
+        "failure_attribution": {"category": "structured_output_invalid"},
+    }
+    metadata = {
+        "node_budget_recovery": True,
+        "host_stage_node": "host_evidence_judge",
+    }
+
+    assert _should_ready_explicit_recovery_contract_retry(
+        normalized, metadata, "deferred"
+    )
+    assert not _should_ready_explicit_recovery_contract_retry(
+        normalized, {**metadata, "node_budget_recovery": False}, "deferred"
+    )
+    assert not _should_ready_explicit_recovery_contract_retry(
+        normalized, metadata, "completed"
+    )
