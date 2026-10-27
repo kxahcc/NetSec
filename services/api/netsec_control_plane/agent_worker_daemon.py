@@ -152,6 +152,17 @@ def _engagement_row_needs_polling(row: dict[str, Any]) -> bool:
     return True
 
 
+def _prioritize_explicit_recovery_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return only explicit recovery rows when any operator recovery is waiting."""
+
+    explicit = [
+        row
+        for row in rows
+        if bool((row.get("metrics") or {}).get("explicit_node_recovery"))
+    ]
+    return explicit or rows
+
+
 def _rows_of(value: Any) -> list[dict[str, Any]]:
     """Task rows from whatever sequence the caller actually holds.
 
@@ -664,6 +675,7 @@ class AgentWorkerDaemon:
         rows.sort(key=_activity_key)
         # Skip terminal engagements: they are the memory sink.
         rows = [row for row in rows if _engagement_row_needs_polling(row)]
+        rows = _prioritize_explicit_recovery_rows(rows)
         self._set_state(
             status="running",
             last_poll_at=utc_now_iso(),

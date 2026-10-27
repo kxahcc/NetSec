@@ -12,6 +12,7 @@ from netsec_control_plane.agent_worker_daemon import (
     AgentWorkerDaemonConfig,
     _engagement_row_needs_polling,
     _is_closure_task,
+    _prioritize_explicit_recovery_rows,
     _row_structurally_finished,
 )
 
@@ -85,6 +86,20 @@ def test_explicit_recovery_keeps_engagement_structurally_open() -> None:
     }
 
     assert _row_structurally_finished(row) is False
+
+
+def test_explicit_recovery_rows_preempt_maintenance_rows() -> None:
+    maintenance = {
+        "engagement_id": "eng-old",
+        "metrics": {"running_host_run_count": 0},
+    }
+    recovery = {
+        "engagement_id": "eng-recovery",
+        "metrics": {"explicit_node_recovery": True},
+    }
+
+    assert _prioritize_explicit_recovery_rows([maintenance, recovery]) == [recovery]
+    assert _prioritize_explicit_recovery_rows([maintenance]) == [maintenance]
 
 
 def test_ready_host_run_agent_is_synced_once_before_claim() -> None:
