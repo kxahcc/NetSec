@@ -221,6 +221,7 @@ def test_explicit_start_re_arms_completed_run_agent(monkeypatch) -> None:
     assert update["status"] == "ready"
     assert update["metadata"]["host_stage_node"] == "host_evidence_judge"
     assert update["metadata"]["node_budget_recovery"] is True
+    assert update["metadata"]["node_budget_recovery_baseline_call_count"] == 0
 
 
 def test_explicit_start_does_not_re_arm_human_or_graph_owned_gates(monkeypatch) -> None:
@@ -335,7 +336,12 @@ def test_explicit_recovery_marker_clears_after_new_worker_result(monkeypatch) ->
     monkeypatch.setattr(
         "netsec_control_plane.app._latest_host_stage_tool_loop_progress_event",
         lambda **kwargs: SimpleNamespace(
-            created_at=recovery_started_at + timedelta(seconds=1)
+            created_at=recovery_started_at + timedelta(seconds=1),
+            payload={
+                "status": "completed",
+                "blockers": [],
+                "failure_category": "",
+            },
         ),
     )
     monkeypatch.setattr(
@@ -369,6 +375,80 @@ def test_explicit_recovery_marker_clears_after_new_worker_result(monkeypatch) ->
     update = appended["payload"]["update"]  # type: ignore[index]
     assert update["metadata"]["node_budget_recovery"] is False
     assert update["metadata"]["node_budget_recovery_at"] == ""
+
+
+def test_explicit_recovery_marker_survives_deferred_worker_result(monkeypatch) -> None:
+    state = _state(phase="host_evidence_judge")
+    state_response = SimpleNamespace(
+        state=state,
+        node_tasks=(SimpleNamespace(node_id="host_evidence_judge", status="waiting_worker"),),
+    )
+    recovery_started_at = datetime.now(timezone.utc)
+    run_agent = SimpleNamespace(
+        task_id="run-agent-1",
+        mission_id="mission-loop",
+        conversation_id="session-loop",
+        graph_run_id="graph-loop",
+        status="ready",
+        phase="host_evidence_judge",
+        lease=None,
+        next_action="continue",
+        metadata={
+            "host_stage_run_agent": True,
+            "host_stage_node": "host_evidence_judge",
+            "node_budget_recovery": True,
+            "node_budget_recovery_at": recovery_started_at.isoformat(),
+        },
+    )
+    appended: dict[str, object] = {}
+    monkeypatch.setattr(
+        "netsec_control_plane.app._build_host_stage_framework_state",
+        lambda *args, **kwargs: state_response,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_run_agent_task",
+        lambda *args, **kwargs: run_agent,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._input_evidence_context_from_refs",
+        lambda *args, **kwargs: {},
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._latest_host_stage_tool_loop_progress_event",
+        lambda **kwargs: SimpleNamespace(
+            created_at=recovery_started_at + timedelta(seconds=1),
+            payload={"status": "deferred", "blockers": ["judge_judgement_queue_coverage_incomplete"]},
+        ),
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_run_agent_task_status",
+        lambda *args, **kwargs: "ready",
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_node_waits_for_runtime_start",
+        lambda *args, **kwargs: False,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_requires_explicit_runtime_start",
+        lambda *args, **kwargs: False,
+    )
+
+    class Store:
+        @staticmethod
+        def append_event(*args: object, **kwargs: object) -> dict[str, object]:
+            appended.update(kwargs)
+            return appended
+
+    _sync_host_stage_run_agent_after_graph(
+        engagement_id="eng-loop",
+        run_id="host-loop",
+        actor_id="embedded_agent_worker",
+        last_executed_node="host_evidence_judge",
+        active_model_config_store=SimpleNamespace(),
+        active_store=Store,
+    )
+    update = appended.get("payload", {}).get("update", {})  # type: ignore[union-attr]
+    assert update.get("metadata", {}).get("node_budget_recovery") is not False
 
 
 def test_host_graph_resume_policy_is_centralized() -> None:

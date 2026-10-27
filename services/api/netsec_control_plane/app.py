@@ -9907,6 +9907,11 @@ def _arm_host_stage_run_agent_for_explicit_start(
     ):
         return None
     metadata = run_agent.metadata if isinstance(run_agent.metadata, dict) else {}
+    node_call_counts = (
+        metadata.get("host_stage_node_model_call_count")
+        if isinstance(metadata.get("host_stage_node_model_call_count"), dict)
+        else {}
+    )
     if (
         run_agent.status == "ready"
         and bool(metadata.get("node_budget_recovery"))
@@ -9931,6 +9936,9 @@ def _arm_host_stage_run_agent_for_explicit_start(
                     "host_stage_node": node_id,
                     "node_budget_recovery": True,
                     "node_budget_recovery_at": datetime.now(timezone.utc).isoformat(),
+                    "node_budget_recovery_baseline_call_count": safe_int(
+                        node_call_counts.get(node_id), default=0
+                    ),
                     "node_budget_recovery_reason": reason,
                 },
             },
@@ -11075,7 +11083,21 @@ def _sync_host_stage_run_agent_after_graph(
                 active_store=active_store,
             )
             progress_created_at = getattr(latest_recovery_progress, "created_at", None)
-            if progress_created_at is not None and progress_created_at >= recovery_started_at:
+            progress_payload = (
+                latest_recovery_progress.payload
+                if isinstance(latest_recovery_progress.payload, dict)
+                else {}
+            )
+            recovery_succeeded = (
+                str(progress_payload.get("status") or "") == "completed"
+                and not progress_payload.get("blockers")
+                and not progress_payload.get("failure_category")
+            )
+            if (
+                progress_created_at is not None
+                and progress_created_at >= recovery_started_at
+                and recovery_succeeded
+            ):
                 recovery_node = ""
     target_status = (
         "completed"

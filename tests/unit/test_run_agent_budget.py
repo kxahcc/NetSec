@@ -149,6 +149,7 @@ def test_explicit_node_recovery_bypasses_only_node_budgets() -> None:
             "host_stage_run_agent": True,
             "host_stage_node": "host_evidence_judge",
             "node_budget_recovery": True,
+            "node_budget_recovery_baseline_call_count": MAX_HOST_STAGE_NODE_MODEL_CALLS,
             "host_stage_node_model_call_count": {
                 "host_evidence_judge": MAX_HOST_STAGE_NODE_MODEL_CALLS
             },
@@ -165,4 +166,24 @@ def test_explicit_node_recovery_bypasses_only_node_budgets() -> None:
     assert (
         _run_agent_budget_blocker(task, PROVIDER)
         == "run_token_budget_exhausted"
+    )
+
+
+def test_explicit_node_recovery_is_bounded_to_three_extra_calls() -> None:
+    task = {
+        "metadata": {
+            "host_stage_run_agent": True,
+            "host_stage_node": "host_evidence_judge",
+            "node_budget_recovery": True,
+            "node_budget_recovery_baseline_call_count": 10,
+            "host_stage_node_model_call_count": {"host_evidence_judge": 12},
+        }
+    }
+    assert _run_agent_budget_blocker(task, PROVIDER) == ""
+    task["metadata"]["host_stage_node_model_call_count"] = {
+        "host_evidence_judge": 13
+    }
+    assert (
+        _run_agent_budget_blocker(task, PROVIDER)
+        == "host_stage_node_model_call_budget_exhausted"
     )
