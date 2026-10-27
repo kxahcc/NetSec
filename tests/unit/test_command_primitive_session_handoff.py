@@ -31,6 +31,17 @@ def test_command_primitive_contract_tells_the_model_to_reuse_sessions() -> None:
     assert "kali_bash_exec is for local evidence processing" in text
 
 
+def test_l3_contract_does_not_demand_rereading_current_task_evidence() -> None:
+    contract = _node_output_contract(
+        envelope={"node_id": "l3_safe_validation"},
+        task={"worker_kind": "host_pentest", "metadata": {}},
+    )
+    text = json.dumps(contract, ensure_ascii=False)
+
+    assert "Evidence produced by a tool call in this task is already opened" in text
+    assert "resource_read only for prior/input evidence" in text
+
+
 def test_web_login_success_names_the_reuse_path() -> None:
     captured: dict[str, Any] = {}
 

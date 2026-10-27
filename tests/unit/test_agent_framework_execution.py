@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "agent
 
 from netsec_agent_framework.agent_execution import (  # noqa: E402
     _compact_attack_channels,
+    _native_intent,
     _target_from_context,
     _tool_intents,
 )
@@ -71,6 +72,14 @@ def test_runtime_target_prefers_the_service_endpoint_over_a_bare_ip_asset() -> N
     )
 
     assert target == "127.0.0.1:9100"
+
+
+def test_l3_intent_batches_probes_and_keeps_unprobed_work_orders_unresolved() -> None:
+    intent = _native_intent("l3_safe_validation")
+
+    assert "Batch independent probes" in intent
+    assert "unresolved channel_verdict" in intent
+    assert "never an l3_candidate" in intent
 
 
 def test_attack_channel_context_is_bounded_and_compact() -> None:

@@ -21206,6 +21206,34 @@ def _apply_worker_report(
     task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
     if task is None:
         raise ContractViolation(f"unknown agent runtime task {task_id}")
+    if task.status == "cancelled":
+        report_id = f"worker_report_rejected_{uuid4().hex}"
+        rejected_event = runtime.active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.worker_report_rejected",
+            actor=request.actor_id,
+            run_id=task.host_run_id,
+            payload={
+                "schema_version": "netsec.agent_worker_report/1",
+                "report_id": report_id,
+                "task_id": task_id,
+                "task_status": task.status,
+                "reported_status": request.status,
+                "reason": "task_cancelled",
+                "summary": request.summary,
+            },
+        )
+        return AgentRuntimeWorkerReportResponse(
+            engagement_id=engagement_id,
+            report_id=report_id,
+            task=task,
+            events=(rejected_event,),
+            snapshot=current_engagement_agent_runtime(
+                engagement_id,
+                active_model_config_store=runtime.active_model_config_store,
+                active_store=runtime.active_store,
+            ),
+        )
     _validate_worker_report_lease(task, request, active_store=runtime.active_store)
     report_id = f"worker_report_{uuid4().hex}"
     reported_at = datetime.now(timezone.utc)

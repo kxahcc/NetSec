@@ -1024,10 +1024,12 @@ L3_EVIDENCE_BINDING_POLICY = (
     "l3_candidate must cite an exact target-bound evidence id in top-level "
     "evidence_ref_ids and in its evidence_judgements row. Existing web_access "
     "observations may support an L3 candidate when their exact evidence id is copied. "
-    "Before accepting an input evidence record, open its artifact_uri with "
-    "resource_read in this task; an acceptance without this task's read is "
+    "Evidence produced by a tool call in this task is already opened: cite its "
+    "evidence_ref directly and do not spend another turn re-reading that artifact. "
+    "Use resource_read only for prior/input evidence whose compact facts are "
+    "insufficient; an acceptance of such an input without this task's read is "
     "downgraded to needs_evidence. Do not place an id in top-level evidence_ref_ids "
-    "unless this task opened that exact artifact. Every accepted row must also carry "
+    "unless this task produced or opened that exact evidence. Every accepted row must also carry "
     "self_review with a counter_hypothesis and ruled_out=true."
 )
 
@@ -6633,10 +6635,13 @@ def _normalize_node_contract(
             )
             state.next_action = _localized(
                 envelope,
-                "请为每个已登记渠道输出 l3_candidate_refs（带绑定证据）、refuted_refs（负向证据），或 channel_verdicts "
-                "（accepted/refuted/unresolved + 修复计划）；不要跳过任何渠道。",
-                "Emit l3_candidate_refs (with bound evidence), refuted_refs (negative evidence), or channel_verdicts "
-                "(accepted/refuted/unresolved + repair plan) for every registered channel; do not skip any.",
+                "请为每个 work order 输出：已验证的 l3_candidate_refs（绑定 work_order_ref/具体漏洞 class/本任务 evidence），"
+                "refuted_refs（负向证据），或 unresolved channel_verdict（missing + repair_actions）。"
+                "未执行探针的 work order 绝不能输出 l3_candidate。",
+                "For every work order emit validated l3_candidate_refs (bound to work_order_ref, a concrete "
+                "vulnerability class, and this task's evidence), refuted_refs (negative evidence), or an "
+                "unresolved channel_verdict (missing + repair_actions). A work order that was not probed "
+                "must never become an l3_candidate.",
             )
             state.failure_attribution = {
                 **state.failure_attribution,

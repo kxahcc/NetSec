@@ -109,7 +109,6 @@ def test_cancelling_a_project_retires_its_runtime_tasks_and_rejects_claims() -> 
     )
     assert created.status_code == 200, created.text
     task_id = created.json()["task"]["task_id"]
-
     cancelled = client.post(
         f"/engagements/{engagement_id}/lifecycle:cancel",
         json={"actor_id": "operator", "reason": "stop everything"},
@@ -159,6 +158,17 @@ def test_cancelling_one_runtime_task_is_durable_and_cannot_be_claimed() -> None:
     )
     assert created.status_code == 200, created.text
     task_id = created.json()["task"]["task_id"]
+    claimed = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "holder_id": "worker-a",
+            "worker_id": "worker-a",
+        },
+    )
+    assert claimed.status_code == 200, claimed.text
+    lease_id = claimed.json()["task"]["lease"]["lease_id"]
 
     cancelled = client.post(
         f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:cancel",
@@ -176,6 +186,27 @@ def test_cancelling_one_runtime_task_is_durable_and_cannot_be_claimed() -> None:
         and event["payload"]["update"]["status"] == "cancelled"
     )
     assert update["payload"]["update"]["blockers"] == ["task_cancelled"]
+
+    late_worker_report = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
+        json={
+            "actor_id": "worker-a",
+            "lease_id": lease_id,
+            "worker_id": "worker-a",
+            "holder_id": "worker-a",
+            "status": "deferred",
+            "summary": "worker stopped after cancellation",
+            "next_action": "retain for recovery",
+            "blockers": ["worker_stopped"],
+            "release_lease": True,
+        },
+    )
+    assert late_worker_report.status_code == 200, late_worker_report.text
+    assert late_worker_report.json()["task"]["status"] == "cancelled"
+    assert any(
+        event["event_type"] == "agent_runtime.worker_report_rejected"
+        for event in late_worker_report.json()["events"]
+    )
 
     claim = client.post(
         f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",

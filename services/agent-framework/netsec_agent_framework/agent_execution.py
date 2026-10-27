@@ -1714,7 +1714,10 @@ def _resource_read_reason(node_id: str) -> str:
     if node_id in {"command_primitive_verification", "l4_control_validation", "l5_impact_validation"}:
         return "Confirm proof details from raw tool output without loading the full artifact into the prompt."
     if node_id in {"l3_safe_validation", "poc_strategy_selection"}:
-        return "Inspect validation and error details before deciding the next strategy."
+        return (
+            "Read prior/input validation evidence only when compact facts are insufficient; "
+            "evidence produced by this task is already open."
+        )
     return "Load only the relevant slice of deferred tool output when compact facts are insufficient."
 
 
@@ -2205,7 +2208,9 @@ def _native_intent(node_id: str) -> str:
             "content or state readback; command injection uses a safe marker readback; auth/CSRF uses "
             "before/after or cross-identity state comparisons. Reuse a recorded browser session with the "
             "session-aware HTTP tools, then emit the structured candidate contract instead of re-reading raw "
-            "artifacts when the envelope already carries the proof facts."
+            "artifacts when the envelope already carries the proof facts. Batch independent probes for multiple "
+            "work orders in one turn. A work order that was not probed becomes an unresolved channel_verdict "
+            "with missing evidence and a repair action -- never an l3_candidate."
         ),
         # lab-shape-ok: 英文单词 modules 指"成熟工具/组件"，不是目标路径
             "poc_strategy_selection": "Inspect the available mature tools and helper capabilities before proposing a gated strategy.",
