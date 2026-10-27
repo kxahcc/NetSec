@@ -1476,7 +1476,7 @@ def _host_node_uses_attack_channels(node_id: str) -> bool:
     }
 
 
-_ATTACK_CHANNEL_CONTEXT_LIMIT = 16
+_ATTACK_CHANNEL_CONTEXT_LIMIT = 48
 
 
 def _compact_attack_channels(

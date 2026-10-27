@@ -87,3 +87,46 @@ def test_credential_acceptance_without_surface_cannot_complete() -> None:
     )
     assert normalized["status"] == "deferred"
     assert normalized["blocker"] == "authenticated_surface_refs_missing"
+
+
+def test_credential_flag_inside_l3_candidate_routes_to_surface_enumeration() -> None:
+    parsed = {
+        "status": "completed",
+        "summary": "Default credentials accepted.",
+        "l3_candidate_refs": [
+            {
+                "id": "candidate:default-credentials",
+                "channel_ref": "channel:login",
+                "class": "auth",
+                "url": "http://target.test/login.php",
+                "method": "POST",
+                "parameter": "username/password",
+                "evidence_ref": "ev-login",
+                "credential_accepted": True,
+            }
+        ],
+        "channel_verdicts": [
+            {
+                "channel_finding_id": "candidate:default-credentials",
+                "verdict": "confirmed",
+                "reason": "login redirected to the authenticated index",
+                "evidence_ref": "ev-login",
+            }
+        ],
+    }
+
+    refs = _structured_refs_from_response(
+        parsed,
+        envelope={"node_id": "web_access_validation"},
+        task={"metadata": {"host_stage_node": "web_access_validation"}},
+    )
+    normalized = _normalize_final_agent_response(
+        parsed,
+        message={"role": "assistant", "content": "{}"},
+        envelope={"node_id": "web_access_validation", "response_language": "en-US"},
+        task={"worker_kind": "host_pentest", "metadata": {"host_stage_node": "web_access_validation"}},
+    )
+
+    assert tuple(refs["credential_accepted_refs"]) == ("ev-login",)
+    assert normalized["status"] == "deferred"
+    assert normalized["blocker"] == "authenticated_surface_refs_missing"

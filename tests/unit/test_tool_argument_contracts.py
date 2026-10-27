@@ -108,6 +108,34 @@ def test_ffuf_bare_non_alias_is_an_inline_wordlist() -> None:
     assert wordlist.read_text(encoding="utf-8").strip() == "admin"
 
 
+def test_ffuf_honors_max_words_and_extensions(tmp_path, monkeypatch) -> None:
+    base = tmp_path / "base.txt"
+    base.write_text("\n".join(f"word-{index}" for index in range(10)) + "\n", encoding="utf-8")
+    monkeypatch.setattr(executor, "_FFUF_DEFAULT_WORDLIST", str(base))
+    monkeypatch.setattr(executor, "_FFUF_COMMON_WORDLIST_CANDIDATES", (str(base),))
+    tool = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml")).get("ffuf_content_discovery")
+
+    command = _build_ffuf_content_discovery(
+        tool,
+        _apply_tool_defaults(
+            tool,
+            {
+                "url_template": "http://t/FUZZ",
+                "wordlist": str(base),
+                "max_words": 3,
+                "extensions": [".php", "txt"],
+            },
+        ),
+    )
+    wordlist = Path(command[command.index("-w") + 1])
+
+    assert wordlist.read_text(encoding="utf-8").splitlines() == [
+        "word-0",
+        "word-0.php",
+        "word-0.txt",
+    ]
+
+
 def test_wrong_argument_name_is_not_reported_as_a_missing_dependency() -> None:
     result = WebSurfaceProbeCommandResult(
         command=WebSurfaceProbeCommand(tool_name="ffuf", asset_id="a1", argv=("ffuf",)),

@@ -1345,12 +1345,15 @@ tools:
       headers: optional_string
       cookie: optional_string
       rate_limit: optional_integer
+      max_words: optional_integer (default 2000; cap a file/inline wordlist before execution)
+      extensions: optional_string_or_list (e.g. [".php", ".txt"]; words are expanded then capped by max_words)
       timeout_seconds: optional_integer
     output_parser: ffuf_json_parser
     policy:
       defaults:
         wordlist: /usr/share/wordlists/dirb/common.txt
         rate_limit: 50
+        max_words: 2000
     retry_strategies: [add_status_filter, reduce_wordlist, reduce_rate]
 
   - id: gobuster_content_discovery

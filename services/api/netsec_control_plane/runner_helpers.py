@@ -1715,7 +1715,26 @@ def _node_output_contract_node_variant(
                 "web_access_refs": ["web_access:<stable-id>"],
                 "credential_accepted_refs": ["ev:<target-bound-id>"],
                 "authenticated_surface_refs": ["authenticated_surface:<stable-id>"],
-                "l3_candidate_refs": ["candidate:<stable-id>"],
+                "l3_candidate_refs": [
+                    {
+                        "id": "candidate:<stable-id>",
+                        "channel_ref": "channel:<stable-id>",
+                        "class": "sqli|xss|command_injection|auth|...",
+                        "url": "exact URL",
+                        "method": "GET|POST|...",
+                        "parameter": "parameter or empty string",
+                        "evidence_ref": "ev:<target-bound-id>",
+                        "credential_accepted": "true only when this candidate proved an accepted login/session",
+                        "authenticated_surface": [
+                            {
+                                "id": "authenticated_surface:<id>",
+                                "url": "exact authenticated URL",
+                                "input_surface": "form|parameter|upload|api",
+                                "evidence_ref": "ev:<target-bound-id>",
+                            }
+                        ],
+                    }
+                ],
                 "web_access_validations": [
                     {
                         "id": "web_access:<id>",
@@ -7114,10 +7133,19 @@ def _structured_refs_from_response(
     for item in (
         *_dict_tuple(parsed.get("web_access_validations")),
         *_dict_tuple(parsed.get("web_access_results")),
+        *_dict_tuple(parsed.get("l3_candidate_refs")),
+        *_dict_tuple(parsed.get("l3_candidates")),
         *_dict_tuple(observation_updates.get("web_access_validations")),
         *_dict_tuple(observation_updates.get("validation_results")),
+        *_dict_tuple(observation_updates.get("l3_candidate_refs")),
+        *_dict_tuple(observation_updates.get("l3_candidates")),
     ):
-        if str(item.get("verdict") or item.get("status") or "").strip().lower() != "confirmed":
+        credential_candidate = bool(
+            item.get("credential_accepted")
+            or str(item.get("shape") or item.get("evidence_shape") or "").strip().lower()
+            == "credential_accepted"
+        )
+        if not credential_candidate and str(item.get("verdict") or item.get("status") or "").strip().lower() != "confirmed":
             continue
         item_ref = str(
             item.get("evidence_ref")

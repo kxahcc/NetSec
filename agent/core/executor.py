@@ -3004,10 +3004,78 @@ def _resolve_ffuf_wordlist(value: Any) -> tuple[str, bool]:
     raise ToolExecutionError("wordlist must be a path, logical name, or inline list")
 
 
+def _ffuf_extensions(value: Any) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    raw = value if isinstance(value, (list, tuple)) else str(value).split(",")
+    extensions: list[str] = []
+    for item in raw:
+        text = str(item or "").strip().lower()
+        if not text:
+            continue
+        if not text.startswith("."):
+            text = f".{text}"
+        if text not in extensions:
+            extensions.append(text)
+        if len(extensions) >= 8:
+            break
+    return tuple(extensions)
+
+
+def _prepare_ffuf_wordlist(
+    path: str,
+    *,
+    extensions: tuple[str, ...],
+    max_words: int,
+) -> str:
+    """Expand extensions and cap the wordlist before target execution.
+
+    The model can request a bounded discovery pass with ``max_words`` and
+    extension variants.  Ignoring those arguments made a 600-second tool run the
+    whole common list even after the model asked for a smaller, cache-friendlier
+    batch.
+    """
+
+    hard_read_limit = max(1, min(50_000, max_words * (len(extensions) + 1))) if max_words > 0 else 50_000
+    entries: list[str] = []
+    with Path(path).open("r", encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            entry = line.strip()
+            if not entry:
+                continue
+            entries.append(entry)
+            if len(entries) >= hard_read_limit:
+                break
+
+    expanded = entries
+    if extensions:
+        expanded = []
+        for entry in entries:
+            expanded.append(entry)
+            for extension in extensions:
+                expanded.append(f"{entry}{extension}")
+    if max_words > 0:
+        expanded = expanded[:max_words]
+    if expanded == entries and not extensions:
+        return path
+    if not expanded:
+        raise ToolExecutionError("ffuf wordlist became empty after applying max_words/extensions")
+    return _write_inline_wordlist(expanded)
+
+
 def _build_ffuf_content_discovery(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
 
     args = _apply_tool_defaults(tool, args)
     wordlist_path, wordlist_was_inline = _resolve_ffuf_wordlist(args.get("wordlist"))
+    try:
+        max_words = max(0, min(int(args.get("max_words") or 0), 50_000))
+    except (TypeError, ValueError):
+        max_words = 0
+    wordlist_path = _prepare_ffuf_wordlist(
+        wordlist_path,
+        extensions=_ffuf_extensions(args.get("extensions")),
+        max_words=max_words,
+    )
     args["wordlist_was_inline"] = wordlist_was_inline
     command = [
         "ffuf",
