@@ -463,6 +463,7 @@ def _run_agent_budget_blocker(task: dict[str, Any], provider_meta: dict[str, Any
     if not is_persistent_run_agent(task):
         return ""
     metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    force_final_segment = bool(metadata.get("tool_budget_exhausted_force_final"))
     per_claim = safe_int(provider_meta.get("per_run_token_budget"), default=0) or DEFAULT_PER_CLAIM_LLM_TOKENS
     used = safe_int(metadata.get("run_cumulative_llm_tokens"), default=0)
     if per_claim > 0 and used >= per_claim * RUN_AGENT_BUDGET_MULTIPLIER:
@@ -472,7 +473,7 @@ def _run_agent_budget_blocker(task: dict[str, Any], provider_meta: dict[str, Any
     if per_claim_tools > 0 and used_tools >= per_claim_tools * RUN_AGENT_BUDGET_MULTIPLIER:
         return "run_tool_call_budget_exhausted"
     node_id = str(metadata.get("host_stage_node") or "").strip()
-    if node_id:
+    if node_id and not force_final_segment:
         call_counts = (
             metadata.get("host_stage_node_model_call_count")
             if isinstance(metadata.get("host_stage_node_model_call_count"), dict)
@@ -8658,7 +8659,10 @@ def _token_budget_allows(
     if budget_tokens <= 0:
         return True
     return max(0, used_tokens) + max(0, estimated_request_tokens) <= budget_tokens
-_COMPACTION_TAIL_SIZES = (10, 6, 4, 2, 0)
+# Prefer the smallest valid tail first.  A large tail fits sooner but leaves no
+# growth room, so the next turn compacts again and rewrites the cached middle;
+# a small tail pays one colder request and then remains append-only for longer.
+_COMPACTION_TAIL_SIZES = (2, 4, 6, 10, 0)
 def _message_text(message: dict[str, Any]) -> str:
     content = message.get("content")
     if isinstance(content, str):

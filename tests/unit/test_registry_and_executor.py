@@ -2026,6 +2026,55 @@ def test_kali_bash_exec_extends_short_timeout_for_dependency_setup(tmp_path: Pat
     assert output.request_arguments["timeout_seconds"] == 120
 
 
+def test_kali_bash_exec_resolves_current_run_artifact_paths(tmp_path: Path, monkeypatch) -> None:
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    store = EvidenceStore(tmp_path)
+    executor = ToolExecutor(store, dry_run=False, registry=registry)
+    tool = registry.get("kali_bash_exec")
+    artifact = store.run_dir / "evidence" / "proof.txt"
+    artifact.parent.mkdir(parents=True, exist_ok=True)
+    artifact.write_text("proof marker\n", encoding="utf-8")
+    relative_uri = f"artifacts/runs/{store.run_dir.name}/evidence/proof.txt"
+    recorded: dict[str, Any] = {}
+
+    class FakeResult:
+        status = "success"
+        returncode = 0
+        stdout = "proof marker"
+        stderr = ""
+        session = {"session_id": "default", "alive": True}
+        job = {}
+
+        def to_dict(self) -> dict[str, Any]:
+            return {
+                "status": self.status,
+                "returncode": self.returncode,
+                "stdout": self.stdout,
+                "stderr": self.stderr,
+                "session": self.session,
+                "job": self.job,
+            }
+
+    class FakeManager:
+        def exec(self, **kwargs: Any) -> FakeResult:
+            recorded.update(kwargs)
+            return FakeResult()
+
+    monkeypatch.setattr("agent.core.executor.bash_manager", lambda: FakeManager())
+
+    output = executor.execute(
+        tool,
+        PolicyDecision(
+            Decision.ALLOW,
+            ("test",),
+            ToolCall(tool.id, {"command": f"grep proof {relative_uri}"}),
+        ),
+    )
+
+    assert output.status == "success"
+    assert recorded["command"] == f"grep proof {store.run_dir.resolve()}/evidence/proof.txt"
+
+
 def test_kali_bash_session_starts_detached_from_controlling_tty(tmp_path: Path, monkeypatch) -> None:
     from agent.integrations import kali_shell
 

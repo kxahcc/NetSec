@@ -2191,7 +2191,14 @@ def _native_intent(node_id: str) -> str:
         ),
         "l1_service_recheck": "Collect service/fingerprint observations inside the approved target boundary.",
         "l2_hypothesis_generation": "Support hypothesis generation with targeted facts, not fixed exploit mappings.",
-        "l3_safe_validation": "Perform non-destructive validation and produce structured observation envelopes.",
+        "l3_safe_validation": (
+            "Validate each work order by vulnerability class and evidence shape: injection uses request pairs or "
+            "sqlmap_safe_probe; XSS uses browser execution or a reflected marker; file inclusion/upload uses "
+            "content or state readback; command injection uses a safe marker readback; auth/CSRF uses "
+            "before/after or cross-identity state comparisons. Reuse a recorded browser session with the "
+            "session-aware HTTP tools, then emit the structured candidate contract instead of re-reading raw "
+            "artifacts when the envelope already carries the proof facts."
+        ),
         # lab-shape-ok: 英文单词 modules 指"成熟工具/组件"，不是目标路径
             "poc_strategy_selection": "Inspect the available mature tools and helper capabilities before proposing a gated strategy.",
         "command_primitive_verification": "Execute only after gate/risk conditions and capture target-origin proof as evidence.",

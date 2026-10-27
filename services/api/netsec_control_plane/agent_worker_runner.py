@@ -1876,6 +1876,63 @@ def _run_claimed_task_impl(
         run_budget_blocker = _run_agent_budget_blocker(task, provider_meta)
         # --- Phase 1/5: turn preflight (run/tool/token budget, steering, compaction, replan) ---
         if run_budget_blocker:
+            node_budget_blocker = run_budget_blocker.startswith("host_stage_node_")
+            if node_budget_blocker and not bool(task_metadata.get("tool_budget_exhausted_force_final")):
+                _node_id = str(task_metadata.get("host_stage_node") or "")
+                _node_calls = safe_int(
+                    ((task.get("metadata") or {}).get("host_stage_node_model_call_count") or {}).get(
+                        _node_id
+                    ),
+                    default=0,
+                )
+                final_status = "ready"
+                final_summary = _localized(
+                    envelope,
+                    f"Host 节点 {_node_id} 已达到节点预算（{_node_calls} 次模型调用）；"
+                    "转入只输出最终契约的收尾段，先交付已积累的目标证据。",
+                    f"Host node {_node_id} reached its node budget ({_node_calls} model calls); "
+                    "switching to a final-contract-only segment to deliver the target evidence already recorded.",
+                )
+                final_next_action = _localized(
+                    envelope,
+                    "下一段禁用工具，只基于已读取的观察输出节点契约。",
+                    "The next segment disables tools and emits the node contract from observations already read.",
+                )
+                final_blocker = run_budget_blocker
+                _post_tool_loop_turn(
+                    client,
+                    config,
+                    task_path=task_path,
+                    task=task,
+                    lease_id=lease_id,
+                    worker_id=worker_id,
+                    holder_id=holder_id,
+                    execution_id=execution_id,
+                    turn_index=turn_index,
+                    llm_message={"role": "assistant", "content": final_summary},
+                    status=final_status,
+                    summary=final_summary,
+                    next_action=final_next_action,
+                    failure_attribution={},
+                    repair_actions=("emit_final_contract_from_recorded_observations",),
+                    update_task=True,
+                    release_lease=True,
+                    metadata={
+                        "provider": provider_meta,
+                        "route": route_meta,
+                        "runner_id": runner_id,
+                        "host_stage_node": _node_id,
+                        "host_stage_node_model_call_count": dict(
+                            (task.get("metadata") or {}).get("host_stage_node_model_call_count") or {}
+                        ),
+                        "host_stage_node_uncached_tokens": dict(
+                            (task.get("metadata") or {}).get("host_stage_node_uncached_tokens") or {}
+                        ),
+                        "node_budget_force_final": True,
+                        "tool_budget_exhausted_force_final": True,
+                    },
+                )
+                break
             final_status = "blocked"
             _used_tokens = safe_int(
                 (task.get("metadata") or {}).get("run_cumulative_llm_tokens"), default=0
@@ -1883,7 +1940,6 @@ def _run_claimed_task_impl(
             _used_tools = safe_int(
                 (task.get("metadata") or {}).get("run_cumulative_tool_calls"), default=0
             )
-            node_budget_blocker = run_budget_blocker.startswith("host_stage_node_")
             if node_budget_blocker:
                 _node_id = str(task_metadata.get("host_stage_node") or "")
                 _node_calls = safe_int(

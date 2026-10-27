@@ -60,6 +60,12 @@ def test_g2_compaction_folds_old_turns_and_fits_budget() -> None:
     assert "Compressed earlier turns" in str(compacted[2]["content"])
     assert "revise the plan explicitly" in str(compacted[2]["content"])
     assert estimate <= full - 1
+    retained_tail = [
+        message
+        for message in compacted[3:]
+        if message["role"] in {"assistant", "tool"}
+    ]
+    assert len(retained_tail) <= 2
 
 
 def test_compaction_preserves_claim_prefix_when_preamble_is_explicit() -> None:

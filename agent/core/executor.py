@@ -627,9 +627,13 @@ class ToolExecutor:
                     run_dir.mkdir(parents=True, exist_ok=True)
                     cwd = str(run_dir)
                 env = arguments.get("env") if isinstance(arguments.get("env"), dict) else None
+                shell_command = _rewrite_current_run_artifact_paths(
+                    _required(arguments, "command"),
+                    run_dir=run_dir,
+                )
                 result = bash_manager().exec(
                     session_id=session_id,
-                    command=_required(arguments, "command"),
+                    command=shell_command,
                     cwd=cwd,
                     env={str(key): str(value) for key, value in (env or {}).items()},
                     stdin=str(arguments.get("stdin") or "") if arguments.get("stdin") is not None else None,
@@ -2416,6 +2420,21 @@ def _build_kali_bash_exec(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
         display_command.append("--background")
     display_command.extend(["--", _redact_shell_command(raw_command, tool.policy)])
     return CommandPlan(argv=["kali-bash", "exec", session_id], display_argv=display_command)
+
+
+def _rewrite_current_run_artifact_paths(command: str, *, run_dir: Path) -> str:
+    """Make current-run artifact references valid from the persistent shell.
+
+    Tool events expose repository-relative artifact URIs, while the persistent
+    Kali shell starts in the run directory. Rewriting only the current run's
+    prefix keeps the command scoped to evidence this run owns; references to
+    another run are left untouched for the normal shell policy path.
+    """
+
+    run_prefix = f"artifacts/runs/{run_dir.name}/"
+    if run_prefix not in command:
+        return command
+    return command.replace(run_prefix, f"{run_dir.resolve()}/")
 
 
 def _materialize_multiline_interpreter_command(arguments: dict[str, Any], *, run_dir: Path, tool_id: str) -> dict[str, Any]:

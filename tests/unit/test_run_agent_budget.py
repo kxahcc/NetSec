@@ -167,6 +167,24 @@ def test_host_node_budget_blocks_before_the_next_model_call() -> None:
     )
 
 
+def test_node_budget_final_segment_is_allowed_once() -> None:
+    task = {
+        "metadata": {
+            "host_stage_run_agent": True,
+            "host_stage_node": "l3_safe_validation",
+            "tool_budget_exhausted_force_final": True,
+            "host_stage_node_model_call_count": {
+                "l3_safe_validation": MAX_HOST_STAGE_NODE_MODEL_CALLS
+            },
+            "host_stage_node_uncached_tokens": {
+                "l3_safe_validation": MAX_HOST_STAGE_NODE_UNCACHED_TOKENS
+            },
+        }
+    }
+
+    assert _run_agent_budget_blocker(task, PROVIDER) == ""
+
+
 def test_explicit_node_recovery_bypasses_only_node_budgets() -> None:
     task = {
         "metadata": {
