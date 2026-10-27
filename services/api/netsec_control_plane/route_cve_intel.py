@@ -15,6 +15,7 @@ from .cve_intel import (
     _merge_into_curated,
     _read_learned_entries,
     _write_learned_entries,
+    lookup_cve_candidates,
 )
 from .app_helpers import (
     _cve_candidates_from_mcp_payload,
@@ -141,11 +142,11 @@ def register_cve_intel_routes(
                             "risk_mode": "safe_mode",
                             "actor_id": "cve_intel_lookup",
                             "reason": f"fingerprint-to-CVE lookup for {keyword}",
-                            "timeout_seconds": 60.0,
+                            "timeout_seconds": 15.0,
                             "redact_response": True,
                             "max_response_chars": 12000,
                         },
-                        timeout=90.0,
+                        timeout=20.0,
                     )
                 except Exception:  # noqa: BLE001 - enrichment must never break lookup
                     continue
@@ -157,15 +158,36 @@ def register_cve_intel_routes(
                     # to the local curated/learned table.
                     break
                 candidates = _cve_candidates_from_mcp_payload(response)
-                if candidates:
-                    return candidates
+                # One successful upstream answer is enough.  Asking every
+                # keyword variant after an empty result turned an optional
+                # enrichment into three sequential timeouts.
+                return candidates
             return []
 
-        response = active_cve_intel_store.lookup(
-            engagement_id,
-            request,
-            knowledge_lookup=_mcp_knowledge_lookup,
-        )
+        try:
+            response = active_cve_intel_store.lookup(
+                engagement_id,
+                request,
+                knowledge_lookup=_mcp_knowledge_lookup,
+            )
+        except Exception:
+            # The durable cache is an optimization, never the result authority.
+            # If its write path fails, return the reviewed local baseline and
+            # let the tool layer expose the degraded source.
+            local_candidates = lookup_cve_candidates(
+                request.component,
+                request.version,
+                knowledge_lookup=None,
+            )
+            response = CveLookupResponse(
+                engagement_id=engagement_id,
+                component=request.component,
+                version=request.version,
+                candidates=local_candidates,
+                count=len(local_candidates),
+                cached=False,
+                source="local_curated_degraded",
+            )
         active_store.append_event(
             engagement_id,
             event_type="cve_intel.looked_up",

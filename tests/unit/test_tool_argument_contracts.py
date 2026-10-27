@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(ROOT / "services" / "web-intel-agent"))
 sys.path.insert(0, str(ROOT / "agent"))
 
+import agent.core.executor as executor  # noqa: E402
 from agent.core.executor import _apply_tool_defaults, _build_ffuf_content_discovery  # noqa: E402
 from agent.core.tool_registry import ToolRegistry  # noqa: E402
 from netsec_web_intel_agent.web_surface import (  # noqa: E402
@@ -58,13 +59,53 @@ def test_no_flat_input_schema_declares_a_documentation_key_as_an_argument() -> N
     assert offenders == [], f"flat input_schema declares a documentation key: {offenders}"
 
 
-@pytest.mark.parametrize("arguments", [{"url_template": "http://t/FUZZ"}, {"url": "http://t"}])
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"url_template": "http://t/FUZZ", "wordlist": ["admin"]},
+        {"url": "http://t", "wordlist": ["admin"]},
+    ],
+)
 def test_ffuf_content_discovery_renders_for_either_url_form(arguments: dict) -> None:
     tool = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml")).get("ffuf_content_discovery")
     merged = _apply_tool_defaults(tool, dict(arguments))
     command = _build_ffuf_content_discovery(tool, merged)
     assert command[:2] == ("ffuf", "-u") or command[:2] == ["ffuf", "-u"]
     assert any(str(part).endswith("FUZZ") for part in command)
+
+
+def test_ffuf_resolves_logical_and_missing_common_wordlists(tmp_path, monkeypatch) -> None:
+    default = tmp_path / "common.txt"
+    default.write_text("admin\nconfig\n", encoding="utf-8")
+    missing_seclists = tmp_path / "seclists" / "common.txt"
+    monkeypatch.setattr(executor, "_FFUF_DEFAULT_WORDLIST", str(default))
+    monkeypatch.setattr(executor, "_FFUF_COMMON_WORDLIST_CANDIDATES", (str(default), str(missing_seclists)))
+    tool = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml")).get("ffuf_content_discovery")
+
+    for wordlist in ("common", str(missing_seclists)):
+        command = _build_ffuf_content_discovery(
+            tool,
+            _apply_tool_defaults(
+                tool,
+                {"url_template": "http://t/FUZZ", "wordlist": wordlist},
+            ),
+        )
+        assert command[command.index("-w") + 1] == str(default)
+        assert command[command.index("-rate") + 1] == "50"
+
+
+def test_ffuf_bare_non_alias_is_an_inline_wordlist() -> None:
+    tool = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml")).get("ffuf_content_discovery")
+    command = _build_ffuf_content_discovery(
+        tool,
+        _apply_tool_defaults(
+            tool,
+            {"url_template": "http://t/FUZZ", "wordlist": "admin"},
+        ),
+    )
+    wordlist = Path(command[command.index("-w") + 1])
+    assert wordlist.is_file()
+    assert wordlist.read_text(encoding="utf-8").strip() == "admin"
 
 
 def test_wrong_argument_name_is_not_reported_as_a_missing_dependency() -> None:

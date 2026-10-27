@@ -2957,20 +2957,58 @@ def _build_evil_winrm_noninteractive_command(tool: ToolSpec, args: dict[str, Any
     return CommandPlan(argv=argv, display_argv=display_argv)
 
 
+_FFUF_DEFAULT_WORDLIST = "/usr/share/wordlists/dirb/common.txt"
+_FFUF_COMMON_WORDLIST_CANDIDATES = (
+    _FFUF_DEFAULT_WORDLIST,
+    "/usr/share/seclists/Discovery/Web-Content/common.txt",
+)
+
+
+def _resolve_ffuf_wordlist(value: Any) -> tuple[str, bool]:
+    """Resolve a logical/path/inline ffuf wordlist to a readable file.
+
+    The model should not need to know a host's package layout. ``common`` and a
+    missing SecLists ``common.txt`` installation therefore resolve to whichever
+    common list this host actually has. A bare non-alias token is a one-entry
+    inline list, while a missing specialized path remains an explicit error.
+    """
+
+    if isinstance(value, (list, tuple)):
+        entries = [str(item).strip() for item in value if str(item).strip()]
+        if entries:
+            return _write_inline_wordlist(entries), True
+    elif isinstance(value, str):
+        text = value.strip()
+        if not text:
+            raise ToolExecutionError("wordlist must not be empty")
+        if "," in text and not Path(text).exists():
+            entries = [item.strip() for item in text.split(",") if item.strip()]
+            if entries:
+                return _write_inline_wordlist(entries), True
+        alias = Path(text).name.lower()
+        if alias in {"common", "common.txt", "web-content-common"}:
+            candidates = _FFUF_COMMON_WORDLIST_CANDIDATES
+            for candidate in candidates:
+                path = Path(candidate).expanduser()
+                if path.is_file():
+                    return str(path), False
+            raise ToolExecutionError(
+                "no common discovery wordlist is installed; install dirb/seclists or pass an inline list"
+            )
+        if "/" in text or text.lower().endswith(".txt"):
+            path = Path(text).expanduser()
+            if path.is_file():
+                return str(path), False
+            raise ToolExecutionError(f"wordlist file does not exist: {text}")
+        return _write_inline_wordlist([text]), True
+    raise ToolExecutionError("wordlist must be a path, logical name, or inline list")
+
+
 def _build_ffuf_content_discovery(tool: ToolSpec, args: dict[str, Any]) -> list[str]:
 
     args = _apply_tool_defaults(tool, args)
-    wordlist_value = args.get("wordlist")
-    if isinstance(wordlist_value, (list, tuple)):
-        entries = [str(item).strip() for item in wordlist_value if str(item).strip()]
-        wordlist_path = _write_inline_wordlist(entries)
-        args["wordlist_was_inline"] = True
-    elif isinstance(wordlist_value, str) and "," in wordlist_value and not Path(wordlist_value).exists():
-        entries = [str(item).strip() for item in wordlist_value.split(",") if str(item).strip()]
-        wordlist_path = _write_inline_wordlist(entries)
-        args["wordlist_was_inline"] = True
-    else:
-        wordlist_path = _required(args, "wordlist")
+    wordlist_path, wordlist_was_inline = _resolve_ffuf_wordlist(args.get("wordlist"))
+    args["wordlist_was_inline"] = wordlist_was_inline
     command = [
         "ffuf",
         "-u",
@@ -2980,8 +3018,12 @@ def _build_ffuf_content_discovery(tool: ToolSpec, args: dict[str, Any]) -> list[
         "-of",
         "json",
     ]
-    if args.get("rate_limit"):
-        command.extend(["-rate", str(args["rate_limit"])])
+    try:
+        rate_limit = int(args.get("rate_limit") or 0)
+    except (TypeError, ValueError):
+        rate_limit = 0
+    if rate_limit > 0:
+        command.extend(["-rate", str(rate_limit)])
     if args.get("method"):
         command.extend(["-X", str(args["method"])])
     headers = args.get("headers")

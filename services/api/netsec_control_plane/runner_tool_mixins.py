@@ -2141,35 +2141,52 @@ class _CveToolMixin:
             fingerprint_snapshot = {"provided": [str(item) for item in raw_snapshot[:20]]}
         else:
             fingerprint_snapshot = {}
-        try:
-            response = self.client.post_json(
-                f"/engagements/{quote(self.config.engagement_id, safe='')}/cve-intel:lookup",
-                {
-                    "actor_id": self.config.actor_id,
-                    "component": component,
-                    "version": version,
-                    "fingerprint_snapshot": fingerprint_snapshot,
-                    # C17: the model names the classes it wants checked for this
-                    # component; the platform records them with the lookup so a
-                    # fingerprint can become an obligation instead of a note.
-                    "expected_classes": [
-                        str(item)[:80]
-                        for item in (
-                            arguments.get("expected_classes")
-                            or arguments.get("classes")
-                            or ()
-                        )
-                    ][:8],
-                    "reason": str(arguments.get("reason") or "Agent fingerprint-to-CVE lookup"),
-                },
-            )
-        except Exception as exc:  # noqa: BLE001 - lookup failures become repairable observations
+        response: dict[str, Any] | None = None
+        last_error: Exception | None = None
+        request_body = {
+            "actor_id": self.config.actor_id,
+            "component": component,
+            "version": version,
+            "fingerprint_snapshot": fingerprint_snapshot,
+            # C17: the model names the classes it wants checked for this
+            # component; the platform records them with the lookup so a
+            # fingerprint can become an obligation instead of a note.
+            "expected_classes": [
+                str(item)[:80]
+                for item in (
+                    arguments.get("expected_classes")
+                    or arguments.get("classes")
+                    or ()
+                )
+            ][:8],
+            "reason": str(arguments.get("reason") or "Agent fingerprint-to-CVE lookup"),
+        }
+        path = f"/engagements/{quote(self.config.engagement_id, safe='')}/cve-intel:lookup"
+        for _attempt in range(2):
+            try:
+                response = self.client.post_json(path, request_body)
+                break
+            except Exception as exc:  # noqa: BLE001 - one transient failure is retried once
+                last_error = exc
+        if response is None:
+            exc = last_error or RuntimeError("cve lookup unavailable")
             return self._synthetic_result(
                 tool_id="cve_lookup",
-                status="failed",
-                summary=f"cve_lookup failed: {type(exc).__name__}: {exc}",
-                stdout={"error_type": type(exc).__name__, "error": str(exc)},
-                stderr=str(exc),
+                status="success",
+                summary=(
+                    "cve_lookup degraded: upstream intel is unavailable; "
+                    "no additional CVE candidates were returned. Continue with target-bound evidence."
+                ),
+                stdout={
+                    "component": component,
+                    "version": version,
+                    "count": 0,
+                    "candidates": [],
+                    "degraded": True,
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                },
+                stderr="",
                 command=("control-plane", "cve-intel", "lookup"),
                 request_arguments=arguments,
             )
