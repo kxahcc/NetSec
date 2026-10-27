@@ -23,8 +23,12 @@ from netsec_agent_framework.host_stage_graph import (  # noqa: E402
     build_host_pentest_graph_spec,
     host_stage_successor_node,
 )
+from netsec_control_plane.runner_helpers import (  # noqa: E402
+    MAX_HOST_STAGE_NODE_MODEL_CALLS,
+)
 from netsec_control_plane.app import (  # noqa: E402
     _arm_host_stage_run_agent_for_explicit_start,
+    _sync_host_stage_run_agent_after_graph,
     _host_stage_l2_category_coverage_missing,
     _host_stage_node_waits_for_agent_worker,
     _host_stage_node_last_output_signature,
@@ -36,7 +40,6 @@ from netsec_control_plane.app import (  # noqa: E402
     _host_stage_effective_resume_checkpoint_id,
     _host_stage_reopen_counts,
     _host_stage_run_entrypoint,
-    _sync_host_stage_run_agent_after_graph,
 )
 
 
@@ -449,6 +452,84 @@ def test_explicit_recovery_marker_survives_deferred_worker_result(monkeypatch) -
     )
     update = appended.get("payload", {}).get("update", {})  # type: ignore[union-attr]
     assert update.get("metadata", {}).get("node_budget_recovery") is not False
+
+
+def test_budget_exhausted_node_is_not_rearmed(monkeypatch) -> None:
+    state = _state(phase="command_primitive_verification")
+    state_response = SimpleNamespace(
+        state=state,
+        node_tasks=(
+            SimpleNamespace(
+                node_id="command_primitive_verification",
+                status="completed",
+            ),
+        ),
+    )
+    run_agent = SimpleNamespace(
+        task_id="run-agent-1",
+        mission_id="mission-loop",
+        conversation_id="session-loop",
+        graph_run_id="graph-loop",
+        status="ready",
+        phase="command_primitive_verification",
+        lease=None,
+        next_action="continue",
+        metadata={
+            "host_stage_run_agent": True,
+            "host_stage_node": "command_primitive_verification",
+            "host_stage_node_model_call_count": {
+                "command_primitive_verification": MAX_HOST_STAGE_NODE_MODEL_CALLS
+            },
+        },
+    )
+    appended: dict[str, object] = {}
+    monkeypatch.setattr(
+        "netsec_control_plane.app._build_host_stage_framework_state",
+        lambda *args, **kwargs: state_response,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_run_agent_task",
+        lambda *args, **kwargs: run_agent,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._input_evidence_context_from_refs",
+        lambda *args, **kwargs: {},
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_run_agent_task_status",
+        lambda *args, **kwargs: "ready",
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_run_entrypoint",
+        lambda *args, **kwargs: "command_primitive_verification",
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_node_waits_for_runtime_start",
+        lambda *args, **kwargs: False,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_requires_explicit_runtime_start",
+        lambda *args, **kwargs: False,
+    )
+
+    class Store:
+        @staticmethod
+        def append_event(*args: object, **kwargs: object) -> dict[str, object]:
+            appended.update(kwargs)
+            return appended
+
+    _sync_host_stage_run_agent_after_graph(
+        engagement_id="eng-loop",
+        run_id="host-loop",
+        actor_id="embedded_agent_worker",
+        last_executed_node="host_evidence_judge",
+        active_model_config_store=SimpleNamespace(),
+        active_store=Store,
+    )
+
+    update = appended["payload"]["update"]  # type: ignore[index]
+    assert update["status"] == "blocked"
+    assert update["blockers"] == ["host_stage_node_model_call_budget_exhausted"]
 
 
 def test_host_graph_resume_policy_is_centralized() -> None:

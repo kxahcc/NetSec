@@ -516,3 +516,14 @@ def test_evidence_judge_routes_terminal_on_repair_budget_exhausted():
 
     # Judge repair-budget escape remains terminal even without a terminal marker.
     assert _route_after_host_evidence({"blockers": ["repair_budget_exhausted"]}) == "evidence_accepted_or_blocked"
+    assert (
+        _route_after_host_evidence(
+            {
+                "blockers": [
+                    "command_primitive_missing",
+                    "repair_budget_exhausted",
+                ]
+            }
+        )
+        == "evidence_accepted_or_blocked"
+    )

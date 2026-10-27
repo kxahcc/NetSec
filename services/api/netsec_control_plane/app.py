@@ -11173,6 +11173,17 @@ def _sync_host_stage_run_agent_after_graph(
         or "host_context_bootstrap"
     )
     target_blockers: list[str] = []
+    if not recovery_node:
+        node_call_counts = (
+            run_agent.metadata.get("host_stage_node_model_call_count")
+            if isinstance(run_agent.metadata.get("host_stage_node_model_call_count"), dict)
+            else {}
+        )
+        if current_node and safe_int(
+            node_call_counts.get(current_node), default=0
+        ) >= MAX_HOST_STAGE_NODE_MODEL_CALLS:
+            target_status = "blocked"
+            target_blockers = ["host_stage_node_model_call_budget_exhausted"]
     if target_status == "waiting_user" and (
         _host_stage_node_waits_for_runtime_start(state, current_node)
         or "host_runtime_start_required" in {str(item) for item in state.blockers}

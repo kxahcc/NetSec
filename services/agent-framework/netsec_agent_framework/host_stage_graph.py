@@ -1004,9 +1004,10 @@ def _route_after_host_evidence(state: HostPentestLangGraphState) -> str:
             token in blockers
             for token in ("repair_budget_exhausted", "coverage_unresolved_after_repair_budget")
         )
-        if (
+        if terminal_budget_escape:
+            deterministic = "evidence_accepted_or_blocked"
+        elif (
             deterministic == "evidence_accepted_or_blocked"
-            and not terminal_budget_escape
             and (state.get("failure_attribution_refs") or blockers)
         ):
             deterministic = "reflection_or_repair_plan_required"
