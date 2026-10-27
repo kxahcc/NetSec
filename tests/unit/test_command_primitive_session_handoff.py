@@ -16,6 +16,7 @@ from netsec_control_plane.runner_helpers import _node_output_contract  # noqa: E
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _apply_browser_session_to_tool_call,
     _contract_retry_plan,
+    _recovery_claim_turn_cap,
     _TaskToolRuntime,
 )
 from netsec_control_plane.runner_tool_mixins import _BrowserSessionToolMixin  # noqa: E402
@@ -58,6 +59,7 @@ def test_final_contract_segments_cannot_execute_tools() -> None:
     runtime.task = {"metadata": {"tool_budget_exhausted_force_final": True}}
     assert runtime._final_contract_tool_forbidden() is True
 
+
     runtime.task = {
         "metadata": {
             "contract_repair_only": True,
@@ -87,6 +89,11 @@ def test_final_contract_segments_cannot_execute_tools() -> None:
         }
     }
     assert runtime._final_contract_tool_forbidden() is True
+
+
+def test_node_budget_recovery_claims_have_a_three_turn_cap() -> None:
+    assert _recovery_claim_turn_cap({"node_budget_recovery": True}, 16) == 3
+    assert _recovery_claim_turn_cap({"node_budget_recovery": False}, 16) == 16
 
 
 def test_proof_identity_retry_names_the_exact_missing_fields() -> None:

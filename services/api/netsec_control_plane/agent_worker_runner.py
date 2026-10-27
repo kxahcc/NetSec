@@ -1584,6 +1584,14 @@ def _claim_task_and_resolve_provider(client: Any, config: AgentWorkerRunnerConfi
     )
 
 
+def _recovery_claim_turn_cap(task_metadata: dict[str, Any], default_cap: int) -> int:
+    """Bound an explicit node-budget recovery claim to three model calls."""
+
+    if bool(task_metadata.get("node_budget_recovery")):
+        return min(default_cap, 3)
+    return default_cap
+
+
 def _run_claimed_task_impl(
     client: JsonHttpClient,
     config: AgentWorkerRunnerConfig,
@@ -1833,6 +1841,7 @@ def _run_claimed_task_impl(
     claim_host_node = str(task_metadata.get("host_stage_node") or "")
     if claim_host_node:
         per_claim_turn_cap = _host_stage_turn_cap(claim_host_node, per_claim_turn_cap)
+    per_claim_turn_cap = _recovery_claim_turn_cap(task_metadata, per_claim_turn_cap)
     if str(task_metadata.get("source") or "") == "coverage_fanout":
         # Coverage-fanout validators are scoped to exactly one channel and must
         # batch their probes in one turn and emit a verdict in the next. A
