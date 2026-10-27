@@ -8841,6 +8841,7 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
         assert default_report.status_code == 200
         assert default_report.json()["report_id"] == report_two_id
         assert default_report.json()["lifecycle_status"] == "final"
+        assert default_report.json()["is_source_current"] is True
         lifecycle = client.get("/engagements/eng-report-api-1/reports?language=en-US")
         assert lifecycle.status_code == 200
         revisions = {item["report_id"]: item for item in lifecycle.json()["revisions"]}

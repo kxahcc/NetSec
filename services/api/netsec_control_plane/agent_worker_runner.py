@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.error import HTTPError
-from urllib.parse import quote
+from urllib.parse import quote, urljoin
 
 from agent.core.common import safe_int
 
@@ -3523,6 +3523,10 @@ def _run_claimed_task_impl(
                 ),
                 metadata={
                     "arguments_preview": redact_secrets(effective_arguments),
+                    "observed_urls": _observed_urls_from_tool_output(
+                        envelope_payload,
+                        effective_arguments,
+                    ),
                     "command": redact_secrets(envelope_payload.get("command") or ()),
                     "returncode": envelope_payload.get("returncode"),
                     "result_envelope_id": envelope_payload.get("envelope_id") or "",
@@ -5513,6 +5517,56 @@ def _post_tool_call_event(
     except Exception:
         return False
     return True
+
+
+_TOOL_OUTPUT_URL_RE = re.compile(r"https?://[^\s'\"<>)\]},;|\\]+", re.IGNORECASE)
+_TOOL_OUTPUT_HREF_RE = re.compile(r"""href\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
+
+
+def _observed_urls_from_tool_output(
+    envelope_payload: Mapping[str, Any],
+    effective_arguments: Mapping[str, Any],
+) -> list[str]:
+    """URLs observed in a tool result, resolved against the request origin.
+
+    The durable event summary is bounded, so a long authenticated module index
+    can lose its tail.  Extracting the observed URLs before that bound keeps
+    discovery complete without making the event carry the raw output.
+    """
+
+    summary = str(envelope_payload.get("summary") or "")
+    source_blob = json.dumps(
+        {
+            "arguments": dict(effective_arguments),
+            "command": envelope_payload.get("command") or (),
+        },
+        ensure_ascii=False,
+        default=str,
+    )
+    absolute = [
+        value
+        for value in _TOOL_OUTPUT_URL_RE.findall(f"{source_blob}\n{summary}")
+        if value
+    ]
+    origin = next((value for value in absolute if value.startswith(("http://", "https://"))), "")
+    observed: list[str] = []
+
+    def _add(value: str) -> None:
+        text = str(value or "").strip()
+        if text and text not in observed:
+            observed.append(text)
+
+    for value in absolute:
+        _add(value)
+    for value in _TOOL_OUTPUT_HREF_RE.findall(summary):
+        text = str(value or "").strip()
+        if not text or text.startswith(("#", "mailto:", "javascript:", "tel:")):
+            continue
+        if text.startswith(("http://", "https://")):
+            _add(text)
+        elif origin:
+            _add(urljoin(origin, text))
+    return observed[:128]
 
 
 def _post_model_call_event(
