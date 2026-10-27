@@ -84,12 +84,15 @@ def test_an_empty_in_place_refresh_cannot_hide_model_markdown() -> None:
     empty_refresh = _event(
         "report.draft_created",
         {
-            "lifecycle": {**lifecycle, "markdown_sha256": ""},
+            "lifecycle": {
+                **lifecycle,
+                "markdown_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            },
             "report": {
                 "report_id": report_id,
                 "title": "Model report",
                 "markdown": "",
-                "markdown_sha256": "",
+                "markdown_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
             },
         },
     )

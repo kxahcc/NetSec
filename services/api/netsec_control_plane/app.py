@@ -7034,8 +7034,8 @@ def _create_persisted_report_draft(
     )
     if (
         prior_open_snapshot is not None
-        and str(prior_open_snapshot.markdown_sha256 or "")
-        and not str(draft.markdown_sha256 or "")
+        and str(prior_open_snapshot.markdown or "").strip()
+        and not str(draft.markdown or "").strip()
     ):
         # An automatic live-summary refresh must never erase a model-authored
         # body.  Returning the prior immutable snapshot also avoids emitting a

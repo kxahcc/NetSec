@@ -114,6 +114,7 @@ def project_report_lifecycle(
 
     latest_by_report: dict[str, ReportLifecycleRevision] = {}
     latest_nonempty_by_report: dict[str, ReportLifecycleRevision] = {}
+    latest_has_body: dict[str, bool] = {}
     for event in events:
         if event.event_type not in REPORT_LIFECYCLE_EVENT_TYPES:
             continue
@@ -133,11 +134,19 @@ def project_report_lifecycle(
         if document_id and revision.document_id != document_id:
             continue
         latest_by_report[revision.report_id] = revision
-        if str(revision.markdown_sha256 or ""):
+        report_body = event.payload.get("report")
+        latest_has_body[revision.report_id] = bool(
+            isinstance(report_body, dict)
+            and str(report_body.get("markdown") or "").strip()
+        )
+        if (
+            isinstance(report_body, dict)
+            and str(report_body.get("markdown") or "").strip()
+        ):
             latest_nonempty_by_report[revision.report_id] = revision
     for report_id, revision in list(latest_by_report.items()):
         nonempty = latest_nonempty_by_report.get(report_id)
-        if nonempty is not None and not str(revision.markdown_sha256 or ""):
+        if nonempty is not None and not latest_has_body.get(report_id, False):
             latest_by_report[report_id] = revision.model_copy(
                 update={"markdown_sha256": nonempty.markdown_sha256}
             )
@@ -184,7 +193,7 @@ def lifecycle_report_payload(events: tuple[AgentEvent, ...], report_id: str) -> 
         report = event.payload.get("report")
         if isinstance(report, dict):
             snapshot = dict(report)
-            if str(snapshot.get("markdown_sha256") or ""):
+            if str(snapshot.get("markdown") or "").strip():
                 return snapshot
             if first_snapshot is None:
                 first_snapshot = snapshot
