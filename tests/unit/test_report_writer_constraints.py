@@ -38,6 +38,7 @@ from netsec_control_plane.app import (  # noqa: E402
     _report_section_body,
     _report_writer_full_markdown,
 )
+from netsec_control_plane.app_models import AgentRuntimeDispatchRequest  # noqa: E402
 
 
 _COMPLETE_REPORT_ZH = (
@@ -204,6 +205,12 @@ def test_writer_report_kinds_share_a_stable_cache_prefix() -> None:
     assert captured[0][0] == captured[1][0]
     assert captured[0][1] == captured[1][1]
     assert captured[0][2] != captured[1][2]
+
+
+def test_report_writer_dispatch_can_target_project_reports_only() -> None:
+    request = AgentRuntimeDispatchRequest(include_mission_reports=False)
+
+    assert request.include_mission_reports is False
 
 
 def test_writer_streams_long_reports_and_records_usage() -> None:

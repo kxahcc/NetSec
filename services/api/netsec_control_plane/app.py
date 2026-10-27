@@ -13472,7 +13472,14 @@ def _host_report_recovery_completed(event_dicts: list[dict[str, Any]]) -> bool:
     return False
 
 
-def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenerate: bool = False, runtime) -> dict[str, Any]:
+def _run_report_writer(
+    engagement_id: str,
+    actor_id: str = "system",
+    *,
+    regenerate: bool = False,
+    include_missions: bool = True,
+    runtime,
+) -> dict[str, Any]:
     """Run the report-writing stage: LLM generates mature Chinese reports
     from the evidence dossier, validated and persisted as drafts."""
     # V2-D B2: the top-level report finalize is gated by the completion
@@ -13705,7 +13712,7 @@ def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenera
     mission_report_ids: list[dict[str, Any]] = []
     try:
         projection = current_mission_projection(engagement_id, runtime=runtime)
-        missions = tuple(projection.missions)
+        missions = tuple(projection.missions) if include_missions else ()
     except Exception as exc:  # noqa: BLE001 - best-effort mission reports
         print(f"[report-writer] mission projection unavailable: {type(exc).__name__}: {exc}", flush=True)
         missions = ()

@@ -518,7 +518,12 @@ def register_engagement_misc_routes(
         with report_writer_single_flight_guard:
             lock = report_writer_single_flight.setdefault(engagement_id, threading.Lock())
         with lock:
-            return _run_report_writer(engagement_id, actor_id=request.actor_id, regenerate=regenerate)
+            return _run_report_writer(
+                engagement_id,
+                actor_id=request.actor_id,
+                regenerate=regenerate,
+                include_missions=request.include_mission_reports,
+            )
     @app.post("/engagements/{engagement_id}/report-writer:enqueue", response_model=dict)
     def enqueue_report_writer(
         engagement_id: str,

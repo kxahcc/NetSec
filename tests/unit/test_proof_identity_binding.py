@@ -300,7 +300,6 @@ def test_deduped_finding_preserves_all_covered_ledger_claims() -> None:
             },
             {
                 "finding_id": "candidate_sqli",
-                "candidate_ref": "candidate_sqli",
                 "category": "sqli",
                 "target": "http://target.test/",
                 "proof_refs": ["l5_sqli"],

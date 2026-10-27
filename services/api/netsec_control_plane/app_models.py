@@ -663,6 +663,7 @@ class AgentRuntimeDispatchRequest(BaseModel):
     ingest_passive_candidates: bool = True
     passive_profile: PassiveDiscoveryProfile | None = None
     web_surface_profile: WebSurfaceProbeProfile | None = None
+    include_mission_reports: bool = True
     reason: str = Field(default="run explicit maintenance runtime workers", max_length=800)
 
 class AgentRuntimeDispatchExecution(BaseModel):

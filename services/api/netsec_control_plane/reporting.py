@@ -265,14 +265,18 @@ def _dedupe_host_validation_findings(
     canonical_by_candidate: dict[str, str] = {}
     for row in rows:
         identity = _canonical_vulnerability_identity(row)
-        candidate_ref = str(row.get("candidate_ref") or "").strip()
+        candidate_ref = str(
+            row.get("candidate_ref") or row.get("finding_id") or ""
+        ).strip()
         if identity and candidate_ref:
             canonical_by_candidate.setdefault(candidate_ref, identity)
 
     grouped: dict[str, dict[str, Any]] = {}
     order: list[str] = []
     for row in rows:
-        candidate_ref = str(row.get("candidate_ref") or "").strip()
+        candidate_ref = str(
+            row.get("candidate_ref") or row.get("finding_id") or ""
+        ).strip()
         identity = _canonical_vulnerability_identity(row)
         key = (
             canonical_by_candidate.get(candidate_ref, "")
