@@ -604,7 +604,29 @@ def _start_phase(
     if preferred != "auto":
         return preferred, ["operator_preferred_start_phase"]
     lowered = message.lower()
+    compact = re.sub(r"\s+", "", lowered)
     factors: list[str] = []
+    # An explicit direct-Host instruction outranks generic vocabulary that may
+    # appear inside a negation ("do not run the Stage 1 Web surface lane").
+    direct_host_terms = (
+        "directhost",
+        "hostpentestdirect",
+        "directlyenterhost",
+        "donotrunstage1",
+        "notrunstage1",
+        "skipstage1",
+        "直接进入host",
+        "不运行stage1",
+        "不跑stage1",
+        "跳过stage1",
+    )
+    if any(term in compact for term in direct_host_terms) and any(
+        target.target_type in {"ip", "service"} for target in targets
+    ):
+        return "host_pentest_direct_review", [
+            "explicit_direct_host_terms",
+            "explicit_ip_or_service",
+        ]
     # Target type is stronger evidence than vocabulary.  A concrete URL is a Web
     # surface by definition, and the generic words "asset"/"recon"/"discovery"
     # appear in almost every operator request -- letting them win sent a

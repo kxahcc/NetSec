@@ -16,6 +16,7 @@ from netsec_control_plane.operator_intake import (  # noqa: E402
     _execution_steps_for_start_phase,
     plan_operator_intake_amendment,
 )
+from netsec_agent_framework.intake_router import _deterministic_route  # noqa: E402
 from netsec_control_plane.store import InMemoryControlPlaneStore  # noqa: E402
 from netsec_control_plane.engagements import EngagementCreateRequest  # noqa: E402
 
@@ -45,6 +46,20 @@ def test_execution_steps_trim_to_direct_host_entry() -> None:
         "host_pentest",
         "report_recovery",
     ]
+
+
+def test_explicit_direct_host_instruction_beats_negated_web_surface_words() -> None:
+    route = _deterministic_route(
+        "对 127.0.0.1:9100 直接进入 Host 会话，不运行 Stage1 Web surface lane。",
+        preferred_start_phase="auto",
+        backend="deterministic_fallback",
+        prompt_fingerprint="",
+        response_language="zh-CN",
+    )
+
+    assert route.recommended_start_phase == "host_pentest_direct_review"
+    assert route.recommended_agent_role == "host_pentest"
+    assert "explicit_direct_host_terms" in route.route_factors
 
 
 def test_amendment_detects_new_scope_and_requires_confirmation() -> None:
