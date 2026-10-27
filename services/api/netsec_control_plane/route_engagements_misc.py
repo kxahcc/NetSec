@@ -617,7 +617,7 @@ def register_engagement_misc_routes(
                 explicit_node_recovery = current_phase == "host_run_review" and _explicit_node_recovery(
                     active_store.list_recent_events(
                         record.engagement_id,
-                        limit=20,
+                        limit=200,
                         event_type_prefix="agent_runtime.task_updated",
                     )
                 )
