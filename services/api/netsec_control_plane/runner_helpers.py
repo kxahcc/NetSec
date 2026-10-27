@@ -4482,6 +4482,10 @@ def _l3_coverage_problems(
             "needs_evidence",
             "rejected",
             "refuted",
+            "not_confirmed",
+            "skipped",
+            "unresolved",
+            "inconclusive",
         }:
             continue
         evidence_ref = str(item.get("evidence_ref") or item.get("evidence_id") or "").strip()
@@ -4493,6 +4497,7 @@ def _l3_coverage_problems(
         for value in (
             item.get("channel_id"),
             item.get("channel_finding_id"),
+            item.get("channel"),
             item.get("claim_id"),
         ):
             text = str(value or "").strip().lower()
@@ -5222,6 +5227,15 @@ def _normalize_evidence_judgement_schema(judgements: tuple[dict[str, Any], ...])
         if not isinstance(raw, dict):
             continue
         item = dict(raw)
+        channel_id = str(
+            item.get("channel_id")
+            or item.get("channel_finding_id")
+            or item.get("channel")
+            or item.get("claim_id")
+            or ""
+        ).strip()
+        if channel_id:
+            item["channel_id"] = channel_id
         status = str(item.get("status") or item.get("decision") or item.get("verdict") or "").strip().lower()
         if status:
             item["status"] = status
@@ -5229,6 +5243,18 @@ def _normalize_evidence_judgement_schema(judgements: tuple[dict[str, Any], ...])
             item.pop("verdict", None)
         source = str(item.get("information_source") or "").strip().lower()
         item["information_source"] = source or "observation"
+        evidence_refs = _strings(
+            item.get("evidence_ref_ids")
+            or item.get("evidence_refs")
+            or item.get("evidence")
+        )
+        if evidence_refs:
+            item.setdefault("evidence_id", evidence_refs[0])
+            item.setdefault("evidence_ref", evidence_refs[0])
+            item["evidence_refs"] = evidence_refs
+        reason = str(item.get("reason") or item.get("note") or item.get("summary") or "").strip()
+        if reason:
+            item.setdefault("reason", reason)
         # Record what kind of claim this is, so the judgement ledger can keep
         # findings and observations in separate counts.  A
         # producer may declare it; otherwise it is derived from the judgement's
@@ -6895,7 +6921,7 @@ def _normalize_final_agent_response(
     evidence_judgements = _dict_tuple(parsed.get("evidence_judgements") or parsed.get("judgements"))
     evidence_judgements = _normalize_evidence_judgement_schema(evidence_judgements)
     structured_refs = _structured_refs_from_response(parsed, envelope=envelope, task=task)
-    evidence_ref_ids = _strings(parsed.get("evidence_ref_ids") or parsed.get("evidence_refs"))
+    evidence_ref_ids = list(_strings(parsed.get("evidence_ref_ids") or parsed.get("evidence_refs")))
     if not evidence_ref_ids:
         # Models sometimes nest proof objects inside observation_updates.
         # Accept their evidence ids there too so real tool-backed findings are
@@ -6919,7 +6945,14 @@ def _normalize_final_agent_response(
                     evidence_ref_ids.extend(
                         _strings(item.get("evidence_ref_ids") or item.get("evidence_refs") or item.get("evidence_id"))
                     )
-            evidence_ref_ids = _dedupe_strings(evidence_ref_ids)
+                evidence_ref_ids = list(_dedupe_strings(evidence_ref_ids))
+    for judgement in evidence_judgements:
+        if str(judgement.get("status") or "") not in {
+            "accepted", "confirmed", "validated", "supported", "completed", "verified", "proven"
+        }:
+            continue
+        evidence_ref_ids.extend(_strings(judgement.get("evidence_refs")))
+    evidence_ref_ids = list(_dedupe_strings(evidence_ref_ids))
     metadata: dict[str, Any] = {
         "agent_final_response_normalized": True,
         "agent_final_node_id": node_id,

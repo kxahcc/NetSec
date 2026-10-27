@@ -18,7 +18,11 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_control_plane.runner_helpers import _node_output_contract  # noqa: E402
+from netsec_control_plane.runner_helpers import (  # noqa: E402
+    _l3_coverage_problems,
+    _normalize_evidence_judgement_schema,
+    _node_output_contract,
+)
 
 
 def _contract(node_id: str, worker_kind: str = "host_pentest") -> dict:
@@ -38,6 +42,47 @@ def test_the_host_judge_node_requires_judgements() -> None:
     assert {"channel_id", "class", "status", "evidence"} <= set(row)
     # ``channel_verdicts`` stays an accepted alternative spelling.
     assert "channel_verdicts" in shapes
+
+
+def test_judgement_aliases_close_l3_channels_without_inventing_verdicts() -> None:
+    rows = _normalize_evidence_judgement_schema(
+        (
+            {
+                "channel": "sqli",
+                "verdict": "not_confirmed",
+                "evidence_ref_ids": [],
+                "note": "no injection oracle was recorded",
+            },
+            {
+                "channel": "auth",
+                "verdict": "confirmed",
+                "evidence_ref_ids": ["ev_1"],
+                "note": "session was established",
+            },
+        )
+    )
+    assert rows[0]["channel_id"] == "sqli"
+    assert rows[0]["status"] == "not_confirmed"
+    assert rows[0]["reason"] == "no injection oracle was recorded"
+    assert rows[1]["channel_id"] == "auth"
+    assert rows[1]["status"] == "confirmed"
+    assert rows[1]["evidence_ref"] == "ev_1"
+
+    envelope = {
+        "node_id": "l3_safe_validation",
+        "context_refs": {
+            "attack_channels": [
+                {
+                    "channel_id": "sqli",
+                    "category": "sqli",
+                    "url": "http://target.test/search",
+                    "method": "GET",
+                    "param": "id",
+                }
+            ]
+        },
+    }
+    assert _l3_coverage_problems(envelope, {"evidence_judgements": list(rows)}, {}, []) == []
 
 
 def test_other_host_nodes_do_not_gain_the_judge_requirement() -> None:
