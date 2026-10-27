@@ -560,6 +560,23 @@ def register_engagement_misc_routes(
             projection_started = time.monotonic()
             records = active_store.list_engagements(owner_user_id=owner)
 
+            def _explicit_node_recovery(events: list[Any]) -> bool:
+                for event in reversed(events):
+                    payload = event.payload if isinstance(event.payload, dict) else {}
+                    update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
+                    metadata = (
+                        update.get("metadata")
+                        if isinstance(update.get("metadata"), dict)
+                        else {}
+                    )
+                    if "node_budget_recovery" not in metadata:
+                        continue
+                    return bool(
+                        metadata.get("node_budget_recovery")
+                        and str(update.get("status") or "") == "ready"
+                    )
+                return False
+
             def _daemon_summary(record: Any) -> EngagementSummary:
                 host_runs = active_store.list_host_runs(record.engagement_id)
                 statuses = tuple(
@@ -597,6 +614,13 @@ def register_engagement_misc_routes(
                     current_phase = "host_run_review"
                 else:
                     current_phase = str(graph_payload.get("current_phase") or "asset_discovery")
+                explicit_node_recovery = current_phase == "host_run_review" and _explicit_node_recovery(
+                    active_store.list_recent_events(
+                        record.engagement_id,
+                        limit=20,
+                        event_type_prefix="agent_runtime.task_updated",
+                    )
+                )
                 return EngagementSummary(
                     engagement_id=record.engagement_id,
                     scope_snapshot=record.scope_snapshot,
@@ -624,6 +648,7 @@ def register_engagement_misc_routes(
                             if graph_events
                             else ""
                         ),
+                        "explicit_node_recovery": explicit_node_recovery,
                     },
                     demo_mode=record.demo_mode,
                     cancelled=cancelled,

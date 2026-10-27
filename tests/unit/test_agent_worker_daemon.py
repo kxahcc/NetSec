@@ -58,6 +58,18 @@ def test_explicit_run_agent_recovery_is_closure_work() -> None:
     assert _is_closure_task(task) is True
 
 
+def test_operator_review_project_polls_only_for_explicit_recovery() -> None:
+    row = {
+        "current_phase": "host_run_review",
+        "metrics": {"running_host_run_count": 0},
+        "worker_pool": {"enabled": True, "paused": False},
+    }
+
+    assert _engagement_row_needs_polling(row) is False
+    row["metrics"]["explicit_node_recovery"] = True
+    assert _engagement_row_needs_polling(row) is True
+
+
 def test_ready_host_run_agent_is_synced_once_before_claim() -> None:
     daemon = AgentWorkerDaemon(
         AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test")
