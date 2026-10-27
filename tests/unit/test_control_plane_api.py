@@ -968,7 +968,9 @@ def test_control_plane_api_confirms_direct_ip_intake_as_exact_stage2_targets(tmp
     assert payload["ingestion"]["assets"]
     assert {asset["status"] for asset in payload["ingestion"]["assets"]} == {"candidate"}
     assert {asset["asset_type"] for asset in payload["ingestion"]["assets"]} >= {"ip", "service"}
-    assert payload["flow_state"]["current_phase"] == "host_run_start"
+    # A direct IP:port target is already an exact Stage-2 unit, so the product
+    # lane starts the Host mission instead of parking it for Web assessment.
+    assert payload["flow_state"]["current_phase"] == "host_pentest_running"
 
     service_asset_id = next(asset["asset_id"] for asset in payload["ingestion"]["assets"] if asset["asset_type"] == "service")
     assert service_asset_id in payload["confirmed_seed_asset_ids"]
@@ -981,7 +983,7 @@ def test_control_plane_api_confirms_direct_ip_intake_as_exact_stage2_targets(tmp
 
     direct_flow = client.get("/engagements/eng-intake-ip/flow-state")
     assert direct_flow.status_code == 200
-    assert direct_flow.json()["current_phase"] == "host_run_start"
+    assert direct_flow.json()["current_phase"] == "host_pentest_running"
     assert direct_flow.json()["ready_for_handoff"] is True
     assert not any("Web surface assessment" in blocker for blocker in direct_flow.json()["blockers"])
     assert direct_handoff.status_code == 200
@@ -1108,6 +1110,7 @@ def test_control_plane_api_action_request_rejects_scope_expansion_then_retries(
         json={
             "message": "对 example.test 开展授权的外部 Web 资产发现与安全验证。",
             "engagement_id": engagement_id,
+                "risk_mode": "manual_review",
             "seed_candidate_assets": True,
             "run_initial_discovery": True,
             "auto_approve_candidates": False,

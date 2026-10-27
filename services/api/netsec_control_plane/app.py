@@ -24613,6 +24613,7 @@ def create_app(
         active_store=active_store,
         current_engagement_report=partial(current_engagement_report, runtime=runtime),
         current_mission_report=partial(current_mission_report, runtime=runtime),
+        conversations_view_cache=conversations_view_cache,
     )
 
     register_mcp_connectors_routes(

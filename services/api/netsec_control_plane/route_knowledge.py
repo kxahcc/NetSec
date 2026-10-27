@@ -375,12 +375,14 @@ def register_knowledge_routes(
         request: KnowledgeCatalogAdoptRequest,
     ) -> KnowledgeDocumentMutationResponse:
         try:
-            return _require_knowledge_document_service(active_knowledge_document_service).adopt_catalog_source(
+            response = _require_knowledge_document_service(active_knowledge_document_service).adopt_catalog_source(
                 source_id,
                 request,
             )
         except (FileNotFoundError, ValueError) as exc:
             raise ContractViolation(str(exc)) from exc
+        knowledge_catalog_view_cache.invalidate()
+        return response
     @app.delete(
         "/knowledge/catalog/{source_id}",
         response_model=KnowledgeDocumentPurgeResponse,
@@ -390,7 +392,7 @@ def register_knowledge_routes(
         request: KnowledgeDocumentPurgeRequest,
     ) -> KnowledgeDocumentPurgeResponse:
         try:
-            return _require_knowledge_document_service(active_knowledge_document_service).remove_orphan_catalog_source(
+            response = _require_knowledge_document_service(active_knowledge_document_service).remove_orphan_catalog_source(
                 source_id,
                 request,
             )
@@ -398,6 +400,8 @@ def register_knowledge_routes(
             raise StarletteHTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
+        knowledge_catalog_view_cache.invalidate()
+        return response
     @app.get("/knowledge/documents/{document_id}", response_model=KnowledgeDocumentDetailResponse)
     def get_knowledge_document(document_id: str) -> KnowledgeDocumentDetailResponse:
         try:
@@ -588,6 +592,7 @@ def register_knowledge_routes(
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
         knowledge_reindex_pending.set()
+        knowledge_catalog_view_cache.invalidate()
         return response
     @app.post("/knowledge/documents/{document_id}:refresh", response_model=KnowledgeDocumentRefreshResponse)
     def refresh_knowledge_document(document_id: str) -> KnowledgeDocumentRefreshResponse:
@@ -818,6 +823,7 @@ def register_knowledge_routes(
         recovered = active_knowledge_refresh_service.ingestion.recover_pending_jobs()
         url_summary = active_knowledge_refresh_service.refresh_due_urls()
         directory_summary = active_knowledge_refresh_service.scan_local_directory()
+        knowledge_catalog_view_cache.invalidate()
         return KnowledgeMaintenanceRunResponse(
             checked_count=url_summary.checked_count,
             updated_count=url_summary.updated_count,

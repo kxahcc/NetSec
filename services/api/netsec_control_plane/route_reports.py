@@ -30,6 +30,7 @@ def register_reports_routes(
     active_store: Any,
     current_engagement_report: Any,
     current_mission_report: Any,
+    conversations_view_cache: Any,
 ) -> None:
     @app.get("/engagements/{engagement_id}/reports", response_model=ReportLifecycleListResponse)
     def list_engagement_reports(
@@ -54,7 +55,9 @@ def register_reports_routes(
             response_language=request.response_language,
             report_kind=request.report_kind,
         )
-        return _create_persisted_report_draft(live, actor_id=request.actor_id, note=request.note)
+        response = _create_persisted_report_draft(live, actor_id=request.actor_id, note=request.note)
+        conversations_view_cache.invalidate()
+        return response
     @app.get("/reports/{report_id}", response_model=EngagementReportResponse)
     def get_persisted_report(report_id: str) -> EngagementReportResponse:
         report = _report_snapshot_by_id(report_id, active_store=active_store)
@@ -70,37 +73,45 @@ def register_reports_routes(
         return report.model_copy(update={"is_source_current": report.source_sha256 == live.source_sha256})
     @app.post("/reports/{report_id}:submit", response_model=EngagementReportResponse)
     def submit_report_for_review(report_id: str, request: ReportReviewRequest) -> EngagementReportResponse:
-        return _transition_persisted_report(
+        response = _transition_persisted_report(
             report_id,
             status="in_review",
             actor_id=request.actor_id,
             note=request.note,
         )
+        conversations_view_cache.invalidate()
+        return response
     @app.post("/reports/{report_id}:finalize", response_model=EngagementReportResponse)
     def finalize_report(report_id: str, request: ReportReviewRequest) -> EngagementReportResponse:
-        return _transition_persisted_report(
+        response = _transition_persisted_report(
             report_id,
             status="final",
             actor_id=request.actor_id,
             note=request.note,
         )
+        conversations_view_cache.invalidate()
+        return response
     @app.post("/reports/{report_id}:reopen", response_model=EngagementReportResponse)
     def reopen_report(report_id: str, request: ReportReviewRequest) -> EngagementReportResponse:
         current = _report_snapshot_by_id(report_id, active_store=active_store)
         target = "draft" if current.lifecycle_status == "in_review" else "in_review" if current.lifecycle_status == "final" else None
         if target is None:
             raise ContractViolation("only an in-review or finalized report can be reopened")
-        return _transition_persisted_report(
+        response = _transition_persisted_report(
             report_id,
             status=target,
             actor_id=request.actor_id,
             note=request.note or f"Reopened by operator from {current.lifecycle_status}.",
         )
+        conversations_view_cache.invalidate()
+        return response
     @app.post("/reports/{report_id}:delete", response_model=EngagementReportResponse)
     def delete_report_revision(report_id: str, request: ReportReviewRequest) -> EngagementReportResponse:
-        return _transition_persisted_report(
+        response = _transition_persisted_report(
             report_id,
             status="deleted",
             actor_id=request.actor_id,
             note=request.note or "Deleted by operator.",
         )
+        conversations_view_cache.invalidate()
+        return response
