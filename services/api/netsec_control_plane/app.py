@@ -8672,8 +8672,36 @@ def _report_writer_full_markdown(
             {"role": "user", "content": f"{system}\n\n{effective_user}"},
         ]
         started = time.perf_counter()
+
+        def _call_writer_provider() -> Any:
+            stream_call = getattr(provider, "chat_stream", None)
+            if not callable(stream_call):
+                return provider.chat(messages, temperature=0.1)
+            chunks: list[str] = []
+            usage: dict[str, int] = {}
+            result: Any = None
+            for chunk in stream_call(messages, temperature=0.1):
+                if getattr(chunk, "content", ""):
+                    chunks.append(str(chunk.content))
+                chunk_usage = getattr(chunk, "usage", None)
+                if isinstance(chunk_usage, dict):
+                    usage.update(chunk_usage)
+                chunk_result = getattr(chunk, "result", None)
+                if chunk_result is not None:
+                    result = chunk_result
+                if getattr(chunk, "done", False) and result is not None:
+                    break
+            if result is not None:
+                return result
+            return SimpleNamespace(
+                raw={},
+                message={"content": "".join(chunks)},
+                tool_calls=(),
+                usage=usage,
+            )
+
         try:
-            result = provider.chat(messages, temperature=0.1)
+            result = _call_writer_provider()
             if usage_sink is not None:
                 usage_sink(
                     {

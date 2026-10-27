@@ -206,6 +206,27 @@ def test_normalization_accepts_contract_evidence_ref_field() -> None:
     assert judgements[0]["status"] == "accepted"
 
 
+def test_normalization_accepts_contract_evidence_list_field() -> None:
+    judgements = _normalize_evidence_judgements(
+        (
+            {
+                "level": "l5_impact",
+                "status": "accepted",
+                "information_source": "observation",
+                "claim_id": "obligation:web:input:http://target.test/search:id:get:query:sqli",
+                "class": "sqli",
+                "evidence": ["ev_tool_real-1", "ev_tool_real-2"],
+                "evidence_shape": "readback",
+                "self_review": {"counter_hypothesis": "baseline drift", "ruled_out": True},
+            },
+        ),
+        candidate_ids=frozenset({"ev_tool_real-1", "ev_tool_real-2"}),
+    )
+
+    assert evidence_judgement_ref(judgements[0]) == "ev_tool_real-1"
+    assert judgements[0]["status"] == "accepted"
+
+
 def test_independent_judgement_verification_diff_pair(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

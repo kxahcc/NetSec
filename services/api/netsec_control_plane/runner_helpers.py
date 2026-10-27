@@ -1930,7 +1930,18 @@ def _node_output_contract_node_variant(
                 "upload/file inclusion needs a request pair plus content/access readback."
             ),
             "accepted_shapes": {
-                "command_primitive_refs": ["command_primitive:<stable-id>"],
+                "command_primitive_refs": [
+                    {
+                        "id": "command_primitive:<stable-id>",
+                        "channel_ref": "channel:<stable-id> or obligation:<stable-id>",
+                        "class": "sqli|xss|command_injection|file_inclusion_upload|auth|...",
+                        "url": "exact endpoint",
+                        "method": "GET|POST|...",
+                        "parameter": "parameter or empty string",
+                        "evidence_ref": "ev:<target-bound-id>",
+                        "proof_type": "callback|readback",
+                    }
+                ],
                 "refuted_refs": ["candidate:<stable-id>"],
                 "command_primitives": [
                     {
@@ -1973,7 +1984,18 @@ def _node_output_contract_node_variant(
             **base,
             "node_required_refs": ("l4_control_refs", "evidence_ref_ids"),
             "accepted_shapes": {
-                "l4_control_refs": ["l4_control:<stable-id>"],
+                "l4_control_refs": [
+                    {
+                        "id": "l4_control:<stable-id>",
+                        "channel_ref": "channel:<stable-id> or obligation:<stable-id>",
+                        "class": "sqli|xss|command_injection|file_inclusion_upload|auth|...",
+                        "url": "exact endpoint",
+                        "method": "GET|POST|...",
+                        "parameter": "parameter or empty string",
+                        "evidence_ref": "ev:<target-bound-id>",
+                        "control_channel": "same channel id",
+                    }
+                ],
                 "refuted_refs": ["candidate:<stable-id>"],
                 "control_validations": [
                     {
@@ -2028,7 +2050,18 @@ def _node_output_contract_node_variant(
             **base,
             "node_required_refs": ("l5_impact_refs", "evidence_ref_ids"),
             "accepted_shapes": {
-                "l5_impact_refs": ["l5_impact:<stable-id>"],
+                "l5_impact_refs": [
+                    {
+                        "id": "l5_impact:<stable-id>",
+                        "channel_ref": "channel:<stable-id> or obligation:<stable-id>",
+                        "class": "sqli|xss|command_injection|file_inclusion_upload|auth|...",
+                        "url": "exact endpoint",
+                        "method": "GET|POST|...",
+                        "parameter": "parameter or empty string",
+                        "before_after_evidence_ref": "ev:<target-bound-id>",
+                        "impact_type": "readback|state_change|credential_access|...",
+                    }
+                ],
                 "refuted_refs": ["candidate:<stable-id>"],
                 "impact_validations": [
                     {

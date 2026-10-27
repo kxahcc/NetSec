@@ -184,6 +184,14 @@ _EVIDENCE_JUDGEMENT_REF_KEYS = (
 def evidence_judgement_ref(judgement: Mapping[str, Any]) -> str:
     """Return the evidence id cited by a judgement under its contract keys."""
 
+    evidence = judgement.get("evidence")
+    if isinstance(evidence, (list, tuple)):
+        for item in evidence:
+            value = str(item or "").strip()
+            if value:
+                return value
+    elif isinstance(evidence, str) and evidence.strip():
+        return evidence.strip()
     for key in _EVIDENCE_JUDGEMENT_REF_KEYS:
         value = str(judgement.get(key) or "").strip()
         if value:

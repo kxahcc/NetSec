@@ -206,6 +206,38 @@ def test_writer_report_kinds_share_a_stable_cache_prefix() -> None:
     assert captured[0][2] != captured[1][2]
 
 
+def test_writer_streams_long_reports_and_records_usage() -> None:
+    class _StreamingProvider:
+        def chat_stream(self, messages, temperature=0.1):  # noqa: ANN001 - provider API
+            complete = "# 演示项目 测试报告\n\n" + _COMPLETE_REPORT_ZH + "<!-- coverage: confirmed=1 candidate=1 -->\n"
+            yield SimpleNamespace(content="# 演示项目 测试报告\n\n")
+            yield SimpleNamespace(content=_COMPLETE_REPORT_ZH)
+            yield SimpleNamespace(
+                content="",
+                usage={"prompt_tokens": 100, "completion_tokens": 20, "cached_prompt_tokens": 80},
+                done=True,
+                result=SimpleNamespace(
+                    message={"content": complete},
+                    usage={"prompt_tokens": 100, "completion_tokens": 20, "cached_prompt_tokens": 80},
+                ),
+            )
+
+    calls: list[dict] = []
+    markdown = _report_writer_full_markdown(
+        _StreamingProvider(),
+        _dossier(),
+        "results",
+        "zh-CN",
+        usage_sink=calls.append,
+        provider_name="zhipu",
+        model_name="glm-5.3-flash",
+    )
+
+    assert "SQL 注入" in markdown
+    assert calls[0]["usage"]["prompt_tokens"] == 100
+    assert calls[0]["usage"]["cached_prompt_tokens"] == 80
+
+
 def test_provider_failure_after_retries_is_a_report_error_not_unbound_markdown() -> None:
     class _TimeoutProvider:
         def __init__(self) -> None:

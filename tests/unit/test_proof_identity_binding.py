@@ -103,6 +103,13 @@ def test_l4_and_l5_merge_into_one_target_bound_finding() -> None:
                 "metadata": {
                     "l4_control_refs": ["l4_sqli"],
                     "evidence_ref_ids": ["ev_l4"],
+                    "evidence_refs": [
+                        {
+                            "evidence_id": "ev_l4_full",
+                            "artifact_uri": "artifacts/evidence/l4.json",
+                            "target_binding": {"url": "http://target.test/vulnerabilities/sqli/"},
+                        }
+                    ],
                     "declared_claim_objects": [
                         {
                             "id": "l4_sqli",
@@ -162,6 +169,8 @@ def test_l4_and_l5_merge_into_one_target_bound_finding() -> None:
     assert row["param"] == "id"
     assert row["method"] == "GET"
     assert row["proof_refs"] == ["l4_sqli", "l5_sqli"]
+    assert row["evidence_refs"] == ["ev_l4", "ev_l4_full", "ev_l5"]
+    assert all(not str(item).startswith("{") for item in row["evidence_refs"])
     assert row["finding_id"].startswith("obligation:web:input:")
     assert row["title"] != "Default credentials"
     assert _host_finding_verification(row) == (True, "")

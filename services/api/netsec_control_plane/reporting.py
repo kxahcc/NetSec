@@ -4190,6 +4190,25 @@ def _apply_proof_record_to_row(row: dict[str, Any], record: Mapping[str, Any] | 
         row["evidence_refs"] = list(dict.fromkeys((*row.get("evidence_refs", ()), record_evidence)))
 
 
+def _evidence_ids_from_records(value: Any) -> tuple[str, ...]:
+    """Extract evidence ids without serializing full EvidenceReference objects."""
+
+    if value is None:
+        return ()
+    rows = value if isinstance(value, (list, tuple)) else (value,)
+    ids: list[str] = []
+    for item in rows:
+        if isinstance(item, Mapping):
+            evidence_id = str(item.get("evidence_id") or item.get("id") or "").strip()
+            if evidence_id and evidence_id.lower() != "none":
+                ids.append(evidence_id)
+            continue
+        text = str(item or "").strip()
+        if text and text.lower() != "none" and not text.startswith("{"):
+            ids.append(text)
+    return tuple(dict.fromkeys(ids))
+
+
 def _host_validation_findings(
     events: tuple[AgentEvent, ...],
     candidate_findings: tuple[Any, ...] = (),
@@ -4242,9 +4261,9 @@ def _host_validation_findings(
                             (
                                 *ref_evidence,
                                 *_strings_from_any(payload.get("evidence_ref_ids")),
-                                *_strings_from_any(payload.get("evidence_refs")),
                                 *_strings_from_any(metadata.get("evidence_ref_ids")),
-                                *_strings_from_any(metadata.get("evidence_refs")),
+                                *_evidence_ids_from_records(payload.get("evidence_refs")),
+                                *_evidence_ids_from_records(metadata.get("evidence_refs")),
                             )
                         )
                     ),
