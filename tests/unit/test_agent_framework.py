@@ -10119,6 +10119,27 @@ def test_run_report_writer_completion_gate_blocks_incomplete_coverage() -> None:
     assert result["blockers"]
 
 
+def test_report_writer_allows_partial_result_after_recovery_completes() -> None:
+    from netsec_control_plane.app import _host_report_recovery_completed
+
+    assert _host_report_recovery_completed(
+        [
+            {
+                "event_type": "agent_runtime.host_stage_node_executed",
+                "payload": {"node_id": "host_report_recovery", "status": "completed"},
+            }
+        ]
+    )
+    assert not _host_report_recovery_completed(
+        [
+            {
+                "event_type": "agent_runtime.host_stage_node_executed",
+                "payload": {"node_id": "host_evidence_judge", "status": "completed"},
+            }
+        ]
+    )
+
+
 def test_observation_updates_as_list_does_not_crash_final_response_normalization() -> None:
     """The model may emit observation_updates as a list of objects instead of
     a mapping.  A strict `(parsed.get(...) or {}).get(...)` raised

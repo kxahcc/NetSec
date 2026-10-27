@@ -13282,6 +13282,27 @@ def _report_writer_dossier(
     }
 
 
+def _host_report_recovery_completed(event_dicts: list[dict[str, Any]]) -> bool:
+    """Whether the Host graph itself published a terminal recovery result."""
+
+    for event in event_dicts:
+        if str(event.get("event_type") or "") not in {
+            "agent_runtime.host_stage_node_executed",
+            "agent_runtime.worker_reported",
+            "agent_runtime.observation_feedback_recorded",
+        }:
+            continue
+        payload = event.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        metadata = payload.get("metadata")
+        node_id = str(payload.get("node_id") or (metadata.get("host_stage_node") if isinstance(metadata, dict) else "") or "")
+        status = str(payload.get("status") or "").lower()
+        if node_id == "host_report_recovery" and status == "completed":
+            return True
+    return False
+
+
 def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenerate: bool = False, runtime) -> dict[str, Any]:
     """Run the report-writing stage: LLM generates mature Chinese reports
     from the evidence dossier, validated and persisted as drafts."""
@@ -13323,7 +13344,7 @@ def _run_report_writer(engagement_id: str, actor_id: str = "system", *, regenera
                         and str(event.get("payload", {}).get("node_id") or "") == "host_evidence_judge"
                     )
                 )
-                if judge_visits < 3:
+                if judge_visits < 3 and not _host_report_recovery_completed(event_dicts):
                     return {
                         "status": "deferred",
                         "engagement_id": engagement_id,
