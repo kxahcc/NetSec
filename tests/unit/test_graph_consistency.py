@@ -527,3 +527,17 @@ def test_evidence_judge_routes_terminal_on_repair_budget_exhausted():
         )
         == "evidence_accepted_or_blocked"
     )
+    assert (
+        _route_after_host_evidence(
+            {
+                "blockers": [
+                    "l3_candidate_refs_missing",
+                    "host_stage_node_model_call_budget_exhausted",
+                ],
+                "metadata": {
+                    "host_stage_visited_nodes": ["l3_safe_validation"]
+                },
+            }
+        )
+        == "evidence_accepted_or_blocked"
+    )

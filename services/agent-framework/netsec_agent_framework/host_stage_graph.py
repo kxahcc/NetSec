@@ -1002,7 +1002,13 @@ def _route_after_host_evidence(state: HostPentestLangGraphState) -> str:
         )
         terminal_budget_escape = any(
             token in blockers
-            for token in ("repair_budget_exhausted", "coverage_unresolved_after_repair_budget")
+            for token in (
+                "repair_budget_exhausted",
+                "coverage_unresolved_after_repair_budget",
+                "host_stage_node_model_call_budget_exhausted",
+                "host_stage_node_uncached_token_budget_exhausted",
+                "node_budget_exhausted",
+            )
         )
         if terminal_budget_escape:
             deterministic = "evidence_accepted_or_blocked"
