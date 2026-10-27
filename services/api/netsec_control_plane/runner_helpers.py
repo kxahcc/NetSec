@@ -1026,6 +1026,8 @@ L3_EVIDENCE_BINDING_POLICY = (
     "observations may support an L3 candidate when their exact evidence id is copied. "
     "Evidence produced by a tool call in this task is already opened: cite its "
     "evidence_ref directly and do not spend another turn re-reading that artifact. "
+    "Never read a login artifact to extract a cookie: session-aware tools attach the recorded "
+    "browser session automatically, so omit the cookie argument and call the HTTP tool. "
     "Use resource_read only for prior/input evidence whose compact facts are "
     "insufficient; an acceptance of such an input without this task's read is "
     "downgraded to needs_evidence. Do not place an id in top-level evidence_ref_ids "

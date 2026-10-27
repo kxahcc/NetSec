@@ -4306,6 +4306,21 @@ class _TaskToolRuntime(
     _SelfBuiltToolMixin,
     _ExternalMcpToolMixin,
 ):
+    def _l3_shell_tool_forbidden(self, tool_id: str, arguments: dict[str, Any]) -> bool:
+        """Whether an L3 call tried to bypass session-aware HTTP tools.
+
+        L3 safe validation owns target-facing HTTP evidence. The persistent
+        shell is for local evidence processing and later callback work; letting
+        it reconstruct login/cookie flows severs browser-session handoff and
+        bypasses the session-aware tool wrappers.
+        """
+
+        node_id = str((self.task.get("metadata") or {}).get("host_stage_node") or "")
+        if node_id != "l3_safe_validation":
+            return False
+        effective_tool_id, _effective_arguments = _effective_tool_call(tool_id, arguments)
+        return effective_tool_id == "kali_bash_exec"
+
     def __init__(
         self,
         *,
@@ -4402,6 +4417,36 @@ class _TaskToolRuntime(
                     },
                     stderr=suppress_reason,
                     command=("tool-runtime", "suppress-repeated-failure", tool_id),
+                    request_arguments=arguments,
+                )
+            elif self._l3_shell_tool_forbidden(tool_id, arguments):
+                result = self._synthetic_result(
+                    tool_id=tool_id,
+                    status="blocked",
+                    summary=_localized(
+                        self.envelope,
+                        (
+                            "L3 目标侧验证禁止使用 kali_bash_exec 重构登录或 Cookie。"
+                            "请改用 curl_http_probe、sqlmap_safe_probe 或 browser_verify；"
+                            "运行时会自动附加已记录的 browser session。"
+                        ),
+                        (
+                            "L3 target-facing validation must not use kali_bash_exec to reconstruct "
+                            "login or cookies. Use curl_http_probe, sqlmap_safe_probe, or browser_verify; "
+                            "the runtime attaches the recorded browser session automatically."
+                        ),
+                    ),
+                    stdout={
+                        "tool_id": tool_id,
+                        "blocked_reason": "l3_requires_session_aware_http_tools",
+                        "replacement_tools": [
+                            "curl_http_probe",
+                            "sqlmap_safe_probe",
+                            "browser_verify",
+                        ],
+                    },
+                    stderr="l3_requires_session_aware_http_tools",
+                    command=("tool-runtime", "block-l3-shell", tool_id),
                     request_arguments=arguments,
                 )
             else:

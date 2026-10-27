@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 from netsec_control_plane.runner_helpers import _node_output_contract  # noqa: E402
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _apply_browser_session_to_tool_call,
+    _TaskToolRuntime,
 )
 from netsec_control_plane.runner_tool_mixins import _BrowserSessionToolMixin  # noqa: E402
 
@@ -40,6 +41,15 @@ def test_l3_contract_does_not_demand_rereading_current_task_evidence() -> None:
 
     assert "Evidence produced by a tool call in this task is already opened" in text
     assert "resource_read only for prior/input evidence" in text
+    assert "Never read a login artifact to extract a cookie" in text
+
+
+def test_l3_shell_calls_are_blocked_in_favor_of_session_aware_tools() -> None:
+    runtime = _TaskToolRuntime.__new__(_TaskToolRuntime)
+    runtime.task = {"metadata": {"host_stage_node": "l3_safe_validation"}}
+
+    assert runtime._l3_shell_tool_forbidden("kali_bash_exec", {"command": "curl http://target.test/"}) is True
+    assert runtime._l3_shell_tool_forbidden("curl_http_probe", {"url": "http://target.test/"}) is False
 
 
 def test_web_login_success_names_the_reuse_path() -> None:
