@@ -667,6 +667,9 @@ def build_engagement_report(
         *host_validation_findings,
         *_rows_for_ledger_only_claims(host_validation_findings, events),
     )
+    host_validation_findings = _dedupe_host_validation_findings(
+        host_validation_findings
+    )
     # Report/ledger consistency (ledger R10) is computed once, here, so the
     # section and the metrics cannot disagree with each other.
     _ledger_for_consistency = ledger_for_events_cached(engagement.engagement_id, events)
