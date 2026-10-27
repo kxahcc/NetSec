@@ -24900,6 +24900,7 @@ def create_app(
         active_skill_draft_store=active_skill_draft_store,
         active_skill_registry=active_skill_registry,
         active_store=active_store,
+        runtime=runtime,
         runtime_config_snapshot=partial(runtime_config_snapshot, active_embedding_secret_fingerprint=active_embedding_secret_fingerprint, active_knowledge_document_service=active_knowledge_document_service, active_knowledge_embedding_provider=active_knowledge_embedding_provider, active_knowledge_graph_secret_fingerprint=active_knowledge_graph_secret_fingerprint, active_knowledge_reranker=active_knowledge_reranker, active_knowledge_sql_store=active_knowledge_sql_store, active_object_storage_access_key_fingerprint=active_object_storage_access_key_fingerprint, active_object_storage_secret_key_fingerprint=active_object_storage_secret_key_fingerprint, active_reranker_secret_fingerprint=active_reranker_secret_fingerprint, active_search_index_secret_fingerprint=active_search_index_secret_fingerprint, active_settings=active_settings, active_store=active_store, active_system_config_store=active_system_config_store, active_system_environment=active_system_environment),
     )
     register_knowledge_routes(

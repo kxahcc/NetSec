@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
+import sys
+import tracemalloc
 import threading
 import time
+from collections import Counter
 from datetime import datetime, timezone
 from typing import Any
+from pathlib import Path
 import anyio
 from fastapi import Query
 from netsec_skill_service import SkillStatus
@@ -31,9 +36,14 @@ from .tool_capabilities import (
     build_platform_tool_inventory,
 )
 from .app_helpers import (
+    _agent_runtime_cache,
+    _agent_runtime_cache_lock,
     _build_agent_context_response,
     _install_hint_for_system_tool,
     _langgraph_checkpoint_uri,
+    _live_report_cache,
+    _mission_projection_cache,
+    _mission_projection_cache_lock,
     _redacted_checkpoint_location,
     _search_agent_knowledge,
     _system_status_recommended_actions,
@@ -151,6 +161,7 @@ def register_system_routes(
     active_skill_registry: Any,
     active_store: Any,
     runtime_config_snapshot: Any,
+    runtime: Any,
 ) -> None:
     # First-run status is a projection over the whole deployment: knowledge
     # catalog enumeration, MCP connector status, the Kali tool inventory and a
@@ -460,6 +471,99 @@ def register_system_routes(
         with system_status_cache_lock:
             system_status_cache[cache_key] = (time.monotonic(), payload)
         return payload
+
+    def _current_rss_kb() -> int:
+        try:
+            for line in Path("/proc/self/status").read_text(encoding="utf-8").splitlines():
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1])
+        except (OSError, ValueError, IndexError):
+            return 0
+        return 0
+
+    def _cache_counts() -> dict[str, int]:
+        with _agent_runtime_cache_lock:
+            agent_runtime_count = len(_agent_runtime_cache)
+        with _mission_projection_cache_lock:
+            mission_projection_count = len(_mission_projection_cache)
+        with runtime.task_execution_envelope_cache_lock:
+            envelope_count = len(runtime.task_execution_envelope_cache)
+        with runtime.model_stream_lock:
+            stream_key_count = len(runtime.model_stream_store)
+            stream_entry_count = sum(len(entries) for entries in runtime.model_stream_store.values())
+        return {
+            "agent_runtime_cache": agent_runtime_count,
+            "live_report_cache": len(_live_report_cache),
+            "mission_projection_cache": mission_projection_count,
+            "task_execution_envelope_cache": envelope_count,
+            "model_stream_keys": stream_key_count,
+            "model_stream_entries": stream_entry_count,
+        }
+
+    def _gc_type_readings() -> list[dict[str, int]]:
+        counts: Counter[str] = Counter()
+        sizes: Counter[str] = Counter()
+        for obj in gc.get_objects():
+            type_name = type(obj).__name__
+            counts[type_name] += 1
+            sizes[type_name] += sys.getsizeof(obj)
+        return [
+            {"type": type_name, "count": counts[type_name], "shallow_bytes": sizes[type_name]}
+            for type_name, _ in sizes.most_common(20)
+        ]
+
+    def _tracemalloc_readings() -> list[dict[str, int | str]]:
+        if not tracemalloc.is_tracing():
+            return []
+        snapshot = tracemalloc.take_snapshot()
+        return [
+            {
+                "size_bytes": stat.size,
+                "count": stat.count,
+                "location": str(stat.traceback[-1]),
+            }
+            for stat in snapshot.statistics("lineno")[:20]
+        ]
+
+    @app.get("/system/memory")
+    def system_memory(refresh_gc: bool = Query(default=True)) -> dict[str, Any]:
+        return {
+            "schema_version": "netsec.system_memory/1",
+            "rss_kb": _current_rss_kb(),
+            "gc_counts": {
+                "generation_0": gc.get_count()[0],
+                "generation_1": gc.get_count()[1],
+                "generation_2": gc.get_count()[2],
+            },
+            "gc_objects": len(gc.get_objects()) if refresh_gc else None,
+            "gc_types": _gc_type_readings() if refresh_gc else [],
+            "caches": _cache_counts(),
+            "tracemalloc_enabled": tracemalloc.is_tracing(),
+            "tracemalloc_top": _tracemalloc_readings(),
+        }
+
+    @app.post("/system/memory:trim")
+    def trim_system_memory() -> dict[str, Any]:
+        before_kb = _current_rss_kb()
+        collected = gc.collect()
+        returned = 0
+        try:
+            import ctypes
+
+            libc = ctypes.CDLL("libc.so.6")
+            malloc_trim = libc.malloc_trim
+            malloc_trim.argtypes = [ctypes.c_size_t]
+            malloc_trim.restype = ctypes.c_int
+            returned = int(malloc_trim(0))
+        except (AttributeError, OSError):
+            returned = -1
+        return {
+            "schema_version": "netsec.system_memory_trim/1",
+            "collected_objects": collected,
+            "malloc_trim_returned": returned,
+            "rss_kb_before": before_kb,
+            "rss_kb_after": _current_rss_kb(),
+        }
 
     # Startup warm-up: the first console request after a restart otherwise pays
     # for every stage cache being cold at once (knowledge catalog, MCP status,

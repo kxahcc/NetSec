@@ -481,6 +481,20 @@ def test_control_plane_system_status_reports_agent_worker_model_secret_store(tmp
     assert execution["production_fallbacks"] == []
     assert status.json()["model"]["configured"] is True
     assert "secret-from-web" not in status.text
+    memory = client.get("/system/memory?refresh_gc=false")
+    assert memory.status_code == 200
+    assert memory.json()["schema_version"] == "netsec.system_memory/1"
+    assert set(
+        memory.json()["caches"]
+    ) >= {
+        "agent_runtime_cache",
+        "live_report_cache",
+        "mission_projection_cache",
+        "task_execution_envelope_cache",
+    }
+    trim = client.post("/system/memory:trim")
+    assert trim.status_code == 200
+    assert trim.json()["schema_version"] == "netsec.system_memory_trim/1"
 
 
 def test_control_plane_api_one_click_root_url_intake() -> None:
