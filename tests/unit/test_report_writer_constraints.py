@@ -189,6 +189,23 @@ def test_writer_model_usage_reaches_the_engagement_ledger() -> None:
     assert calls[0]["duration_ms"] >= 0
 
 
+def test_writer_report_kinds_share_a_stable_cache_prefix() -> None:
+    captured: list[list[dict]] = []
+
+    class _CapturingProvider:
+        def chat(self, messages, temperature=0.1):  # noqa: ANN001 - provider API
+            captured.append([dict(item) for item in messages])
+            return SimpleNamespace(message={"content": ""}, usage={})
+
+    for kind in ("results", "audit"):
+        with pytest.raises(ValueError):
+            _report_writer_full_markdown(_CapturingProvider(), _dossier(), kind, "zh-CN")
+
+    assert captured[0][0] == captured[1][0]
+    assert captured[0][1] == captured[1][1]
+    assert captured[0][2] != captured[1][2]
+
+
 def test_provider_failure_after_retries_is_a_report_error_not_unbound_markdown() -> None:
     class _TimeoutProvider:
         def __init__(self) -> None:

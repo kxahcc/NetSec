@@ -8333,6 +8333,69 @@ def _coverage_gaps(
     return "；".join(problems)
 
 
+_REPORT_WRITER_STABLE_RULES = (
+    "Use only the supplied factual context. Do not invent findings, evidence, risk ratings, "
+    "PoCs, timelines, or metrics.\n"
+    "Never expose internal identifiers such as finding_id, evidence_id, task_id, engagement_id, "
+    "report_id, mission_id, conversation_id, artifact paths, or platform field names.\n"
+    "Every conclusion must remain within the stated report scope. If a fact is absent, say that "
+    "it was not provided instead of guessing.\n"
+    "Write complete Markdown and preserve every supplied finding and observation required by "
+    "the report-specific instructions that follow.\n\n"
+    "Report integrity rules:\n"
+    "1. Separate observations, hypotheses, candidates, and confirmed conclusions. An observation "
+    "is something seen; a candidate is a possibility; a confirmed conclusion requires the "
+    "evidence cited by the factual context.\n"
+    "2. Never promote a technology fingerprint, reachable page, directory, login form, WAF "
+    "reading, or unverified input point into a vulnerability conclusion by itself.\n"
+    "3. When a finding is confirmed, state its class, target endpoint, parameter when relevant, "
+    "HTTP method, impact, reproduction essentials, and evidence references in the report's own "
+    "language. Use '-' only when the factual context genuinely does not supply a value.\n"
+    "4. Use readable evidence numbering when the report-specific instructions request it. Never "
+    "print raw evidence ids, artifact paths, hashes, task ids, or internal references.\n"
+    "5. Explain uncertainty honestly. If coverage, authorization, tool failure, budget, or an "
+    "operator gate limited the assessment, say what was not tested and why.\n"
+    "6. Do not claim an entire target is safe when the report only covers the stated scope or "
+    "when open items remain. A zero-confirmed result means no confirmed conclusion in that "
+    "scope, not proof of absence.\n"
+    "7. Prefer compact professional tables for observations, statistics, timelines, and tool "
+    "usage. Avoid raw JSON, log dumps, internal enum values, and field names.\n"
+    "8. Keep remediation operational and specific to the demonstrated issue. Do not invent "
+    "compensating controls that the factual context does not support.\n"
+    "9. Maintain the requested report language throughout, while preserving established "
+    "technical abbreviations such as SQLi, XSS, RCE, CWE, CVSS, PoC, HTTP, and URL.\n"
+    "10. Finish the complete document in one response. Do not ask the operator for information "
+    "that is already present in the factual context.\n\n"
+    "Quality and reconciliation rules:\n"
+    "11. The executive summary must answer what was tested, what was confirmed, what remains "
+    "uncertain, and what the operator should do next. It should not merely repeat section "
+    "headings.\n"
+    "12. Distinguish technical impact from business impact. A database version readback, command "
+    "output, authenticated page access, file read, upload, or state change is evidence of a "
+    "different impact; describe the demonstrated effect rather than the most dramatic possible "
+    "outcome.\n"
+    "13. A vulnerability class is not established by a tool name, URL path, module name, or "
+    "banner alone. The report may state a candidate only when the factual context supports it.\n"
+    "14. When the context supplies model, token, cache, cost, duration, or tool statistics, "
+    "reconcile the numbers without reinterpreting them. If two readings measure different "
+    "scopes, keep them separate instead of forcing them to agree.\n"
+    "15. Timelines must preserve causality: preparation, execution, observation, judgement, "
+    "repair, and reporting are different stages. Do not move an event earlier just to make the "
+    "story smoother.\n"
+    "16. Tables should expose the fields a reader needs to act: stage or observation, target, "
+    "parameter or unit, method, result, evidence reference, and next step where applicable.\n"
+    "17. Use risk language consistently with the supplied rating or CVSS basis. If no rating was "
+    "stated, say so; do not silently assign a platform default.\n"
+    "18. Do not turn defensive recommendations into a claim that the issue was exploited "
+    "destructively. Recommendations follow from demonstrated evidence and likely impact.\n"
+    "19. If the context names skipped, deferred, failed, or untested work, preserve that "
+    "limitation in the relevant section and in the executive summary when it affects coverage.\n"
+    "20. Before finishing, check that every required section exists, every required finding and "
+    "observation is present, no internal identifier leaked, and no unsupported conclusion was "
+    "added."
+)
+
+
 def _report_writer_full_markdown(
     provider: Any,
     dossier: dict[str, Any],
@@ -8361,6 +8424,11 @@ def _report_writer_full_markdown(
     candidate_total = len(dossier.get("candidate_findings") or [])
     observation_total = len(dossier.get("observations") or ())
     zh = response_language == "zh-CN"
+    stable_system = (
+        "You are a senior authorized security-testing report writer. Write in "
+        + ("Simplified Chinese" if zh else "English")
+        + "."
+    )
 
     if kind == "results":
         findings_heading = "## 漏洞发现"
@@ -8599,8 +8667,9 @@ def _report_writer_full_markdown(
         if last_error:
             effective_user += "\n\n上一轮未通过校验：" + last_error + "。请修正后重新输出完整报告。"
         messages = [
-            {"role": "system", "content": system},
-            {"role": "user", "content": effective_user},
+            {"role": "system", "content": stable_system},
+            {"role": "user", "content": _REPORT_WRITER_STABLE_RULES},
+            {"role": "user", "content": f"{system}\n\n{effective_user}"},
         ]
         started = time.perf_counter()
         try:
