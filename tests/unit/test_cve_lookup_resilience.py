@@ -84,3 +84,10 @@ def test_cve_route_falls_back_to_reviewed_local_baseline() -> None:
     assert payload["source"] == "local_curated_degraded"
     assert payload["count"] == 2
     assert events.events == [("eng-cve", "cve_intel.looked_up")]
+
+    unknown = client.post(
+        "/engagements/eng-cve/cve-intel:lookup",
+        json={"actor_id": "agent", "component": "unknown-component", "version": "1.0"},
+    )
+    assert unknown.status_code == 200, unknown.text
+    assert unknown.json()["count"] == 0

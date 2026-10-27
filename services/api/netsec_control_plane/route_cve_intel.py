@@ -206,7 +206,12 @@ def register_cve_intel_routes(
                 "target": _lookup_target(request),
                 "expected_classes": list(request.expected_classes or ()),
                 "matched_fingerprint": str(
-                    (response.candidates[0] or {}).get("matched_fingerprint") or ""
+                    (
+                        (response.candidates[0] or {}).get("matched_fingerprint")
+                        if response.candidates
+                        else ""
+                    )
+                    or ""
                 )[:600],
             },
         )
