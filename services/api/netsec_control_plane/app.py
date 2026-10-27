@@ -17323,6 +17323,7 @@ def _evaluate_host_stage_node(
     context_summary = _host_stage_context_summary(stage_state)
     node = _host_stage_graph_node(node_id)
     node_task = _host_stage_runtime_task_for_node(engagement_id, run_id, node_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
+    explicit_start_node = str(requested_start_node or "").strip() == node_id
     if node_id == "host_report_recovery":
         # Final coverage sweep: endpoints discovered by the *last* nodes (the
         # model-driven existence/access validation) were never closed because the
@@ -17577,6 +17578,7 @@ def _evaluate_host_stage_node(
         )
     evidence_judge_repair_budget_exceeded = (
         node_id == "host_evidence_judge"
+        and not explicit_start_node
         and _host_stage_node_failed_repair_visits(
             engagement_id,
             run_id,
@@ -17625,7 +17627,6 @@ def _evaluate_host_stage_node(
     previous_output_signature = _host_stage_node_last_output_signature(
         node_events, run_id=run_id, node_id=node_id
     )
-    explicit_start_node = str(requested_start_node or "").strip() == node_id
     repeated_without_new_output = (
         node_id not in _HOST_STAGE_REPEATABLE_WAIT_NODES
         and not worker_has_not_reported
