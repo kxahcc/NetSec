@@ -11,7 +11,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "agent-framework"))
 
-from netsec_agent_framework.agent_execution import _tool_intents  # noqa: E402
+from netsec_agent_framework.agent_execution import (  # noqa: E402
+    _compact_attack_channels,
+    _tool_intents,
+)
 
 
 def test_validation_node_requires_specialized_tools() -> None:
@@ -51,6 +54,28 @@ def test_validation_node_requires_specialized_tools() -> None:
     ):
         assert tool_id in by_id, f"{tool_id} missing from intents"
         assert by_id[tool_id].required is True, f"{tool_id} should be required at validation nodes"
+
+
+def test_attack_channel_context_is_bounded_and_compact() -> None:
+    channels = tuple(
+        {
+            "channel_id": f"channel-{index}",
+            "finding_id": f"finding-{index}",
+            "category": "sqli",
+            "url": f"https://target.test/path?query={index}",
+            "param": "query",
+            "method": "GET",
+            "evidence_refs": [f"ev-{index}-a", f"ev-{index}-b", f"ev-{index}-c"],
+            "verbose_stage1_metadata": "x" * 2000,
+        }
+        for index in range(20)
+    )
+
+    compact = _compact_attack_channels(channels)
+
+    assert len(compact) == 16
+    assert compact[0]["evidence_refs"] == ["ev-0-a", "ev-0-b"]
+    assert "verbose_stage1_metadata" not in compact[0]
 
 
 def test_validation_node_does_not_require_tools_outside_validation_set() -> None:

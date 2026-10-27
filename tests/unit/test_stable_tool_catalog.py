@@ -234,3 +234,29 @@ def test_runtime_defaults_ship_the_switch_on() -> None:
         "run.stable_tool_catalog must default to true; the provider caches the "
         "tool schemas, so a node-scoped catalogue cold-starts every node change"
     )
+
+
+def test_direct_payload_ignores_node_worker_kind_when_catalog_is_pinned() -> None:
+    """A judge node must not shrink the run's cached direct-tool payload."""
+
+    from netsec_control_plane.runner_helpers import _direct_model_tools
+
+    catalog = build_agent_tool_catalog(
+        agent_role="host_pentest",
+        current_phase="web_surface_assessment",
+        tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        mcp_servers_path=str(ROOT / "configs" / "runtime.defaults.yaml"),
+        max_tools=32,
+        resident_core=True,
+    ).model_dump(mode="json")
+    base = {
+        "agent_role": "host_pentest",
+        "node_phase": "web_surface_assessment",
+        "tool_catalog": catalog,
+        "resident_tool_core": True,
+    }
+
+    host = _direct_model_tools(envelope={**base, "worker_kind": "host_pentest"}, registry=None, cap=32)
+    judge = _direct_model_tools(envelope={**base, "worker_kind": "evidence_judge"}, registry=None, cap=32)
+
+    assert host == judge

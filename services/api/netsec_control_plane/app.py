@@ -8887,7 +8887,7 @@ def _host_stage_agent_execution_envelope(
             if row.get("proof_refs") and row.get("evidence_refs")
         ]
         if proof_candidates:
-            task_metadata["proof_candidates"] = proof_candidates[:16]
+            task_metadata["proof_candidates"] = proof_candidates[:8]
             proof_evidence_ids = tuple(
                 dict.fromkeys(
                     evidence_id
@@ -8895,7 +8895,7 @@ def _host_stage_agent_execution_envelope(
                     for evidence_id in row["evidence_refs"]
                     if str(evidence_id).strip()
                 )
-            )[:24]
+            )[:12]
             input_evidence_context = _input_evidence_context_from_refs(
                 state.engagement_id,
                 proof_evidence_ids,
@@ -8908,7 +8908,7 @@ def _host_stage_agent_execution_envelope(
         candidate_records = _host_stage_declared_candidate_records(
             tuple(active_store.list_events(state.engagement_id)),
             state.host_run_id,
-        )[:16]
+        )[:8]
         if candidate_records:
             task_metadata.setdefault("proof_candidates", candidate_records)
     if str(getattr(node, "node_id", "") or "") in proof_loop_nodes:

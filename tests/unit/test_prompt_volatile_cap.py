@@ -201,8 +201,8 @@ def test_oversized_list_is_summarised_with_a_marker() -> None:
     dynamic = {"channel_journal": [{"id": index, "note": "x" * 500} for index in range(40)]}
     trimmed, omitted = trim_oversized_dynamic_block(dynamic)
     rows = trimmed["channel_journal"]
-    assert len(rows) == 9, "kept 8 rows plus the marker"
-    assert rows[-1]["_omitted_items"] == 32
+    assert len(rows) == 7, "kept 6 rows plus the marker"
+    assert rows[-1]["_omitted_items"] == 34
     assert "_how_to_read" in rows[-1]
     assert omitted["channel_journal"] > 0
 
@@ -461,10 +461,10 @@ def test_the_guidance_is_summarised_before_the_tasks_own_inputs() -> None:
     assert "tool_selection_hints" in _TRIMMABLE_FIRST_KEYS
 
     dynamic = {
-        # Both stay under the per-key cap (4,000 chars), so what decides is the rank and
+            # Both stay under the per-key cap, so what decides is the rank and
         # not the per-value pass -- which is the claim under test.
-        "tool_selection_hints": {f"hint_{index}": "h" * 380 for index in range(8)},
-        "input_evidence_records": [{"evidence_id": f"ev_{i}", "summary": "s" * 250} for i in range(12)],
+            "tool_selection_hints": {f"hint_{index}": "h" * 380 for index in range(5)},
+            "input_evidence_records": [{"evidence_id": f"ev_{i}", "summary": "s" * 250} for i in range(8)],
     }
     inputs_chars = _dynamic_block_size(dynamic["input_evidence_records"])
     hints_chars = _dynamic_block_size(dynamic["tool_selection_hints"])

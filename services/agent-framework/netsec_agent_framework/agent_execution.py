@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Any, Literal, Mapping
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -1476,6 +1476,51 @@ def _host_node_uses_attack_channels(node_id: str) -> bool:
     }
 
 
+_ATTACK_CHANNEL_CONTEXT_LIMIT = 16
+
+
+def _compact_attack_channels(
+    channels: tuple[dict[str, Any], ...],
+    *,
+    limit: int = _ATTACK_CHANNEL_CONTEXT_LIMIT,
+) -> tuple[dict[str, Any], ...]:
+    """Compact channel facts for the volatile node context.
+
+    The full channel objects can carry long evidence lists and repeat Stage 1
+    metadata.  The model needs identity and binding facts up front; exact bytes
+    remain available through evidence refs and resource_read.
+    """
+
+    rows: list[dict[str, Any]] = []
+    for channel in channels[:limit]:
+        if not isinstance(channel, Mapping):
+            continue
+        row = {
+            key: channel.get(key)
+            for key in (
+                "channel_id",
+                "finding_id",
+                "category",
+                "channel_type",
+                "url",
+                "param",
+                "method",
+                "location",
+            )
+            if channel.get(key) not in (None, "")
+        }
+        evidence_refs = channel.get("evidence_refs")
+        if isinstance(evidence_refs, (list, tuple)) and evidence_refs:
+            row["evidence_refs"] = [
+                str(item)
+                for item in evidence_refs[:2]
+                if str(item).strip()
+            ]
+        if row:
+            rows.append(row)
+    return tuple(rows)
+
+
 def _context_refs(
     *,
     node_id: str,
@@ -1532,10 +1577,15 @@ def _context_refs(
             "target_asset_id": getattr(state, "target_asset_id", ""),
             "target": getattr(state, "target", ""),
         },
-        "attack_channels": (
+        "attack_channels": _compact_attack_channels(
             tuple(getattr(state, "attack_channels", ()) or ())
             if _host_node_uses_attack_channels(node_id)
             else ()
+        ),
+        "attack_channels_omitted_count": (
+            max(0, len(tuple(getattr(state, "attack_channels", ()) or ())) - _ATTACK_CHANNEL_CONTEXT_LIMIT)
+            if _host_node_uses_attack_channels(node_id)
+            else 0
         ),
         "state_refs": {
             key: value

@@ -1446,7 +1446,7 @@ def _node_output_contract_node_variant(
             "node_required_refs": ("evidence_judgements", "judgement_counts"),
             "input_evidence_records": _judge_input_records(envelope, task or {}),
             **(
-                {"proof_candidates": [dict(item) for item in proof_candidates[:16] if isinstance(item, dict)]}
+                {"proof_candidates": [dict(item) for item in proof_candidates[:8] if isinstance(item, dict)]}
                 if isinstance(proof_candidates, list) and proof_candidates
                 else {}
             ),
@@ -2194,7 +2194,11 @@ def _direct_model_tools(
     # ~25K tokens of tool schemas before any context; tool_search remains the
     # long-tail discovery path for the rest.
     worker_kind = str(envelope.get("worker_kind") or "").strip().lower()
-    if worker_kind in {"knowledge_retriever", "skill_loader"}:
+    if bool(envelope.get("resident_tool_core")):
+        # A resident-core payload is a run-level cache prefix.  Node worker
+        # kind must not shrink or reorder it when the Host lane changes nodes.
+        effective_cap = 34 if role == "host_pentest" else min(cap, 20)
+    elif worker_kind in {"knowledge_retriever", "skill_loader"}:
         # Auxiliary metadata workers only need the discovery/required subset;
         # the heavy scanning/validation schemas belong to the Host loop.
         effective_cap = 10
@@ -3010,8 +3014,8 @@ _CONTRACT_CRITICAL_DYNAMIC_KEYS = frozenset(
 #: summarised with an explicit marker, because a volatile block is rebuilt every
 #: claim and can never be served from the provider prefix cache (design review
 # 04 §4.2: keep the position, bound the volume, point at the resource).
-_DYNAMIC_KEY_MAX_CHARS = 4_000
-_DYNAMIC_LIST_KEEP_ITEMS = 8
+_DYNAMIC_KEY_MAX_CHARS = 2_500
+_DYNAMIC_LIST_KEEP_ITEMS = 6
 
 #: Budget for the **whole** non-contract part of the volatile block.  The
 #: per-key cap above is not a budget: a node workbench with 30 list keys, each
@@ -3019,7 +3023,7 @@ _DYNAMIC_LIST_KEEP_ITEMS = 8
 #: this block sits after the durable transcript, so every one of those bytes is
 #: uncacheable by construction.  Measured live, the block reached 302,259
 #: characters in one claim while each individual value looked acceptable.
-_VOLATILE_NON_CONTRACT_BUDGET_CHARS = 20_000
+_VOLATILE_NON_CONTRACT_BUDGET_CHARS = 12_000
 
 #: What a non-contract value is replaced with once the block is over budget.
 # Keys that are inputs to the work, not part of the output shape.  They used
