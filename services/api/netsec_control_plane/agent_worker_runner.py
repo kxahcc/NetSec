@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.error import HTTPError
-from urllib.parse import quote, urljoin
+from urllib.parse import quote, urljoin, urlparse
 
 from agent.core.common import safe_int
 
@@ -3436,6 +3436,7 @@ def _run_claimed_task_impl(
         turn_evidence_ids: set[str] = set()
         trace.stage = "tool_execution"
         prepared_calls: list[dict[str, Any]] = []
+        browser_sessions: list[dict[str, Any]] | None = None
         # --- Phase 5/5: execute tool batch + summarize progress ---
         for raw_call in tool_calls:
             call_id = str(raw_call.get("id") or raw_call.get("call_id") or "")
@@ -3446,6 +3447,27 @@ def _run_claimed_task_impl(
             except Exception:
                 requested_tool_id = str((raw_call.get("function") or {}).get("name") or "invalid_tool_call")
                 effective_arguments = {}
+            browser_session_id = ""
+            if requested_tool_id in {"curl_http_probe", "sqlmap_safe_probe"}:
+                if browser_sessions is None:
+                    try:
+                        response = client.get_json(
+                            f"/engagements/{quote(config.engagement_id, safe='')}/browser-sessions"
+                        )
+                        sessions = response.get("sessions")
+                        browser_sessions = (
+                            [dict(item) for item in sessions if isinstance(item, dict)]
+                            if isinstance(sessions, list)
+                            else []
+                        )
+                    except Exception:
+                        browser_sessions = []
+                raw_call, effective_arguments, browser_session_id = _apply_browser_session_to_tool_call(
+                    raw_call=raw_call,
+                    tool_id=requested_tool_id,
+                    arguments=effective_arguments,
+                    sessions=browser_sessions,
+                )
             tool_fingerprint = _tool_call_fingerprint(requested_tool_id, effective_arguments)
             prior_failures = failed_call_attempts.get(tool_fingerprint, 0)
             suppress_repeated_failure = prior_failures >= 2
@@ -3483,6 +3505,11 @@ def _run_claimed_task_impl(
                     "arguments_preview": redact_secrets(effective_arguments),
                     "requested_command": _requested_command_preview(requested_tool_id, effective_arguments),
                     "repeat_failure_count": prior_failures,
+                    **(
+                        {"browser_session_id": browser_session_id}
+                        if browser_session_id
+                        else {}
+                    ),
                 },
             )
         batch_started = time.perf_counter()
@@ -5027,6 +5054,89 @@ def _claim_next_task(
             "include_waiting_user": config.include_waiting_user,
             "note": config.reason,
         },
+    )
+
+
+def _browser_session_cookie_for_target(
+    sessions: Sequence[Mapping[str, Any]],
+    target: str,
+) -> tuple[str, str]:
+    """Return ``(cookie_header, session_id)`` for a target's newest session."""
+
+    origin = urlparse(str(target or "")).netloc.lower()
+    if not origin:
+        return "", ""
+    candidates: list[tuple[str, str, str]] = []
+    for session in sessions:
+        cookies = session.get("cookies")
+        if not isinstance(cookies, Mapping) or not cookies:
+            continue
+        session_origin = urlparse(str(session.get("target") or "")).netloc.lower()
+        if session_origin != origin:
+            continue
+        challenge_kind = str(session.get("challenge_kind") or "none").strip().lower()
+        challenge_solved = bool(session.get("challenge_solved"))
+        if challenge_kind not in {"", "none"} and not challenge_solved:
+            continue
+        cookie_header = "; ".join(f"{name}={value}" for name, value in cookies.items())
+        candidates.append(
+            (
+                str(session.get("created_at") or ""),
+                str(session.get("session_id") or ""),
+                cookie_header,
+            )
+        )
+    if not candidates:
+        return "", ""
+    _created_at, session_id, cookie_header = max(candidates)
+    return cookie_header, session_id
+
+
+def _rewrite_tool_call_arguments(
+    raw_call: Mapping[str, Any],
+    arguments: Mapping[str, Any],
+) -> dict[str, Any]:
+    updated = dict(raw_call)
+    function = raw_call.get("function")
+    if isinstance(function, Mapping):
+        updated["function"] = {
+            **dict(function),
+            "arguments": json.dumps(arguments, ensure_ascii=False, separators=(",", ":")),
+        }
+    elif "arguments" in updated:
+        updated["arguments"] = dict(arguments)
+    return updated
+
+
+def _apply_browser_session_to_tool_call(
+    *,
+    raw_call: Mapping[str, Any],
+    tool_id: str,
+    arguments: Mapping[str, Any],
+    sessions: Sequence[Mapping[str, Any]],
+) -> tuple[dict[str, Any], dict[str, Any], str]:
+    """Attach a recorded browser session without exposing cookie bytes."""
+
+    if tool_id not in {"curl_http_probe", "sqlmap_safe_probe"}:
+        return dict(raw_call), dict(arguments), ""
+    target = str(arguments.get("url") or arguments.get("target") or "").strip()
+    if not target:
+        return dict(raw_call), dict(arguments), ""
+    headers = arguments.get("headers")
+    has_cookie_header = any(
+        str(key).lower() == "cookie"
+        for key in (headers.keys() if isinstance(headers, Mapping) else ())
+    )
+    if has_cookie_header or str(arguments.get("cookie") or "").strip():
+        return dict(raw_call), dict(arguments), ""
+    cookie_header, session_id = _browser_session_cookie_for_target(sessions, target)
+    if not cookie_header:
+        return dict(raw_call), dict(arguments), ""
+    updated_arguments = {**dict(arguments), "cookie": cookie_header}
+    return (
+        _rewrite_tool_call_arguments(raw_call, updated_arguments),
+        updated_arguments,
+        session_id,
     )
 
 

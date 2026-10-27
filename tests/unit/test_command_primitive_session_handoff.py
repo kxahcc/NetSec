@@ -13,6 +13,9 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane.runner_helpers import _node_output_contract  # noqa: E402
+from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+    _apply_browser_session_to_tool_call,
+)
 from netsec_control_plane.runner_tool_mixins import _BrowserSessionToolMixin  # noqa: E402
 
 
@@ -65,3 +68,51 @@ def test_web_login_success_names_the_reuse_path() -> None:
 
     assert "browser_session_list" in captured["summary"]
     assert "do not repeat the form login" in captured["summary"]
+
+
+def test_recorded_session_is_attached_to_http_tools_without_cookie_exposure() -> None:
+    raw_call = {
+        "id": "call-1",
+        "function": {
+            "name": "curl_http_probe",
+            "arguments": "{\"url\":\"http://target.test/vulnerabilities/sqli/\"}",
+        },
+    }
+    sessions = [
+        {
+            "session_id": "browser-session-1",
+            "target": "http://target.test/login.php",
+            "created_at": "2026-01-01T00:00:00Z",
+            "cookies": {"PHPSESSID": "session-value", "security": "low"},
+        }
+    ]
+
+    updated_call, arguments, session_id = _apply_browser_session_to_tool_call(
+        raw_call=raw_call,
+        tool_id="curl_http_probe",
+        arguments={"url": "http://target.test/vulnerabilities/sqli/"},
+        sessions=sessions,
+    )
+
+    assert session_id == "browser-session-1"
+    assert arguments["cookie"] == "PHPSESSID=session-value; security=low"
+    assert "session-value" in updated_call["function"]["arguments"]
+
+
+def test_explicit_cookie_wins_over_recorded_session() -> None:
+    _call, arguments, session_id = _apply_browser_session_to_tool_call(
+        raw_call={"function": {"name": "curl_http_probe", "arguments": "{}"}},
+        tool_id="curl_http_probe",
+        arguments={"url": "http://target.test/", "cookie": "explicit=1"},
+        sessions=[
+            {
+                "session_id": "browser-session-1",
+                "target": "http://target.test/",
+                "created_at": "2026-01-01T00:00:00Z",
+                "cookies": {"session": "recorded"},
+            }
+        ],
+    )
+
+    assert session_id == ""
+    assert arguments["cookie"] == "explicit=1"
