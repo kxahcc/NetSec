@@ -9538,6 +9538,7 @@ def test_l2_requires_work_order_per_handed_off_attack_channel() -> None:
         {
             "status": "completed",
             "summary": "L2 hypotheses",
+            "hypotheses": [{"id": "hypothesis:1", "class": "sqli"}],
             "hypothesis_refs": ["hypothesis:1"],
             "work_order_refs": ["work_order:1"],
             "work_orders": [{"id": "work_order:1", "objective": "Service SMB check", "validation_strategy": "nmap"}],
@@ -9554,6 +9555,10 @@ def test_l2_requires_work_order_per_handed_off_attack_channel() -> None:
         {
             "status": "completed",
             "summary": "L2 hypotheses with channel coverage",
+            "hypotheses": [
+                {"id": "hypothesis:1", "class": "sqli"},
+                {"id": "hypothesis:2", "class": "xss"},
+            ],
             "hypothesis_refs": ["hypothesis:1", "hypothesis:2"],
             "work_order_refs": ["work_order:1", "work_order:2"],
             "work_orders": [
@@ -9566,6 +9571,60 @@ def test_l2_requires_work_order_per_handed_off_attack_channel() -> None:
         task=task,
     )
     assert complete["status"] == "completed"
+
+
+def test_l2_hypotheses_also_require_structured_work_orders() -> None:
+    from netsec_control_plane.agent_worker_runner import _normalize_final_agent_response
+
+    normalized = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "L2 hypotheses without executable orders",
+            "hypotheses": [
+                {
+                    "id": "hypothesis:sqli",
+                    "class": "sql_injection",
+                    "url": "http://target.test/vulnerabilities/sqli/",
+                }
+            ],
+            "hypothesis_refs": ["hypothesis:sqli"],
+        },
+        message={"role": "assistant", "content": "L2"},
+        envelope={
+            "node_id": "l2_hypothesis_generation",
+            "node_phase": "l2_hypothesis_generation",
+            "response_language": "en-US",
+        },
+        task={"task_id": "task-l2", "agent_role": "host_pentest", "worker_kind": "host_pentest"},
+    )
+
+    assert normalized["status"] == "deferred"
+    assert normalized["blocker"] == "host_l2_work_order_refs_missing"
+
+
+def test_l3_must_verdict_every_l2_work_order() -> None:
+    from netsec_control_plane.runner_helpers import _l3_coverage_problems
+
+    envelope = {
+        "node_id": "l3_safe_validation",
+        "response_language": "en-US",
+        "context_refs": {"state_refs": {"work_order_refs": ["wo_sqli", "wo_xss"]}},
+    }
+
+    assert _l3_coverage_problems(
+        envelope,
+        {
+            "l3_candidates": [
+                {
+                    "id": "l3_sqli",
+                    "work_order_ref": "wo_sqli",
+                    "class": "sql_injection",
+                }
+            ]
+        },
+        {"l3_candidate_refs": ("l3_sqli",)},
+        [],
+    ) == ["wo_xss"]
 
 
 def test_l2_retry_correction_names_each_uncovered_channel() -> None:

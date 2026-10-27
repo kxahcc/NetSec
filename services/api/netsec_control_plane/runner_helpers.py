@@ -4418,8 +4418,6 @@ def _l3_coverage_problems(
     reason. Without this, modules silently disappear before L4 and are never
     covered."""
     channels = _envelope_attack_channels(envelope)
-    if not channels:
-        return []
     # L3 candidates are this node's outputs.  Feeding them back as required L3
     # inputs made each attempt create new obligations for the next attempt.
     # Handoff channels and L2 work orders remain mandatory; later proof nodes
@@ -4429,8 +4427,6 @@ def _l3_coverage_problems(
         for channel in channels
         if str(channel.get("source") or "").strip().lower() != "l3_candidate"
     )
-    if not channels:
-        return []
     finding_id_counts: dict[str, int] = {}
     for channel in channels:
         finding_id = str(channel.get("finding_id") or "").strip().lower()
@@ -4441,6 +4437,24 @@ def _l3_coverage_problems(
     refuted_norms = {_proof_channel_normalized_token(r) for r in refuted}
     refuted_keys, unresolved_keys = _channel_verdict_coverage_keys(parsed.get("channel_verdicts"))
     verdict_keys = refuted_keys | unresolved_keys
+    row_coverage_keys: set[str] = set()
+    for row in _dict_tuple(
+        parsed.get("l3_candidates")
+        or parsed.get("candidates")
+        or parsed.get("validation_results")
+        or parsed.get("candidate_findings")
+    ):
+        for key in (
+            "work_order_ref",
+            "channel_ref",
+            "candidate_ref",
+            "hypothesis_ref",
+            "channel_finding_id",
+            "finding_id",
+        ):
+            value = str(row.get(key) or "").strip().lower()
+            if value:
+                row_coverage_keys.add(value)
     judgement_coverage_keys: set[str] = set()
     for item in _dict_tuple(parsed.get("evidence_judgements")):
         status = str(item.get("status") or item.get("verdict") or "").strip().lower()
@@ -4473,6 +4487,21 @@ def _l3_coverage_problems(
                 judgement_coverage_keys.add(norm)
     downgrade_blob = " ".join(str(a) for a in repair_actions).lower()
     problems: list[str] = []
+    context_refs = envelope.get("context_refs") if isinstance(envelope.get("context_refs"), dict) else {}
+    state_refs = context_refs.get("state_refs") if isinstance(context_refs.get("state_refs"), dict) else {}
+    for work_order_ref in _strings(state_refs.get("work_order_refs")):
+        normalized = work_order_ref.strip().lower()
+        if not normalized or normalized in row_coverage_keys:
+            continue
+        if normalized in {str(item).lower() for item in refuted}:
+            continue
+        if normalized in verdict_keys or normalized in judgement_coverage_keys:
+            continue
+        if normalized in downgrade_blob:
+            continue
+        problems.append(normalized)
+    if not channels:
+        return problems
     for ch in channels:
         channel_id = str(ch.get("channel_id") or "").strip().lower()
         fid = str(ch.get("finding_id") or "").strip().lower()
@@ -5765,7 +5794,15 @@ def _proof_identity_missing_fields(
     missing: list[str] = []
     if not ref_token(row):
         missing.append("proof_ref_id")
-    if not any(str(row.get(key) or "").strip() for key in ("class", "category", "type", "vulnerability_type")):
+    proof_class = next(
+        (
+            str(row.get(key) or "").strip()
+            for key in ("class", "category", "type", "vulnerability_type")
+            if str(row.get(key) or "").strip()
+        ),
+        "",
+    )
+    if not proof_class or proof_class.lower() in {"other", "unknown", "unclassified"}:
         missing.append("proof_class")
     if not any(str(row.get(key) or "").strip() for key in ("endpoint", "url", "target")):
         missing.append("proof_endpoint")
@@ -5780,10 +5817,43 @@ def _proof_identity_missing_fields(
         missing.append("proof_evidence_ref")
     if require_channel_ref and not any(
         str(row.get(key) or "").strip()
-        for key in ("channel_ref", "candidate_ref", "channel_id", "channel_finding_id", "finding_id")
+        for key in (
+            "channel_ref",
+            "candidate_ref",
+            "hypothesis_ref",
+            "work_order_ref",
+            "channel_id",
+            "channel_finding_id",
+            "finding_id",
+        )
     ):
         missing.append("proof_channel_ref")
     return tuple(missing)
+
+
+def _proof_evidence_tokens(value: Any) -> set[str]:
+    if isinstance(value, (list, tuple, set)):
+        return {
+            token
+            for item in value
+            for token in _proof_evidence_tokens(item)
+            if token
+        }
+    if isinstance(value, Mapping):
+        return {
+            token
+            for item in value.values()
+            for token in _proof_evidence_tokens(item)
+            if token
+        }
+    text = str(value or "").strip()
+    if not text:
+        return set()
+    return {
+        token.strip()
+        for token in text.replace(";", ",").split(",")
+        if token.strip()
+    }
 
 
 def _enforce_proof_identity_contract(
@@ -5793,6 +5863,7 @@ def _enforce_proof_identity_contract(
     parsed: dict[str, Any],
     structured_refs: dict[str, Any],
     envelope: dict[str, Any],
+    evidence_ref_ids: frozenset[str] | set[str] = frozenset(),
 ) -> None:
     if state.status != "completed":
         return
@@ -5805,10 +5876,18 @@ def _enforce_proof_identity_contract(
         if not token:
             continue
         by_ref[token] = row
-        missing = _proof_identity_missing_fields(
+        missing = list(_proof_identity_missing_fields(
             row,
-            require_channel_ref=node_id != "l3_safe_validation",
-        )
+            require_channel_ref=True,
+        ))
+        evidence_tokens = set().union(
+            *(
+                _proof_evidence_tokens(row.get(key))
+                for key in ("evidence_ref", "evidence_id", "evidence")
+            )
+        ) if any(key in row for key in ("evidence_ref", "evidence_id", "evidence")) else set()
+        if evidence_ref_ids and not evidence_tokens.intersection(evidence_ref_ids):
+            missing.append("proof_evidence_unresolved")
         if missing:
             problems.append((token, missing))
     expected_refs = set(_strings(structured_refs.get(ref_key)))
@@ -5866,31 +5945,40 @@ def _normalize_node_contract(
         ("auth_csrf", ("csrf", "authentication", "session")),
         ("access_control", ("access control", "idor", "authorization")),
     )
-    if node_id == "l2_hypothesis_generation" and state.status == "completed" and not (
-        structured_refs.get("hypothesis_refs") or structured_refs.get("work_order_refs")
-    ):
-        state.status = "deferred"
-        state.summary = _localized(
-            envelope,
-            "Host L2 最终响应未包含 hypothesis_refs 或 work_order_refs。",
-            "Host L2 final response did not include hypothesis_refs or work_order_refs.",
+    if node_id == "l2_hypothesis_generation" and state.status == "completed":
+        hypotheses = _dict_tuple(parsed.get("hypotheses"))
+        work_orders = _dict_tuple(
+            parsed.get("work_orders") or parsed.get("attack_work_orders")
         )
-        state.next_action = _localized(
-            envelope,
-            "请结合 Knowledge/Skill 上下文进行反思，并输出边界明确的 Host 假设与工作单。",
-            "Reflect with Knowledge/Skill context and emit bounded Host hypotheses/work orders.",
-        )
-        state.failure_attribution = {
-            **state.failure_attribution,
-            "category": (
-                "structured_output_invalid"
-                if not str(state.failure_attribution.get("category") or "").strip()
-                else str(state.failure_attribution.get("category") or "")
-            ),
-            "blockers": _dedupe_strings((*_strings(state.failure_attribution.get("blockers")), "host_l2_hypothesis_refs_missing")),
-        }
-        state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_structured_hypothesis_refs", "emit_attack_work_order_refs")))
-        state.blocker = state.blocker or "host_l2_hypothesis_refs_missing"
+        if not hypotheses or not work_orders:
+            missing = "hypotheses" if not hypotheses else "work_orders"
+            blocker = (
+                "host_l2_hypothesis_refs_missing"
+                if not hypotheses
+                else "host_l2_work_order_refs_missing"
+            )
+            state.status = "deferred"
+            state.summary = _localized(
+                envelope,
+                f"Host L2 最终响应未包含结构化 {missing} 对象。",
+                f"Host L2 final response did not include structured {missing} objects.",
+            )
+            state.next_action = _localized(
+                envelope,
+                "请结合 Knowledge/Skill 上下文进行反思，并同时输出边界明确的 Host 假设对象与验证工作单对象。",
+                "Reflect with Knowledge/Skill context and emit both bounded Host hypothesis objects and validation work-order objects.",
+            )
+            state.failure_attribution = {
+                **state.failure_attribution,
+                "category": (
+                    "structured_output_invalid"
+                    if not str(state.failure_attribution.get("category") or "").strip()
+                    else str(state.failure_attribution.get("category") or "")
+                ),
+                "blockers": _dedupe_strings((*_strings(state.failure_attribution.get("blockers")), blocker)),
+            }
+            state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_structured_hypothesis_refs", "emit_attack_work_order_refs")))
+            state.blocker = state.blocker or blocker
 
     if node_id == "l2_hypothesis_generation" and state.status == "completed":
         channels = _envelope_attack_channels(envelope)
@@ -6594,6 +6682,7 @@ def _normalize_node_contract(
             parsed=parsed,
             structured_refs=structured_refs,
             envelope=envelope,
+            evidence_ref_ids=frozenset(evidence_ref_ids),
         )
 
 _APPLICABILITY_RECORD_KEYS = (

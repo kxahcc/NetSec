@@ -1870,8 +1870,9 @@ def _expected_outputs(node_id: str) -> tuple[AgentExecutionOutputContract, ...]:
                 key="l3_candidates",
                 refs_field="l3_candidate_refs",
                 description=(
-                    "Validated candidate refs as objects: id, channel_ref, class, endpoint/url, "
-                    "method, parameter (empty for endpoint-level findings), and evidence_ref."
+                    "Validated candidate refs as objects: id, work_order_ref or channel_ref, "
+                    "a concrete vulnerability class, endpoint/url, method, parameter (empty for "
+                    "endpoint-level findings), and an exact evidence_ref from this task."
                 ),
                 required=True,
                 evidence_level="l3_candidate",

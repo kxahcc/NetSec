@@ -133,6 +133,79 @@ def test_unbound_proof_contract_is_repairable_not_accepted() -> None:
     ]
 
 
+def test_l3_cannot_promote_an_unvalidated_observation_envelope() -> None:
+    state = _FinalResponseState(
+        status="completed",
+        summary="done",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    _enforce_proof_identity_contract(
+        state,
+        node_id="l3_safe_validation",
+        parsed={
+            "l3_candidates": [
+                {
+                    "id": "l3_service_reachable",
+                    "work_order_ref": "wo_service_reachable",
+                    "class": "other",
+                    "url": "http://target.test/",
+                    "method": "GET",
+                    "parameter": "",
+                    "evidence_ref": "toolenv_observation",
+                }
+            ]
+        },
+        structured_refs={"l3_candidate_refs": ("l3_service_reachable",)},
+        envelope={"response_language": "en-US"},
+        evidence_ref_ids={"ev_real_validation"},
+    )
+
+    assert state.status == "deferred"
+    missing = state.failure_attribution["proof_identity_problems"][0]["missing"]
+    assert "proof_class" in missing
+    assert "proof_evidence_unresolved" in missing
+
+
+def test_l3_accepts_a_work_order_bound_validated_evidence_ref() -> None:
+    state = _FinalResponseState(
+        status="completed",
+        summary="done",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    _enforce_proof_identity_contract(
+        state,
+        node_id="l3_safe_validation",
+        parsed={
+            "l3_candidates": [
+                {
+                    "id": "l3_sqli",
+                    "work_order_ref": "wo_sqli",
+                    "class": "sql_injection",
+                    "url": "http://target.test/vulnerabilities/sqli/",
+                    "method": "GET",
+                    "parameter": "id",
+                    "evidence_ref": "ev_real_validation",
+                }
+            ]
+        },
+        structured_refs={"l3_candidate_refs": ("l3_sqli",)},
+        envelope={"response_language": "en-US"},
+        evidence_ref_ids={"ev_real_validation"},
+    )
+
+    assert state.status == "completed"
+
+
 def test_l4_and_l5_merge_into_one_target_bound_finding() -> None:
     sqli_endpoint = "http://target.test/vulnerabilities/sqli/"
     events = (
