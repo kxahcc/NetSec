@@ -70,9 +70,23 @@ def test_final_contract_segments_cannot_execute_tools() -> None:
         "metadata": {
             "tool_budget_exhausted_force_final": True,
             "node_budget_recovery": True,
+            "host_stage_node": "l3_safe_validation",
+            "host_stage_node_model_call_count": {"l3_safe_validation": 8},
+            "node_budget_recovery_baseline_call_count": 6,
         }
     }
     assert runtime._final_contract_tool_forbidden() is False
+
+    runtime.task = {
+        "metadata": {
+            "tool_budget_exhausted_force_final": True,
+            "node_budget_recovery": True,
+            "host_stage_node": "l3_safe_validation",
+            "host_stage_node_model_call_count": {"l3_safe_validation": 10},
+            "node_budget_recovery_baseline_call_count": 7,
+        }
+    }
+    assert runtime._final_contract_tool_forbidden() is True
 
 
 def test_proof_identity_retry_names_the_exact_missing_fields() -> None:

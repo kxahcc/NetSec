@@ -11147,6 +11147,18 @@ def _sync_host_stage_run_agent_after_graph(
                 and recovery_succeeded
             ):
                 recovery_node = ""
+    previous_node = str(run_agent.metadata.get("host_stage_node") or "")
+    previous_force_final = bool(run_agent.metadata.get("tool_budget_exhausted_force_final"))
+    previous_call_counts = (
+        dict(run_agent.metadata.get("host_stage_node_model_call_count"))
+        if isinstance(run_agent.metadata.get("host_stage_node_model_call_count"), dict)
+        else {}
+    )
+    previous_uncached_tokens = (
+        dict(run_agent.metadata.get("host_stage_node_uncached_tokens"))
+        if isinstance(run_agent.metadata.get("host_stage_node_uncached_tokens"), dict)
+        else {}
+    )
     target_status = (
         "completed"
         if force_complete
@@ -11194,6 +11206,15 @@ def _sync_host_stage_run_agent_after_graph(
         or phase_fallback
         or "host_context_bootstrap"
     )
+    if (
+        not recovery_node
+        and previous_force_final
+        and current_node
+        and current_node == previous_node
+    ):
+        # The graph explicitly re-opened the exhausted node. Treat this as the
+        # bounded recovery path, not as a fresh node with a fresh budget.
+        recovery_node = current_node
     target_blockers: list[str] = []
     if not recovery_node:
         node_call_counts = (
@@ -11218,6 +11239,8 @@ def _sync_host_stage_run_agent_after_graph(
         "requires_explicit_host_runtime_start": _host_stage_requires_explicit_runtime_start(state),
         "graph_run_id": run_agent.graph_run_id or state.graph_run_id,
         "checkpoint_id": str(state.metadata.get("latest_checkpoint") or ""),
+        "host_stage_node_model_call_count": previous_call_counts,
+        "host_stage_node_uncached_tokens": previous_uncached_tokens,
         # A graph re-arm is a new proof segment. The runner's force-final flag
         # belongs to the exhausted segment only; if task metadata projection
         # merges instead of replacing, leaving it set would suppress tools in
@@ -11226,6 +11249,19 @@ def _sync_host_stage_run_agent_after_graph(
         "contract_repair_only": False,
         **input_evidence_context,
     }
+    if recovery_node:
+        target_metadata = {
+            **target_metadata,
+            "node_budget_recovery": True,
+            "node_budget_recovery_baseline_call_count": safe_int(
+                previous_call_counts.get(recovery_node), default=0
+            ),
+            "node_budget_recovery_at": (
+                recovery_started_at_raw
+                or datetime.now(timezone.utc).isoformat()
+            ),
+            "node_budget_recovery_reason": "graph_reopened_node_after_budget",
+        }
     if not recovery_node and run_agent.metadata.get("node_budget_recovery") is True:
         target_metadata = {
             **target_metadata,

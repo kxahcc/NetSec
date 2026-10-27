@@ -4325,8 +4325,21 @@ class _TaskToolRuntime(
         """Whether this claim is contract-only and must not execute tools."""
 
         metadata = self.task.get("metadata") if isinstance(self.task.get("metadata"), dict) else {}
-        if bool(metadata.get("node_budget_recovery")) or bool(metadata.get("contract_repair_allow_tools")):
+        if bool(metadata.get("contract_repair_allow_tools")):
             return False
+        if bool(metadata.get("node_budget_recovery")):
+            node_id = str(metadata.get("host_stage_node") or "")
+            call_counts = (
+                metadata.get("host_stage_node_model_call_count")
+                if isinstance(metadata.get("host_stage_node_model_call_count"), dict)
+                else {}
+            )
+            baseline = safe_int(
+                metadata.get("node_budget_recovery_baseline_call_count"), default=0
+            )
+            current = safe_int(call_counts.get(node_id), default=0)
+            if current < baseline + 3:
+                return False
         contract_only = bool(
             metadata.get("tool_budget_exhausted_force_final")
             or (

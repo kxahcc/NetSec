@@ -185,6 +185,85 @@ def test_run_agent_re_arms_at_next_node_after_l2(monkeypatch) -> None:
     assert deferred_update["metadata"]["host_stage_node"] == "l3_safe_validation"
 
 
+def test_budget_exhausted_rearm_preserves_counts_and_is_bounded(monkeypatch) -> None:
+    state = _state(
+        phase="l3_safe_validation",
+        metadata={
+            "latest_host_stage_node": "l3_safe_validation",
+            "latest_host_stage_node_status": "deferred",
+            "recovery_latest_phase": "l3_safe_validation",
+        },
+    )
+    state_response = SimpleNamespace(
+        state=state,
+        node_tasks=(SimpleNamespace(node_id="l3_safe_validation", status="planned"),),
+    )
+    run_agent = SimpleNamespace(
+        task_id="run-agent-1",
+        mission_id="mission-loop",
+        conversation_id="session-loop",
+        graph_run_id="graph-loop",
+        status="ready",
+        phase="l3_safe_validation",
+        next_action="continue",
+        lease=None,
+        metadata={
+            "host_stage_node": "l3_safe_validation",
+            "tool_budget_exhausted_force_final": True,
+            "host_stage_node_model_call_count": {"l3_safe_validation": 6},
+            "host_stage_node_uncached_tokens": {"l3_safe_validation": 50_000},
+        },
+    )
+    appended: dict[str, object] = {}
+
+    monkeypatch.setattr(
+        "netsec_control_plane.app._build_host_stage_framework_state",
+        lambda *args, **kwargs: state_response,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_run_agent_task",
+        lambda *args, **kwargs: run_agent,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._input_evidence_context_from_refs",
+        lambda *args, **kwargs: {},
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_run_agent_task_status",
+        lambda *args, **kwargs: "ready",
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_node_waits_for_runtime_start",
+        lambda *args, **kwargs: False,
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_requires_explicit_runtime_start",
+        lambda *args, **kwargs: False,
+    )
+
+    class Store:
+        @staticmethod
+        def append_event(*args: object, **kwargs: object) -> dict[str, object]:
+            appended.update(kwargs)
+            return appended
+
+    _sync_host_stage_run_agent_after_graph(
+        engagement_id="eng-loop",
+        run_id="host-loop",
+        actor_id="embedded_agent_worker",
+        last_executed_node="l3_safe_validation",
+        active_model_config_store=SimpleNamespace(),
+        active_store=Store,
+    )
+
+    update = appended["payload"]["update"]  # type: ignore[index]
+    metadata = update["metadata"]
+    assert metadata["node_budget_recovery"] is True
+    assert metadata["node_budget_recovery_baseline_call_count"] == 6
+    assert metadata["host_stage_node_model_call_count"]["l3_safe_validation"] == 6
+    assert metadata["host_stage_node_uncached_tokens"]["l3_safe_validation"] == 50_000
+
+
 def test_explicit_start_re_arms_completed_run_agent(monkeypatch) -> None:
     run_agent = SimpleNamespace(
         task_id="run-agent-1",
