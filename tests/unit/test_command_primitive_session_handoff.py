@@ -66,6 +66,14 @@ def test_final_contract_segments_cannot_execute_tools() -> None:
     }
     assert runtime._final_contract_tool_forbidden() is False
 
+    runtime.task = {
+        "metadata": {
+            "tool_budget_exhausted_force_final": True,
+            "node_budget_recovery": True,
+        }
+    }
+    assert runtime._final_contract_tool_forbidden() is False
+
 
 def test_proof_identity_retry_names_the_exact_missing_fields() -> None:
     class Config:

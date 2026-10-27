@@ -4325,6 +4325,8 @@ class _TaskToolRuntime(
         """Whether this claim is contract-only and must not execute tools."""
 
         metadata = self.task.get("metadata") if isinstance(self.task.get("metadata"), dict) else {}
+        if bool(metadata.get("node_budget_recovery")) or bool(metadata.get("contract_repair_allow_tools")):
+            return False
         contract_only = bool(
             metadata.get("tool_budget_exhausted_force_final")
             or (

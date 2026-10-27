@@ -11218,6 +11218,12 @@ def _sync_host_stage_run_agent_after_graph(
         "requires_explicit_host_runtime_start": _host_stage_requires_explicit_runtime_start(state),
         "graph_run_id": run_agent.graph_run_id or state.graph_run_id,
         "checkpoint_id": str(state.metadata.get("latest_checkpoint") or ""),
+        # A graph re-arm is a new proof segment. The runner's force-final flag
+        # belongs to the exhausted segment only; if task metadata projection
+        # merges instead of replacing, leaving it set would suppress tools in
+        # the reopened node.
+        "tool_budget_exhausted_force_final": False,
+        "contract_repair_only": False,
         **input_evidence_context,
     }
     if not recovery_node and run_agent.metadata.get("node_budget_recovery") is True:
