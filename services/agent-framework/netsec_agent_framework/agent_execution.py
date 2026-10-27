@@ -1124,15 +1124,22 @@ def _runtime_max_tool_calls(worker_kind: str, *, context_plan: dict[str, Any]) -
 
 
 def _target_from_context(context_payload: dict[str, Any], *, target_asset_ids: list[str]) -> str:
+    candidates: list[tuple[int, int, str]] = []
     for key in ("target_assets", "selected_assets", "assets"):
-        for item in _list(context_payload.get(key)):
+        for asset_order, item in enumerate(_list(context_payload.get(key))):
             row = _dict(item)
             if target_asset_ids and str(row.get("asset_id") or "") not in set(target_asset_ids):
                 continue
             for field_name in ("url", "host", "domain", "ip", "value", "name"):
                 value = str(row.get(field_name) or "").strip()
                 if value:
-                    return value
+                    has_endpoint = "://" in value or (
+                        value.count(":") == 1 and value.rsplit(":", 1)[1].isdigit()
+                    )
+                    specificity = 0 if field_name == "url" else 1 if has_endpoint else 2
+                    candidates.append((specificity, asset_order, value))
+    if candidates:
+        return min(candidates)[2]
     host_run = _dict(context_payload.get("host_run"))
     handoff = _dict(host_run.get("handoff"))
     target = _dict(handoff.get("target"))

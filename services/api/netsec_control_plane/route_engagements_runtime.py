@@ -49,6 +49,7 @@ from .agent_runtime import (
 from .agent_conversations import (
     AgentRuntimeSessionArchiveResponse,
 )
+from .agent_interrupts import signal_agent_task_interrupt
 from .http_exchanges import exchange_from_envelope
 from .host_scheduler import assert_host_run_accepts_new_tasks
 from .mission_identity import (
@@ -889,6 +890,11 @@ def register_engagement_agent_runtime_routes(
             raise ContractViolation(f"unknown agent runtime task {task_id}")
         if task.status in {"completed", "cancelled"}:
             raise ContractViolation(f"task {task_id} is already terminal: {task.status}")
+        signal_agent_task_interrupt(
+            engagement_id,
+            task_id,
+            reason=request.reason or "operator cancelled runtime task",
+        )
         cancelled_task = task_with_release(
             task,
             AgentRuntimeTaskReleaseRequest(
@@ -903,7 +909,29 @@ def register_engagement_agent_runtime_routes(
                 },
             ),
         )
-        event = active_store.append_event(
+        update_event = active_store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_updated",
+            actor=request.actor_id,
+            run_id=cancelled_task.host_run_id,
+            mission_id=cancelled_task.mission_id,
+            conversation_id=cancelled_task.conversation_id,
+            graph_run_id=cancelled_task.graph_run_id,
+            payload={
+                "task_id": task_id,
+                "update": {
+                    "status": "cancelled",
+                    "next_action": "task_cancelled",
+                    "blockers": ["task_cancelled"],
+                    "metadata": {
+                        **request.metadata,
+                        "cancelled_by_operator": True,
+                        "cancellation_reason": request.reason,
+                    },
+                },
+            },
+        )
+        active_store.append_event(
             engagement_id,
             event_type="agent_runtime.task_released",
             actor=request.actor_id,
@@ -922,7 +950,7 @@ def register_engagement_agent_runtime_routes(
         return AgentRuntimeMutationResponse(
             engagement_id=engagement_id,
             task=cancelled_task,
-            event=event,
+            event=update_event,
             snapshot=current_engagement_agent_runtime(engagement_id),
         )
     @app.post(

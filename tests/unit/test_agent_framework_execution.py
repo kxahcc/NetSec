@@ -6,13 +6,14 @@ import pytest
 
 pytestmark = pytest.mark.slow
 
-import sys
-from pathlib import Path
+import sys  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "agent-framework"))
 
 from netsec_agent_framework.agent_execution import (  # noqa: E402
     _compact_attack_channels,
+    _target_from_context,
     _tool_intents,
 )
 
@@ -54,6 +55,22 @@ def test_validation_node_requires_specialized_tools() -> None:
     ):
         assert tool_id in by_id, f"{tool_id} missing from intents"
         assert by_id[tool_id].required is True, f"{tool_id} should be required at validation nodes"
+
+
+def test_runtime_target_prefers_the_service_endpoint_over_a_bare_ip_asset() -> None:
+    context = {
+        "target_assets": [
+            {"asset_id": "asset-ip", "asset_type": "ip", "ip": "127.0.0.1"},
+            {"asset_id": "asset-service", "asset_type": "service", "value": "127.0.0.1:9100"},
+        ]
+    }
+
+    target = _target_from_context(
+        context,
+        target_asset_ids=["asset-ip", "asset-service"],
+    )
+
+    assert target == "127.0.0.1:9100"
 
 
 def test_attack_channel_context_is_bounded_and_compact() -> None:

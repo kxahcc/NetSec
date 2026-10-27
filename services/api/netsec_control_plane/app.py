@@ -9762,7 +9762,13 @@ def _cancel_superseded_stage1_tasks(
     """
 
     enrichment_kinds = frozenset(
-        {"safe_validation", "knowledge_retriever", "skill_loader", "attack_correlator"}
+        {
+            "web_surface",
+            "safe_validation",
+            "knowledge_retriever",
+            "skill_loader",
+            "attack_correlator",
+        }
     )
     cancelled: list[str] = []
     try:

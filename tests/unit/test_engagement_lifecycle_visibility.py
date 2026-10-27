@@ -133,3 +133,58 @@ def test_cancelling_a_project_retires_its_runtime_tasks_and_rejects_claims() -> 
     )
     assert claim.status_code == 400
     assert "engagement_cancelled" in claim.json()["detail"]
+
+
+def test_cancelling_one_runtime_task_is_durable_and_cannot_be_claimed() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    engagement_id = "eng-task-cancel-durable-1"
+    assert (
+        client.post(
+            "/engagements",
+            json={"engagement_id": engagement_id, "root_domains": ["example.test"]},
+        ).status_code
+        == 200
+    )
+    created = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "title": "cancelled lane stays cancelled",
+            "objective": "verify task cancellation survives projection rebuild",
+            "priority": 80,
+            "actor_id": "operator",
+        },
+    )
+    assert created.status_code == 200, created.text
+    task_id = created.json()["task"]["task_id"]
+
+    cancelled = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:cancel",
+        json={"actor_id": "operator", "reason": "superseded by direct Host"},
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["task"]["status"] == "cancelled"
+
+    events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
+    update = next(
+        event
+        for event in events
+        if event["event_type"] == "agent_runtime.task_updated"
+        and event["payload"]["task_id"] == task_id
+        and event["payload"]["update"]["status"] == "cancelled"
+    )
+    assert update["payload"]["update"]["blockers"] == ["task_cancelled"]
+
+    claim = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks:claim-next",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "worker_kind": "web_surface",
+            "holder_id": "worker-a",
+            "worker_id": "worker-a",
+        },
+    )
+    assert claim.status_code == 200
+    assert claim.json()["claimed"] is False

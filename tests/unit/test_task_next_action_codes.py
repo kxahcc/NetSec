@@ -68,6 +68,23 @@ def test_a_superseded_enrichment_lane_records_a_code(monkeypatch) -> None:
     }
 
 
+def test_a_superseded_web_surface_lane_records_a_code(monkeypatch) -> None:
+    store = _Store()
+    task = _task(worker_kind="web_surface")
+    monkeypatch.setattr(
+        control_plane_app,
+        "current_engagement_agent_runtime",
+        lambda *args, **kwargs: SimpleNamespace(tasks=(task,)),
+    )
+
+    cancelled = control_plane_app._cancel_superseded_stage1_tasks(
+        "eng-test", active_model_config_store=None, active_store=store
+    )
+
+    assert cancelled == ("task-1",)
+    assert store.events[0]["payload"]["update"]["next_action"] == "superseded_by_stage2_before_claim"
+
+
 def test_a_cancelled_host_mission_records_a_code(monkeypatch) -> None:
     store = _Store()
     monkeypatch.setattr(
