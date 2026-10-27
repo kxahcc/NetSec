@@ -70,11 +70,25 @@ def test_attack_channel_context_is_bounded_and_compact() -> None:
         }
         for index in range(20)
     )
+    channels = (
+        {
+            **channels[0],
+            "severity_signal": "info",
+            "source": "observed_surface",
+        },
+        {
+            **channels[1],
+            "severity_signal": "high",
+            "source": "stage1_handoff",
+        },
+        *channels[2:],
+    )
 
     compact = _compact_attack_channels(channels)
 
     assert len(compact) == 16
-    assert compact[0]["evidence_refs"] == ["ev-0-a", "ev-0-b"]
+    assert compact[0]["channel_id"] == "channel-1"
+    assert compact[0]["evidence_refs"] == ["ev-1-a", "ev-1-b"]
     assert "verbose_stage1_metadata" not in compact[0]
 
 

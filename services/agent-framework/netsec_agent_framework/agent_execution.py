@@ -1491,8 +1491,21 @@ def _compact_attack_channels(
     remain available through evidence refs and resource_read.
     """
 
+    severity_rank = {"critical": 0, "high": 0, "medium": 1, "unknown": 2, "info": 3}
+    source_rank = {"stage1_handoff": 0, "l2_work_order": 0, "l3_candidate": 1, "observed_surface": 2}
+    ordered = tuple(
+        sorted(
+            channels,
+            key=lambda channel: (
+                severity_rank.get(str(channel.get("severity_signal") or "").lower(), 2),
+                source_rank.get(str(channel.get("source") or "").lower(), 1),
+                str(channel.get("channel_id") or channel.get("finding_id") or ""),
+            ),
+        )
+    )
+
     rows: list[dict[str, Any]] = []
-    for channel in channels[:limit]:
+    for channel in ordered[:limit]:
         if not isinstance(channel, Mapping):
             continue
         row = {
@@ -1542,7 +1555,12 @@ def _context_refs(
     proof_candidates = task_metadata.get("proof_candidates")
     if isinstance(proof_candidates, list) and proof_candidates:
         extra_context["proof_candidates"] = [
-            dict(item) for item in proof_candidates[:16] if isinstance(item, dict)
+            dict(item) for item in proof_candidates[:8] if isinstance(item, dict)
+        ]
+    judgement_queue = task_metadata.get("judgement_queue")
+    if isinstance(judgement_queue, list) and judgement_queue:
+        extra_context["judgement_queue"] = [
+            dict(item) for item in judgement_queue[:48] if isinstance(item, dict)
         ]
     state_ref_fields = _host_node_state_ref_fields(node_id)
     all_state_refs = {

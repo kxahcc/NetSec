@@ -1428,6 +1428,7 @@ def _node_output_contract_node_variant(
             else {}
         )
         proof_candidates = extra_context.get("proof_candidates")
+        judgement_queue = extra_context.get("judgement_queue")
         # The Host judge runs on the persistent Run Agent (worker_kind
         # ``host_pentest``), so the ``evidence_judge`` worker variant never
         # applied to it: the node had **no output contract at all**.  Measured
@@ -1448,6 +1449,11 @@ def _node_output_contract_node_variant(
             **(
                 {"proof_candidates": [dict(item) for item in proof_candidates[:8] if isinstance(item, dict)]}
                 if isinstance(proof_candidates, list) and proof_candidates
+                else {}
+            ),
+            **(
+                {"judgement_queue": [dict(item) for item in judgement_queue[:48] if isinstance(item, dict)]}
+                if isinstance(judgement_queue, list) and judgement_queue
                 else {}
             ),
             "evidence_echo_rule": JUDGE_ECHO_RULE,
@@ -1491,6 +1497,17 @@ def _node_output_contract_node_variant(
                         },
                     }
                 ],
+                "judgement_queue": [
+                    {
+                        "channel_id": "copy this exact id",
+                        "category": "the class to judge",
+                        "endpoint": "target endpoint",
+                        "parameter": "parameter or empty string",
+                        "method": "HTTP method",
+                        "evidence_refs": ["target-bound evidence ids already read, when present"],
+                        "proof_ref": "proof ref when this row came from L4/L5",
+                    }
+                ],
                 "channel_verdicts": [
                     {
                         "channel": "same channel id ('<id>|<class>' is accepted; the first segment is the id)",
@@ -1529,16 +1546,16 @@ def _node_output_contract_node_variant(
             ),
             **(
                 {
-                    "proof_candidate_boundary": (
-                        "For every proof_candidates row, emit one evidence_judgement. Copy channel_id "
-                        "verbatim as the claim identity, copy one exact evidence_ref from that row, "
-                        "state the vulnerability class, choose accepted/needs_evidence/refuted/"
-                        "inconclusive, and provide self_review. Use the same channel_id for every "
-                        "evidence level of the same vulnerability. "
-                        "A proof row without an exact evidence_ref or class is needs_evidence, not accepted."
+                    "judgement_queue_boundary": (
+                        "For every judgement_queue row, emit one evidence_judgement. Copy channel_id "
+                        "verbatim as the claim identity, state the vulnerability class, choose "
+                        "accepted/needs_evidence/refuted/inconclusive, and provide self_review. "
+                        "Rows with an evidence_ref must cite one exact id; rows without evidence are "
+                        "needs_evidence, never accepted. Use the same channel_id for every evidence "
+                        "level of the same vulnerability. Do not omit channel, observation, or proof rows."
                     )
                 }
-                if isinstance(proof_candidates, list) and proof_candidates
+                if isinstance(judgement_queue, list) and judgement_queue
                 else {}
             ),
         }
@@ -5961,6 +5978,59 @@ def _normalize_node_contract(
             state.blocker = state.blocker or "host_judge_emitted_no_judgement"
         else:
             _apply_judgement_count_contract(state, parsed, judge_rows)
+            context_refs = envelope.get("context_refs") if isinstance(envelope.get("context_refs"), dict) else {}
+            extra_context = (
+                context_refs.get("extra_context")
+                if isinstance(context_refs.get("extra_context"), dict)
+                else {}
+            )
+            judgement_queue = extra_context.get("judgement_queue")
+            expected_channel_ids = {
+                str(row.get("channel_id") or "").strip()
+                for row in (
+                    judgement_queue
+                    if isinstance(judgement_queue, list)
+                    else ()
+                )
+                if isinstance(row, dict) and str(row.get("channel_id") or "").strip()
+            }
+            actual_channel_ids = {
+                channel_id
+                for channel_id in (
+                    judge_decision_channel_id(row)
+                    for row in judge_rows
+                    if isinstance(row, dict)
+                )
+                if channel_id
+            }
+            missing_channel_ids = sorted(expected_channel_ids - actual_channel_ids)
+            if missing_channel_ids:
+                state.status = "deferred"
+                state.summary = _localized(
+                    envelope,
+                    f"Host Evidence Judge 未覆盖 judgement_queue 中的 {len(missing_channel_ids)} 条待判通道。",
+                    f"Host Evidence Judge left {len(missing_channel_ids)} judgement_queue row(s) without a verdict.",
+                )
+                state.next_action = _localized(
+                    envelope,
+                    "请为每条缺失的 channel_id 输出 accepted/needs_evidence/refuted/inconclusive；没有证据时写 needs_evidence，不要省略。",
+                    "Emit accepted/needs_evidence/refuted/inconclusive for every missing channel_id; use needs_evidence when evidence is absent, never omit the row.",
+                )
+                state.failure_attribution = {
+                    **state.failure_attribution,
+                    "category": "structured_output_invalid",
+                    "blockers": _dedupe_strings(
+                        (
+                            *_strings(state.failure_attribution.get("blockers")),
+                            "judge_judgement_queue_coverage_incomplete",
+                        )
+                    ),
+                    "missing_judgement_channel_ids": missing_channel_ids[:24],
+                }
+                state.repair_actions = list(
+                    _dedupe_strings((*state.repair_actions, "emit_one_judgement_for_every_queue_row"))
+                )
+                state.blocker = state.blocker or "judge_judgement_queue_coverage_incomplete"
             # a row that names its channel/evidence but leaves the class empty is
             # a *recoverable* contract gap.  r21's judge wrote accepted rows with no
             # class and the only consequence was that the row was not promoted --

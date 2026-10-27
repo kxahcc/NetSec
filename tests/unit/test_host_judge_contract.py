@@ -69,6 +69,100 @@ def test_the_judge_is_told_to_open_what_it_cites() -> None:
     assert "opened in this task" in text
 
 
+def test_the_judge_receives_one_row_per_pending_channel() -> None:
+    queue = [
+        {
+            "channel_id": "obligation:web:input:http://target.test/search:id:get:query:sqli",
+            "category": "sqli",
+            "endpoint": "http://target.test/search",
+            "parameter": "id",
+            "method": "GET",
+            "evidence_refs": ["ev_1"],
+            "proof_ref": "l4_control:sqli",
+        },
+        {
+            "channel_id": "obligation:web:endpoint:http://target.test/upload::post::upload",
+            "category": "upload",
+            "endpoint": "http://target.test/upload",
+            "parameter": "",
+            "method": "POST",
+            "evidence_refs": [],
+            "proof_ref": "",
+        },
+    ]
+    contract = _node_output_contract(
+        envelope={
+            "agent_role": "host_pentest",
+            "node_id": "host_evidence_judge",
+            "context_refs": {"extra_context": {"judgement_queue": queue}},
+        },
+        task={
+            "task_id": "t-judge",
+            "worker_kind": "host_pentest",
+            "metadata": {"host_stage_node": "host_evidence_judge"},
+        },
+    )
+
+    assert contract["judgement_queue"] == queue
+    assert "judgement_queue" in contract["accepted_shapes"]
+    boundary = str(contract.get("judgement_queue_boundary") or "")
+    assert "For every judgement_queue row" in boundary
+    assert "Copy channel_id verbatim" in boundary
+    assert "never accepted" in boundary
+
+
+def test_missing_judgement_queue_rows_are_a_contract_retry() -> None:
+    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+
+    queue = [
+        {"channel_id": "channel-1", "category": "sqli"},
+        {"channel_id": "channel-2", "category": "xss"},
+    ]
+    normalized = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "judged one row",
+            "next_action": "continue",
+            "evidence_judgements": [
+                {
+                    "channel_id": "channel-1",
+                    "class": "sqli",
+                    "status": "needs_evidence",
+                    "evidence": [],
+                    "reason": "No target-bound evidence was opened.",
+                }
+            ],
+            "judgement_counts": {
+                "accepted": 0,
+                "needs_evidence": 1,
+                "rejected": 0,
+                "downgraded": 0,
+                "refuted": 0,
+                "inconclusive": 0,
+                "other": 0,
+                "total": 1,
+            },
+        },
+        message={"role": "assistant", "content": "judged"},
+        envelope={
+            "agent_role": "host_pentest",
+            "node_id": "host_evidence_judge",
+            "response_language": "en-US",
+            "context_refs": {"extra_context": {"judgement_queue": queue}},
+        },
+        task={
+            "task_id": "t-judge",
+            "worker_kind": "host_pentest",
+            "metadata": {"host_stage_node": "host_evidence_judge"},
+        },
+    )
+
+    assert normalized["status"] == "deferred"
+    assert normalized["blocker"] == "judge_judgement_queue_coverage_incomplete"
+    assert normalized["failure_attribution"]["missing_judgement_channel_ids"] == ["channel-2"]
+    assert "emit_one_judgement_for_every_queue_row" in normalized["repair_actions"]
+
+
 def test_both_judge_variants_receive_the_acceptance_policy() -> None:
     for contract in (
         _contract("host_evidence_judge"),

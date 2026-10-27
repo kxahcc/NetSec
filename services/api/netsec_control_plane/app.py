@@ -8870,28 +8870,73 @@ def _host_stage_agent_execution_envelope(
         proof_rows = _host_validation_findings(
             tuple(active_store.list_events(state.engagement_id))
         )
-        proof_candidates = [
-            {
-                "proof_ref": str((row.get("proof_refs") or [""])[0] or ""),
-                "channel_id": str(row.get("finding_id") or row.get("channel_ref") or ""),
-                "candidate_ref": str(row.get("candidate_ref") or ""),
-                "category": str(row.get("category") or ""),
-                "endpoint": str(row.get("target") or ""),
-                "parameter": str(row.get("param") or ""),
-                "method": str(row.get("method") or ""),
-                "channel": str(row.get("channel") or ""),
-                "evidence_refs": list(row.get("evidence_refs") or ())[:12],
-                "summary": str(row.get("summary") or "")[:600],
-            }
-            for row in proof_rows
-            if row.get("proof_refs") and row.get("evidence_refs")
-        ]
-        if proof_candidates:
-            task_metadata["proof_candidates"] = proof_candidates[:8]
+        judgement_queue: list[dict[str, Any]] = []
+        seen_queue_ids: set[str] = set()
+
+        def _queue_row(
+            *,
+            channel_id: str,
+            category: str,
+            endpoint: str,
+            parameter: str,
+            method: str,
+            evidence_refs: list[str],
+            summary: str,
+            source: str,
+            candidate_ref: str = "",
+            proof_ref: str = "",
+        ) -> None:
+            key = channel_id or proof_ref or candidate_ref
+            if not key or key in seen_queue_ids:
+                return
+            seen_queue_ids.add(key)
+            judgement_queue.append(
+                {
+                    "channel_id": key,
+                    "candidate_ref": candidate_ref,
+                    "category": category,
+                    "endpoint": endpoint,
+                    "parameter": parameter,
+                    "method": method,
+                    "evidence_refs": evidence_refs[:4],
+                    "proof_ref": proof_ref,
+                    "summary": summary[:240],
+                    "source": source,
+                }
+            )
+
+        for row in proof_rows:
+            _queue_row(
+                channel_id=str(row.get("finding_id") or row.get("channel_ref") or ""),
+                candidate_ref=str(row.get("candidate_ref") or ""),
+                category=str(row.get("category") or ""),
+                endpoint=str(row.get("target") or ""),
+                parameter=str(row.get("param") or ""),
+                method=str(row.get("method") or ""),
+                evidence_refs=[str(item) for item in (row.get("evidence_refs") or ()) if str(item).strip()],
+                summary=str(row.get("summary") or ""),
+                source="proof",
+                proof_ref=str((row.get("proof_refs") or [""])[0] or ""),
+            )
+        for channel in state.attack_channels:
+            _queue_row(
+                channel_id=str(channel.get("channel_id") or channel.get("finding_id") or ""),
+                category=str(channel.get("category") or ""),
+                endpoint=str(channel.get("url") or ""),
+                parameter=str(channel.get("param") or ""),
+                method=str(channel.get("method") or ""),
+                evidence_refs=[],
+                summary=str(channel.get("title") or ""),
+                source=str(channel.get("source") or "channel"),
+            )
+        if judgement_queue:
+            task_metadata["judgement_queue"] = judgement_queue[:48]
+            task_metadata["judgement_queue_omitted_count"] = max(0, len(judgement_queue) - 48)
+        if judgement_queue:
             proof_evidence_ids = tuple(
                 dict.fromkeys(
                     evidence_id
-                    for row in proof_candidates
+                    for row in judgement_queue[:48]
                     for evidence_id in row["evidence_refs"]
                     if str(evidence_id).strip()
                 )
