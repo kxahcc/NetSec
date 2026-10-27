@@ -4042,12 +4042,17 @@ def _row_structurally_finished(row: dict[str, Any]) -> bool:
     running = safe_int(metrics.get("running_host_run_count"), default=0)
     prepared = safe_int(metrics.get("prepared_host_run_count"), default=0)
     completed = safe_int(metrics.get("completed_host_run_count"), default=0)
+    failed = safe_int(metrics.get("failed_host_run_count"), default=0)
+    cancelled = safe_int(metrics.get("cancelled_host_run_count"), default=0)
     if running:
         return False
     if str(metrics.get("latest_graph_run_status") or "").strip() == "completed":
         return True
     if host_run_count <= 0:
         return False
+    terminal_host_runs = completed + failed + cancelled
+    if terminal_host_runs == host_run_count:
+        return True
     return phase == "host_run_review" and prepared == 0 and completed == host_run_count
 
 

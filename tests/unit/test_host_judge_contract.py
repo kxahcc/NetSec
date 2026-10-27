@@ -107,6 +107,8 @@ def test_the_judge_receives_one_row_per_pending_channel() -> None:
     assert "judgement_queue" in contract["accepted_shapes"]
     boundary = str(contract.get("judgement_queue_boundary") or "")
     assert "For every judgement_queue row" in boundary
+    assert "judgement_queue_channel_ids" in contract
+    assert "judgement_id and claim are not channel identities" in boundary
     assert "Copy channel_id verbatim" in boundary
     assert "never accepted" in boundary
 

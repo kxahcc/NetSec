@@ -139,6 +139,23 @@ def test_explicit_recovery_keeps_engagement_structurally_open() -> None:
     assert _row_structurally_finished(row) is False
 
 
+def test_terminal_host_runs_finish_the_engagement_even_if_projection_phase_lags() -> None:
+    row = {
+        "current_phase": "web_attack_channel_review",
+        "metrics": {
+            "host_run_count": 2,
+            "running_host_run_count": 0,
+            "prepared_host_run_count": 0,
+            "completed_host_run_count": 1,
+            "failed_host_run_count": 1,
+            "cancelled_host_run_count": 0,
+            "explicit_node_recovery": False,
+        },
+    }
+
+    assert _row_structurally_finished(row) is True
+
+
 def test_explicit_recovery_rows_preempt_maintenance_rows() -> None:
     maintenance = {
         "engagement_id": "eng-old",

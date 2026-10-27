@@ -1592,6 +1592,11 @@ def _node_output_contract_node_variant(
             ),
             **(
                 {
+                    "judgement_queue_channel_ids": [
+                        str(row.get("channel_id") or "")
+                        for row in judgement_queue
+                        if isinstance(row, dict) and str(row.get("channel_id") or "").strip()
+                    ],
                     "judgement_queue_boundary": (
                         "For every judgement_queue row, emit one evidence_judgement. Copy channel_id "
                         "verbatim as the claim identity, state the vulnerability class, choose "
@@ -1599,6 +1604,8 @@ def _node_output_contract_node_variant(
                         "Rows with an evidence_ref must cite one exact id; rows without evidence are "
                         "needs_evidence, never accepted. Use the same channel_id for every evidence "
                         "level of the same vulnerability. Do not omit channel, observation, or proof rows."
+                        " Emit the rows in the same order as judgement_queue_channel_ids; "
+                        "judgement_id and claim are not channel identities."
                     )
                 }
                 if isinstance(judgement_queue, list) and judgement_queue
@@ -1650,6 +1657,12 @@ def _node_output_contract_node_variant(
                 "authentication/session/CSRF, and access control. Emit a work order for every class with an "
                 "observable input or surface; for a class with no observable surface, record an explicit "
                 "no-surface reason instead of silently omitting it."
+            ),
+            "work_order_budget_boundary": (
+                "One work order covers all alias ids for the same endpoint/class/method/parameter; do not "
+                "create parallel orders for obligation aliases. Emit at most 8 semantically distinct, "
+                "high-priority work orders. Park lower-priority distinct work in repair_actions instead of "
+                "expanding this node's proof loop."
             ),
         "no_channel_guidance": (
             None
@@ -4493,25 +4506,37 @@ def _l3_coverage_problems(
     problems: list[str] = []
     context_refs = envelope.get("context_refs") if isinstance(envelope.get("context_refs"), dict) else {}
     state_refs = context_refs.get("state_refs") if isinstance(context_refs.get("state_refs"), dict) else {}
-    for work_order_ref in _strings(state_refs.get("work_order_refs")):
-        normalized = work_order_ref.strip().lower()
-        if not normalized or normalized in row_coverage_keys:
-            continue
-        if normalized in {str(item).lower() for item in refuted}:
-            continue
-        if normalized in verdict_keys or normalized in judgement_coverage_keys:
-            continue
-        if normalized in downgrade_blob:
-            continue
-        problems.append(normalized)
     if not channels:
+        for work_order_ref in _strings(state_refs.get("work_order_refs")):
+            normalized = work_order_ref.strip().lower()
+            if not normalized or normalized in row_coverage_keys:
+                continue
+            if normalized in {str(item).lower() for item in refuted}:
+                continue
+            if normalized in verdict_keys or normalized in judgement_coverage_keys:
+                continue
+            if normalized in downgrade_blob:
+                continue
+            problems.append(normalized)
         return problems
+    seen_semantic_channels: set[str] = set()
     for ch in channels:
         channel_id = str(ch.get("channel_id") or "").strip().lower()
         fid = str(ch.get("finding_id") or "").strip().lower()
         category = str(ch.get("category") or "").strip().lower()
         title = str(ch.get("title") or "").strip().lower()
         url = str(ch.get("url") or "").strip().lower()
+        semantic_channel = "|".join(
+            (
+                url,
+                category,
+                str(ch.get("method") or "").strip().lower(),
+                str(ch.get("param") or ch.get("parameter") or "").strip().lower(),
+            )
+        )
+        if semantic_channel in seen_semantic_channels:
+            continue
+        seen_semantic_channels.add(semantic_channel)
         legacy_composite = f"{fid}|{category}" if fid and category else ""
         identity_values = {
             value
