@@ -141,6 +141,30 @@ def test_knowledge_registry_loads_sources_and_searches_context(tmp_path: Path) -
     assert response.hits[0].citation.ttl_state == "not_applicable"
 
 
+def test_knowledge_registry_list_sources_does_not_chunk_documents(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    write_knowledge_file(
+        tmp_path / "metadata-only.md",
+        source_id="metadata-only-test",
+        source_type="builtin",
+        trust_level="builtin_reviewed",
+        title="Metadata Only",
+        summary="Source listing must not chunk the body.",
+        body="# Metadata Only\n\n" + ("detail\n" * 20_000),
+    )
+    registry_module = importlib.import_module("netsec_knowledge_service.registry")
+
+    def chunking_must_not_run(*args: object, **kwargs: object) -> None:
+        raise AssertionError("list_sources must load metadata without chunking")
+
+    monkeypatch.setattr(registry_module, "_chunks_for_source", chunking_must_not_run)
+    sources = KnowledgeRegistry(tmp_path).list_sources()
+
+    assert [source.source_id for source in sources] == ["metadata-only-test"]
+
+
 def test_knowledge_registry_keeps_untrusted_web_sources_visible_but_separate(tmp_path: Path) -> None:
     write_knowledge_file(
         tmp_path / "web-note.md",

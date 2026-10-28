@@ -1844,13 +1844,16 @@ def _run_claimed_task_impl(
     if claim_host_node:
         per_claim_turn_cap = _host_stage_turn_cap(claim_host_node, per_claim_turn_cap)
     per_claim_turn_cap = _recovery_claim_turn_cap(task_metadata, per_claim_turn_cap)
-    if str(task_metadata.get("source") or "") == "coverage_fanout":
+    is_coverage_fanout = _is_coverage_fanout_task(task_metadata)
+    if is_coverage_fanout:
         # Coverage-fanout validators are scoped to exactly one channel and must
-        # batch their probes in one turn and emit a verdict in the next. A
-        # larger per-claim cap is the token sink observed on the lab: each
-        # extra round re-sends the growing transcript and collapses the prefix
-        # cache hit rate.
-        per_claim_turn_cap = min(per_claim_turn_cap, 3)
+        # batch independent probes, but a stateful channel (login -> read form ->
+        # mutate -> read back) still needs a bounded multi-step chain.  Three
+        # turns forced CSRF to a contract-only segment before it could execute
+        # the chain; ten allowed the model to wander through wrapper artifacts.
+        # Six is the bounded middle: enough for a stateful chain, low enough to
+        # prevent a single validator from starving its siblings.
+        per_claim_turn_cap = _coverage_fanout_turn_cap(per_claim_turn_cap)
     repair_turns = 0
     if repair_only_claim:
         if bool(task_metadata.get("contract_repair_allow_tools")):
@@ -7025,6 +7028,21 @@ _UNREAD_CITATION_BLOCKER = "evidence_not_read:"
 _IDENTICAL_SUCCESS_TURNS_BEFORE_NO_PROGRESS = 2
 
 
+def _is_coverage_fanout_task(task_metadata: dict[str, Any]) -> bool:
+    """Whether a validator was spawned by deterministic coverage fan-out."""
+
+    return (
+        str(task_metadata.get("source") or "") == "coverage_fanout"
+        or str(task_metadata.get("spawn_reason") or "") == "coverage_fanout"
+    )
+
+
+def _coverage_fanout_turn_cap(default_cap: int) -> int:
+    """Bounded cap that still admits a stateful request chain."""
+
+    return min(default_cap, 6)
+
+
 def _contract_retry_plan(
     normalized: dict[str, Any],
     task_metadata: dict[str, Any],
@@ -7067,11 +7085,8 @@ def _contract_retry_plan(
     # retry is enough to emit a verdict from the already-collected probe, and a
     # larger retry budget turns them into the token/re-lease sink that starves
     # sibling validators.  General workers keep the platform-wide retry budget.
-    max_contract_retries = (
-        1
-        if str(task_metadata.get("source") or "") == "coverage_fanout"
-        else MAX_CONTRACT_AUTO_RETRIES
-    )
+    is_coverage_fanout = _is_coverage_fanout_task(task_metadata)
+    max_contract_retries = 1 if is_coverage_fanout else MAX_CONTRACT_AUTO_RETRIES
     coverage_channels = tuple(
         _strings(failure_attribution.get("unverdict_channels"))[:10]
     )
@@ -7200,7 +7215,26 @@ def _contract_retry_plan(
     # mode disables tools, so the model can never produce the missing proof
     # and the node closes unresolved. Pure shape/format failures can stay
     # repair-only (the model already has the observations).
-    needs_evidence = any(
+    normalized_metadata = (
+        normalized.get("metadata")
+        if isinstance(normalized.get("metadata"), dict)
+        else {}
+    )
+    recorded_evidence_ids = _strings(
+        (
+            *normalized.get("evidence_ref_ids", ()),
+            *normalized.get("observation_evidence_ref_ids", ()),
+            *normalized_metadata.get("evidence_ref_ids", ()),
+            *normalized_metadata.get("observation_evidence_ref_ids", ()),
+            *task_metadata.get("evidence_ref_ids", ()),
+            *task_metadata.get("observation_evidence_ref_ids", ()),
+        )
+    )
+    safe_validation_without_evidence = (
+        str(envelope.get("worker_kind") or "") == "safe_validation"
+        and not recorded_evidence_ids
+    )
+    needs_evidence = safe_validation_without_evidence or any(
         marker in missing_hint
         for marker in (
             "verdicts",

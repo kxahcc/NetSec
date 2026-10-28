@@ -167,6 +167,29 @@ def test_host_node_budget_blocks_before_the_next_model_call() -> None:
     )
 
 
+def test_command_primitive_gets_room_for_a_stateful_proof_chain() -> None:
+    """Six productive calls forced r24 into contract-only before proof."""
+
+    task = {
+        "metadata": {
+            "host_stage_run_agent": True,
+            "host_stage_node": "command_primitive_verification",
+            "host_stage_node_model_call_count": {
+                "command_primitive_verification": 6
+            },
+        }
+    }
+    assert _run_agent_budget_blocker(task, PROVIDER) == ""
+
+    task["metadata"]["host_stage_node_model_call_count"] = {
+        "command_primitive_verification": 12
+    }
+    assert (
+        _run_agent_budget_blocker(task, PROVIDER)
+        == "host_stage_node_model_call_budget_exhausted"
+    )
+
+
 def test_node_budget_final_segment_is_allowed_once() -> None:
     task = {
         "metadata": {

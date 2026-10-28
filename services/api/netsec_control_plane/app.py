@@ -251,6 +251,7 @@ from .mission_identity import (
 )
 from .missions import (
     ActionRequestDecisionRequest,
+    MissionListResponse,
     build_mission_control_projection,
 )
 from .stage_labels import stage_title
@@ -24103,6 +24104,35 @@ def create_app(
         # cache is single-flight per label, so the first request shares the same
         # build instead of racing a duplicate filesystem scan.
         def _warm_expensive_projections() -> None:
+            # The global mission list is the Task Center's first paint.  Its
+            # cold build fans out over every historical engagement (measured
+            # 13.8s on this deployment), while cached reads are single-digit
+            # milliseconds.  Warm it after the port opens, not before yield, so
+            # health remains responsive and the console does not pay the cold
+            # build on its first request.
+            try:
+                records = active_store.list_engagements()
+                groups = engagement_fanout_map(
+                    lambda record: _visible_mission_list(record.engagement_id, runtime=runtime),
+                    records,
+                )
+                missions = tuple(
+                    mission for group in groups for mission in group
+                )
+                missions_view_cache.set(
+                    "missions:system",
+                    MissionListResponse(
+                        missions=tuple(
+                            sorted(
+                                missions,
+                                key=lambda item: (item.updated_at, item.created_at),
+                                reverse=True,
+                            )
+                        )
+                    ),
+                )
+            except Exception:  # noqa: BLE001 - warm-up must never be fatal
+                pass
             status_warmer = getattr(app.state, "system_status_warm", None)
             if callable(status_warmer):
                 try:

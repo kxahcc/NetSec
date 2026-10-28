@@ -8792,6 +8792,13 @@ def spawn_subagent_fanout(
         obligation_ledger = None
     spawned = 0
     for request in requests:
+        session_context = _subagent_session_context(stage_state)
+        if session_context:
+            spawn_parent_context = dict(
+                (request.get("metadata") or {}).get("parent_context") or {}
+            )
+            spawn_parent_context["session_context"] = session_context
+            request["metadata"]["parent_context"] = spawn_parent_context
         profile_id = str(request.get("profile") or "")
         profile = _subagent_profile_registry().get(profile_id) if profile_id else None
         role = str(request.get("agent_role") or "subagent")
@@ -8900,6 +8907,33 @@ def spawn_subagent_fanout(
         )
         spawned += 1
     return spawned
+
+
+def _subagent_session_context(stage_state: Any) -> dict[str, Any]:
+    """Describe an existing target session without leaking cookie bytes."""
+
+    credential_refs = tuple(
+        str(item)
+        for item in (getattr(stage_state, "credential_accepted_refs", ()) or ())
+        if str(item).strip()
+    )
+    authenticated_refs = tuple(
+        str(item)
+        for item in (getattr(stage_state, "authenticated_surface_refs", ()) or ())
+        if str(item).strip()
+    )
+    if not credential_refs and not authenticated_refs:
+        return {}
+    return {
+        "credential_accepted_refs": credential_refs,
+        "authenticated_surface_refs": authenticated_refs,
+        "policy": (
+            "A recorded authenticated session exists. Use curl_http_probe, "
+            "sqlmap_safe_probe, or browser_verify for target requests; the runtime "
+            "attaches the newest recorded browser session automatically. Do not "
+            "reconstruct login/cookies with resource_read or kali_bash_exec."
+        ),
+    }
 
 
 def _observed_path_module(low_path: str) -> tuple[str, str] | None:

@@ -32,6 +32,8 @@ from .retrieval import (
 # mtime + size; the cache auto-invalidates when a file is rewritten.
 _LOAD_CACHE: dict[tuple[str, int, int], tuple[KnowledgeSource, tuple[KnowledgeChunk, ...]]] = {}
 _LOAD_CACHE_LIMIT = 512
+_SOURCE_CACHE: dict[tuple[str, int, int], KnowledgeSource] = {}
+_SOURCE_CACHE_LIMIT = 4096
 
 # Directories that hold archives, object storage and staging copies rather
 # than current sources.  Shared by the document walk and its change signature
@@ -70,13 +72,29 @@ class KnowledgeRegistry:
     ) -> tuple[KnowledgeSource, ...]:
         loaded = []
         now = _utc_now()
-        for source, _ in self.iter_documents():
+        for source in self.iter_source_metadata():
             if source.status not in statuses:
                 continue
             if not include_expired and source.ttl_state(as_of=now) == "expired":
                 continue
             loaded.append(source)
         return tuple(sorted(loaded, key=lambda item: (item.source_type.value, item.source_id, item.version)))
+
+    def iter_source_metadata(self) -> tuple[KnowledgeSource, ...]:
+        """Load only source metadata, without chunking every document body."""
+
+        loaded: list[KnowledgeSource] = []
+        seen_source_ids: set[str] = set()
+        for path in self.iter_document_paths():
+            try:
+                source = load_knowledge_source(path)
+            except (FileNotFoundError, OSError, ValueError):
+                continue
+            if source.source_id in seen_source_ids:
+                continue
+            loaded.append(source)
+            seen_source_ids.add(source.source_id)
+        return tuple(loaded)
 
     def search(self, query: KnowledgeQuery) -> KnowledgeSearchResponse:
         documents: list[KnowledgeSearchDocument] = []
@@ -201,6 +219,36 @@ def load_knowledge_file(path: str | Path) -> tuple[KnowledgeSource, tuple[Knowle
             _LOAD_CACHE.clear()
         _LOAD_CACHE[cache_key] = result
     return result
+
+
+def load_knowledge_source(path: str | Path) -> KnowledgeSource:
+    """Load frontmatter/source metadata without the cost of body chunking."""
+
+    knowledge_path = Path(path)
+    try:
+        file_stat = knowledge_path.stat()
+        cache_key = (str(knowledge_path), file_stat.st_mtime_ns, file_stat.st_size)
+    except OSError:
+        cache_key = None
+    if cache_key is not None:
+        cached = _SOURCE_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+    source, _body = _knowledge_source_from_text(knowledge_path, knowledge_path.read_text(encoding="utf-8"))
+    if cache_key is not None:
+        if len(_SOURCE_CACHE) >= _SOURCE_CACHE_LIMIT:
+            _SOURCE_CACHE.clear()
+        _SOURCE_CACHE[cache_key] = source
+    return source
+
+
+def _knowledge_source_from_text(path: Path, text: str) -> tuple[KnowledgeSource, str]:
+    frontmatter, body = _split_frontmatter(text)
+    body = body.strip()
+    metadata = _normalize_frontmatter(frontmatter)
+    metadata["path"] = str(path)
+    metadata["content_sha256"] = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    return KnowledgeSource.model_validate(metadata), body
 
 
 def _split_frontmatter(text: str) -> tuple[dict[str, Any], str]:

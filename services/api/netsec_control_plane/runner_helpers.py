@@ -338,7 +338,7 @@ DEFAULT_PER_CLAIM_TOOL_CALLS = 256
 # which is how a single Stage 1 run reached 5.28M total tokens while staying
 # under the operator's *uncached*-token budget.
 DEFAULT_PER_CLAIM_LLM_TOKENS = 250_000
-MAX_HOST_STAGE_NODE_MODEL_CALLS = 6
+MAX_HOST_STAGE_NODE_MODEL_CALLS = 12
 MAX_HOST_STAGE_NODE_UNCACHED_TOKENS = 200_000
 
 

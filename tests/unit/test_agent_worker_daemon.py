@@ -851,6 +851,21 @@ def test_contract_retry_caps_coverage_fanout_to_one_retry() -> None:
     )
     assert fanout is None
 
+    spawned_fanout = _contract_retry_plan(
+        {
+            "status": "deferred",
+            "failure_attribution": {
+                "category": "structured_output_invalid",
+                "blockers": ("channel_verdicts_missing",),
+            },
+        },
+        {"spawn_reason": "coverage_fanout", "contract_failure_count": 1},
+        envelope={"node_id": "l3_safe_validation", "response_language": "en-US"},
+        turn_index=3,
+        config=cfg,
+    )
+    assert spawned_fanout is None
+
     shape_failure = _contract_retry_plan(
         {
             "status": "deferred",
@@ -868,6 +883,62 @@ def test_contract_retry_caps_coverage_fanout_to_one_retry() -> None:
     )
     assert shape_failure is not None
     assert shape_failure["repair_only"] is True
+
+
+def test_safe_validation_retry_without_evidence_can_run_tools() -> None:
+    from netsec_control_plane.agent_worker_runner import _contract_retry_plan
+
+    cfg = type("Cfg", (), {"max_total_turns_per_task": 120})()
+    no_evidence = _contract_retry_plan(
+        {
+            "status": "deferred",
+            "failure_attribution": {"category": "no_progress", "blockers": ()},
+        },
+        {},
+        envelope={
+            "node_id": "safe_validation",
+            "worker_kind": "safe_validation",
+            "response_language": "en-US",
+        },
+        turn_index=6,
+        config=cfg,
+    )
+    assert no_evidence is not None
+    assert no_evidence["repair_only"] is False
+
+    shape_failure = _contract_retry_plan(
+        {
+            "status": "deferred",
+            "evidence_ref_ids": ["ev-target-1"],
+            "failure_attribution": {
+                "category": "structured_output_invalid",
+                "blockers": ("json_object_shape_invalid",),
+            },
+        },
+        {},
+        envelope={
+            "node_id": "safe_validation",
+            "worker_kind": "safe_validation",
+            "response_language": "en-US",
+        },
+        turn_index=2,
+        config=cfg,
+    )
+    assert shape_failure is not None
+    assert shape_failure["repair_only"] is True
+
+
+def test_coverage_fanout_metadata_and_turn_cap_are_bounded() -> None:
+    from netsec_control_plane.agent_worker_runner import (
+        _coverage_fanout_turn_cap,
+        _is_coverage_fanout_task,
+    )
+
+    assert _is_coverage_fanout_task({"source": "coverage_fanout"})
+    assert _is_coverage_fanout_task({"spawn_reason": "coverage_fanout"})
+    assert not _is_coverage_fanout_task({"source": "agent_spawn"})
+    assert _coverage_fanout_turn_cap(20) == 6
+    assert _coverage_fanout_turn_cap(3) == 3
 
 
 def test_direct_model_tools_do_not_shadow_builtin_harness_tools() -> None:
