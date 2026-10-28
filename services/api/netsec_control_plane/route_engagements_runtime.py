@@ -362,6 +362,26 @@ def register_engagement_agent_runtime_routes(
                 "creating or claiming work"
             )
 
+    def _require_worker_task_writable(task: Any) -> None:
+        """Reject worker writes after the task or its Host run was cancelled."""
+
+        if task.status in {"completed", "failed", "cancelled"}:
+            raise ContractViolation(
+                f"task_{task.status}: worker writes are closed for this runtime task"
+            )
+        if not task.host_run_id:
+            return
+        try:
+            host_run = active_store.get_host_run(task.engagement_id, task.host_run_id)
+        except Exception:  # noqa: BLE001 - an absent Host run keeps task semantics.
+            return
+        raw_status = getattr(host_run, "status", "")
+        status = str(getattr(raw_status, "value", raw_status) or "")
+        if status == "cancelled":
+            raise ContractViolation(
+                "host_run_cancelled: worker writes are closed for this Host run"
+            )
+
     @app.get("/engagements/{engagement_id}/agent-runtime", response_model=AgentRuntimeSnapshot)
     def get_engagement_agent_runtime(
         engagement_id: str,
@@ -816,6 +836,7 @@ def register_engagement_agent_runtime_routes(
         task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
         if task is None:
             raise ContractViolation(f"unknown agent runtime task {task_id}")
+        _require_worker_task_writable(task)
         if task.lease is None:
             raise ContractViolation(f"task {task_id} has no active lease to heartbeat")
         if request.lease_id and request.lease_id != task.lease.lease_id:
@@ -1679,6 +1700,7 @@ def register_engagement_agent_runtime_routes(
         request: AgentModelCallEventRequest,
     ) -> AgentEvent:
         task = _runtime_task_by_id(engagement_id, task_id)
+        _require_worker_task_writable(task)
         event_type = f"agent_runtime.model_call_{request.status}"
         event = active_store.append_event(
             engagement_id,
@@ -1727,7 +1749,8 @@ def register_engagement_agent_runtime_routes(
         task_id: str,
         request: AgentModelStreamDeltaRequest,
     ) -> AgentModelStreamTailResponse:
-        _runtime_task_light_by_id(engagement_id, task_id)
+        task = _runtime_task_light_by_id(engagement_id, task_id)
+        _require_worker_task_writable(task)
         key = f"{engagement_id}:{task_id}:{request.execution_id}"
         with model_stream_lock:
             entries = model_stream_store.setdefault(key, deque())
@@ -1786,6 +1809,7 @@ def register_engagement_agent_runtime_routes(
         request: AgentToolCallEventRequest,
     ) -> AgentEvent:
         task = _runtime_task_by_id(engagement_id, task_id)
+        _require_worker_task_writable(task)
         event = active_store.append_event(
             engagement_id,
             event_type=f"agent_runtime.tool_call_{request.status}",
@@ -1838,6 +1862,7 @@ def register_engagement_agent_runtime_routes(
         # report lease=None.  The claim event invalidates the projection
         # cache once; subsequent turns within a claim hit the cache.
         task = _runtime_task_by_id(engagement_id, task_id)
+        _require_worker_task_writable(task)
         # A turn commit is a worker write: it must carry an active lease so a
         # superseded attempt (watchdog reclaim, cancel, reap) cannot append
         # stale observations or release state it no longer owns.

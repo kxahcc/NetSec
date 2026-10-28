@@ -5,10 +5,13 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 
+from fastapi.testclient import TestClient
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane import app as control_plane_app
+from netsec_control_plane import InMemoryControlPlaneStore, create_app
 from netsec_control_plane.agent_runtime import (
     AgentRuntimeContextWindow,
     AgentRuntimeTaskLease,
@@ -149,3 +152,56 @@ def test_cancelling_host_run_interrupts_and_releases_active_lease(monkeypatch) -
     assert release["status"] == "cancelled"
     assert release["lease"]["status"] == "released"
     assert release["reason"] == "operator cancelled Host run"
+
+
+def test_worker_writes_cannot_revive_a_cancelled_task() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    engagement_id = "eng-worker-cancel-write-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    created = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "host_pentest",
+            "worker_kind": "host_pentest",
+            "title": "Host run agent",
+            "objective": "Validate target",
+        },
+    )
+    assert created.status_code == 200
+    task_id = created.json()["task"]["task_id"]
+    leased = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:lease",
+        json={"holder_id": "worker", "actor_id": "worker", "ttl_seconds": 1800},
+    )
+    assert leased.status_code == 200
+    lease_id = leased.json()["task"]["lease"]["lease_id"]
+    store.append_event(
+        engagement_id,
+        event_type="agent_runtime.task_updated",
+        actor="operator",
+        payload={
+            "task_id": task_id,
+            "update": {"status": "cancelled", "next_action": "host_mission_cancelled"},
+        },
+    )
+
+    heartbeat = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:heartbeat",
+        json={"lease_id": lease_id, "holder_id": "worker", "actor_id": "worker"},
+    )
+    model_call = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/model-call:record",
+        json={"status": "started", "summary": "late model call"},
+    )
+    task = next(
+        item
+        for item in client.get(f"/engagements/{engagement_id}/agent-runtime").json()["tasks"]
+        if item["task_id"] == task_id
+    )
+
+    assert heartbeat.status_code == 400
+    assert "task_cancelled" in heartbeat.text
+    assert model_call.status_code == 400
+    assert "task_cancelled" in model_call.text
+    assert task["status"] == "cancelled"
