@@ -24142,15 +24142,15 @@ def create_app(
                             *host_runs_by_engagement[host_run.engagement_id],
                             host_run,
                         )
-                    groups = engagement_fanout_map(
-                        lambda record: build_lightweight_mission_list(
+                    missions = tuple(
+                        mission
+                        for record in records
+                        for mission in build_lightweight_mission_list(
                             engagement=record,
                             host_runs=host_runs_by_engagement.get(record.engagement_id, ()),
                             events=events_by_engagement.get(record.engagement_id, ()),
-                        ),
-                        records,
+                        )
                     )
-                    missions = tuple(mission for group in groups for mission in group)
                     return MissionListResponse(
                         missions=tuple(
                             sorted(

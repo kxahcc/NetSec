@@ -168,8 +168,15 @@ def register_missions_routes(
                     )
                 return _visible_mission_list(record.engagement_id)
 
-            per_engagement = engagement_fanout_map(_visible_missions, records)
-            missions = tuple(mission for group in per_engagement for mission in group)
+            if lightweight:
+                missions = tuple(
+                    mission
+                    for record in records
+                    for mission in _visible_missions(record)
+                )
+            else:
+                per_engagement = engagement_fanout_map(_visible_missions, records)
+                missions = tuple(mission for group in per_engagement for mission in group)
             result = MissionListResponse(
                 missions=tuple(sorted(missions, key=lambda item: (item.updated_at, item.created_at), reverse=True))
             )
