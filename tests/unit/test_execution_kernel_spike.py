@@ -34,9 +34,9 @@ class FakeGateway:
             tool_id="http_state_change_workflow",
             status="success",
             payload={
-                "change": {"status": 200},
-                "rollback": {"status": 200},
-                "readback": {"status": 200, "marker": "Password Changed."},
+                "change": {"status": 200, "body": "Password Changed"},
+                "rollback": {"status": 200, "body": "Password Changed"},
+                "readback": {"status": 200, "body": "password_new"},
             },
             artifact_refs={
                 "change": "artifacts/change.stdout",
@@ -44,6 +44,11 @@ class FakeGateway:
                 "readback": "artifacts/readback.stdout",
             },
             evidence_refs=("evidence:csrf-state-change",),
+            request_arguments={
+                "change": {"assert_contains": ["Password Changed"]},
+                "rollback": {"assert_contains": ["Password Changed"]},
+                "readback": {"assert_contains": ["password_new"]},
+            },
         )
         self.cancel_during_call = cancel_during_call
         self.calls: list[dict[str, Any]] = []
@@ -139,11 +144,16 @@ def test_execution_kernel_requires_artifacts_and_evidence_refs() -> None:
             tool_id="http_state_change_workflow",
             status="success",
             payload={
-                "change": {"status": 200},
-                "rollback": {"status": 200},
-                "readback": {"status": 200},
+                "change": {"status": 200, "body": "Password Changed"},
+                "rollback": {"status": 200, "body": "Password Changed"},
+                "readback": {"status": 200, "body": "password_new"},
             },
             artifact_refs={"change": "artifacts/change.stdout"},
+            request_arguments={
+                "change": {"assert_contains": ["Password Changed"]},
+                "rollback": {"assert_contains": ["Password Changed"]},
+                "readback": {"assert_contains": ["password_new"]},
+            },
         )
     )
     writer = FakeReportWriter()
@@ -223,6 +233,11 @@ def test_tool_runtime_result_normalizer_exposes_payload_and_artifacts() -> None:
         ),
         stderr="",
         artifact_paths=("artifacts/runs/kernel/stdout.json",),
+        request_arguments={
+            "change": {"assert_contains": ["Password Changed"]},
+            "rollback": {"assert_contains": ["Password Changed"]},
+            "readback": {"assert_contains": ["password_new"]},
+        },
     )
 
     result = normalize_tool_runtime_result(SimpleNamespace(output=output))
@@ -234,6 +249,7 @@ def test_tool_runtime_result_normalizer_exposes_payload_and_artifacts() -> None:
         "workflow_stdout": "artifacts/runs/kernel/stdout.json"
     }
     assert result.evidence_refs == ("evidence:workflow",)
+    assert result.request_arguments["readback"]["assert_contains"] == ["password_new"]
 
 
 def test_tool_runtime_callable_gateway_uses_normalizer() -> None:
