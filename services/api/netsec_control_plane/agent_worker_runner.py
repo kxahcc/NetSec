@@ -5676,8 +5676,9 @@ def _load_task_execution_envelope(
     task_path: str,
 ) -> dict[str, Any]:
     try:
-        envelope_response = client.get_json(
-            f"{task_path}/execution-envelope?actor_id={quote(config.actor_id, safe='')}&record_event=true"
+        envelope_response = client.post_json(
+            f"{task_path}/execution-envelope:load",
+            {"actor_id": config.actor_id},
         )
         envelope = envelope_response.get("execution_envelope") if isinstance(envelope_response.get("execution_envelope"), dict) else {}
         if envelope:

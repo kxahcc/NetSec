@@ -176,6 +176,22 @@ def test_worker_writes_cannot_revive_a_cancelled_task() -> None:
     )
     assert leased.status_code == 200
     lease_id = leased.json()["task"]["lease"]["lease_id"]
+    events_before_envelope = client.get(
+        f"/engagements/{engagement_id}/events?limit=1"
+    ).json()["total_event_count"]
+    envelope_read = client.get(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/execution-envelope"
+    )
+    events_after_read = client.get(
+        f"/engagements/{engagement_id}/events?limit=1"
+    ).json()["total_event_count"]
+    envelope_loaded = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/execution-envelope:load",
+        json={"actor_id": "worker"},
+    )
+    events_after_envelope = client.get(
+        f"/engagements/{engagement_id}/events?limit=1"
+    ).json()["total_event_count"]
     store.append_event(
         engagement_id,
         event_type="agent_runtime.task_updated",
@@ -194,6 +210,10 @@ def test_worker_writes_cannot_revive_a_cancelled_task() -> None:
         f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/model-call:record",
         json={"status": "started", "summary": "late model call"},
     )
+    lease_attempt = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:lease",
+        json={"holder_id": "worker", "actor_id": "worker"},
+    )
     task = next(
         item
         for item in client.get(f"/engagements/{engagement_id}/agent-runtime").json()["tasks"]
@@ -204,4 +224,12 @@ def test_worker_writes_cannot_revive_a_cancelled_task() -> None:
     assert "task_cancelled" in heartbeat.text
     assert model_call.status_code == 400
     assert "task_cancelled" in model_call.text
+    assert lease_attempt.status_code == 400
+    assert "cancelled tasks cannot be leased" in lease_attempt.text
     assert task["status"] == "cancelled"
+    assert envelope_read.status_code == 200
+    assert envelope_read.json()["event"] is None
+    assert events_after_read == events_before_envelope
+    assert events_after_envelope > events_before_envelope
+    assert envelope_loaded.status_code == 200
+    assert envelope_loaded.json()["event"] is not None

@@ -198,8 +198,7 @@ def test_execution_envelope_timeout_does_not_repeat_full_context_assembly() -> N
 
         def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
             del path, payload
-            self.post_count += 1
-            return {}
+            raise TimeoutError("timed out")
 
     client = TimeoutClient()
     with pytest.raises(TimeoutError, match="timed out"):

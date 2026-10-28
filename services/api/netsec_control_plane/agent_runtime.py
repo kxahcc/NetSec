@@ -857,6 +857,8 @@ def task_with_lease(
     now: datetime | None = None,
 ) -> AgentRuntimeTask:
     timestamp = now or _current_utc_time()
+    if task.status in {"completed", "failed", "cancelled"}:
+        return task
     worker_id = request.worker_id.strip() or task.worker_kind
     lease = AgentRuntimeTaskLease(
         lease_id=_task_id("lease", task.task_id, request.holder_id, uuid4().hex[:8]),
@@ -870,7 +872,7 @@ def task_with_lease(
     )
     return task.model_copy(
         update={
-            "status": "running",
+            "status": task.status,
             "lease": lease,
             "updated_at": timestamp,
             "metadata": {
@@ -916,7 +918,6 @@ def task_with_heartbeat(
         )
     return task.model_copy(
         update={
-            "status": "running",
             "lease": lease,
             "updated_at": timestamp,
             "metadata": {
@@ -2462,7 +2463,11 @@ def _apply_task_runtime_events(
                 continue
             by_id[task_id] = current.model_copy(
                 update={
-                    "status": "running",
+                    "status": (
+                        current.status
+                        if current.status in {"completed", "failed", "cancelled"}
+                        else "running"
+                    ),
                     "lease": lease,
                     "updated_at": event.created_at,
                     "metadata": {
@@ -2481,7 +2486,6 @@ def _apply_task_runtime_events(
                 continue
             by_id[task_id] = current.model_copy(
                 update={
-                    "status": "running",
                     "lease": lease,
                     "updated_at": event.created_at,
                     "metadata": {

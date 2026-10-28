@@ -1047,7 +1047,7 @@ def test_g34_mcp_resources_list_and_read_with_audit(tmp_path: Path) -> None:
     )
     base = f"/engagements/{engagement_id}/mcp-connectors/ext-ticketing"
 
-    blocked = client.get(f"{base}/resources?actor_id=operator")
+    blocked = client.post(f"{base}/resources:list", json={"actor_id": "operator"})
     assert blocked.status_code == 200
     assert blocked.json()["status"] == "blocked"
     assert blocked.json()["decision"] == "block"
@@ -1064,13 +1064,19 @@ def test_g34_mcp_resources_list_and_read_with_audit(tmp_path: Path) -> None:
             "actor_id": "operator",
         },
     )
-    dry = client.get(f"{base}/resources?actor_id=operator&dry_run=true")
+    dry = client.post(
+        f"{base}/resources:list",
+        json={"actor_id": "operator", "dry_run": True},
+    )
     assert dry.status_code == 200
     assert dry.json()["status"] == "dry_run"
     assert dry.json()["callable"] is True
     assert caller.list_calls == 0
 
-    listed = client.get(f"{base}/resources?actor_id=operator&dry_run=false")
+    listed = client.post(
+        f"{base}/resources:list",
+        json={"actor_id": "operator", "dry_run": False},
+    )
     assert listed.status_code == 200
     assert listed.json()["status"] == "listed"
     assert listed.json()["resources"][0]["uri"] == "db://customers/active"

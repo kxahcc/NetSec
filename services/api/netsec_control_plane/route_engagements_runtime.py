@@ -107,6 +107,7 @@ from .app_models import (
     AgentRuntimeSessionControlRequest,
     AgentRuntimeSessionMutationResponse,
     AgentRuntimeTaskExecutionEnvelopeResponse,
+    AgentRuntimeTaskExecutionEnvelopeLoadRequest,
     AgentRuntimeWorkerPoolPolicy,
     AgentRuntimeWorkerPoolRunnerHeartbeatRequest,
     AgentRuntimeWorkerPoolRunnerHeartbeatResponse,
@@ -799,8 +800,8 @@ def register_engagement_agent_runtime_routes(
         task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
         if task is None:
             raise ContractViolation(f"unknown agent runtime task {task_id}")
-        if task.status in {"completed", "failed"}:
-            raise ContractViolation("completed or failed tasks cannot be leased")
+        if task.status in {"completed", "failed", "cancelled"}:
+            raise ContractViolation("completed, failed, or cancelled tasks cannot be leased")
         current_lease = task.lease
         if current_lease is not None and current_lease.status == "active" and current_lease.expires_at > datetime.now(timezone.utc):
             raise ContractViolation(f"task {task_id} already has an active lease")
@@ -1380,15 +1381,11 @@ def register_engagement_agent_runtime_routes(
             client=_WorkerPoolPreflightInProcessClient(engagement_id),
         )
         return WorkerPoolServicePreflightResponse.model_validate(summary.as_dict())
-    @app.get(
-        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/execution-envelope",
-        response_model=AgentRuntimeTaskExecutionEnvelopeResponse,
-    )
-    def get_agent_runtime_task_execution_envelope(
+    def _build_agent_runtime_task_execution_envelope_response(
         engagement_id: str,
         task_id: str,
-        actor_id: str = Query(default="worker", min_length=1, max_length=120),
-        record_event: bool = Query(default=False),
+        actor_id: str,
+        record_event: bool,
     ) -> AgentRuntimeTaskExecutionEnvelopeResponse:
         task = _runtime_task_by_id(engagement_id, task_id)
         if task.metadata.get("host_stage_run_agent"):
@@ -1529,6 +1526,39 @@ def register_engagement_agent_runtime_routes(
             event=event,
             warnings=warnings,
         )
+
+    @app.get(
+        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/execution-envelope",
+        response_model=AgentRuntimeTaskExecutionEnvelopeResponse,
+    )
+    def get_agent_runtime_task_execution_envelope(
+        engagement_id: str,
+        task_id: str,
+        actor_id: str = Query(default="worker", min_length=1, max_length=120),
+    ) -> AgentRuntimeTaskExecutionEnvelopeResponse:
+        return _build_agent_runtime_task_execution_envelope_response(
+            engagement_id,
+            task_id,
+            actor_id=actor_id,
+            record_event=False,
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/execution-envelope:load",
+        response_model=AgentRuntimeTaskExecutionEnvelopeResponse,
+    )
+    def load_agent_runtime_task_execution_envelope(
+        engagement_id: str,
+        task_id: str,
+        request: AgentRuntimeTaskExecutionEnvelopeLoadRequest,
+    ) -> AgentRuntimeTaskExecutionEnvelopeResponse:
+        return _build_agent_runtime_task_execution_envelope_response(
+            engagement_id,
+            task_id,
+            actor_id=request.actor_id,
+            record_event=True,
+        )
+
     @app.post(
         "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/tool-gates",
         response_model=ActionRequest,

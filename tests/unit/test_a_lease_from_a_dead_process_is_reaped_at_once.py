@@ -22,6 +22,7 @@ from netsec_control_plane import agent_runtime as runtime_module  # noqa: E402
 from netsec_control_plane import agent_worker_daemon as daemon_module  # noqa: E402
 from netsec_control_plane.agent_runtime import (  # noqa: E402
     AgentRuntimeContextWindow,
+    AgentRuntimeTaskLeaseRequest,
     AgentRuntimeTaskHeartbeatRequest,
     AgentRuntimeSnapshot,
     AgentRuntimeTask,
@@ -212,6 +213,32 @@ def test_heartbeat_and_release_use_the_runtime_clock(monkeypatch) -> None:
     assert heartbeat.lease.heartbeat_at == bounded_now
     assert released.updated_at == bounded_now
     assert released.lease.heartbeat_at == bounded_now
+
+
+def test_terminal_tasks_are_not_revived_by_lease_or_heartbeat() -> None:
+    task = _snapshot(
+        heartbeat_at=datetime(2026, 10, 28, 12, 0, tzinfo=timezone.utc),
+        status="cancelled",
+    ).tasks[0]
+
+    leased = runtime_module.task_with_lease(
+        task,
+        AgentRuntimeTaskLeaseRequest(holder_id="worker", actor_id="worker"),
+    )
+    heartbeat = runtime_module.task_with_heartbeat(
+        task,
+        AgentRuntimeTaskHeartbeatRequest(
+            lease_id=task.lease.lease_id,
+            holder_id=task.lease.holder_id,
+            actor_id="worker",
+        ),
+    )
+
+    assert leased.status == "cancelled"
+    assert leased.lease == task.lease
+    assert heartbeat.status == "cancelled"
+    assert heartbeat.lease.status == "active"
+    assert heartbeat.lease.heartbeat_count == task.lease.heartbeat_count + 1
 
 
 def test_progress_watchdog_uses_the_runtime_clock(monkeypatch) -> None:

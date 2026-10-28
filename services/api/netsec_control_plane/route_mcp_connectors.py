@@ -365,33 +365,14 @@ def register_mcp_connectors_routes(
             return response.model_copy(update={"event": event.model_dump(mode="json")})
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
-    @app.get(
-        "/engagements/{engagement_id}/mcp-connectors/{server_id}/resources",
-        response_model=MCPResourceListResponse,
-    )
-    def list_external_mcp_resources(
+    def _list_external_mcp_resources_impl(
         engagement_id: str,
         server_id: str,
-        actor_id: str = Query(default="operator", min_length=1, max_length=120),
-        timeout_seconds: float = Query(default=30.0, ge=1.0, le=120.0),
-        protocol_version: str = Query(default=DEFAULT_MCP_PROTOCOL_VERSION, min_length=1, max_length=80),
-        dry_run: bool = Query(default=True),
-        max_resources: int = Query(default=200, ge=1, le=1000),
-        agent_role: Literal["supervisor", "web_asset_intelligence", "host_pentest"] = "supervisor",
-        current_phase: str | None = Query(default=None, max_length=160),
-        reason: str = Query(default="operator requested MCP resource catalog", max_length=800),
+        request: MCPResourceListRequest,
+        *,
+        record_event: bool,
     ) -> MCPResourceListResponse:
         active_store.get_engagement(engagement_id)
-        request = MCPResourceListRequest(
-            agent_role=agent_role,
-            current_phase=current_phase,
-            actor_id=actor_id,
-            reason=reason,
-            timeout_seconds=timeout_seconds,
-            protocol_version=protocol_version,
-            dry_run=dry_run,
-            max_resources=max_resources,
-        )
         try:
             connector = active_mcp_connector_store.get_connector_document(server_id)
         except ValueError as exc:
@@ -510,14 +491,66 @@ def register_mcp_connectors_routes(
                         "returned_count": min(len(resources), request.max_resources),
                     },
                 )
-        event = active_store.append_event(
-            engagement_id,
-            event_type=_mcp_resources_list_event_type(response),
-            actor=request.actor_id,
-            run_id=request.host_run_id,
-            payload=_mcp_resources_list_event_payload(response, request),
+        event = None
+        if record_event:
+            event = active_store.append_event(
+                engagement_id,
+                event_type=_mcp_resources_list_event_type(response),
+                actor=request.actor_id,
+                run_id=request.host_run_id,
+                payload=_mcp_resources_list_event_payload(response, request),
+            )
+        return response.model_copy(
+            update={"event": event.model_dump(mode="json") if event else None}
         )
-        return response.model_copy(update={"event": event.model_dump(mode="json")})
+
+    @app.get(
+        "/engagements/{engagement_id}/mcp-connectors/{server_id}/resources",
+        response_model=MCPResourceListResponse,
+    )
+    def list_external_mcp_resources(
+        engagement_id: str,
+        server_id: str,
+        actor_id: str = Query(default="operator", min_length=1, max_length=120),
+        timeout_seconds: float = Query(default=30.0, ge=1.0, le=120.0),
+        protocol_version: str = Query(default=DEFAULT_MCP_PROTOCOL_VERSION, min_length=1, max_length=80),
+        dry_run: bool = Query(default=True),
+        max_resources: int = Query(default=200, ge=1, le=1000),
+        agent_role: Literal["supervisor", "web_asset_intelligence", "host_pentest"] = "supervisor",
+        current_phase: str | None = Query(default=None, max_length=160),
+        reason: str = Query(default="operator requested MCP resource catalog", max_length=800),
+    ) -> MCPResourceListResponse:
+        return _list_external_mcp_resources_impl(
+            engagement_id,
+            server_id,
+            MCPResourceListRequest(
+                agent_role=agent_role,
+                current_phase=current_phase,
+                actor_id=actor_id,
+                reason=reason,
+                timeout_seconds=timeout_seconds,
+                protocol_version=protocol_version,
+                dry_run=dry_run,
+                max_resources=max_resources,
+            ),
+            record_event=False,
+        )
+
+    @app.post(
+        "/engagements/{engagement_id}/mcp-connectors/{server_id}/resources:list",
+        response_model=MCPResourceListResponse,
+    )
+    def list_external_mcp_resources_for_audit(
+        engagement_id: str,
+        server_id: str,
+        request: MCPResourceListRequest,
+    ) -> MCPResourceListResponse:
+        return _list_external_mcp_resources_impl(
+            engagement_id,
+            server_id,
+            request,
+            record_event=True,
+        )
     @app.post(
         "/engagements/{engagement_id}/mcp-connectors/{server_id}/resources:read",
         response_model=MCPResourceReadResponse,

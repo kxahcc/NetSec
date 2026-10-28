@@ -718,6 +718,11 @@ class AgentRuntimeTaskExecutionEnvelopeResponse(BaseModel):
     event: AgentEvent | None = None
     warnings: tuple[str, ...] = Field(default_factory=tuple)
 
+class AgentRuntimeTaskExecutionEnvelopeLoadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(default="worker", min_length=1, max_length=120)
+
 class AgentToolLoopToolCallRecord(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
