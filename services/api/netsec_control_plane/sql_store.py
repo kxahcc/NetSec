@@ -274,6 +274,12 @@ class SqlControlPlaneStore:
             )
             conn.execute(
                 text(
+                    "CREATE INDEX IF NOT EXISTS ix_control_plane_events_type_sequence "
+                    "ON control_plane_events (event_type, sequence_id)"
+                )
+            )
+            conn.execute(
+                text(
                     "CREATE INDEX IF NOT EXISTS ix_control_plane_model_usage_engagement "
                     "ON control_plane_model_usage (engagement_id, created_at DESC)"
                 )

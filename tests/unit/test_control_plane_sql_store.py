@@ -70,6 +70,20 @@ def sqlite_url(path: Path) -> str:
     return f"sqlite+pysqlite:///{path.as_posix()}"
 
 
+def test_schema_creates_event_type_sequence_index(tmp_path: Path) -> None:
+    with disposable_sqlite_path() as path:
+        store = SqlControlPlaneStore(sqlite_url(path))
+        with store.engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT name FROM sqlite_master "
+                    "WHERE type='index' AND name='ix_control_plane_events_type_sequence'"
+                )
+            ).scalars().all()
+
+        assert rows == ["ix_control_plane_events_type_sequence"]
+
+
 @contextmanager
 def disposable_sqlite_path() -> Iterator[Path]:
     root = Path(__file__).resolve().parents[2] / "artifacts" / "test-dbs"
