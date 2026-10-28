@@ -9804,6 +9804,8 @@ def _cancel_host_runtime_tasks(
     for task in snapshot.tasks:
         if task.host_run_id != record.run_id or task.status in {"completed", "failed", "cancelled"}:
             continue
+        if task.status == "running" or (task.lease is not None and task.lease.status == "active"):
+            signal_agent_task_interrupt(record.engagement_id, task.task_id)
         active_store.append_event(
             record.engagement_id,
             event_type="agent_runtime.task_updated",
@@ -9828,6 +9830,39 @@ def _cancel_host_runtime_tasks(
                 },
             },
         )
+        if task.lease is not None and task.lease.status == "active":
+            released_task = task_with_release(
+                task,
+                AgentRuntimeTaskReleaseRequest(
+                    lease_id=task.lease.lease_id,
+                    status="cancelled",
+                    actor_id=actor_id,
+                    reason=reason,
+                    metadata={
+                        "host_run_cancelled": True,
+                        "cancellation_reason": reason,
+                    },
+                ),
+            )
+            active_store.append_event(
+                record.engagement_id,
+                event_type="agent_runtime.task_released",
+                actor=actor_id,
+                run_id=record.run_id,
+                mission_id=task.mission_id,
+                conversation_id=task.conversation_id,
+                graph_run_id=task.graph_run_id,
+                payload={
+                    "task_id": task.task_id,
+                    "status": released_task.status,
+                    "lease": released_task.lease.model_dump(mode="json") if released_task.lease else None,
+                    "reason": reason,
+                    "metadata": {
+                        "host_run_cancelled": True,
+                        "cancellation_reason": reason,
+                    },
+                },
+            )
         cancelled.append(task.task_id)
     return tuple(cancelled)
 
