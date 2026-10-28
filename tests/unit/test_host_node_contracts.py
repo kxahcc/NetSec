@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane.runner_helpers import (  # noqa: E402
     _FinalResponseState,
+    _bind_l3_candidate_rows_to_sole_work_order,
     _node_output_contract_node_variant,
     _normalize_node_contract,
 )
@@ -26,6 +27,100 @@ def test_l2_requires_authenticated_category_coverage() -> None:
     assert "authenticated_surface_requirement" in contract
     assert "category_coverage_requirement" in contract
     assert "command injection" in str(contract["category_coverage_requirement"]).lower()
+
+
+def test_l2_web_surface_requires_structured_class_work_orders() -> None:
+    state = _FinalResponseState(
+        status="completed",
+        summary="",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    parsed = {
+        "hypotheses": [
+            {"id": "hypothesis:login", "title": "Authentication surface is exposed"}
+        ],
+        "work_orders": [
+            {
+                "id": "wo_next",
+                "objective": "Enumerate SQLi, command injection, XSS, upload, and CSRF",
+                "validation_strategy": "authenticate then probe",
+            }
+        ],
+    }
+
+    _normalize_node_contract(
+        state,
+        node_id="l2_hypothesis_generation",
+        parsed=parsed,
+        envelope={
+            "context_refs": {
+                "state_refs": {"web_existence_refs": ["web_existence:login"]},
+            }
+        },
+        task={},
+        structured_refs={
+            "hypothesis_refs": ("hypothesis:login",),
+            "work_order_refs": ("wo_next",),
+        },
+        evidence_ref_ids=("ev-1",),
+    )
+
+    assert state.status == "deferred"
+    assert state.blocker == "l2_category_work_order_missing:auth_csrf"
+    blockers = state.failure_attribution["blockers"]
+    assert "l2_category_coverage_missing:sql_injection" in blockers
+    assert "l2_category_coverage_missing:command_injection" in blockers
+
+
+def test_l3_contract_exposes_work_orders_when_no_channels_exist() -> None:
+    contract = _node_output_contract_node_variant(
+        {},
+        "l3_safe_validation",
+        {
+            "context_refs": {
+                "state_refs": {"work_order_refs": ["wo_auth", "wo_sqli"]},
+            }
+        },
+        {},
+    )
+
+    assert contract["input_work_order_ids"] == ["wo_auth", "wo_sqli"]
+    assert "work_order_coverage_requirement" in contract
+    candidate_shape = contract["accepted_shapes"]["l3_candidates"][0]
+    assert candidate_shape["work_order_ref"].startswith("copy one exact id")
+    assert "parameter" in candidate_shape
+
+
+def test_sole_work_order_is_bound_to_l3_candidate_rows() -> None:
+    parsed = {
+        "l3_candidates": [
+            {
+                "id": "candidate:cookie",
+                "class": "cookie_flags",
+                "endpoint": "http://target.test/",
+                "method": "GET",
+                "parameter": "cookie: session",
+                "evidence_ref": "ev_tool_1",
+            }
+        ]
+    }
+
+    _bind_l3_candidate_rows_to_sole_work_order(
+        parsed,
+        node_id="l3_safe_validation",
+        envelope={
+            "context_refs": {
+                "state_refs": {"work_order_refs": ["wo_cookie"]},
+            }
+        },
+    )
+
+    assert parsed["l3_candidates"][0]["work_order_ref"] == "wo_cookie"
 
 
 def test_command_primitive_contract_requires_bounded_execution() -> None:
@@ -60,7 +155,11 @@ def test_l2_hypothesis_requires_matching_work_order() -> None:
             {"id": "hypothesis:sqli", "title": "SQL injection", "rationale": "query parameter"},
         ],
         "work_orders": [
-            {"id": "wo:sqli", "objective": "Run a bounded SQLi differential"}
+            {
+                "id": "wo:sqli",
+                "category": "sql_injection",
+                "objective": "Run a bounded SQLi differential",
+            }
         ],
     }
 

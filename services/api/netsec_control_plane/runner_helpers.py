@@ -1628,6 +1628,7 @@ def _node_output_contract_node_variant(
                 "work_orders": [
                     {
                         "id": "<copy channel_id verbatim from attack_channels>",
+                        "category": "sql_injection|command_injection|xss|file_inclusion_upload|auth_csrf|access_control|other supported class",
                         "objective": "...",
                         "validation_strategy": "tool/mode + exact target",
                         "channel_id": "<copy channel_id verbatim from attack_channels; this is the identity, never invent one>",
@@ -1645,6 +1646,11 @@ def _node_output_contract_node_variant(
             )
             if channels
             else None,
+            "work_order_category_requirement": (
+                "Every work_order MUST declare `category` as a concrete vulnerability class. A generic objective or "
+                "next_action that mentions several classes does not cover them; emit one structured work_order per "
+                "class you intend to validate, or record an explicit no-surface reason for that class."
+            ),
             "authenticated_surface_requirement": (
                 "If credential_accepted_refs and authenticated_surface_refs exist, the session is available: "
                 "an endpoint requiring authentication is reachable work, not a reason to stop. Enumerate the "
@@ -1883,6 +1889,17 @@ def _node_output_contract_node_variant(
                 if str(channel.get("channel_id") or channel.get("finding_id") or "").strip()
             )
         )[:32]
+        l3_state_refs = (
+            envelope.get("context_refs", {}).get("state_refs", {})
+            if isinstance(envelope.get("context_refs"), dict)
+            and isinstance(envelope.get("context_refs", {}).get("state_refs"), dict)
+            else {}
+        )
+        l3_work_order_ids = list(
+            dict.fromkeys(
+                _strings(l3_state_refs.get("work_order_refs") or l3_state_refs.get("attack_work_order_refs"))
+            )
+        )[:32]
         l3_evidence_records = _judge_input_records(envelope, task)
         l3_evidence_read_plan = [
             {
@@ -1900,9 +1917,23 @@ def _node_output_contract_node_variant(
             "input_evidence_records": l3_evidence_records,
             "input_evidence_read_plan": l3_evidence_read_plan,
             "input_channel_ids": l3_channel_ids,
+            "input_work_order_ids": l3_work_order_ids,
             "evidence_binding_policy": L3_EVIDENCE_BINDING_POLICY,
             "accepted_shapes": {
                 "l3_candidate_refs": ["candidate:<stable-id>"],
+                "l3_candidates": [
+                    {
+                        "id": "candidate:<stable-id>",
+                        "work_order_ref": "copy one exact id from input_work_order_ids",
+                        "class": "sql_injection|command_injection|xss|file_inclusion_upload|auth_csrf|access_control|other concrete class",
+                        "endpoint": "exact URL",
+                        "method": "GET|POST|...",
+                        "parameter": "exact parameter, or a non-empty reason such as 'none: response-header configuration'",
+                        "evidence_ref": "copy one exact evidence_id from input_evidence_records",
+                        "status": "confirmed|refuted|unresolved",
+                        "reason": "what the target-bound evidence shows",
+                    }
+                ],
                 "evidence_ref_ids": ["copy one exact evidence_id from input_evidence_records"],
                 "evidence_judgements": [
                     {
@@ -1952,6 +1983,15 @@ def _node_output_contract_node_variant(
                 "failure. Emit one l3_candidate_ref per validated channel and record the evidence_ref_ids."
             )
             if l3_channels
+            else None,
+            "work_order_coverage_requirement": (
+                "Every id in input_work_order_ids must be covered by one l3_candidates row "
+                "(work_order_ref), one evidence_judgement row (work_order_ref/channel_id), or one "
+                "channel_verdicts row. A work order that was not probed must end as unresolved with "
+                "repair_actions, never as a confirmed candidate. Do not invent a candidate id for a "
+                "work-order container; bind the concrete vulnerability identity you actually validated."
+            )
+            if not l3_channels and l3_work_order_ids
             else None,
         }
     if node_id == "poc_strategy_selection":
@@ -4283,6 +4323,7 @@ def _channel_verdict_coverage_keys(verdicts: Any) -> tuple[set[str], set[str]]:
             or item.get("channel_finding_id")
             or item.get("channel")
             or item.get("finding_id")
+            or item.get("work_order_ref")
             or ""
         ).strip().lower()
         if not cid:
@@ -4466,6 +4507,7 @@ def _l3_coverage_problems(
             "channel_ref",
             "candidate_ref",
             "hypothesis_ref",
+            "channel_id",
             "channel_finding_id",
             "finding_id",
         ):
@@ -4498,6 +4540,7 @@ def _l3_coverage_problems(
             item.get("channel_id"),
             item.get("channel_finding_id"),
             item.get("channel"),
+            item.get("work_order_ref"),
             item.get("claim_id"),
         ):
             text = str(value or "").strip().lower()
@@ -5246,6 +5289,9 @@ def _normalize_evidence_judgement_schema(judgements: tuple[dict[str, Any], ...])
         evidence_refs = _strings(
             item.get("evidence_ref_ids")
             or item.get("evidence_refs")
+            or item.get("evidence_ref_id")
+            or item.get("evidence_id")
+            or item.get("ref")
             or item.get("evidence")
         )
         if evidence_refs:
@@ -5841,6 +5887,48 @@ def _proof_identity_contract_rows(
     return rows
 
 
+def _bind_l3_candidate_rows_to_sole_work_order(
+    parsed: dict[str, Any],
+    *,
+    node_id: str,
+    envelope: dict[str, Any],
+) -> None:
+    """Bind L3 rows to the only work order when that binding is unambiguous.
+
+    This is identity normalization, not judgment: when the envelope carries
+    exactly one work order, a candidate row from this node cannot belong to
+    another order. The model still owns the vulnerability, endpoint, evidence,
+    and verdict; the platform only records which sole order produced it.
+    """
+
+    if node_id != "l3_safe_validation":
+        return
+    context_refs = envelope.get("context_refs") if isinstance(envelope.get("context_refs"), dict) else {}
+    state_refs = context_refs.get("state_refs") if isinstance(context_refs.get("state_refs"), dict) else {}
+    work_order_refs = _strings(
+        state_refs.get("work_order_refs") or state_refs.get("attack_work_order_refs")
+    )
+    if len(work_order_refs) != 1:
+        return
+    sole_work_order = work_order_refs[0]
+    row_containers: list[Any] = []
+    for key in ("l3_candidates", "candidates", "validation_results", "candidate_findings"):
+        row_containers.append(parsed.get(key))
+    observation_updates = parsed.get("observation_updates")
+    if isinstance(observation_updates, dict):
+        for key in ("l3_candidates", "candidates", "validation_results", "candidate_findings"):
+            row_containers.append(observation_updates.get(key))
+    for container in row_containers:
+        if not isinstance(container, list):
+            continue
+        for row in container:
+            if not isinstance(row, dict):
+                continue
+            if str(row.get("work_order_ref") or "").strip():
+                continue
+            row["work_order_ref"] = sole_work_order
+
+
 def _proof_identity_missing_fields(
     row: Mapping[str, Any],
     *,
@@ -5997,7 +6085,7 @@ def _normalize_node_contract(
         ("command_injection", ("command injection", "rce", "exec")),
         ("xss", ("xss", "cross-site scripting")),
         ("file_inclusion_upload", ("file inclusion", "upload", "path traversal")),
-        ("auth_csrf", ("csrf", "authentication", "session")),
+        ("auth_csrf", ("csrf", "authentication", "session", "login")),
         ("access_control", ("access control", "idor", "authorization")),
     )
     if node_id == "l2_hypothesis_generation" and state.status == "completed":
@@ -6090,12 +6178,13 @@ def _normalize_node_contract(
     ):
         work_orders = parsed.get("work_orders") if isinstance(parsed.get("work_orders"), list) else []
         hypotheses = parsed.get("hypotheses") if isinstance(parsed.get("hypotheses"), list) else []
-        work_order_text = " ".join(
+        work_order_category_text = " ".join(
             str(value or "")
             for work_order in work_orders
             if isinstance(work_order, dict)
-            for value in work_order.values()
-        ).lower()
+            for key in ("category", "class", "vulnerability_class")
+            for value in (work_order.get(key),)
+        ).lower().replace("_", " ")
         hypothesis_text = " ".join(
             str(value or "")
             for hypothesis in hypotheses
@@ -6106,12 +6195,15 @@ def _normalize_node_contract(
             category
             for category, tokens in l2_category_tokens
             if any(token in hypothesis_text for token in tokens)
-            and not any(token in work_order_text for token in tokens)
+            and not any(token in work_order_category_text for token in tokens)
         )
         no_surface_text = " ".join(
             str(value or "")
             for value in (*state.repair_actions, *_strings(parsed.get("repair_actions")))
-            if "no_surface" in str(value or "").lower() or "no-surface" in str(value or "").lower()
+            if any(
+                marker in str(value or "").lower()
+                for marker in ("no_surface", "no-surface", "no surface")
+            )
         ).lower()
         context_refs = (
             envelope.get("context_refs")
@@ -6127,13 +6219,17 @@ def _normalize_node_contract(
             _strings(state_refs.get("credential_accepted_refs"))
             and _strings(state_refs.get("authenticated_surface_refs"))
         )
+        web_surface_ready = bool(
+            _strings(state_refs.get("web_existence_refs"))
+            or _strings(state_refs.get("web_access_refs"))
+        )
         missing_category_coverage = tuple(
             category
             for category, tokens in l2_category_tokens
-            if authenticated_surface_ready
+            if (authenticated_surface_ready or web_surface_ready)
             and not any(
                 token in text
-                for text in (hypothesis_text, work_order_text, no_surface_text)
+                for text in (hypothesis_text, work_order_category_text, no_surface_text)
                 for token in tokens
             )
         )
@@ -6921,6 +7017,7 @@ def _normalize_final_agent_response(
     evidence_judgements = _dict_tuple(parsed.get("evidence_judgements") or parsed.get("judgements"))
     evidence_judgements = _normalize_evidence_judgement_schema(evidence_judgements)
     structured_refs = _structured_refs_from_response(parsed, envelope=envelope, task=task)
+    _bind_l3_candidate_rows_to_sole_work_order(parsed, node_id=node_id, envelope=envelope)
     evidence_ref_ids = list(_strings(parsed.get("evidence_ref_ids") or parsed.get("evidence_refs")))
     if not evidence_ref_ids:
         # Models sometimes nest proof objects inside observation_updates.

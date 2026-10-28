@@ -281,7 +281,15 @@ def _judgement_evidence_ids(row: Mapping[str, Any]) -> tuple[str, ...]:
     """
 
     raw: list[Any] = []
-    for key in ("evidence_id", "evidence_ref", "ref", "evidence", "evidence_refs"):
+    for key in (
+        "evidence_id",
+        "evidence_ref",
+        "evidence_ref_id",
+        "ref",
+        "evidence",
+        "evidence_refs",
+        "evidence_ref_ids",
+    ):
         value = row.get(key)
         if value is None:
             continue

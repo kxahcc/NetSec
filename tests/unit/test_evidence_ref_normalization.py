@@ -17,6 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contr
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane.channel_journal import ChannelAttempt, ChannelJournalStore  # noqa: E402
+from netsec_control_plane.evidence_replay import _judgement_evidence_ids  # noqa: E402
+from netsec_control_plane.runner_helpers import _normalize_evidence_judgement_schema  # noqa: E402
 from netsec_control_plane.workspace_state import (  # noqa: E402
     normalize_channel_update,
     normalize_evidence_ref_ids,
@@ -33,6 +35,22 @@ def test_evidence_objects_and_ids_normalize_to_ids() -> None:
             None,
         ]
     ) == ("ev_tool_1", "ev_tool_2")
+
+
+def test_judgement_singular_evidence_alias_survives_normalization() -> None:
+    normalized = _normalize_evidence_judgement_schema(
+        (
+            {
+                "status": "confirmed",
+                "evidence_ref_id": "ev_tool_42",
+            },
+        )
+    )
+
+    assert normalized[0]["evidence_id"] == "ev_tool_42"
+    assert normalized[0]["evidence_ref"] == "ev_tool_42"
+    assert normalized[0]["evidence_refs"] == ("ev_tool_42",)
+    assert _judgement_evidence_ids(normalized[0]) == ("ev_tool_42",)
 
 
 def test_channel_update_normalizes_evidence_objects(tmp_path: Path) -> None:
