@@ -16,6 +16,7 @@ from netsec_control_plane.runner_helpers import _node_output_contract  # noqa: E
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _apply_browser_session_to_tool_call,
     _contract_retry_plan,
+    _coverage_subagent_finish_payload,
     _recovery_claim_turn_cap,
     _TaskToolRuntime,
 )
@@ -52,6 +53,65 @@ def test_l3_shell_calls_are_blocked_in_favor_of_session_aware_tools() -> None:
 
     assert runtime._l3_shell_tool_forbidden("kali_bash_exec", {"command": "curl http://target.test/"}) is True
     assert runtime._l3_shell_tool_forbidden("curl_http_probe", {"url": "http://target.test/"}) is False
+
+
+def test_coverage_validator_shell_calls_are_blocked_too() -> None:
+    runtime = _TaskToolRuntime.__new__(_TaskToolRuntime)
+    runtime.task = {
+        "worker_kind": "safe_validation",
+        "metadata": {"source": "coverage_fanout"},
+    }
+
+    assert runtime._l3_shell_tool_forbidden("kali_bash_exec", {"command": "curl http://target.test/"}) is True
+
+
+def test_l3_cannot_repeat_login_after_a_credential_session_exists() -> None:
+    runtime = _TaskToolRuntime.__new__(_TaskToolRuntime)
+    runtime.task = {"metadata": {"host_stage_node": "l3_safe_validation"}}
+    runtime.envelope = {
+        "context_refs": {
+            "state_refs": {"credential_accepted_refs": ["ev_login"]},
+        },
+    }
+
+    assert runtime._l3_shell_tool_forbidden("web_login_form", {"target": "http://target.test/login"}) is True
+
+    runtime.envelope = {"context_refs": {"state_refs": {}}}
+    assert runtime._l3_shell_tool_forbidden("web_login_form", {"target": "http://target.test/login"}) is False
+
+
+def test_coverage_validator_result_is_transportable_to_the_parent() -> None:
+    normalized = {
+        "status": "completed",
+        "summary": "SQLi differential produced a target-bound database error.",
+        "repair_actions": ["retry with a bounded boolean pair"],
+        "metadata": {
+            "validation_results_candidate": [
+                {
+                    "channel": "sqli",
+                    "verdict": "confirmed",
+                    "evidence_ref_ids": ["subagent:subagent_1:ev_tool_1"],
+                }
+            ]
+        },
+    }
+    task = {
+        "worker_kind": "safe_validation",
+        "metadata": {
+            "source": "coverage_fanout",
+            "agent_graph_agent_id": "subagent_1",
+            "evidence_namespace": "subagent:subagent_1",
+        },
+    }
+
+    payload = _coverage_subagent_finish_payload(normalized, task=task)
+
+    assert payload is not None
+    assert payload["agent_id"] == "subagent_1"
+    assert payload["success"] is True
+    assert payload["findings"][0].startswith("evidence:")
+    assert payload["evidence_refs"] == ["subagent:subagent_1:ev_tool_1"]
+    assert _coverage_subagent_finish_payload(normalized, task={"metadata": {}}) is None
 
 
 def test_final_contract_segments_cannot_execute_tools() -> None:

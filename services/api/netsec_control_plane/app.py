@@ -7613,6 +7613,47 @@ def _runtime_session_latest_observation_feedback(
     return candidates[0] if candidates else None
 
 
+def _credential_accepted_refs_from_tool_results(
+    envelopes: Iterable[Any],
+) -> tuple[str, ...]:
+    """Evidence ids for successful form-login tool observations.
+
+    A successful ``web_login_form`` call is a tool fact, not a model verdict.
+    Recording its evidence as ``credential_accepted_refs`` lets later nodes see
+    that a durable browser session already exists without re-running the login.
+    """
+
+    refs: list[str] = []
+    for envelope in envelopes or ():
+        if str(getattr(envelope, "tool_id", "") or "") != "web_login_form":
+            continue
+        if str(getattr(envelope, "status", "") or "").strip().lower() not in {
+            "success",
+            "completed",
+            "ok",
+        }:
+            continue
+        preview = str(getattr(envelope, "result_preview", "") or "")
+        established = False
+        try:
+            payload = json.loads(preview)
+            established = (
+                isinstance(payload, dict)
+                and str(payload.get("outcome") or "").strip().lower() == "established"
+            )
+        except json.JSONDecodeError:
+            established = "form login established" in str(
+                getattr(envelope, "summary", "") or ""
+            ).lower()
+        if not established:
+            continue
+        for ref in getattr(envelope, "evidence_refs", ()) or ():
+            evidence_id = str(getattr(ref, "evidence_id", "") or "").strip()
+            if evidence_id:
+                refs.append(evidence_id)
+    return tuple(dict.fromkeys(refs))
+
+
 def _host_stage_progress_from_tool_loop_turn(
     *,
     task: AgentRuntimeTask,
@@ -7682,6 +7723,7 @@ def _host_stage_progress_from_tool_loop_turn(
     credential_accepted_refs = _dedupe_preserve_order(
         (
             *_strings_from_any(metadata.get("credential_accepted_refs")),
+            *_credential_accepted_refs_from_tool_results(request.tool_result_envelopes),
             *_strings_from_any(parsed_content.get("credential_accepted_refs")),
             *_strings_from_any(parsed_content.get("credential_acceptance_refs")),
         )
@@ -9797,8 +9839,10 @@ def _cancel_superseded_stage1_tasks(
     for task in snapshot.tasks:
         if task.host_run_id or task.worker_kind not in enrichment_kinds:
             continue
-        if task.status not in {"ready", "planned"}:
+        if task.status not in {"ready", "planned", "running"}:
             continue
+        if task.status == "running":
+            signal_agent_task_interrupt(engagement_id, task.task_id)
         # Distinguish "superseded after doing its job" from "never got a chance":
         # a task with no lease/attempt was cancelled before any worker executed it
         # (r11's three validators).  Recording that lets the cockpit and the

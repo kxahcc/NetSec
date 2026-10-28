@@ -3295,6 +3295,19 @@ def _run_claimed_task_impl(
             if explicit_recovery_retry:
                 final_status = "ready"
                 final_blocker = "structured_output_invalid_explicit_recovery_retry"
+            elif final_status == "completed" and not _auto_finish_coverage_subagent(
+                client,
+                config=config,
+                task=task,
+                normalized=normalized,
+            ):
+                final_status = "failed"
+                final_summary = (
+                    "Coverage validator completed, but its structured result could not be "
+                    "delivered to the parent agent."
+                )
+                final_next_action = "retry_subagent_result_delivery"
+                final_blocker = "subagent_result_delivery_failed"
             _post_tool_loop_turn(
                 client,
                 config,
@@ -4316,7 +4329,7 @@ class _TaskToolRuntime(
     _ExternalMcpToolMixin,
 ):
     def _l3_shell_tool_forbidden(self, tool_id: str, arguments: dict[str, Any]) -> bool:
-        """Whether an L3 call tried to bypass session-aware HTTP tools.
+        """Whether an L3 owner tried to bypass session-aware HTTP tools.
 
         L3 safe validation owns target-facing HTTP evidence. The persistent
         shell is for local evidence processing and later callback work; letting
@@ -4324,11 +4337,33 @@ class _TaskToolRuntime(
         bypasses the session-aware tool wrappers.
         """
 
-        node_id = str((self.task.get("metadata") or {}).get("host_stage_node") or "")
-        if node_id != "l3_safe_validation":
+        metadata = self.task.get("metadata") if isinstance(self.task.get("metadata"), dict) else {}
+        node_id = str(metadata.get("host_stage_node") or "")
+        is_coverage_validator = (
+            str(metadata.get("source") or "") == "coverage_fanout"
+            and str(self.task.get("worker_kind") or "") == "safe_validation"
+        )
+        if node_id != "l3_safe_validation" and not is_coverage_validator:
             return False
         effective_tool_id, _effective_arguments = _effective_tool_call(tool_id, arguments)
-        return effective_tool_id == "kali_bash_exec"
+        if effective_tool_id == "kali_bash_exec":
+            return True
+        if effective_tool_id != "web_login_form":
+            return False
+        context_refs = (
+            self.envelope.get("context_refs")
+            if isinstance(self.envelope.get("context_refs"), dict)
+            else {}
+        )
+        state_refs = (
+            context_refs.get("state_refs")
+            if isinstance(context_refs.get("state_refs"), dict)
+            else {}
+        )
+        return bool(
+            _strings(state_refs.get("credential_accepted_refs"))
+            or _strings(state_refs.get("authenticated_surface_refs"))
+        )
 
     def _final_contract_tool_forbidden(self) -> bool:
         """Whether this claim is contract-only and must not execute tools."""
@@ -4486,13 +4521,16 @@ class _TaskToolRuntime(
                     summary=_localized(
                         self.envelope,
                         (
-                            "L3 目标侧验证禁止使用 kali_bash_exec 重构登录或 Cookie。"
+                            "L3 目标侧验证禁止绕过会话感知工具：不得用 kali_bash_exec "
+                            "重构登录/Cookie，也不得在已有凭据会话时重复 web_login_form。"
                             "请改用 curl_http_probe、sqlmap_safe_probe 或 browser_verify；"
                             "运行时会自动附加已记录的 browser session。"
                         ),
                         (
-                            "L3 target-facing validation must not use kali_bash_exec to reconstruct "
-                            "login or cookies. Use curl_http_probe, sqlmap_safe_probe, or browser_verify; "
+                            "L3 target-facing validation must not bypass session-aware tools: do not "
+                            "reconstruct login/cookies with kali_bash_exec, and do not repeat "
+                            "web_login_form while a credential session exists. Use curl_http_probe, "
+                            "sqlmap_safe_probe, or browser_verify; "
                             "the runtime attaches the recorded browser session automatically."
                         ),
                     ),
@@ -6718,6 +6756,107 @@ def _gate_judge_acceptances(
     )
     metadata["channel_verdicts"] = verdicts
     return merge_replay_reports(judgements_report, verdicts_report)
+
+
+def _coverage_subagent_finish_payload(
+    normalized: dict[str, Any],
+    *,
+    task: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Transport a coverage validator's structured result to its parent.
+
+    The model owns the verdict. This only converts the already-normalized
+    ``validation_results`` contract into the agent-graph completion contract so
+    a specialist that finishes without calling ``agent_finish`` is not silently
+    dropped by the parent L3 node.
+    """
+
+    metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+    if str(metadata.get("source") or "") != "coverage_fanout":
+        return None
+    agent_id = str(metadata.get("agent_graph_agent_id") or "").strip()
+    if not agent_id:
+        return None
+
+    normalized_metadata = (
+        normalized.get("metadata") if isinstance(normalized.get("metadata"), dict) else {}
+    )
+    result_rows: list[dict[str, Any]] = []
+    for key in ("validation_results_candidate", "candidate_findings"):
+        value = normalized_metadata.get(key)
+        if isinstance(value, list):
+            result_rows.extend(item for item in value if isinstance(item, dict))
+    web_assessment = normalized_metadata.get("web_assessment_candidate")
+    if isinstance(web_assessment, dict):
+        candidate_findings = web_assessment.get("candidate_findings")
+        if isinstance(candidate_findings, list):
+            result_rows.extend(item for item in candidate_findings if isinstance(item, dict))
+
+    summary = str(
+        normalized.get("summary")
+        or metadata.get("last_summary")
+        or "Coverage validator completed without a summary."
+    ).strip()
+    findings = [
+        "evidence:" + json.dumps(row, ensure_ascii=False, sort_keys=True)
+        for row in result_rows[:16]
+    ]
+    if not findings:
+        findings = [f"evidence:{summary}"]
+
+    namespace = str(metadata.get("evidence_namespace") or "").strip()
+    evidence_refs: list[str] = []
+    for row in result_rows:
+        for key in ("evidence_ref_ids", "evidence_refs", "evidence_ref", "evidence_id"):
+            for ref in _strings(row.get(key)):
+                if namespace and not ref.startswith(f"{namespace}:"):
+                    continue
+                evidence_refs.append(ref)
+    for ref in _strings(metadata.get("evidence_ref_ids")):
+        if namespace and not ref.startswith(f"{namespace}:"):
+            continue
+        evidence_refs.append(ref)
+
+    recommendations = [str(item) for item in normalized.get("repair_actions", ()) if str(item)]
+    return {
+        "agent_id": agent_id,
+        "result_summary": summary[:6000],
+        "findings": findings,
+        "success": str(normalized.get("status") or "") == "completed",
+        "report_to_parent": True,
+        "final_recommendations": recommendations[:32],
+        "evidence_refs": list(dict.fromkeys(evidence_refs))[:128],
+        "accept_evidence": bool(evidence_refs),
+        "actor_id": "embedded_agent_worker",
+    }
+
+
+def _auto_finish_coverage_subagent(
+    client: JsonHttpClient,
+    *,
+    config: AgentWorkerRunnerConfig,
+    task: dict[str, Any],
+    normalized: dict[str, Any],
+) -> bool:
+    """Report a completed coverage validator to its parent; False on failure."""
+
+    payload = _coverage_subagent_finish_payload(normalized, task=task)
+    if payload is None:
+        return True
+    try:
+        client.post_json(
+            f"/engagements/{quote(config.engagement_id, safe='')}"
+            f"/agent-graph/agents/{quote(payload['agent_id'], safe='')}:finish",
+            payload,
+        )
+        return True
+    except Exception as exc:  # noqa: BLE001 - the parent must not lose the result.
+        print(
+            f"[worker] coverage-subagent-finish {config.engagement_id}/"
+            f"{payload['agent_id']}: {type(exc).__name__}: {exc}",
+            flush=True,
+        )
+        return False
 
 
 def _successful_tool_evidence_ids(envelope: Mapping[str, Any]) -> tuple[str, ...]:

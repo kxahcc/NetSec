@@ -1065,8 +1065,11 @@ def test_control_plane_api_confirmed_direct_host_product_flow_creates_one_host_m
     # the background graph outcome.
     assert payload["graph_execution"] is None
     assert payload["graph_start_error"] == ""
+    assert payload["graph_started"] is False
+    assert "direct_host_entry" in payload["graph_start_skipped_reason"]
     events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
     assert not any(event["event_type"] == "agent_runtime.worker_pool_configured" for event in events)
+    assert not any(event["event_type"] == "agent_framework.graph_start_queued" for event in events)
 
     selected_event = next(
         event
@@ -1099,6 +1102,11 @@ def test_control_plane_api_confirmed_direct_host_product_flow_creates_one_host_m
     ]
     assert "host_runs.prepared" in event_types
     assert "web_surface.assessed" not in event_types
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime?lightweight=true").json()
+    assert not any(
+        task["worker_kind"] == "web_surface" and task["status"] != "cancelled"
+        for task in runtime["tasks"]
+    )
 
 
 def test_control_plane_api_action_request_rejects_scope_expansion_then_retries(

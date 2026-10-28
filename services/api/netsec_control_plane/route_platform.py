@@ -485,7 +485,8 @@ def register_platform_routes(
         graph_execution: EngagementAgentGraphRunResponse | None = None
         agent_worker: dict[str, Any] | None = None
         graph_start_error = ""
-        if request.run_initial_discovery:
+        direct_host_graph_not_required = bool(direct_target_asset_ids)
+        if request.run_initial_discovery and not direct_host_graph_not_required:
             graph_request = EngagementAgentGraphRunRequest(
                 actor_id=request.actor_id,
                 explicit_goal=plan.normalized_goal,
@@ -610,10 +611,19 @@ def register_platform_routes(
             # ``wait_for_graph=false`` runs the same graph in a daemon thread
             # (agent_framework.graph_start_queued), so "started" means "a graph
             # run was launched", not "this request awaited it".
-            graph_started=bool(request.run_initial_discovery and not graph_start_error),
+            graph_started=bool(
+                request.run_initial_discovery
+                and not graph_start_error
+                and not direct_host_graph_not_required
+            ),
             graph_start_skipped_reason=(
                 graph_start_error
                 if graph_start_error
+                else (
+                    "direct_host_entry: the Host Mission graph is already running; "
+                    "the global Stage 1 graph was not started"
+                )
+                if direct_host_graph_not_required
                 else ""
                 if request.run_initial_discovery
                 else (

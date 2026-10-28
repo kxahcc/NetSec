@@ -242,3 +242,62 @@ def test_host_progress_uses_post_gate_judgements() -> None:
         for row in progress["evidence_judgements"]
     }
     assert statuses == {"channel-1": "needs_evidence"}
+
+
+def test_host_progress_records_successful_form_login_as_credential_evidence() -> None:
+    """A successful login tool fact must survive into later node state."""
+
+    from netsec_control_plane.agent_runtime import AgentRuntimeTask
+    from netsec_control_plane.app import _host_stage_progress_from_tool_loop_turn
+    from netsec_control_plane.app_models import AgentToolLoopTurnRequest
+    from netsec_v2_contracts import (
+        EvidenceReference,
+        EvidenceStage,
+        EvidenceType,
+        TargetBinding,
+        ToolResultEnvelope,
+    )
+
+    task = AgentRuntimeTask(
+        task_id="task-login",
+        engagement_id="eng-1",
+        agent_role="host_pentest",
+        title="Host channel review",
+        objective="Review channels",
+        status="running",
+        phase="web_attack_channel_review",
+        worker_kind="host_pentest",
+        host_run_id="run-1",
+        metadata={"host_stage_run_agent": True, "host_stage_node": "web_attack_channel_review"},
+    )
+    evidence = EvidenceReference(
+        evidence_id="ev_login",
+        stage=EvidenceStage.HOST_PENTEST,
+        target_binding=TargetBinding(asset_id="asset-1"),
+        artifact_uri="artifacts/login.json",
+        evidence_type=EvidenceType.SESSION,
+    )
+    envelope = ToolResultEnvelope(
+        envelope_id="toolenv_login",
+        tool_id="web_login_form",
+        status="success",
+        result_preview='{"outcome":"established","session_id":"browser_1"}',
+        evidence_refs=(evidence,),
+    )
+    request = AgentToolLoopTurnRequest(
+        actor_id="worker",
+        turn_index=1,
+        llm_message={"role": "assistant", "content": "login established"},
+        tool_result_envelopes=(envelope,),
+        status="running",
+    )
+
+    progress = _host_stage_progress_from_tool_loop_turn(
+        task=task,
+        node_id="web_attack_channel_review",
+        request=request,
+        turn_id="turn-1",
+        source_event_id="event-1",
+    )
+
+    assert progress["credential_accepted_refs"] == ["ev_login"]

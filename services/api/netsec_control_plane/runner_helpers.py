@@ -1984,6 +1984,17 @@ def _node_output_contract_node_variant(
             )
             if l3_channels
             else None,
+            "session_reuse_requirement": (
+                "If credential_accepted_refs or an authenticated surface exists, do not call "
+                "web_login_form again. Use curl_http_probe, sqlmap_safe_probe, or browser_verify; "
+                "the runtime attaches the newest recorded browser session to those tools. "
+                "browser_session_list is only for inspecting the recorded session."
+            ),
+            "subagent_result_requirement": (
+                "Coverage-validator completion reports arrive in agent_inbox_messages. Consume "
+                "each report's structured validation result and evidence refs; do not declare a "
+                "channel unresolved while an inbox report supplies target-bound evidence for it."
+            ),
             "work_order_coverage_requirement": (
                 "Every id in input_work_order_ids must be covered by one l3_candidates row "
                 "(work_order_ref), one evidence_judgement row (work_order_ref/channel_id), or one "
