@@ -4723,6 +4723,7 @@ class _TaskToolRuntime(
                             self._artifact_read_counts[read_uri] = self._artifact_read_counts.get(read_uri, 0) + 1
                             self._resource_reads_used += 1
         output = result.output
+        gateway_trace = dict(getattr(result, "gateway_trace", None) or {})
         observation = ToolObservation(
             tool_id=output.tool_id,
             status=output.status,
@@ -4796,6 +4797,7 @@ class _TaskToolRuntime(
             "output_summary": _bounded_text(output.summary, 1600),
             "artifact_refs": [str(item) for item in output.artifact_paths[:12]],
             "failure_category": str(observation.failure_category or ""),
+            **({"gateway_trace": gateway_trace} if gateway_trace else {}),
             **({"action_request_id": str(action_request.get("action_request_id") or "")} if action_request else {}),
         }
         tool_message = {
@@ -5255,6 +5257,7 @@ class _TaskToolRuntime(
         stderr: str,
         command: tuple[str, ...],
         request_arguments: dict[str, Any] | None = None,
+        gateway_trace: dict[str, Any] | None = None,
     ) -> Any:
         started_at = datetime.now(timezone.utc).isoformat()
         stdout_text = json.dumps(redact_secrets(stdout), ensure_ascii=False, indent=2, default=str)
@@ -5286,6 +5289,7 @@ class _TaskToolRuntime(
             output=output,
             decision=None,
             tool={"id": tool_id, "risk_level": "low" if tool_id in BOOTSTRAP_TOOL_IDS else "dynamic"},
+            gateway_trace=gateway_trace,
         )
 
 
@@ -6275,6 +6279,23 @@ def _post_tool_loop_turn(
     metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     bounded_tool_calls = tuple(_bounded_model_tool_call(item) for item in tool_calls)
+    gateway_traces = tuple(
+        dict(item.get("gateway_trace"))
+        for item in bounded_tool_calls
+        if isinstance(item, dict) and isinstance(item.get("gateway_trace"), dict) and item.get("gateway_trace")
+    )
+    if gateway_traces:
+        metadata = {
+            **(metadata or {}),
+            "gateway_trace_count": len(gateway_traces),
+            "gateway_trace_sources": tuple(
+                dict.fromkeys(
+                    str(trace.get("information_source") or "")
+                    for trace in gateway_traces
+                    if trace.get("information_source")
+                )
+            ),
+        }
     # The tool-loop contract requires turn_index >= 1.  Failure paths that run
     # before the first turn (subagent TTL/token budget exhaustion) used to send
     # 0, which the control plane rejected with HTTP 422 -- the failure report

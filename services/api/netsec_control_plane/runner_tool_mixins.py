@@ -2959,6 +2959,7 @@ class _ExternalMcpToolMixin:
                 stderr=gateway_result.error if gateway_result.status not in {"success", "dry_run"} else "",
                 command=("control-plane", "external-mcp", server_id, tool_name),
                 request_arguments=arguments,
+                gateway_trace=trace,
             )
         except Exception as exc:  # noqa: BLE001 - synthetic-result failures remain Agent observations.
             return self._synthetic_result(

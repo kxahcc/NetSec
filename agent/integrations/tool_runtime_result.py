@@ -16,11 +16,13 @@ class ToolRuntimeCallResult:
         output: ToolOutput,
         decision: PolicyDecision | None,
         tool: dict[str, Any],
+        gateway_trace: dict[str, Any] | None = None,
     ) -> None:
         self.raw = raw
         self.output = output
         self.decision = decision
         self.tool = tool
+        self.gateway_trace = dict(gateway_trace) if isinstance(gateway_trace, dict) else {}
 
 
 def result_from_payload(
