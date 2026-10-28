@@ -423,3 +423,77 @@ class CancellableToolGateway:
                 error=self.cancellation.reason,
             )
         return result
+
+
+class ExternalMCPToolGateway:
+    """Normalize an external MCP response without minting target evidence.
+
+    External MCP results are external-service context, not observations made
+    against the authorized target.  They therefore deliberately carry no
+    ``evidence_records`` here; a later knowledge envelope may cite them, but the
+    proof chain must not treat them as target-side evidence.
+    """
+
+    _STATUS_MAP = {
+        "called": "success",
+        "blocked": "blocked",
+        "dry_run": "dry_run",
+        "failed": "failed",
+    }
+
+    def __init__(
+        self,
+        executor: Callable[[str, dict[str, Any]], Any],
+        *,
+        policy_tracker: PolicyViolationTracker | None = None,
+    ) -> None:
+        self.executor = executor
+        self.policy_tracker = policy_tracker or PolicyViolationTracker()
+        self.calls: list[dict[str, Any]] = []
+
+    def execute(self, tool_id: str, arguments: dict[str, Any]) -> ToolGatewayResult:
+        started = time.perf_counter()
+        suppressed = self.policy_tracker.suppression_for(
+            tool_id=tool_id,
+            arguments=arguments,
+        )
+        if suppressed is not None:
+            self.calls.append(self._trace(suppressed, started))
+            return suppressed
+        response = self.executor(tool_id, arguments)
+        raw_status = str(getattr(response, "status", "") or "failed")
+        result = getattr(response, "result", None)
+        result = result if isinstance(result, dict) else {}
+        blocked_reason = str(result.get("blocked_reason") or "").strip()
+        if blocked_reason:
+            result = {**result, "blocked_reason": blocked_reason}
+        gateway_result = ToolGatewayResult(
+            tool_id=str(getattr(response, "tool_id", "") or tool_id),
+            status=self._STATUS_MAP.get(raw_status, "failed"),
+            payload=result,
+            request_arguments=dict(
+                getattr(response, "arguments", None)
+                if isinstance(getattr(response, "arguments", None), dict)
+                else arguments
+            ),
+            error=str(getattr(response, "error", "") or ""),
+        )
+        policy_correction = self.policy_tracker.record(
+            gateway_result,
+            arguments=arguments,
+        )
+        if policy_correction is not None:
+            self.calls.append(self._trace(policy_correction, started))
+            return policy_correction
+        self.calls.append(self._trace(gateway_result, started))
+        return gateway_result
+
+    @staticmethod
+    def _trace(result: ToolGatewayResult, started: float) -> dict[str, Any]:
+        return {
+            "tool_id": result.tool_id,
+            "status": result.status,
+            "duration_ms": round((time.perf_counter() - started) * 1000),
+            "information_source": "external_mcp",
+            "evidence_count": 0,
+        }

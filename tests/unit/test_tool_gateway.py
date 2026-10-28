@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 from agent.core.tool_registry import ToolRegistry  # noqa: E402
 from netsec_agent_framework.tool_gateway import (  # noqa: E402
     PolicyViolationTracker,
+    ExternalMCPToolGateway,
     ToolGatewayResult,
     ToolRuntimeCallableGateway,
     validate_tool_arguments,
@@ -214,3 +215,28 @@ def test_gateway_suppresses_an_exact_repeated_policy_violation_before_execution(
     assert second.payload["error"] == "repeat_policy_violation_suppressed"
     assert len(calls) == 1
     assert gateway.calls[-1]["status"] == "policy_violation_repeat"
+
+
+def test_external_mcp_gateway_normalizes_context_without_target_evidence() -> None:
+    class Response:
+        tool_id = "external_mcp:cve:cve_by_product"
+        status = "called"
+        result = {"candidates": [{"cve_id": "CVE-2026-0001"}]}
+        arguments = {"component": "example", "version": "1.0"}
+        error = ""
+
+    gateway = ExternalMCPToolGateway(lambda tool_id, arguments: Response())
+
+    result = gateway.execute(
+        "external_mcp:cve:cve_by_product",
+        {"component": "example", "version": "1.0"},
+    )
+
+    assert result.status == "success"
+    assert result.tool_id == "external_mcp:cve:cve_by_product"
+    assert result.payload["candidates"][0]["cve_id"] == "CVE-2026-0001"
+    assert result.request_arguments == {"component": "example", "version": "1.0"}
+    assert result.evidence_records == ()
+    assert result.envelope == {}
+    assert gateway.calls[0]["information_source"] == "external_mcp"
+    assert gateway.calls[0]["evidence_count"] == 0

@@ -94,6 +94,7 @@ from .execution_kernel import (
 )
 from .tool_gateway import (
     CancellableToolGateway,
+    ExternalMCPToolGateway,
     ExecutionCancellation,
     ExecutionCancelledError,
     ToolGateway,
@@ -143,6 +144,7 @@ __all__ = [
     "ToolGatewayResult",
     "ProviderReportWriter",
     "ToolRuntimeCallableGateway",
+    "ExternalMCPToolGateway",
     "validate_tool_arguments",
     "build_provider_report_writer",
     "HostPentestLangGraphState",
