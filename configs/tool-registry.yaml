@@ -334,12 +334,17 @@ tools:
       change:
         type: object
         description: HTTP request that performs the bounded state change.
+        additionalProperties: true
+        required: true
       rollback:
         type: object
         description: HTTP request that restores the prior state; executed even when the change succeeds.
+        additionalProperties: true
+        required: true
       readback:
         type: object
         description: Optional HTTP request that proves the restored state.
+        additionalProperties: true
       timeout_seconds: optional_integer
       reason: optional_string
     output_parser: http_response_summary

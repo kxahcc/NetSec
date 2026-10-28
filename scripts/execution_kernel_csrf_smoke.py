@@ -25,13 +25,16 @@ for relative in (
     sys.path.insert(0, str(PROJECT_ROOT / relative))
 
 from agent.core.models import LLMConfig  # noqa: E402
+from agent.core.tool_registry import ToolRegistry  # noqa: E402
 from agent.llm.factory import build_provider  # noqa: E402
 from netsec_agent_framework.execution_kernel import (  # noqa: E402
+    ProviderReportWriter,
+    compile_execution_kernel,
+)
+from netsec_agent_framework.tool_gateway import (  # noqa: E402
     CancellableToolGateway,
     ExecutionCancellation,
-    ProviderReportWriter,
     ToolRuntimeCallableGateway,
-    compile_execution_kernel,
 )
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     AgentWorkerRunnerConfig,
@@ -244,6 +247,9 @@ def main() -> int:
             "response_language": "en-US",
         },
     )
+    registry = ToolRegistry.from_file(
+        str(PROJECT_ROOT / "configs" / "tool-registry.yaml")
+    )
     cancellation = ExecutionCancellation()
     provider = None
     cache_probe: dict[str, Any] | None = None
@@ -281,6 +287,7 @@ def main() -> int:
         agent_role="host_pentest",
         worker_kind="host_pentest",
         asset_id="direct-127.0.0.1-9100",
+        registry=registry,
     )
     gateway = (
         CancelDuringToolGateway(base_gateway, cancellation)

@@ -1,0 +1,216 @@
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from agent.core.tool_registry import ToolRegistry  # noqa: E402
+from netsec_agent_framework.tool_gateway import (  # noqa: E402
+    PolicyViolationTracker,
+    ToolGatewayResult,
+    ToolRuntimeCallableGateway,
+    validate_tool_arguments,
+)
+
+
+REGISTRY = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml"))
+
+
+def test_registry_schema_is_the_model_facing_schema() -> None:
+    model_tool = next(
+        item
+        for item in REGISTRY.to_deepseek_tools()
+        if item["function"]["name"] == "http_state_change_workflow"
+    )
+
+    assert model_tool["function"]["parameters"] == REGISTRY.parameters_schema(
+        "http_state_change_workflow"
+    )
+
+
+def test_gateway_argument_validation_names_missing_unknown_and_type_errors() -> None:
+    problems = validate_tool_arguments(
+        tool_id="http_state_change_workflow",
+        arguments={
+            "change": "not-an-object",
+            "unexpected": True,
+        },
+        registry=REGISTRY,
+    )
+
+    assert problems["error"] == "tool_arguments_invalid"
+    assert problems["missing"] == ["reason", "rollback"]
+    assert problems["unknown"] == ["unexpected"]
+    assert problems["type_errors"] == ["change: expected object, got str"]
+
+
+def test_gateway_rejects_invalid_arguments_before_calling_the_executor() -> None:
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def executor(tool_id: str, arguments: dict[str, object]) -> object:
+        calls.append((tool_id, arguments))
+        return object()
+
+    gateway = ToolRuntimeCallableGateway(
+        executor,
+        engagement_id="eng-gateway",
+        run_id="run-gateway",
+        registry=REGISTRY,
+    )
+    result = gateway.execute(
+        "http_state_change_workflow",
+        {"change": {"url": "http://target.test/change"}},
+    )
+
+    assert result.status == "invalid_arguments"
+    assert result.payload["missing"] == ["reason", "rollback"]
+    assert result.error == "tool_arguments_invalid"
+    assert calls == []
+    assert gateway.calls[0]["status"] == "invalid_arguments"
+
+
+def test_gateway_normalizes_tool_runtime_evidence_identity() -> None:
+    output = SimpleNamespace(
+        tool_id="http_state_change_workflow",
+        command=("web-traffic", "state-change-workflow"),
+        status="success",
+        returncode=0,
+        stdout=json.dumps({"stage": "completed"}),
+        stderr="",
+        started_at="2026-10-28T15:00:00Z",
+        ended_at="2026-10-28T15:00:01Z",
+        artifact_paths=("artifacts/runs/gateway/stdout.json",),
+        parsed_findings=(),
+        summary="workflow completed",
+        request_arguments={
+            "reason": "test",
+            "change": {"url": "http://target.test/change"},
+            "rollback": {"url": "http://target.test/restore"},
+        },
+    )
+    gateway = ToolRuntimeCallableGateway(
+        lambda tool_id, arguments: SimpleNamespace(output=output),
+        engagement_id="eng-gateway",
+        run_id="run-gateway",
+        agent_role="host_pentest",
+        worker_kind="host_pentest",
+        asset_id="asset-target",
+        registry=REGISTRY,
+    )
+
+    result = gateway.execute(
+        "http_state_change_workflow",
+        {
+            "reason": "test",
+            "change": {"url": "http://target.test/change"},
+            "rollback": {"url": "http://target.test/restore"},
+        },
+    )
+
+    assert result.status == "success"
+    assert result.envelope["engagement_id"] == "eng-gateway"
+    assert result.envelope["run_id"] == "run-gateway"
+    assert result.evidence_refs
+    assert result.evidence_refs[0].startswith("ev_tool_")
+    assert result.evidence_records[0]["target_binding"]["asset_id"] == "asset-target"
+    assert result.request_arguments["url"] == "http://target.test/change"
+    assert gateway.calls[0]["envelope_id"] == result.envelope["envelope_id"]
+
+
+def test_gateway_result_round_trips_the_contract() -> None:
+    result = ToolGatewayResult.from_mapping(
+        {
+            "tool_id": "roe_check",
+            "status": "invalid_arguments",
+            "payload": {"missing": ["tool_id"]},
+            "artifact_refs": {"workflow_stdout": "artifacts/stdout.json"},
+            "evidence_refs": ["ev_tool_test"],
+            "request_arguments": {"category": "csrf"},
+            "envelope": {"envelope_id": "toolenv_test"},
+            "evidence_records": [{"evidence_id": "ev_tool_test"}],
+            "error": "tool_arguments_invalid",
+        }
+    )
+
+    assert result.tool_id == "roe_check"
+    assert result.status == "invalid_arguments"
+    assert result.envelope["envelope_id"] == "toolenv_test"
+    assert result.evidence_records == ({"evidence_id": "ev_tool_test"},)
+
+
+def test_policy_tracker_converges_repeated_deterministic_violations() -> None:
+    tracker = PolicyViolationTracker(threshold=2)
+    first = ToolGatewayResult(
+        tool_id="curl_http_probe",
+        status="blocked",
+        payload={
+            "blocked_reason": "state_change_requires_rollback_workflow",
+            "replacement_tools": ["http_state_change_workflow"],
+        },
+        request_arguments={"reason": "state change", "url": "http://target.test/change"},
+    )
+
+    assert tracker.record(first) is None
+    correction = tracker.record(first)
+
+    assert correction is not None
+    assert correction.status == "policy_violation_repeat"
+    assert correction.payload["blocked_reason"] == "state_change_requires_rollback_workflow"
+    assert correction.payload["occurrences"] == 2
+    assert correction.payload["replacement_tools"] == ["http_state_change_workflow"]
+    assert correction.error == "policy_violation_repeat:state_change_requires_rollback_workflow"
+
+
+def test_gateway_suppresses_an_exact_repeated_policy_violation_before_execution() -> None:
+    arguments = {
+        "reason": "state change",
+        "change": {"url": "http://target.test/change"},
+        "rollback": {"url": "http://target.test/restore"},
+    }
+    calls: list[dict[str, object]] = []
+
+    def executor(tool_id: str, arguments: dict[str, object]) -> object:
+        calls.append(dict(arguments))
+        return SimpleNamespace(
+            output=SimpleNamespace(
+                tool_id=tool_id,
+                command=("tool-runtime", tool_id),
+                status="blocked",
+                returncode=0,
+                stdout=json.dumps(
+                    {
+                        "blocked_reason": "state_change_requires_rollback_workflow",
+                        "replacement_tools": ["http_state_change_workflow"],
+                    }
+                ),
+                stderr="state_change_requires_rollback_workflow",
+                started_at="2026-10-29T00:00:00Z",
+                ended_at="2026-10-29T00:00:01Z",
+                artifact_paths=(),
+                parsed_findings=(),
+                summary="blocked by policy",
+                request_arguments=dict(arguments),
+            )
+        )
+
+    gateway = ToolRuntimeCallableGateway(
+        executor,
+        engagement_id="eng-policy",
+        run_id="run-policy",
+        registry=REGISTRY,
+    )
+    first = gateway.execute("http_state_change_workflow", arguments)
+    second = gateway.execute("http_state_change_workflow", arguments)
+
+    assert first.status == "blocked"
+    assert first.payload["blocked_reason"] == "state_change_requires_rollback_workflow"
+    assert second.status == "policy_violation_repeat"
+    assert second.payload["error"] == "repeat_policy_violation_suppressed"
+    assert len(calls) == 1
+    assert gateway.calls[-1]["status"] == "policy_violation_repeat"

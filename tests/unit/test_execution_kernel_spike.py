@@ -13,13 +13,15 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 
 from netsec_agent_framework.execution_kernel import (  # noqa: E402
-    CancellableToolGateway,
-    ExecutionCancellation,
     ProviderReportWriter,
-    ToolGatewayResult,
-    ToolRuntimeCallableGateway,
     compile_execution_kernel,
     default_csrf_state_change_arguments,
+)
+from netsec_agent_framework.tool_gateway import (  # noqa: E402
+    CancellableToolGateway,
+    ExecutionCancellation,
+    ToolGatewayResult,
+    ToolRuntimeCallableGateway,
     normalize_tool_runtime_result,
 )
 
@@ -158,7 +160,12 @@ def test_execution_kernel_confirms_csrf_with_workflow_evidence() -> None:
     assert "rolled back" in result["report"]
     assert len(gateway.calls) == 1
     assert gateway.calls[0]["tool_id"] == "http_state_change_workflow"
-    assert set(gateway.calls[0]["arguments"]) == {"change", "rollback", "readback"}
+    assert set(gateway.calls[0]["arguments"]) == {
+        "reason",
+        "change",
+        "rollback",
+        "readback",
+    }
     assert len(writer.calls) == 1
     assert checkpointer.get(config) is not None
 

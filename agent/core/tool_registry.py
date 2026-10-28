@@ -296,6 +296,16 @@ class ToolRegistry:
         except KeyError as exc:
             raise KeyError(f"Unknown tool_id: {tool_id}") from exc
 
+    def parameters_schema(self, tool_id: str) -> dict[str, Any]:
+        """Return the provider-facing JSON Schema for one registered tool.
+
+        Tool Gateway argument validation and model-facing tool descriptions must
+        read this same compiled schema; a private copy would let the payload and
+        the executor drift apart again.
+        """
+
+        return _parameters_schema(self.get(tool_id))
+
     def has(self, tool_id: str) -> bool:
         return tool_id in self._tools
 

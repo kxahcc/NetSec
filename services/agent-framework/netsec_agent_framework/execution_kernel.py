@@ -1,82 +1,14 @@
 from __future__ import annotations
 
 import json
-import threading
-from collections.abc import Callable
-from dataclasses import dataclass, field
 from typing import Annotated, Any, Protocol, TypedDict
 
-from agent.core.run_state import ToolObservation
-from agent.core.models import ToolOutput
-from agent.core.tool_result_envelope import build_tool_result_envelope
-
-
-class ExecutionCancelledError(RuntimeError):
-    """Raised when a kernel operation must stop because cancellation was requested."""
-
-
-class ExecutionCancellation:
-    """Thread-safe cancellation signal for one execution kernel run.
-
-    LangGraph owns graph state and checkpoints, but an in-process model stream or
-    tool call still needs an explicit signal that crosses the framework boundary.
-    This object is that signal. A graph node checks it before side effects; a
-    Tool Gateway checks it before and after the underlying adapter call.
-    """
-
-    def __init__(self) -> None:
-        self._event = threading.Event()
-        self._reason = ""
-
-    @property
-    def cancelled(self) -> bool:
-        return self._event.is_set()
-
-    @property
-    def reason(self) -> str:
-        return self._reason
-
-    def cancel(self, reason: str = "execution_cancelled") -> None:
-        self._reason = reason
-        self._event.set()
-
-    def raise_if_cancelled(self) -> None:
-        if self.cancelled:
-            raise ExecutionCancelledError(self.reason or "execution_cancelled")
-
-
-@dataclass(frozen=True)
-class ToolGatewayResult:
-    tool_id: str
-    status: str
-    payload: dict[str, Any] = field(default_factory=dict)
-    artifact_refs: dict[str, str] = field(default_factory=dict)
-    evidence_refs: tuple[str, ...] = ()
-    request_arguments: dict[str, Any] = field(default_factory=dict)
-    envelope: dict[str, Any] = field(default_factory=dict)
-    evidence_records: tuple[dict[str, Any], ...] = ()
-    error: str = ""
-
-    @classmethod
-    def from_mapping(cls, value: dict[str, Any]) -> ToolGatewayResult:
-        artifact_refs = value.get("artifact_refs") or {}
-        evidence_refs = value.get("evidence_refs") or ()
-        return cls(
-            tool_id=str(value.get("tool_id") or ""),
-            status=str(value.get("status") or "failed"),
-            payload=dict(value.get("payload") or {}),
-            artifact_refs=dict(artifact_refs) if isinstance(artifact_refs, dict) else {},
-            evidence_refs=tuple(str(item) for item in evidence_refs),
-            request_arguments=dict(value.get("request_arguments") or {}),
-            envelope=dict(value.get("envelope") or {}),
-            evidence_records=tuple(dict(item) for item in value.get("evidence_records") or ()),
-            error=str(value.get("error") or ""),
-        )
-
-
-class ToolGateway(Protocol):
-    def execute(self, tool_id: str, arguments: dict[str, Any]) -> ToolGatewayResult:
-        """Execute one approved tool through the unified gateway contract."""
+from .tool_gateway import (
+    ExecutionCancellation,
+    ExecutionCancelledError,
+    ToolGateway,
+    ToolGatewayResult,
+)
 
 
 class ReportWriter(Protocol):
@@ -157,171 +89,6 @@ def build_provider_report_writer(
     )
 
 
-def normalize_tool_runtime_result(
-    result: Any,
-    *,
-    engagement_id: str = "",
-    run_id: str = "",
-    agent_role: str = "host_pentest",
-    worker_kind: str = "host_tool_runtime",
-    namespace: str | None = None,
-    asset_id: str = "",
-) -> ToolGatewayResult:
-    """Normalize the existing Tool Runtime result shape for the kernel.
-
-    This adapter is deliberately small: it does not decide evidence quality. It
-    only makes status, parsed payload, artifact paths and explicit evidence refs
-    available under one contract. A production gateway may instead normalize a
-    ToolResultEnvelope, which already carries a stable envelope id.
-    """
-
-    output = getattr(result, "output", None)
-    if output is None:
-        return ToolGatewayResult(
-            tool_id="",
-            status="failed",
-            error="tool_runtime_result_missing_output",
-        )
-    stdout = getattr(output, "stdout", "")
-    payload: dict[str, Any] = {}
-    if isinstance(stdout, str) and stdout.strip():
-        try:
-            parsed = json.loads(stdout)
-        except json.JSONDecodeError:
-            parsed = {}
-        if isinstance(parsed, dict):
-            payload = parsed
-    request_arguments = dict(getattr(output, "request_arguments", {}) or {})
-    for stage_name in ("change", "rollback", "readback"):
-        stage_arguments = request_arguments.get(stage_name)
-        if isinstance(stage_arguments, dict) and stage_arguments.get("url"):
-            request_arguments.setdefault("url", str(stage_arguments["url"]))
-            break
-    if asset_id:
-        request_arguments.setdefault("asset_id", asset_id)
-    artifact_paths = tuple(str(item) for item in getattr(output, "artifact_paths", ()) or ())
-    normalized_output = ToolOutput(
-        tool_id=str(getattr(output, "tool_id") or ""),
-        command=tuple(str(item) for item in getattr(output, "command", ()) or ()),
-        status=str(getattr(output, "status") or ""),
-        returncode=getattr(output, "returncode", None),
-        stdout=str(stdout or ""),
-        stderr=str(getattr(output, "stderr", "") or ""),
-        started_at=str(getattr(output, "started_at", "") or ""),
-        ended_at=str(getattr(output, "ended_at", "") or ""),
-        artifact_paths=artifact_paths,
-        parsed_findings=tuple(
-            dict(item) for item in getattr(output, "parsed_findings", ()) or ()
-        ),
-        summary=str(getattr(output, "summary", "") or ""),
-        request_arguments=request_arguments,
-    )
-    observation = ToolObservation(
-        tool_id=str(getattr(output, "tool_id") or ""),
-        status=str(getattr(output, "status") or ""),
-        command=[str(item) for item in getattr(output, "command", ()) or ()],
-        returncode=getattr(output, "returncode", None),
-        summary=str(getattr(output, "summary", "") or ""),
-        parsed_findings=[
-            dict(item) for item in getattr(output, "parsed_findings", ()) or ()
-        ],
-        observation_packet={
-            "summary": str(getattr(output, "summary", "") or ""),
-            "key_facts": [],
-            "worker_kind": worker_kind,
-            "agent_role": agent_role,
-            "information_source": "observation",
-        },
-        failure_category=None,
-        artifact_paths=list(artifact_paths),
-        request_arguments=request_arguments,
-    )
-    envelope = build_tool_result_envelope(
-        normalized_output,
-        observation,
-        engagement_id=engagement_id or None,
-        run_id=run_id or None,
-        agent_role=agent_role,
-        worker_kind=worker_kind,
-        namespace=namespace,
-    )
-    envelope_payload = envelope.model_dump(mode="json")
-    artifact_refs = {
-        "workflow_stdout": artifact.artifact_uri
-        for artifact in envelope.artifact_refs[:1]
-        if artifact.artifact_uri
-    }
-    evidence_records = tuple(
-        ref.model_dump(mode="json") for ref in envelope.evidence_refs
-    )
-    evidence_refs = tuple(ref.evidence_id for ref in envelope.evidence_refs)
-    return ToolGatewayResult(
-        tool_id=str(getattr(output, "tool_id") or ""),
-        status=str(getattr(output, "status") or "failed"),
-        payload=payload,
-        artifact_refs=artifact_refs,
-        evidence_refs=tuple(str(item) for item in evidence_refs),
-        request_arguments=dict(getattr(output, "request_arguments", {}) or {}),
-        envelope=envelope_payload,
-        evidence_records=evidence_records,
-        error=str(getattr(output, "stderr") or ""),
-    )
-
-
-class ToolRuntimeCallableGateway:
-    """Adapt an existing callable Tool Runtime execution to the kernel protocol."""
-
-    def __init__(
-        self,
-        executor: Callable[[str, dict[str, Any]], Any],
-        *,
-        engagement_id: str = "",
-        run_id: str = "",
-        agent_role: str = "host_pentest",
-        worker_kind: str = "host_tool_runtime",
-        namespace: str | None = None,
-        asset_id: str = "",
-    ) -> None:
-        self.executor = executor
-        self.engagement_id = engagement_id
-        self.run_id = run_id
-        self.agent_role = agent_role
-        self.worker_kind = worker_kind
-        self.namespace = namespace
-        self.asset_id = asset_id
-
-    def execute(self, tool_id: str, arguments: dict[str, Any]) -> ToolGatewayResult:
-        return normalize_tool_runtime_result(
-            self.executor(tool_id, arguments),
-            engagement_id=self.engagement_id,
-            run_id=self.run_id,
-            agent_role=self.agent_role,
-            worker_kind=self.worker_kind,
-            namespace=self.namespace,
-            asset_id=self.asset_id,
-        )
-
-
-class CancellableToolGateway:
-    """Check cancellation before and after the wrapped gateway call."""
-
-    def __init__(self, *, gateway: ToolGateway, cancellation: ExecutionCancellation) -> None:
-        self.gateway = gateway
-        self.cancellation = cancellation
-
-    def execute(self, tool_id: str, arguments: dict[str, Any]) -> ToolGatewayResult:
-        self.cancellation.raise_if_cancelled()
-        result = self.gateway.execute(tool_id, arguments)
-        if self.cancellation.cancelled:
-            return ToolGatewayResult(
-                tool_id=tool_id,
-                status="cancelled",
-                payload={"reason": self.cancellation.reason},
-                error=self.cancellation.reason,
-            )
-        return result
-
-
 class ExecutionKernelState(TypedDict, total=False):
     target: str
     request_headers: dict[str, str]
@@ -357,6 +124,7 @@ def default_csrf_state_change_arguments(
     base_headers = dict(headers or {})
     assertions = assertions or {}
     return {
+        "reason": "Validate the authorized CSRF state-change workflow with rollback and readback.",
         "change": {
             "method": "GET",
             "url": f"{target.rstrip('/')}/vulnerabilities/csrf/",

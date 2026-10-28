@@ -85,19 +85,22 @@ from .intake_router import (
     route_operator_intake,
 )
 from .execution_kernel import (
-    CancellableToolGateway,
-    ExecutionCancellation,
-    ExecutionCancelledError,
     ExecutionKernelState,
     ReportWriter,
-    ToolGateway,
-    ToolGatewayResult,
     ProviderReportWriter,
-    ToolRuntimeCallableGateway,
     build_provider_report_writer,
     compile_execution_kernel,
     default_csrf_state_change_arguments,
-    normalize_tool_runtime_result,
+)
+from .tool_gateway import (
+    CancellableToolGateway,
+    ExecutionCancellation,
+    ExecutionCancelledError,
+    ToolGateway,
+    ToolGatewayResult,
+    ToolRuntimeCallableGateway,
+    normalize_tool_runtime_result as normalize_tool_gateway_result,
+    validate_tool_arguments,
 )
 
 __all__ = [
@@ -140,6 +143,7 @@ __all__ = [
     "ToolGatewayResult",
     "ProviderReportWriter",
     "ToolRuntimeCallableGateway",
+    "validate_tool_arguments",
     "build_provider_report_writer",
     "HostPentestLangGraphState",
     "HostPentestStageState",
@@ -178,6 +182,6 @@ __all__ = [
     "run_netsec_v2_graph",
     "compile_execution_kernel",
     "default_csrf_state_change_arguments",
-    "normalize_tool_runtime_result",
+    "normalize_tool_gateway_result",
     "durable_checkpointer",
 ]
