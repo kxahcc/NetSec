@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -24,11 +25,12 @@ for relative in (
     sys.path.insert(0, str(PROJECT_ROOT / relative))
 
 from agent.core.models import LLMConfig  # noqa: E402
+from agent.llm.factory import build_provider  # noqa: E402
 from netsec_agent_framework.execution_kernel import (  # noqa: E402
     CancellableToolGateway,
     ExecutionCancellation,
+    ProviderReportWriter,
     ToolRuntimeCallableGateway,
-    build_provider_report_writer,
     compile_execution_kernel,
 )
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
@@ -57,6 +59,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--rollback-marker", required=True)
     parser.add_argument("--readback-marker", required=True)
     parser.add_argument("--skip-model", action="store_true")
+    parser.add_argument("--cache-probe-rounds", type=int, default=0)
+    cancellation_group = parser.add_mutually_exclusive_group()
+    cancellation_group.add_argument("--cancel-before", action="store_true")
+    cancellation_group.add_argument("--cancel-during-tool", action="store_true")
+    cancellation_group.add_argument("--cancel-during-model", action="store_true")
     return parser.parse_args()
 
 
@@ -134,8 +141,66 @@ class RecordedReportWriter:
         return "Model report skipped by --skip-model."
 
 
+class CancelDuringToolGateway:
+    def __init__(
+        self,
+        gateway: ToolRuntimeCallableGateway,
+        cancellation: ExecutionCancellation,
+    ) -> None:
+        self.gateway = gateway
+        self.cancellation = cancellation
+
+    def execute(self, tool_id: str, arguments: dict[str, Any]):
+        result = self.gateway.execute(tool_id, arguments)
+        self.cancellation.cancel("operator_cancelled_during_tool")
+        return result
+
+
+class CancelDuringModelProvider:
+    def __init__(self, provider: Any, cancellation: ExecutionCancellation) -> None:
+        self.provider = provider
+        self.cancellation = cancellation
+
+    def chat(self, *args: Any, **kwargs: Any):
+        result = self.provider.chat(*args, **kwargs)
+        self.cancellation.cancel("operator_cancelled_during_model")
+        return result
+
+
+def _run_cache_probe(provider: Any, rounds: int) -> dict[str, Any]:
+    messages = [
+        {
+            "role": "system",
+            "content": ProviderReportWriter.SYSTEM_PROMPT,
+        },
+        {
+            "role": "user",
+            "content": (
+                "Stable provider cache probe. Reply exactly OK. "
+                "Do not change this prefix. "
+            ) * 300,
+        },
+    ]
+    serialized = json.dumps(messages, ensure_ascii=False, sort_keys=True)
+    calls: list[dict[str, Any]] = []
+    for round_index in range(1, max(1, rounds) + 1):
+        result = provider.chat(messages, tools=None, temperature=0.1)
+        usage = dict(getattr(result, "usage", {}) or {})
+        calls.append({"round": round_index, "usage": usage})
+    return {
+        "rounds": max(1, rounds),
+        "prompt_sha256": hashlib.sha256(serialized.encode("utf-8")).hexdigest(),
+        "prompt_chars": len(serialized),
+        "calls": calls,
+    }
+
+
 def main() -> int:
     args = parse_args()
+    if args.skip_model and args.cache_probe_rounds:
+        raise SystemExit("--cache-probe-rounds requires a real model provider")
+    if args.skip_model and args.cancel_during_model:
+        raise SystemExit("--cancel-during-model requires a real model provider")
     engagement_id = args.engagement_id or (
         "eng_execution_kernel_smoke_" + uuid.uuid4().hex[:10]
     )
@@ -180,10 +245,12 @@ def main() -> int:
         },
     )
     cancellation = ExecutionCancellation()
+    provider = None
+    cache_probe: dict[str, Any] | None = None
     if args.skip_model:
         writer = RecordedReportWriter()
     else:
-        writer = build_provider_report_writer(
+        provider = build_provider(
             LLMConfig(
                 provider=args.provider,
                 backend="openai_compatible",
@@ -194,24 +261,39 @@ def main() -> int:
                 max_output_tokens=1200,
                 reasoning_effort="low",
                 timeout_seconds=90,
-            ),
+            )
+        )
+        if args.cache_probe_rounds:
+            cache_probe = _run_cache_probe(provider, args.cache_probe_rounds)
+        report_provider = (
+            CancelDuringModelProvider(provider, cancellation)
+            if args.cancel_during_model
+            else provider
+        )
+        writer = ProviderReportWriter(
+            report_provider,
             cancellation=cancellation,
         )
+    base_gateway = ToolRuntimeCallableGateway(
+        runtime._call_web_traffic_tool,
+        engagement_id=engagement_id,
+        run_id="execution-kernel-smoke",
+        agent_role="host_pentest",
+        worker_kind="host_pentest",
+        asset_id="direct-127.0.0.1-9100",
+    )
+    gateway = (
+        CancelDuringToolGateway(base_gateway, cancellation)
+        if args.cancel_during_tool
+        else base_gateway
+    )
     graph = compile_execution_kernel(
-        gateway=CancellableToolGateway(
-            gateway=ToolRuntimeCallableGateway(
-                runtime._call_web_traffic_tool,
-                engagement_id=engagement_id,
-                run_id="execution-kernel-smoke",
-                agent_role="host_pentest",
-                worker_kind="host_pentest",
-                asset_id="direct-127.0.0.1-9100",
-            ),
-            cancellation=cancellation,
-        ),
+        gateway=CancellableToolGateway(gateway=gateway, cancellation=cancellation),
         report_writer=writer,
         cancellation=cancellation,
     )
+    if args.cancel_before:
+        cancellation.cancel("operator_cancelled_before_kernel")
     state = graph.invoke(
         {
             "target": args.target,
@@ -234,6 +316,8 @@ def main() -> int:
         "tool_envelope": state.get("tool_envelope"),
         "evidence_records": state.get("evidence_records", []),
         "cancelled": state.get("cancelled", False),
+        "cancellation_reason": state.get("cancellation_reason", ""),
+        "cache_probe": cache_probe,
         "model_usage": getattr(writer, "calls", []),
     }
     print(json.dumps(payload, ensure_ascii=False, indent=2))
