@@ -133,6 +133,42 @@ def test_unbound_proof_contract_is_repairable_not_accepted() -> None:
     ]
 
 
+def test_surface_pseudo_class_cannot_be_a_proof_identity() -> None:
+    state = _FinalResponseState(
+        status="completed",
+        summary="done",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    _enforce_proof_identity_contract(
+        state,
+        node_id="l3_safe_validation",
+        parsed={
+            "l3_candidates": [
+                {
+                    "id": "cand_surface",
+                    "work_order_ref": "wo_surface",
+                    "class": "http_surface_fingerprint",
+                    "url": "http://target.test/",
+                    "method": "GET",
+                    "parameter": "none: surface observation",
+                    "evidence_ref": "ev_surface",
+                }
+            ]
+        },
+        structured_refs={"l3_candidate_refs": ("cand_surface",)},
+        envelope={"response_language": "en-US"},
+        evidence_ref_ids={"ev_surface"},
+    )
+
+    assert state.status == "deferred"
+    assert "proof_class" in state.failure_attribution["proof_identity_problems"][0]["missing"]
+
+
 def test_l3_cannot_promote_an_unvalidated_observation_envelope() -> None:
     state = _FinalResponseState(
         status="completed",

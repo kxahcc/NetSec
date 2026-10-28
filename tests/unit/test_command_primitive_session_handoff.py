@@ -90,7 +90,7 @@ def test_coverage_validator_result_is_transportable_to_the_parent() -> None:
                 {
                     "channel": "sqli",
                     "verdict": "confirmed",
-                    "evidence_ref_ids": ["subagent:subagent_1:ev_tool_1"],
+                    "evidence_ref_ids": ["ev_tool_subagent:subagent_1:ev_tool_1"],
                 }
             ]
         },
@@ -98,7 +98,8 @@ def test_coverage_validator_result_is_transportable_to_the_parent() -> None:
     task = {
         "worker_kind": "safe_validation",
         "metadata": {
-            "source": "coverage_fanout",
+            "source": "agent_spawn",
+            "spawn_reason": "coverage_fanout",
             "agent_graph_agent_id": "subagent_1",
             "evidence_namespace": "subagent:subagent_1",
         },
@@ -252,6 +253,59 @@ def test_recorded_session_is_attached_to_http_tools_without_cookie_exposure() ->
     assert session_id == "browser-session-1"
     assert arguments["cookie"] == "PHPSESSID=session-value; security=low"
     assert "session-value" in updated_call["function"]["arguments"]
+
+
+def test_recorded_session_is_attached_to_browser_verify() -> None:
+    raw_call = {
+        "id": "call-browser",
+        "function": {
+            "name": "browser_verify",
+            "arguments": "{\"url\":\"http://target.test/vulnerabilities/xss_r/\"}",
+        },
+    }
+    sessions = [
+        {
+            "session_id": "browser-session-1",
+            "target": "http://target.test/login.php",
+            "created_at": "2026-01-01T00:00:00Z",
+            "cookies": {"PHPSESSID": "session-value", "security": "low"},
+        }
+    ]
+
+    updated_call, arguments, session_id = _apply_browser_session_to_tool_call(
+        raw_call=raw_call,
+        tool_id="browser_verify",
+        arguments={"url": "http://target.test/vulnerabilities/xss_r/"},
+        sessions=sessions,
+        cookie_jar_path="/tmp/netsec-browser-session.json",
+    )
+
+    assert session_id == "browser-session-1"
+    assert arguments["load_cookie_jar_path"] == "/tmp/netsec-browser-session.json"
+    assert "/tmp/netsec-browser-session.json" in updated_call["function"]["arguments"]
+
+
+def test_browser_verify_keeps_an_explicit_cookie_jar() -> None:
+    _call, arguments, session_id = _apply_browser_session_to_tool_call(
+        raw_call={"function": {"name": "browser_verify", "arguments": "{}"}},
+        tool_id="browser_verify",
+        arguments={
+            "url": "http://target.test/",
+            "load_cookie_jar_path": "/tmp/explicit.jar",
+        },
+        sessions=[
+            {
+                "session_id": "browser-session-1",
+                "target": "http://target.test/",
+                "created_at": "2026-01-01T00:00:00Z",
+                "cookies": {"session": "recorded"},
+            }
+        ],
+        cookie_jar_path="/tmp/runtime.jar",
+    )
+
+    assert session_id == ""
+    assert arguments["load_cookie_jar_path"] == "/tmp/explicit.jar"
 
 
 def test_explicit_cookie_wins_over_recorded_session() -> None:

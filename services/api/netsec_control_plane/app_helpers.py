@@ -9340,7 +9340,8 @@ def _derive_l3_candidate_refs(
 ) -> tuple[str, ...]:
     refs: list[str] = []
     for key in ("l3_candidate_refs", "candidate_finding_refs", "validation_refs"):
-        refs.extend(_strings_from_any(metadata.get(key)))
+        if node_id != "l3_safe_validation":
+            refs.extend(_strings_from_any(metadata.get(key)))
         refs.extend(_strings_from_any(parsed_content.get(key)))
     for judgement in request.evidence_judgements:
         if not isinstance(judgement, dict):

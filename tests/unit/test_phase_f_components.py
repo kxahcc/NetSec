@@ -724,6 +724,8 @@ def test_subagent_evidence_namespace_on_spawn_and_finish_merge() -> None:
     assert namespace == f"subagent:{child_id}"
 
     good_ref = f"{namespace}:finding:abc123"
+    alias_raw = f"ev_tool_subagent:{child_id}:finding:alias456"
+    alias_normalized = f"{namespace}:finding:alias456"
     accepted = client.post(
         f"/engagements/{engagement_id}/agent-graph/agents/{child_id}:finish",
         json={
@@ -731,22 +733,23 @@ def test_subagent_evidence_namespace_on_spawn_and_finish_merge() -> None:
             "success": True,
             "result_summary": "child completed with scoped evidence",
             "findings": ["evidence:probe confirmed"],
-            "evidence_refs": [good_ref],
+            "evidence_refs": [good_ref, alias_raw],
             "accept_evidence": True,
             "report_to_parent": True,
             "actor_id": "agent_worker",
         },
     )
     assert accepted.status_code == 200
-    assert accepted.json()["result"]["evidence_accepted_count"] == 1
+    assert accepted.json()["result"]["evidence_accepted_count"] == 2
 
     runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
     parent_task = next(item for item in runtime["tasks"] if item["task_id"] == parent_task_id)
     ledger = parent_task["metadata"].get("agent_child_evidence_refs", {})
-    assert ledger.get(child_id) == [good_ref]
+    assert ledger.get(child_id) == [good_ref, alias_normalized]
     inbox = " ".join(str(item) for item in parent_task["metadata"].get("agent_inbox_messages", []))
     assert "Evidence refs (child namespace)" in inbox
     assert good_ref in inbox
+    assert alias_normalized in inbox
 
     events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
     accepted_events = [
@@ -757,7 +760,7 @@ def test_subagent_evidence_namespace_on_spawn_and_finish_merge() -> None:
     ]
     assert len(accepted_events) == 1
     assert accepted_events[0]["payload"]["parent_agent_id"] == parent_id
-    assert accepted_events[0]["payload"]["evidence_refs"] == [good_ref]
+    assert accepted_events[0]["payload"]["evidence_refs"] == [good_ref, alias_normalized]
 
 
 def test_subagent_finish_rejects_out_of_namespace_evidence() -> None:

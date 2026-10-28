@@ -10629,8 +10629,10 @@ _L2_WEB_CATEGORY_TOKENS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("sql_injection", ("sqli", "sql injection")),
     ("command_injection", ("command injection", "rce", "exec")),
     ("xss", ("xss", "cross-site scripting")),
-    ("file_inclusion_upload", ("file inclusion", "upload", "path traversal")),
-    ("auth_csrf", ("csrf", "authentication", "session")),
+    ("path_traversal", ("file inclusion", "lfi", "path traversal")),
+    ("file_upload", ("file upload", "upload")),
+    ("auth", ("authentication", "session")),
+    ("csrf", ("csrf",)),
     ("access_control", ("access control", "idor", "authorization")),
 )
 
@@ -10640,7 +10642,11 @@ def _host_stage_l2_category_coverage_missing(
 ) -> tuple[str, ...]:
     """Core Web classes L2 must either plan or explicitly rule out."""
 
-    if not (state.credential_accepted_refs and state.authenticated_surface_refs):
+    authenticated_surface_ready = bool(
+        state.credential_accepted_refs and state.authenticated_surface_refs
+    )
+    web_surface_ready = bool(state.web_existence_refs or state.web_access_refs)
+    if not (authenticated_surface_ready or web_surface_ready):
         return ()
     channel_text = " ".join(
         str(value or "")

@@ -743,6 +743,26 @@ def test_authenticated_surface_reopens_l2_when_core_classes_are_missing() -> Non
     assert "command_injection" in _host_stage_l2_category_coverage_missing(advisory_only)
 
 
+def test_web_surface_reopens_l2_when_core_classes_are_missing() -> None:
+    state = _state(
+        web_existence_refs=("web_existence:login",),
+        attack_channels=(
+            {
+                "channel_id": "sqli",
+                "title": "SQL injection",
+                "category": "sqli",
+                "validation_strategy": "sqlmap_safe_probe",
+            },
+        ),
+        repair_actions=(),
+    )
+
+    missing = _host_stage_l2_category_coverage_missing(state)
+    assert "command_injection" in missing
+    assert "xss" in missing
+    assert _host_stage_node_requires_reopen("l2_hypothesis_generation", state) is True
+
+
 def test_l2_reopen_budget_stops_after_two_durable_reopens() -> None:
     events = tuple(
         SimpleNamespace(

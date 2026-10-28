@@ -3526,7 +3526,8 @@ def _run_claimed_task_impl(
                 requested_tool_id = str((raw_call.get("function") or {}).get("name") or "invalid_tool_call")
                 effective_arguments = {}
             browser_session_id = ""
-            if requested_tool_id in {"curl_http_probe", "sqlmap_safe_probe"}:
+            cookie_jar_path = ""
+            if requested_tool_id in {"curl_http_probe", "sqlmap_safe_probe", "browser_verify"}:
                 if browser_sessions is None:
                     try:
                         response = client.get_json(
@@ -3540,11 +3541,36 @@ def _run_claimed_task_impl(
                         )
                     except Exception:
                         browser_sessions = []
+                if requested_tool_id == "browser_verify":
+                    cookie_header, session_id = _browser_session_cookie_for_target(
+                        browser_sessions,
+                        str(effective_arguments.get("url") or effective_arguments.get("target") or ""),
+                    )
+                    if cookie_header and session_id:
+                        cookies = {
+                            item.split("=", 1)[0].strip(): item.split("=", 1)[1].strip()
+                            for item in cookie_header.split(";")
+                            if "=" in item
+                        }
+                        jar_dir = (
+                            Path.cwd()
+                            / "artifacts"
+                            / "runs"
+                            / _local_worker_artifact_run_id(task)
+                        )
+                        jar_dir.mkdir(parents=True, exist_ok=True)
+                        jar_path = jar_dir / f"browser-session-{session_id}.json"
+                        jar_path.write_text(
+                            json.dumps(cookies, ensure_ascii=False, indent=2),
+                            encoding="utf-8",
+                        )
+                        cookie_jar_path = str(jar_path)
                 raw_call, effective_arguments, browser_session_id = _apply_browser_session_to_tool_call(
                     raw_call=raw_call,
                     tool_id=requested_tool_id,
                     arguments=effective_arguments,
                     sessions=browser_sessions,
+                    cookie_jar_path=cookie_jar_path,
                 )
             tool_fingerprint = _tool_call_fingerprint(requested_tool_id, effective_arguments)
             prior_failures = failed_call_attempts.get(tool_fingerprint, 0)
@@ -5313,14 +5339,28 @@ def _apply_browser_session_to_tool_call(
     tool_id: str,
     arguments: Mapping[str, Any],
     sessions: Sequence[Mapping[str, Any]],
+    cookie_jar_path: str = "",
 ) -> tuple[dict[str, Any], dict[str, Any], str]:
     """Attach a recorded browser session without exposing cookie bytes."""
 
-    if tool_id not in {"curl_http_probe", "sqlmap_safe_probe"}:
+    if tool_id not in {"curl_http_probe", "sqlmap_safe_probe", "browser_verify"}:
         return dict(raw_call), dict(arguments), ""
     target = str(arguments.get("url") or arguments.get("target") or "").strip()
     if not target:
         return dict(raw_call), dict(arguments), ""
+    if tool_id == "browser_verify":
+        cookie_header, session_id = _browser_session_cookie_for_target(sessions, target)
+        if not cookie_header or not cookie_jar_path or str(arguments.get("load_cookie_jar_path") or "").strip():
+            return dict(raw_call), dict(arguments), ""
+        updated_arguments = {
+            **dict(arguments),
+            "load_cookie_jar_path": cookie_jar_path,
+        }
+        return (
+            _rewrite_tool_call_arguments(raw_call, updated_arguments),
+            updated_arguments,
+            session_id,
+        )
     headers = arguments.get("headers")
     has_cookie_header = any(
         str(key).lower() == "cookie"
@@ -6772,7 +6812,11 @@ def _coverage_subagent_finish_payload(
     """
 
     metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
-    if str(metadata.get("source") or "") != "coverage_fanout":
+    is_coverage_validator = (
+        str(metadata.get("spawn_reason") or "") == "coverage_fanout"
+        or str(metadata.get("source") or "") == "coverage_fanout"
+    )
+    if not is_coverage_validator:
         return None
     agent_id = str(metadata.get("agent_graph_agent_id") or "").strip()
     if not agent_id:
@@ -6806,13 +6850,21 @@ def _coverage_subagent_finish_payload(
 
     namespace = str(metadata.get("evidence_namespace") or "").strip()
     evidence_refs: list[str] = []
+    def _normalize_child_ref(value: str) -> str:
+        text = str(value or "").strip()
+        if text.startswith("ev_tool_subagent:"):
+            return text[len("ev_tool_"):]
+        return text
+
     for row in result_rows:
         for key in ("evidence_ref_ids", "evidence_refs", "evidence_ref", "evidence_id"):
             for ref in _strings(row.get(key)):
+                ref = _normalize_child_ref(ref)
                 if namespace and not ref.startswith(f"{namespace}:"):
                     continue
                 evidence_refs.append(ref)
     for ref in _strings(metadata.get("evidence_ref_ids")):
+        ref = _normalize_child_ref(ref)
         if namespace and not ref.startswith(f"{namespace}:"):
             continue
         evidence_refs.append(ref)

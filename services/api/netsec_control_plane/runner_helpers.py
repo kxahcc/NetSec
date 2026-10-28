@@ -1628,7 +1628,7 @@ def _node_output_contract_node_variant(
                 "work_orders": [
                     {
                         "id": "<copy channel_id verbatim from attack_channels>",
-                        "category": "sql_injection|command_injection|xss|file_inclusion_upload|auth_csrf|access_control|other supported class",
+                        "category": "sqli|command_injection|xss|path_traversal|file_upload|auth|csrf|access_control|other supported class",
                         "objective": "...",
                         "validation_strategy": "tool/mode + exact target",
                         "channel_id": "<copy channel_id verbatim from attack_channels; this is the identity, never invent one>",
@@ -1659,8 +1659,8 @@ def _node_output_contract_node_variant(
             ),
             "category_coverage_requirement": (
                 "For an interactive Web target, consider the core vulnerability classes evidenced by its "
-                "inputs and modules: SQL injection, command injection, XSS, file inclusion/upload, "
-                "authentication/session/CSRF, and access control. Emit a work order for every class with an "
+                "inputs and modules: SQL injection, command injection, XSS, path traversal/file inclusion, "
+                "file upload, authentication/session, CSRF, and access control. Emit a work order for every class with an "
                 "observable input or surface; for a class with no observable surface, record an explicit "
                 "no-surface reason instead of silently omitting it."
             ),
@@ -1912,7 +1912,7 @@ def _node_output_contract_node_variant(
         ][:16]
         return {
             **base,
-            "node_required_refs": ("l3_candidate_refs", "evidence_ref_ids"),
+            "node_required_refs": ("l3_candidates", "l3_candidate_refs", "evidence_ref_ids"),
             "input_evidence_refs": l3_input_evidence_refs,
             "input_evidence_records": l3_evidence_records,
             "input_evidence_read_plan": l3_evidence_read_plan,
@@ -1925,13 +1925,22 @@ def _node_output_contract_node_variant(
                     {
                         "id": "candidate:<stable-id>",
                         "work_order_ref": "copy one exact id from input_work_order_ids",
-                        "class": "sql_injection|command_injection|xss|file_inclusion_upload|auth_csrf|access_control|other concrete class",
+                        "class": "sqli|command_injection|xss|path_traversal|file_upload|auth|csrf|access_control|other concrete class",
                         "endpoint": "exact URL",
                         "method": "GET|POST|...",
                         "parameter": "exact parameter, or a non-empty reason such as 'none: response-header configuration'",
                         "evidence_ref": "copy one exact evidence_id from input_evidence_records",
                         "status": "confirmed|refuted|unresolved",
                         "reason": "what the target-bound evidence shows",
+                    }
+                ],
+                "channel_verdicts": [
+                    {
+                        "work_order_ref": "copy one exact id from input_work_order_ids",
+                        "verdict": "confirmed|refuted|unresolved",
+                        "evidence_ref": "copy one exact evidence_id from input_evidence_records when confirmed/refuted",
+                        "reason": "what the target-bound evidence shows",
+                        "repair_actions": ["next tool/session/method change (required for unresolved)"],
                     }
                 ],
                 "evidence_ref_ids": ["copy one exact evidence_id from input_evidence_records"],
@@ -1995,6 +2004,18 @@ def _node_output_contract_node_variant(
                 "each report's structured validation result and evidence refs; do not declare a "
                 "channel unresolved while an inbox report supplies target-bound evidence for it."
             ),
+            "l3_candidate_object_requirement": (
+                "Emit one l3_candidates object for every validated channel, and set top-level "
+                "l3_candidate_refs to those object ids. For a channel you did not validate, emit a "
+                "channel_verdicts row with verdict=unresolved and repair_actions instead. A bare "
+                "l3_candidate_refs string without its object is not a valid contract."
+            ),
+            "evidence_read_strategy": (
+                "When you need a marker from a prior HTTP artifact, call resource_read with "
+                "mode=grep and a query for the exact expected marker (for example a DB error, "
+                "uid=, or a benign canary). Do not repeatedly request full artifacts; a truncated "
+                "read means narrow it with grep/range instead of issuing the same read again."
+            ),
             "work_order_coverage_requirement": (
                 "Every id in input_work_order_ids must be covered by one l3_candidates row "
                 "(work_order_ref), one evidence_judgement row (work_order_ref/channel_id), or one "
@@ -2052,7 +2073,7 @@ def _node_output_contract_node_variant(
                     {
                         "id": "command_primitive:<stable-id>",
                         "channel_ref": "channel:<stable-id> or obligation:<stable-id>",
-                        "class": "sqli|xss|command_injection|file_inclusion_upload|auth|...",
+                        "class": "sqli|xss|command_injection|path_traversal|file_upload|auth|csrf|...",
                         "url": "exact endpoint",
                         "method": "GET|POST|...",
                         "parameter": "parameter or empty string",
@@ -2106,7 +2127,7 @@ def _node_output_contract_node_variant(
                     {
                         "id": "l4_control:<stable-id>",
                         "channel_ref": "channel:<stable-id> or obligation:<stable-id>",
-                        "class": "sqli|xss|command_injection|file_inclusion_upload|auth|...",
+                        "class": "sqli|xss|command_injection|path_traversal|file_upload|auth|csrf|...",
                         "url": "exact endpoint",
                         "method": "GET|POST|...",
                         "parameter": "parameter or empty string",
@@ -2172,7 +2193,7 @@ def _node_output_contract_node_variant(
                     {
                         "id": "l5_impact:<stable-id>",
                         "channel_ref": "channel:<stable-id> or obligation:<stable-id>",
-                        "class": "sqli|xss|command_injection|file_inclusion_upload|auth|...",
+                        "class": "sqli|xss|command_injection|path_traversal|file_upload|auth|csrf|...",
                         "url": "exact endpoint",
                         "method": "GET|POST|...",
                         "parameter": "parameter or empty string",
@@ -5956,7 +5977,9 @@ def _proof_identity_missing_fields(
         ),
         "",
     )
-    if not proof_class or proof_class.lower() in {"other", "unknown", "unclassified"}:
+    from .class_vocabulary import is_vulnerability_class
+
+    if not is_vulnerability_class(proof_class):
         missing.append("proof_class")
     if not any(str(row.get(key) or "").strip() for key in ("endpoint", "url", "target")):
         missing.append("proof_endpoint")
@@ -6095,8 +6118,10 @@ def _normalize_node_contract(
         ("sql_injection", ("sqli", "sql injection")),
         ("command_injection", ("command injection", "rce", "exec")),
         ("xss", ("xss", "cross-site scripting")),
-        ("file_inclusion_upload", ("file inclusion", "upload", "path traversal")),
-        ("auth_csrf", ("csrf", "authentication", "session", "login")),
+        ("path_traversal", ("file inclusion", "lfi", "path traversal")),
+        ("file_upload", ("file upload", "upload")),
+        ("auth", ("authentication", "session", "login")),
+        ("csrf", ("csrf",)),
         ("access_control", ("access control", "idor", "authorization")),
     )
     if node_id == "l2_hypothesis_generation" and state.status == "completed":

@@ -27,6 +27,9 @@ def test_l2_requires_authenticated_category_coverage() -> None:
     assert "authenticated_surface_requirement" in contract
     assert "category_coverage_requirement" in contract
     assert "command injection" in str(contract["category_coverage_requirement"]).lower()
+    assert "path traversal" in str(contract["category_coverage_requirement"]).lower()
+    assert "file upload" in str(contract["category_coverage_requirement"]).lower()
+    assert "CSRF" in str(contract["category_coverage_requirement"])
 
 
 def test_l2_web_surface_requires_structured_class_work_orders() -> None:
@@ -71,7 +74,7 @@ def test_l2_web_surface_requires_structured_class_work_orders() -> None:
     )
 
     assert state.status == "deferred"
-    assert state.blocker == "l2_category_work_order_missing:auth_csrf"
+    assert state.blocker == "l2_category_work_order_missing:auth"
     blockers = state.failure_attribution["blockers"]
     assert "l2_category_coverage_missing:sql_injection" in blockers
     assert "l2_category_coverage_missing:command_injection" in blockers
@@ -91,6 +94,10 @@ def test_l3_contract_exposes_work_orders_when_no_channels_exist() -> None:
 
     assert contract["input_work_order_ids"] == ["wo_auth", "wo_sqli"]
     assert "work_order_coverage_requirement" in contract
+    assert "l3_candidates" in contract["node_required_refs"]
+    assert "channel_verdicts" in contract["accepted_shapes"]
+    assert "bare" in contract["l3_candidate_object_requirement"]
+    assert "mode=grep" in contract["evidence_read_strategy"]
     candidate_shape = contract["accepted_shapes"]["l3_candidates"][0]
     assert candidate_shape["work_order_ref"].startswith("copy one exact id")
     assert "parameter" in candidate_shape

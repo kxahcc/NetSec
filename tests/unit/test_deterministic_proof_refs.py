@@ -301,3 +301,33 @@ def test_host_progress_records_successful_form_login_as_credential_evidence() ->
     )
 
     assert progress["credential_accepted_refs"] == ["ev_login"]
+
+
+def test_l3_does_not_reuse_prior_candidate_refs_as_new_outputs() -> None:
+    """L3 candidates must be emitted by the L3 turn, not inherited from state."""
+
+    from netsec_control_plane.agent_runtime import AgentRuntimeTask
+    from netsec_control_plane.app_helpers import _derive_l3_candidate_refs
+    from netsec_control_plane.app_models import AgentToolLoopTurnRequest
+
+    task = AgentRuntimeTask(
+        task_id="task-l3",
+        engagement_id="eng-1",
+        agent_role="host_pentest",
+        title="L3 safe validation",
+        objective="Validate channels",
+        status="running",
+        phase="l3_safe_validation",
+        worker_kind="host_pentest",
+        host_run_id="run-1",
+        metadata={"host_stage_run_agent": True, "host_stage_node": "l3_safe_validation"},
+    )
+    request = AgentToolLoopTurnRequest(actor_id="worker", turn_index=1)
+
+    assert _derive_l3_candidate_refs(
+        node_id="l3_safe_validation",
+        task=task,
+        parsed_content={},
+        metadata={"l3_candidate_refs": ["cand_prior_surface"]},
+        request=request,
+    ) == ()

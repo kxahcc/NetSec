@@ -710,7 +710,13 @@ def register_engagement_agent_graph_routes(
         # namespace (set at spawn), so one subagent can never inject another
         # agent's refs into the parent's accepted evidence set.
         evidence_namespace = str((agent_task.metadata or {}).get("evidence_namespace") or "") if agent_task is not None else ""
-        if request.evidence_refs:
+        evidence_refs = tuple(
+            str(ref)[len("ev_tool_"):]
+            if str(ref).startswith("ev_tool_subagent:")
+            else str(ref)
+            for ref in request.evidence_refs
+        )
+        if evidence_refs:
             if not evidence_namespace:
                 raise StarletteHTTPException(
                     status_code=422,
@@ -721,7 +727,7 @@ def register_engagement_agent_graph_routes(
                 )
             invalid_refs = [
                 ref
-                for ref in request.evidence_refs
+                for ref in evidence_refs
                 if not str(ref).startswith(f"{evidence_namespace}:")
             ]
             if invalid_refs:
@@ -752,7 +758,7 @@ def register_engagement_agent_graph_routes(
                 "findings": list(request.findings),
                 "final_recommendations": list(request.final_recommendations),
                 "report_to_parent": request.report_to_parent,
-                "evidence_refs": list(request.evidence_refs),
+                "evidence_refs": list(evidence_refs),
                 "accept_evidence": request.accept_evidence,
             },
         )
@@ -775,10 +781,10 @@ def register_engagement_agent_graph_routes(
                     report_lines.append("")
                     report_lines.append("Recommendations:")
                     report_lines.extend(f"- {item}" for item in request.final_recommendations)
-                if request.evidence_refs:
+                if evidence_refs:
                     report_lines.append("")
                     report_lines.append("Evidence refs (child namespace):")
-                    report_lines.extend(f"- {item}" for item in request.evidence_refs)
+                    report_lines.extend(f"- {item}" for item in evidence_refs)
                     if request.accept_evidence:
                         report_lines.append("")
                         report_lines.append(
@@ -826,7 +832,7 @@ def register_engagement_agent_graph_routes(
                 # The projection merges agent_child_evidence_append against the
                 # latest parent task, so concurrent children never clobber each
                 # other's accepted refs.
-                if request.evidence_refs and request.accept_evidence:
+                if evidence_refs and request.accept_evidence:
                     parent_task = next(
                         (
                             item
@@ -852,7 +858,7 @@ def register_engagement_agent_graph_routes(
                                         "summary": str(parent_task.metadata.get("summary") or ""),
                                         "metadata": {
                                             "agent_child_evidence_append": {
-                                                agent.agent_id: list(request.evidence_refs)
+                                                agent.agent_id: list(evidence_refs)
                                             },
                                         },
                                     },
@@ -874,7 +880,7 @@ def register_engagement_agent_graph_routes(
                                     "parent_task_id": parent_task.task_id,
                                     "child_agent_id": agent.agent_id,
                                     "child_task_id": agent.task_id or agent.agent_id,
-                                    "evidence_refs": list(request.evidence_refs),
+                                    "evidence_refs": list(evidence_refs),
                                     "accepted": True,
                                 },
                             )
@@ -889,8 +895,8 @@ def register_engagement_agent_graph_routes(
                 "summary": request.result_summary,
                 "findings_count": len(request.findings),
                 "evidence_accepted_count": (
-                    len(request.evidence_refs)
-                    if request.evidence_refs and request.accept_evidence
+                    len(evidence_refs)
+                    if evidence_refs and request.accept_evidence
                     else 0
                 ),
             },
