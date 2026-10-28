@@ -757,6 +757,29 @@ class SqlControlPlaneStore:
                 tuple(AgentEvent.model_validate(row) for row in rows)
             )
 
+    def list_latest_events_by_type_globally(self, event_type: str) -> tuple[AgentEvent, ...]:
+        """Fetch the newest event of one type for every engagement."""
+
+        ranked = (
+            select(
+                events.c.event,
+                func.row_number()
+                .over(
+                    partition_by=events.c.engagement_id,
+                    order_by=events.c.sequence_id.desc(),
+                )
+                .label("row_number"),
+            )
+            .where(events.c.event_type == event_type)
+            .subquery()
+        )
+        statement = select(ranked.c.event).where(ranked.c.row_number == 1)
+        with self.engine.begin() as conn:
+            rows = conn.execute(statement).scalars()
+            return _normalize_event_sequence_clocks(
+                tuple(AgentEvent.model_validate(row) for row in rows)
+            )
+
     def list_recent_events(
         self,
         engagement_id: str,

@@ -24121,9 +24121,15 @@ def create_app(
 
                 def _build_mission_view() -> MissionListResponse:
                     events_by_engagement: dict[str, tuple[Any, ...]] = {}
-                    for event in active_store.list_events_by_types_globally(
-                        LIGHTWEIGHT_MISSION_EVENT_TYPES
-                    ):
+                    lightweight_events = (
+                        *active_store.list_events_by_types_globally(
+                            LIGHTWEIGHT_MISSION_EVENT_TYPES
+                        ),
+                        *active_store.list_latest_events_by_type_globally(
+                            "agent_framework.graph_run"
+                        ),
+                    )
+                    for event in lightweight_events:
                         events_by_engagement.setdefault(event.engagement_id, ())
                         events_by_engagement[event.engagement_id] = (
                             *events_by_engagement[event.engagement_id],

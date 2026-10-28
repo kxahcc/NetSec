@@ -43,7 +43,6 @@ LIGHTWEIGHT_MISSION_EVENT_TYPES = (
     "mission.created",
     "mission.renamed",
     "operator_intake.committed",
-    "agent_framework.graph_run",
 )
 
 

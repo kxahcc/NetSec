@@ -84,6 +84,31 @@ def test_schema_creates_event_type_sequence_index(tmp_path: Path) -> None:
         assert rows == ["ix_control_plane_events_type_sequence"]
 
 
+def test_latest_global_event_query_returns_one_row_per_engagement(tmp_path: Path) -> None:
+    with disposable_sqlite_path() as path:
+        store = SqlControlPlaneStore(sqlite_url(path))
+        store.create_engagement(
+            EngagementCreateRequest(engagement_id="eng-latest", root_domains=("example.test",))
+        )
+        store.append_event(
+            "eng-latest",
+            event_type="agent_framework.graph_run",
+            actor="runtime",
+            payload={"status": "running"},
+        )
+        store.append_event(
+            "eng-latest",
+            event_type="agent_framework.graph_run",
+            actor="runtime",
+            payload={"status": "completed"},
+        )
+
+        latest = store.list_latest_events_by_type_globally("agent_framework.graph_run")
+
+        assert len(latest) == 1
+        assert latest[0].payload["status"] == "completed"
+
+
 @contextmanager
 def disposable_sqlite_path() -> Iterator[Path]:
     root = Path(__file__).resolve().parents[2] / "artifacts" / "test-dbs"
