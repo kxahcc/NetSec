@@ -3839,8 +3839,17 @@ def _operator_conversation_tail(
     *,
     limit: int = 12,
 ) -> tuple[OperatorConversationTurn, ...]:
-    turns = [_operator_conversation_turn_for_event(event) for event in events]
-    return tuple(turn for turn in turns if turn is not None)[-limit:]
+    bounded_limit = max(0, int(limit))
+    if bounded_limit == 0:
+        return ()
+    selected: list[OperatorConversationTurn] = []
+    for event in reversed(events):
+        if len(selected) >= bounded_limit:
+            break
+        turn = _operator_conversation_turn_for_event(event)
+        if turn is not None:
+            selected.append(turn)
+    return tuple(reversed(selected))
 
 def _operator_conversation_turn_for_event(event: AgentEvent) -> OperatorConversationTurn | None:
     summary = _operator_event_summary(event)
@@ -3888,6 +3897,28 @@ def _operator_event_role(event: AgentEvent) -> Literal["operator", "agent", "sys
     if event_type == "assets.ingested":
         return "tool"
     return "system"
+
+
+def _compact_payload_preview(payload: dict[str, Any], *, limit: int = 220) -> str:
+    """Render a bounded top-level payload preview without encoding nested blobs."""
+
+    pieces: list[str] = []
+    remaining = max(0, int(limit))
+    for key, value in list(payload.items())[:16]:
+        if remaining <= 0:
+            break
+        if isinstance(value, str):
+            rendered = value[:64]
+        elif isinstance(value, (dict, list, tuple)):
+            rendered = f"{type(value).__name__}[{len(value)}]"
+        else:
+            rendered = str(value)[:64]
+        piece = f"{key}={rendered}"
+        if len(piece) > remaining:
+            piece = piece[:remaining]
+        pieces.append(piece)
+        remaining -= len(piece) + 2
+    return ", ".join(pieces)[:limit]
 
 def _operator_event_summary(event: AgentEvent) -> str:
     payload = event.payload if isinstance(event.payload, dict) else {}
@@ -4006,7 +4037,7 @@ def _operator_event_summary(event: AgentEvent) -> str:
         return f"Agent action update: {event_type}; action={action_id}."
     if event_type.startswith("skill."):
         return f"Skill lifecycle event: {event_type}; skill={payload.get('skill_name') or payload.get('name') or 'unknown'}."
-    return f"{event_type}: {_compact_event_text(json.dumps(payload, ensure_ascii=False, default=str), 220)}."
+    return f"{event_type}: {_compact_payload_preview(payload)}."
 
 def _context_cache_snapshot(
     engagement_id: str,
