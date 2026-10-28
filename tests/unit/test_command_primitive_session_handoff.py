@@ -92,6 +92,26 @@ def test_command_primitive_cannot_repeat_login_after_a_credential_session_exists
     assert runtime._l3_shell_tool_forbidden("web_login_form", {"target": "http://target.test/login"}) is True
 
 
+def test_l3_cannot_repeat_login_when_a_browser_session_exists() -> None:
+    runtime = _TaskToolRuntime.__new__(_TaskToolRuntime)
+    runtime.task = {"metadata": {"host_stage_node": "l3_safe_validation"}}
+    runtime.envelope = {"context_refs": {"state_refs": {}}}
+    sessions = [
+        {
+            "session_id": "browser-session-1",
+            "target": "http://target.test/login.php",
+            "created_at": "2026-01-01T00:00:00Z",
+            "cookies": {"PHPSESSID": "session-value"},
+        }
+    ]
+
+    assert runtime._l3_shell_tool_forbidden(
+        "web_login_form",
+        {"target": "http://target.test/login.php"},
+        browser_sessions=sessions,
+    ) is True
+
+
 def test_coverage_fanout_subagent_cannot_bypass_session_aware_http_tools() -> None:
     runtime = _TaskToolRuntime.__new__(_TaskToolRuntime)
     runtime.task = {
@@ -250,6 +270,7 @@ def test_web_login_success_names_the_reuse_path() -> None:
 
     assert "browser_session_list" in captured["summary"]
     assert "do not repeat the form login" in captured["summary"]
+    assert "copy the session id into" in captured["summary"]
 
 
 def test_recorded_session_is_attached_to_http_tools_without_cookie_exposure() -> None:
@@ -351,3 +372,56 @@ def test_explicit_cookie_wins_over_recorded_session() -> None:
 
     assert session_id == ""
     assert arguments["cookie"] == "explicit=1"
+
+
+def test_browser_session_id_in_cookie_is_replaced_with_recorded_cookies() -> None:
+    _call, arguments, session_id = _apply_browser_session_to_tool_call(
+        raw_call={"function": {"name": "curl_http_probe", "arguments": "{}"}},
+        tool_id="curl_http_probe",
+        arguments={
+            "url": "http://target.test/vulnerabilities/csrf/",
+            "cookie": "PHPSESSID=browser-session-1",
+        },
+        sessions=[
+            {
+                "session_id": "browser-session-1",
+                "target": "http://target.test/login.php",
+                "created_at": "2026-01-01T00:00:00Z",
+                "cookies": {"PHPSESSID": "session-value", "security": "low"},
+            }
+        ],
+    )
+
+    assert session_id == "browser-session-1"
+    assert arguments["cookie"] == "PHPSESSID=session-value; security=low"
+
+
+def test_state_change_workflow_resolves_nested_session_id_cookies() -> None:
+    _call, arguments, session_id = _apply_browser_session_to_tool_call(
+        raw_call={"function": {"name": "http_state_change_workflow", "arguments": "{}"}},
+        tool_id="http_state_change_workflow",
+        arguments={
+            "change": {
+                "url": "http://target.test/vulnerabilities/csrf/",
+                "cookie": "PHPSESSID=browser-session-1",
+            },
+            "rollback": {"url": "http://target.test/vulnerabilities/csrf/"},
+        },
+        sessions=[
+            {
+                "session_id": "browser-session-1",
+                "target": "http://target.test/login.php",
+                "created_at": "2026-01-01T00:00:00Z",
+                "cookies": {"PHPSESSID": "session-value", "security": "low"},
+            }
+        ],
+    )
+
+    assert session_id == "browser-session-1"
+    assert arguments["change"]["headers"]["Cookie"] == (
+        "PHPSESSID=session-value; security=low"
+    )
+    assert arguments["change"]["cookie"] == ""
+    assert arguments["rollback"]["headers"]["Cookie"] == (
+        "PHPSESSID=session-value; security=low"
+    )

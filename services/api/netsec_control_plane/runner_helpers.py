@@ -2060,7 +2060,8 @@ def _node_output_contract_node_variant(
                 "If credential_accepted_refs or an authenticated surface exists, do not call "
                 "web_login_form again. Use curl_http_probe, sqlmap_safe_probe, browser_verify, or "
                 "http_state_change_workflow; the runtime attaches the newest recorded browser session "
-                "to those tools. "
+                "to those tools. Never copy a browser_session_id into a cookie field; the runtime "
+                "resolves the durable session to its real cookies. "
                 "browser_session_list is only for inspecting the recorded session."
             ),
             "subagent_result_requirement": (

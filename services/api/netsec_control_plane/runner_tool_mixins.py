@@ -1752,7 +1752,8 @@ class _BrowserSessionToolMixin:
                     f"Form login {outcome}: {response.get('reason') or 'session recorded'} "
                     f"(session {response.get('session_id') or '-'}). Reuse this session with "
                     "browser_session_list before any authenticated HTTP/scanner request; do not "
-                    "repeat the form login or reconstruct it manually."
+                    "repeat the form login, reconstruct it manually, or copy the session id into "
+                    "a cookie field -- later tools attach the recorded cookies automatically."
                     f"{signal_note}"
                 ),
                 stdout=response,

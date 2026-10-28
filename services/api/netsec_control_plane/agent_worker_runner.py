@@ -3543,6 +3543,7 @@ def _run_claimed_task_impl(
                 "sqlmap_safe_probe",
                 "browser_verify",
                 "http_state_change_workflow",
+                "web_login_form",
             }:
                 if browser_sessions is None:
                     try:
@@ -4370,7 +4371,13 @@ class _TaskToolRuntime(
     _SelfBuiltToolMixin,
     _ExternalMcpToolMixin,
 ):
-    def _l3_shell_tool_forbidden(self, tool_id: str, arguments: dict[str, Any]) -> bool:
+    def _l3_shell_tool_forbidden(
+        self,
+        tool_id: str,
+        arguments: dict[str, Any],
+        *,
+        browser_sessions: Sequence[Mapping[str, Any]] | None = None,
+    ) -> bool:
         """Whether an L3 owner tried to bypass session-aware HTTP tools.
 
         L3 safe validation owns target-facing HTTP evidence. The persistent
@@ -4417,6 +4424,15 @@ class _TaskToolRuntime(
         return bool(
             _strings(state_refs.get("credential_accepted_refs"))
             or _strings(state_refs.get("authenticated_surface_refs"))
+            or (
+                browser_sessions is not None
+                and bool(
+                    _browser_session_cookie_for_target(
+                        browser_sessions,
+                        str(arguments.get("target") or arguments.get("url") or ""),
+                    )[0]
+                )
+            )
         )
 
     def _state_change_tool_forbidden(self, tool_id: str, arguments: dict[str, Any]) -> bool:
@@ -4611,7 +4627,11 @@ class _TaskToolRuntime(
                     command=("tool-runtime", "block-final-contract-tool", tool_id),
                     request_arguments=arguments,
                 )
-            elif self._l3_shell_tool_forbidden(tool_id, arguments):
+            elif self._l3_shell_tool_forbidden(
+                tool_id,
+                arguments,
+                browser_sessions=browser_sessions,
+            ):
                 result = self._synthetic_result(
                     tool_id=tool_id,
                     status="blocked",
@@ -5441,6 +5461,16 @@ def _apply_browser_session_to_tool_call(
 ) -> tuple[dict[str, Any], dict[str, Any], str]:
     """Attach a recorded browser session without exposing cookie bytes."""
 
+    session_ids = {
+        str(session.get("session_id") or "")
+        for session in sessions
+        if isinstance(session, Mapping) and str(session.get("session_id") or "")
+    }
+
+    def _references_session(value: Any) -> bool:
+        text = str(value or "")
+        return bool(text) and any(session_id in text for session_id in session_ids)
+
     if tool_id == "http_state_change_workflow":
         updated_arguments = dict(arguments)
         attached_session_id = ""
@@ -5454,16 +5484,18 @@ def _apply_browser_session_to_tool_call(
                 str(key).lower() == "cookie"
                 for key in (headers.keys() if isinstance(headers, Mapping) else ())
             )
-            if not target or has_cookie_header:
+            cookie_argument = str(request.get("cookie") or "")
+            if not target or (has_cookie_header and not _references_session(cookie_argument)):
                 continue
             cookie_header, session_id = _browser_session_cookie_for_target(sessions, target)
-            if not cookie_header:
+            if not cookie_header and not cookie_argument:
                 continue
             updated_headers = dict(headers) if isinstance(headers, Mapping) else {}
-            updated_headers["Cookie"] = cookie_header
+            updated_headers["Cookie"] = cookie_header or cookie_argument
             updated_arguments[request_key] = {
                 **dict(request),
                 "headers": updated_headers,
+                "cookie": "",
             }
             attached_session_id = attached_session_id or session_id
         if not attached_session_id:
@@ -5497,7 +5529,8 @@ def _apply_browser_session_to_tool_call(
         str(key).lower() == "cookie"
         for key in (headers.keys() if isinstance(headers, Mapping) else ())
     )
-    if has_cookie_header or str(arguments.get("cookie") or "").strip():
+    cookie_argument = str(arguments.get("cookie") or "").strip()
+    if has_cookie_header or (cookie_argument and not _references_session(cookie_argument)):
         return dict(raw_call), dict(arguments), ""
     cookie_header, session_id = _browser_session_cookie_for_target(sessions, target)
     if not cookie_header:
