@@ -133,6 +133,8 @@ run:
   tool_output_analysis_max_chars: 6000
   flow_judge_enabled: true
   flow_judge_max_chars: 5000
+  # Legacy agent-core orchestrator knobs. The product control plane and embedded
+  # Agent Worker read runtime/config/agent-runtime.json instead.
   auto_skill_search: true
   max_auto_skills: 3
   auto_knowledge_search: true

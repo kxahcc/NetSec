@@ -1587,6 +1587,7 @@ tools:
       rewrite_reason: optional_string
       rewrite_mode: optional_enum_auto_always_never
       max_results: optional_integer
+      source_types: optional_string_list
       include_untrusted: optional_boolean
       include_expired: optional_boolean
     output_parser: knowledge_search_parser

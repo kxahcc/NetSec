@@ -8612,6 +8612,11 @@ def _knowledge_gateway_request(
             "from_agent": True,
             "authorized_target_terms": list(allowed_hosts)[:50],
             "max_results": max(1, min(25, int(arguments.get("max_results") or 5))),
+            "source_types": [
+                str(item).strip()
+                for item in (arguments.get("source_types") or [])
+                if str(item).strip()
+            ][:6],
             "include_untrusted": bool(arguments.get("include_untrusted", True)),
             "include_expired": bool(arguments.get("include_expired", False)),
         }

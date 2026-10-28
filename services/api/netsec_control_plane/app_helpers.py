@@ -6184,6 +6184,11 @@ def _build_agent_knowledge_query(
         asset_types=asset_types,
         stages=_unique_terms(role_stage, flow_state.current_phase),
         tags=_unique_terms(agent_role, role_stage, "web" if agent_role == "web_asset_intelligence" else "host"),
+        source_types=(
+            KnowledgeSourceType.BUILTIN,
+            KnowledgeSourceType.IMPORTED_FILE,
+            KnowledgeSourceType.TOOL_DOC,
+        ),
         include_untrusted=request.include_untrusted_knowledge,
         include_expired=request.include_expired_knowledge,
         max_results=request.max_knowledge_hits,

@@ -5298,7 +5298,18 @@ def _refresh_host_stage_context_files(
     state: HostStageFrameworkStateResponse,
     task_ids: tuple[str, ...],
     reason: str,
- active_host_scheduler, active_knowledge_catalog_store, active_knowledge_embedding_provider, active_knowledge_registry, active_knowledge_sql_store, active_mcp_connector_store, active_model_config_store, active_settings, active_skill_registry, active_store) -> tuple[str, str, str]:
+    active_agent_runtime_config_store,
+    active_host_scheduler,
+    active_knowledge_catalog_store,
+    active_knowledge_embedding_provider,
+    active_knowledge_registry,
+    active_knowledge_sql_store,
+    active_mcp_connector_store,
+    active_model_config_store,
+    active_settings,
+    active_skill_registry,
+    active_store,
+) -> tuple[str, str, str]:
     host_run = active_store.get_host_run(engagement_id, run_id)
     context_file = active_host_scheduler.context_envelope_path(run_id)
     context = _build_agent_context_response(
@@ -5311,7 +5322,7 @@ def _refresh_host_stage_context_files(
             asset_ids=(host_run.handoff.target.asset_id,),
             host_run_id=run_id,
             explicit_goal=reason or f"Continue Host Pentest proof-loop for {host_run.handoff.handoff_id}",
-            max_knowledge_hits=6,
+            max_knowledge_hits=active_agent_runtime_config_store.get_document().max_knowledge_hits,
             include_untrusted_knowledge=True,
             include_expired_knowledge=False,
         ),
@@ -15202,9 +15213,25 @@ def _materialize_host_stage_runtime_tasks(
                     spec.metadata.get("host_stage_reopen_reason") or ""
                 ),
             }
+            projection_changed = existing_task.context_fingerprint != spec.context_fingerprint
+            if projection_changed:
+                # The compact envelope is a projection, not an execution cache.
+                # Keep it aligned with the same context fingerprint the task row
+                # exposes; otherwise the board shows the first materialization
+                # while the worker executes a rebuilt current-node envelope.
+                synced_metadata.update(
+                    {
+                        "agent_execution_envelope": spec.metadata.get("agent_execution_envelope"),
+                        "agent_execution_envelope_id": spec.metadata.get("agent_execution_envelope_id"),
+                        "agent_reasoning_patterns": spec.metadata.get("agent_reasoning_patterns"),
+                        "agent_tool_intent_count": spec.metadata.get("agent_tool_intent_count"),
+                        "agent_resource_read_intent_count": spec.metadata.get("agent_resource_read_intent_count"),
+                    }
+                )
             needs_sync = (
                 target_status != existing_task.status
                 or tuple(existing_task.blockers) != tuple(spec.blockers)
+                or projection_changed
                 or any(existing_task.metadata.get(key) != value for key, value in synced_metadata.items())
             )
             if existing_task.lease is None and needs_sync:
@@ -15261,6 +15288,7 @@ def _materialize_host_stage_runtime_tasks(
         state=refreshed_state,
         task_ids=(*created_task_ids, *reused_task_ids),
         reason=reason,
+        active_agent_runtime_config_store=runtime.active_agent_runtime_config_store,
         active_host_scheduler=runtime.active_host_scheduler,
         active_knowledge_catalog_store=runtime.active_knowledge_catalog_store,
         active_knowledge_embedding_provider=runtime.active_knowledge_embedding_provider,
@@ -16484,10 +16512,11 @@ def _build_runtime_task_agent_context(engagement_id: str, task: AgentRuntimeTask
         if isinstance(previous_framework.get("retrieval_guard"), dict)
         else {}
     )
+    runtime_config = runtime.active_agent_runtime_config_store.get_document()
     enable_knowledge = _runtime_task_knowledge_enabled(
         runtime.active_store,
         task,
-        default=runtime.active_agent_runtime_config_store.get_document().enable_knowledge_default,
+        default=runtime_config.enable_knowledge_default,
     )
     return _build_agent_context_response(
         engagement_id,
@@ -16500,14 +16529,14 @@ def _build_runtime_task_agent_context(engagement_id: str, task: AgentRuntimeTask
             asset_ids=task.target_asset_ids,
             host_run_id=task.host_run_id,
             explicit_goal=task.objective,
-            max_knowledge_hits=6,
+            max_knowledge_hits=runtime_config.max_knowledge_hits,
             include_untrusted_knowledge=True,
             include_expired_knowledge=False,
             forced_skill_names=tuple(
                 str(item)
                 for item in (task.metadata.get("skills") or ())
                 if str(item).strip()
-            ),
+            )[:runtime_config.max_forced_skills],
             retrieval_guard=dict(previous_retrieval_guard or {}),
         ),
         store=runtime.active_store,
@@ -18275,6 +18304,7 @@ def _evaluate_host_stage_node(
             state=state_response,
             task_ids=tuple(task.task_id for task in state_response.node_tasks),
             reason=f"{reason}; Host context bootstrap",
+            active_agent_runtime_config_store=runtime.active_agent_runtime_config_store,
             active_host_scheduler=runtime.active_host_scheduler,
             active_knowledge_catalog_store=runtime.active_knowledge_catalog_store,
             active_knowledge_embedding_provider=runtime.active_knowledge_embedding_provider,
@@ -21032,6 +21062,7 @@ def _run_host_stage_framework(
         state=_build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store),
         task_ids=tuple(record.task_id for record in execution_records if record.task_id),
         reason=f"{request.reason}; refresh Host stage context after graph execution",
+        active_agent_runtime_config_store=runtime.active_agent_runtime_config_store,
         active_host_scheduler=runtime.active_host_scheduler,
         active_knowledge_catalog_store=runtime.active_knowledge_catalog_store,
         active_knowledge_embedding_provider=runtime.active_knowledge_embedding_provider,

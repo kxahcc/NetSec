@@ -29,6 +29,8 @@ class AgentRuntimeConfigDocument(BaseModel):
     enable_knowledge_default: bool = True
     enable_agent_reranker_default: bool = True
     enable_agent_query_rewrite_default: bool = True
+    max_knowledge_hits: int = Field(default=6, ge=1, le=10)
+    max_forced_skills: int = Field(default=3, ge=0, le=8)
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_by: str = "system"
 
@@ -43,6 +45,8 @@ class AgentRuntimeConfigUpdate(BaseModel):
     enable_knowledge_default: bool | None = None
     enable_agent_reranker_default: bool | None = None
     enable_agent_query_rewrite_default: bool | None = None
+    max_knowledge_hits: int | None = Field(default=None, ge=1, le=10)
+    max_forced_skills: int | None = Field(default=None, ge=0, le=8)
     actor_id: str = Field(default="operator", min_length=1, max_length=120)
 
 

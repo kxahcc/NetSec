@@ -12,6 +12,7 @@ from netsec_control_plane.app_helpers import (
     _build_agent_knowledge_query,
     _work_order_classes_from_events,
 )
+from netsec_control_plane.runner_helpers import _knowledge_gateway_request
 from netsec_control_plane.app_models import AgentContextRequest
 from netsec_v2_contracts import AgentEvent  # noqa: E402
 
@@ -76,3 +77,25 @@ def test_knowledge_query_carries_scope_and_work_order_context() -> None:
     assert "sqli validation methodology" in query.query
     assert "file_upload validation methodology" in query.query
     assert set(query.vulnerability_families) >= {"sqli", "file_upload", "csrf"}
+    assert {"web", "upstream"}.isdisjoint(
+        {source_type.value for source_type in query.source_types}
+    )
+    assert {
+        "builtin",
+        "imported_file",
+        "tool_doc",
+    } <= {source_type.value for source_type in query.source_types}
+
+
+def test_knowledge_search_can_explicitly_select_source_types() -> None:
+    _method, _path, payload, _suffix = _knowledge_gateway_request(
+        "knowledge_search",
+        {
+            "query": "CVE enrichment",
+            "source_types": ["web", "upstream", "", "builtin"],
+            "include_untrusted": True,
+        },
+        allowed_hosts=["target.test"],
+    )
+
+    assert payload["source_types"] == ["web", "upstream", "builtin"]

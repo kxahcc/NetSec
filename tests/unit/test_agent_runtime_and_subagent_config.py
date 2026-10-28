@@ -31,20 +31,28 @@ def test_agent_runtime_config_defaults_and_persistence(tmp_path: Path) -> None:
     assert document.max_parallel_tasks_per_engagement == 4
     assert document.max_tasks_per_engagement == 4
     assert document.enable_knowledge_default is True
+    assert document.max_knowledge_hits == 6
+    assert document.max_forced_skills == 3
 
     result = store.update(
         AgentRuntimeConfigUpdate(
             max_parallel_tasks_per_engagement=2,
             max_tasks_per_engagement=8,
             enable_knowledge_default=False,
+            max_knowledge_hits=3,
+            max_forced_skills=2,
             actor_id="test",
         )
     )
     assert result.saved.max_parallel_tasks_per_engagement == 2
     assert result.saved.max_tasks_per_engagement == 8
     assert result.saved.enable_knowledge_default is False
+    assert result.saved.max_knowledge_hits == 3
+    assert result.saved.max_forced_skills == 2
     assert "max_parallel_tasks_per_engagement" in result.changed_fields
     assert "enable_knowledge_default" in result.changed_fields
+    assert "max_knowledge_hits" in result.changed_fields
+    assert "max_forced_skills" in result.changed_fields
 
     limits = store.effective_limits(
         fallback_max_tasks=4,
@@ -52,11 +60,13 @@ def test_agent_runtime_config_defaults_and_persistence(tmp_path: Path) -> None:
         fallback_max_turns=16,
         fallback_max_total_turns=120,
     )
-    assert limits == (8, 2, 16, 120)
+    assert limits == (8, 2, 16, 360)
 
     reloaded = LocalAgentRuntimeConfigStore(tmp_path / "agent-runtime.json").get_document()
     assert reloaded.max_parallel_tasks_per_engagement == 2
     assert reloaded.enable_knowledge_default is False
+    assert reloaded.max_knowledge_hits == 3
+    assert reloaded.max_forced_skills == 2
 
 
 def test_agent_worker_daemon_uses_replay_config_for_demo_engagement(monkeypatch: pytest.MonkeyPatch) -> None:
