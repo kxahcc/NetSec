@@ -86,6 +86,7 @@ class SubagentSpawnSpec:
     worker_kind: str = "subagent"
     skills: tuple[str, ...] = ()
     metadata: dict[str, Any] = field(default_factory=dict)
+    channel_details: Mapping[str, Any] = field(default_factory=dict)
 
     def to_spawn_request(
         self,
@@ -103,6 +104,9 @@ class SubagentSpawnSpec:
         tool so the runtime can dispatch it through the same route and worker
         daemon; no second executor is introduced.
         """
+        parent_context_payload = dict(parent_context or {})
+        if self.channel_details:
+            parent_context_payload["assigned_channel"] = dict(self.channel_details)
         return {
             "name": f"{self.category}-validator",
             "task": self.task,
@@ -119,8 +123,13 @@ class SubagentSpawnSpec:
             "metadata": {
                 "spawned_by": parent_agent_id,
                 "spawn_reason": spawn_reason,
-                "parent_context": dict(parent_context or {}),
+                "parent_context": parent_context_payload,
                 **self.metadata,
+                **(
+                    {"subagent_channel_details": dict(self.channel_details)}
+                    if self.channel_details
+                    else {}
+                ),
             },
         }
 
@@ -244,7 +253,20 @@ def build_subagent_fanout_requests_from_channels(
     )
     if sum(len(ids) for _, ids in groups) < policy.min_channels:
         return ()
-    plan = build_subagent_spawn_plan(groups, profile_resolver=profile_resolver)
+    channel_details: dict[str, Mapping[str, Any]] = {}
+    for channel in channels:
+        if not isinstance(channel, Mapping):
+            continue
+        channel_id = str(
+            channel.get("finding_id") or channel.get("channel_id") or channel.get("id") or ""
+        ).strip()
+        if channel_id:
+            channel_details[channel_id] = channel
+    plan = build_subagent_spawn_plan(
+        groups,
+        profile_resolver=profile_resolver,
+        channel_details=channel_details,
+    )
     return tuple(
         spec.to_spawn_request(
             parent_agent_id=parent_agent_id,
@@ -316,6 +338,7 @@ def build_subagent_spawn_plan(
     groups: Sequence[tuple[str, tuple[str, ...]]],
     *,
     profile_resolver: Callable[[str], str] | None = None,
+    channel_details: Mapping[str, Mapping[str, Any]] | None = None,
     task_template: str = (
         "Validate and adjudicate unresolved {category} channel {channel_id}.\n\n"
         "Efficiency and honesty contract:\n"
@@ -341,6 +364,7 @@ def build_subagent_spawn_plan(
     channels in the same category.
     """
     specs: list[SubagentSpawnSpec] = []
+    details = dict(channel_details or {})
     for category, channel_ids in groups:
         category = category or "other"
         profile = profile_resolver(category) if profile_resolver else ""
@@ -359,6 +383,7 @@ def build_subagent_spawn_plan(
                         "subagent_parallel_category": category,
                         "subagent_parallel_channel_id": channel_id,
                     },
+                    channel_details=details.get(channel_id, {}),
                 )
             )
     return tuple(specs)

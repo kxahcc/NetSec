@@ -173,6 +173,7 @@ def test_spawn_subagent_fanout_merges_profile_and_fanout_metadata(tmp_path):
     host_run = _HostRun()
     host_run.handoff = types.SimpleNamespace(scope_snapshot=types.SimpleNamespace(snapshot_id="scope1"))
     store.get_host_run = lambda engagement_id, run_id: host_run
+    store.list_host_runs = lambda engagement_id: [types.SimpleNamespace(status="running")]
 
     stage_state = types.SimpleNamespace(
         engagement_id="eng_fanout",
@@ -182,7 +183,13 @@ def test_spawn_subagent_fanout_merges_profile_and_fanout_metadata(tmp_path):
         graph_run_id="g1",
         risk_mode="open_mode",
         attack_channels=(
-            {"finding_id": "candidate:sqli", "category": "sqli"},
+            {
+                "finding_id": "candidate:sqli",
+                "category": "sqli",
+                "url": "http://x/vulnerabilities/sqli/",
+                "method": "GET",
+                "param": "id",
+            },
             {"finding_id": "candidate:xss", "category": "xss"},
         ),
     )
@@ -224,11 +231,27 @@ def test_spawn_subagent_fanout_merges_profile_and_fanout_metadata(tmp_path):
         budget = task_metadata.get("subagent_budget") or {}
         assert budget.get("max_tokens") == 250_000
         assert budget.get("ttl_seconds") == 300
+    sqli_task = next(
+        event.payload.get("task", {})
+        for event in created_tasks
+        if (event.payload.get("task", {}).get("metadata") or {}).get("subagent_parallel_channel_id")
+        == "candidate:sqli"
+    )
+    assigned = (sqli_task.get("metadata") or {}).get("parent_context", {}).get("assigned_channel") or {}
+    assert assigned.get("url") == "http://x/vulnerabilities/sqli/"
+    assert assigned.get("method") == "GET"
+    assert assigned.get("param") == "id"
 
 
 def test_partition_channel_dicts_and_build_requests_from_channels():
     channels = [
-        {"finding_id": "candidate:sqli", "category": "sqli"},
+        {
+            "finding_id": "candidate:sqli",
+            "category": "sqli",
+            "url": "http://x/sqli",
+            "method": "GET",
+            "param": "id",
+        },
         {"finding_id": "candidate:sqli_blind", "category": "sqli"},
         {"finding_id": "candidate:xss_r", "category": "xss"},
         {"finding_id": "candidate:info", "category": "info_disclosure"},
@@ -248,6 +271,13 @@ def test_partition_channel_dicts_and_build_requests_from_channels():
     )
     assert len(requests) == 3
     assert {r["name"] for r in requests} == {"sqli-validator", "xss-validator"}
+    sqli_request = next(
+        request for request in requests if request["metadata"]["subagent_parallel_channel_id"] == "candidate:sqli"
+    )
+    assigned = (sqli_request.get("metadata") or {}).get("parent_context", {}).get("assigned_channel") or {}
+    assert assigned.get("url") == "http://x/sqli"
+    assert assigned.get("method") == "GET"
+    assert assigned.get("param") == "id"
 
 
 def test_fanout_task_template_forces_batched_probe_and_verdict():

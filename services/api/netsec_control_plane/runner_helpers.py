@@ -2004,6 +2004,11 @@ def _node_output_contract_node_variant(
                 "each report's structured validation result and evidence refs; do not declare a "
                 "channel unresolved while an inbox report supplies target-bound evidence for it."
             ),
+            "subagent_spawn_requirement": (
+                "If you spawn a validator, include its exact URL/parameter/method, work_order_ref, "
+                "and the recorded browser session id or credential hint in the spawn task. Children "
+                "do not inherit your tool observations, so a channel name alone is not actionable."
+            ),
             "l3_candidate_object_requirement": (
                 "Emit one l3_candidates object for every validated channel, and set top-level "
                 "l3_candidate_refs to those object ids. For a channel you did not validate, emit a "
@@ -2978,7 +2983,9 @@ def _initial_messages_user_payload(
                 "specialization (1-3 related skills, max 5); the child inherits scope, risk mode and "
                 "budget and cannot escape them. By default the child receives only a compact parent "
                 "summary (not the full conversation); pass inherit_context:true only when the child "
-                "truly needs the parent's entire context. "
+                "truly needs the parent's entire context. Because the child does not inherit your tool "
+                "observations, put the exact URL/parameter/method, work order or channel id, and any "
+                "recorded session/cookie handle it needs directly in the spawn task. "
                 "Use agent_send_message for essential peer coordination only. "
                 "When you have nothing useful to do until a child/peer replies, call agent_wait: "
                 "the task parks without consuming model turns and resumes automatically when a "
