@@ -44,7 +44,7 @@ from agent.integrations.mcp import (
 )
 from agent.storage.evidence import EvidenceStore
 from agent.storage.session import SessionStore
-from netsec_agent_framework.tool_gateway import PolicyViolationTracker
+from netsec_agent_framework.tool_gateway import PolicyViolationTracker, ToolRuntimeCallableGateway
 
 from .agent_interrupts import agent_task_interrupt_requested, clear_agent_task_interrupt
 from .evidence_replay import (
@@ -192,6 +192,7 @@ from .runner_helpers import (  # noqa: F401  (re-exported for other modules/test
     _proof_channel_module_key,
     _stable_ref,
     _structured_refs_from_response,
+    _subagent_evidence_namespace,
     _token_budget_allows,
     _tool_catalog_schema_fingerprint,
     _tool_id_lookup_candidates,
@@ -4516,6 +4517,8 @@ class _TaskToolRuntime(
         self._tool_inspect_cache: dict[tuple[Any, ...], dict[str, Any]] = {}
         self._external_mcp_policy_tracker = PolicyViolationTracker()
         self._external_mcp_gateway_calls: list[dict[str, Any]] = []
+        self._native_tool_policy_tracker = PolicyViolationTracker()
+        self._native_tool_gateway_calls: list[dict[str, Any]] = []
         self._shared_lock = threading.RLock()
         self.knowledge_retrieval_guard = self._initial_knowledge_retrieval_guard()
         self._persist_knowledge_retrieval_guard()
@@ -5048,31 +5051,71 @@ class _TaskToolRuntime(
         tool_id = _canonical_knowledge_tool_id(tool_id)
         if tool_id in NATIVE_KNOWLEDGE_TOOL_IDS:
             return self._call_knowledge_gateway(tool_id, arguments)
-        payload = call_registered_tool(
-            config_path=self.config.config_path,
-            tools_path=self.config.tools_path,
-            tool_id=tool_id,
-            arguments=arguments,
-            execute=self.config.execute_tools,
-            confirmed=confirmed,
-            registry=self.registry,
-            store=self.store,
-            session_store=self.session,
-            scope=self.scope,
-            mode=self.mode,
-            require_human_gate_for=self.require_human_gate_for,
-            stage=self._stage_boundary(),
-        )
-        from agent.integrations.tool_runtime_result import result_from_payload
+        resolved_tool_id = self.registry.resolve(tool_id)
 
-        return result_from_payload(
-            payload,
-            tool_id=tool_id,
-            store=None,
-            session=self.session,
-            registry=self.registry,
-            event_type="agent_worker_tool_runtime_call",
-            method_label="agent-worker/native",
+        def execute_native_tool(
+            gateway_tool_id: str,
+            gateway_arguments: dict[str, Any],
+        ) -> Any:
+            payload = call_registered_tool(
+                config_path=self.config.config_path,
+                tools_path=self.config.tools_path,
+                tool_id=gateway_tool_id,
+                arguments=gateway_arguments,
+                execute=self.config.execute_tools,
+                confirmed=confirmed,
+                registry=self.registry,
+                store=self.store,
+                session_store=self.session,
+                scope=self.scope,
+                mode=self.mode,
+                require_human_gate_for=self.require_human_gate_for,
+                stage=self._stage_boundary(),
+            )
+            from agent.integrations.tool_runtime_result import result_from_payload
+
+            return result_from_payload(
+                payload,
+                tool_id=gateway_tool_id,
+                store=None,
+                session=self.session,
+                registry=self.registry,
+                event_type="agent_worker_tool_runtime_call",
+                method_label="agent-worker/native",
+            )
+
+        native_gateway = ToolRuntimeCallableGateway(
+            execute_native_tool,
+            engagement_id=self.config.engagement_id,
+            run_id=self.store.run_id,
+            agent_role=str(self.task.get("agent_role") or "host_pentest"),
+            worker_kind=str(self.task.get("worker_kind") or "host_tool_runtime"),
+            namespace=_subagent_evidence_namespace(self.task) or None,
+            asset_id=str((self.task.get("target_asset_ids") or [""])[0] or ""),
+            registry=self.registry if self.registry.has(resolved_tool_id) else None,
+            policy_tracker=self._native_tool_policy_tracker,
+        )
+        gateway_result = native_gateway.execute(resolved_tool_id, arguments)
+        self._native_tool_gateway_calls.extend(native_gateway.calls)
+        gateway_trace = native_gateway.calls[-1] if native_gateway.calls else {}
+        runtime_result = native_gateway.last_runtime_result
+        if runtime_result is not None:
+            runtime_result.gateway_trace = gateway_trace
+            return runtime_result
+        return self._synthetic_result(
+            tool_id=gateway_result.tool_id or resolved_tool_id,
+            status=gateway_result.status,
+            summary=str(
+                gateway_result.payload.get("correction")
+                or gateway_result.payload.get("error")
+                or gateway_result.error
+                or f"Native tool gateway returned {gateway_result.status}."
+            ),
+            stdout=dict(gateway_result.payload),
+            stderr=gateway_result.error,
+            command=("tool-gateway", gateway_result.tool_id or resolved_tool_id),
+            request_arguments=dict(gateway_result.request_arguments or arguments),
+            gateway_trace=gateway_trace,
         )
 
     def fetch_test_identity_summaries(self) -> tuple[dict[str, Any], ...]:

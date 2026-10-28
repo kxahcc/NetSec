@@ -36,6 +36,9 @@ def _runtime(tmp_path: Path, responses: list[dict[str, Any]]) -> tuple[_TaskTool
         config_text.replace(
             "output_dir: artifacts/runs",
             f"output_dir: {(tmp_path / 'runs').as_posix()}",
+        ).replace(
+            "allowed_hosts: []",
+            "allowed_hosts: [127.0.0.1]",
         ),
         encoding="utf-8",
     )
@@ -220,3 +223,31 @@ def test_agent_worker_external_mcp_repeat_policy_is_suppressed_before_execution(
     second_payload = json.loads(second.output.stdout)
     assert second_payload["result"]["error"] == "repeat_policy_violation_suppressed"
     assert len(client.posts) == 1
+
+
+def test_agent_worker_native_registered_tool_uses_gateway_validation_and_trace(tmp_path: Path) -> None:
+    runtime, client = _runtime(tmp_path, [])
+
+    result = runtime._call_tool_runtime("nmap_host_discovery", {})
+
+    assert result.output.status == "invalid_arguments"
+    assert result.gateway_trace["information_source"] == "native_tool_runtime"
+    assert result.gateway_trace["engagement_id"] == "eng-external-mcp-gateway"
+    assert result.gateway_trace["agent_role"] == "host_pentest"
+    assert result.gateway_trace["worker_kind"] == "host_tool_runtime"
+    assert result.gateway_trace["run_id"]
+    payload = json.loads(result.output.stdout)
+    assert payload["error"] == "tool_arguments_invalid"
+    assert runtime._native_tool_gateway_calls[-1]["status"] == "invalid_arguments"
+    assert client.posts == []
+
+    valid = runtime._call_tool_runtime(
+        "nmap_host_discovery",
+        {"target": "127.0.0.1", "reason": "unit dry-run gateway path"},
+    )
+
+    assert valid.output.status in {"dry_run", "success"}
+    assert valid.gateway_trace["information_source"] == "native_tool_runtime"
+    assert valid.gateway_trace["status"] == valid.output.status
+    assert valid.gateway_trace["envelope_id"]
+    assert valid.gateway_trace["evidence_count"] >= 0

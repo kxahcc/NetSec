@@ -369,9 +369,11 @@ class ToolRuntimeCallableGateway:
         self.registry = registry
         self.policy_tracker = policy_tracker or PolicyViolationTracker()
         self.calls: list[dict[str, Any]] = []
+        self.last_runtime_result: Any = None
 
     def execute(self, tool_id: str, arguments: dict[str, Any]) -> ToolGatewayResult:
         started = time.perf_counter()
+        self.last_runtime_result = None
         suppressed = self.policy_tracker.suppression_for(
             tool_id=tool_id,
             arguments=arguments,
@@ -395,8 +397,10 @@ class ToolRuntimeCallableGateway:
                 )
                 self.calls.append(self._trace(result, started))
                 return result
+        runtime_result = self.executor(tool_id, arguments)
+        self.last_runtime_result = runtime_result
         result = normalize_tool_runtime_result(
-            self.executor(tool_id, arguments),
+            runtime_result,
             engagement_id=self.engagement_id,
             run_id=self.run_id,
             agent_role=self.agent_role,
@@ -406,6 +410,7 @@ class ToolRuntimeCallableGateway:
         )
         policy_correction = self.policy_tracker.record(result, arguments=arguments)
         if policy_correction is not None:
+            self.last_runtime_result = None
             self.calls.append(self._trace(policy_correction, started))
             return policy_correction
         self.calls.append(self._trace(result, started))
