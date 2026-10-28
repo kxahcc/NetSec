@@ -22716,34 +22716,10 @@ def create_app(
             )
             _ensure_host_mission_control_records(record, actor_id=request.actor_id, active_store=runtime.active_store)
             _inherit_host_mission_context(record, actor_id=request.actor_id, active_store=runtime.active_store)
-            context = _build_agent_context_response(
-                engagement_id,
-                AgentContextRequest(
-                    agent_role="host_pentest",
-                    mission_id=record.mission_id,
-                    conversation_id=record.conversation_id,
-                    graph_run_id=record.graph_run_id,
-                    asset_ids=(handoff.target.asset_id,),
-                    host_run_id=record.run_id,
-                    explicit_goal=request.reason or "Start Host Pentest Agent from approved V2 handoff",
-                    include_untrusted_knowledge=True,
-                    include_expired_knowledge=False,
-                ),
-                store=runtime.active_store,
-                model_config_store=runtime.active_model_config_store,
-                skill_registry=runtime.active_skill_registry,
-                knowledge_registry=runtime.active_knowledge_registry,
-                knowledge_sql_store=runtime.active_knowledge_sql_store,
-                knowledge_embedding_provider=runtime.active_knowledge_embedding_provider,
-                knowledge_catalog_store=runtime.active_knowledge_catalog_store,
-                tools_path=runtime.active_settings.tools_path,
-                mcp_servers_path=runtime.active_mcp_connector_store.catalog_path(),
-            )
-            _write_host_agent_context_file(context_file, context)
             host_runs.append(record)
             resolved_handoffs.append(handoff)
             context_files.append(str(context_file))
-            context_fingerprints.append(context.context_fingerprint)
+            context_fingerprints.append("")
             record = _initialize_prepared_host_graph(
                 record,
                 actor_id=request.actor_id,
@@ -22751,9 +22727,7 @@ def create_app(
                 start_runtime=start_runtime, runtime=runtime
             )
             host_runs[-1] = record
-            final_context_fingerprint = _host_agent_context_file_fingerprint(context_file)
-            if final_context_fingerprint and final_context_fingerprint != context_fingerprints[-1]:
-                context_fingerprints[-1] = final_context_fingerprint
+            context_fingerprints[-1] = _host_agent_context_file_fingerprint(context_file)
         summary_mission_id = (
             host_runs[0].mission_id if direct_host_entry and host_runs else stage1_mission_id(engagement_id)
         )
