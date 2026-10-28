@@ -421,7 +421,7 @@ class AgentWorkerDaemonConfig:
     # ServerSettings default and the Web worker-pool max_active_leases.
     max_parallel_tasks_per_engagement: int = 4
     max_turns_per_task: int = 16
-    max_total_turns_per_task: int = 120
+    max_total_turns_per_task: int = 360
     agent_runtime_config_path: str = "runtime/config/agent-runtime.json"
     config_path: str = "configs/runtime.defaults.yaml"
     tools_path: str = "configs/tool-registry.yaml"

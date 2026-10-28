@@ -25,7 +25,7 @@ class AgentRuntimeConfigDocument(BaseModel):
     max_tasks_per_engagement: int = Field(default=4, ge=1, le=64)
     max_parallel_tasks_per_engagement: int = Field(default=4, ge=1, le=16)
     max_turns_per_task: int = Field(default=16, ge=1, le=64)
-    max_total_turns_per_task: int = Field(default=120, ge=1, le=500)
+    max_total_turns_per_task: int = Field(default=360, ge=1, le=500)
     enable_knowledge_default: bool = True
     enable_agent_reranker_default: bool = True
     enable_agent_query_rewrite_default: bool = True

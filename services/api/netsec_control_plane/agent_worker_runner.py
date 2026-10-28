@@ -363,7 +363,7 @@ class AgentWorkerRunnerConfig:
     # leases.  Reaching the per-claim cap re-queues the task (status "ready")
     # so the Worker keeps executing with accumulated observations; this budget
     # is the real anti-runaway guard and replaces any fixed continuation count.
-    max_total_turns_per_task: int = 120
+    max_total_turns_per_task: int = 360
     ttl_seconds: int = 1800
     interval_seconds: float = 0.0
     execute_tools: bool = False
@@ -4369,7 +4369,16 @@ class _TaskToolRuntime(
             str(metadata.get("source") or "") == "coverage_fanout"
             and str(self.task.get("worker_kind") or "") == "safe_validation"
         )
-        if node_id != "l3_safe_validation" and not is_coverage_validator:
+        if (
+            node_id
+            not in {
+                "l3_safe_validation",
+                "command_primitive_verification",
+                "l4_control_validation",
+                "l5_impact_validation",
+            }
+            and not is_coverage_validator
+        ):
             return False
         effective_tool_id, _effective_arguments = _effective_tool_call(tool_id, arguments)
         if effective_tool_id == "kali_bash_exec":

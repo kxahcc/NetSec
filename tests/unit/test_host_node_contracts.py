@@ -97,6 +97,8 @@ def test_l3_contract_exposes_work_orders_when_no_channels_exist() -> None:
     assert "l3_candidates" in contract["node_required_refs"]
     assert "channel_verdicts" in contract["accepted_shapes"]
     assert "bare" in contract["l3_candidate_object_requirement"]
+    assert "l3_candidates" in contract["final_contract_template"]
+    assert "channel_verdicts" in contract["final_contract_template"]
     assert "mode=grep" in contract["evidence_read_strategy"]
     candidate_shape = contract["accepted_shapes"]["l3_candidates"][0]
     assert candidate_shape["work_order_ref"].startswith("copy one exact id")

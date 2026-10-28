@@ -10631,7 +10631,7 @@ _L2_WEB_CATEGORY_TOKENS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("xss", ("xss", "cross-site scripting")),
     ("path_traversal", ("file inclusion", "lfi", "path traversal")),
     ("file_upload", ("file upload", "upload")),
-    ("auth", ("authentication", "session")),
+    ("auth", ("auth", "authentication", "credential", "session", "login")),
     ("csrf", ("csrf",)),
     ("access_control", ("access control", "idor", "authorization")),
 )

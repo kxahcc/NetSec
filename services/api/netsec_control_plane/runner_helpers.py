@@ -2015,6 +2015,31 @@ def _node_output_contract_node_variant(
                 "channel_verdicts row with verdict=unresolved and repair_actions instead. A bare "
                 "l3_candidate_refs string without its object is not a valid contract."
             ),
+            "final_contract_template": {
+                "l3_candidates": [
+                    {
+                        "id": "candidate:<stable-id>",
+                        "work_order_ref": "<exact input work order id>",
+                        "class": "<concrete vulnerability class>",
+                        "endpoint": "<exact endpoint URL>",
+                        "method": "<HTTP method>",
+                        "parameter": "<exact parameter, or a non-empty reason>",
+                        "evidence_ref": "<exact evidence id>",
+                        "status": "confirmed|refuted|unresolved",
+                        "reason": "<what the target-bound evidence shows>",
+                    }
+                ],
+                "l3_candidate_refs": ["candidate:<stable-id>"],
+                "evidence_ref_ids": ["<exact evidence id>"],
+                "channel_verdicts": [
+                    {
+                        "work_order_ref": "<exact input work order id>",
+                        "verdict": "unresolved",
+                        "reason": "<why this channel was not validated>",
+                        "repair_actions": ["<next bounded probe>"],
+                    }
+                ],
+            },
             "evidence_read_strategy": (
                 "When you need a marker from a prior HTTP artifact, call resource_read with "
                 "mode=grep and a query for the exact expected marker (for example a DB error, "
@@ -6127,7 +6152,7 @@ def _normalize_node_contract(
         ("xss", ("xss", "cross-site scripting")),
         ("path_traversal", ("file inclusion", "lfi", "path traversal")),
         ("file_upload", ("file upload", "upload")),
-        ("auth", ("authentication", "session", "login")),
+        ("auth", ("auth", "authentication", "credential", "session", "login")),
         ("csrf", ("csrf",)),
         ("access_control", ("access control", "idor", "authorization")),
     )
@@ -8046,7 +8071,7 @@ def _host_stage_turn_cap(host_stage_node: str, default_cap: int) -> int:
     boundaries while in-claim calls stayed at 92-99%.  The residual loss is
     therefore on the provider side and scales with how often a node stops and
     re-claims, so the lever we control is the number of boundaries per run.
-    Caps stay well below `max_total_turns_per_task` (120), so the anti-runaway
+    Caps stay well below `max_total_turns_per_task` (360), so the anti-runaway
     budget is unchanged.
     """
 
