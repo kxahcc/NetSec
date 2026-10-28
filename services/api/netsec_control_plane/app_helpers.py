@@ -4506,6 +4506,7 @@ def _agent_context_skills(
     conversation_id: str,
     target_assets: tuple[Asset, ...],
     assessment: WebAssessmentResponse | None,
+    forced_skill_names: tuple[str, ...] = (),
 ) -> tuple[tuple[AgentSkillCatalogEntry, ...], int, tuple[AgentForcedSkillContent, ...], tuple[str, ...]]:
     approved_skills = tuple(
         skill
@@ -4548,7 +4549,15 @@ def _agent_context_skills(
             else ()
         ),
     )
-    skill_refs = tuple(dict.fromkeys((*selected_skill_refs, *auto_skill_refs)))
+    skill_refs = tuple(
+        dict.fromkeys(
+            (
+                *selected_skill_refs,
+                *auto_skill_refs,
+                *forced_skill_names,
+            )
+        )
+    )
     forced_skill_contents: list[AgentForcedSkillContent] = []
     for ref in skill_refs:
         try:
@@ -4612,6 +4621,7 @@ def _agent_context_knowledge(
         assessment=assessment,
         host_run=host_run,
         flow_state=flow_state,
+        work_order_classes=_work_order_classes_from_events(events),
     )
     knowledge_bootstrap_warning = ""
     knowledge_hits: tuple[Any, ...] = ()
@@ -4692,6 +4702,38 @@ def _agent_context_knowledge(
         }.values()
     )[: effective_request.max_knowledge_hits]
     return knowledge_query, knowledge_hits, knowledge_bootstrap_warning
+
+
+def _work_order_classes_from_events(events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
+    """Extract the vulnerability classes the Host lane is actually working."""
+
+    classes: list[str] = []
+
+    def _add(value: Any) -> None:
+        normalized = normalize_class_token(value)
+        if normalized and is_vulnerability_class(normalized) and normalized not in classes:
+            classes.append(normalized)
+
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        if event.event_type == "agent_runtime.tool_loop_turn_recorded":
+            orders = metadata.get("agent_work_orders")
+            if isinstance(orders, list):
+                for order in orders:
+                    if not isinstance(order, dict):
+                        continue
+                    _add(order.get("category") or order.get("vulnerability_class") or order.get("channel_type"))
+        elif event.event_type == "agent_runtime.host_stage_tool_loop_progress":
+            refs = (
+                *(payload.get("attack_work_order_refs") or ()),
+                *(payload.get("work_order_refs") or ()),
+            )
+            for ref in refs:
+                text = str(ref or "")
+                if text.startswith("obligation:") and "::::" in text:
+                    _add(text.rsplit("::::", 1)[-1])
+    return tuple(classes[:16])
 
 
 def _build_agent_context_response_impl(
@@ -4829,6 +4871,11 @@ def _build_agent_context_response_impl(
         conversation_id,
         target_assets,
         assessment,
+        forced_skill_names=tuple(
+            str(item)
+            for item in (getattr(effective_request, "forced_skill_names", ()) or ())
+            if str(item).strip()
+        ),
     )
     knowledge_query, knowledge_hits, knowledge_bootstrap_warning = _agent_context_knowledge(
         effective_request,
@@ -6059,6 +6106,7 @@ def _build_agent_knowledge_query(
     assessment: WebAssessmentRecord | None,
     host_run: HostRunRecord | None,
     flow_state: FlowStateResponse,
+    work_order_classes: tuple[str, ...] = (),
 ) -> KnowledgeQuery:
     technologies = _unique_terms(
         *(
@@ -6099,8 +6147,12 @@ def _build_agent_knowledge_query(
     )
     asset_types = _unique_terms(*(asset.asset_type.value for asset in target_assets))
     role_stage = _agent_role_stage(agent_role)
+    handoff = getattr(host_run, "handoff", None) if host_run is not None else None
+    scope_snapshot = getattr(handoff, "scope_snapshot", None) if handoff is not None else None
+    scope_objectives = str(getattr(scope_snapshot, "objectives", "") or "") if scope_snapshot is not None else ""
     query_parts = [
         request.explicit_goal or "",
+        scope_objectives,
         agent_role,
         flow_state.current_phase,
         role_stage,
@@ -6114,6 +6166,10 @@ def _build_agent_knowledge_query(
         *technologies[:30],
         *services[:30],
         *vulnerability_families[:30],
+        *(
+            f"{item} validation methodology"
+            for item in work_order_classes[:12]
+        ),
         *flow_state.recommended_actions[:10],
         *(host_run.handoff.skill_refs[:20] if host_run else ()),
     ]
@@ -6124,7 +6180,7 @@ def _build_agent_knowledge_query(
         query=query_text,
         technologies=technologies,
         services=services,
-        vulnerability_families=vulnerability_families,
+        vulnerability_families=_unique_terms(*vulnerability_families, *work_order_classes),
         asset_types=asset_types,
         stages=_unique_terms(role_stage, flow_state.current_phase),
         tags=_unique_terms(agent_role, role_stage, "web" if agent_role == "web_asset_intelligence" else "host"),

@@ -263,3 +263,76 @@ def test_direct_payload_ignores_node_worker_kind_when_catalog_is_pinned() -> Non
     judge = _direct_model_tools(envelope={**base, "worker_kind": "evidence_judge"}, registry=None, cap=32)
 
     assert host == judge
+
+
+def test_stable_bootstrap_reads_the_operator_mcp_store(tmp_path: Path) -> None:
+    """The cached payload must use the operator-managed connector store.
+
+    ``configs/runtime.defaults.yaml`` ships only bootstrap server defaults; the
+    approved/discovered tool schemas live in ``runtime/config/mcp-connectors.yaml``.
+    A stable catalog that falls back to the immutable defaults silently deletes
+    every approved external MCP tool even though the operator enabled it.
+    """
+
+    from netsec_control_plane.agent_worker_runner import _run_stable_bootstrap_catalog
+
+    mcp_path = tmp_path / "mcp-connectors.yaml"
+    mcp_path.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "netsec.mcp_connectors/3",
+                "servers": [
+                    {
+                        "server_id": "cve",
+                        "enabled": True,
+                        "transport": "stdio",
+                        "command": ["bash", "run-mcp-connector.sh", "cve"],
+                        "approval_status": "approved",
+                    }
+                ],
+                "tools": [
+                    {
+                        "server_id": "cve",
+                        "name": f"tool_{index}",
+                        "title": f"CVE tool {index}",
+                        "input_schema": {"type": "object", "properties": {}},
+                    }
+                    for index in range(40)
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    catalog = _run_stable_bootstrap_catalog(
+        agent_role="host_pentest",
+        tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        mcp_servers_path=str(mcp_path),
+    )
+
+    assert catalog is not None
+    assert catalog["metrics"]["external_mcp_tool_count"] == 40
+    assert catalog["metrics"]["approved_external_mcp_tool_count"] == 40
+
+    from netsec_control_plane.runner_helpers import _direct_model_tools
+
+    direct_names = {
+        str((tool.get("function") or {}).get("name") or "")
+        for tool in _direct_model_tools(
+            envelope={
+                "agent_role": "host_pentest",
+                "node_phase": "web_surface_assessment",
+                "worker_kind": "host_pentest",
+                "resident_tool_core": True,
+                "tool_catalog": catalog,
+            },
+            cap=32,
+        )
+    }
+    native_callable = {
+        str(row.get("tool_id") or "")
+        for row in catalog.get("callable_tools", [])
+        if str(row.get("source") or "") != "external_mcp"
+    }
+    assert native_callable <= direct_names
+    assert any(name.startswith("external_mcp:") for name in direct_names)

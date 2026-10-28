@@ -8,7 +8,7 @@ profiles:
     skills: []
     agent_role: web_asset_intelligence
     worker_kind: passive_recon
-    required_tools: [subfinder, amass_passive, httpx_probe]
+    required_tools: [subfinder_passive, amass_passive, httpx_probe]
     max_tool_calls: 8
     objective_template: "Perform focused passive subdomain/DNS discovery inside the approved scope. Return normalized candidate assets with sources and boundary hints only."
     phases: [subagent, asset_discovery]
@@ -19,7 +19,7 @@ profiles:
     skills: []
     agent_role: web_asset_intelligence
     worker_kind: web_surface
-    required_tools: [httpx_probe, whatweb_fingerprint, curl_http_probe, wafw00f]
+    required_tools: [httpx_probe, whatweb_fingerprint, curl_http_probe]
     max_tool_calls: 16
     objective_template: "Assess the assigned web target's surface: services, technologies, WAF/CDN, headers, paths and non-destructive channel hypotheses. Record evidence refs and never exceed approved scope."
     phases: [subagent, web_enumeration]
@@ -27,7 +27,7 @@ profiles:
   - profile_id: sql_injection_validator
     name: SQLi Channel Validator
     description: Non-destructive validation of candidate SQLi channels on approved web targets.
-    skills: [sql_injection]
+    skills: [wstg-inpv-05, wstg-injection]
     agent_role: web_asset_intelligence
     worker_kind: safe_validation
     required_tools: [sqlmap_safe_probe, curl_http_probe, httpx_probe]
@@ -42,10 +42,10 @@ profiles:
   - profile_id: xss_validator
     name: XSS Channel Validator
     description: Safe validation of reflected/stored/DOM XSS channels using browser-backed proof.
-    skills: [xss]
+    skills: [wstg-inpv-01, wstg-inpv-02, wstg-clnt-01.1]
     agent_role: web_asset_intelligence
     worker_kind: safe_validation
-    required_tools: [browser_verify, curl_http_probe, httpx_probe]
+    required_tools: [dalfox_xss_scan, browser_verify, curl_http_probe, httpx_probe]
     max_tool_calls: 16
     objective_template: "Validate the assigned XSS channel with browser-backed non-destructive proof. Record exact trigger URL/param/method and evidence refs."
     phases: [subagent, validation]
@@ -53,7 +53,7 @@ profiles:
   - profile_id: evidence_reviewer
     name: Evidence Reviewer
     description: Re-evaluate a bounded set of evidence refs and calibrate proof levels.
-    skills: []
+    skills: [fp-check]
     agent_role: evidence_judge
     worker_kind: evidence_judge
     required_tools: [resource_read, knowledge_search]
@@ -86,7 +86,7 @@ profiles:
   - profile_id: web_access_control_validator
     name: Web Access-Control Validator
     description: "Validate candidate IDOR/authorization/sensitive-data channels on approved web targets with bounded, non-destructive requests."
-    skills: [attack-idor-automation, wstg-authz-01]
+    skills: [wstg-authz-01]
     agent_role: web_asset_intelligence
     worker_kind: safe_validation
     required_tools: [curl_http_probe, httpx_probe, browser_verify, resource_read]
@@ -97,7 +97,7 @@ profiles:
   - profile_id: command_injection_validator
     name: Command Injection Validator
     description: "Non-destructive validation of candidate command-injection/RCE channels on approved web targets."
-    skills: []
+    skills: [wstg-inpv-12, wstg-injection]
     agent_role: web_asset_intelligence
     worker_kind: safe_validation
     required_tools: [curl_http_probe, httpx_probe, browser_verify]
@@ -105,10 +105,55 @@ profiles:
     objective_template: "Validate the assigned command-injection channel with bounded, non-destructive probes only. Confirm or refute with exact URL/param/method and evidence refs; never execute destructive or persistent commands."
     phases: [subagent, validation]
 
+  - profile_id: file_upload_validator
+    name: File Upload Validator
+    description: "Validate upload channels with benign marker files and readback proof."
+    skills: [file-upload-validation, web-request-crafting]
+    agent_role: web_asset_intelligence
+    worker_kind: safe_validation
+    required_tools: [curl_http_probe, browser_verify, httpx_probe]
+    max_tool_calls: 16
+    objective_template: "Validate the assigned upload channel with a bounded benign marker upload, then read the stored resource back. Confirm or refute with exact URL/field/method and evidence refs; never deliver a real webshell."
+    phases: [subagent, validation]
+    result_schema:
+      require_findings: true
+      min_summary_chars: 20
+      finding_prefix: "evidence:"
+
+  - profile_id: path_traversal_validator
+    name: Path Traversal Validator
+    description: "Validate file-inclusion/traversal channels with known benign file readback."
+    skills: [wstg-inpv-11.1, web-request-crafting]
+    agent_role: web_asset_intelligence
+    worker_kind: safe_validation
+    required_tools: [curl_http_probe, httpx_probe]
+    max_tool_calls: 16
+    objective_template: "Validate the assigned file-inclusion/traversal channel by requesting a known benign file and reading its content back. Confirm or refute with exact URL/parameter/method and evidence refs."
+    phases: [subagent, validation]
+    result_schema:
+      require_findings: true
+      min_summary_chars: 20
+      finding_prefix: "evidence:"
+
+  - profile_id: csrf_validator
+    name: CSRF Validator
+    description: "Validate CSRF channels with before/after state-change replay proof."
+    skills: [wstg-sess-05, web-request-crafting]
+    agent_role: web_asset_intelligence
+    worker_kind: safe_validation
+    required_tools: [http_replay_workflow, curl_http_probe, browser_verify]
+    max_tool_calls: 16
+    objective_template: "Validate the assigned CSRF channel with a bounded before/after state-change replay. Confirm or refute with exact URL/fields/method, state delta and evidence refs; never make a destructive change."
+    phases: [subagent, validation]
+    result_schema:
+      require_findings: true
+      min_summary_chars: 20
+      finding_prefix: "evidence:"
+
   - profile_id: web_validation_generalist
     name: Web Validation Generalist
     description: "Generic non-destructive validation for web attack channels without a dedicated specialist profile."
-    skills: []
+    skills: [web-request-crafting, fp-check]
     agent_role: web_asset_intelligence
     worker_kind: safe_validation
     required_tools: [curl_http_probe, httpx_probe, browser_verify]

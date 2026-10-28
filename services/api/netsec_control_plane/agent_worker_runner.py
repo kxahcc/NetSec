@@ -357,6 +357,7 @@ class AgentWorkerRunnerConfig:
     holder_id_prefix: str = "agent-worker"
     config_path: str = "configs/runtime.defaults.yaml"
     tools_path: str = "configs/tool-registry.yaml"
+    mcp_servers_path: str = "runtime/config/mcp-connectors.yaml"
     model_secret_path: str = "runtime/secrets/model-provider.env"
     max_tasks: int = 1
     max_turns_per_task: int = 10
@@ -1410,7 +1411,7 @@ def _assemble_claimed_task_messages_and_tools(
             pinned_catalog = _run_stable_bootstrap_catalog(
                 agent_role=str(task.get("agent_role") or "supervisor"),
                 tools_path=str(config.tools_path),
-                mcp_servers_path=str(getattr(config, "mcp_servers_path", "") or "configs/runtime.defaults.yaml"),
+                mcp_servers_path=str(config.mcp_servers_path or "runtime/config/mcp-connectors.yaml"),
             )
             if pinned_catalog:
                 # `_direct_model_tools` also reads `node_phase` (and the phase

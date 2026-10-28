@@ -16503,6 +16503,11 @@ def _build_runtime_task_agent_context(engagement_id: str, task: AgentRuntimeTask
             max_knowledge_hits=6,
             include_untrusted_knowledge=True,
             include_expired_knowledge=False,
+            forced_skill_names=tuple(
+                str(item)
+                for item in (task.metadata.get("skills") or ())
+                if str(item).strip()
+            ),
             retrieval_guard=dict(previous_retrieval_guard or {}),
         ),
         store=runtime.active_store,
@@ -22487,6 +22492,7 @@ def create_app(
                 agent_runtime_config_path=active_settings.agent_runtime_config_path,
                 config_path=active_settings.runtime_config_path,
                 tools_path=active_settings.tools_path,
+                mcp_servers_path=active_mcp_connector_store.catalog_path(),
                 model_secret_path=str(active_model_config_store.secret_path),
                 execute_tools=active_settings.agent_worker_execute_tools,
             )

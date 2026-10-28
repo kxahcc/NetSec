@@ -1846,6 +1846,7 @@ class AgentContextRequest(BaseModel):
     max_knowledge_hits: int = Field(default=5, ge=1, le=10)
     include_untrusted_knowledge: bool = True
     include_expired_knowledge: bool = False
+    forced_skill_names: tuple[str, ...] = Field(default_factory=tuple)
     response_language: ResponseLanguage = "en-US"
     retrieval_guard: dict[str, Any] = Field(default_factory=dict)
 

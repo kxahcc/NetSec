@@ -249,6 +249,7 @@ def build_host_node_execution_envelope(
             framework_summary=framework_summary,
             tool_catalog=tool_catalog or {},
             resource_refs=resource_refs,
+            obligations=obligations,
         ),
         expected_outputs=_expected_outputs(node_id),
         evidence_requirements=_evidence_requirements(node_id),
@@ -1760,6 +1761,58 @@ _HOST_VALIDATION_TOOL_NODES = frozenset(
 )
 
 
+def _rank_native_tools_for_node(
+    tool_ids: list[str],
+    *,
+    node_id: str,
+    obligations: tuple[tuple[str, str], ...],
+) -> list[str]:
+    """Order tool recommendations by the classes this node actually owes."""
+
+    preferences = {
+        "l3_safe_validation": {
+            "sqli": ("sqlmap", "curl"),
+            "sql_injection": ("sqlmap", "curl"),
+            "xss": ("dalfox", "browser", "curl"),
+            "command_injection": ("curl", "payload", "kali"),
+            "path_traversal": ("curl",),
+            "lfi": ("curl",),
+            "file_inclusion": ("curl",),
+            "file_upload": ("curl", "browser"),
+            "csrf": ("http_replay", "curl"),
+            "auth": ("web_login", "browser", "curl"),
+            "access_control": ("browser", "http_replay", "curl"),
+        },
+        "command_primitive_verification": {
+            "command_injection": ("curl", "kali", "payload"),
+            "sqli": ("sqlmap", "curl"),
+            "file_upload": ("curl", "browser"),
+        },
+        "l4_control_validation": {
+            "command_injection": ("kali", "interaction", "curl"),
+            "file_upload": ("curl", "browser"),
+        },
+        "l5_impact_validation": {
+            "command_injection": ("interaction", "kali", "curl"),
+        },
+    }
+    node_preferences = preferences.get(node_id, {})
+    tokens: list[str] = []
+    for _unit, claim_class in obligations:
+        normalized = str(claim_class or "").strip().lower().replace("-", "_").replace(" ", "_")
+        tokens.extend(node_preferences.get(normalized, ()))
+    tokens.extend(("curl", "browser", "payload", "sqlmap", "nuclei") if node_id == "l3_safe_validation" else ())
+
+    def score(tool_id: str) -> tuple[int, str]:
+        lowered = tool_id.lower()
+        for index, token in enumerate(tokens):
+            if token in lowered:
+                return (index, tool_id)
+        return (len(tokens) + 1, tool_id)
+
+    return sorted(_dedupe(tool_ids), key=score)
+
+
 def _tool_intents(
     *,
     node_id: str,
@@ -1767,6 +1820,7 @@ def _tool_intents(
     framework_summary: dict[str, Any],
     tool_catalog: dict[str, Any],
     resource_refs: list[str],
+    obligations: tuple[tuple[str, str], ...] = (),
 ) -> tuple[AgentExecutionToolIntent, ...]:
     tool_preflight = context_plan_summary.get("tool_preflight") if isinstance(context_plan_summary.get("tool_preflight"), dict) else {}
     tool_contract = framework_summary.get("tool_contract") if isinstance(framework_summary.get("tool_contract"), dict) else {}
@@ -1798,7 +1852,11 @@ def _tool_intents(
                 requires_human_gate=False,
             )
         )
-    native_window = native[:24]
+    native_window = _rank_native_tools_for_node(
+        native,
+        node_id=node_id,
+        obligations=obligations,
+    )[:24]
     for tool_id in native_window:
         intents.append(
             AgentExecutionToolIntent(

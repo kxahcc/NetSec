@@ -425,6 +425,7 @@ class AgentWorkerDaemonConfig:
     agent_runtime_config_path: str = "runtime/config/agent-runtime.json"
     config_path: str = "configs/runtime.defaults.yaml"
     tools_path: str = "configs/tool-registry.yaml"
+    mcp_servers_path: str = "runtime/config/mcp-connectors.yaml"
     model_secret_path: str = "runtime/secrets/model-provider.env"
     execute_tools: bool = True
     #: Long enough for one graph advance.  The advance runs its node handlers in process,
@@ -2352,6 +2353,7 @@ class AgentWorkerDaemon:
                     runner_id=f"{self.config.runner_id}:w{runner_index}",
                     config_path=self.config.config_path,
                     tools_path=self.config.tools_path,
+                    mcp_servers_path=self.config.mcp_servers_path,
                     model_secret_path=self.config.model_secret_path,
                     # In parallel mode each thread claims exactly one task per pass
                     # so no single worker drains the ready queue.  Serial mode keeps

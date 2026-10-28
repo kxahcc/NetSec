@@ -1129,7 +1129,19 @@ class _ToolInspectionMixin:
             for item in candidates:
                 haystack = " ".join(
                     str(item.get(key) or "")
-                    for key in ("tool_id", "title", "binary", "category", "tool_group", "usage_hint", "notes", "description")
+                    for key in (
+                        "tool_id",
+                        "title",
+                        "binary",
+                        "category",
+                        "tool_group",
+                        "usage_hint",
+                        "notes",
+                        "description",
+                        "mcp_name",
+                        "external_mcp_server_id",
+                        "server_id",
+                    )
                 ).lower()
                 score = sum(3 if term in str(item.get("tool_id") or "").lower() else 1 for term in terms if term in haystack)
                 if score or not terms:

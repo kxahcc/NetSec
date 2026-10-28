@@ -15,6 +15,7 @@ from netsec_control_plane.subagent_profiles import (  # noqa: E402
     SubagentProfileRegistry,
     apply_profile_to_spawn,
 )
+from netsec_control_plane.route_engagements_hosts import _category_fanout_profile  # noqa: E402
 
 
 def test_profile_registry_loads_bundled_profiles() -> None:
@@ -27,7 +28,51 @@ def test_profile_registry_loads_bundled_profiles() -> None:
         "xss_validator",
         "evidence_reviewer",
         "knowledge_deep_dive",
+        "file_upload_validator",
+        "path_traversal_validator",
+        "csrf_validator",
     } <= profile_ids
+
+
+def test_profiles_reference_approved_skills() -> None:
+    from netsec_skill_service import SkillRegistry
+
+    profile_registry = SubagentProfileRegistry.from_yaml("configs/subagent-profiles.yaml")
+    skill_names = {skill.name for skill in SkillRegistry().list_skills()}
+
+    missing = {
+        skill_name
+        for profile in profile_registry.list()
+        for skill_name in profile.skills
+        if skill_name not in skill_names
+    }
+    assert not missing, f"subagent profiles reference missing skills: {sorted(missing)}"
+
+
+def test_profiles_reference_registered_or_bootstrap_tools() -> None:
+    from agent.core.tool_registry import ToolRegistry
+    from agent.integrations.mcp import BOOTSTRAP_TOOL_IDS
+
+    profile_registry = SubagentProfileRegistry.from_yaml("configs/subagent-profiles.yaml")
+    tool_ids = {tool.id for tool in ToolRegistry.from_file("configs/tool-registry.yaml").list(include_hidden=True)}
+    allowed = tool_ids | BOOTSTRAP_TOOL_IDS
+
+    missing = {
+        tool_id
+        for profile in profile_registry.list()
+        for tool_id in profile.required_tools
+        if tool_id not in allowed
+    }
+    assert not missing, f"subagent profiles reference missing tools: {sorted(missing)}"
+
+
+def test_category_fanout_selects_dedicated_validators() -> None:
+    assert _category_fanout_profile("sqli") == "sql_injection_validator"
+    assert _category_fanout_profile("xss") == "xss_validator"
+    assert _category_fanout_profile("command_injection") == "command_injection_validator"
+    assert _category_fanout_profile("file_upload") == "file_upload_validator"
+    assert _category_fanout_profile("path_traversal") == "path_traversal_validator"
+    assert _category_fanout_profile("csrf") == "csrf_validator"
 
 
 def test_apply_profile_to_spawn_overrides_role_worker_and_objective() -> None:
@@ -47,7 +92,7 @@ def test_apply_profile_to_spawn_overrides_role_worker_and_objective() -> None:
     assert merged["name"] == "SQLi Channel Validator"
     assert merged["agent_role"] == "web_asset_intelligence"
     assert merged["worker_kind"] == "safe_validation"
-    assert merged["skills"] == ("sql_injection",)
+    assert set(merged["skills"]) >= {"wstg-inpv-05", "wstg-injection", "sql_injection"}
     assert "Agent task:" in merged["task"]
     assert merged["metadata"]["subagent_profile"] == "sql_injection_validator"
     assert merged["metadata"]["profile_max_tool_calls"] == 16

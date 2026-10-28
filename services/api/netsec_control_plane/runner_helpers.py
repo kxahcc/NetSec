@@ -2482,7 +2482,10 @@ def _direct_model_tools(
         (row for row in rows.values() if str(row.get("source") or "") == "external_mcp"),
         key=lambda row: str(row.get("tool_id") or ""),
     )
-    others = sorted(rows.values(), key=_sort_key)
+    native_rows = sorted(
+        (row for row in rows.values() if str(row.get("source") or "") != "external_mcp"),
+        key=_sort_key,
+    )
 
     def _append(row: dict[str, Any], *, required: bool = False) -> None:
         tool_id = str(row.get("tool_id") or "")
@@ -2545,9 +2548,9 @@ def _direct_model_tools(
         _append(row)
     for row in required_rows:
         _append(row, required=True)
-    for row in mcp_rows:
+    for row in native_rows:
         _append(row)
-    for row in others:
+    for row in mcp_rows:
         _append(row)
     return mcp_tools_to_deepseek_tools(result)
 def _direct_tool_names(
