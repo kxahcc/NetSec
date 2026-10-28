@@ -131,7 +131,7 @@ export function useConsoleQueryState({
   const hasConversation = hasEngagement && Boolean(scopedConversationId);
   const missions = useSafeQuery(
     global.missions,
-    () => api.missions() as Promise<MissionListResponse>,
+    () => api.missions({ lightweight: true }) as Promise<MissionListResponse>,
     needsGlobalMissionCatalog,
     { refetchInterval: backgroundAwareInterval(12_000) },
   );

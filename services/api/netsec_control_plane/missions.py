@@ -229,6 +229,238 @@ class MissionControlProjection(BaseModel):
     action_requests: tuple[ActionRequest, ...]
 
 
+def _recorded_missions(events: tuple[AgentEvent, ...]) -> dict[str, Mission]:
+    recorded: dict[str, Mission] = {}
+    for event in events:
+        if event.event_type != "mission.created":
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        raw = payload.get("mission")
+        if not isinstance(raw, dict):
+            continue
+        try:
+            mission = Mission.model_validate(raw)
+        except ValueError:
+            continue
+        recorded[mission.mission_id] = mission
+    return recorded
+
+
+def _lightweight_task_status(status: str) -> MissionStatus:
+    return {
+        "waiting_user": MissionStatus.WAITING_USER,
+        "running": MissionStatus.RUNNING,
+        "ready": MissionStatus.RUNNING,
+        "planned": MissionStatus.PLANNED,
+        "blocked": MissionStatus.PAUSED,
+        "deferred": MissionStatus.PAUSED,
+        "paused": MissionStatus.PAUSED,
+        "failed": MissionStatus.FAILED,
+        "cancelled": MissionStatus.CANCELLED,
+        "completed": MissionStatus.COMPLETED,
+    }.get(str(status or "").strip().lower(), MissionStatus.PLANNED)
+
+
+def _lightweight_primary_status(
+    events: tuple[AgentEvent, ...],
+    *,
+    mission_id: str,
+    conversation_id: str,
+    graph_run_id: str,
+    fallback: MissionStatus,
+) -> MissionStatus:
+    """Read the newest primary-lane lifecycle event without building runtime state."""
+
+    for event in reversed(events):
+        if not (
+            event.mission_id == mission_id
+            or event.conversation_id == conversation_id
+            or event.graph_run_id == graph_run_id
+        ):
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "agent_framework.graph_run":
+            return _mission_status_from_graph_run(
+                _graph_event_status(str(payload.get("status") or ""))
+            )
+        if event.event_type == "agent_runtime.task_updated":
+            update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
+            return _lightweight_task_status(str(update.get("status") or ""))
+    return fallback
+
+
+def _latest_activity(
+    events: tuple[AgentEvent, ...],
+    *,
+    mission_id: str,
+    conversation_id: str,
+    graph_run_id: str,
+    run_ids: set[str],
+) -> datetime | None:
+    latest: datetime | None = None
+    for event in events:
+        if not (
+            event.mission_id == mission_id
+            or event.conversation_id == conversation_id
+            or event.graph_run_id == graph_run_id
+            or (event.run_id and event.run_id in run_ids)
+        ):
+            continue
+        if latest is None or event.created_at > latest:
+            latest = event.created_at
+    return latest
+
+
+def build_lightweight_mission_list(
+    *,
+    engagement: Any,
+    host_runs: tuple[Any, ...],
+    events: tuple[AgentEvent, ...],
+) -> tuple[Mission, ...]:
+    """Build the task-center catalog without full runtime projections.
+
+    The full mission-control projection is necessary for cockpit state, but the
+    global task catalog only needs stable identity, title, objective, status and
+    lineage. Rebuilding every session/task/graph/action projection for every
+    historical project made `/missions` take 14-24s on a cold console.
+    """
+
+    recorded = _recorded_missions(events)
+    renamed = _renamed_mission_titles(events)
+    direct_host_entry = _direct_host_entry(events)
+    engagement_id = str(engagement.engagement_id)
+    stage1_id = stage1_mission_id(engagement_id)
+    missions: list[Mission] = []
+    emitted_ids: set[str] = set()
+
+    if not (direct_host_entry and host_runs):
+        base = recorded.get(stage1_id)
+        conversation_id = (
+            base.primary_conversation_id
+            if base is not None
+            else runtime_conversation_id(engagement_id, "supervisor")
+        )
+        graph_run_id = (
+            base.active_graph_run_id
+            if base is not None
+            else graph_run_id_for(conversation_id)
+        )
+        title = renamed.get(
+            stage1_id,
+            stage_title("recon", _engagement_target_label(engagement, events)),
+        )
+        primary = base or Mission(
+            mission_id=stage1_id,
+            engagement_id=engagement_id,
+            mission_type=MissionType.WEB_ASSET,
+            title=title,
+            objective=_engagement_goal(engagement, events),
+            status=MissionStatus.PLANNED,
+            scope_snapshot_id=engagement.scope_snapshot.snapshot_id,
+            primary_conversation_id=conversation_id,
+            active_graph_run_id=graph_run_id,
+            created_at=getattr(engagement, "created_at", datetime.now(timezone.utc)),
+            updated_at=getattr(engagement, "created_at", datetime.now(timezone.utc)),
+        )
+        activity = _latest_activity(
+            events,
+            mission_id=stage1_id,
+            conversation_id=conversation_id,
+            graph_run_id=graph_run_id,
+            run_ids=set(),
+        )
+        missions.append(
+            primary.model_copy(
+                update={
+                    "title": title,
+                    "status": _lightweight_primary_status(
+                        events,
+                        mission_id=stage1_id,
+                        conversation_id=conversation_id,
+                        graph_run_id=graph_run_id,
+                        fallback=primary.status,
+                    ),
+                    "updated_at": max(
+                        (
+                            primary.updated_at,
+                            *(item for item in (activity,) if item is not None),
+                        )
+                    ),
+                }
+            )
+        )
+        emitted_ids.add(stage1_id)
+
+    for host_run in host_runs:
+        run_id = str(host_run.run_id)
+        mission_id = host_run.mission_id or host_mission_id(engagement_id, run_id)
+        base = recorded.get(mission_id)
+        conversation_id = host_run.conversation_id or runtime_conversation_id(
+            engagement_id,
+            "host_pentest",
+            run_id,
+        )
+        graph_run_id = host_run.graph_run_id or graph_run_id_for(conversation_id)
+        title = renamed.get(
+            mission_id,
+            stage_title("host_pentest", _host_target_label(host_run)),
+        )
+        host_mission = base or Mission(
+            mission_id=mission_id,
+            engagement_id=engagement_id,
+            mission_type=MissionType.HOST_PENTEST,
+            title=title,
+            objective=f"Validate the authorized Host target {_host_target_label(host_run)} through the evidence-backed L1-L5 proof loop.",
+            status=MissionStatus.PLANNED,
+            scope_snapshot_id=engagement.scope_snapshot.snapshot_id,
+            primary_conversation_id=conversation_id,
+            active_graph_run_id=graph_run_id,
+            parent_mission_id=None if direct_host_entry else stage1_id,
+            source_handoff_id=host_run.handoff.handoff_id,
+            target=_host_target_binding(host_run),
+            host_run_ids=(run_id,),
+            created_at=host_run.created_at,
+            updated_at=host_run.updated_at,
+        )
+        activity = _latest_activity(
+            events,
+            mission_id=mission_id,
+            conversation_id=conversation_id,
+            graph_run_id=graph_run_id,
+            run_ids={run_id},
+        )
+        missions.append(
+            host_mission.model_copy(
+                update={
+                    "title": title,
+                    "status": _host_mission_status(host_run, ()),
+                    "parent_mission_id": None if direct_host_entry else stage1_id,
+                    "source_handoff_id": host_run.handoff.handoff_id,
+                    "target": _host_target_binding(host_run),
+                    "host_run_ids": (run_id,),
+                    "updated_at": max(
+                        (
+                            host_mission.updated_at,
+                            host_run.updated_at,
+                            *(item for item in (activity,) if item is not None),
+                        )
+                    ),
+                }
+            )
+        )
+        emitted_ids.add(mission_id)
+
+    for mission in recorded.values():
+        if mission.mission_id in emitted_ids:
+            continue
+        missions.append(mission)
+        emitted_ids.add(mission.mission_id)
+
+    return tuple(
+        sorted(missions, key=lambda item: (item.updated_at, item.created_at), reverse=True)
+    )
+
+
 def _renamed_mission_titles(events: tuple[AgentEvent, ...]) -> dict[str, str]:
     """Operator-renamed mission titles from ``mission.renamed`` events."""
     titles: dict[str, str] = {}

@@ -38,7 +38,7 @@ export function TaskScopeSwitcher({
   const { L } = useI18n();
   const missionsQuery = useQuery({
     queryKey: netsecQueryKeys.global.missions,
-    queryFn: () => api.missions() as Promise<{ missions: MissionOption[] }>,
+    queryFn: () => api.missions({ lightweight: true }) as Promise<{ missions: MissionOption[] }>,
     staleTime: 30_000,
   });
   const engagementsQuery = useQuery({

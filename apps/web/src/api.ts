@@ -513,7 +513,8 @@ export const api = {
     }),
   getRoe: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/roe`),
-  missions: () => requestJson("/missions"),
+  missions: (options: { lightweight?: boolean } = {}) =>
+    requestJson(`/missions${options.lightweight ? "?lightweight=true" : ""}`),
   engagementMissions: (engagementId: string) =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}/missions`),
   missionDetail: (missionId: string) => requestJson(`/missions/${encodeURIComponent(missionId)}`),

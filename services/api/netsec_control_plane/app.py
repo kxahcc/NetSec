@@ -252,6 +252,7 @@ from .mission_identity import (
 from .missions import (
     ActionRequestDecisionRequest,
     MissionListResponse,
+    build_lightweight_mission_list,
     build_mission_control_projection,
 )
 from .stage_labels import stage_title
@@ -24119,7 +24120,11 @@ def create_app(
 
                 def _build_mission_view() -> MissionListResponse:
                     groups = engagement_fanout_map(
-                        lambda record: _visible_mission_list(record.engagement_id, runtime=runtime),
+                        lambda record: build_lightweight_mission_list(
+                            engagement=record,
+                            host_runs=active_store.list_host_runs(record.engagement_id),
+                            events=active_store.list_events(record.engagement_id),
+                        ),
                         records,
                     )
                     missions = tuple(mission for group in groups for mission in group)
@@ -24133,7 +24138,7 @@ def create_app(
                         )
                     )
 
-                missions_view_cache.serve("missions:system", _build_mission_view)
+                missions_view_cache.serve("missions:system:lightweight", _build_mission_view)
             except Exception:  # noqa: BLE001 - warm-up must never be fatal
                 pass
             status_warmer = getattr(app.state, "system_status_warm", None)

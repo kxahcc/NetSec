@@ -16,6 +16,7 @@ from .localization import normalize_response_language
 from .missions import (
     MissionDetailResponse,
     MissionListResponse,
+    build_lightweight_mission_list,
 )
 from .report_lifecycle import (
     ReportDraftRequest,
@@ -121,7 +122,7 @@ def register_missions_routes(
         return _resolve_report_view(live, view=view)
 
     @app.get("/missions", response_model=MissionListResponse)
-    def list_missions(request: Request) -> MissionListResponse:
+    def list_missions(request: Request, lightweight: bool = Query(default=False)) -> MissionListResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
         # Fixed-key TTL cache, mirroring /engagements.  A mutation-versioned
         # key turned every active run into a full rebuild of every historical
@@ -129,12 +130,18 @@ def register_missions_routes(
         # the Web console polls this route every few seconds.  Product
         # mutations still invalidate the cache explicitly; the remainder is
         # bounded by the cache's own max age.
-        cache_key = f"missions:{owner or 'system'}"
+        cache_key = f"missions:{owner or 'system'}:{'lightweight' if lightweight else 'full'}"
         def _build_mission_list() -> MissionListResponse:
             projection_started = time.monotonic()
             records = active_store.list_engagements(owner_user_id=owner)
 
             def _visible_missions(record: Any) -> tuple[Any, ...]:
+                if lightweight:
+                    return build_lightweight_mission_list(
+                        engagement=record,
+                        host_runs=active_store.list_host_runs(record.engagement_id),
+                        events=active_store.list_events(record.engagement_id),
+                    )
                 return _visible_mission_list(record.engagement_id)
 
             per_engagement = engagement_fanout_map(_visible_missions, records)
