@@ -65,6 +65,7 @@ def _write_config(output_dir: Path) -> Path:
         prefix="netsec-execution-kernel-",
         suffix=".yaml",
         delete=False,
+        mode="w",
         encoding="utf-8",
     )
     with handle:
