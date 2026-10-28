@@ -397,8 +397,8 @@ def test_browser_session_id_in_cookie_is_replaced_with_recorded_cookies() -> Non
 
 
 def test_state_change_workflow_resolves_nested_session_id_cookies() -> None:
-    _call, arguments, session_id = _apply_browser_session_to_tool_call(
-        raw_call={"function": {"name": "http_state_change_workflow", "arguments": "{}"}},
+    updated_call, arguments, session_id = _apply_browser_session_to_tool_call(
+        raw_call={"function": {"name": "tool_call", "arguments": "{}"}},
         tool_id="http_state_change_workflow",
         arguments={
             "change": {
@@ -418,6 +418,7 @@ def test_state_change_workflow_resolves_nested_session_id_cookies() -> None:
     )
 
     assert session_id == "browser-session-1"
+    assert updated_call["function"]["name"] == "http_state_change_workflow"
     assert arguments["change"]["headers"]["Cookie"] == (
         "PHPSESSID=session-value; security=low"
     )

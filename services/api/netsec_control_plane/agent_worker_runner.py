@@ -5453,16 +5453,21 @@ def _browser_session_cookie_for_target(
 def _rewrite_tool_call_arguments(
     raw_call: Mapping[str, Any],
     arguments: Mapping[str, Any],
+    *,
+    tool_id: str = "",
 ) -> dict[str, Any]:
     updated = dict(raw_call)
     function = raw_call.get("function")
     if isinstance(function, Mapping):
         updated["function"] = {
             **dict(function),
+            **({"name": tool_id} if tool_id else {}),
             "arguments": json.dumps(arguments, ensure_ascii=False, separators=(",", ":")),
         }
     elif "arguments" in updated:
         updated["arguments"] = dict(arguments)
+    if tool_id and "name" in updated:
+        updated["name"] = tool_id
     return updated
 
 
@@ -5516,7 +5521,7 @@ def _apply_browser_session_to_tool_call(
         if not attached_session_id:
             return dict(raw_call), dict(arguments), ""
         return (
-            _rewrite_tool_call_arguments(raw_call, updated_arguments),
+            _rewrite_tool_call_arguments(raw_call, updated_arguments, tool_id=tool_id),
             updated_arguments,
             attached_session_id,
         )
@@ -5535,7 +5540,7 @@ def _apply_browser_session_to_tool_call(
             "load_cookie_jar_path": cookie_jar_path,
         }
         return (
-            _rewrite_tool_call_arguments(raw_call, updated_arguments),
+            _rewrite_tool_call_arguments(raw_call, updated_arguments, tool_id=tool_id),
             updated_arguments,
             session_id,
         )
@@ -5552,7 +5557,7 @@ def _apply_browser_session_to_tool_call(
         return dict(raw_call), dict(arguments), ""
     updated_arguments = {**dict(arguments), "cookie": cookie_header}
     return (
-        _rewrite_tool_call_arguments(raw_call, updated_arguments),
+        _rewrite_tool_call_arguments(raw_call, updated_arguments, tool_id=tool_id),
         updated_arguments,
         session_id,
     )
