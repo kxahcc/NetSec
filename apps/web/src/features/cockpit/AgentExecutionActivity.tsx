@@ -324,6 +324,7 @@ export function useLiveModelStream(
   const cursorRef = useRef(0);
   const textRef = useRef("");
   const executionRef = useRef("");
+  const pollIntervalMs = 700;
 
   const modelEvents = events.filter((event) => event.event_type.startsWith("agent_runtime.model_call_"));
   const lastModelEvent = modelEvents[modelEvents.length - 1] || null;
@@ -349,11 +350,20 @@ export function useLiveModelStream(
     }
     setActive(true);
     let cancelled = false;
+    let finished = false;
+    let handle = 0;
     const tick = async () => {
       if (cancelled) return;
+      if (window.document.hidden) return;
       try {
         const tail = await api.modelStreamTail(task.engagement_id, task.task_id, executionId, cursorRef.current);
         if (cancelled) return;
+        if (tail.done) {
+          finished = true;
+          setActive(false);
+          if (handle) window.clearInterval(handle);
+          return;
+        }
         if (tail.seq > cursorRef.current) {
           cursorRef.current = tail.seq;
           if (tail.text) {
@@ -365,7 +375,9 @@ export function useLiveModelStream(
         // Transient stream fetch failures must not disturb the cockpit.
       }
     };
-    const handle = window.setInterval(tick, 350);
+    handle = window.setInterval(() => {
+      if (!finished) void tick();
+    }, pollIntervalMs);
     void tick();
     return () => {
       cancelled = true;
