@@ -248,6 +248,19 @@ def test_url_allowed_by_scope_guards_targets() -> None:
     )
 
 
+def test_url_allowed_by_scope_accepts_direct_host_cidr_roots() -> None:
+    assert url_allowed_by_scope(
+        "http://127.0.0.1:9100/vulnerabilities/csrf/",
+        allowed_roots=("127.0.0.1/32",),
+        denied_patterns=(),
+    )
+    assert not url_allowed_by_scope(
+        "http://127.0.0.2:9100/vulnerabilities/csrf/",
+        allowed_roots=("127.0.0.1/32",),
+        denied_patterns=(),
+    )
+
+
 def test_web_traffic_tools_registered_in_registry() -> None:
     registry = ToolRegistry.from_file(
         Path(__file__).resolve().parents[2] / "configs" / "tool-registry.yaml"

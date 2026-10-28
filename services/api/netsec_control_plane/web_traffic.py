@@ -20,6 +20,7 @@ journal stay complete.
 from __future__ import annotations
 
 import json
+import ipaddress
 import re
 import threading
 import time
@@ -610,6 +611,15 @@ def url_allowed_by_scope(
     for root in allowed_roots:
         root_text = root.strip()
         if not root_text:
+            continue
+        if "/" in root_text:
+            try:
+                network = ipaddress.ip_network(root_text, strict=False)
+                address = ipaddress.ip_address(host)
+            except ValueError:
+                continue
+            if address in network:
+                return True
             continue
         if "://" in root_text:
             root_text = urllib.parse.urlparse(root_text).hostname or root_text

@@ -1507,12 +1507,20 @@ class _WebTrafficToolMixin:
 
         change_result = self._call_http_replay(dict(change))
         if change_result.output.status != "success":
+            change_error = str(
+                getattr(change_result.output, "stderr", "")
+                or getattr(change_result.output, "summary", "")
+            )
             return self._synthetic_result(
                 tool_id="http_state_change_workflow",
                 status="failed",
                 summary="State-change request failed; rollback was not needed.",
-                stdout={"stage": "change", "response": _snapshot(change_result)},
-                stderr="change_request_failed",
+                stdout={
+                    "stage": "change",
+                    "response": _snapshot(change_result),
+                    "error": change_error,
+                },
+                stderr=change_error or "change_request_failed",
                 command=("web-traffic", "state-change-workflow", "change"),
                 request_arguments=arguments,
             )
