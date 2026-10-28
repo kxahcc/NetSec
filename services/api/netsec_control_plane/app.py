@@ -72,6 +72,7 @@ from netsec_skill_service import (
     SkillRunOutcome,
 )
 from netsec_knowledge_service import (
+    KnowledgeCatalogResponse,
     KnowledgeCatalogStore,
     KnowledgeDocumentIngestionService,
     KnowledgeDocumentSqlStore,
@@ -24162,6 +24163,20 @@ def create_app(
                     )
 
                 missions_view_cache.serve("missions:system:lightweight", _build_mission_view)
+            except Exception:  # noqa: BLE001 - warm-up must never be fatal
+                pass
+            # Seed the Knowledge view before the heavier system-status stages.
+            # A cold console request otherwise competes with tool/MCP/database
+            # scans and pays their latency even though the catalog itself is cached.
+            try:
+                knowledge_entries = active_knowledge_catalog_store.list_catalog(
+                    statuses=tuple(KnowledgeStatus),
+                    include_expired=True,
+                )
+                knowledge_catalog_view_cache.set(
+                    "knowledge:system:1:1",
+                    KnowledgeCatalogResponse(entries=knowledge_entries),
+                )
             except Exception:  # noqa: BLE001 - warm-up must never be fatal
                 pass
             status_warmer = getattr(app.state, "system_status_warm", None)
