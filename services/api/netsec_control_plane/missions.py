@@ -246,6 +246,70 @@ def _recorded_missions(events: tuple[AgentEvent, ...]) -> dict[str, Mission]:
     return recorded
 
 
+class _LightweightEventIndex:
+    """One-pass event index for the global mission catalog."""
+
+    def __init__(self, events: tuple[AgentEvent, ...]) -> None:
+        self.recorded = _recorded_missions(events)
+        self.renamed = _renamed_mission_titles(events)
+        self.intake_event: AgentEvent | None = None
+        self.activity_by_key: dict[str, datetime] = {}
+        self.lifecycle_by_key: dict[str, tuple[tuple[datetime, str], MissionStatus]] = {}
+        for event in events:
+            if event.event_type == "operator_intake.committed":
+                self.intake_event = event
+            keys = self._keys(event)
+            for key in keys:
+                current = self.activity_by_key.get(key)
+                if current is None or event.created_at > current:
+                    self.activity_by_key[key] = event.created_at
+                if event.event_type not in {
+                    "agent_framework.graph_run",
+                    "agent_runtime.task_updated",
+                }:
+                    continue
+                payload = event.payload if isinstance(event.payload, dict) else {}
+                if event.event_type == "agent_runtime.task_updated":
+                    update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
+                    status = _lightweight_task_status(str(update.get("status") or ""))
+                else:
+                    graph_status = _graph_event_status(str(payload.get("status") or ""))
+                    status = {
+                        GraphRunStatus.RUNNING: MissionStatus.RUNNING,
+                        GraphRunStatus.INTERRUPTED: MissionStatus.PAUSED,
+                        GraphRunStatus.PAUSED: MissionStatus.PAUSED,
+                        GraphRunStatus.COMPLETED: MissionStatus.COMPLETED,
+                        GraphRunStatus.FAILED: MissionStatus.FAILED,
+                    }.get(graph_status, MissionStatus.PLANNED)
+                marker = (event.created_at, event.event_id)
+                current_lifecycle = self.lifecycle_by_key.get(key)
+                if current_lifecycle is None or marker > current_lifecycle[0]:
+                    self.lifecycle_by_key[key] = (marker, status)
+
+    @staticmethod
+    def _keys(event: AgentEvent) -> tuple[str, ...]:
+        return tuple(
+            f"{prefix}:{value}"
+            for prefix, value in (
+                ("mission", event.mission_id),
+                ("conversation", event.conversation_id),
+                ("graph", event.graph_run_id),
+                ("run", event.run_id),
+            )
+            if value
+        )
+
+    def activity(self, *keys: str) -> datetime | None:
+        values = [self.activity_by_key.get(key) for key in keys if key in self.activity_by_key]
+        return max(values) if values else None
+
+    def lifecycle_status(self, *keys: str, fallback: MissionStatus) -> MissionStatus:
+        rows = [self.lifecycle_by_key[key] for key in keys if key in self.lifecycle_by_key]
+        if not rows:
+            return fallback
+        return max(rows, key=lambda row: row[0])[1]
+
+
 def _lightweight_task_status(status: str) -> MissionStatus:
     return {
         "waiting_user": MissionStatus.WAITING_USER,
@@ -330,9 +394,11 @@ def build_lightweight_mission_list(
     historical project made `/missions` take 14-24s on a cold console.
     """
 
-    recorded = _recorded_missions(events)
-    renamed = _renamed_mission_titles(events)
-    direct_host_entry = _direct_host_entry(events)
+    index = _LightweightEventIndex(events)
+    recorded = index.recorded
+    renamed = index.renamed
+    intake_events = (index.intake_event,) if index.intake_event is not None else ()
+    direct_host_entry = _direct_host_entry(intake_events)
     engagement_id = str(engagement.engagement_id)
     stage1_id = stage1_mission_id(engagement_id)
     missions: list[Mission] = []
@@ -352,14 +418,14 @@ def build_lightweight_mission_list(
         )
         title = renamed.get(
             stage1_id,
-            stage_title("recon", _engagement_target_label(engagement, events)),
+            stage_title("recon", _engagement_target_label(engagement, intake_events)),
         )
         primary = base or Mission(
             mission_id=stage1_id,
             engagement_id=engagement_id,
             mission_type=MissionType.WEB_ASSET,
             title=title,
-            objective=_engagement_goal(engagement, events),
+            objective=_engagement_goal(engagement, intake_events),
             status=MissionStatus.PLANNED,
             scope_snapshot_id=engagement.scope_snapshot.snapshot_id,
             primary_conversation_id=conversation_id,
@@ -367,22 +433,18 @@ def build_lightweight_mission_list(
             created_at=getattr(engagement, "created_at", datetime.now(timezone.utc)),
             updated_at=getattr(engagement, "created_at", datetime.now(timezone.utc)),
         )
-        activity = _latest_activity(
-            events,
-            mission_id=stage1_id,
-            conversation_id=conversation_id,
-            graph_run_id=graph_run_id,
-            run_ids=set(),
+        primary_keys = (
+            f"mission:{stage1_id}",
+            f"conversation:{conversation_id}",
+            f"graph:{graph_run_id}",
         )
+        activity = index.activity(*primary_keys)
         missions.append(
             primary.model_copy(
                 update={
                     "title": title,
-                    "status": _lightweight_primary_status(
-                        events,
-                        mission_id=stage1_id,
-                        conversation_id=conversation_id,
-                        graph_run_id=graph_run_id,
+                    "status": index.lifecycle_status(
+                        *primary_keys,
                         fallback=primary.status,
                     ),
                     "updated_at": max(
@@ -427,13 +489,13 @@ def build_lightweight_mission_list(
             created_at=host_run.created_at,
             updated_at=host_run.updated_at,
         )
-        activity = _latest_activity(
-            events,
-            mission_id=mission_id,
-            conversation_id=conversation_id,
-            graph_run_id=graph_run_id,
-            run_ids={run_id},
+        host_keys = (
+            f"mission:{mission_id}",
+            f"conversation:{conversation_id}",
+            f"graph:{graph_run_id}",
+            f"run:{run_id}",
         )
+        activity = index.activity(*host_keys)
         missions.append(
             host_mission.model_copy(
                 update={
