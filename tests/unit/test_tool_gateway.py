@@ -167,6 +167,11 @@ def test_gateway_normalizes_tool_runtime_evidence_identity() -> None:
     assert result.evidence_records[0]["target_binding"]["asset_id"] == "asset-target"
     assert result.request_arguments["url"] == "http://target.test/change"
     assert gateway.calls[0]["envelope_id"] == result.envelope["envelope_id"]
+    assert gateway.calls[0]["engagement_id"] == "eng-gateway"
+    assert gateway.calls[0]["run_id"] == "run-gateway"
+    assert gateway.calls[0]["agent_role"] == "host_pentest"
+    assert gateway.calls[0]["worker_kind"] == "host_pentest"
+    assert gateway.calls[0]["information_source"] == "native_tool_runtime"
 
 
 def test_gateway_result_round_trips_the_contract() -> None:

@@ -97,6 +97,10 @@ def test_agent_worker_external_mcp_route_uses_the_gateway_contract(tmp_path: Pat
     assert payload["gateway_trace"]["information_source"] == "external_mcp"
     assert payload["gateway_trace"]["evidence_count"] == 0
     assert payload["gateway_trace"]["resource_count"] == 1
+    assert payload["gateway_trace"]["engagement_id"] == "eng-external-mcp-gateway"
+    assert payload["gateway_trace"]["agent_role"] == "host_pentest"
+    assert payload["gateway_trace"]["worker_kind"] == "host_tool_runtime"
+    assert payload["gateway_trace"]["run_id"]
     assert client.posts[0][0] == (
         "/engagements/eng-external-mcp-gateway/mcp-connectors/knowledge/tools/cve_lookup:call"
     )

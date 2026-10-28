@@ -411,12 +411,16 @@ class ToolRuntimeCallableGateway:
         self.calls.append(self._trace(result, started))
         return result
 
-    @staticmethod
-    def _trace(result: ToolGatewayResult, started: float) -> dict[str, Any]:
+    def _trace(self, result: ToolGatewayResult, started: float) -> dict[str, Any]:
         return {
             "tool_id": result.tool_id,
             "status": result.status,
             "duration_ms": round((time.perf_counter() - started) * 1000),
+            "engagement_id": self.engagement_id,
+            "run_id": self.run_id,
+            "agent_role": self.agent_role,
+            "worker_kind": self.worker_kind,
+            "information_source": "native_tool_runtime",
             "envelope_id": result.envelope.get("envelope_id") or "",
             "evidence_count": len(result.evidence_records),
         }
@@ -480,9 +484,17 @@ class ExternalMCPToolGateway:
         self,
         executor: Callable[[str, dict[str, Any]], Any],
         *,
+        engagement_id: str = "",
+        run_id: str = "",
+        agent_role: str = "",
+        worker_kind: str = "",
         policy_tracker: PolicyViolationTracker | None = None,
     ) -> None:
         self.executor = executor
+        self.engagement_id = engagement_id
+        self.run_id = run_id
+        self.agent_role = agent_role
+        self.worker_kind = worker_kind
         self.policy_tracker = policy_tracker or PolicyViolationTracker()
         self.calls: list[dict[str, Any]] = []
 
@@ -574,12 +586,15 @@ class ExternalMCPToolGateway:
             return "dry_run"
         return "failed"
 
-    @staticmethod
-    def _trace(result: ToolGatewayResult, started: float) -> dict[str, Any]:
+    def _trace(self, result: ToolGatewayResult, started: float) -> dict[str, Any]:
         return {
             "tool_id": result.tool_id,
             "status": result.status,
             "duration_ms": round((time.perf_counter() - started) * 1000),
+            "engagement_id": self.engagement_id,
+            "run_id": self.run_id,
+            "agent_role": self.agent_role,
+            "worker_kind": self.worker_kind,
             "information_source": "external_mcp",
             "evidence_count": 0,
             "decision": str(result.payload.get("decision") or ""),

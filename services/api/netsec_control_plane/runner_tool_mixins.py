@@ -2930,6 +2930,10 @@ class _ExternalMcpToolMixin:
 
         gateway = ExternalMCPToolGateway(
             post_external_mcp_tool,
+            engagement_id=self.config.engagement_id,
+            run_id=self.store.run_id,
+            agent_role=agent_role,
+            worker_kind=str(self.task.get("worker_kind") or "agent_worker"),
             policy_tracker=self._external_mcp_policy_tracker,
         )
         gateway_result = gateway.execute(tool_id, arguments)
