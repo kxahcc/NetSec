@@ -1908,11 +1908,7 @@ def _run_claimed_task_impl(
                     f"Host node {_node_id} reached its node budget ({_node_calls} model calls); "
                     "switching to a final-contract-only segment to deliver the target evidence already recorded.",
                 )
-                final_next_action = _localized(
-                    envelope,
-                    "下一段禁用工具，只基于已读取的观察输出节点契约。",
-                    "The next segment disables tools and emits the node contract from observations already read.",
-                )
+                final_next_action = "emit_final_json_contract"
                 final_blocker = run_budget_blocker
                 _post_tool_loop_turn(
                     client,
@@ -1970,11 +1966,7 @@ def _run_claimed_task_impl(
                     f"Host node {_node_id} reached its node budget ({_node_calls} model calls); "
                     f"repeated execution stopped and a coverage gap was recorded (trigger: {run_budget_blocker}).",
                 )
-                final_next_action = _localized(
-                    envelope,
-                    "由 Host 图消费该结构化终态，继续后续节点或在报告中记录缺口。",
-                    "Let the Host graph consume this structured terminal state and continue or record the gap.",
-                )
+                final_next_action = "continue_host_graph_or_record_gap"
             else:
                 final_summary = _localized(
                     envelope,
@@ -2188,11 +2180,7 @@ def _run_claimed_task_impl(
                     llm_message={"role": "assistant", "content": final_summary},
                     status="blocked",
                     summary=final_summary,
-                    next_action=_localized(
-                        envelope,
-                        "收窄该节点输入或让图记录 coverage gap，不要继续放大上下文。",
-                        "Narrow this node's inputs or let the graph record a coverage gap; do not keep growing context.",
-                    ),
+                    next_action="narrow_node_inputs_or_record_gap",
                     failure_attribution={
                         "category": "node_context_oversized",
                         "blockers": ("node_context_oversized",),
@@ -2804,21 +2792,14 @@ def _run_claimed_task_impl(
                 "请检查角色模型的 provider 配置、API key、base URL 与 fallback chain，然后重试任务。",
                 "Check role model provider configuration, API key, base URL and fallback chain, then retry the task.",
             )
-            retry_next_action = _localized(
-                envelope,
-                "LLM 调用暂时失败（超时或网络异常），任务已回到可认领队列，等待随后自动重试。",
-                "The LLM call failed transiently (timeout or network error); the task is back in the claimable queue and retries automatically.",
-            )
+            retry_next_action = "retry_after_transient_model_error"
             if model_failure["category"] == "tool_schema_invalid":
                 provider_repair = (
                     "The tool JSON Schema sent to the provider is invalid "
                     "(duplicate required/enum); the task is requeued and retries "
                     "automatically after the tool registry is repaired."
                 )
-                retry_next_action = (
-                    "The tool schema was invalid; the task is back in the "
-                    "claimable queue and will retry after the registry fix."
-                )
+                retry_next_action = "retry_after_tool_registry_repair"
             _post_tool_loop_turn(
                 client,
                 config,
@@ -2835,7 +2816,11 @@ def _run_claimed_task_impl(
                 },
                 status="ready" if retryable_model_error else "failed",
                 summary=provider_failure,
-                next_action=retry_next_action if retryable_model_error else provider_repair,
+                next_action=(
+                    retry_next_action
+                    if retryable_model_error
+                    else "repair_model_provider_configuration"
+                ),
                 failure_attribution={
                     "category": model_failure["category"],
                     "error_type": type(exc).__name__,
@@ -2930,11 +2915,7 @@ def _run_claimed_task_impl(
                 "模型输出预算耗尽且未返回最终内容；本次结果不能作为 Agent 判定。",
                 "The model exhausted its output budget without returning final content; this result cannot be an Agent judgement.",
             )
-            output_budget_next_action = _localized(
-                envelope,
-                "请提高该角色的 max_output_tokens 后重试；不要把空响应当作无判定或已验证。",
-                "Raise the role's max_output_tokens and retry; do not treat an empty response as no verdict or verified evidence.",
-            )
+            output_budget_next_action = "raise_output_budget_and_retry"
             _post_model_call_event(
                 client,
                 config,

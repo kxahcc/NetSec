@@ -17438,7 +17438,7 @@ def _host_report_recovery_completion_gate(
                 "Host report recovery cannot downgrade channels before the validation "
                 f"stage `{owed_validation_node}` has run."
             ),
-            next_action=f"run_{owed_validation_node}",
+            next_action="run_owed_validation_node",
             blockers=(f"{owed_validation_node}_not_executed",),
             evidence_refs=stage_state.evidence_refs,
             metrics=context_summary,
@@ -21364,12 +21364,9 @@ def _worker_report_effective_state(
         else request.blockers
     )
     effective_next_action = (
-        (
-            f"自动重试（第 {contract_failure_count + 1}/{MAX_CONTRACT_AUTO_RETRIES} 次）：修正 "
-            f"web_assessment 输出契约（{rejection_reason}）。"
-            if contract_auto_retry
-            else "Repair the structured Worker output contract or approved target binding, then retry this task."
-        )
+        "platform_auto_retry"
+        if contract_auto_retry
+        else "repair_worker_contract_or_target_binding"
         if web_contract_rejected
         else request.next_action
     )

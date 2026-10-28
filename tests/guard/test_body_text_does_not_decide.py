@@ -72,6 +72,10 @@ TRIAGED: dict[str, str] = {
     # other `://` sites are triaged as, not a conclusion about the target.
     "services/api/netsec_control_plane/agent_framework_bridge.py:://": "parse",
     "services/api/netsec_control_plane/app_helpers.py:://": "parse",
+    "services/api/netsec_control_plane/app_helpers.py:...": "parse",
+    "services/api/netsec_control_plane/app_helpers.py:::::": "parse",
+    "services/api/netsec_control_plane/app_helpers.py:blockers": "parse",
+    "services/api/netsec_control_plane/runner_helpers.py:://": "parse",
     # the operator's own lab profile: which bounded probe to seed for a named module
     "services/api/netsec_control_plane/app_helpers.py:dom": "input",
     "services/api/netsec_control_plane/app_helpers.py:install": "input",

@@ -5826,11 +5826,7 @@ def _normalize_worker_kind_contract(
                 "Stage 1 候选发现缺少可执行 URL；无法作为 Host proof obligation 交接。",
                 "Stage 1 candidate findings lack an executable URL; they cannot be handed off as Host proof obligations.",
             )
-            state.next_action = _localized(
-                envelope,
-                "请为每个非上下文 candidate_findings 补充 exact url；技术栈/WAF/头信息保留在 web_surface 或 surface_context_findings。",
-                "Add the exact URL to every non-context candidate_findings row; technology, WAF and header facts stay in web_surface or surface_context_findings.",
-            )
+            state.next_action = "bind_candidate_url_and_context"
             state.failure_attribution = {
                 **state.failure_attribution,
                 "category": state.failure_attribution.get("category") or "structured_output_invalid",
@@ -6179,11 +6175,7 @@ def _enforce_proof_identity_contract(
         "Host proof 输出缺少稳定身份绑定；每个 proof ref 都必须声明 channel_ref、class、endpoint、method、parameter 和 evidence_ref。",
         "Host proof output lacks stable identity binding; every proof ref must declare channel_ref, class, endpoint, method, parameter, and evidence_ref.",
     )
-    state.next_action = _localized(
-        envelope,
-        "请逐条重写 proof ref 对象，保留同一个 channel_ref，并绑定本次验证的精确 endpoint/parameter/evidence。",
-        "Rewrite each proof ref object, keep the same channel_ref, and bind the exact endpoint/parameter/evidence validated here.",
-    )
+    state.next_action = "rewrite_proof_refs_with_bindings"
     state.failure_attribution = {
         **state.failure_attribution,
         "category": "structured_output_invalid",
@@ -6248,11 +6240,7 @@ def _normalize_node_contract(
                 f"Host L2 最终响应未包含结构化 {missing} 对象。",
                 f"Host L2 final response did not include structured {missing} objects.",
             )
-            state.next_action = _localized(
-                envelope,
-                "请结合 Knowledge/Skill 上下文进行反思，并同时输出边界明确的 Host 假设对象与验证工作单对象。",
-                "Reflect with Knowledge/Skill context and emit both bounded Host hypothesis objects and validation work-order objects.",
-            )
+            state.next_action = "run_reflection_for_hypotheses"
             state.failure_attribution = {
                 **state.failure_attribution,
                 "category": (
@@ -6496,11 +6484,7 @@ def _normalize_node_contract(
                     f"Host Evidence Judge 未覆盖 judgement_queue 中的 {len(missing_channel_ids)} 条待判通道。",
                     f"Host Evidence Judge left {len(missing_channel_ids)} judgement_queue row(s) without a verdict.",
                 )
-                state.next_action = _localized(
-                    envelope,
-                    "请为每条缺失的 channel_id 输出 accepted/needs_evidence/refuted/inconclusive；没有证据时写 needs_evidence，不要省略。",
-                    "Emit accepted/needs_evidence/refuted/inconclusive for every missing channel_id; use needs_evidence when evidence is absent, never omit the row.",
-                )
+                state.next_action = "emit_missing_channel_verdicts"
                 state.failure_attribution = {
                     **state.failure_attribution,
                     "category": "structured_output_invalid",
@@ -6703,11 +6687,7 @@ def _normalize_node_contract(
                 "凭据已被接受，但本节点未枚举认证后的入口页面和输入面。",
                 "Credentials were accepted, but this node did not enumerate the authenticated entry surface.",
             )
-            state.next_action = _localized(
-                envelope,
-                "使用已建立的会话枚举认证后页面和输入面，输出 authenticated_surface_refs。",
-                "Use the established session to enumerate authenticated pages and input surfaces, then emit authenticated_surface_refs.",
-            )
+            state.next_action = "enumerate_authenticated_surface"
             state.failure_attribution = {
                 **state.failure_attribution,
                 "category": "structured_output_invalid",
@@ -6926,16 +6906,7 @@ def _normalize_node_contract(
                 f"Host {node_id} 有渠道未给出 L3 裁决：" + "、".join(l3_problems[:6]) + "。",
                 f"Host {node_id} left channels without L3 verdicts: " + "; ".join(l3_problems[:6]) + ".",
             )
-            state.next_action = _localized(
-                envelope,
-                "请为每个 work order 输出：已验证的 l3_candidate_refs（绑定 work_order_ref/具体漏洞 class/本任务 evidence），"
-                "refuted_refs（负向证据），或 unresolved channel_verdict（missing + repair_actions）。"
-                "未执行探针的 work order 绝不能输出 l3_candidate。",
-                "For every work order emit validated l3_candidate_refs (bound to work_order_ref, a concrete "
-                "vulnerability class, and this task's evidence), refuted_refs (negative evidence), or an "
-                "unresolved channel_verdict (missing + repair_actions). A work order that was not probed "
-                "must never become an l3_candidate.",
-            )
+            state.next_action = "emit_l3_verdict_for_every_channel"
             state.failure_attribution = {
                 **state.failure_attribution,
                 "category": "structured_output_invalid",

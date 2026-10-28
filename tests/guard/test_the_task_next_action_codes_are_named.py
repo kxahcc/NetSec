@@ -96,11 +96,15 @@ def _literal_next_actions(path: Path) -> list[str]:
             candidates.append(node.value)
         elif isinstance(node, ast.Assign):
             for target in node.targets:
-                if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant):
+                if isinstance(target, ast.Attribute) and target.attr == FIELD:
+                    candidates.append(node.value)
+                elif isinstance(target, ast.Name) and (
+                    target.id == FIELD or target.id.endswith("_next_action")
+                ):
+                    candidates.append(node.value)
+                elif isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant):
                     if target.slice.value == FIELD:
                         candidates.append(node.value)
-                elif isinstance(target, ast.Name) and target.id == FIELD:
-                    candidates.append(node.value)
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
             if node.target.id == FIELD and node.value is not None:
                 candidates.append(node.value)
@@ -426,7 +430,6 @@ RUN_LANGUAGE_NEXT_ACTIONS = frozenset(
         "Continue the Host proof-loop and emit structured proof refs only after target-bound evidence is available.",
         "Continue the LLM tool loop with compact observations.",
         "Emit a verdict for every channel: confirmed (proof ref + bound evidence), refuted (refuted_refs + negative evidence), or downgrade_to_evidence_only:<channel-id>:reason=<why>; do not skip any channel.",
-        "Emit l3_candidate_refs (with bound evidence), refuted_refs (negative evidence), or channel_verdicts (accepted/refuted/unresolved + repair plan) for every registered channel; do not skip any.",
         "Emit one judgement per pending channel: channel_id (or channel), class, status (accepted/needs_evidence/refuted/inconclusive), evidence (target-bound ids), and one reason. When the evidence is thin, say needs_evidence and name what is missing.",
         "Emit one work_order per handed-off channel naming the validation tool and required mode.",
         "Emit only the attack_paths JSON contract (path_id/title/chain/validation_sequence).",
@@ -442,7 +445,6 @@ RUN_LANGUAGE_NEXT_ACTIONS = frozenset(
         "Narrow the tool scope, use shorter timeouts, or split the work into smaller tasks before continuing.",
         "Node completed as degraded; proceed to evidence judge and reporting. Unproven L4/L5 items are recorded truthfully in the report.",
         "Raise this project's budget and continue the session, or narrow the work.",
-        "Reflect with Knowledge/Skill context and emit bounded Host hypotheses/work orders.",
         "Reflect with L3 evidence, Knowledge/Skill context and emit explicit PoC/tool/helper strategy refs.",
         "Regenerate and emit eval_report (verdict/evidence_refs/threshold_met/repair_hint).",
         "Rename skill_draft.name with the distilled- prefix and retry.",
