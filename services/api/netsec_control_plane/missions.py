@@ -280,9 +280,14 @@ def _lightweight_primary_status(
             continue
         payload = event.payload if isinstance(event.payload, dict) else {}
         if event.event_type == "agent_framework.graph_run":
-            return _mission_status_from_graph_run(
-                _graph_event_status(str(payload.get("status") or ""))
-            )
+            graph_status = _graph_event_status(str(payload.get("status") or ""))
+            return {
+                GraphRunStatus.RUNNING: MissionStatus.RUNNING,
+                GraphRunStatus.INTERRUPTED: MissionStatus.PAUSED,
+                GraphRunStatus.PAUSED: MissionStatus.PAUSED,
+                GraphRunStatus.COMPLETED: MissionStatus.COMPLETED,
+                GraphRunStatus.FAILED: MissionStatus.FAILED,
+            }.get(graph_status, MissionStatus.PLANNED)
         if event.event_type == "agent_runtime.task_updated":
             update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
             return _lightweight_task_status(str(update.get("status") or ""))

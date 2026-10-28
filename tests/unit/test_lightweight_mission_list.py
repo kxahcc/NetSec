@@ -41,17 +41,31 @@ def _intake_event(start_phase: str) -> AgentEvent:
     )
 
 
+def _graph_run_completed_event() -> AgentEvent:
+    return AgentEvent(
+        event_id="evt-graph",
+        engagement_id="eng-light",
+        event_type="agent_framework.graph_run",
+        actor="runtime",
+        mission_id="mission.eng-light.recon",
+        conversation_id="session.eng-light.supervisor.main",
+        graph_run_id="graph.eng-light.supervisor.main",
+        payload={"status": "completed"},
+        created_at=datetime(2026, 10, 28, 1, tzinfo=timezone.utc),
+    )
+
+
 def test_lightweight_list_derives_primary_web_mission() -> None:
     missions = build_lightweight_mission_list(
         engagement=_engagement(),
         host_runs=(),
-        events=(_intake_event("recon"),),
+        events=(_intake_event("recon"), _graph_run_completed_event()),
     )
 
     assert len(missions) == 1
     mission = missions[0]
     assert mission.mission_type is MissionType.WEB_ASSET
-    assert mission.status is MissionStatus.PLANNED
+    assert mission.status is MissionStatus.COMPLETED
     assert mission.title == "Recon · 127.0.0.1:9100"
     assert mission.objective == "Validate the authorized target."
     assert mission.primary_conversation_id
