@@ -1602,6 +1602,9 @@ def _context_refs(
             "handoff_id": getattr(state, "handoff_id", ""),
             "target_asset_id": getattr(state, "target_asset_id", ""),
             "target": getattr(state, "target", ""),
+            "objectives": str(
+                (getattr(state, "metadata", {}) or {}).get("scope_objectives") or ""
+            ),
         },
         "attack_channels": _compact_attack_channels(
             tuple(getattr(state, "attack_channels", ()) or ())

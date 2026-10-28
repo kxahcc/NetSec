@@ -743,6 +743,36 @@ def test_authenticated_surface_reopens_l2_when_core_classes_are_missing() -> Non
     assert "command_injection" in _host_stage_l2_category_coverage_missing(advisory_only)
 
 
+def test_explicit_objective_narrows_l2_category_coverage() -> None:
+    state = _state(
+        credential_accepted_refs=("credential:accepted",),
+        authenticated_surface_refs=("authenticated:surface",),
+        attack_channels=(
+            {
+                "channel_id": "csrf",
+                "title": "CSRF password change",
+                "category": "csrf",
+                "validation_strategy": "state-change replay",
+            },
+        ),
+        metadata={"scope_objectives": "Only validate CSRF; do not test other classes."},
+    )
+
+    assert _host_stage_l2_category_coverage_missing(state) == ()
+
+    two_classes = state.model_copy(
+        update={
+            "metadata": {
+                "scope_objectives": "Validate SQL injection and CSRF only."
+            }
+        }
+    )
+    missing = _host_stage_l2_category_coverage_missing(two_classes)
+    assert "sql_injection" in missing
+    assert "csrf" not in missing
+    assert "path_traversal" not in missing
+
+
 def test_web_surface_reopens_l2_when_core_classes_are_missing() -> None:
     state = _state(
         web_existence_refs=("web_existence:login",),

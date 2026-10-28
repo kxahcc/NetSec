@@ -80,6 +80,65 @@ def test_l2_web_surface_requires_structured_class_work_orders() -> None:
     assert "l2_category_coverage_missing:command_injection" in blockers
 
 
+def test_l2_objective_allowlist_keeps_focused_run_completed() -> None:
+    state = _FinalResponseState(
+        status="completed",
+        summary="",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    parsed = {
+        "hypotheses": [
+            {"id": "hypothesis:csrf", "title": "CSRF password change without token"}
+        ],
+        "work_orders": [
+            {
+                "id": "wo_csrf",
+                "category": "csrf",
+                "objective": "Replay password change without token and read back the state",
+                "validation_strategy": "http_replay_workflow with authenticated session",
+            }
+        ],
+    }
+
+    _normalize_node_contract(
+        state,
+        node_id="l2_hypothesis_generation",
+        parsed=parsed,
+        envelope={
+            "context_refs": {
+                "scope": {"objectives": "Only validate CSRF."},
+                "state_refs": {"web_existence_refs": ["web_existence:login"]},
+            }
+        },
+        task={},
+        structured_refs={
+            "hypothesis_refs": ("hypothesis:csrf",),
+            "work_order_refs": ("wo_csrf",),
+        },
+        evidence_ref_ids=("ev-1",),
+    )
+
+    assert state.status == "completed"
+    assert state.blocker == ""
+
+    contract = _node_output_contract_node_variant(
+        {},
+        "l2_hypothesis_generation",
+        {
+            "context_refs": {
+                "scope": {"objectives": "Only validate CSRF."},
+            }
+        },
+        {},
+    )
+    assert contract["objective_category_allowlist"] == ["csrf"]
+
+
 def test_l3_contract_exposes_work_orders_when_no_channels_exist() -> None:
     contract = _node_output_contract_node_variant(
         {},

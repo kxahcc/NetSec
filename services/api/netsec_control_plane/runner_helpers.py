@@ -518,6 +518,32 @@ def _apply_subagent_token_budget(provider_meta: dict[str, Any], task: dict[str, 
         "per_run_token_budget": min(existing, max_tokens) if existing > 0 else max_tokens,
     }
 MAX_CONTRACT_AUTO_RETRIES = 3
+_L2_CATEGORY_TOKENS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("sql_injection", ("sqli", "sql injection")),
+    ("command_injection", ("command injection", "rce", "exec")),
+    ("xss", ("xss", "cross-site scripting")),
+    ("path_traversal", ("file inclusion", "lfi", "path traversal")),
+    ("file_upload", ("file upload", "upload")),
+    ("auth", ("auth", "authentication", "credential", "session", "login")),
+    ("csrf", ("csrf",)),
+    ("access_control", ("access control", "idor", "authorization")),
+)
+
+
+def l2_required_categories(scope_objectives: Any) -> frozenset[str]:
+    """Categories L2 must cover, narrowed by an explicit operator objective."""
+
+    text = " ".join(str(scope_objectives or "").lower().split())
+    if not text:
+        return frozenset(category for category, _tokens in _L2_CATEGORY_TOKENS)
+    named = {
+        category
+        for category, tokens in _L2_CATEGORY_TOKENS
+        if any(token in text for token in tokens)
+    }
+    return frozenset(named) if named else frozenset(
+        category for category, _tokens in _L2_CATEGORY_TOKENS
+    )
 MAX_ARTIFACT_READS = 3
 MAX_RESOURCE_READS_PER_TASK = 15
 ROUTE_HEALTH_REGISTRY = RouteHealthRegistry()
@@ -1618,6 +1644,22 @@ def _node_output_contract_node_variant(
             if isinstance(envelope.get("context_refs"), dict)
             else ()
         )
+        context_refs_for_contract = (
+            envelope.get("context_refs")
+            if isinstance(envelope.get("context_refs"), dict)
+            else {}
+        )
+        scope_for_contract = (
+            context_refs_for_contract.get("scope")
+            if isinstance(context_refs_for_contract.get("scope"), dict)
+            else {}
+        )
+        required_category_names = sorted(
+            l2_required_categories(
+                scope_for_contract.get("objectives")
+                or scope_for_contract.get("objective")
+            )
+        )
         return {
             **base,
             "node_required_refs": ("hypotheses", "work_orders"),
@@ -1658,12 +1700,15 @@ def _node_output_contract_node_variant(
                 "into the work orders that need it."
             ),
             "category_coverage_requirement": (
-                "For an interactive Web target, consider the core vulnerability classes evidenced by its "
-                "inputs and modules: SQL injection, command injection, XSS, path traversal/file inclusion, "
-                "file upload, authentication/session, CSRF, and access control. Emit a work order for every class with an "
-                "observable input or surface; for a class with no observable surface, record an explicit "
-                "no-surface reason instead of silently omitting it."
+                "For an interactive Web target, cover the vulnerability classes named by this run's objective "
+                "and evidenced by its inputs/modules. When the objective names no class, consider the core "
+                "set: SQL injection, command injection, XSS, path traversal/file inclusion, file upload, "
+                "authentication/session, CSRF, and access control. Emit a work order for every required class "
+                "with an observable input or surface; for a required class with no observable surface, record "
+                "an explicit no-surface reason. Classes outside the objective are out of scope and must not "
+                "be invented."
             ),
+            "objective_category_allowlist": required_category_names,
             "work_order_budget_boundary": (
                 "One work order covers all alias ids for the same endpoint/class/method/parameter; do not "
                 "create parallel orders for obligation aliases. Emit at most 8 semantically distinct, "
@@ -6150,15 +6195,20 @@ def _normalize_node_contract(
     evidence_ref_ids: tuple[str, ...],
 ) -> None:
     """Apply node-id-specific contract checks to the shared state."""
-    l2_category_tokens = (
-        ("sql_injection", ("sqli", "sql injection")),
-        ("command_injection", ("command injection", "rce", "exec")),
-        ("xss", ("xss", "cross-site scripting")),
-        ("path_traversal", ("file inclusion", "lfi", "path traversal")),
-        ("file_upload", ("file upload", "upload")),
-        ("auth", ("auth", "authentication", "credential", "session", "login")),
-        ("csrf", ("csrf",)),
-        ("access_control", ("access control", "idor", "authorization")),
+    l2_category_tokens = _L2_CATEGORY_TOKENS
+    envelope_context_refs = (
+        envelope.get("context_refs")
+        if isinstance(envelope.get("context_refs"), dict)
+        else {}
+    )
+    envelope_scope_refs = (
+        envelope_context_refs.get("scope")
+        if isinstance(envelope_context_refs.get("scope"), dict)
+        else {}
+    )
+    required_l2_categories = l2_required_categories(
+        envelope_scope_refs.get("objectives")
+        or envelope_scope_refs.get("objective")
     )
     if node_id == "l2_hypothesis_generation" and state.status == "completed":
         hypotheses = _dict_tuple(parsed.get("hypotheses"))
@@ -6266,6 +6316,7 @@ def _normalize_node_contract(
         missing_category_work_orders = tuple(
             category
             for category, tokens in l2_category_tokens
+            if category in required_l2_categories
             if any(token in hypothesis_text for token in tokens)
             and not any(token in work_order_category_text for token in tokens)
         )
@@ -6298,6 +6349,7 @@ def _normalize_node_contract(
         missing_category_coverage = tuple(
             category
             for category, tokens in l2_category_tokens
+            if category in required_l2_categories
             if (authenticated_surface_ready or web_surface_ready)
             and not any(
                 token in text

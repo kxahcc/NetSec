@@ -605,6 +605,7 @@ from .app_helpers import bootstrap_host_session, select_skills_for_host_node, sp
 from .runner_helpers import (
     MAX_HOST_STAGE_NODE_MODEL_CALLS,
     MAX_HOST_STAGE_NODE_UNCACHED_TOKENS,
+    l2_required_categories,
 )
 from .benchmark_oracle import (
     OracleContract,
@@ -9672,6 +9673,9 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
         metadata={
             "run_status": host_run.status.value,
             "execution_requested": host_run.execution_requested,
+            "scope_objectives": str(
+                getattr(host_run.handoff.scope_snapshot, "objectives", "") or ""
+            ),
             "requires_web_channel_review": requires_web_channel_review,
             "recovery_latest_phase": recovery.flow.latest_phase,
             "latest_checkpoint": recovery.flow.latest_checkpoint,
@@ -10655,7 +10659,7 @@ _L2_WEB_CATEGORY_TOKENS: tuple[tuple[str, tuple[str, ...]], ...] = (
 def _host_stage_l2_category_coverage_missing(
     state: HostPentestStageState,
 ) -> tuple[str, ...]:
-    """Core Web classes L2 must either plan or explicitly rule out."""
+    """Core Web classes L2 must plan, narrowed by an explicit objective."""
 
     authenticated_surface_ready = bool(
         state.credential_accepted_refs and state.authenticated_surface_refs
@@ -10673,8 +10677,13 @@ def _host_stage_l2_category_coverage_missing(
         for value in state.repair_actions
         if "no_surface" in str(value or "").lower() or "no-surface" in str(value or "").lower()
     ).lower()
+    required_categories = l2_required_categories(
+        (state.metadata or {}).get("scope_objectives")
+    )
     missing: list[str] = []
     for category, tokens in _L2_WEB_CATEGORY_TOKENS:
+        if category not in required_categories:
+            continue
         if not any(token in channel_text or token in no_surface_text for token in tokens):
             missing.append(category)
     return tuple(missing)
