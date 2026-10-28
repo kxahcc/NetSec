@@ -18,6 +18,9 @@ Four pins, each of which fails without its fix:
 from __future__ import annotations
 
 import time
+from types import SimpleNamespace
+
+import pytest
 
 from netsec_control_plane.agent_worker_daemon import (
     AgentWorkerDaemon,
@@ -168,6 +171,40 @@ def test_a_stopped_pool_never_reaches_the_advance_and_a_driving_pool_does() -> N
     assert _advance_calls(enabled=True, paused=False) != [], (
         "the pin would pass even if nothing ever advanced"
     )
+
+
+def test_graph_kickoff_is_scheduled_without_blocking_claims(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    daemon = _daemon()
+    submitted: list[tuple[object, tuple[object, ...], dict[str, object]]] = []
+
+    class ImmediateExecutor:
+        def submit(self, function, *args, **kwargs):
+            submitted.append((function, args, kwargs))
+            return SimpleNamespace(done=lambda: True, result=lambda: None)
+
+    def _kick_off(*args: object, **kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(daemon, "_graph_kickoff_pool", ImmediateExecutor())
+    monkeypatch.setattr(daemon, "_kick_off_unstarted_pool_graph", _kick_off)
+    monkeypatch.setattr(daemon, "_release_progress_stalled_tasks", lambda *a, **k: None)
+    monkeypatch.setattr(daemon, "_watch_unclaimed_ready_tasks", lambda *a, **k: None)
+    monkeypatch.setattr(daemon, "_watch_undrivable_closure_tasks", lambda *a, **k: None)
+    monkeypatch.setattr(daemon, "_dispatch_subagent_fanout", lambda *a, **k: None)
+    monkeypatch.setattr(daemon, "_continue_authoritative_graphs", lambda *a, **k: None)
+    monkeypatch.setattr(daemon, "_continue_idle_host_graph", lambda *a, **k: None)
+    monkeypatch.setattr(daemon, "_continue_idle_global_graph", lambda *a, **k: None)
+
+    daemon._process_engagement_once(
+        _SwitchablePoolClient(enabled=True, paused=False),
+        {"engagement_id": "eng-x", "metrics": {}, "current_phase": "asset_discovery"},
+        global_running_hosts=0,
+    )
+
+    assert len(submitted) == 1
+    assert submitted[0][0] is _kick_off
 
 
 def test_a_finished_run_with_an_off_pool_does_not_re_run_the_settle() -> None:

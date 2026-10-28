@@ -468,6 +468,10 @@ class AgentWorkerDaemon:
         self._graph_advance_lock = threading.Lock()
         self._pool_lock = threading.Lock()
         self._pool: ThreadPoolExecutor | None = None
+        self._graph_kickoff_pool = ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix="netsec-graph-kickoff",
+        )
         self._engagement_futures: dict[str, set[Any]] = {}
         self._run_futures: dict[tuple[str, str], Any] = {}
         self._lane_future_submitted_at: dict[int, float] = {}
@@ -582,6 +586,7 @@ class AgentWorkerDaemon:
             self._thread.join(timeout=max(0.0, timeout))
         if self._pool is not None:
             self._pool.shutdown(wait=False)
+        self._graph_kickoff_pool.shutdown(wait=False)
         self._set_state(status="stopped", active_engagement_id="", stop_reason=reason)
 
     def snapshot(self) -> dict[str, Any]:
@@ -1110,7 +1115,8 @@ class AgentWorkerDaemon:
         # beside it replays enumeration and burns control-plane model hooks
         # without producing a claimable worker task.
         if not structurally_finished and own_running_host_runs == 0:
-            self._kick_off_unstarted_pool_graph(
+            self._graph_kickoff_pool.submit(
+                self._kick_off_unstarted_pool_graph,
                 client,
                 engagement_id=engagement_id,
                 rows=tasks,
