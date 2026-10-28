@@ -166,8 +166,32 @@ def test_explicit_recovery_rows_preempt_maintenance_rows() -> None:
         "metrics": {"explicit_node_recovery": True},
     }
 
-    assert _prioritize_explicit_recovery_rows([maintenance, recovery]) == [recovery]
+    assert _prioritize_explicit_recovery_rows([maintenance, recovery]) == [recovery, maintenance]
     assert _prioritize_explicit_recovery_rows([maintenance]) == [maintenance]
+
+
+def test_terminal_explicit_recovery_does_not_starve_active_runs() -> None:
+    active = {
+        "engagement_id": "eng-active",
+        "current_phase": "host_pentest_running",
+        "metrics": {"running_host_run_count": 1},
+    }
+    stale_recovery = {
+        "engagement_id": "eng-stale-recovery",
+        "current_phase": "host_run_review",
+        "metrics": {
+            "explicit_node_recovery": True,
+            "host_run_count": 1,
+            "running_host_run_count": 0,
+            "prepared_host_run_count": 0,
+            "cancelled_host_run_count": 1,
+        },
+    }
+
+    assert _prioritize_explicit_recovery_rows([active, stale_recovery]) == [
+        active,
+        stale_recovery,
+    ]
 
 
 def test_ready_host_run_agent_is_synced_once_before_claim() -> None:

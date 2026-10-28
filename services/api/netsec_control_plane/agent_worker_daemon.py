@@ -156,14 +156,50 @@ def _engagement_row_needs_polling(row: dict[str, Any]) -> bool:
 
 
 def _prioritize_explicit_recovery_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return only explicit recovery rows when any operator recovery is waiting."""
+    """Put drivable explicit recovery rows first without dropping other work.
 
-    explicit = [
-        row
+    Recovery is a scheduling priority, not an exclusive lane. Returning only
+    the recovery rows starved every newly started engagement whenever a stale
+    ``explicit_node_recovery`` flag survived a terminal Host run.
+    """
+
+    explicit_ids = {
+        str(row.get("engagement_id") or "").strip()
         for row in rows
-        if bool((row.get("metrics") or {}).get("explicit_node_recovery"))
-    ]
-    return explicit or rows
+        if _explicit_recovery_row_is_drivable(row)
+    }
+    if not explicit_ids:
+        return rows
+    return sorted(
+        rows,
+        key=lambda row: str(row.get("engagement_id") or "").strip() not in explicit_ids,
+    )
+
+
+def _explicit_recovery_row_is_drivable(row: dict[str, Any]) -> bool:
+    """Whether an explicit recovery row can still produce work this poll."""
+
+    if str(row.get("current_phase") or "").strip() == "cancelled":
+        return False
+    metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
+    if not bool(metrics.get("explicit_node_recovery")):
+        return False
+    if safe_int(metrics.get("running_host_run_count"), default=0) > 0:
+        return True
+    if safe_int(metrics.get("prepared_host_run_count"), default=0) > 0:
+        return True
+    host_run_count = safe_int(metrics.get("host_run_count"), default=0)
+    if host_run_count <= 0:
+        return True
+    terminal_host_runs = sum(
+        safe_int(metrics.get(key), default=0)
+        for key in (
+            "completed_host_run_count",
+            "failed_host_run_count",
+            "cancelled_host_run_count",
+        )
+    )
+    return terminal_host_runs < host_run_count
 
 
 def _rows_of(value: Any) -> list[dict[str, Any]]:
