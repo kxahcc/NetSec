@@ -95,3 +95,23 @@ def test_expire_stale_task_leases_keeps_fresh_lease_active() -> None:
     assert result[0].status == "running"
     assert result[0].lease is not None
     assert result[0].lease.status == "active"
+
+
+def test_expire_stale_task_leases_tolerates_backward_clock_step() -> None:
+    now = datetime.now(timezone.utc)
+    lease = AgentRuntimeTaskLease(
+        lease_id="lease-clock-step",
+        task_id="task-clock-step",
+        worker_id="w0",
+        holder_id="h0",
+        expires_at=now - timedelta(seconds=10),
+        heartbeat_at=now + timedelta(seconds=3600),
+    )
+    task = _task("running", updated=now)
+    task = task.model_copy(update={"lease": lease})
+
+    result = _expire_stale_task_leases((task,), now=now, heartbeat_stale_seconds=300.0)
+
+    assert result[0].status == "running"
+    assert result[0].lease is not None
+    assert result[0].lease.status == "active"

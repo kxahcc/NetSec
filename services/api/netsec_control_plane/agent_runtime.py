@@ -2590,6 +2590,7 @@ _PROCESS_STARTED_AT = datetime.now(timezone.utc)
 #: How long a fresh process waits before judging leases against its own start, so
 #: an out-of-process Agent Worker has time to heartbeat past the boot instant.
 _WORKER_BOOT_GRACE_SECONDS = 60.0
+_LEASE_CLOCK_SKEW_SECONDS = 300.0
 
 
 def engagement_is_settled(events: tuple[AgentEvent, ...]) -> bool:
@@ -2629,6 +2630,12 @@ def _expire_stale_task_leases(
     for task in tasks:
         lease = task.lease
         if lease is None or lease.status != "active":
+            expired.append(task)
+            continue
+        if lease.heartbeat_at > now + timedelta(seconds=_LEASE_CLOCK_SKEW_SECONDS):
+            # A backward wall-clock step makes a live worker's heartbeat look
+            # far in the future. Treating that as an expired lease reaps the
+            # worker's own task while it is still running.
             expired.append(task)
             continue
         heartbeat_age = (now - lease.heartbeat_at).total_seconds()
@@ -2688,6 +2695,8 @@ def sweep_expired_task_leases(
             return False
         if lease.status == "expired":
             return True
+        if lease.heartbeat_at > timestamp + timedelta(seconds=_LEASE_CLOCK_SKEW_SECONDS):
+            return False
         return (
             boot_is_settled
             and lease.status == "active"
