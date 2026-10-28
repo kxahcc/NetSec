@@ -4931,6 +4931,49 @@ class _TaskToolRuntime(
             return "host"
         return None
 
+    def _call_first_party_gateway_tool(
+        self,
+        executor: Callable[[str, dict[str, Any]], Any],
+        tool_id: str,
+        arguments: dict[str, Any],
+    ) -> Any:
+        """Run one in-process target tool family through the Gateway contract."""
+
+        resolved_tool_id = self.registry.resolve(tool_id)
+        gateway = ToolRuntimeCallableGateway(
+            executor,
+            engagement_id=self.config.engagement_id,
+            run_id=self.store.run_id,
+            agent_role=str(self.task.get("agent_role") or "host_pentest"),
+            worker_kind=str(self.task.get("worker_kind") or "host_tool_runtime"),
+            namespace=_subagent_evidence_namespace(self.task) or None,
+            asset_id=str((self.task.get("target_asset_ids") or [""])[0] or ""),
+            registry=self.registry if self.registry.has(resolved_tool_id) else None,
+            policy_tracker=self._native_tool_policy_tracker,
+        )
+        gateway_result = gateway.execute(resolved_tool_id, arguments)
+        self._native_tool_gateway_calls.extend(gateway.calls)
+        gateway_trace = gateway.calls[-1] if gateway.calls else {}
+        runtime_result = gateway.last_runtime_result
+        if runtime_result is not None:
+            runtime_result.gateway_trace = gateway_trace
+            return runtime_result
+        return self._synthetic_result(
+            tool_id=gateway_result.tool_id or resolved_tool_id,
+            status=gateway_result.status,
+            summary=str(
+                gateway_result.payload.get("correction")
+                or gateway_result.payload.get("error")
+                or gateway_result.error
+                or f"First-party tool gateway returned {gateway_result.status}."
+            ),
+            stdout=dict(gateway_result.payload),
+            stderr=gateway_result.error,
+            command=("tool-gateway", gateway_result.tool_id or resolved_tool_id),
+            request_arguments=dict(gateway_result.request_arguments or arguments),
+            gateway_trace=gateway_trace,
+        )
+
     def _call_first_party_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any | None:
         """Every tool id this runtime implements itself; ``None`` means "not one of ours".
 
@@ -4955,7 +4998,11 @@ class _TaskToolRuntime(
         if tool_id in ATTACK_CHAIN_TOOL_IDS:
             return self._call_attack_chain_tool(tool_id, arguments)
         if tool_id in WEB_TRAFFIC_TOOL_IDS:
-            return self._call_web_traffic_tool(tool_id, arguments)
+            return self._call_first_party_gateway_tool(
+                self._call_web_traffic_tool,
+                tool_id,
+                arguments,
+            )
         if tool_id in BROWSER_SESSION_TOOL_IDS:
             return self._call_browser_session_tool(tool_id, arguments)
         if tool_id in POC_TOOL_IDS:

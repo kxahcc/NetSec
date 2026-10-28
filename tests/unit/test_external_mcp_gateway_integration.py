@@ -251,3 +251,19 @@ def test_agent_worker_native_registered_tool_uses_gateway_validation_and_trace(t
     assert valid.gateway_trace["status"] == valid.output.status
     assert valid.gateway_trace["envelope_id"]
     assert valid.gateway_trace["evidence_count"] >= 0
+
+
+def test_agent_worker_web_traffic_first_party_tool_uses_gateway_trace(tmp_path: Path) -> None:
+    runtime, client = _runtime(tmp_path, [])
+
+    result = runtime._call_tool_runtime("http_replay", {})
+
+    assert result.output.status == "invalid_arguments"
+    assert result.gateway_trace["information_source"] == "native_tool_runtime"
+    assert result.gateway_trace["engagement_id"] == "eng-external-mcp-gateway"
+    assert result.gateway_trace["agent_role"] == "host_pentest"
+    assert result.gateway_trace["worker_kind"] == "host_tool_runtime"
+    payload = json.loads(result.output.stdout)
+    assert payload["error"] == "tool_arguments_invalid"
+    assert runtime._native_tool_gateway_calls[-1]["status"] == "invalid_arguments"
+    assert client.posts == []
