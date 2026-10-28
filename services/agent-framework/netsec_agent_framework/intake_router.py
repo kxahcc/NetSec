@@ -25,7 +25,13 @@ IntakeIntent = Literal[
     "mixed_or_unclear",
 ]
 IntakeTargetType = Literal["root_domain", "cidr", "asn", "ip", "url", "service"]
-IntakeRouterBackend = Literal["llm_structured", "deterministic_fallback", "invalid_llm_fallback", "operator_override"]
+IntakeRouterBackend = Literal[
+    "llm_structured",
+    "deterministic_fallback",
+    "invalid_llm_fallback",
+    "operator_override",
+    "deterministic_direct_host",
+]
 
 
 class AgentIntakeTargetHint(BaseModel):
@@ -255,6 +261,17 @@ def route_operator_intake(
         return route.model_copy(update={"decision_envelope": _decision_envelope_for_route(route)})
     if llm_router is None:
         return fallback
+    if _is_unambiguous_direct_host_route(fallback):
+        route = fallback.model_copy(
+            update={
+                "router_backend": "deterministic_direct_host",
+                "route_factors": (
+                    *fallback.route_factors,
+                    "unambiguous_direct_host_fast_path",
+                ),
+            }
+        )
+        return route.model_copy(update={"decision_envelope": _decision_envelope_for_route(route)})
     try:
         raw = llm_router(prompt, _json_schema_hint())
         overlay, rejected_fields = _coerce_overlay(raw)
@@ -329,6 +346,18 @@ def _coerce_target_hints(value: Any) -> tuple[AgentIntakeTargetHint, ...] | None
         except Exception:  # noqa: BLE001 - one bad hint must not drop the rest.
             continue
     return tuple(cleaned) if cleaned else None
+
+
+def _is_unambiguous_direct_host_route(route: AgentIntakeRoute) -> bool:
+    """Whether target-lock alone already determines the direct Host route."""
+
+    targets = route.target_hints
+    return bool(
+        route.recommended_start_phase == "host_pentest_direct_review"
+        and targets
+        and all(target.target_type in {"ip", "service"} for target in targets)
+        and "explicit_direct_host_terms" in route.route_factors
+    )
 
 
 def _deterministic_route(

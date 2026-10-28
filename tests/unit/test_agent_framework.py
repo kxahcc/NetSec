@@ -1915,6 +1915,23 @@ def test_intake_router_prefers_structured_llm_decision_when_available() -> None:
     assert route.decision_envelope.fallback_used is False
 
 
+def test_intake_router_uses_direct_host_fast_path_for_exact_target() -> None:
+    def fake_llm_router(prompt: str, schema_hint: dict) -> dict:
+        raise AssertionError("an exact direct-host target must not wait for the LLM router")
+
+    route = route_operator_intake(
+        "授权测试 127.0.0.1:9100，直接进入 Host 深测。只验证 CSRF。",
+        llm_router=fake_llm_router,
+    )
+
+    assert route.router_backend == "deterministic_direct_host"
+    assert route.recommended_start_phase == "host_pentest_direct_review"
+    assert route.recommended_agent_role == "host_pentest"
+    assert "unambiguous_direct_host_fast_path" in route.route_factors
+    assert route.decision_envelope.llm_first is False
+    assert route.decision_envelope.fallback_used is False
+
+
 def test_intake_router_tolerates_loose_llm_overlay_without_discarding_decision() -> None:
     def fake_llm_router(prompt: str, schema_hint: dict) -> dict:
         return {
