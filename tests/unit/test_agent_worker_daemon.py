@@ -123,7 +123,7 @@ def test_terminal_host_run_rows_are_not_claimable() -> None:
     assert reason == "no ready runtime task matched the claim criteria"
 
 
-def test_explicit_recovery_keeps_engagement_structurally_open() -> None:
+def test_terminal_explicit_recovery_does_not_keep_engagement_open() -> None:
     row = {
         "current_phase": "host_run_review",
         "metrics": {
@@ -136,7 +136,7 @@ def test_explicit_recovery_keeps_engagement_structurally_open() -> None:
         },
     }
 
-    assert _row_structurally_finished(row) is False
+    assert _row_structurally_finished(row) is True
 
 
 def test_terminal_host_runs_finish_the_engagement_even_if_projection_phase_lags() -> None:
