@@ -4388,7 +4388,14 @@ class _TaskToolRuntime(
         """
 
         metadata = self.task.get("metadata") if isinstance(self.task.get("metadata"), dict) else {}
-        node_id = str(metadata.get("host_stage_node") or "")
+        envelope = getattr(self, "envelope", {})
+        envelope = envelope if isinstance(envelope, dict) else {}
+        node_id = str(
+            metadata.get("host_stage_node")
+            or envelope.get("node_id")
+            or envelope.get("node_phase")
+            or ""
+        )
         is_coverage_validator = (
             (
                 str(metadata.get("source") or "") == "coverage_fanout"

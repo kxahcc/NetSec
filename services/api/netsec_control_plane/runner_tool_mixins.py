@@ -4,7 +4,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from typing import Any
 from urllib.error import HTTPError
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 from agent.core.common import safe_int
 from .agent_graph import AgentGraphSnapshot, render_graph_text
 from .runner_helpers import (
@@ -1706,6 +1706,34 @@ class _BrowserSessionToolMixin:
             "reason": str(arguments.get("reason") or "Agent browser session operation"),
         }
         if tool_id == "web_login_form":
+            try:
+                existing_sessions = self.client.get_json(base).get("sessions")
+            except Exception:
+                existing_sessions = []
+            target_origin = urlparse(str(arguments.get("target") or "")).netloc.lower()
+            has_target_session = any(
+                isinstance(session, dict)
+                and session.get("cookies")
+                and urlparse(str(session.get("target") or "")).netloc.lower() == target_origin
+                for session in existing_sessions or ()
+            )
+            if target_origin and has_target_session:
+                return self._synthetic_result(
+                    tool_id=tool_id,
+                    status="blocked",
+                    summary=_localized(
+                        self.envelope,
+                        "该目标已有持久 browser session；不要重复 web_login_form。请改用会话感知工具。",
+                        "A durable browser session already exists for this target; do not repeat web_login_form. Use session-aware tools.",
+                    ),
+                    stdout={
+                        "tool_id": tool_id,
+                        "blocked_reason": "existing_browser_session",
+                    },
+                    stderr="existing_browser_session",
+                    command=("control-plane", "web-login", "blocked"),
+                    request_arguments={k: v for k, v in arguments.items() if k != "password"},
+                )
             # log in through the page's own form and hand the cookies to
             # the durable session store.  The credential comes from the caller
             # this call only performs the exchange and

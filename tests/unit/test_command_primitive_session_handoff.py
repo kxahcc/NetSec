@@ -273,6 +273,51 @@ def test_web_login_success_names_the_reuse_path() -> None:
     assert "copy the session id into" in captured["summary"]
 
 
+def test_web_login_is_blocked_when_a_target_session_exists() -> None:
+    captured: dict[str, Any] = {}
+
+    class Client:
+        @staticmethod
+        def get_json(path: str) -> dict[str, Any]:
+            return {
+                "sessions": [
+                    {
+                        "session_id": "browser-session-1",
+                        "target": "http://target.test",
+                        "cookies": {"PHPSESSID": "session-value"},
+                    }
+                ]
+            }
+
+        @staticmethod
+        def post_json(path: str, payload: dict[str, Any]) -> dict[str, Any]:
+            raise AssertionError("web_login_form must not run when a target session exists")
+
+    class Mixer(_BrowserSessionToolMixin):
+        envelope = {"response_language": "en-US"}
+        client = Client()
+        config = SimpleNamespace(
+            engagement_id="eng-session-handoff",
+            actor_id="agent_worker",
+        )
+
+        def _synthetic_result(self, **kwargs: Any) -> dict[str, Any]:
+            captured.update(kwargs)
+            return {"ok": True}
+
+    Mixer()._call_browser_session_tool(
+        "web_login_form",
+        {
+            "target": "http://target.test/login.php",
+            "username": "admin",
+            "password": "secret",
+        },
+    )
+
+    assert captured["status"] == "blocked"
+    assert captured["stdout"]["blocked_reason"] == "existing_browser_session"
+
+
 def test_recorded_session_is_attached_to_http_tools_without_cookie_exposure() -> None:
     raw_call = {
         "id": "call-1",
