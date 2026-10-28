@@ -5466,16 +5466,29 @@ def _unwrap_nested_resource_read(response: dict[str, Any]) -> dict[str, Any]:
             parsed = json.loads(text)
         except json.JSONDecodeError:
             break
-        if not isinstance(parsed, dict) or parsed.get("type") != "resource_read_result":
+        if not isinstance(parsed, dict):
             break
-        resource = parsed.get("resource")
-        if not isinstance(resource, dict):
-            break
-        inner_text = resource.get("text")
-        if not isinstance(inner_text, str):
-            break
-        unwrapped_uri = str(resource.get("uri") or unwrapped_uri)
-        text = inner_text
+        if parsed.get("type") == "resource_read_result":
+            resource = parsed.get("resource")
+            if not isinstance(resource, dict):
+                break
+            inner_text = resource.get("text")
+            if not isinstance(inner_text, str):
+                break
+            unwrapped_uri = str(resource.get("uri") or unwrapped_uri)
+            text = inner_text
+            continue
+        if (
+            parsed.get("schema_version") == "v2.contracts/1"
+            and parsed.get("uri")
+            and isinstance(parsed.get("text"), str)
+        ):
+            unwrapped_uri = str(
+                parsed.get("resolved_uri") or parsed.get("uri") or unwrapped_uri
+            )
+            text = parsed["text"]
+            continue
+        break
     if text == response.get("text"):
         return response
     updated = {

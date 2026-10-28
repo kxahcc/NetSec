@@ -475,14 +475,24 @@ def _read_virtual_resource(
             if artifact is not None
             else None
         )
+        root_jsonpath = (
+            request.mode is ToolResourceReadMode.JSONPATH
+            and request.query.strip() in {"", "$", "$."}
+        )
         if (
             artifact is not None
             and artifact_path is not None
             and artifact_path.is_file()
-            and request.mode is not ToolResourceReadMode.JSONPATH
+            and (request.mode is not ToolResourceReadMode.JSONPATH or root_jsonpath)
         ):
             raw_text = artifact_path.read_text(encoding="utf-8", errors="replace")
-            response = _slice_text(raw_text, request)
+            if root_jsonpath:
+                try:
+                    response = _jsonpath_response(json.loads(raw_text), request)
+                except (TypeError, ValueError):
+                    response = _slice_text(raw_text, request)
+            else:
+                response = _slice_text(raw_text, request)
             return response.model_copy(
                 update={
                     "uri": request.uri,

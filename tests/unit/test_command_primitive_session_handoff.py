@@ -378,6 +378,33 @@ def test_nested_resource_read_artifacts_unwrap_to_original_text() -> None:
     assert unwrapped["unwrapped_uri"] == "artifacts/runs/run-1/evidence/original.stdout.txt"
 
 
+def test_nested_resource_read_artifacts_unwrap_serialized_responses() -> None:
+    inner_response = {
+        "schema_version": "v2.contracts/1",
+        "uri": "artifacts/runs/run-1/evidence/resource-read-wrapper.json",
+        "resolved_uri": "artifacts/runs/run-1/evidence/original.stdout.txt",
+        "text": "HTTP/1.1 200 OK\n\n<title>DVWA</title>",
+    }
+    wrapper = {
+        "type": "resource_read_result",
+        "resource": {
+            "uri": "artifacts/runs/run-1/evidence/resource-read-wrapper.json",
+            "text": json.dumps(inner_response, ensure_ascii=False),
+        },
+    }
+    response = {
+        "status": "ok",
+        "uri": "artifacts/runs/run-1/evidence/resource_read.stdout.json",
+        "text": json.dumps(wrapper, ensure_ascii=False),
+    }
+
+    unwrapped = _unwrap_nested_resource_read(response)
+
+    assert unwrapped["text"] == "HTTP/1.1 200 OK\n\n<title>DVWA</title>"
+    assert unwrapped["unwrapped_resource_read_result"] is True
+    assert unwrapped["unwrapped_uri"] == "artifacts/runs/run-1/evidence/original.stdout.txt"
+
+
 def test_recorded_session_is_attached_to_browser_verify() -> None:
     raw_call = {
         "id": "call-browser",

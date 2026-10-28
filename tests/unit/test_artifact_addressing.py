@@ -129,6 +129,49 @@ def test_tool_envelope_reads_follow_raw_stdout_directly(tmp_path: Path) -> None:
     assert "HTTP/1.1 200 OK" in response.text
 
 
+def test_tool_envelope_root_jsonpath_reads_raw_stdout(tmp_path: Path) -> None:
+    artifact_dir = tmp_path / "artifacts" / "run-1"
+    artifact_dir.mkdir(parents=True)
+    artifact_path = artifact_dir / "stdout.json"
+    artifact_path.write_text('{"change":{"status":"ok"}}', encoding="utf-8")
+    index = ResourceReferenceIndex()
+    index.envelope_by_id["env-1"] = ToolResultEnvelope(
+        envelope_id="env-1",
+        tool_id="http_state_change_workflow",
+        status="success",
+        summary="state change",
+        artifact_refs=(
+            ToolArtifactReference(
+                artifact_uri="artifacts/run-1/stdout.json",
+                artifact_kind="raw_stdout",
+                mime_type="application/json",
+            ),
+        ),
+    )
+    request = ToolResourceReadRequest(
+        actor_id="tester",
+        uri="netsec://tool-result-envelope/env-1",
+        mode=ToolResourceReadMode.JSONPATH,
+        query="$",
+        reason="test",
+    )
+
+    response = _read_virtual_resource(
+        request,
+        index,
+        store=_NullStore(),
+        engagement_id="eng-test",
+        events=(),
+        workspace_root=tmp_path,
+    )
+
+    assert response is not None
+    assert response.status == "ok"
+    assert response.resolved_uri == "artifacts/run-1/stdout.json"
+    assert response.json_value == {"change": {"status": "ok"}}
+    assert '"change"' in response.text
+
+
 def test_every_advertised_catalog_route_reaches_the_loader() -> None:
     for name, _description in LOADER_RESOURCE_ROUTES:
         response = _read(f"netsec://{name}", loader=lambda uri: {"uri": uri, "ok": True})
