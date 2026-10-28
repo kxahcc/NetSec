@@ -59,7 +59,7 @@ def _offenders(root: Path = REPO_ROOT) -> list[str]:
                 continue
             match = _PATTERN.search(text)
             if match:
-                found.append(f"{path.relative_to(root)}: {match.group(0)}")
+                found.append(f"{path.relative_to(root).as_posix()}: {match.group(0)}")
     return found
 
 
@@ -76,4 +76,4 @@ def test_the_guard_is_not_vacuous(tmp_path: Path) -> None:
         "def f():\n    return _cwe_for_category('sqli')\n",
         encoding="utf-8",
     )
-    assert _offenders(tmp_path) == ["services\\api\\planted.py: _cwe_for_category"]
+    assert _offenders(tmp_path) == ["services/api/planted.py: _cwe_for_category"]

@@ -54,7 +54,7 @@ def _offenders(root: Path = REPO_ROOT) -> list[str]:
                 continue
             for number, line in enumerate(lines, start=1):
                 if FSTRING_IDENTITY.search(line) or SCHEMA_IDENTITY.search(line):
-                    found.append(f"{path.relative_to(root)}:{number}")
+                    found.append(f"{path.relative_to(root).as_posix()}:{number}")
     return found
 
 
@@ -97,4 +97,4 @@ def test_the_guard_is_not_vacuous(tmp_path: Path) -> None:
         'def f(n):\n    return f"work_order:{n}"\n',
         encoding="utf-8",
     )
-    assert _offenders(tmp_path) == ["services\\api\\planted.py:2"]
+    assert _offenders(tmp_path) == ["services/api/planted.py:2"]

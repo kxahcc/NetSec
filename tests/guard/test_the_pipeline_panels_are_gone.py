@@ -38,7 +38,7 @@ def _offenders(root: Path = REPO_ROOT) -> list[str]:
     for relative in DELETED_FILES:
         path = root / "apps" / "web" / "src" / relative
         if path.exists():
-            found.append(f"{path.relative_to(root)}: file still exists")
+            found.append(f"{path.relative_to(root).as_posix()}: file still exists")
     frontend = root / "apps" / "web" / "src"
     if not frontend.is_dir():
         return found
@@ -53,7 +53,7 @@ def _offenders(root: Path = REPO_ROOT) -> list[str]:
             continue
         match = _PATTERN.search(text)
         if match:
-            found.append(f"{path.relative_to(root)}: {match.group(0)}")
+            found.append(f"{path.relative_to(root).as_posix()}: {match.group(0)}")
     return found
 
 
@@ -66,6 +66,6 @@ def test_the_guard_is_not_vacuous(tmp_path: Path) -> None:
     planted.parent.mkdir(parents=True)
     planted.write_text("export function HostEvidencePanel() { return null; }\n", encoding="utf-8")
     offenders = _offenders(tmp_path)
-    assert "apps\\web\\src\\components\\host-evidence-panel.tsx: file still exists" in offenders
+    assert "apps/web/src/components/host-evidence-panel.tsx: file still exists" in offenders
     # ... and the symbol is caught too, so a re-introduced panel under another name fails.
-    assert "apps\\web\\src\\components\\host-evidence-panel.tsx: HostEvidencePanel" in offenders
+    assert "apps/web/src/components/host-evidence-panel.tsx: HostEvidencePanel" in offenders
