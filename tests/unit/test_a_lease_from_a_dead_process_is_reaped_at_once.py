@@ -11,6 +11,7 @@ sweep would look at it.
 from __future__ import annotations
 
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -156,6 +157,22 @@ def test_a_projection_expired_lease_with_live_facts_is_not_reaped() -> None:
     )
 
     assert task_ids == ()
+
+
+def test_current_utc_time_is_bounded_by_monotonic_elapsed(monkeypatch) -> None:
+    """A six-hour wall-clock jump cannot make every lease look expired."""
+
+    started_at = datetime.now(timezone.utc) - timedelta(hours=6)
+    monkeypatch.setattr(runtime_module, "_PROCESS_STARTED_AT", started_at)
+    monkeypatch.setattr(
+        runtime_module,
+        "_PROCESS_STARTED_MONOTONIC",
+        time.monotonic() - 60,
+    )
+
+    now = runtime_module._current_utc_time()
+
+    assert started_at <= now < started_at + timedelta(seconds=120)
 
 
 def test_the_boot_rule_waits_for_its_grace() -> None:

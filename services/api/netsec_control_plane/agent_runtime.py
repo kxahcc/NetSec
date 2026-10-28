@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
@@ -616,7 +617,7 @@ def build_agent_runtime_snapshot(
             context_window=context_window,
         )
         tasks = _apply_task_runtime_events((*derived_tasks, *explicit_tasks), events=events)
-    tasks = _expire_stale_task_leases(tasks, now=datetime.now(timezone.utc))
+    tasks = _expire_stale_task_leases(tasks, now=_current_utc_time())
     tasks = _link_child_tasks(tasks)
     # ``needs_operator`` is a *projection*, computed once here from the same task
     # facts the gate and the console read.  The frontend used to infer "this card
@@ -832,7 +833,7 @@ def task_with_lease(
     *,
     now: datetime | None = None,
 ) -> AgentRuntimeTask:
-    timestamp = now or datetime.now(timezone.utc)
+    timestamp = now or _current_utc_time()
     worker_id = request.worker_id.strip() or task.worker_kind
     lease = AgentRuntimeTaskLease(
         lease_id=_task_id("lease", task.task_id, request.holder_id, uuid4().hex[:8]),
@@ -2587,6 +2588,24 @@ _SETTLED_NOTES_PREFIX = "Settled automatically"
 #: before this instant cannot belong to an Agent Worker that is still alive here:
 #: the embedded workers are re-created with the process.
 _PROCESS_STARTED_AT = datetime.now(timezone.utc)
+_PROCESS_STARTED_MONOTONIC = time.monotonic()
+
+
+def _current_utc_time() -> datetime:
+    """Return a wall clock bounded by this process's monotonic elapsed time.
+
+    A host clock jump must not make every live lease look expired. Comparing
+    wall-clock elapsed time with monotonic elapsed time detects both forward and
+    backward jumps; when they disagree, use the process-local elapsed time so
+    lease decisions stay stable until the operator restarts the service.
+    """
+
+    now = datetime.now(timezone.utc)
+    wall_elapsed = (now - _PROCESS_STARTED_AT).total_seconds()
+    monotonic_elapsed = time.monotonic() - _PROCESS_STARTED_MONOTONIC
+    if abs(wall_elapsed - monotonic_elapsed) > 60:
+        return _PROCESS_STARTED_AT + timedelta(seconds=max(0.0, monotonic_elapsed))
+    return now
 #: How long a fresh process waits before judging leases against its own start, so
 #: an out-of-process Agent Worker has time to heartbeat past the boot instant.
 _WORKER_BOOT_GRACE_SECONDS = 60.0
