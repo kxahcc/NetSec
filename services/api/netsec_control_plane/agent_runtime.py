@@ -2708,6 +2708,17 @@ def sweep_expired_task_leases(
         for task in snapshot.tasks
         if _lease_outlived_its_worker(task) and (not target_ids or task.task_id in target_ids)
     ]
+    # A projection can mark a lease expired while the durable facts say it is
+    # still live. Releasing that lease kills an in-flight model call, so the
+    # sweep re-checks the two facts that define staleness before acting.
+    expired_tasks = [
+        task
+        for task in expired_tasks
+        if task.lease is None
+        or task.lease.expires_at <= timestamp
+        or (timestamp - task.lease.heartbeat_at).total_seconds() > 300
+        or (boot_is_settled and task.lease.heartbeat_at < _PROCESS_STARTED_AT)
+    ]
     # A task that claims to be running/claimed but carries no lease at all is
     # a zombie: the worker that set it never attached a durable lease (or the
     # lease was lost), so reap cannot see it and the daemon never reclaims it.

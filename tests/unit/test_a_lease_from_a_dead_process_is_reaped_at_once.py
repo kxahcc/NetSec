@@ -133,6 +133,31 @@ def test_a_future_heartbeat_is_not_reaped_after_a_clock_step() -> None:
     assert task_ids == ()
 
 
+def test_a_projection_expired_lease_with_live_facts_is_not_reaped() -> None:
+    now = _now_after_boot_grace()
+    snapshot = _snapshot(now)
+    lease = snapshot.tasks[0].lease
+    assert lease is not None
+    snapshot = snapshot.model_copy(
+        update={
+            "tasks": (
+                snapshot.tasks[0].model_copy(
+                    update={"lease": lease.model_copy(update={"status": "expired"})},
+                ),
+            )
+        }
+    )
+
+    task_ids, _events = sweep_expired_task_leases(
+        engagement_id="eng-1",
+        snapshot=snapshot,
+        actor_id="daemon",
+        now=now,
+    )
+
+    assert task_ids == ()
+
+
 def test_the_boot_rule_waits_for_its_grace() -> None:
     """A lease is not judged against the boot instant before the grace elapses."""
 

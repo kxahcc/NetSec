@@ -27,6 +27,7 @@ from netsec_control_plane.runner_helpers import (  # noqa: E402
     MAX_HOST_STAGE_NODE_MODEL_CALLS,
 )
 from netsec_control_plane.app import (  # noqa: E402
+    _host_stage_agent_execution_envelope,
     _arm_host_stage_run_agent_for_explicit_start,
     _sync_host_stage_run_agent_after_graph,
     _host_stage_l2_category_coverage_missing,
@@ -771,6 +772,51 @@ def test_explicit_objective_narrows_l2_category_coverage() -> None:
     assert "sql_injection" in missing
     assert "csrf" not in missing
     assert "path_traversal" not in missing
+
+
+def test_judgement_queue_respects_objective_allowlist() -> None:
+    state = _state(
+        attack_channels=(
+            {
+                "channel_id": "csrf",
+                "finding_id": "csrf",
+                "title": "CSRF password change",
+                "category": "csrf",
+                "url": "http://example.test/vulnerabilities/csrf/",
+                "method": "GET",
+            },
+            {
+                "channel_id": "sqli",
+                "finding_id": "sqli",
+                "title": "SQL injection",
+                "category": "sqli",
+                "url": "http://example.test/vulnerabilities/sqli/",
+                "method": "GET",
+            },
+        ),
+        metadata={"scope_objectives": "Only validate CSRF; do not test other classes."},
+    )
+    node = next(
+        node for node in build_host_pentest_graph_spec().nodes
+        if node.node_id == "host_evidence_judge"
+    )
+
+    class Store:
+        @staticmethod
+        def list_events(_engagement_id: str) -> tuple[()]:
+            return ()
+
+    envelope = _host_stage_agent_execution_envelope(
+        node=node,
+        state=state,
+        objective="Judge evidence",
+        task_metadata={},
+        obligations=(),
+        active_store=Store(),
+    )
+    queue = envelope.context_refs["extra_context"]["judgement_queue"]
+
+    assert [row["category"] for row in queue] == ["csrf"]
 
 
 def test_web_surface_reopens_l2_when_core_classes_are_missing() -> None:

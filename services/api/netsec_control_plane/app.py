@@ -602,6 +602,7 @@ from .app_models import (
     _AppScopedViewCache,
 )
 from .app_helpers import bootstrap_host_session, select_skills_for_host_node, spawn_subagent_fanout
+from .class_vocabulary import class_alias
 from .runner_helpers import (
     MAX_HOST_STAGE_NODE_MODEL_CALLS,
     MAX_HOST_STAGE_NODE_UNCACHED_TOKENS,
@@ -9055,6 +9056,13 @@ def _host_stage_agent_execution_envelope(
         )
         judgement_queue: list[dict[str, Any]] = []
         seen_queue_ids: set[str] = set()
+        objective_categories = {
+            class_alias(category)
+            for category in l2_required_categories((state.metadata or {}).get("scope_objectives"))
+        }
+
+        def _objective_allows(category: str) -> bool:
+            return not objective_categories or class_alias(category) in objective_categories
 
         def _queue_row(
             *,
@@ -9104,6 +9112,8 @@ def _host_stage_agent_execution_envelope(
             )
 
         for row in proof_rows:
+            if not _objective_allows(str(row.get("category") or "")):
+                continue
             _queue_row(
                 channel_id=str(row.get("finding_id") or row.get("channel_ref") or ""),
                 candidate_ref=str(row.get("candidate_ref") or ""),
@@ -9117,6 +9127,8 @@ def _host_stage_agent_execution_envelope(
                 proof_ref=str((row.get("proof_refs") or [""])[0] or ""),
             )
         for channel in state.attack_channels:
+            if not _objective_allows(str(channel.get("category") or "")):
+                continue
             _queue_row(
                 channel_id=str(channel.get("channel_id") or channel.get("finding_id") or ""),
                 category=str(channel.get("category") or ""),

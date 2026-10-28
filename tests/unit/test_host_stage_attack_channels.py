@@ -164,6 +164,22 @@ def test_lab_profile_still_seeds_module_names_as_data():
     assert "candidate:module-index-sqli_blind" in seeded
 
 
+def test_a_module_page_is_not_treated_as_an_index_root():
+    """A lab profile may expand an index, not every observed module page."""
+
+    channels = _channels(
+        _host_run(lab_profile_ref="configs/lab-module-profiles.yaml"),
+        _store(("http://x/vulnerabilities/csrf/",)),
+    )
+    urls = [str(ch.get("url") or "") for ch in channels]
+
+    assert "http://x/vulnerabilities/csrf/" in urls
+    assert not any(
+        url.startswith("http://x/vulnerabilities/csrf/") and url != "http://x/vulnerabilities/csrf/"
+        for url in urls
+    )
+
+
 def test_without_a_profile_the_system_starts_empty_handed():
     """G2: no ``lab_profile_ref`` means no module picture and no seeded names.
 

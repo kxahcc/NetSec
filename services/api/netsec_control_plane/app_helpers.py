@@ -8651,12 +8651,7 @@ def _host_stage_attack_channels(
     # of "index-looking" path names any more: a root
     # is whatever the run actually saw, and an unrecognised name is a gap in the
     # profile, not a reason to invent a path.
-    index_urls = [
-        str(ch.get("url") or "").strip().rstrip("/")
-        for ch in channels
-        if str(ch.get("url") or "").strip()
-    ]
-    index_urls.extend(str(p).strip().rstrip("/") for p in observed_paths if str(p).strip())
+    index_urls: list[str] = []
     # Derive the index root from observed child paths: a child path proves its
     # parent directory exists, whatever it is called.  This replaces the old
     # fixed-suffix search.
