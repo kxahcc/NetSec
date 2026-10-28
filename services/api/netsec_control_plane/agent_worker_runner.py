@@ -3538,7 +3538,12 @@ def _run_claimed_task_impl(
                 effective_arguments = {}
             browser_session_id = ""
             cookie_jar_path = ""
-            if requested_tool_id in {"curl_http_probe", "sqlmap_safe_probe", "browser_verify"}:
+            if requested_tool_id in {
+                "curl_http_probe",
+                "sqlmap_safe_probe",
+                "browser_verify",
+                "http_state_change_workflow",
+            }:
                 if browser_sessions is None:
                     try:
                         response = client.get_json(
@@ -4414,6 +4419,49 @@ class _TaskToolRuntime(
             or _strings(state_refs.get("authenticated_surface_refs"))
         )
 
+    def _state_change_tool_forbidden(self, tool_id: str, arguments: dict[str, Any]) -> bool:
+        """Block one-shot requests that promise, but do not execute, rollback."""
+
+        metadata = self.task.get("metadata") if isinstance(self.task.get("metadata"), dict) else {}
+        node_id = str(metadata.get("host_stage_node") or "")
+        if node_id not in {
+            "web_access_validation",
+            "l3_safe_validation",
+            "command_primitive_verification",
+            "l4_control_validation",
+            "l5_impact_validation",
+        }:
+            return False
+        effective_tool_id, _effective_arguments = _effective_tool_call(tool_id, arguments)
+        if effective_tool_id not in {
+            "curl_http_probe",
+            "http_replay",
+            "http_intruder",
+            "http_replay_workflow",
+        }:
+            return False
+        if bool(arguments.get("state_change")):
+            return True
+        text = " ".join(
+            str(arguments.get(key) or "")
+            for key in ("url", "body", "reason", "query_params")
+        ).lower()
+        return any(
+            marker in text
+            for marker in (
+                "state-change",
+                "state change",
+                "password_new",
+                "password_conf",
+                "change password",
+                "delete",
+                "update",
+                "create",
+                "upload",
+                "reset",
+            )
+        )
+
     def _final_contract_tool_forbidden(self) -> bool:
         """Whether this claim is contract-only and must not execute tools."""
 
@@ -4590,10 +4638,37 @@ class _TaskToolRuntime(
                             "curl_http_probe",
                             "sqlmap_safe_probe",
                             "browser_verify",
+                            "http_state_change_workflow",
                         ],
                     },
                     stderr="l3_requires_session_aware_http_tools",
                     command=("tool-runtime", "block-l3-shell", tool_id),
+                    request_arguments=arguments,
+                )
+            elif self._state_change_tool_forbidden(tool_id, arguments):
+                result = self._synthetic_result(
+                    tool_id=tool_id,
+                    status="blocked",
+                    summary=_localized(
+                        self.envelope,
+                        (
+                            "该请求会改变持久状态，不能用一次性 HTTP 工具执行。"
+                            "请改用 http_state_change_workflow，并在同一次调用中提供 "
+                            "change、rollback 以及可能的 readback。"
+                        ),
+                        (
+                            "This request changes durable state and cannot run as a one-shot HTTP "
+                            "tool. Use http_state_change_workflow with change, rollback, and when "
+                            "possible readback request objects in the same call."
+                        ),
+                    ),
+                    stdout={
+                        "tool_id": tool_id,
+                        "blocked_reason": "state_change_requires_rollback_workflow",
+                        "replacement_tools": ["http_state_change_workflow"],
+                    },
+                    stderr="state_change_requires_rollback_workflow",
+                    command=("tool-runtime", "block-state-change", tool_id),
                     request_arguments=arguments,
                 )
             else:
@@ -5365,6 +5440,39 @@ def _apply_browser_session_to_tool_call(
     cookie_jar_path: str = "",
 ) -> tuple[dict[str, Any], dict[str, Any], str]:
     """Attach a recorded browser session without exposing cookie bytes."""
+
+    if tool_id == "http_state_change_workflow":
+        updated_arguments = dict(arguments)
+        attached_session_id = ""
+        for request_key in ("change", "rollback", "readback"):
+            request = updated_arguments.get(request_key)
+            if not isinstance(request, Mapping):
+                continue
+            target = str(request.get("url") or request.get("target") or "").strip()
+            headers = request.get("headers")
+            has_cookie_header = any(
+                str(key).lower() == "cookie"
+                for key in (headers.keys() if isinstance(headers, Mapping) else ())
+            )
+            if not target or has_cookie_header:
+                continue
+            cookie_header, session_id = _browser_session_cookie_for_target(sessions, target)
+            if not cookie_header:
+                continue
+            updated_headers = dict(headers) if isinstance(headers, Mapping) else {}
+            updated_headers["Cookie"] = cookie_header
+            updated_arguments[request_key] = {
+                **dict(request),
+                "headers": updated_headers,
+            }
+            attached_session_id = attached_session_id or session_id
+        if not attached_session_id:
+            return dict(raw_call), dict(arguments), ""
+        return (
+            _rewrite_tool_call_arguments(raw_call, updated_arguments),
+            updated_arguments,
+            attached_session_id,
+        )
 
     if tool_id not in {"curl_http_probe", "sqlmap_safe_probe", "browser_verify"}:
         return dict(raw_call), dict(arguments), ""

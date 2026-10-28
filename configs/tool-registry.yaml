@@ -321,6 +321,30 @@ tools:
     output_parser: http_response_summary
     retry_strategies: [reduce_timeout]
 
+  - id: http_state_change_workflow
+    binary: netsec-web-traffic
+    category: web_validation
+    phases: [web_access_validation, validation]
+    min_mode: safe_mode
+    risk_level: medium
+    timeout_seconds: 90
+    max_timeout_seconds: 300
+    notes: "Change -> rollback -> optional readback in one bounded workflow. Required for CSRF and other durable state-change validation; do not use a one-shot request and promise to restore later."
+    input_schema:
+      change:
+        type: object
+        description: HTTP request that performs the bounded state change.
+      rollback:
+        type: object
+        description: HTTP request that restores the prior state; executed even when the change succeeds.
+      readback:
+        type: object
+        description: Optional HTTP request that proves the restored state.
+      timeout_seconds: optional_integer
+      reason: optional_string
+    output_parser: http_response_summary
+    retry_strategies: [reduce_timeout]
+
   - id: whatweb_fingerprint
     binary: whatweb
     category: web_enumeration

@@ -497,6 +497,90 @@ def test_g41_replay_workflow_requires_modifications(tmp_path) -> None:
     assert "modifications" in result.output.summary
 
 
+def test_state_change_workflow_executes_rollback_and_readback(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    client = _FakeWorkflowClient()
+    runtime = _TaskToolRuntime(
+        client=client,  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "safe_mode", "target": {}},
+    )
+
+    result = runtime._call_http_state_change_workflow(
+        {
+            "change": {"url": "http://target.test/change"},
+            "rollback": {"url": "http://target.test/restore"},
+            "readback": {"url": "http://target.test/state"},
+        }
+    )
+
+    assert result.output.status == "success"
+    payload = json.loads(result.output.stdout)
+    assert payload["stage"] == "completed"
+    assert payload["rollback_executed"] is True
+    assert payload["change"]["status"] == 200
+    assert payload["rollback"]["status"] == 200
+    assert payload["readback"]["status"] == 200
+    assert [path for path, _ in client.calls if path.endswith("/web-traffic/replay")] == [
+        "/engagements/eng-state-change/web-traffic/replay",
+        "/engagements/eng-state-change/web-traffic/replay",
+        "/engagements/eng-state-change/web-traffic/replay",
+    ]
+
+
+def test_state_change_workflow_requires_rollback(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "safe_mode", "target": {}},
+    )
+    result = runtime._call_http_state_change_workflow(
+        {"change": {"url": "http://target.test/change"}}
+    )
+    assert result.output.status == "invalid_arguments"
+    assert "rollback" in result.output.summary
+
+
+def test_one_shot_state_change_requests_are_blocked(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {"host_stage_node": "l3_safe_validation"}},
+        envelope={"risk_mode": "safe_mode", "target": {}},
+    )
+
+    assert runtime._state_change_tool_forbidden(
+        "curl_http_probe",
+        {
+            "url": "http://target.test/change?password_new=x&password_conf=x",
+            "reason": "tokenless state-change probe",
+        },
+    )
+    assert not runtime._state_change_tool_forbidden(
+        "curl_http_probe",
+        {"url": "http://target.test/page", "reason": "read response"},
+    )
+
+
 def test_g42_poc_sandbox_run_isolates_runs_and_cleans_up(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     registry = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml"))

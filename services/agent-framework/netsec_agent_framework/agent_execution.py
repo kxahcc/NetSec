@@ -1728,6 +1728,7 @@ def _resource_read_reason(node_id: str) -> str:
 _HOST_VALIDATION_REQUIRED_TOOLS = frozenset(
     {
         "curl_http_probe",
+        "http_state_change_workflow",
         "httpx_probe",
         "whatweb_fingerprint",
         "kali_bash_exec",
@@ -1782,7 +1783,7 @@ def _rank_native_tools_for_node(
             "lfi": ("curl",),
             "file_inclusion": ("curl",),
             "file_upload": ("curl", "browser"),
-            "csrf": ("http_replay", "curl"),
+            "csrf": ("http_state_change", "http_replay", "curl"),
             "auth": ("web_login", "browser", "curl"),
             "access_control": ("browser", "http_replay", "curl"),
         },
@@ -2041,7 +2042,10 @@ def _evidence_requirements(node_id: str) -> tuple[str, ...]:
             "Only declare the target unreachable after at least two independent probes agree (e.g. nmap + curl/httpx + ping) "
             "with exact evidence; otherwise treat it as unresolved and retry with another tool or network view.",
         ),
-        "l3_safe_validation": ("Positive L3 requires target-side output, matched template evidence, or explicit safe validation facts.",),
+        "l3_safe_validation": (
+            "Positive L3 requires target-side output, matched template evidence, or explicit safe validation facts.",
+            "Durable state changes require http_state_change_workflow with a rollback request in the same call; a one-shot change plus a promise to restore later is invalid.",
+        ),
         "command_primitive_verification": ("Command Primitive requires callback, readback, session, or equivalent target-origin proof.",),
         "l4_control_validation": ("L4 requires feedback-capable control; blind attempted execution is insufficient.",),
         "l5_impact_validation": ("L5 requires operator-selected impact with before/after or externally observable proof.",),

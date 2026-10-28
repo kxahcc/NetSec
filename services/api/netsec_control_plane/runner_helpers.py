@@ -236,7 +236,9 @@ INTERACTION_TOOL_IDS = frozenset({"interaction_start", "interaction_poll"})
 ATTACK_CHAIN_TOOL_IDS = frozenset(
     {"attack_chain_view", "attack_chain_advance", "attack_chain_rollback"}
 )
-WEB_TRAFFIC_TOOL_IDS = frozenset({"http_replay", "http_intruder", "http_replay_workflow"})
+WEB_TRAFFIC_TOOL_IDS = frozenset(
+    {"http_replay", "http_intruder", "http_replay_workflow", "http_state_change_workflow"}
+)
 BROWSER_SESSION_TOOL_IDS = frozenset(
     {
         "browser_session_create",
@@ -2045,7 +2047,10 @@ def _node_output_contract_node_variant(
                 "for xss/path_traversal run bounded request pairs or browser_verify; for upload channels "
                 "use curl_http_probe with multipart_fields and multipart_file, then read the uploaded "
                 "resource back; for auth channels verify credential/session behavior; for "
-                "content_discovery run ffuf_content_discovery or curl path checks. A channel with no "
+                "content_discovery run ffuf_content_discovery or curl path checks. For CSRF or any "
+                "other durable state change, use http_state_change_workflow with change, rollback, "
+                "and (when possible) readback request objects; never use a one-shot request and promise "
+                "to restore later. A channel with no "
                 "validation result (confirmed, refuted, or unresolved-with-reason) is a coverage "
                 "failure. Emit one l3_candidate_ref per validated channel and record the evidence_ref_ids."
             )
@@ -2053,8 +2058,9 @@ def _node_output_contract_node_variant(
             else None,
             "session_reuse_requirement": (
                 "If credential_accepted_refs or an authenticated surface exists, do not call "
-                "web_login_form again. Use curl_http_probe, sqlmap_safe_probe, or browser_verify; "
-                "the runtime attaches the newest recorded browser session to those tools. "
+                "web_login_form again. Use curl_http_probe, sqlmap_safe_probe, browser_verify, or "
+                "http_state_change_workflow; the runtime attaches the newest recorded browser session "
+                "to those tools. "
                 "browser_session_list is only for inspecting the recorded session."
             ),
             "subagent_result_requirement": (

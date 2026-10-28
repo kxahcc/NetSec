@@ -1243,6 +1243,8 @@ class _WebTrafficToolMixin:
     def _call_web_traffic_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
         if tool_id == "http_replay_workflow":
             return self._call_http_replay_workflow(arguments)
+        if tool_id == "http_state_change_workflow":
+            return self._call_http_state_change_workflow(arguments)
         if tool_id == "http_replay":
             return self._call_http_replay(arguments)
         if tool_id == "http_intruder":
@@ -1458,6 +1460,115 @@ class _WebTrafficToolMixin:
             stdout=payload,
             stderr="",
             command=("web-traffic", "replay-workflow", "compare"),
+            request_arguments=arguments,
+        )
+
+    def _call_http_state_change_workflow(self, arguments: dict[str, Any]) -> Any:
+        """Execute a bounded state change and its compensation in one call.
+
+        A model can promise to restore state later, but a promise is not a
+        safety boundary. This workflow always runs the rollback request after
+        the change request (and the optional readback), so a successful result
+        means both halves executed and both responses are available as evidence.
+        """
+
+        change = arguments.get("change")
+        rollback = arguments.get("rollback")
+        readback = arguments.get("readback")
+        if not isinstance(change, dict) or not isinstance(rollback, dict):
+            return self._synthetic_result(
+                tool_id="http_state_change_workflow",
+                status="invalid_arguments",
+                summary="http_state_change_workflow requires change and rollback request objects.",
+                stdout={"error": "change_and_rollback_required"},
+                stderr="change_and_rollback_required",
+                command=("web-traffic", "state-change-workflow", ""),
+                request_arguments=arguments,
+            )
+        if readback is not None and not isinstance(readback, dict):
+            return self._synthetic_result(
+                tool_id="http_state_change_workflow",
+                status="invalid_arguments",
+                summary="http_state_change_workflow readback must be a request object.",
+                stdout={"error": "readback_must_be_object"},
+                stderr="readback_must_be_object",
+                command=("web-traffic", "state-change-workflow", ""),
+                request_arguments=arguments,
+            )
+
+        def _snapshot(result: Any) -> dict[str, Any]:
+            payload = getattr(getattr(result, "output", None), "stdout", {})
+            if isinstance(payload, str):
+                try:
+                    payload = json.loads(payload)
+                except json.JSONDecodeError:
+                    payload = {}
+            return _replay_workflow_snapshot(payload if isinstance(payload, dict) else {})
+
+        change_result = self._call_http_replay(dict(change))
+        if change_result.output.status != "success":
+            return self._synthetic_result(
+                tool_id="http_state_change_workflow",
+                status="failed",
+                summary="State-change request failed; rollback was not needed.",
+                stdout={"stage": "change", "response": _snapshot(change_result)},
+                stderr="change_request_failed",
+                command=("web-traffic", "state-change-workflow", "change"),
+                request_arguments=arguments,
+            )
+
+        rollback_result = self._call_http_replay(dict(rollback))
+        if rollback_result.output.status != "success":
+            return self._synthetic_result(
+                tool_id="http_state_change_workflow",
+                status="failed",
+                summary="State change succeeded but rollback failed; repair the target state before continuing.",
+                stdout={
+                    "stage": "rollback",
+                    "change": _snapshot(change_result),
+                    "rollback": _snapshot(rollback_result),
+                    "rollback_executed": False,
+                },
+                stderr="rollback_failed",
+                command=("web-traffic", "state-change-workflow", "rollback"),
+                request_arguments=arguments,
+            )
+
+        readback_result = None
+        if readback is not None:
+            readback_result = self._call_http_replay(dict(readback))
+            if readback_result.output.status != "success":
+                return self._synthetic_result(
+                    tool_id="http_state_change_workflow",
+                    status="failed",
+                    summary="Rollback succeeded but the restored-state readback failed.",
+                    stdout={
+                        "stage": "readback",
+                        "change": _snapshot(change_result),
+                        "rollback": _snapshot(rollback_result),
+                        "readback": _snapshot(readback_result),
+                        "rollback_executed": True,
+                    },
+                    stderr="readback_failed",
+                    command=("web-traffic", "state-change-workflow", "readback"),
+                    request_arguments=arguments,
+                )
+
+        payload = {
+            "type": "http_state_change_workflow",
+            "stage": "completed",
+            "change": _snapshot(change_result),
+            "rollback": _snapshot(rollback_result),
+            "readback": _snapshot(readback_result) if readback_result is not None else None,
+            "rollback_executed": True,
+        }
+        return self._synthetic_result(
+            tool_id="http_state_change_workflow",
+            status="success",
+            summary="State-change workflow completed; rollback executed in the same tool call.",
+            stdout=payload,
+            stderr="",
+            command=("web-traffic", "state-change-workflow", "change,rollback,readback"),
             request_arguments=arguments,
         )
     def _call_http_intruder(self, arguments: dict[str, Any]) -> Any:

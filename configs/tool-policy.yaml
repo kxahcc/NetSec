@@ -14,6 +14,7 @@ direct_tool_preferred:
 - http_replay
 - http_intruder
 - http_replay_workflow
+- http_state_change_workflow
 - browser_session_create
 - browser_session_observe
 - browser_session_mark_solved
@@ -372,6 +373,7 @@ node_blocked_tool_prefixes:
   - python_probe
 host_common_tool_order:
 - curl_http_probe
+- http_state_change_workflow
 - kali_bash_exec
 - local_file_read
 - local_file_write_artifact
