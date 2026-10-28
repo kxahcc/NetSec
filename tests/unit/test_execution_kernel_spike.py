@@ -269,13 +269,23 @@ def test_tool_runtime_result_normalizer_exposes_payload_and_artifacts() -> None:
         stderr="",
         artifact_paths=("artifacts/runs/kernel/stdout.json",),
         request_arguments={
-            "change": {"assert_contains": ["Password Changed"]},
+            "change": {
+                "url": "http://127.0.0.1:9100/vulnerabilities/csrf/",
+                "assert_contains": ["Password Changed"],
+            },
             "rollback": {"assert_contains": ["Password Changed"]},
             "readback": {"assert_contains": ["password_new"]},
         },
     )
 
-    result = normalize_tool_runtime_result(SimpleNamespace(output=output))
+    result = normalize_tool_runtime_result(
+        SimpleNamespace(output=output),
+        engagement_id="eng-kernel-evidence",
+        run_id="execution-kernel-smoke",
+        agent_role="host_pentest",
+        worker_kind="host_pentest",
+        asset_id="direct-127.0.0.1-9100",
+    )
 
     assert result.tool_id == "http_state_change_workflow"
     assert result.status == "success"
@@ -283,8 +293,15 @@ def test_tool_runtime_result_normalizer_exposes_payload_and_artifacts() -> None:
     assert result.artifact_refs == {
         "workflow_stdout": "artifacts/runs/kernel/stdout.json"
     }
-    assert result.evidence_refs == ("evidence:workflow",)
+    assert result.evidence_refs
+    assert result.evidence_refs[0].startswith("ev_tool_")
     assert result.request_arguments["readback"]["assert_contains"] == ["password_new"]
+    assert result.envelope["envelope_id"].startswith("toolenv_")
+    assert result.evidence_records
+    assert result.evidence_records[0]["evidence_id"].startswith("ev_tool_")
+    assert result.evidence_records[0]["target_binding"]["url"] == (
+        "http://127.0.0.1:9100/vulnerabilities/csrf/"
+    )
 
 
 def test_tool_runtime_callable_gateway_uses_normalizer() -> None:

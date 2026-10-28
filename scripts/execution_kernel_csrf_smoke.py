@@ -6,7 +6,6 @@ import re
 import sys
 import tempfile
 import uuid
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -28,10 +27,9 @@ from agent.core.models import LLMConfig  # noqa: E402
 from netsec_agent_framework.execution_kernel import (  # noqa: E402
     CancellableToolGateway,
     ExecutionCancellation,
-    ToolGatewayResult,
+    ToolRuntimeCallableGateway,
     build_provider_report_writer,
     compile_execution_kernel,
-    normalize_tool_runtime_result,
 )
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     AgentWorkerRunnerConfig,
@@ -127,22 +125,6 @@ def _login_and_get_cookie(
         return cookie, token
 
 
-class ToolRuntimeSmokeGateway:
-    def __init__(self, runtime: _TaskToolRuntime) -> None:
-        self.runtime = runtime
-
-    def execute(self, tool_id: str, arguments: dict[str, Any]) -> ToolGatewayResult:
-        result = normalize_tool_runtime_result(
-            self.runtime._call_web_traffic_tool(tool_id, arguments)
-        )
-        if result.evidence_refs:
-            return result
-        return replace(
-            result,
-            evidence_refs=tuple(f"artifact:{path}" for path in result.artifact_refs.values()),
-        )
-
-
 class RecordedReportWriter:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
@@ -217,7 +199,14 @@ def main() -> int:
         )
     graph = compile_execution_kernel(
         gateway=CancellableToolGateway(
-            gateway=ToolRuntimeSmokeGateway(runtime),
+            gateway=ToolRuntimeCallableGateway(
+                runtime._call_web_traffic_tool,
+                engagement_id=engagement_id,
+                run_id="execution-kernel-smoke",
+                agent_role="host_pentest",
+                worker_kind="host_pentest",
+                asset_id="direct-127.0.0.1-9100",
+            ),
             cancellation=cancellation,
         ),
         report_writer=writer,
@@ -242,6 +231,8 @@ def main() -> int:
         "tool_calls": state.get("tool_calls", 0),
         "model_calls": state.get("model_calls", 0),
         "writes": state.get("writes", []),
+        "tool_envelope": state.get("tool_envelope"),
+        "evidence_records": state.get("evidence_records", []),
         "cancelled": state.get("cancelled", False),
         "model_usage": getattr(writer, "calls", []),
     }
