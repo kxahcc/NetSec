@@ -3560,6 +3560,30 @@ def _scope_events_for_agent_context(
         scoped.append(event)
     return tuple(scoped)
 
+def _without_host_stage_materialization_sync_events(
+    events: tuple[AgentEvent, ...],
+) -> tuple[AgentEvent, ...]:
+    """Drop internal Host materialization sync rows from Agent context.
+
+    These task rows are UI/worker projections of the authoritative Host graph
+    state.  Including them in the context fingerprint made each no-op
+    materialization change the fingerprint, append more sync rows, and change it
+    again.  The Agent reads target/tool/evidence state; it does not need its own
+    projection bookkeeping to be part of that identity.
+    """
+
+    selected: list[AgentEvent] = []
+    for event in events:
+        if event.event_type == "agent_runtime.task_updated":
+            payload = event.payload if isinstance(event.payload, dict) else {}
+            update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
+            metadata = update.get("metadata") if isinstance(update.get("metadata"), dict) else {}
+            if bool(metadata.get("host_stage_materialization_sync")):
+                continue
+        selected.append(event)
+    return tuple(selected)
+
+
 def _collect_tool_result_envelopes(
     events: tuple[AgentEvent, ...],
     *,
@@ -4802,6 +4826,7 @@ def _build_agent_context_response_impl(
         graph_run_id=graph_run_id,
         host_run_id=host_run.run_id if host_run else "",
     )
+    scoped_events = _without_host_stage_materialization_sync_events(scoped_events)
     # Rebuild the reusable intake/cache tail from the selected Mission data
     # domain.  The first pass above is only used to resolve intake defaults.
     intake_history = _operator_intake_history_response(engagement_id, scoped_events)

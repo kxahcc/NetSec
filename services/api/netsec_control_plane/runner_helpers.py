@@ -115,6 +115,7 @@ __all__ = [
     '_classify_model_call_failure',
     '_compact_context_plan',
     '_compact_message_history_for_budget',
+    '_contract_repair_tools_allowed',
     '_dedupe_strings',
     '_default_next_action',
     '_default_runner_id',
@@ -8141,6 +8142,38 @@ def _repair_only_claim(task_metadata: dict[str, Any]) -> bool:
         task_metadata.get("contract_repair_only")
         or task_metadata.get("tool_budget_exhausted_force_final")
     )
+
+
+def _contract_repair_tools_allowed(task_metadata: dict[str, Any]) -> bool:
+    """Whether a repair/final claim may still execute a bounded tool probe.
+
+    Node-budget recovery is the only deliberate exception to force-final: it
+    grants three bounded turns to replace evidence that was lost at a claim
+    boundary.  A normal contract retry must not override force-final with
+    ``contract_repair_allow_tools``; that combination once replayed the probe
+    loop after the run had already announced a contract-only segment.
+    """
+
+    if bool(task_metadata.get("node_budget_recovery")):
+        node_id = str(task_metadata.get("host_stage_node") or "")
+        call_counts = (
+            task_metadata.get("host_stage_node_model_call_count")
+            if isinstance(task_metadata.get("host_stage_node_model_call_count"), dict)
+            else {}
+        )
+        baseline = safe_int(
+            task_metadata.get("node_budget_recovery_baseline_call_count"), default=0
+        )
+        current = safe_int(call_counts.get(node_id), default=0)
+        if current < baseline + 3:
+            return True
+    if bool(task_metadata.get("tool_budget_exhausted_force_final")):
+        return False
+    if bool(task_metadata.get("contract_repair_allow_tools")):
+        return True
+    return not bool(task_metadata.get("contract_repair_only"))
+
+
 def _bounded_stage1_turn_cap(worker_kind: str, default_cap: int) -> int:
     """Cap per-claim tool turns for stage-1/coordination worker kinds.
 

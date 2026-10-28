@@ -108,6 +108,7 @@ from .runner_helpers import (
     _classify_model_call_failure,
     _compact_context_plan,
     _compact_message_history_for_budget,
+    _contract_repair_tools_allowed,
     _model_facing_tool_result,
     _default_runner_id,
     _direct_model_tools,
@@ -1856,7 +1857,7 @@ def _run_claimed_task_impl(
         per_claim_turn_cap = _coverage_fanout_turn_cap(per_claim_turn_cap)
     repair_turns = 0
     if repair_only_claim:
-        if bool(task_metadata.get("contract_repair_allow_tools")):
+        if _contract_repair_tools_allowed(task_metadata):
             messages.append(
                 {
                     "role": "user",
@@ -3240,6 +3241,16 @@ def _run_claimed_task_impl(
                 final_summary = contract_retry["summary"]
                 final_next_action = contract_retry["next_action"]
                 final_blocker = "structured_output_invalid_auto_retry"
+                force_final_claim = bool(
+                    task_metadata.get("tool_budget_exhausted_force_final")
+                )
+                contract_repair_only = force_final_claim or bool(
+                    contract_retry.get("repair_only", True)
+                )
+                contract_repair_allow_tools = (
+                    not force_final_claim
+                    and not bool(contract_retry.get("repair_only", True))
+                )
                 _post_tool_loop_turn(
                     client,
                     config,
@@ -3288,8 +3299,8 @@ def _run_claimed_task_impl(
                         "judgement_self_review": self_review_report,
                         "total_turns_consumed": contract_retry["total_turns_consumed"],
                         "contract_context_refresh_requested": bool(contract_retry.get("refresh_context")),
-                        "contract_repair_only": bool(contract_retry.get("repair_only", True)),
-                        "contract_repair_allow_tools": not bool(contract_retry.get("repair_only", True)),
+                        "contract_repair_only": contract_repair_only,
+                        "contract_repair_allow_tools": contract_repair_allow_tools,
                         **({"reflection_outcome": reflection_outcome} if reflection_outcome else {}),
                     },
                 )
@@ -3433,7 +3444,7 @@ def _run_claimed_task_impl(
             )
             break
 
-        if repair_only_claim and not bool(task_metadata.get("contract_repair_allow_tools")) and tool_calls:
+        if repair_only_claim and not _contract_repair_tools_allowed(task_metadata) and tool_calls:
             repair_turns += 1
             if repair_turns >= 3:
                 final_status = "deferred"
@@ -4490,29 +4501,7 @@ class _TaskToolRuntime(
         """Whether this claim is contract-only and must not execute tools."""
 
         metadata = self.task.get("metadata") if isinstance(self.task.get("metadata"), dict) else {}
-        if bool(metadata.get("contract_repair_allow_tools")):
-            return False
-        if bool(metadata.get("node_budget_recovery")):
-            node_id = str(metadata.get("host_stage_node") or "")
-            call_counts = (
-                metadata.get("host_stage_node_model_call_count")
-                if isinstance(metadata.get("host_stage_node_model_call_count"), dict)
-                else {}
-            )
-            baseline = safe_int(
-                metadata.get("node_budget_recovery_baseline_call_count"), default=0
-            )
-            current = safe_int(call_counts.get(node_id), default=0)
-            if current < baseline + 3:
-                return False
-        contract_only = bool(
-            metadata.get("tool_budget_exhausted_force_final")
-            or (
-                metadata.get("contract_repair_only")
-                and not metadata.get("contract_repair_allow_tools")
-            )
-        )
-        return contract_only
+        return not _contract_repair_tools_allowed(metadata)
 
     def __init__(
         self,
@@ -5674,7 +5663,9 @@ def _load_task_execution_envelope(
     task_path: str,
 ) -> dict[str, Any]:
     try:
-        envelope_response = client.get_json(f"{task_path}/execution-envelope?actor_id={quote(config.actor_id, safe='')}")
+        envelope_response = client.get_json(
+            f"{task_path}/execution-envelope?actor_id={quote(config.actor_id, safe='')}&record_event=true"
+        )
         envelope = envelope_response.get("execution_envelope") if isinstance(envelope_response.get("execution_envelope"), dict) else {}
         if envelope:
             return envelope

@@ -1367,6 +1367,7 @@ def register_engagement_agent_runtime_routes(
         engagement_id: str,
         task_id: str,
         actor_id: str = Query(default="worker", min_length=1, max_length=120),
+        record_event: bool = Query(default=False),
     ) -> AgentRuntimeTaskExecutionEnvelopeResponse:
         task = _runtime_task_by_id(engagement_id, task_id)
         if task.metadata.get("host_stage_run_agent"):
@@ -1375,7 +1376,15 @@ def register_engagement_agent_runtime_routes(
             # node's contract and tool catalog.
             task = _runtime_task_by_id(engagement_id, task_id, force_refresh=True)
         started_at = time.monotonic()
-        start_event = active_store.append_event(
+
+        def _append_envelope_event(*args: Any, **kwargs: Any) -> AgentEvent | None:
+            """Record an execution-envelope event only for execution callers."""
+
+            if not record_event:
+                return None
+            return active_store.append_event(*args, **kwargs)
+
+        start_event = _append_envelope_event(
             engagement_id,
             event_type="agent_runtime.context_assembly_started",
             actor=actor_id,
@@ -1402,7 +1411,7 @@ def register_engagement_agent_runtime_routes(
                 task,
             )
         except Exception as exc:
-            active_store.append_event(
+            _append_envelope_event(
                 engagement_id,
                 event_type="agent_runtime.context_assembly_failed",
                 actor=actor_id,
@@ -1441,7 +1450,7 @@ def register_engagement_agent_runtime_routes(
                     "engagement_uncached_remaining": uncached_remaining,
                 },
             }
-        event = active_store.append_event(
+        event = _append_envelope_event(
             engagement_id,
             event_type="agent_runtime.task_execution_envelope_loaded",
             actor=actor_id,
@@ -1461,7 +1470,7 @@ def register_engagement_agent_runtime_routes(
                 "cache_hit": cache_hit,
             },
         )
-        active_store.append_event(
+        _append_envelope_event(
             engagement_id,
             event_type="agent_runtime.context_assembly_completed",
             actor=actor_id,
@@ -1485,7 +1494,7 @@ def register_engagement_agent_runtime_routes(
                 "summary_code": (
                     "startup_context_reused" if cache_hit else "startup_context_ready"
                 ),
-                "started_event_id": start_event.event_id,
+                "started_event_id": start_event.event_id if start_event else "",
             },
         )
         return AgentRuntimeTaskExecutionEnvelopeResponse(

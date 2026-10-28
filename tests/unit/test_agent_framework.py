@@ -4051,6 +4051,7 @@ def test_host_stage_framework_state_materializes_langgraph_child_tasks() -> None
         f"/engagements/eng-host-stage-materialize-1/agent-runtime/tasks/{l1_tasks[0]['task_id']}/execution-envelope"
     )
     assert envelope_response.status_code == 200
+    assert envelope_response.json()["event"] is None
     envelope_payload = envelope_response.json()["execution_envelope"]
     assert envelope_payload["schema_version"] == "netsec.agent_node_execution_envelope/1"
     assert envelope_payload["node_id"] == "l1_service_recheck"
@@ -4060,7 +4061,6 @@ def test_host_stage_framework_state_materializes_langgraph_child_tasks() -> None
     # an unchanged board is a no-op and must not append a duplicate product
     # timeline milestone.
     assert not any(event["event_type"] == "agent_runtime.host_stage_materialized" for event in payload["events"])
-
     second = client.post(
         f"/engagements/eng-host-stage-materialize-1/host-runs/{run_id}/agent-framework:materialize",
         json={"actor_id": "operator", "reason": "unit test Host stage materialization idempotence"},
@@ -4068,7 +4068,14 @@ def test_host_stage_framework_state_materializes_langgraph_child_tasks() -> None
     assert second.status_code == 200
     assert not second.json()["created_task_ids"]
     assert set(second.json()["reused_task_ids"]) >= initial_node_task_ids
-    assert not second.json()["events"]
+    assert not second.json()["events"], [
+        (
+            event["event_type"],
+            event["payload"].get("task_id"),
+            event["payload"].get("update", {}).get("metadata", {}).keys(),
+        )
+        for event in second.json()["events"]
+    ]
 
 
 def test_host_stage_framework_continuation_does_not_bypass_runtime_start_gate(tmp_path: Path) -> None:
@@ -9579,8 +9586,8 @@ def test_l2_requires_work_order_per_handed_off_attack_channel() -> None:
             "hypothesis_refs": ["hypothesis:1", "hypothesis:2"],
             "work_order_refs": ["work_order:1", "work_order:2"],
             "work_orders": [
-                {"id": "work_order:1", "channel_finding_id": "candidate.web.sqli.1", "objective": "Validate SQLi on /search", "validation_strategy": "sqlmap_safe_probe in manual_review"},
-                {"id": "work_order:2", "channel_finding_id": "candidate.web.xss.1", "objective": "Validate XSS on /comment", "validation_strategy": "curl_http_probe reflection check then nuclei_safe_templates"},
+                {"id": "work_order:1", "channel_finding_id": "candidate.web.sqli.1", "category": "sqli", "objective": "Validate SQLi on /search", "validation_strategy": "sqlmap_safe_probe in manual_review"},
+                {"id": "work_order:2", "channel_finding_id": "candidate.web.xss.1", "category": "xss", "objective": "Validate XSS on /comment", "validation_strategy": "curl_http_probe reflection check then nuclei_safe_templates"},
             ],
         },
         message={"role": "assistant", "content": "{}"},

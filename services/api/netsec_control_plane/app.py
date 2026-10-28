@@ -15157,6 +15157,7 @@ def _materialize_host_stage_runtime_tasks(
         )
         target_metadata = {
             "host_stage_run_agent": True,
+            "host_stage_materialization_sync": True,
             "execution_owner": "agent_worker",
             "host_stage_node": current_node,
             "requires_explicit_host_runtime_start": _host_stage_requires_explicit_runtime_start(state.state),
@@ -15229,6 +15230,7 @@ def _materialize_host_stage_runtime_tasks(
             ):
                 target_status = "ready"
             synced_metadata = {
+                "host_stage_materialization_sync": True,
                 "graph_released": target_status == "ready",
                 "requires_explicit_host_runtime_start": bool(
                     spec.metadata.get("requires_explicit_host_runtime_start")

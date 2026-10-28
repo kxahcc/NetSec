@@ -167,6 +167,14 @@ def test_final_contract_segments_cannot_execute_tools() -> None:
     runtime.task = {"metadata": {"tool_budget_exhausted_force_final": True}}
     assert runtime._final_contract_tool_forbidden() is True
 
+    runtime.task = {
+        "metadata": {
+            "tool_budget_exhausted_force_final": True,
+            "contract_repair_allow_tools": True,
+        }
+    }
+    assert runtime._final_contract_tool_forbidden() is True
+
 
     runtime.task = {
         "metadata": {
