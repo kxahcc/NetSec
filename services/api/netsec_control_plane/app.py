@@ -22595,6 +22595,10 @@ def create_app(
                 name="control-plane-cold-start-warm",
                 daemon=True,
             ).start()
+            # Let the warm-up claim its first cache build before the port starts
+            # accepting requests.  Without this scheduling window the first live
+            # request can win the single-flight build and still pay the cold cost.
+            time.sleep(0.1)
         try:
             yield
         finally:
