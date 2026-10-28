@@ -101,10 +101,20 @@ def register_knowledge_routes(
     knowledge_catalog_view_cache: Any,
 ) -> None:
     @app.get("/knowledge/sources", response_model=KnowledgeSourceListResponse)
-    def list_knowledge_sources(include_non_production: bool = False, include_expired: bool = False) -> KnowledgeSourceListResponse:
+    def list_knowledge_sources(
+        request: Request,
+        include_non_production: bool = False,
+        include_expired: bool = False,
+    ) -> KnowledgeSourceListResponse:
+        owner, _is_admin = _tenant_owner_from_request(request)
         statuses = tuple(KnowledgeStatus) if include_non_production else (KnowledgeStatus.ACTIVE,)
+        entries = active_knowledge_catalog_store.list_catalog(
+            statuses=statuses,
+            include_expired=include_expired,
+            owner=owner,
+        )
         return KnowledgeSourceListResponse(
-            sources=active_knowledge_registry.list_sources(statuses=statuses, include_expired=include_expired)
+            sources=tuple(entry.source for entry in entries)
         )
     @app.get("/knowledge/catalog", response_model=KnowledgeCatalogResponse)
     def list_knowledge_catalog(
