@@ -13,9 +13,13 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane.operator_intake import (  # noqa: E402
     OperatorIntakeAmendRequest,
+    OperatorIntakeRequest,
     _execution_steps_for_start_phase,
+    _normalized_goal,
+    build_operator_intake_plan,
     plan_operator_intake_amendment,
 )
+from netsec_control_plane.runner_helpers import l2_required_categories  # noqa: E402
 from netsec_agent_framework.intake_router import _deterministic_route  # noqa: E402
 from netsec_control_plane.store import InMemoryControlPlaneStore  # noqa: E402
 from netsec_control_plane.engagements import EngagementCreateRequest  # noqa: E402
@@ -60,6 +64,36 @@ def test_explicit_direct_host_instruction_beats_negated_web_surface_words() -> N
     assert route.recommended_start_phase == "host_pentest_direct_review"
     assert route.recommended_agent_role == "host_pentest"
     assert "explicit_direct_host_terms" in route.route_factors
+
+
+def test_intake_message_becomes_scope_objective_for_direct_host() -> None:
+    message = "对 127.0.0.1:9100 直接进入 Host 深测，只验证 CSRF，不测试其他漏洞类别。"
+
+    plan = build_operator_intake_plan(
+        OperatorIntakeRequest(
+            message=message,
+            response_language="zh-CN",
+        )
+    )
+
+    assert plan.start_phase == "host_pentest_direct_review"
+    assert plan.engagement_request.objectives == _normalized_goal(message)
+    assert l2_required_categories(plan.engagement_request.objectives) == {"csrf"}
+
+
+def test_explicit_objective_takes_precedence_over_message_goal() -> None:
+    plan = build_operator_intake_plan(
+        OperatorIntakeRequest(
+            message="对 127.0.0.1:9100 直接进入 Host 深测。",
+            objectives="Only validate CSRF. Do not test other vulnerability classes.",
+            response_language="en-US",
+        )
+    )
+
+    assert plan.engagement_request.objectives == (
+        "Only validate CSRF. Do not test other vulnerability classes."
+    )
+    assert l2_required_categories(plan.engagement_request.objectives) == {"csrf"}
 
 
 def test_amendment_detects_new_scope_and_requires_confirmation() -> None:

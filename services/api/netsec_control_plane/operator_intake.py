@@ -338,7 +338,7 @@ def build_operator_intake_plan(
         asns=asns,
         risk_mode=risk_mode,
         quotas=quotas,
-        objectives=request.objectives,
+        objectives=_operator_objectives(request, intake_route),
         lab_profile_ref=request.lab_profile_ref,
         lab_profile_content=request.lab_profile_content,
     )
@@ -1476,6 +1476,23 @@ def _new_engagement_id() -> str:
 
 def _normalized_goal(message: str) -> str:
     return " ".join(message.split())
+
+
+def _operator_objectives(request: OperatorIntakeRequest, intake_route: AgentIntakeRoute) -> str:
+    """Return the durable objective for an intake-created engagement.
+
+    The Web composer sends the operator's natural-language request in
+    ``message`` and frequently leaves the structured ``objectives`` field
+    empty. Scope, Host state, and downstream contracts all consume the
+    structured field, so it must retain the normalized goal rather than
+    silently falling back to an unrestricted objective set.
+    """
+
+    for value in (request.objectives, intake_route.normalized_goal, request.message):
+        normalized = " ".join(value.split())
+        if normalized:
+            return normalized[:4000].rstrip()
+    return ""
 
 
 def _cache_key(message: str, role: str) -> str:
