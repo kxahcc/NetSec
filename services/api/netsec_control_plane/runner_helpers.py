@@ -1044,11 +1044,13 @@ JUDGE_ECHO_RULE = (
 JUDGE_ACCEPTANCE_POLICY = (
     "input_evidence_records are the platform's Tool Runtime EvidenceReference records. "
     "After you open the cited artifact or envelope, an intact record with a target binding "
-    "is sufficient evidence identity for an observation-level acceptance. Use accepted only when "
-    "the opened bytes support the row and self_review rules out the counter-hypothesis; use "
-    "needs_evidence when bytes were not opened, the record is unresolved, the counter-hypothesis "
-    "remains open, or the claim exceeds the observed level. Do not write needs_evidence merely "
-    "because the evidence id was supplied by the platform."
+    "is sufficient evidence identity for an observation-level acceptance. Use accepted for an "
+    "observation/context row when the opened bytes support it. For a vulnerability, access, "
+    "control, or impact claim, use accepted only when the opened bytes support the row and "
+    "self_review rules out the counter-hypothesis; use needs_evidence when bytes were not "
+    "opened, the record is unresolved, the counter-hypothesis remains open, or the claim exceeds "
+    "the observed level. Do not write needs_evidence merely because the evidence id was supplied "
+    "by the platform."
 )
 
 
@@ -1613,10 +1615,12 @@ def _node_output_contract_node_variant(
                 "resource_read(netsec://tool-result-envelope/<id>) or its artifact URI first: a judgement "
                 "citing evidence this task never opened is downgraded to needs_evidence and re-asked, "
                 "because a verdict about unread bytes is not a verdict."
-                "  Every row you accept must also carry self_review: name the counter-hypothesis that would "
-                "explain the same bytes another way and say whether you ruled it out.  An acceptance without "
-                "a ruled-out counter-hypothesis is downgraded to needs_evidence -- the platform asks again "
-                "rather than accepting it."
+                "  Every vulnerability, access, control, or impact row you accept must also carry "
+                "self_review: name the counter-hypothesis that would explain the same bytes another "
+                "way and say whether you ruled it out.  An observation/context row does not need this "
+                "review, but it still needs opened, target-bound evidence.  A proof acceptance without "
+                "a ruled-out counter-hypothesis is downgraded to needs_evidence -- the platform asks "
+                "again rather than accepting it."
             ),
             "count_boundary": (
                 "judgement_counts must count the evidence_judgements and channel_verdicts rows "

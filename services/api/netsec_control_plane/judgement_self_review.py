@@ -38,6 +38,18 @@ _ACCEPTED_STATUSES = frozenset(
     {"accepted", "supported", "valid", "completed", "verified", "proven", "confirmed"}
 )
 _TRUTHY = frozenset({"true", "yes", "1", "ruled_out", "excluded", "excluded_all"})
+_OBSERVATION_SHAPES = frozenset(
+    {
+        "surface_observation",
+        "service_observation",
+        "technology_context",
+        "auth_surface",
+        "unauthenticated_reachable",
+        "response_bound",
+        "version_association",
+    }
+)
+_OBSERVATION_KINDS = frozenset({"observation", "context"})
 
 
 def _review(row: Mapping[str, Any]) -> Mapping[str, Any] | None:
@@ -72,6 +84,24 @@ def _row_label(row: Mapping[str, Any]) -> str:
     return ""
 
 
+def _is_observation_row(row: Mapping[str, Any]) -> bool:
+    """Whether this accepted row is an observation rather than a proof claim.
+
+    Requiring a counter-hypothesis for a reachability or fingerprint fact turns
+    normal context collection into a contract retry. Vulnerability, access,
+    control, and impact claims keep the strict review; observations do not.
+    """
+
+    shape = str(row.get("shape") or row.get("evidence_shape") or "").strip().lower()
+    if shape in _OBSERVATION_SHAPES:
+        return True
+    kind = str(row.get("claim_kind") or row.get("object_kind") or "").strip().lower()
+    if kind in _OBSERVATION_KINDS:
+        return True
+    level = str(row.get("level") or row.get("evidence_level") or "").strip().lower()
+    return level in _OBSERVATION_KINDS
+
+
 def apply_self_review_gate(
     judgements: Iterable[Mapping[str, Any]],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -86,6 +116,7 @@ def apply_self_review_gate(
     report: dict[str, Any] = {
         "checked": 0,
         "reviewed": 0,
+        "observation_rows": 0,
         SELF_REVIEW_MISSING: 0,
         COUNTER_HYPOTHESIS_UNRESOLVED: 0,
         "rows_without_review": [],
@@ -96,6 +127,10 @@ def apply_self_review_gate(
         status = str(item.get("status") or item.get("decision") or "").strip().lower()
         if status not in _ACCEPTED_STATUSES:
             # Never promote: anything the model did not accept passes through.
+            gated.append(item)
+            continue
+        if _is_observation_row(item):
+            report["observation_rows"] += 1
             gated.append(item)
             continue
         report["checked"] += 1
@@ -161,6 +196,7 @@ def merge_self_review_reports(*reports: Mapping[str, Any]) -> dict[str, Any]:
     merged: dict[str, Any] = {
         "checked": 0,
         "reviewed": 0,
+        "observation_rows": 0,
         SELF_REVIEW_MISSING: 0,
         COUNTER_HYPOTHESIS_UNRESOLVED: 0,
         "rows_without_review": [],
@@ -169,7 +205,13 @@ def merge_self_review_reports(*reports: Mapping[str, Any]) -> dict[str, Any]:
     for report in reports:
         if not isinstance(report, Mapping):
             continue
-        for key in ("checked", "reviewed", SELF_REVIEW_MISSING, COUNTER_HYPOTHESIS_UNRESOLVED):
+        for key in (
+            "checked",
+            "reviewed",
+            "observation_rows",
+            SELF_REVIEW_MISSING,
+            COUNTER_HYPOTHESIS_UNRESOLVED,
+        ):
             merged[key] += int(report.get(key) or 0)
         for key in ("rows_without_review", "rows_unresolved"):
             merged[key].extend(str(item) for item in (report.get(key) or ()))

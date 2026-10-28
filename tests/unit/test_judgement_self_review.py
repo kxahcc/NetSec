@@ -127,6 +127,33 @@ def test_the_verdict_vocabulary_is_honoured() -> None:
     assert report[SELF_REVIEW_MISSING] == 2
 
 
+def test_observation_rows_do_not_require_a_counter_hypothesis() -> None:
+    rows, report = apply_self_review_gate(
+        [
+            _accepted(
+                channel_id="service-reachability",
+                shape="unauthenticated_reachable",
+                status="confirmed",
+            ),
+            _accepted(
+                channel_id="technology-version",
+                evidence_shape="version_association",
+                status="confirmed",
+            ),
+            _accepted(channel_id="sqli-proof", status="confirmed"),
+        ]
+    )
+
+    assert [row["status"] for row in rows] == [
+        "confirmed",
+        "confirmed",
+        "needs_evidence",
+    ]
+    assert report["observation_rows"] == 2
+    assert report["checked"] == 1
+    assert report["rows_without_review"] == ["sqli-proof"]
+
+
 # --- the requirement has to be visible, and the re-ask actionable -------------
 
 
@@ -146,6 +173,7 @@ def test_the_judge_contract_asks_for_the_counter_hypothesis() -> None:
     host = _contract("host_evidence_judge")
     assert "self_review" in host["accepted_shapes"]["evidence_judgements"][0]
     assert "counter-hypothesis" in str(host.get("judgement_boundary") or "")
+    assert "observation/context row does not need" in str(host.get("judgement_boundary") or "")
 
     stage1 = _contract("evidence_judge", worker_kind="evidence_judge")
     assert "self_review" in stage1["accepted_shapes"]["evidence_judgements"][0]
