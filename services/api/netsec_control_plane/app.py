@@ -24112,16 +24112,14 @@ def create_app(
             # build on its first request.
             try:
                 records = active_store.list_engagements()
-                groups = engagement_fanout_map(
-                    lambda record: _visible_mission_list(record.engagement_id, runtime=runtime),
-                    records,
-                )
-                missions = tuple(
-                    mission for group in groups for mission in group
-                )
-                missions_view_cache.set(
-                    "missions:system",
-                    MissionListResponse(
+
+                def _build_mission_view() -> MissionListResponse:
+                    groups = engagement_fanout_map(
+                        lambda record: _visible_mission_list(record.engagement_id, runtime=runtime),
+                        records,
+                    )
+                    missions = tuple(mission for group in groups for mission in group)
+                    return MissionListResponse(
                         missions=tuple(
                             sorted(
                                 missions,
@@ -24129,8 +24127,9 @@ def create_app(
                                 reverse=True,
                             )
                         )
-                    ),
-                )
+                    )
+
+                missions_view_cache.serve("missions:system", _build_mission_view)
             except Exception:  # noqa: BLE001 - warm-up must never be fatal
                 pass
             status_warmer = getattr(app.state, "system_status_warm", None)

@@ -2455,7 +2455,15 @@ class _AppScopedViewCache:
     the same store/model stack it was built from.
     """
 
-    __slots__ = ("_max_age_seconds", "_single", "_keyed", "_lock", "_refresh_lock", "_refreshing")
+    __slots__ = (
+        "_max_age_seconds",
+        "_single",
+        "_keyed",
+        "_lock",
+        "_refresh_lock",
+        "_refreshing",
+        "_build_events",
+    )
 
     def __init__(self, max_age_seconds: float) -> None:
         self._max_age_seconds = max_age_seconds
@@ -2464,6 +2472,7 @@ class _AppScopedViewCache:
         self._lock = threading.Lock()
         self._refresh_lock = threading.Lock()
         self._refreshing: set[str] = set()
+        self._build_events: dict[str, threading.Event] = {}
 
     def get_single(self, version: int) -> Any | None:
         with self._lock:
@@ -2508,19 +2517,48 @@ class _AppScopedViewCache:
         """Return the cached view; refresh it behind the request when it has gone stale.
 
         A stale view is served immediately and one background refresh is started for that key.
-        The first-ever call (nothing cached) still builds in-request, because there is nothing
-        to serve.
+        The first-ever build is single-flight: startup warm-up and a live request share one
+        build instead of each replaying the same expensive projection.
         """
-
         value, fresh = self.get_with_freshness(key)
-        if value is not None and fresh:
-            return value
         if value is not None:
+            if fresh:
+                return value
             self._refresh_in_background(key, build)
             return value
-        built = build()
-        self.set(key, built)
-        return built
+
+        owns_build = False
+        with self._refresh_lock:
+            value, fresh = self.get_with_freshness(key)
+            if value is not None:
+                owns_build = False
+                build_event = None
+            else:
+                build_event = self._build_events.get(key)
+                if build_event is None:
+                    build_event = threading.Event()
+                    self._build_events[key] = build_event
+                    owns_build = True
+        if value is not None:
+            if fresh:
+                return value
+            self._refresh_in_background(key, build)
+            return value
+        if not owns_build:
+            build_event.wait()
+            value, _fresh = self.get_with_freshness(key)
+            if value is not None:
+                return value
+
+        try:
+            built = build()
+            self.set(key, built)
+            return built
+        finally:
+            with self._refresh_lock:
+                if self._build_events.get(key) is build_event:
+                    self._build_events.pop(key, None)
+            build_event.set()
 
     def _refresh_in_background(self, key: str, build: Any) -> None:
         with self._refresh_lock:
