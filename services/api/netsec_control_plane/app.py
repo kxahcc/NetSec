@@ -21335,7 +21335,17 @@ def _apply_worker_report(
     task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
     if task is None:
         raise ContractViolation(f"unknown agent runtime task {task_id}")
+    rejection_reason = ""
     if task.status == "cancelled":
+        rejection_reason = "task_cancelled"
+    elif task.host_run_id:
+        try:
+            host_run = runtime.active_store.get_host_run(engagement_id, task.host_run_id)
+            if str(getattr(host_run, "status", "") or "") == "cancelled":
+                rejection_reason = "host_run_cancelled"
+        except Exception:  # noqa: BLE001 - an absent host-run record keeps normal task semantics.
+            pass
+    if rejection_reason:
         report_id = f"worker_report_rejected_{uuid4().hex}"
         rejected_event = runtime.active_store.append_event(
             engagement_id,
@@ -21348,7 +21358,7 @@ def _apply_worker_report(
                 "task_id": task_id,
                 "task_status": task.status,
                 "reported_status": request.status,
-                "reason": "task_cancelled",
+                "reason": rejection_reason,
                 "summary": request.summary,
             },
         )
