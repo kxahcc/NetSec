@@ -354,12 +354,18 @@ def test_provider_report_writer_uses_model_output_and_records_usage() -> None:
     assert provider.calls[0]["tools"] is None
     assert provider.calls[0]["temperature"] == 0.1
     assert provider.calls[0]["messages"][0]["role"] == "system"
-    assert writer.calls == [
-        {
-            "status": "completed",
-            "usage": {"prompt_tokens": 100, "completion_tokens": 20},
-        }
-    ]
+    assert len(writer.calls) == 1
+    assert writer.calls[0]["status"] == "completed"
+    assert writer.calls[0]["usage"] == {"prompt_tokens": 100, "completion_tokens": 20}
+    assert len(writer.calls[0]["prompt_sha256"]) == 64
+    assert writer.calls[0]["prompt_chars"] > 0
+    assert writer.calls[0]["cached_prompt_tokens"] == 0
+    assert writer.calls[0]["uncached_prompt_tokens"] == 100
+    assert writer.calls[0]["cache_hit_ratio"] == 0.0
+
+    first_hash = writer.calls[0]["prompt_sha256"]
+    writer.write_report({"status": "confirmed", "class": "csrf"})
+    assert writer.calls[1]["prompt_sha256"] == first_hash
 
 
 def test_execution_kernel_mid_model_cancellation_does_not_publish_report() -> None:
@@ -384,10 +390,9 @@ def test_execution_kernel_mid_model_cancellation_does_not_publish_report() -> No
     assert result["model_calls"] == 1
     assert result["cancellation_reason"] == "cancelled_during_model"
     assert "report" not in result
-    assert writer.calls == [
-        {
-            "status": "cancelled",
-            "usage": {"prompt_tokens": 100, "completion_tokens": 20},
-            "reason": "cancelled_during_model",
-        }
-    ]
+    assert len(writer.calls) == 1
+    assert writer.calls[0]["status"] == "cancelled"
+    assert writer.calls[0]["usage"] == {"prompt_tokens": 100, "completion_tokens": 20}
+    assert writer.calls[0]["reason"] == "cancelled_during_model"
+    assert len(writer.calls[0]["prompt_sha256"]) == 64
+    assert writer.calls[0]["prompt_chars"] > 0

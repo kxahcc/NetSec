@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Annotated, Any, Protocol, TypedDict
 
@@ -40,18 +41,25 @@ class ProviderReportWriter:
     def write_report(self, finding: dict[str, Any]) -> str:
         if self.cancellation is not None:
             self.cancellation.raise_if_cancelled()
+        messages = [
+            {"role": "system", "content": self.SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": json.dumps(
+                    {"confirmed_finding": finding},
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ),
+            },
+        ]
+        serialized_prompt = json.dumps(
+            messages,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
         result = self.provider.chat(
-            [
-                {"role": "system", "content": self.SYSTEM_PROMPT},
-                {
-                    "role": "user",
-                    "content": json.dumps(
-                        {"confirmed_finding": finding},
-                        ensure_ascii=False,
-                        sort_keys=True,
-                    ),
-                },
-            ],
+            messages,
             tools=None,
             temperature=self.temperature,
         )
@@ -64,13 +72,37 @@ class ProviderReportWriter:
                     "status": "cancelled",
                     "usage": usage,
                     "reason": self.cancellation.reason,
+                    "prompt_sha256": hashlib.sha256(
+                        serialized_prompt.encode("utf-8")
+                    ).hexdigest(),
+                    "prompt_chars": len(serialized_prompt),
                 }
             )
             raise ExecutionCancelledError(self.cancellation.reason)
         if not content:
             self.calls.append({"status": "empty_response", "usage": usage})
             raise ValueError("report_writer_returned_empty_content")
-        self.calls.append({"status": "completed", "usage": usage})
+        prompt_tokens = int(usage.get("prompt_tokens") or 0)
+        cached_tokens = int(usage.get("cached_prompt_tokens") or 0)
+        uncached_tokens = int(
+            usage.get("uncached_prompt_tokens")
+            or max(0, prompt_tokens - cached_tokens)
+        )
+        self.calls.append(
+            {
+                "status": "completed",
+                "usage": usage,
+                "prompt_sha256": hashlib.sha256(
+                    serialized_prompt.encode("utf-8")
+                ).hexdigest(),
+                "prompt_chars": len(serialized_prompt),
+                "cached_prompt_tokens": cached_tokens,
+                "uncached_prompt_tokens": uncached_tokens,
+                "cache_hit_ratio": (
+                    cached_tokens / prompt_tokens if prompt_tokens > 0 else 0.0
+                ),
+            }
+        )
         return content
 
 
