@@ -1322,6 +1322,9 @@ class _WebTrafficToolMixin:
             }
         if arguments.get("body") is not None:
             payload["body_override"] = str(arguments["body"])
+        markers = tuple(str(item) for item in (arguments.get("assert_contains") or ()) if str(item))
+        if markers:
+            payload["assert_contains"] = list(markers)
         try:
             response = self.client.post_json(
                 f"/engagements/{quote(self.config.engagement_id, safe='')}/web-traffic/replay",

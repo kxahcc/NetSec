@@ -9358,6 +9358,7 @@ def _replay_workflow_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
         "length": payload.get("response_length"),
         "headers": dict(payload.get("response_headers") or {}),
         "body": str(payload.get("response_preview") or ""),
+        "assertions": dict(payload.get("assertion_results") or {}),
     }
 def _remaining_tool_call_budget(*, used_calls: int, max_calls: int) -> int:
     if max_calls <= 0:

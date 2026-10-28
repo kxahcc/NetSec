@@ -155,6 +155,7 @@ def register_engagement_web_traffic_routes(
         response_status: int | None = None
         response_headers: dict[str, str] = {}
         response_text = ""
+        assertion_results: dict[str, bool] = {}
         try:
             with httpx.Client(timeout=request.timeout_seconds, follow_redirects=True) as client:
                 response = client.request(
@@ -173,6 +174,10 @@ def register_engagement_web_traffic_routes(
                     key: value for key, value in response.headers.items()
                 } if response.headers else {}
                 response_text = response.text[:800]
+                assertion_results = {
+                    str(marker): str(marker) in response.text
+                    for marker in request.assert_contains
+                }
         except Exception as exc:  # noqa: BLE001 - replay errors become observable results
             error = f"{type(exc).__name__}: {str(exc)[:400]}"
         duration_ms = max(0, round((time.perf_counter() - started) * 1000))
@@ -225,6 +230,7 @@ def register_engagement_web_traffic_routes(
             duration_ms=duration_ms,
             response_headers=response_headers,
             response_preview=response_text[:800],
+            assertion_results=assertion_results,
             error=error[:400],
         )
     @app.post(

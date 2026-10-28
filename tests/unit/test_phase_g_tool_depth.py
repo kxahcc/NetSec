@@ -24,7 +24,6 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _fold_chain_history,
     _fold_tool_message,
     _initial_messages,
-    _tool_catalog_schema_fingerprint,
     _tool_schema_fingerprint,
 )
 from netsec_control_plane.context_planner import _tool_preflight  # noqa: E402
@@ -429,6 +428,10 @@ class _FakeWorkflowClient:
                 "response_length": 10 if modified else 100,
                 "response_headers": {"Server": "nginx"},
                 "response_preview": "blocked" if modified else "baseline body",
+                "assertion_results": {
+                    str(marker): True
+                    for marker in payload.get("assert_contains") or ()
+                },
                 "error": "",
             }
         if path.endswith("/evidence-diff:compare"):
@@ -579,6 +582,44 @@ def test_one_shot_state_change_requests_are_blocked(tmp_path) -> None:
         "curl_http_probe",
         {"url": "http://target.test/page", "reason": "read response"},
     )
+
+
+def test_state_change_workflow_preserves_server_side_assertions(tmp_path) -> None:
+    config_path = _write_minimal_config(tmp_path)
+    runtime = _TaskToolRuntime(
+        client=_FakeWorkflowClient(),  # type: ignore[arg-type]
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng-state-change-assertions",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+        ),
+        task={"task_id": "t1", "metadata": {}},
+        envelope={"risk_mode": "safe_mode", "target": {}},
+    )
+
+    result = runtime._call_http_state_change_workflow(
+        {
+            "change": {
+                "url": "http://target.test/change",
+                "assert_contains": ["Password Changed"],
+            },
+            "rollback": {
+                "url": "http://target.test/restore",
+                "assert_contains": ["Password Changed"],
+            },
+            "readback": {
+                "url": "http://target.test/state",
+                "assert_contains": ["password_new"],
+            },
+        }
+    )
+
+    assert result.output.status == "success"
+    payload = json.loads(result.output.stdout)
+    assert payload["change"]["assertions"] == {"Password Changed": True}
+    assert payload["rollback"]["assertions"] == {"Password Changed": True}
+    assert payload["readback"]["assertions"] == {"password_new": True}
 
 
 def test_g42_poc_sandbox_run_isolates_runs_and_cleans_up(tmp_path, monkeypatch) -> None:

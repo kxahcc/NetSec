@@ -81,6 +81,7 @@ class ReplayRequest(BaseModel):
     headers_override: dict[str, str] = Field(default_factory=dict)
     query_params_override: dict[str, list[str]] = Field(default_factory=dict)
     body_override: str | None = None
+    assert_contains: tuple[str, ...] = Field(default_factory=tuple)
     timeout_seconds: int = Field(default=15, ge=1, le=60)
 
 
@@ -96,6 +97,7 @@ class ReplayResponse(BaseModel):
     duration_ms: int = 0
     response_headers: dict[str, str] = Field(default_factory=dict)
     response_preview: str = Field(default="", max_length=MAX_RESPONSE_PREVIEW_CHARS)
+    assertion_results: dict[str, bool] = Field(default_factory=dict)
     error: str = ""
 
 

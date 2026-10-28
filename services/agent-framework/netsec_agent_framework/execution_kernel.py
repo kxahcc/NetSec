@@ -302,8 +302,12 @@ def _state_change_evidence(result: ToolGatewayResult) -> dict[str, Any]:
         request = result.request_arguments.get(stage_name) or {}
         markers = request.get("assert_contains") or []
         body = str(stage.get("body") or stage.get("response_preview") or "")
+        assertions = stage.get("assertions")
         if not markers:
             missing.append(f"{stage_name}_assertion")
+        elif isinstance(assertions, dict):
+            if not all(assertions.get(str(marker)) is True for marker in markers):
+                missing.append(f"{stage_name}_body_marker")
         elif not all(str(marker) in body for marker in markers):
             missing.append(f"{stage_name}_body_marker")
     if result.status != "success":
