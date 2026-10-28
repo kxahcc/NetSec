@@ -5247,7 +5247,7 @@ class _TaskToolRuntime(
                 }
         path = f"/engagements/{quote(self.config.engagement_id, safe='')}/resources:read"
         try:
-            return self.client.post_json(
+            response = self.client.post_json(
                 path,
                 {
                     "actor_id": self.config.actor_id,
@@ -5264,6 +5264,7 @@ class _TaskToolRuntime(
                     "reason": str(arguments.get("reason") or "Agent worker resource_read"),
                 },
             )
+            return _unwrap_nested_resource_read(response)
         except Exception as exc:  # noqa: BLE001 - fall back to local resource loader.
             self.session.record_event(
                 "agent_worker_control_plane_resource_read_failed",
@@ -5455,6 +5456,49 @@ def _browser_session_cookie_for_target(
         return "", ""
     _created_at, session_id, cookie_header = max(candidates)
     return cookie_header, session_id
+
+
+def _unwrap_nested_resource_read(response: dict[str, Any]) -> dict[str, Any]:
+    """Unwrap resource-read artifacts that contain another resource read.
+
+    A prior ``resource_read`` result is persisted as JSON. Reading that artifact
+    again used to return the JSON wrapper as text, prompting the model to read
+    the newly persisted wrapper and repeat until the node budget was gone. Keep
+    the audit URI, but return the inner resource text so one read reaches the
+    original bytes.
+    """
+
+    text = response.get("text")
+    if not isinstance(text, str):
+        return response
+    unwrapped_uri = ""
+    for _ in range(5):
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            break
+        if not isinstance(parsed, dict) or parsed.get("type") != "resource_read_result":
+            break
+        resource = parsed.get("resource")
+        if not isinstance(resource, dict):
+            break
+        inner_text = resource.get("text")
+        if not isinstance(inner_text, str):
+            break
+        unwrapped_uri = str(resource.get("uri") or unwrapped_uri)
+        text = inner_text
+    if text == response.get("text"):
+        return response
+    updated = {
+        **response,
+        "text": text,
+        "unwrapped_resource_read_result": True,
+        "byte_count": len(text.encode("utf-8")),
+        "line_count": len(text.splitlines()),
+    }
+    if unwrapped_uri:
+        updated["unwrapped_uri"] = unwrapped_uri
+    return updated
 
 
 def _rewrite_tool_call_arguments(

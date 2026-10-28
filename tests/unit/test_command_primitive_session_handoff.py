@@ -19,6 +19,7 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _coverage_subagent_finish_payload,
     _recovery_claim_turn_cap,
     _TaskToolRuntime,
+    _unwrap_nested_resource_read,
 )
 from netsec_control_plane.runner_tool_mixins import _BrowserSessionToolMixin  # noqa: E402
 
@@ -345,6 +346,28 @@ def test_recorded_session_is_attached_to_http_tools_without_cookie_exposure() ->
     assert session_id == "browser-session-1"
     assert arguments["cookie"] == "PHPSESSID=session-value; security=low"
     assert "session-value" in updated_call["function"]["arguments"]
+
+
+def test_nested_resource_read_artifacts_unwrap_to_original_text() -> None:
+    inner = {
+        "type": "resource_read_result",
+        "resource": {
+            "uri": "artifacts/runs/run-1/evidence/original.stdout.txt",
+            "text": "HTTP/1.1 200 OK\n\n<title>DVWA</title>",
+        },
+    }
+    outer_text = json.dumps(inner, ensure_ascii=False)
+    response = {
+        "status": "ok",
+        "uri": "artifacts/runs/run-1/evidence/resource_read.stdout.json",
+        "text": outer_text,
+    }
+
+    unwrapped = _unwrap_nested_resource_read(response)
+
+    assert unwrapped["text"] == "HTTP/1.1 200 OK\n\n<title>DVWA</title>"
+    assert unwrapped["unwrapped_resource_read_result"] is True
+    assert unwrapped["unwrapped_uri"] == "artifacts/runs/run-1/evidence/original.stdout.txt"
 
 
 def test_recorded_session_is_attached_to_browser_verify() -> None:
