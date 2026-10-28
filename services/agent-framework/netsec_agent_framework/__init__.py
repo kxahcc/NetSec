@@ -84,6 +84,21 @@ from .intake_router import (
     LLMIntakeRouter,
     route_operator_intake,
 )
+from .execution_kernel import (
+    CancellableToolGateway,
+    ExecutionCancellation,
+    ExecutionCancelledError,
+    ExecutionKernelState,
+    ReportWriter,
+    ToolGateway,
+    ToolGatewayResult,
+    ProviderReportWriter,
+    ToolRuntimeCallableGateway,
+    build_provider_report_writer,
+    compile_execution_kernel,
+    default_csrf_state_change_arguments,
+    normalize_tool_runtime_result,
+)
 
 __all__ = [
     "AgentFrameworkComponent",
@@ -116,6 +131,16 @@ __all__ = [
     "AgentIntakeDecisionEnvelope",
     "AgentIntakeTargetHint",
     "LLMIntakeRouter",
+    "CancellableToolGateway",
+    "ExecutionCancellation",
+    "ExecutionCancelledError",
+    "ExecutionKernelState",
+    "ReportWriter",
+    "ToolGateway",
+    "ToolGatewayResult",
+    "ProviderReportWriter",
+    "ToolRuntimeCallableGateway",
+    "build_provider_report_writer",
     "HostPentestLangGraphState",
     "HostPentestStageState",
     "AgentFrameworkCheckpointPolicy",
@@ -151,5 +176,8 @@ __all__ = [
     "model_route_options",
     "langgraph_state_to_global_state",
     "run_netsec_v2_graph",
+    "compile_execution_kernel",
+    "default_csrf_state_change_arguments",
+    "normalize_tool_runtime_result",
     "durable_checkpointer",
 ]
