@@ -17739,6 +17739,7 @@ def _evaluate_host_stage_node(
                 engagement_id=engagement_id,
                 host_run=host_run,
                 actor_id=actor_id,
+                session_store=runtime.active_browser_session_store,
             )
         except Exception:  # noqa: BLE001 - session bootstrap is best-effort
             pass

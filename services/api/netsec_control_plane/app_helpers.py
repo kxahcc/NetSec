@@ -8122,39 +8122,68 @@ def bootstrap_host_session(
     engagement_id: str,
     host_run: Any,
     actor_id: str,
+    session_store: Any,
 ) -> str:
-    """Deterministically log in with the lab default credentials and persist a
-    cookie jar so validation nodes can reach authenticated module channels."""
-    import http.cookiejar
-    from .capability_probe_executor import _login, _write_netscape_jar
+    """Bootstrap a reusable browser session from selected lab credentials.
 
-    base_url = str(getattr(getattr(getattr(host_run, "handoff", None), "target", None), "url", "") or "")
+    The Agent's HTTP, scanner, and browser adapters consume the durable browser
+    session store.  A private cookie-jar file would be invisible to them, so the
+    bootstrap must use the same login service that records successful sessions
+    there.
+    """
+
+    from .web_login_service import run_form_login
+
+    target = getattr(getattr(host_run, "handoff", None), "target", None)
+    base_url = str(getattr(target, "url", "") or "")
+    if not base_url:
+        host = str(getattr(target, "host", "") or getattr(target, "ip", "") or "")
+        port = getattr(target, "port", None)
+        service = str(getattr(target, "service", "") or "").lower()
+        scheme = "https" if "https" in service else "http"
+        if host and port:
+            base_url = f"{scheme}://{host}:{int(port)}"
     if not base_url:
         return ""
-    credentials = list(_lab_default_credentials(_host_lab_profile_ref(host_run)))
+    credentials = [
+        {
+            "username": username,
+            "password": password,
+            "why": "credential from the operator-selected lab profile",
+        }
+        for username, password in _lab_default_credentials(_host_lab_profile_ref(host_run))
+    ]
     if not credentials:
         return ""
-    jar = http.cookiejar.CookieJar()
     try:
-        authed = _login(base_url, credentials[0][0], credentials[0][1], jar)
+        reading = run_form_login(
+            store=store,
+            engagement_id=engagement_id,
+            target=base_url,
+            credentials=credentials,
+            actor_id=actor_id,
+            reason="bootstrap host session from selected lab profile",
+            session_store=session_store,
+        )
     except Exception:  # noqa: BLE001 - best-effort session bootstrap
         return ""
-    if not authed:
+    if str(reading.get("outcome") or "") != "established":
         return ""
-    jar_path = "/tmp/netsec_authed_session.txt"
-    _write_netscape_jar(jar, jar_path)
+    session_id = str(reading.get("session_id") or "")
+    if not session_id:
+        return ""
     store.append_event(
         engagement_id,
         event_type="agent_runtime.session_bootstrapped",
         actor=actor_id,
         run_id=str(getattr(host_run, "run_id", "") or ""),
         payload={
-            "cookie_jar_path": jar_path,
+            "session_id": session_id,
             "base_url": base_url,
             "source": "lab_default_credentials",
         },
     )
-    return jar_path
+    return session_id
 
 def _distillable_confirmed_findings(events: tuple[AgentEvent, ...]) -> list[dict[str, Any]]:
     """The run's confirmed findings, in the shape the distiller reads.
