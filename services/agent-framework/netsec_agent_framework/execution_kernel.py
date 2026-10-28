@@ -251,23 +251,27 @@ def default_csrf_state_change_arguments(
     headers: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     base_headers = dict(headers or {})
-    post_headers = {
-        **base_headers,
-        "Content-Type": "application/x-www-form-urlencoded",
-    }
     return {
         "change": {
-            "method": "POST",
+            "method": "GET",
             "url": f"{target.rstrip('/')}/vulnerabilities/csrf/",
-            "headers": post_headers,
-            "body": "password_new=kernel-spike&password_conf=kernel-spike&Change=Change",
+            "headers": base_headers,
+            "query_params": {
+                "password_new": ["kernel-spike"],
+                "password_conf": ["kernel-spike"],
+                "Change": ["Change"],
+            },
             "assert_contains": ["Password Changed"],
         },
         "rollback": {
-            "method": "POST",
+            "method": "GET",
             "url": f"{target.rstrip('/')}/vulnerabilities/csrf/",
-            "headers": post_headers,
-            "body": "password_new=password&password_conf=password&Change=Change",
+            "headers": base_headers,
+            "query_params": {
+                "password_new": ["password"],
+                "password_conf": ["password"],
+                "Change": ["Change"],
+            },
             "assert_contains": ["Password Changed"],
         },
         "readback": {

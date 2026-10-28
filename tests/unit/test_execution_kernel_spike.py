@@ -19,6 +19,7 @@ from netsec_agent_framework.execution_kernel import (  # noqa: E402
     ToolGatewayResult,
     ToolRuntimeCallableGateway,
     compile_execution_kernel,
+    default_csrf_state_change_arguments,
     normalize_tool_runtime_result,
 )
 
@@ -172,6 +173,25 @@ def test_execution_kernel_requires_artifacts_and_evidence_refs() -> None:
     assert set(result["finding"]["missing"]) == {"rollback", "readback", "target_bound_evidence_ref"}
     assert "report" not in result
     assert writer.calls == []
+
+
+def test_default_csrf_arguments_use_the_get_state_change_form() -> None:
+    arguments = default_csrf_state_change_arguments(
+        "http://127.0.0.1:9100",
+        headers={"Cookie": "PHPSESSID=session; security=low"},
+    )
+
+    assert arguments["change"]["method"] == "GET"
+    assert arguments["rollback"]["method"] == "GET"
+    assert arguments["readback"]["method"] == "GET"
+    assert arguments["change"]["query_params"] == {
+        "password_new": ["kernel-spike"],
+        "password_conf": ["kernel-spike"],
+        "Change": ["Change"],
+    }
+    assert arguments["rollback"]["query_params"]["password_new"] == ["password"]
+    assert arguments["change"]["assert_contains"] == ["Password Changed"]
+    assert arguments["readback"]["assert_contains"] == ["password_new"]
 
 
 def test_execution_kernel_entry_cancellation_blocks_all_side_effects() -> None:
