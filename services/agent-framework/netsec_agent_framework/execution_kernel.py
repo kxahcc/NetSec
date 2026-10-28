@@ -225,6 +225,7 @@ class CancellableToolGateway:
 class ExecutionKernelState(TypedDict, total=False):
     target: str
     request_headers: dict[str, str]
+    state_change_assertions: dict[str, tuple[str, ...]]
     cancelled: bool
     cancellation_reason: str
     tool_calls: int
@@ -249,8 +250,10 @@ def default_csrf_state_change_arguments(
     target: str,
     *,
     headers: dict[str, str] | None = None,
+    assertions: dict[str, tuple[str, ...]] | None = None,
 ) -> dict[str, Any]:
     base_headers = dict(headers or {})
+    assertions = assertions or {}
     return {
         "change": {
             "method": "GET",
@@ -261,7 +264,7 @@ def default_csrf_state_change_arguments(
                 "password_conf": ["kernel-spike"],
                 "Change": ["Change"],
             },
-            "assert_contains": ["Password Changed"],
+            "assert_contains": list(assertions.get("change") or ()),
         },
         "rollback": {
             "method": "GET",
@@ -272,13 +275,13 @@ def default_csrf_state_change_arguments(
                 "password_conf": ["password"],
                 "Change": ["Change"],
             },
-            "assert_contains": ["Password Changed"],
+            "assert_contains": list(assertions.get("rollback") or ()),
         },
         "readback": {
             "method": "GET",
             "url": f"{target.rstrip('/')}/vulnerabilities/csrf/",
             "headers": base_headers,
-            "assert_contains": ["password_new"],
+            "assert_contains": list(assertions.get("readback") or ()),
         },
     }
 
@@ -377,6 +380,7 @@ def compile_execution_kernel(
         arguments = default_csrf_state_change_arguments(
             state.get("target", ""),
             headers=state.get("request_headers") or {},
+            assertions=state.get("state_change_assertions") or {},
         )
         result = gateway.execute("http_state_change_workflow", arguments)
         if cancellation.cancelled or result.status == "cancelled":

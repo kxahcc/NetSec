@@ -122,7 +122,17 @@ def test_execution_kernel_confirms_csrf_with_workflow_evidence() -> None:
     )
     config = {"configurable": {"thread_id": "csrf-kernel-spike"}}
 
-    result = graph.invoke({"target": "http://127.0.0.1:9100"}, config=config)
+    result = graph.invoke(
+        {
+            "target": "http://127.0.0.1:9100",
+            "state_change_assertions": {
+                "change": ("Password Changed",),
+                "rollback": ("Password Changed",),
+                "readback": ("password_new",),
+            },
+        },
+        config=config,
+    )
 
     assert result["finding"]["status"] == "confirmed"
     assert result["finding"]["class"] == "csrf"
@@ -179,6 +189,11 @@ def test_default_csrf_arguments_use_the_get_state_change_form() -> None:
     arguments = default_csrf_state_change_arguments(
         "http://127.0.0.1:9100",
         headers={"Cookie": "PHPSESSID=session; security=low"},
+        assertions={
+            "change": ("Password Changed",),
+            "rollback": ("Password Changed",),
+            "readback": ("password_new",),
+        },
     )
 
     assert arguments["change"]["method"] == "GET"

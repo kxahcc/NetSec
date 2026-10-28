@@ -55,6 +55,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--model-base-url", default="https://open.bigmodel.cn/api/paas/v4")
     parser.add_argument("--model-api-path", default="/chat/completions")
     parser.add_argument("--model-auth-env", default="ZHIPUAI_API_KEY")
+    parser.add_argument("--change-marker", required=True)
+    parser.add_argument("--rollback-marker", required=True)
+    parser.add_argument("--readback-marker", required=True)
     parser.add_argument("--skip-model", action="store_true")
     return parser.parse_args()
 
@@ -224,6 +227,11 @@ def main() -> int:
         {
             "target": args.target,
             "request_headers": {"Cookie": cookie},
+            "state_change_assertions": {
+                "change": (args.change_marker,),
+                "rollback": (args.rollback_marker,),
+                "readback": (args.readback_marker,),
+            },
         }
     )
     payload = {
