@@ -835,6 +835,13 @@ def test_adapter_argument_normalization_handles_common_llm_variants(
     from agent.core import executor as executor_module
 
     monkeypatch.setattr(executor_module, "_httpx_tech_detect_model_missing", lambda: False)
+    planted_wordlist = tmp_path / "common.txt"
+    planted_wordlist.write_text("admin\nbackup\nconfig\n", encoding="utf-8")
+    monkeypatch.setattr(
+        executor_module,
+        "_FFUF_COMMON_WORDLIST_CANDIDATES",
+        (str(planted_wordlist),),
+    )
     registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
     executor = ToolExecutor(store, dry_run=True, registry=registry)
@@ -873,10 +880,13 @@ def test_adapter_argument_normalization_handles_common_llm_variants(
         assert output.status == "dry_run", output.stderr
         assert output.command[: len(expected_prefix)] == expected_prefix
         if tool_id in {"gobuster_content_discovery", "feroxbuster_content_discovery", "ffuf_content_discovery"}:
-            assert "/usr/share/wordlists/dirb/common.txt" in output.command
+            if tool_id == "ffuf_content_discovery":
+                assert str(planted_wordlist) in output.command
+            else:
+                assert "/usr/share/wordlists/dirb/common.txt" in output.command
 
 
-def test_ffuf_inline_wordlist_is_materialized_to_temp_file() -> None:
+def test_ffuf_inline_wordlist_is_materialized_to_temp_file(tmp_path: Path) -> None:
     """A model-provided inline list must not become a literal file path."""
     from agent.core.executor import _build_ffuf_content_discovery
     from agent.core.tool_registry import ToolRegistry
@@ -903,11 +913,13 @@ def test_ffuf_inline_wordlist_is_materialized_to_temp_file() -> None:
     assert Path(wordlist_path2).read_text(encoding="utf-8").splitlines() == ["admin", "config", "backup"]
 
     # a real path stays a path
+    planted_wordlist = tmp_path / "planted-wordlist.txt"
+    planted_wordlist.write_text("admin\nbackup\n", encoding="utf-8")
     command3 = _build_ffuf_content_discovery(
         tool,
-        {"url_template": "http://192.168.78.130/FUZZ", "wordlist": "/usr/share/wordlists/dirb/common.txt"},
+        {"url_template": "http://192.168.78.130/FUZZ", "wordlist": str(planted_wordlist)},
     )
-    assert command3[command3.index("-w") + 1] == "/usr/share/wordlists/dirb/common.txt"
+    assert command3[command3.index("-w") + 1] == str(planted_wordlist)
 
 
 def test_httpx_tech_detect_falls_back_offline_with_note(
