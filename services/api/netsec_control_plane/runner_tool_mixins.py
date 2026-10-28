@@ -2384,7 +2384,39 @@ class _CveToolMixin:
         )
 
 class _GovernanceToolMixin:
+    _REQUIRED_GOVERNANCE_ARGUMENTS = {
+        "action_classify": ("tool_id",),
+        "action_register": ("tool_id",),
+        "action_mark_executed": ("action_id",),
+        "action_rollback": ("action_id",),
+        "roe_check": ("tool_id",),
+    }
+
     def _call_governance_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+        required = self._REQUIRED_GOVERNANCE_ARGUMENTS.get(tool_id, ())
+        missing = tuple(
+            key
+            for key in required
+            if not str(arguments.get(key) or "").strip()
+        )
+        if missing:
+            return self._synthetic_result(
+                tool_id=tool_id,
+                status="invalid_arguments",
+                summary=(
+                    f"{tool_id} requires {', '.join(missing)}. "
+                    "Call it with the registered schema; do not substitute category or component names."
+                ),
+                stdout={
+                    "error": "missing_required_arguments",
+                    "missing": list(missing),
+                    "required": list(required),
+                    "received_keys": sorted(arguments),
+                },
+                stderr="missing_required_arguments:" + ",".join(missing),
+                command=("control-plane", "governance", tool_id),
+                request_arguments=arguments,
+            )
         engagement = quote(self.config.engagement_id, safe="")
         actor = quote(self.config.actor_id, safe="")
         try:

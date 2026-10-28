@@ -30,6 +30,29 @@ _BRANCH_NEXT_ACTIONS = {
     "fork": "forked_from_source_task",
 }
 
+#: When this control-plane process started.  A runtime lease last heartbeated
+#: before this instant cannot belong to an Agent Worker that is still alive here:
+#: the embedded workers are re-created with the process.
+_PROCESS_STARTED_AT = datetime.now(timezone.utc)
+_PROCESS_STARTED_MONOTONIC = time.monotonic()
+
+
+def _current_utc_time() -> datetime:
+    """Return a wall clock bounded by this process's monotonic elapsed time.
+
+    A host clock jump must not make every live lease look expired. Comparing
+    wall-clock elapsed time with monotonic elapsed time detects both forward and
+    backward jumps; when they disagree, use the process-local elapsed time so
+    runtime decisions stay stable until the operator restarts the service.
+    """
+
+    now = datetime.now(timezone.utc)
+    wall_elapsed = (now - _PROCESS_STARTED_AT).total_seconds()
+    monotonic_elapsed = time.monotonic() - _PROCESS_STARTED_MONOTONIC
+    if abs(wall_elapsed - monotonic_elapsed) > 60:
+        return _PROCESS_STARTED_AT + timedelta(seconds=max(0.0, monotonic_elapsed))
+    return now
+
 
 AgentRuntimeRole = Literal[
     "supervisor",
@@ -127,8 +150,8 @@ class AgentRuntimeSession(BaseModel):
     checkpoint_refs: tuple[str, ...] = Field(default_factory=tuple)
     evidence_refs: tuple[str, ...] = Field(default_factory=tuple)
     budget: dict[str, Any] = Field(default_factory=dict)
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: _current_utc_time())
+    updated_at: datetime = Field(default_factory=lambda: _current_utc_time())
 
 
 class AgentRuntimeWorkerDescriptor(BaseModel):
@@ -156,8 +179,8 @@ class AgentRuntimeTaskLease(BaseModel):
     worker_id: str
     holder_id: str
     status: Literal["active", "released", "expired"] = "active"
-    acquired_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    heartbeat_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    acquired_at: datetime = Field(default_factory=lambda: _current_utc_time())
+    heartbeat_at: datetime = Field(default_factory=lambda: _current_utc_time())
     expires_at: datetime
     heartbeat_count: int = Field(default=0, ge=0)
     release_reason: str = ""
@@ -199,8 +222,8 @@ class AgentRuntimeTask(BaseModel):
     needs_operator: bool = False
     #: What the operator is expected to do, when ``needs_operator`` is true.
     operator_action: str = ""
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: _current_utc_time())
+    updated_at: datetime = Field(default_factory=lambda: _current_utc_time())
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -231,7 +254,7 @@ class AgentRuntimeSnapshot(BaseModel):
 
     schema_version: Literal["netsec.agent_runtime_snapshot/1"] = "netsec.agent_runtime_snapshot/1"
     engagement_id: str
-    generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    generated_at: datetime = Field(default_factory=lambda: _current_utc_time())
     current_phase: str
     current_task_id: str
     sessions: tuple[AgentRuntimeSession, ...] = Field(default_factory=tuple)
@@ -516,7 +539,7 @@ def _agent_activity_reading(events: tuple[AgentEvent, ...]) -> tuple[str, str]:
             newest_model = max(newest_model, _event_epoch(event))
         elif event_type in {"agent_framework.graph_run", "agent_runtime.service_handler_executed"}:
             newest_advance = max(newest_advance, _event_epoch(event))
-    now = datetime.now(timezone.utc).timestamp()
+    now = _current_utc_time().timestamp()
     if newest_model and now - newest_model <= _ACTIVITY_RUNNING_WINDOW_SECONDS:
         return "running", "model_call_recent"
     if newest_advance and now - newest_advance <= _ACTIVITY_RUNNING_WINDOW_SECONDS:
@@ -868,7 +891,7 @@ def task_with_heartbeat(
     *,
     now: datetime | None = None,
 ) -> AgentRuntimeTask:
-    timestamp = now or datetime.now(timezone.utc)
+    timestamp = now or _current_utc_time()
     lease = task.lease
     if lease is None:
         lease = AgentRuntimeTaskLease(
@@ -914,7 +937,7 @@ def task_with_release(
     *,
     now: datetime | None = None,
 ) -> AgentRuntimeTask:
-    timestamp = now or datetime.now(timezone.utc)
+    timestamp = now or _current_utc_time()
     lease = task.lease
     if lease is not None:
         lease = lease.model_copy(
@@ -1028,6 +1051,7 @@ def task_from_retry_request(
         if request.branch_mode == "fork"
         else source_session_id
     )
+    branch_timestamp = _current_utc_time()
     return source.model_copy(
         update={
             "task_id": _task_id(request.branch_mode, source.agent_role, source.worker_kind, uuid4().hex[:10]),
@@ -1048,8 +1072,8 @@ def task_from_retry_request(
             # The branch mode is the code; the source task id stays out of the operator's copy.
             or _BRANCH_NEXT_ACTIONS[request.branch_mode],
             "blockers": (),
-            "created_at": datetime.now(timezone.utc),
-            "updated_at": datetime.now(timezone.utc),
+            "created_at": branch_timestamp,
+            "updated_at": branch_timestamp,
             "metadata": {
                 **source.metadata,
                 **request.metadata,
@@ -2583,29 +2607,6 @@ def open_tasks_for_run(
 
 
 _SETTLED_NOTES_PREFIX = "Settled automatically"
-
-#: When this control-plane process started.  A runtime lease last heartbeated
-#: before this instant cannot belong to an Agent Worker that is still alive here:
-#: the embedded workers are re-created with the process.
-_PROCESS_STARTED_AT = datetime.now(timezone.utc)
-_PROCESS_STARTED_MONOTONIC = time.monotonic()
-
-
-def _current_utc_time() -> datetime:
-    """Return a wall clock bounded by this process's monotonic elapsed time.
-
-    A host clock jump must not make every live lease look expired. Comparing
-    wall-clock elapsed time with monotonic elapsed time detects both forward and
-    backward jumps; when they disagree, use the process-local elapsed time so
-    lease decisions stay stable until the operator restarts the service.
-    """
-
-    now = datetime.now(timezone.utc)
-    wall_elapsed = (now - _PROCESS_STARTED_AT).total_seconds()
-    monotonic_elapsed = time.monotonic() - _PROCESS_STARTED_MONOTONIC
-    if abs(wall_elapsed - monotonic_elapsed) > 60:
-        return _PROCESS_STARTED_AT + timedelta(seconds=max(0.0, monotonic_elapsed))
-    return now
 #: How long a fresh process waits before judging leases against its own start, so
 #: an out-of-process Agent Worker has time to heartbeat past the boot instant.
 _WORKER_BOOT_GRACE_SECONDS = 60.0
@@ -2692,7 +2693,7 @@ def sweep_expired_task_leases(
     task_ids: tuple[str, ...] = (),
     now: datetime | None = None,
 ) -> tuple[tuple[str, ...], tuple[AgentEvent, ...]]:
-    timestamp = now or datetime.now(timezone.utc)
+    timestamp = now or _current_utc_time()
     target_ids = {task_id for task_id in task_ids if task_id.strip()}
     # A lease a previous incarnation of this process left behind.  Every embedded
     # Agent Worker is re-created with the control plane, so a lease last
@@ -3000,7 +3001,7 @@ def _session_began_at(
     if not stamps:
         stamps = [task.created_at for task in session_tasks if task.created_at]
     if not stamps:
-        return datetime.now(timezone.utc)
+        return _current_utc_time()
     return min(stamps)
 
 

@@ -19,12 +19,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contr
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
 from netsec_control_plane import agent_runtime as runtime_module  # noqa: E402
+from netsec_control_plane import agent_worker_daemon as daemon_module  # noqa: E402
 from netsec_control_plane.agent_runtime import (  # noqa: E402
     AgentRuntimeContextWindow,
+    AgentRuntimeTaskHeartbeatRequest,
     AgentRuntimeSnapshot,
     AgentRuntimeTask,
     AgentRuntimeTaskLease,
+    AgentRuntimeTaskReleaseRequest,
     sweep_expired_task_leases,
+)
+from netsec_control_plane.agent_worker_daemon import (  # noqa: E402
+    AgentWorkerDaemon,
+    AgentWorkerDaemonConfig,
 )
 
 
@@ -173,6 +180,80 @@ def test_current_utc_time_is_bounded_by_monotonic_elapsed(monkeypatch) -> None:
     now = runtime_module._current_utc_time()
 
     assert started_at <= now < started_at + timedelta(seconds=120)
+
+
+def test_heartbeat_and_release_use_the_runtime_clock(monkeypatch) -> None:
+    """Lease writes must not fall back to a jumped host wall clock."""
+
+    bounded_now = datetime(2026, 10, 28, 12, 29, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(runtime_module, "_current_utc_time", lambda: bounded_now)
+    task = _snapshot(
+        heartbeat_at=bounded_now - timedelta(seconds=90),
+    ).tasks[0]
+
+    heartbeat = runtime_module.task_with_heartbeat(
+        task,
+        AgentRuntimeTaskHeartbeatRequest(
+            lease_id=task.lease.lease_id,
+            holder_id=task.lease.holder_id,
+            actor_id="worker",
+        ),
+    )
+    released = runtime_module.task_with_release(
+        heartbeat,
+        AgentRuntimeTaskReleaseRequest(
+            lease_id=heartbeat.lease.lease_id,
+            actor_id="daemon",
+            reason="test",
+        ),
+    )
+
+    assert heartbeat.updated_at == bounded_now
+    assert heartbeat.lease.heartbeat_at == bounded_now
+    assert released.updated_at == bounded_now
+    assert released.lease.heartbeat_at == bounded_now
+
+
+def test_progress_watchdog_uses_the_runtime_clock(monkeypatch) -> None:
+    """A host clock jump must not turn a live model call into a six-hour stall."""
+
+    class Client:
+        def __init__(self) -> None:
+            self.posts: list[tuple[str, dict[str, object]]] = []
+
+        def get_json(self, path: str) -> dict[str, object]:
+            assert path.endswith("/agent-runtime?lightweight=1")
+            return {
+                "tasks": [
+                    {
+                        "task_id": "task-1",
+                        "status": "running",
+                        "updated_at": "2026-10-28T12:27:48Z",
+                        "lease": {"status": "active"},
+                    }
+                ]
+            }
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            self.posts.append((path, payload))
+            return {}
+
+    bounded_now = datetime(2026, 10, 28, 12, 29, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(daemon_module, "_current_utc_time", lambda: bounded_now)
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(control_plane_url="http://control-plane.test")
+    )
+    client = Client()
+    try:
+        daemon._release_progress_stalled_tasks(
+            client,
+            engagement_id="eng-1",
+            stale_seconds=900.0,
+        )
+    finally:
+        daemon._graph_kickoff_pool.shutdown(wait=True)
+
+    assert client.posts == []
 
 
 def test_the_boot_rule_waits_for_its_grace() -> None:

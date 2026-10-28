@@ -7,7 +7,7 @@ import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -22,6 +22,7 @@ from .agent_worker_runner import (
 )
 from .agent_runtime_config import load_agent_runtime_limits
 from .agent_interrupts import signal_agent_task_interrupt
+from .agent_runtime import _current_utc_time
 from .runner_helpers import is_persistent_run_agent
 from .worker_pool_runner import UrlLibJsonHttpClient
 
@@ -2585,7 +2586,7 @@ class AgentWorkerDaemon:
             return
         if not isinstance(snapshot, dict):
             return
-        now = datetime.now(timezone.utc)
+        now = _current_utc_time()
         for task in snapshot.get("tasks") or []:
             if not isinstance(task, dict):
                 continue

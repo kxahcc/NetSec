@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from agent.core.tool_registry import ToolRegistry  # noqa: E402
+from netsec_control_plane.runner_tool_mixins import _GovernanceToolMixin  # noqa: E402
 from netsec_control_plane.roe import (  # noqa: E402
     RoECreateRequest,
     RoEStore,
@@ -123,3 +124,26 @@ def test_governance_tools_registered_in_registry() -> None:
         tool = registry.get(tool_id)
         assert tool is not None, tool_id
         assert tool.input_schema is not None, tool_id
+
+
+def test_governance_tool_rejects_schema_mismatch_as_a_repairable_observation() -> None:
+    class Runner(_GovernanceToolMixin):
+        def __init__(self) -> None:
+            self.synthetic: list[dict[str, object]] = []
+
+        def _synthetic_result(self, **kwargs: object) -> object:
+            self.synthetic.append(dict(kwargs))
+            return kwargs
+
+    runner = Runner()
+    result = runner._call_governance_tool(
+        "roe_check",
+        {"category": "csrf", "component": "dvwa"},
+    )
+
+    assert result["status"] == "invalid_arguments"
+    stdout = result["stdout"]
+    assert isinstance(stdout, dict)
+    assert stdout["error"] == "missing_required_arguments"
+    assert stdout["missing"] == ["tool_id"]
+    assert stdout["received_keys"] == ["category", "component"]
