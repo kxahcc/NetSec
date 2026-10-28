@@ -29,9 +29,13 @@ from netsec_web_intel_agent import build_asset_assessment_package  # noqa: E402
 
 
 def scope() -> ScopePolicySnapshot:
+    return scope_for_engagement("eng-1")
+
+
+def scope_for_engagement(engagement_id: str) -> ScopePolicySnapshot:
     return ScopePolicySnapshot(
         snapshot_id="scope-1",
-        engagement_id="eng-1",
+        engagement_id=engagement_id,
         allowed_roots=("example.test",),
         risk_mode=RiskMode.MANUAL_REVIEW,
     )
@@ -76,6 +80,39 @@ def test_build_asset_assessment_package_and_handoff_for_approved_url() -> None:
     assert handoff.hypotheses[0].finding_id == "finding-1"
     assert handoff.skill_refs == ("web/admin-panel",)
     assert handoff.run_isolation.high_risk_serial
+
+
+def test_handoff_identity_is_scoped_to_engagement() -> None:
+    asset = approved_url_asset()
+    package = build_asset_assessment_package(
+        package_id="pkg-1",
+        engagement_id="eng-1",
+        scope_snapshot=scope(),
+        approved_assets=(asset,),
+    )
+
+    first = build_pentest_handoff(
+        package=package,
+        scope_snapshot=scope_for_engagement("eng-1"),
+        target_asset_id=asset.asset_id,
+    )
+    second = build_pentest_handoff(
+        package=package,
+        scope_snapshot=scope_for_engagement("eng-2"),
+        target_asset_id=asset.asset_id,
+    )
+    repeated = build_pentest_handoff(
+        package=package,
+        scope_snapshot=scope_for_engagement("eng-1"),
+        target_asset_id=asset.asset_id,
+    )
+
+    assert first.handoff_id != second.handoff_id
+    assert first.run_isolation.run_namespace != second.run_isolation.run_namespace
+    assert first.run_isolation.evidence_namespace != second.run_isolation.evidence_namespace
+    assert first.run_isolation.approval_queue_id != second.run_isolation.approval_queue_id
+    assert first.handoff_id == repeated.handoff_id
+    assert first.run_isolation == repeated.run_isolation
 
 
 def test_handoff_builder_blocks_unapproved_or_missing_target_asset() -> None:

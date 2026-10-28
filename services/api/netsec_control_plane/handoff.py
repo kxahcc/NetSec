@@ -40,12 +40,19 @@ def build_pentest_handoff(
 ) -> PentestHandoff:
     target_asset = _approved_package_asset(package, target_asset_id)
     # The host run id is ``host_{asset_id}_{handoff_id}`` (see run_isolation
-    # below).  It must be deterministic for the same target + chain so that a
-    # handoff prepared from two different flows (e.g. the production graph and
-    # a later action-request decision) references the same durable host run.
-    # A random uuid here made the id change per call and produced
-    # ``unknown host run`` when one flow built context for the other's id.
-    handoff_id = _stable_handoff_id(target_asset, chain_id, chain_step, chain_total)
+    # below).  It must be deterministic for the same engagement, target, and
+    # chain so that a handoff prepared from two different flows (e.g. the
+    # production graph and a later action-request decision) references the same
+    # durable host run.  Engagement is part of the identity because the same
+    # authorized target can be tested in multiple engagements; without it, two
+    # engagements share runtime, evidence, and approval namespaces.
+    handoff_id = _stable_handoff_id(
+        scope_snapshot.engagement_id,
+        target_asset,
+        chain_id,
+        chain_step,
+        chain_total,
+    )
     target = _pentest_target_from_asset(target_asset)
     wanted_findings = {str(item).strip() for item in finding_ids if str(item).strip()}
     hypotheses = tuple(
@@ -97,6 +104,7 @@ def build_pentest_handoff(
 
 
 def _stable_handoff_id(
+    engagement_id: str,
     target_asset: Asset,
     chain_id: str | None,
     chain_step: int | None,
@@ -104,6 +112,7 @@ def _stable_handoff_id(
 ) -> str:
     key = ":".join(
         (
+            engagement_id,
             target_asset.asset_id,
             str(target_asset.value or ""),
             str(chain_id or ""),
