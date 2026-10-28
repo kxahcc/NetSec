@@ -326,6 +326,7 @@ def main() -> int:
         "cancellation_reason": state.get("cancellation_reason", ""),
         "cache_probe": cache_probe,
         "model_usage": getattr(writer, "calls", []),
+        "gateway_calls": base_gateway.calls,
     }
     print(json.dumps(payload, ensure_ascii=False, indent=2))
     if state.get("cancelled"):
