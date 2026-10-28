@@ -339,6 +339,21 @@ def test_l2_route_uses_repair_edge_when_hypotheses_missing():
     assert _route_after_l2({}) == "blocked_no_hypotheses"
 
 
+def test_l2_completed_contract_outranks_stale_repair_marker():
+    from netsec_agent_framework.host_stage_graph import _route_after_l2
+
+    assert (
+        _route_after_l2(
+            {
+                "blockers": ["l2_reopen_budget_exhausted"],
+                "hypothesis_refs": ["hypothesis:1"],
+                "work_order_refs": ["work-order:1"],
+            }
+        )
+        == "hypotheses_ready"
+    )
+
+
 def test_l3_route_requires_l3_candidate_refs_not_cumulative_evidence():
     from netsec_agent_framework.host_stage_graph import _route_after_l3
 

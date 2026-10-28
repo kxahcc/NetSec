@@ -6,7 +6,7 @@ import pytest
 import subprocess
 import sys
 
-from agent.core.executor import ToolExecutor
+from agent.core.executor import ToolExecutionError, ToolExecutor
 from agent.core.executor import _failure_repair_guidance
 from agent.core.models import Decision, PolicyDecision, Scope, ToolCall
 from agent.core.parsers import parse_tool_output
@@ -1029,6 +1029,45 @@ def test_curl_http_probe_supports_post_body_and_json(tmp_path: Path) -> None:
     assert json_output.status == "dry_run"
     assert "Content-Type: application/json" in json_output.command
     assert "--data" in json_output.command
+
+
+def test_curl_http_probe_supports_session_aware_multipart_upload() -> None:
+    from agent.core.executor import _build_curl_http_probe
+
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    tool = registry.get("curl_http_probe")
+    plan = _build_curl_http_probe(
+        tool,
+        {
+            "url": "https://example.test/upload",
+            "method": "POST",
+            "cookie": "session=abc",
+            "multipart_fields": {"MAX_FILE_SIZE": "1000", "Upload": "Upload"},
+            "multipart_file": {
+                "name": "uploaded",
+                "filename": "marker.txt",
+                "content_type": "text/plain",
+                "content": "NETSEC_UPLOAD_MARKER",
+            },
+        },
+    )
+
+    assert "--form-string" in plan.argv
+    assert "MAX_FILE_SIZE=1000" in plan.argv
+    assert "uploaded=@-;filename=marker.txt;type=text/plain" in plan.argv
+    assert plan.stdin == "NETSEC_UPLOAD_MARKER"
+    assert "NETSEC_UPLOAD_MARKER" not in plan.display_argv
+
+    with pytest.raises(ToolExecutionError):
+        _build_curl_http_probe(
+            tool,
+            {
+                "url": "https://example.test/upload",
+                "method": "POST",
+                "body": "uploaded=marker",
+                "multipart_fields": {"Upload": "Upload"},
+            },
+        )
 
 
 def test_httpx_probe_supports_cookie_header(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _compact_message_history_for_budget,
     _direct_model_tools,
+    _estimate_llm_input_tokens,
     _estimate_llm_request_tokens,
     _estimate_tokens,
 )
@@ -118,6 +119,30 @@ def test_g2_compaction_is_noop_when_budget_allows() -> None:
         max_output_tokens=128,
     )
     assert result is messages
+    assert did_compact is False
+
+
+def test_node_input_budget_excludes_output_reserve() -> None:
+    """A node input budget must not compact because max_output is large."""
+
+    messages = [{"role": "user", "content": "stable prompt " + "x" * 2000}]
+    tools: list[dict[str, object]] = []
+    input_tokens = _estimate_llm_input_tokens(messages, tools)
+    request_tokens = _estimate_llm_request_tokens(
+        messages, tools, max_output_tokens=10_000
+    )
+    assert request_tokens > input_tokens
+
+    result, estimate, did_compact = _compact_message_history_for_budget(
+        messages,
+        tools,
+        used_tokens=0,
+        budget_tokens=input_tokens + 100,
+        max_output_tokens=10_000,
+        input_only=True,
+    )
+    assert result is messages
+    assert estimate == input_tokens
     assert did_compact is False
 
 

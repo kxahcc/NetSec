@@ -210,6 +210,8 @@ tools:
       headers: optional_string_map
       body: optional_string
       body_type: optional_enum_none_raw_form_json
+      multipart_fields: optional_string_map
+      multipart_file: optional_object
       cookie: optional_string
       cookie_jar: optional_string
       service: optional_enum_http_https_web

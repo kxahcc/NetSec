@@ -92,6 +92,20 @@ def test_command_primitive_cannot_repeat_login_after_a_credential_session_exists
     assert runtime._l3_shell_tool_forbidden("web_login_form", {"target": "http://target.test/login"}) is True
 
 
+def test_coverage_fanout_subagent_cannot_bypass_session_aware_http_tools() -> None:
+    runtime = _TaskToolRuntime.__new__(_TaskToolRuntime)
+    runtime.task = {
+        "worker_kind": "safe_validation",
+        "metadata": {
+            "source": "agent_spawn",
+            "spawn_reason": "coverage_fanout",
+        },
+    }
+    runtime.envelope = {}
+
+    assert runtime._l3_shell_tool_forbidden("kali_bash_exec", {"command": "curl http://target.test/"}) is True
+
+
 def test_coverage_validator_result_is_transportable_to_the_parent() -> None:
     normalized = {
         "status": "completed",

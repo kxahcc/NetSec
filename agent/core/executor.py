@@ -1970,7 +1970,40 @@ def _build_curl_http_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
         _require_agent_cookie_jar_path(cookie_jar)
         command.extend(["-b", cookie_jar])
         display_command.extend(["-b", cookie_jar])
+    multipart_fields = args.get("multipart_fields") or {}
+    multipart_file = args.get("multipart_file") or {}
+    has_multipart = bool(multipart_fields or multipart_file)
     body = str(args.get("body") or "")
+    if body and has_multipart:
+        raise ToolExecutionError("curl_http_probe cannot combine body with multipart form fields")
+    if multipart_fields and not isinstance(multipart_fields, dict):
+        raise ToolExecutionError("multipart_fields must be a string map")
+    if multipart_file and not isinstance(multipart_file, dict):
+        raise ToolExecutionError("multipart_file must be an object")
+    for key, value in multipart_fields.items():
+        if not re.fullmatch(r"[A-Za-z0-9_\[\]-]+", str(key)):
+            raise ToolExecutionError("multipart_fields contains an unsupported field name")
+        command.extend(["--form-string", f"{key}={value}"])
+        display_command.extend(["--form-string", f"{key}=<redacted>"])
+    multipart_stdin: str | None = None
+    if multipart_file:
+        field_name = str(multipart_file.get("name") or multipart_file.get("field") or "").strip()
+        filename = str(multipart_file.get("filename") or "").strip()
+        content = str(multipart_file.get("content") or "")
+        content_type = str(multipart_file.get("content_type") or "application/octet-stream").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_\[\]-]+", field_name):
+            raise ToolExecutionError("multipart_file name contains unsupported characters")
+        if not filename or not re.fullmatch(r"[A-Za-z0-9_.-]+", filename):
+            raise ToolExecutionError("multipart_file filename must be a safe basename")
+        if not re.fullmatch(r"[A-Za-z0-9.+-]+/[A-Za-z0-9.+-]+", content_type):
+            raise ToolExecutionError("multipart_file content_type is invalid")
+        command.extend(
+            ["--form", f"{field_name}=@-;filename={filename};type={content_type}"]
+        )
+        display_command.extend(
+            ["--form", f"{field_name}=<stdin>;filename={filename};type={content_type}"]
+        )
+        multipart_stdin = content
     if body:
         body_type = str(args.get("body_type") or "raw").strip().lower()
         if body_type == "json":
@@ -1993,7 +2026,7 @@ def _build_curl_http_probe(tool: ToolSpec, args: dict[str, Any]) -> CommandPlan:
     url = _required(args, "url")
     command.append(url)
     display_command.append(url)
-    return CommandPlan(argv=command, display_argv=display_command)
+    return CommandPlan(argv=command, display_argv=display_command, stdin=multipart_stdin)
 
 
 def _require_agent_cookie_jar_path(path: str) -> None:

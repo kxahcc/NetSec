@@ -840,6 +840,11 @@ def _route_after_l2(state: HostPentestLangGraphState) -> str:
     waiting = _waiting_route(state)
     if waiting:
         return waiting
+    # A completed L2 contract is defined by its durable products. Historical
+    # repair markers can remain in the event-sourced state after the model has
+    # repaired the contract; they are diagnostics, not a reason to skip L3.
+    if state.get("hypothesis_refs") and state.get("work_order_refs"):
+        return "hypotheses_ready"
     if state.get("blockers"):
         return "l2_repair_needed"
     return "hypotheses_ready" if state.get("hypothesis_refs") else "blocked_no_hypotheses"

@@ -1985,8 +1985,9 @@ def _node_output_contract_node_variant(
                 "for authenticated HTTP channels use curl_http_probe or sqlmap_safe_probe so the runtime "
                 "can attach the recorded browser session; do not use kali_bash_exec to reconstruct login "
                 "or cookie jars. For sqli channels run sqlmap_safe_probe or a bounded curl request pair; "
-                "for xss/upload/path_traversal run bounded request pairs or browser_verify; for auth channels "
-                "verify credential/session behavior; for "
+                "for xss/path_traversal run bounded request pairs or browser_verify; for upload channels "
+                "use curl_http_probe with multipart_fields and multipart_file, then read the uploaded "
+                "resource back; for auth channels verify credential/session behavior; for "
                 "content_discovery run ffuf_content_discovery or curl path checks. A channel with no "
                 "validation result (confirmed, refuted, or unresolved-with-reason) is a coverage "
                 "failure. Emit one l3_candidate_ref per validated channel and record the evidence_ref_ids."
@@ -8962,13 +8963,25 @@ def _estimate_llm_request_tokens(
     *,
     max_output_tokens: int,
 ) -> int:
+    output_reserve = max(0, int(max_output_tokens or 0))
+    return _estimate_llm_input_tokens(messages, tools) + output_reserve
+
+
+def _estimate_llm_input_tokens(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    *,
+    input_margin_tokens: int = 256,
+) -> int:
+    """Estimate only the tokens the provider charges as prompt input."""
+
     tool_text = json.dumps(tools, ensure_ascii=False, default=str)
     tool_tokens = max(0, len(tool_text) // 4)
-    output_reserve = max(0, int(max_output_tokens or 0))
     # JSON/tokenizer differences and provider-side tool serialization can add a
-    # small amount not represented by the local character heuristic. Reserve a
-    # fixed margin so the preflight check errs on the side of pausing early.
-    return _estimate_tokens(messages) + tool_tokens + output_reserve + 256
+    # small amount not represented by the local character heuristic. The margin
+    # belongs to input, while max_output_tokens belongs to the full-window check.
+    margin = max(0, int(input_margin_tokens or 0))
+    return _estimate_tokens(messages) + tool_tokens + margin
 def _token_budget_allows(
     *,
     used_tokens: int,
@@ -9009,6 +9022,7 @@ def _compact_message_history_for_budget(
     budget_tokens: int,
     max_output_tokens: int,
     preamble: int = 2,
+    input_only: bool = False,
 ) -> tuple[list[dict[str, Any]] | None, int, bool]:
     """Compress the in-claim history when the next request exceeds the budget.
 
@@ -9024,7 +9038,16 @@ def _compact_message_history_for_budget(
             _estimate_llm_request_tokens(messages, tools, max_output_tokens=max_output_tokens),
             False,
         )
-    current = _estimate_llm_request_tokens(messages, tools, max_output_tokens=max_output_tokens)
+    estimate_current = (
+        _estimate_llm_input_tokens
+        if input_only
+        else lambda incoming_messages, incoming_tools: _estimate_llm_request_tokens(
+            incoming_messages,
+            incoming_tools,
+            max_output_tokens=max_output_tokens,
+        )
+    )
+    current = estimate_current(messages, tools)
     if _token_budget_allows(
         used_tokens=used_tokens,
         budget_tokens=budget_tokens,
@@ -9054,7 +9077,7 @@ def _compact_message_history_for_budget(
             + "\n== End compressed history =="
         )
         compacted = [*messages[:preamble], {"role": "user", "content": summary_block}, *tail]
-        estimate = _estimate_llm_request_tokens(compacted, tools, max_output_tokens=max_output_tokens)
+        estimate = estimate_current(compacted, tools)
         if _token_budget_allows(
             used_tokens=used_tokens,
             budget_tokens=budget_tokens,

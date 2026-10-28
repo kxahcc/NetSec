@@ -115,6 +115,7 @@ from .runner_helpers import (
     _dry_run_tool_call,
     _effective_tool_call,
     _enforce_fingerprint_cve_step,
+    _estimate_llm_input_tokens,
     _estimate_llm_request_tokens,
     _estimate_tokens,
     _failure_category_for_output,
@@ -2143,7 +2144,12 @@ def _run_claimed_task_impl(
         )
         node_context_budget = _host_stage_node_context_budget(claim_host_node)
         node_context_compacted = False
-        if node_context_budget > 0 and estimated_request_tokens > node_context_budget:
+        estimated_node_input_tokens = (
+            _estimate_llm_input_tokens(messages, tools)
+            if node_context_budget > 0
+            else 0
+        )
+        if node_context_budget > 0 and estimated_node_input_tokens > node_context_budget:
             messages, estimated_request_tokens, node_context_compacted = (
                 _compact_message_history_for_budget(
                     messages,
@@ -2152,6 +2158,7 @@ def _run_claimed_task_impl(
                     budget_tokens=node_context_budget,
                     max_output_tokens=max_output_tokens,
                     preamble=max(2, transcript_prefix_start),
+                    input_only=True,
                 )
             )
             context_compacted = context_compacted or node_context_compacted
@@ -4366,7 +4373,10 @@ class _TaskToolRuntime(
         metadata = self.task.get("metadata") if isinstance(self.task.get("metadata"), dict) else {}
         node_id = str(metadata.get("host_stage_node") or "")
         is_coverage_validator = (
-            str(metadata.get("source") or "") == "coverage_fanout"
+            (
+                str(metadata.get("source") or "") == "coverage_fanout"
+                or str(metadata.get("spawn_reason") or "") == "coverage_fanout"
+            )
             and str(self.task.get("worker_kind") or "") == "safe_validation"
         )
         if (
