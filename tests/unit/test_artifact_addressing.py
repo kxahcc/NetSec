@@ -14,6 +14,8 @@ from netsec_v2_contracts import (  # noqa: E402
     READER_RESOURCE_ROUTES,
     ToolResourceReadMode,
     ToolResourceReadRequest,
+    ToolArtifactReference,
+    ToolResultEnvelope,
     classify_resource_uri,
     resource_read_rule,
     resource_uri_documentation,
@@ -47,13 +49,14 @@ def _request(uri: str) -> ToolResourceReadRequest:
     )
 
 
-def _read(uri: str, *, loader=None):
+def _read(uri: str, *, loader=None, workspace_root: Path | None = None):
     return _read_virtual_resource(
         _request(uri),
         ResourceReferenceIndex(),
         store=_NullStore(),
         engagement_id="eng-test",
         events=(),
+        workspace_root=workspace_root or Path.cwd(),
         virtual_resource_loader=loader,
     )
 
@@ -89,6 +92,41 @@ def test_every_advertised_reader_route_is_actually_handled() -> None:
             continue
         assert response is not None, name
         assert response.status != "unsupported", (name, response.status, response.warnings)
+
+
+def test_tool_envelope_reads_follow_raw_stdout_directly(tmp_path: Path) -> None:
+    artifact_dir = tmp_path / "artifacts" / "run-1"
+    artifact_dir.mkdir(parents=True)
+    artifact_path = artifact_dir / "stdout.txt"
+    artifact_path.write_text("HTTP/1.1 200 OK\n\n<title>DVWA</title>", encoding="utf-8")
+    index = ResourceReferenceIndex()
+    index.envelope_by_id["env-1"] = ToolResultEnvelope(
+        envelope_id="env-1",
+        tool_id="curl_http_probe",
+        status="success",
+        summary="probe",
+        artifact_refs=(
+            ToolArtifactReference(
+                artifact_uri="artifacts/run-1/stdout.txt",
+                artifact_kind="raw_stdout",
+                mime_type="text/plain",
+            ),
+        ),
+    )
+
+    response = _read_virtual_resource(
+        _request("netsec://tool-result-envelope/env-1"),
+        index,
+        store=_NullStore(),
+        engagement_id="eng-test",
+        events=(),
+        workspace_root=tmp_path,
+    )
+
+    assert response is not None
+    assert response.status == "ok"
+    assert response.resolved_uri == "artifacts/run-1/stdout.txt"
+    assert "HTTP/1.1 200 OK" in response.text
 
 
 def test_every_advertised_catalog_route_reaches_the_loader() -> None:

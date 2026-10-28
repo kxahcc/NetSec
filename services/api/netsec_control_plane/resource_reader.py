@@ -85,6 +85,7 @@ def read_engagement_resource(
             store=store,
             engagement_id=engagement_id,
             events=events,
+            workspace_root=workspace_root,
             virtual_resource_loader=virtual_resource_loader,
         )
         if virtual is not None:
@@ -434,6 +435,7 @@ def _read_virtual_resource(
     store: ControlPlaneStore,
     engagement_id: str,
     events: tuple[AgentEvent, ...],
+    workspace_root: Path,
     virtual_resource_loader: Callable[[str], Any | None] | None = None,
 ) -> ToolResourceReadResponse | None:
     parsed = urlparse(request.uri)
@@ -459,6 +461,39 @@ def _read_virtual_resource(
                 mode=request.mode,
                 status="not_found",
                 warnings=(f"tool result envelope {envelope_id} was not found in engagement event history",),
+            )
+        artifact = next(
+            (
+                item
+                for item in envelope.artifact_refs
+                if item.artifact_kind == "raw_stdout" or item.artifact_uri.endswith(".stdout.txt")
+            ),
+            None,
+        )
+        artifact_path = (
+            _path_from_uri(artifact.artifact_uri, workspace_root=workspace_root)
+            if artifact is not None
+            else None
+        )
+        if (
+            artifact is not None
+            and artifact_path is not None
+            and artifact_path.is_file()
+            and request.mode is not ToolResourceReadMode.JSONPATH
+        ):
+            raw_text = artifact_path.read_text(encoding="utf-8", errors="replace")
+            response = _slice_text(raw_text, request)
+            return response.model_copy(
+                update={
+                    "uri": request.uri,
+                    "resolved_uri": artifact.artifact_uri,
+                    "mime_type": artifact.mime_type or "text/plain",
+                    "artifact_hash": artifact.artifact_hash,
+                    "byte_count": artifact.byte_count or len(raw_text.encode("utf-8")),
+                    "line_count": len(raw_text.splitlines()) or 1,
+                    "source_envelope_id": envelope_id,
+                    "cacheable": True,
+                }
             )
         return _virtual_json_response(request, envelope.model_dump(mode="json"), source_envelope_id=envelope_id)
     if route in {"event", "events"} and path_parts:
