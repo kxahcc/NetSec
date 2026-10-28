@@ -1208,6 +1208,17 @@ class SqlControlPlaneStore:
             ).scalars()
             return tuple(HostRunRecord.model_validate(row) for row in rows)
 
+    def list_host_runs_globally(self) -> tuple[HostRunRecord, ...]:
+        with self.engine.begin() as conn:
+            rows = conn.execute(
+                select(host_runs.c.host_run).order_by(
+                    host_runs.c.engagement_id,
+                    host_runs.c.created_at,
+                    host_runs.c.run_id,
+                )
+            ).scalars()
+            return tuple(HostRunRecord.model_validate(row) for row in rows)
+
     def _engagement_exists(self, conn: Connection, engagement_id: str) -> bool:
         return (
             conn.execute(select(engagements.c.engagement_id).where(engagements.c.engagement_id == engagement_id))

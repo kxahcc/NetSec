@@ -485,6 +485,8 @@ class ControlPlaneStore(Protocol):
 
     def list_host_runs(self, engagement_id: str) -> tuple[HostRunRecord, ...]: ...
 
+    def list_host_runs_globally(self) -> tuple[HostRunRecord, ...]: ...
+
 
 class InMemoryControlPlaneStore:
     """Append-only control-plane state store used before PostgreSQL persistence lands."""
@@ -1111,3 +1113,11 @@ class InMemoryControlPlaneStore:
     def list_host_runs(self, engagement_id: str) -> tuple[HostRunRecord, ...]:
         self.get_engagement(engagement_id)
         return tuple(sorted(self._host_runs[engagement_id].values(), key=lambda record: record.created_at))
+
+    def list_host_runs_globally(self) -> tuple[HostRunRecord, ...]:
+        rows = [
+            record
+            for engagement_id in sorted(self._host_runs)
+            for record in self._host_runs[engagement_id].values()
+        ]
+        return tuple(sorted(rows, key=lambda record: (record.engagement_id, record.created_at)))

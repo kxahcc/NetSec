@@ -24129,10 +24129,17 @@ def create_app(
                             *events_by_engagement[event.engagement_id],
                             event,
                         )
+                    host_runs_by_engagement: dict[str, tuple[Any, ...]] = {}
+                    for host_run in active_store.list_host_runs_globally():
+                        host_runs_by_engagement.setdefault(host_run.engagement_id, ())
+                        host_runs_by_engagement[host_run.engagement_id] = (
+                            *host_runs_by_engagement[host_run.engagement_id],
+                            host_run,
+                        )
                     groups = engagement_fanout_map(
                         lambda record: build_lightweight_mission_list(
                             engagement=record,
-                            host_runs=active_store.list_host_runs(record.engagement_id),
+                            host_runs=host_runs_by_engagement.get(record.engagement_id, ()),
                             events=events_by_engagement.get(record.engagement_id, ()),
                         ),
                         records,
