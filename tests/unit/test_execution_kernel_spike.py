@@ -347,13 +347,32 @@ def test_tool_runtime_callable_gateway_uses_normalizer() -> None:
 def test_provider_report_writer_uses_model_output_and_records_usage() -> None:
     provider = FakeChatProvider()
     writer = ProviderReportWriter(provider)
+    finding = {
+        "status": "confirmed",
+        "class": "csrf",
+        "evidence_refs": ["ev_tool_existing"],
+        "evidence_records": [
+            {
+                "evidence_id": "ev_tool_new",
+                "target_binding": {"ip": "127.0.0.1", "port": 9100},
+                "artifact_uri": "artifacts/workflow.stdout.json",
+                "artifact_hash": "sha256:test",
+            }
+        ],
+    }
 
-    report = writer.write_report({"status": "confirmed", "class": "csrf"})
+    report = writer.write_report(finding)
 
     assert report == "Confirmed CSRF finding with rollback evidence."
     assert provider.calls[0]["tools"] is None
     assert provider.calls[0]["temperature"] == 0.1
     assert provider.calls[0]["messages"][0]["role"] == "system"
+    user_content = provider.calls[0]["messages"][1]["content"]
+    assert "ev_tool_existing" in user_content
+    assert "ev_tool_new" in user_content
+    assert "artifacts/workflow.stdout.json" in user_content
+    assert "sha256:test" in user_content
+    assert "target_binding" not in user_content
     assert len(writer.calls) == 1
     assert writer.calls[0]["status"] == "completed"
     assert writer.calls[0]["usage"] == {"prompt_tokens": 100, "completion_tokens": 20}
@@ -364,7 +383,7 @@ def test_provider_report_writer_uses_model_output_and_records_usage() -> None:
     assert writer.calls[0]["cache_hit_ratio"] == 0.0
 
     first_hash = writer.calls[0]["prompt_sha256"]
-    writer.write_report({"status": "confirmed", "class": "csrf"})
+    writer.write_report(finding)
     assert writer.calls[1]["prompt_sha256"] == first_hash
 
 

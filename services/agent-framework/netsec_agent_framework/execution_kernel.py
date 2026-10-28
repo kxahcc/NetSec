@@ -41,12 +41,46 @@ class ProviderReportWriter:
     def write_report(self, finding: dict[str, Any]) -> str:
         if self.cancellation is not None:
             self.cancellation.raise_if_cancelled()
+        evidence_records = finding.get("evidence_records")
+        evidence_records = (
+            [dict(item) for item in evidence_records if isinstance(item, dict)]
+            if isinstance(evidence_records, list)
+            else []
+        )
+        prompt_finding = {
+            key: value for key, value in finding.items()
+            if key != "evidence_records"
+        }
+        prompt_finding["evidence_refs"] = list(
+            dict.fromkeys(
+                [
+                    *(
+                        str(item)
+                        for item in prompt_finding.get("evidence_refs") or ()
+                        if str(item)
+                    ),
+                    *(
+                        str(item.get("evidence_id") or "")
+                        for item in evidence_records
+                        if str(item.get("evidence_id") or "")
+                    ),
+                ]
+            )
+        )
+        prompt_finding["evidence_summaries"] = [
+            {
+                "evidence_id": str(item.get("evidence_id") or ""),
+                "artifact_uri": str(item.get("artifact_uri") or ""),
+                "artifact_hash": str(item.get("artifact_hash") or ""),
+            }
+            for item in evidence_records
+        ]
         messages = [
             {"role": "system", "content": self.SYSTEM_PROMPT},
             {
                 "role": "user",
                 "content": json.dumps(
-                    {"confirmed_finding": finding},
+                    {"confirmed_finding": prompt_finding},
                     ensure_ascii=False,
                     sort_keys=True,
                 ),
