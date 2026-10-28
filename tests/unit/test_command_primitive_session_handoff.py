@@ -425,3 +425,38 @@ def test_state_change_workflow_resolves_nested_session_id_cookies() -> None:
     assert arguments["rollback"]["headers"]["Cookie"] == (
         "PHPSESSID=session-value; security=low"
     )
+
+
+def test_tool_batch_passes_browser_sessions_to_each_call() -> None:
+    captured: dict[str, Any] = {}
+
+    class _CaptureRuntime(_TaskToolRuntime):
+        def execute_model_tool_call(
+            self,
+            raw_call: dict[str, Any],
+            *,
+            suppress_reason: str = "",
+            browser_sessions: Any = None,
+        ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+            captured["suppress_reason"] = suppress_reason
+            captured["browser_sessions"] = browser_sessions
+            return {}, {}, {}
+
+    runtime = _CaptureRuntime.__new__(_CaptureRuntime)
+    sessions = [
+        {
+            "session_id": "browser-session-1",
+            "target": "http://target.test/login.php",
+            "cookies": {"PHPSESSID": "session-value"},
+        }
+    ]
+
+    runtime.execute_model_tool_calls_batch(
+        (({"function": {"name": "curl_http_probe", "arguments": "{}"}}, ""),),
+        browser_sessions=sessions,
+    )
+
+    assert captured == {
+        "suppress_reason": "",
+        "browser_sessions": sessions,
+    }

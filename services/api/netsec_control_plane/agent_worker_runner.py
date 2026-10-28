@@ -3635,7 +3635,8 @@ def _run_claimed_task_impl(
             )
         batch_started = time.perf_counter()
         batch_outcomes = runtime.execute_model_tool_calls_batch(
-            tuple((item["raw_call"], item["suppress_reason"]) for item in prepared_calls)
+            tuple((item["raw_call"], item["suppress_reason"]) for item in prepared_calls),
+            browser_sessions=browser_sessions,
         )
         total_tool_seconds += time.perf_counter() - batch_started
         first_failure: tuple[dict[str, Any], BaseException] | None = None
@@ -4558,6 +4559,7 @@ class _TaskToolRuntime(
         raw_call: dict[str, Any],
         *,
         suppress_reason: str = "",
+        browser_sessions: Sequence[Mapping[str, Any]] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
         call_id = str(raw_call.get("id") or raw_call.get("call_id") or "")
         try:
@@ -4836,6 +4838,8 @@ class _TaskToolRuntime(
     def execute_model_tool_calls_batch(
         self,
         calls: tuple[tuple[dict[str, Any], str], ...],
+        *,
+        browser_sessions: Sequence[Mapping[str, Any]] | None = None,
     ) -> tuple[tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | BaseException, ...]:
         """Execute one model turn's tool calls, parallelizing read-only batches.
 
@@ -4851,7 +4855,13 @@ class _TaskToolRuntime(
             outcomes: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | BaseException] = []
             for raw, suppress in calls:
                 try:
-                    outcomes.append(self.execute_model_tool_call(raw, suppress_reason=suppress))
+                    outcomes.append(
+                        self.execute_model_tool_call(
+                            raw,
+                            suppress_reason=suppress,
+                            browser_sessions=browser_sessions,
+                        )
+                    )
                 except Exception as exc:  # noqa: BLE001 - preserved per call
                     outcomes.append(exc)
             return tuple(outcomes)
@@ -4861,7 +4871,12 @@ class _TaskToolRuntime(
             thread_name_prefix="netsec-tool-parallel",
         ) as pool:
             futures = [
-                pool.submit(self.execute_model_tool_call, raw, suppress_reason=suppress)
+                pool.submit(
+                    self.execute_model_tool_call,
+                    raw,
+                    suppress_reason=suppress,
+                    browser_sessions=browser_sessions,
+                )
                 for raw, suppress in calls
             ]
             for index, future in enumerate(futures):
