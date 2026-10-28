@@ -497,7 +497,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  listEngagements: () => requestJson("/engagements"),
+  listEngagements: (options: { lightweight?: boolean } = { lightweight: true }) =>
+    requestJson(
+      `/engagements${options.lightweight === false ? "" : "?lightweight=true"}`,
+    ),
   renameEngagement: (engagementId: string, title: string, actorId = "operator") =>
     requestJson(`/engagements/${encodeURIComponent(engagementId)}:rename?title=${encodeURIComponent(title)}&actor_id=${encodeURIComponent(actorId)}`, {
       method: "POST",

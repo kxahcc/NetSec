@@ -39,6 +39,7 @@ from .attack_chains import (
     build_attack_chains_from_events,
 )
 from .engagements import EngagementCreateRequest
+from .engagement_lifecycle import CANCELLED_EVENT, RESTORED_EVENT
 from .span_tree import build_span_tree, filter_span_tree
 from .mission_identity import (
     graph_thread_id_for,
@@ -125,6 +126,89 @@ from .app_models import (
 
 _daemon_summary_cache: dict[str, tuple[str, EngagementSummary]] = {}
 _daemon_summary_cache_lock = threading.Lock()
+
+
+def _events_by_engagement(events: tuple[Any, ...]) -> dict[str, tuple[Any, ...]]:
+    grouped: dict[str, tuple[Any, ...]] = {}
+    for event in events:
+        grouped.setdefault(event.engagement_id, ())
+        grouped[event.engagement_id] = (*grouped[event.engagement_id], event)
+    return grouped
+
+
+def _latest_event_by_engagement(events: tuple[Any, ...]) -> dict[str, Any]:
+    latest: dict[str, Any] = {}
+    for event in events:
+        current = latest.get(event.engagement_id)
+        if current is None or (event.created_at, event.event_id) > (
+            current.created_at,
+            current.event_id,
+        ):
+            latest[event.engagement_id] = event
+    return latest
+
+
+def _lightweight_engagement_summary(
+    *,
+    record: Any,
+    host_runs: tuple[Any, ...],
+    renamed_event: Any | None,
+    lifecycle_event: Any | None,
+    graph_event: Any | None,
+) -> EngagementSummary:
+    statuses = tuple(
+        str(getattr(run.status, "value", run.status) or "")
+        for run in host_runs
+    )
+    cancelled = lifecycle_event is not None and lifecycle_event.event_type == CANCELLED_EVENT
+    running = sum(status == "running" for status in statuses)
+    prepared = sum(status == "prepared" for status in statuses)
+    graph_payload = (
+        graph_event.payload
+        if graph_event is not None and isinstance(graph_event.payload, dict)
+        else {}
+    )
+    if cancelled:
+        current_phase = "cancelled"
+    elif running:
+        current_phase = "host_pentest_running"
+    elif prepared:
+        current_phase = "host_run_start"
+    elif host_runs:
+        current_phase = "host_run_review"
+    else:
+        current_phase = str(graph_payload.get("current_phase") or "asset_discovery")
+
+    scope_snapshot = record.scope_snapshot
+    if renamed_event is not None:
+        payload = renamed_event.payload if isinstance(renamed_event.payload, dict) else {}
+        title = str(payload.get("title") or "").strip()
+        if title:
+            scope_snapshot = scope_snapshot.model_copy(update={"title": title})
+
+    return EngagementSummary(
+        engagement_id=record.engagement_id,
+        scope_snapshot=scope_snapshot,
+        created_at=record.created_at,
+        current_phase=current_phase,
+        ready_for_handoff=bool(prepared),
+        metrics={
+            "host_run_count": len(host_runs),
+            "running_host_run_count": running,
+            "prepared_host_run_count": prepared,
+            "succeeded_host_run_count": sum(status == "succeeded" for status in statuses),
+            "failed_host_run_count": sum(status == "failed" for status in statuses),
+            "cancelled_host_run_count": sum(status == "cancelled" for status in statuses),
+            "latest_graph_run_status": str(graph_payload.get("status") or ""),
+            "latest_graph_run_at": (
+                graph_event.created_at.isoformat()
+                if graph_event is not None
+                else ""
+            ),
+        },
+        demo_mode=record.demo_mode,
+        cancelled=cancelled,
+    )
 
 
 
@@ -563,8 +647,51 @@ def register_engagement_misc_routes(
     def list_engagements(
         request: Request,
         daemon: bool = Query(default=False),
+        lightweight: bool = Query(default=False),
     ) -> EngagementListResponse:
         owner, _is_admin = _tenant_owner_from_request(request)
+        if lightweight and not daemon:
+            records = active_store.list_engagements(owner_user_id=owner)
+            host_runs_by_engagement = _events_by_engagement(
+                active_store.list_host_runs_globally()
+            )
+            renamed_by_engagement = _latest_event_by_engagement(
+                active_store.list_events_by_types_globally(("engagement.renamed",))
+            )
+            lifecycle_by_engagement = _latest_event_by_engagement(
+                (
+                    *active_store.list_latest_events_by_type_globally(CANCELLED_EVENT),
+                    *active_store.list_latest_events_by_type_globally(RESTORED_EVENT),
+                )
+            )
+            graph_by_engagement = _latest_event_by_engagement(
+                active_store.list_latest_events_by_type_globally(
+                    "agent_framework.graph_run"
+                )
+            )
+
+            def _build_lightweight_engagement_list() -> EngagementListResponse:
+                return EngagementListResponse(
+                    engagements=tuple(
+                        _lightweight_engagement_summary(
+                            record=record,
+                            host_runs=host_runs_by_engagement.get(
+                                record.engagement_id, ()
+                            ),
+                            renamed_event=renamed_by_engagement.get(record.engagement_id),
+                            lifecycle_event=lifecycle_by_engagement.get(
+                                record.engagement_id
+                            ),
+                            graph_event=graph_by_engagement.get(record.engagement_id),
+                        )
+                        for record in records
+                    )
+                )
+
+            return engagements_view_cache.serve(
+                f"engagements:{owner or 'system'}:lightweight",
+                _build_lightweight_engagement_list,
+            )
         if daemon:
             projection_started = time.monotonic()
             records = active_store.list_engagements(owner_user_id=owner)
