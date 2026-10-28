@@ -6,6 +6,7 @@ from typing import Any
 from urllib.error import HTTPError
 from urllib.parse import quote, urlparse
 from agent.core.common import safe_int
+from netsec_agent_framework.tool_gateway import ExternalMCPToolGateway
 from .agent_graph import AgentGraphSnapshot, render_graph_text
 from .runner_helpers import (
     _agent_graph_current_agent_id,
@@ -2881,61 +2882,95 @@ class _ExternalMcpToolMixin:
         agent_role = str(self.task.get("agent_role") or "supervisor")
         if agent_role not in {"supervisor", "web_asset_intelligence", "host_pentest", "subagent"}:
             agent_role = "supervisor"
-        try:
-            response = self.client.post_json(
-                (
-                    f"/engagements/{quote(self.config.engagement_id, safe='')}/mcp-connectors/"
-                    f"{quote(server_id, safe='')}/tools/{quote(tool_name, safe='')}:call"
-                ),
-                {
-                    "agent_role": agent_role,
-                    "current_phase": str(self.envelope.get("node_phase") or self.task.get("phase") or ""),
-                    "target_asset_ids": list(self.task.get("target_asset_ids") or []),
-                    "host_run_id": self.task.get("host_run_id") or None,
-                    "arguments": {key: value for key, value in arguments.items() if key != "reason"},
-                    "dry_run": not self.config.execute_tools,
-                    "confirmed": confirmed,
-                    "risk_mode": self.mode,
-                    "actor_id": self.config.actor_id,
-                    "reason": str(arguments.get("reason") or "Agent selected an approved external MCP tool"),
-                },
-            )
 
-            response_status = str(response.get("status") or "failed")
-            decision = str(response.get("decision") or "block")
-            status = "success" if response_status in {"called", "dry_run"} and decision in {"allow", "dry_run"} else (
-                "needs_user_gate" if decision == "needs_user_gate" else "failed"
-            )
+        def post_external_mcp_tool(
+            _gateway_tool_id: str,
+            gateway_arguments: dict[str, Any],
+        ) -> dict[str, Any]:
+            try:
+                return self.client.post_json(
+                    (
+                        f"/engagements/{quote(self.config.engagement_id, safe='')}/mcp-connectors/"
+                        f"{quote(server_id, safe='')}/tools/{quote(tool_name, safe='')}:call"
+                    ),
+                    {
+                        "agent_role": agent_role,
+                        "current_phase": str(self.envelope.get("node_phase") or self.task.get("phase") or ""),
+                        "target_asset_ids": list(self.task.get("target_asset_ids") or []),
+                        "host_run_id": self.task.get("host_run_id") or None,
+                        "arguments": {
+                            key: value for key, value in gateway_arguments.items() if key != "reason"
+                        },
+                        "dry_run": not self.config.execute_tools,
+                        "confirmed": confirmed,
+                        "risk_mode": self.mode,
+                        "actor_id": self.config.actor_id,
+                        "reason": str(
+                            gateway_arguments.get("reason")
+                            or "Agent selected an approved external MCP tool"
+                        ),
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001 - external connector failures are Agent observations.
+                offline = any(
+                    marker in type(exc).__name__
+                    for marker in ("Connection", "Timeout", "URLError", "OSError")
+                )
+                failure_label = "external_mcp_server_offline" if offline else "external_mcp_error"
+                return {
+                    "status": "failed",
+                    "result": {
+                        "tool_id": tool_id,
+                        "error_type": type(exc).__name__,
+                        "error": str(exc),
+                        "failure_category": failure_label,
+                    },
+                    "error": f"{failure_label}: {str(exc)[:800]}",
+                }
+
+        gateway = ExternalMCPToolGateway(
+            post_external_mcp_tool,
+            policy_tracker=self._external_mcp_policy_tracker,
+        )
+        gateway_result = gateway.execute(tool_id, arguments)
+        self._external_mcp_gateway_calls.extend(gateway.calls)
+        trace = gateway.calls[-1] if gateway.calls else {}
+        response_preview = str(gateway_result.payload.get("response_preview") or "")
+        try:
             return self._synthetic_result(
                 tool_id=tool_id,
-                status=status,
-                summary=str(response.get("response_preview") or response.get("error") or f"External MCP call {response_status}."),
-                stdout=response,
-                stderr=str(response.get("error") or "") if status != "success" else "",
+                status=gateway_result.status,
+                summary=response_preview
+                or gateway_result.error
+                or f"External MCP call {gateway_result.status}.",
+                stdout={
+                    "tool_id": gateway_result.tool_id,
+                    "status": gateway_result.status,
+                    "decision": str(gateway_result.payload.get("decision") or ""),
+                    "result": dict(gateway_result.payload),
+                    "error": gateway_result.error,
+                    "gateway_trace": trace,
+                },
+                stderr=gateway_result.error if gateway_result.status not in {"success", "dry_run"} else "",
                 command=("control-plane", "external-mcp", server_id, tool_name),
                 request_arguments=arguments,
             )
-        except Exception as exc:  # noqa: BLE001 - external connector failures are Agent observations.
-            offline = any(
-                marker in type(exc).__name__
-                for marker in ("Connection", "Timeout", "URLError", "OSError")
-            )
-            failure_label = "external_mcp_server_offline" if offline else "external_mcp_error"
+        except Exception as exc:  # noqa: BLE001 - synthetic-result failures remain Agent observations.
             return self._synthetic_result(
                 tool_id=tool_id,
                 status="failed",
-                summary=(
-                    "External MCP server offline or unreachable"
-                    if offline
-                    else f"External MCP tool failed: {type(exc).__name__}: {exc}"
-                ),
+                summary=f"External MCP result persistence failed: {type(exc).__name__}: {exc}",
                 stdout={
                     "tool_id": tool_id,
                     "error_type": type(exc).__name__,
                     "error": str(exc),
-                    "failure_category": failure_label,
+                    "failure_category": "external_mcp_result_persistence_error",
+                    "gateway_result": {
+                        "status": gateway_result.status,
+                        "error": gateway_result.error,
+                    },
                 },
-                stderr=f"{failure_label}: {str(exc)[:800]}",
+                stderr=f"external_mcp_result_persistence_error: {str(exc)[:800]}",
                 command=("control-plane", "external-mcp", server_id, tool_name),
                 request_arguments=arguments,
             )

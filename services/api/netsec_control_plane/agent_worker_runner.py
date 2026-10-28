@@ -44,6 +44,7 @@ from agent.integrations.mcp import (
 )
 from agent.storage.evidence import EvidenceStore
 from agent.storage.session import SessionStore
+from netsec_agent_framework.tool_gateway import PolicyViolationTracker
 
 from .agent_interrupts import agent_task_interrupt_requested, clear_agent_task_interrupt
 from .evidence_replay import (
@@ -4513,6 +4514,8 @@ class _TaskToolRuntime(
         # /agent-tools:inspect on every tool_search/tool_detail round (a large
         # fraction of the observed 513 model calls).
         self._tool_inspect_cache: dict[tuple[Any, ...], dict[str, Any]] = {}
+        self._external_mcp_policy_tracker = PolicyViolationTracker()
+        self._external_mcp_gateway_calls: list[dict[str, Any]] = []
         self._shared_lock = threading.RLock()
         self.knowledge_retrieval_guard = self._initial_knowledge_retrieval_guard()
         self._persist_knowledge_retrieval_guard()

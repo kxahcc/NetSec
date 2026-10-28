@@ -4,7 +4,7 @@ import json
 import hashlib
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -434,13 +434,6 @@ class ExternalMCPToolGateway:
     proof chain must not treat them as target-side evidence.
     """
 
-    _STATUS_MAP = {
-        "called": "success",
-        "blocked": "blocked",
-        "dry_run": "dry_run",
-        "failed": "failed",
-    }
-
     def __init__(
         self,
         executor: Callable[[str, dict[str, Any]], Any],
@@ -461,22 +454,29 @@ class ExternalMCPToolGateway:
             self.calls.append(self._trace(suppressed, started))
             return suppressed
         response = self.executor(tool_id, arguments)
-        raw_status = str(getattr(response, "status", "") or "failed")
-        result = getattr(response, "result", None)
-        result = result if isinstance(result, dict) else {}
+        raw_status = str(self._response_value(response, "status", "failed") or "failed")
+        decision = str(self._response_value(response, "decision", "") or "")
+        result = self._response_value(response, "result", None)
+        result = dict(result) if isinstance(result, Mapping) else {}
         blocked_reason = str(result.get("blocked_reason") or "").strip()
         if blocked_reason:
             result = {**result, "blocked_reason": blocked_reason}
+        response_preview = str(self._response_value(response, "response_preview", "") or "")
+        if response_preview and "response_preview" not in result:
+            result["response_preview"] = response_preview
+        if decision and "decision" not in result:
+            result["decision"] = decision
+        response_arguments = self._response_value(response, "arguments", None)
         gateway_result = ToolGatewayResult(
-            tool_id=str(getattr(response, "tool_id", "") or tool_id),
-            status=self._STATUS_MAP.get(raw_status, "failed"),
+            tool_id=str(self._response_value(response, "tool_id", "") or tool_id),
+            status=self._status(raw_status=raw_status, decision=decision),
             payload=result,
             request_arguments=dict(
-                getattr(response, "arguments", None)
-                if isinstance(getattr(response, "arguments", None), dict)
+                response_arguments
+                if isinstance(response_arguments, Mapping)
                 else arguments
             ),
-            error=str(getattr(response, "error", "") or ""),
+            error=str(self._response_value(response, "error", "") or ""),
         )
         policy_correction = self.policy_tracker.record(
             gateway_result,
@@ -489,6 +489,24 @@ class ExternalMCPToolGateway:
         return gateway_result
 
     @staticmethod
+    def _response_value(response: Any, key: str, default: Any = None) -> Any:
+        if isinstance(response, Mapping):
+            return response.get(key, default)
+        return getattr(response, key, default)
+
+    @staticmethod
+    def _status(*, raw_status: str, decision: str) -> str:
+        if decision == "needs_user_gate":
+            return "needs_user_gate"
+        if decision == "block" or raw_status == "blocked":
+            return "blocked"
+        if raw_status == "called" and decision in {"", "allow"}:
+            return "success"
+        if raw_status == "dry_run" and decision in {"", "allow", "dry_run"}:
+            return "dry_run"
+        return "failed"
+
+    @staticmethod
     def _trace(result: ToolGatewayResult, started: float) -> dict[str, Any]:
         return {
             "tool_id": result.tool_id,
@@ -496,4 +514,5 @@ class ExternalMCPToolGateway:
             "duration_ms": round((time.perf_counter() - started) * 1000),
             "information_source": "external_mcp",
             "evidence_count": 0,
+            "decision": str(result.payload.get("decision") or ""),
         }

@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+    AgentWorkerRunnerConfig,
+    _TaskToolRuntime,
+)
+
+
+class _ExternalMCPClient:
+    def __init__(self, responses: list[dict[str, Any]]) -> None:
+        self.responses = list(responses)
+        self.posts: list[tuple[str, dict[str, Any]]] = []
+
+    def post_json(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        self.posts.append((path, payload))
+        if not self.responses:
+            raise AssertionError("unexpected external MCP control-plane call")
+        return self.responses.pop(0)
+
+
+def _runtime(tmp_path: Path, responses: list[dict[str, Any]]) -> tuple[_TaskToolRuntime, _ExternalMCPClient]:
+    config_text = (ROOT / "configs" / "runtime.defaults.yaml").read_text(encoding="utf-8")
+    config_path = tmp_path / "runtime.yaml"
+    config_path.write_text(
+        config_text.replace(
+            "output_dir: artifacts/runs",
+            f"output_dir: {(tmp_path / 'runs').as_posix()}",
+        ),
+        encoding="utf-8",
+    )
+    client = _ExternalMCPClient(responses)
+    runtime = _TaskToolRuntime(
+        client=client,
+        config=AgentWorkerRunnerConfig(
+            control_plane_url="http://control-plane.test",
+            engagement_id="eng-external-mcp-gateway",
+            actor_id="agent-worker-test",
+            config_path=str(config_path),
+            tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
+            execute_tools=True,
+        ),
+        task={
+            "task_id": "task-external-mcp-gateway",
+            "agent_role": "host_pentest",
+            "worker_kind": "host_tool_runtime",
+            "phase": "l3_safe_validation",
+            "target_asset_ids": ["asset-1"],
+            "host_run_id": "host-run-1",
+        },
+        envelope={"risk_mode": "open_mode", "node_phase": "l3_safe_validation"},
+    )
+    return runtime, client
+
+
+def test_agent_worker_external_mcp_route_uses_the_gateway_contract(tmp_path: Path) -> None:
+    runtime, client = _runtime(
+        tmp_path,
+        [
+            {
+                "status": "called",
+                "decision": "allow",
+                "result": {"answer": "external context only"},
+                "response_preview": "External context returned.",
+                "error": "",
+            }
+        ],
+    )
+
+    observed = runtime._call_external_mcp_tool(
+        "external_mcp:knowledge:cve_lookup",
+        {"component": "apache", "reason": "correlate technology context"},
+        confirmed=True,
+    )
+
+    assert observed.output.status == "success"
+    assert observed.output.summary == "External context returned."
+    payload = json.loads(observed.output.stdout)
+    assert payload["status"] == "success"
+    assert payload["decision"] == "allow"
+    assert payload["result"]["answer"] == "external context only"
+    assert payload["gateway_trace"]["information_source"] == "external_mcp"
+    assert payload["gateway_trace"]["evidence_count"] == 0
+    assert client.posts[0][0] == (
+        "/engagements/eng-external-mcp-gateway/mcp-connectors/knowledge/tools/cve_lookup:call"
+    )
+    assert client.posts[0][1]["arguments"] == {"component": "apache"}
+    assert client.posts[0][1]["confirmed"] is True
+
+
+def test_agent_worker_external_mcp_human_gate_is_not_a_failure(tmp_path: Path) -> None:
+    runtime, _client = _runtime(
+        tmp_path,
+        [
+            {
+                "status": "blocked",
+                "decision": "needs_user_gate",
+                "result": {},
+                "response_preview": "External tool requires operator approval.",
+                "error": "",
+            }
+        ],
+    )
+
+    observed = runtime._call_external_mcp_tool(
+        "external_mcp:ticketing:ticket.create",
+        {"title": "report handoff"},
+        confirmed=False,
+    )
+
+    assert observed.output.status == "needs_user_gate"
+    assert observed.output.summary == "External tool requires operator approval."
+    payload = json.loads(observed.output.stdout)
+    assert payload["decision"] == "needs_user_gate"
+    assert payload["gateway_trace"]["status"] == "needs_user_gate"
+    assert payload["gateway_trace"]["evidence_count"] == 0
+
+
+def test_agent_worker_external_mcp_repeat_policy_is_suppressed_before_execution(tmp_path: Path) -> None:
+    blocked = {
+        "status": "blocked",
+        "decision": "block",
+        "result": {
+            "blocked_reason": "state_change_requires_rollback_workflow",
+            "replacement_tools": ["http_state_change_workflow"],
+        },
+        "error": "state change requires the rollback workflow",
+    }
+    runtime, client = _runtime(tmp_path, [blocked])
+    arguments = {"title": "external state change", "reason": "test external policy"}
+
+    first = runtime._call_external_mcp_tool(
+        "external_mcp:ticketing:ticket.create",
+        arguments,
+        confirmed=True,
+    )
+    second = runtime._call_external_mcp_tool(
+        "external_mcp:ticketing:ticket.create",
+        arguments,
+        confirmed=True,
+    )
+
+    assert first.output.status == "blocked"
+    assert second.output.status == "policy_violation_repeat"
+    second_payload = json.loads(second.output.stdout)
+    assert second_payload["result"]["error"] == "repeat_policy_violation_suppressed"
+    assert len(client.posts) == 1

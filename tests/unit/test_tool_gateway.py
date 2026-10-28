@@ -240,3 +240,77 @@ def test_external_mcp_gateway_normalizes_context_without_target_evidence() -> No
     assert result.envelope == {}
     assert gateway.calls[0]["information_source"] == "external_mcp"
     assert gateway.calls[0]["evidence_count"] == 0
+
+
+def test_external_mcp_gateway_accepts_control_plane_mapping_responses() -> None:
+    response = {
+        "tool_id": "external_mcp:cve:cve_by_product",
+        "status": "called",
+        "decision": "allow",
+        "result": {"candidates": [{"cve_id": "CVE-2026-0002"}]},
+        "arguments": {"component": "example", "version": "2.0"},
+        "response_preview": "CVE lookup returned one candidate.",
+        "error": "",
+    }
+
+    gateway = ExternalMCPToolGateway(lambda _tool_id, _arguments: response)
+
+    result = gateway.execute(
+        "external_mcp:cve:cve_by_product",
+        {"component": "example", "version": "2.0"},
+    )
+
+    assert result.status == "success"
+    assert result.payload["candidates"][0]["cve_id"] == "CVE-2026-0002"
+    assert result.payload["decision"] == "allow"
+    assert result.payload["response_preview"] == "CVE lookup returned one candidate."
+    assert result.request_arguments == {"component": "example", "version": "2.0"}
+    assert result.evidence_records == ()
+    assert gateway.calls[0]["information_source"] == "external_mcp"
+    assert gateway.calls[0]["decision"] == "allow"
+    assert gateway.calls[0]["evidence_count"] == 0
+
+
+def test_external_mcp_gateway_keeps_human_gate_distinct_from_failure() -> None:
+    gateway = ExternalMCPToolGateway(
+        lambda _tool_id, _arguments: {
+            "status": "called",
+            "decision": "needs_user_gate",
+            "result": {},
+            "error": "",
+        }
+    )
+
+    result = gateway.execute("external_mcp:ticketing:ticket.create", {"title": "report"})
+
+    assert result.status == "needs_user_gate"
+    assert result.error == ""
+    assert result.evidence_records == ()
+    assert gateway.calls[0]["status"] == "needs_user_gate"
+
+
+def test_external_mcp_gateway_suppresses_a_repeated_policy_violation() -> None:
+    calls: list[str] = []
+
+    def executor(_tool_id: str, _arguments: dict[str, object]) -> dict[str, object]:
+        calls.append("called")
+        return {
+            "status": "blocked",
+            "decision": "block",
+            "result": {
+                "blocked_reason": "state_change_requires_rollback_workflow",
+                "replacement_tools": ["http_state_change_workflow"],
+            },
+        }
+
+    gateway = ExternalMCPToolGateway(executor)
+    arguments = {"title": "external state change"}
+
+    first = gateway.execute("external_mcp:ticketing:ticket.create", arguments)
+    second = gateway.execute("external_mcp:ticketing:ticket.create", arguments)
+
+    assert first.status == "blocked"
+    assert first.payload["blocked_reason"] == "state_change_requires_rollback_workflow"
+    assert second.status == "policy_violation_repeat"
+    assert second.payload["error"] == "repeat_policy_violation_suppressed"
+    assert calls == ["called"]
