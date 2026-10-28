@@ -328,6 +328,17 @@ _NAMED_HARNESS_TOOL_IDS: tuple[str, ...] = (
     "run_history_search",
 )
 
+# Knowledge's document metadata and citation verifier are useful long-tail
+# operations, but they are not the first move of a bounded Host loop. Keeping
+# them resident made a fully provisioned Kali payload exceed the 32-schema
+# starting-kit cap; tool_search/tool_detail/tool_call preserve the capability.
+_RESIDENT_LONG_TAIL_KNOWLEDGE_TOOL_IDS = frozenset(
+    {
+        "knowledge_get_document_metadata",
+        "knowledge_verify_citation",
+    }
+)
+
 
 def resident_core_tool_ids(agent_role: str) -> tuple[str, ...]:
     """The ids a role keeps in the payload (see :data:`_RESIDENT_CORE_IDS`)."""
@@ -660,6 +671,12 @@ def build_agent_tool_catalog(
         _bootstrap_capability(item)
         for item in (*mcp_bootstrap_tools(), *native_knowledge_tools())
     )
+    if resident_core:
+        bootstrap_tools = tuple(
+            tool
+            for tool in bootstrap_tools
+            if tool.tool_id not in _RESIDENT_LONG_TAIL_KNOWLEDGE_TOOL_IDS
+        )
     external_mcp_servers = _load_external_mcp_servers(mcp_servers_path, warnings)
     external_mcp_tool_schemas = _load_external_mcp_tool_schemas(mcp_servers_path, warnings)
     external_mcp_tools = _external_mcp_capabilities(

@@ -66,6 +66,27 @@ def test_a_runs_tool_payload_is_the_starting_kit() -> None:
     assert {"tool_search", "tool_detail", "tool_call", "resource_read"} <= set(payload)
 
 
+def test_the_resident_kit_defers_long_tail_knowledge_tools() -> None:
+    """A fully provisioned Kali host must not grow past the resident cap."""
+
+    pinned = _run_stable_bootstrap_catalog(
+        agent_role="host_pentest",
+        tools_path=_TOOLS_PATH,
+        mcp_servers_path=_MCP_PATH,
+    )
+    bootstrap_ids = {
+        str(item.get("tool_id") or "")
+        for item in pinned["bootstrap_tools"]
+    }
+
+    assert "knowledge_search" in bootstrap_ids
+    assert "knowledge_get_chunk" in bootstrap_ids
+    assert "knowledge_get_section" in bootstrap_ids
+    assert "knowledge_graph_expand" in bootstrap_ids
+    assert "knowledge_get_document_metadata" not in bootstrap_ids
+    assert "knowledge_verify_citation" not in bootstrap_ids
+
+
 def test_the_payload_does_not_grow_back_into_the_catalogue() -> None:
     """Non-vacuity: without the resident marker the helper re-adds the harness set."""
 
