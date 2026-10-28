@@ -214,6 +214,47 @@ def test_a_stall_is_named_no_progress_and_gets_the_bounded_re_ask() -> None:
     )
 
 
+def test_successful_no_progress_label_is_normalized_not_retried() -> None:
+    """A model saying "completed, no blocker" is not a stall."""
+
+    from netsec_control_plane.agent_worker_runner import _contract_retry_plan
+    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+
+    normalized = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "Bootstrap complete; authentication boundary recorded.",
+            "next_action": "Continue to validation",
+            "failure_attribution": {
+                "category": "no_progress",
+                "detail": "none",
+                "blockers": [],
+            },
+            "repair_actions": [],
+        },
+        message={"role": "assistant", "content": ""},
+        envelope={"node_id": "host_context_bootstrap", "response_language": "en-US"},
+        task={"worker_kind": "host_pentest", "metadata": {}},
+    )
+
+    assert normalized["status"] == "completed"
+    assert normalized["failure_attribution"]["category"] == ""
+    assert normalized["metadata"]["failure_attribution_normalized"] == {
+        "from_category": "no_progress",
+        "reason": "completed_without_blockers_or_repairs",
+    }
+
+    cfg = type("Cfg", (), {"max_total_turns_per_task": 120})()
+    plan = _contract_retry_plan(
+        normalized,
+        {},
+        envelope={"node_id": "host_context_bootstrap", "response_language": "en-US"},
+        turn_index=2,
+        config=cfg,
+    )
+    assert plan is None
+
+
 def test_a_specific_failure_is_not_overwritten_by_the_stall_note() -> None:
     """"You missed a required field" is more useful than "you stalled"."""
 

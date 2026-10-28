@@ -7065,6 +7065,13 @@ def _contract_retry_plan(
 
     failure_attribution = normalized.get("failure_attribution") or {}
     blockers_now = tuple(_strings(failure_attribution.get("blockers")))
+    if (
+        str(failure_attribution.get("category") or "") == "no_progress"
+        and str(normalized.get("status") or "") == "completed"
+        and not blockers_now
+        and not normalized.get("repair_actions")
+    ):
+        return None
     unread_citations = tuple(
         blocker for blocker in blockers_now if blocker.startswith(_UNREAD_CITATION_BLOCKER)
     )

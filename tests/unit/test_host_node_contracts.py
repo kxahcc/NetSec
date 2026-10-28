@@ -11,9 +11,21 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 from netsec_control_plane.runner_helpers import (  # noqa: E402
     _FinalResponseState,
     _bind_l3_candidate_rows_to_sole_work_order,
+    _node_output_contract,
     _node_output_contract_node_variant,
     _normalize_node_contract,
 )
+
+
+def test_node_contract_distinguishes_success_from_failure_attribution() -> None:
+    contract = _node_output_contract(
+        envelope={"node_id": "host_context_bootstrap"},
+        task={"worker_kind": "host_pentest", "metadata": {}},
+    )
+
+    rule = contract["failure_attribution_rule"]
+    assert "blocked, deferred, failed, or reports a measured stall" in rule
+    assert "leave category empty" in rule
 
 
 def test_l2_requires_authenticated_category_coverage() -> None:

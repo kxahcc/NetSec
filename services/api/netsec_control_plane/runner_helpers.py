@@ -841,6 +841,11 @@ def _node_output_contract_base() -> dict[str, Any]:
             "failure_attribution",
             "repair_actions",
         ),
+        "failure_attribution_rule": (
+            "Set failure_attribution.category only when this response is blocked, deferred, "
+            "failed, or reports a measured stall. For a successful completed response, leave "
+            "category empty; never use no_progress to mean 'no vulnerability was found yet'."
+        ),
         "mode_change_request": {
             "target_mode": "manual_review|open_mode",
             "reason": "which tool/action was blocked by the current risk mode and why the change is required",
@@ -7296,6 +7301,26 @@ def _normalize_final_agent_response(
         metadata=metadata,
         evidence_judgements=evidence_judgements,
     )
+
+    # A successful conclusion with no blocker and no repair action is not a
+    # stall. Models occasionally label this shape ``no_progress`` when they mean
+    # "no vulnerability was proven yet"; treating that label as a contract
+    # failure burns a repair-only model call on an already-valid response.
+    if (
+        state.status == "completed"
+        and str(state.failure_attribution.get("category") or "") == "no_progress"
+        and not _strings(state.failure_attribution.get("blockers"))
+        and not state.repair_actions
+    ):
+        state.metadata["failure_attribution_normalized"] = {
+            "from_category": "no_progress",
+            "reason": "completed_without_blockers_or_repairs",
+        }
+        state.failure_attribution = {
+            **state.failure_attribution,
+            "category": "",
+            "blockers": (),
+        }
 
     _normalize_worker_kind_contract(
         state,
