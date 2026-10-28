@@ -151,6 +151,26 @@ def test_l2_objective_allowlist_keeps_focused_run_completed() -> None:
     assert contract["objective_category_allowlist"] == ["csrf"]
 
 
+def test_authorization_word_does_not_expand_csrf_objective() -> None:
+    contract = _node_output_contract_node_variant(
+        {},
+        "l2_hypothesis_generation",
+        {
+            "context_refs": {
+                "scope": {
+                    "objectives": (
+                        "Authorized test of 127.0.0.1:9100. Directly enter Host. "
+                        "Only validate CSRF; do not test other vulnerability classes."
+                    ),
+                }
+            }
+        },
+        {},
+    )
+
+    assert contract["objective_category_allowlist"] == ["csrf"]
+
+
 def test_l3_contract_exposes_work_orders_when_no_channels_exist() -> None:
     contract = _node_output_contract_node_variant(
         {},

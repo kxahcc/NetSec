@@ -539,7 +539,10 @@ def l2_required_categories(scope_objectives: Any) -> frozenset[str]:
     named = {
         category
         for category, tokens in _L2_CATEGORY_TOKENS
-        if any(token in text for token in tokens)
+        if any(
+            re.search(rf"\b{re.escape(token)}(?:s|es)?\b", text)
+            for token in tokens
+        )
     }
     return frozenset(named) if named else frozenset(
         category for category, _tokens in _L2_CATEGORY_TOKENS
