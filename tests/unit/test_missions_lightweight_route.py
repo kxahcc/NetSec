@@ -31,3 +31,6 @@ def test_missions_lightweight_route_returns_task_catalog() -> None:
     assert missions[0]["engagement_id"] == "eng-light-route"
     assert missions[0]["mission_type"]
     assert missions[0]["title"]
+    selected_events = store.list_events_by_types_globally(("engagement.created",))
+    assert len(selected_events) == 1
+    assert selected_events[0].engagement_id == "eng-light-route"

@@ -733,6 +733,24 @@ class SqlControlPlaneStore:
                 tuple(AgentEvent.model_validate(row) for row in rows)
             )
 
+    def list_events_by_types_globally(
+        self,
+        event_types: tuple[str, ...],
+    ) -> tuple[AgentEvent, ...]:
+        """Fetch selected event types across engagements in one SQL query."""
+
+        if not event_types:
+            return ()
+        with self.engine.begin() as conn:
+            rows = conn.execute(
+                select(events.c.event)
+                .where(events.c.event_type.in_(tuple(event_types)))
+                .order_by(events.c.engagement_id, events.c.sequence_id)
+            ).scalars()
+            return _normalize_event_sequence_clocks(
+                tuple(AgentEvent.model_validate(row) for row in rows)
+            )
+
     def list_recent_events(
         self,
         engagement_id: str,

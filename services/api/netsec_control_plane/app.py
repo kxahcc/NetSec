@@ -251,6 +251,7 @@ from .mission_identity import (
 )
 from .missions import (
     ActionRequestDecisionRequest,
+    LIGHTWEIGHT_MISSION_EVENT_TYPES,
     MissionListResponse,
     build_lightweight_mission_list,
     build_mission_control_projection,
@@ -24119,11 +24120,20 @@ def create_app(
                 records = active_store.list_engagements()
 
                 def _build_mission_view() -> MissionListResponse:
+                    events_by_engagement: dict[str, tuple[Any, ...]] = {}
+                    for event in active_store.list_events_by_types_globally(
+                        LIGHTWEIGHT_MISSION_EVENT_TYPES
+                    ):
+                        events_by_engagement.setdefault(event.engagement_id, ())
+                        events_by_engagement[event.engagement_id] = (
+                            *events_by_engagement[event.engagement_id],
+                            event,
+                        )
                     groups = engagement_fanout_map(
                         lambda record: build_lightweight_mission_list(
                             engagement=record,
                             host_runs=active_store.list_host_runs(record.engagement_id),
-                            events=active_store.list_events(record.engagement_id),
+                            events=events_by_engagement.get(record.engagement_id, ()),
                         ),
                         records,
                     )

@@ -39,6 +39,14 @@ class MissionListResponse(BaseModel):
     generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
+LIGHTWEIGHT_MISSION_EVENT_TYPES = (
+    "mission.created",
+    "mission.renamed",
+    "operator_intake.committed",
+    "agent_framework.graph_run",
+)
+
+
 def record_primary_lane_creation(
     store: Any,
     *,

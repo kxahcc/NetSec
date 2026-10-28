@@ -14,6 +14,7 @@ from netsec_v2_contracts import (
 )
 from .localization import normalize_response_language
 from .missions import (
+    LIGHTWEIGHT_MISSION_EVENT_TYPES,
     MissionDetailResponse,
     MissionListResponse,
     build_lightweight_mission_list,
@@ -134,13 +135,23 @@ def register_missions_routes(
         def _build_mission_list() -> MissionListResponse:
             projection_started = time.monotonic()
             records = active_store.list_engagements(owner_user_id=owner)
+            events_by_engagement: dict[str, tuple[Any, ...]] = {}
+            if lightweight:
+                for event in active_store.list_events_by_types_globally(
+                    LIGHTWEIGHT_MISSION_EVENT_TYPES
+                ):
+                    events_by_engagement.setdefault(event.engagement_id, ())
+                    events_by_engagement[event.engagement_id] = (
+                        *events_by_engagement[event.engagement_id],
+                        event,
+                    )
 
             def _visible_missions(record: Any) -> tuple[Any, ...]:
                 if lightweight:
                     return build_lightweight_mission_list(
                         engagement=record,
                         host_runs=active_store.list_host_runs(record.engagement_id),
-                        events=active_store.list_events(record.engagement_id),
+                        events=events_by_engagement.get(record.engagement_id, ()),
                     )
                 return _visible_mission_list(record.engagement_id)
 

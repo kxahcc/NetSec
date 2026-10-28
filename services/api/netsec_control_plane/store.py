@@ -392,6 +392,8 @@ class ControlPlaneStore(Protocol):
 
     def list_events(self, engagement_id: str) -> tuple[AgentEvent, ...]: ...
 
+    def list_events_by_types_globally(self, event_types: tuple[str, ...]) -> tuple[AgentEvent, ...]: ...
+
     def list_recent_events(
         self,
         engagement_id: str,
@@ -841,6 +843,19 @@ class InMemoryControlPlaneStore:
     def list_events(self, engagement_id: str) -> tuple[AgentEvent, ...]:
         self.get_engagement(engagement_id)
         return _normalize_event_sequence_clocks(tuple(self._events[engagement_id]))
+
+    def list_events_by_types_globally(
+        self,
+        event_types: tuple[str, ...],
+    ) -> tuple[AgentEvent, ...]:
+        wanted = frozenset(event_types)
+        rows = [
+            event
+            for engagement_id in sorted(self._events)
+            for event in self._events[engagement_id]
+            if event.event_type in wanted
+        ]
+        return _normalize_event_sequence_clocks(tuple(rows))
 
     def list_recent_events(
         self,
