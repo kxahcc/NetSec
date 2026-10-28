@@ -48,7 +48,11 @@ LOADER_RESOURCE_ROUTES: tuple[tuple[str, str], ...] = (
     ("skills", "runtime skills; netsec://skills/<name>/SKILL.md for one file"),
     ("knowledge", "knowledge catalog and cited hits"),
     ("run-index", "recent run directories and session metadata"),
-    ("mcp", "external MCP connectors; netsec://mcp/<server_id> for one catalog"),
+    (
+        "mcp",
+        "external MCP resources; netsec://mcp/<server_id> lists one catalog and "
+        "netsec://mcp/<server_id>/<urlencoded resource uri> reads one resource",
+    ),
 )
 
 #: Local (non-URI) forms the same reader accepts, in the order it tries them.

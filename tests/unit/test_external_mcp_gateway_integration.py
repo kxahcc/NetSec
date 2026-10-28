@@ -69,7 +69,10 @@ def test_agent_worker_external_mcp_route_uses_the_gateway_contract(tmp_path: Pat
             {
                 "status": "called",
                 "decision": "allow",
-                "result": {"answer": "external context only"},
+                "result": {
+                    "answer": "external context only",
+                    "resource_uri": "knowledge://cve/CVE-2026-0003",
+                },
                 "response_preview": "External context returned.",
                 "error": "",
             }
@@ -88,8 +91,12 @@ def test_agent_worker_external_mcp_route_uses_the_gateway_contract(tmp_path: Pat
     assert payload["status"] == "success"
     assert payload["decision"] == "allow"
     assert payload["result"]["answer"] == "external context only"
+    assert payload["artifact_refs"] == {
+        "external_mcp_resource": "netsec://mcp/knowledge/knowledge%3A%2F%2Fcve%2FCVE-2026-0003"
+    }
     assert payload["gateway_trace"]["information_source"] == "external_mcp"
     assert payload["gateway_trace"]["evidence_count"] == 0
+    assert payload["gateway_trace"]["resource_count"] == 1
     assert client.posts[0][0] == (
         "/engagements/eng-external-mcp-gateway/mcp-connectors/knowledge/tools/cve_lookup:call"
     )

@@ -94,6 +94,7 @@ from .execution_kernel import (
 )
 from .tool_gateway import (
     CancellableToolGateway,
+    canonical_external_mcp_resource_uri,
     ExternalMCPToolGateway,
     ExecutionCancellation,
     ExecutionCancelledError,
@@ -137,6 +138,7 @@ __all__ = [
     "AgentIntakeTargetHint",
     "LLMIntakeRouter",
     "CancellableToolGateway",
+    "canonical_external_mcp_resource_uri",
     "ExecutionCancellation",
     "ExecutionCancelledError",
     "ExecutionKernelState",

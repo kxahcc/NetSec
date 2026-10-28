@@ -17,6 +17,7 @@ from netsec_agent_framework.tool_gateway import (  # noqa: E402
     ToolDispatchGateway,
     ToolGatewayResult,
     ToolRuntimeCallableGateway,
+    canonical_external_mcp_resource_uri,
     validate_tool_arguments,
 )
 
@@ -358,3 +359,35 @@ def test_external_mcp_gateway_suppresses_a_repeated_policy_violation() -> None:
     assert second.status == "policy_violation_repeat"
     assert second.payload["error"] == "repeat_policy_violation_suppressed"
     assert calls == ["called"]
+
+
+def test_external_mcp_gateway_addresses_resources_without_target_evidence() -> None:
+    gateway = ExternalMCPToolGateway(
+        lambda _tool_id, _arguments: {
+            "status": "called",
+            "decision": "allow",
+            "result": {
+                "resource_uri": "cve://CVE-2026-0003",
+                "resources": [
+                    {"uri": "cve://CVE-2026-0003"},
+                    {"uri": "cve://CVE-2026-0004"},
+                ],
+            },
+        }
+    )
+
+    result = gateway.execute(
+        "external_mcp:cve:cve_lookup",
+        {"component": "example"},
+    )
+
+    assert result.artifact_refs == {
+        "external_mcp_resource": "netsec://mcp/cve/cve%3A%2F%2FCVE-2026-0003",
+        "external_mcp_resource_1": "netsec://mcp/cve/cve%3A%2F%2FCVE-2026-0004",
+    }
+    assert result.evidence_records == ()
+    assert gateway.calls[0]["resource_count"] == 2
+    assert canonical_external_mcp_resource_uri(
+        tool_id="external_mcp:cve:cve_lookup",
+        resource_uri="netsec://mcp/cve/cve%3A%2F%2FCVE-2026-0003",
+    ) == "netsec://mcp/cve/cve%3A%2F%2FCVE-2026-0003"

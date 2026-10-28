@@ -2947,6 +2947,7 @@ class _ExternalMcpToolMixin:
                     "tool_id": gateway_result.tool_id,
                     "status": gateway_result.status,
                     "decision": str(gateway_result.payload.get("decision") or ""),
+                    "artifact_refs": dict(gateway_result.artifact_refs),
                     "result": dict(gateway_result.payload),
                     "error": gateway_result.error,
                     "gateway_trace": trace,

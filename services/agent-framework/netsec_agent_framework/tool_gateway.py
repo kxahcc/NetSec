@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
+from urllib.parse import quote
 
 from agent.core.models import ToolOutput
 from agent.core.run_state import ToolObservation
@@ -71,6 +72,22 @@ class ToolGatewayResult:
             evidence_records=tuple(dict(item) for item in value.get("evidence_records") or ()),
             error=str(value.get("error") or ""),
         )
+
+
+def canonical_external_mcp_resource_uri(
+    *,
+    tool_id: str,
+    resource_uri: str,
+) -> str:
+    """Address one external MCP resource through the platform resource reader."""
+
+    parts = tool_id.split(":", 2)
+    if len(parts) != 3 or not parts[1] or not resource_uri:
+        return ""
+    server_id = quote(parts[1], safe="")
+    if resource_uri.startswith(f"netsec://mcp/{server_id}/"):
+        return resource_uri
+    return f"netsec://mcp/{server_id}/{quote(resource_uri, safe='')}"
 
 
 class ToolGateway(Protocol):
@@ -492,10 +509,12 @@ class ExternalMCPToolGateway:
         if decision and "decision" not in result:
             result["decision"] = decision
         response_arguments = self._response_value(response, "arguments", None)
+        artifact_refs = self._resource_refs(tool_id, result)
         gateway_result = ToolGatewayResult(
             tool_id=str(self._response_value(response, "tool_id", "") or tool_id),
             status=self._status(raw_status=raw_status, decision=decision),
             payload=result,
+            artifact_refs=artifact_refs,
             request_arguments=dict(
                 response_arguments
                 if isinstance(response_arguments, Mapping)
@@ -512,6 +531,30 @@ class ExternalMCPToolGateway:
             return policy_correction
         self.calls.append(self._trace(gateway_result, started))
         return gateway_result
+
+    @staticmethod
+    def _resource_refs(tool_id: str, result: Mapping[str, Any]) -> dict[str, str]:
+        resource_uris: list[str] = []
+        explicit_uri = str(result.get("mcp_resource_uri") or result.get("resource_uri") or "")
+        if explicit_uri:
+            resource_uris.append(explicit_uri)
+        resources = result.get("resources")
+        if isinstance(resources, list):
+            resource_uris.extend(
+                str(item.get("uri") or "")
+                for item in resources[:8]
+                if isinstance(item, Mapping) and item.get("uri")
+            )
+        resource_uris = list(dict.fromkeys(resource_uris))[:8]
+        refs: dict[str, str] = {}
+        for index, resource_uri in enumerate(resource_uris[:8]):
+            canonical_uri = canonical_external_mcp_resource_uri(
+                tool_id=tool_id,
+                resource_uri=resource_uri,
+            )
+            if canonical_uri:
+                refs["external_mcp_resource" if index == 0 else f"external_mcp_resource_{index}"] = canonical_uri
+        return refs
 
     @staticmethod
     def _response_value(response: Any, key: str, default: Any = None) -> Any:
@@ -540,4 +583,5 @@ class ExternalMCPToolGateway:
             "information_source": "external_mcp",
             "evidence_count": 0,
             "decision": str(result.payload.get("decision") or ""),
+            "resource_count": len(result.artifact_refs),
         }
