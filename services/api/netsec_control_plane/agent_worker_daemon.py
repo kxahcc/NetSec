@@ -144,6 +144,8 @@ def _engagement_row_needs_polling(row: dict[str, Any]) -> bool:
         return False
     if running > 0:
         return True
+    if _row_structurally_finished(row):
+        return False
     if phase in _ACTIVE_PHASES:
         return True
     if phase in _OPERATOR_REVIEW_PHASES:

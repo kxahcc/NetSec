@@ -92,6 +92,22 @@ def test_cancelled_project_is_never_polled_even_for_explicit_recovery() -> None:
     assert _engagement_row_needs_polling(row) is False
 
 
+def test_terminal_host_run_recovery_project_is_not_polled() -> None:
+    row = {
+        "current_phase": "host_run_review",
+        "metrics": {
+            "host_run_count": 1,
+            "running_host_run_count": 0,
+            "prepared_host_run_count": 0,
+            "cancelled_host_run_count": 1,
+            "explicit_node_recovery": True,
+        },
+        "worker_pool": {"enabled": True, "paused": False},
+    }
+
+    assert _engagement_row_needs_polling(row) is False
+
+
 def test_terminal_host_run_rows_are_not_claimable() -> None:
     task = SimpleNamespace(
         task_id="task.host.leftover",
