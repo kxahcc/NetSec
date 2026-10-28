@@ -502,6 +502,7 @@ def compile_execution_kernel(
                 "evidence_refs": list(result.evidence_refs),
                 "request_arguments": result.request_arguments,
                 "envelope_id": result.envelope.get("envelope_id") or "",
+                "evidence_records": [dict(item) for item in result.evidence_records],
                 "error": result.error,
             },
             "tool_envelope": result.envelope,

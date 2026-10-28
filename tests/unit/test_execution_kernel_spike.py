@@ -50,6 +50,13 @@ class FakeGateway:
                 "rollback": {"assert_contains": ["Password Changed"]},
                 "readback": {"assert_contains": ["password_new"]},
             },
+            envelope={"envelope_id": "toolenv_fake"},
+            evidence_records=(
+                {
+                    "evidence_id": "evidence:csrf-state-change",
+                    "artifact_uri": "artifacts/workflow.stdout.json",
+                },
+            ),
         )
         self.cancel_during_call = cancel_during_call
         self.calls: list[dict[str, Any]] = []
@@ -137,6 +144,13 @@ def test_execution_kernel_confirms_csrf_with_workflow_evidence() -> None:
     assert result["finding"]["status"] == "confirmed"
     assert result["finding"]["class"] == "csrf"
     assert result["finding"]["evidence_refs"] == ["evidence:csrf-state-change"]
+    assert result["finding"]["envelope_id"] == "toolenv_fake"
+    assert result["finding"]["evidence_records"] == [
+        {
+            "evidence_id": "evidence:csrf-state-change",
+            "artifact_uri": "artifacts/workflow.stdout.json",
+        }
+    ]
     assert set(result["finding"]["artifact_refs"]) == {"change", "rollback", "readback"}
     assert result["tool_calls"] == 1
     assert result["model_calls"] == 1
