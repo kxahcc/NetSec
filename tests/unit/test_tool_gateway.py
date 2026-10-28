@@ -14,6 +14,7 @@ from agent.core.tool_registry import ToolRegistry  # noqa: E402
 from netsec_agent_framework.tool_gateway import (  # noqa: E402
     PolicyViolationTracker,
     ExternalMCPToolGateway,
+    ToolDispatchGateway,
     ToolGatewayResult,
     ToolRuntimeCallableGateway,
     validate_tool_arguments,
@@ -21,6 +22,21 @@ from netsec_agent_framework.tool_gateway import (  # noqa: E402
 
 
 REGISTRY = ToolRegistry.from_file(str(ROOT / "configs" / "tool-registry.yaml"))
+
+
+class _RecordingGateway:
+    def __init__(self, *, status: str) -> None:
+        self.status = status
+        self.calls: list[dict[str, object]] = []
+
+    def execute(self, tool_id: str, arguments: dict[str, object]) -> ToolGatewayResult:
+        self.calls.append({"tool_id": tool_id, "arguments": dict(arguments)})
+        return ToolGatewayResult(
+            tool_id=tool_id,
+            status=self.status,
+            payload={"gateway": self.status},
+            request_arguments=dict(arguments),
+        )
 
 
 def test_registry_schema_is_the_model_facing_schema() -> None:
@@ -49,6 +65,34 @@ def test_gateway_argument_validation_names_missing_unknown_and_type_errors() -> 
     assert problems["missing"] == ["reason", "rollback"]
     assert problems["unknown"] == ["unexpected"]
     assert problems["type_errors"] == ["change: expected object, got str"]
+
+
+def test_dispatch_gateway_routes_native_and_external_mcp_through_one_entry() -> None:
+    native = _RecordingGateway(status="success")
+    external = _RecordingGateway(status="needs_user_gate")
+    gateway = ToolDispatchGateway(
+        native_gateway=native,
+        external_mcp_gateway=external,
+    )
+
+    native_result = gateway.execute(
+        "http_state_change_workflow",
+        {"reason": "validate state change"},
+    )
+    external_result = gateway.execute(
+        "external_mcp:knowledge:cve_lookup",
+        {"component": "apache"},
+    )
+
+    assert native_result.status == "success"
+    assert external_result.status == "needs_user_gate"
+    assert native.calls == [
+        {"tool_id": "http_state_change_workflow", "arguments": {"reason": "validate state change"}}
+    ]
+    assert external.calls == [
+        {"tool_id": "external_mcp:knowledge:cve_lookup", "arguments": {"component": "apache"}}
+    ]
+    assert gateway.calls == [*native.calls, *external.calls]
 
 
 def test_gateway_rejects_invalid_arguments_before_calling_the_executor() -> None:

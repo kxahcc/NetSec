@@ -33,7 +33,10 @@ from netsec_agent_framework.execution_kernel import (  # noqa: E402
 )
 from netsec_agent_framework.tool_gateway import (  # noqa: E402
     CancellableToolGateway,
+    ExternalMCPToolGateway,
     ExecutionCancellation,
+    ToolDispatchGateway,
+    ToolGateway,
     ToolRuntimeCallableGateway,
 )
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
@@ -147,7 +150,7 @@ class RecordedReportWriter:
 class CancelDuringToolGateway:
     def __init__(
         self,
-        gateway: ToolRuntimeCallableGateway,
+        gateway: ToolGateway,
         cancellation: ExecutionCancellation,
     ) -> None:
         self.gateway = gateway
@@ -157,6 +160,20 @@ class CancelDuringToolGateway:
         result = self.gateway.execute(tool_id, arguments)
         self.cancellation.cancel("operator_cancelled_during_tool")
         return result
+
+
+def _external_mcp_not_configured(
+    tool_id: str,
+    _arguments: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "status": "failed",
+        "result": {
+            "error": "external_mcp_not_configured_for_kernel_smoke",
+            "tool_id": tool_id,
+        },
+        "error": "external_mcp_not_configured_for_kernel_smoke",
+    }
 
 
 class CancelDuringModelProvider:
@@ -280,7 +297,7 @@ def main() -> int:
             report_provider,
             cancellation=cancellation,
         )
-    base_gateway = ToolRuntimeCallableGateway(
+    native_gateway = ToolRuntimeCallableGateway(
         runtime._call_web_traffic_tool,
         engagement_id=engagement_id,
         run_id="execution-kernel-smoke",
@@ -288,6 +305,10 @@ def main() -> int:
         worker_kind="host_pentest",
         asset_id="direct-127.0.0.1-9100",
         registry=registry,
+    )
+    base_gateway = ToolDispatchGateway(
+        native_gateway=native_gateway,
+        external_mcp_gateway=ExternalMCPToolGateway(_external_mcp_not_configured),
     )
     gateway = (
         CancelDuringToolGateway(base_gateway, cancellation)

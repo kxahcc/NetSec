@@ -425,6 +425,31 @@ class CancellableToolGateway:
         return result
 
 
+class ToolDispatchGateway:
+    """Route one model-selected tool through the native or external MCP gateway."""
+
+    def __init__(
+        self,
+        *,
+        native_gateway: ToolGateway,
+        external_mcp_gateway: ToolGateway,
+    ) -> None:
+        self.native_gateway = native_gateway
+        self.external_mcp_gateway = external_mcp_gateway
+
+    @property
+    def calls(self) -> list[dict[str, Any]]:
+        return [
+            *getattr(self.native_gateway, "calls", []),
+            *getattr(self.external_mcp_gateway, "calls", []),
+        ]
+
+    def execute(self, tool_id: str, arguments: dict[str, Any]) -> ToolGatewayResult:
+        if tool_id.startswith("external_mcp:"):
+            return self.external_mcp_gateway.execute(tool_id, arguments)
+        return self.native_gateway.execute(tool_id, arguments)
+
+
 class ExternalMCPToolGateway:
     """Normalize an external MCP response without minting target evidence.
 
