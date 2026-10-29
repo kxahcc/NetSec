@@ -8,8 +8,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
-from datetime import datetime, timezone
-
 from netsec_control_plane.agent_runtime import (
     AgentRuntimeContextWindow,
     AgentRuntimeTaskCreateRequest,
@@ -36,8 +34,6 @@ def _window() -> AgentRuntimeContextWindow:
 
 
 def _events(store, engagement_id: str, count: int):
-    from netsec_control_plane import InMemoryControlPlaneStore
-
     events = []
     for index in range(count):
         created = task_from_create_request(
@@ -206,6 +202,86 @@ def test_incremental_projection_matches_full_replay() -> None:
         assert task.status == match.status == "completed"
         assert task.metadata.get("seq") == match.metadata.get("seq")
         assert task.metadata.get("last_summary") == match.metadata.get("last_summary")
+
+
+def test_projection_does_not_replay_a_terminal_task_into_open_state() -> None:
+    from netsec_control_plane import InMemoryControlPlaneStore
+    from netsec_control_plane.engagements import EngagementCreateRequest
+
+    store = InMemoryControlPlaneStore()
+    engagement_id = "eng-projection-terminal-1"
+    store.create_engagement(
+        EngagementCreateRequest(engagement_id=engagement_id, root_domains=("example.test",))
+    )
+    created = task_from_create_request(
+        engagement_id=engagement_id,
+        current_phase="host_pentest",
+        request=AgentRuntimeTaskCreateRequest(
+            agent_role="host_pentest",
+            status="ready",
+            mission_id="",
+            conversation_id="conversation-terminal",
+            graph_run_id="",
+            parent_mission_id="",
+            title="Terminal projection task",
+            objective="Remain terminal even if stale events arrive later.",
+            phase="host_pentest",
+            worker_kind="host_pentest",
+            parent_task_id=None,
+            target_asset_ids=(),
+            host_run_id="host-run",
+            context_fingerprint="",
+            priority=80,
+            actor_id="agent_worker",
+            metadata={"source": "test"},
+        ),
+    )
+    events = [
+        store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_created",
+            actor="agent_worker",
+            payload={"task": created.model_dump(mode="json")},
+        ),
+        store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_updated",
+            actor="agent_worker",
+            payload={
+                "task_id": created.task_id,
+                "update": {"status": "cancelled", "summary": "operator cancelled"},
+            },
+        ),
+        store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_updated",
+            actor="agent_worker",
+            payload={
+                "task_id": created.task_id,
+                "update": {"status": "ready", "summary": "stale revive"},
+            },
+        ),
+        store.append_event(
+            engagement_id,
+            event_type="agent_runtime.task_released",
+            actor="agent_worker",
+            payload={
+                "task_id": created.task_id,
+                "status": "failed",
+                "reason": "stale fallback release",
+            },
+        ),
+    ]
+
+    tasks = build_runtime_explicit_tasks(
+        engagement_id=engagement_id,
+        events=tuple(events),
+        current_phase="host_pentest",
+        context_window=_window(),
+    )
+    task = next(item for item in tasks if item.task_id == created.task_id)
+
+    assert task.status == "cancelled"
 
 
 def test_api_runtime_snapshot_consistent_across_projection_warmup() -> None:

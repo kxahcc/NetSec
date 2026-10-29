@@ -229,6 +229,37 @@ def test_late_worker_failure_report_rejection_preserves_cancelled_state() -> Non
     assert summary.blocker == "host_run_cancelled"
 
 
+def test_terminal_task_update_cannot_revive_the_task() -> None:
+    client = TestClient(create_app())
+    engagement_id = "eng-terminal-task-update-1"
+    client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
+    created = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "host_pentest",
+            "worker_kind": "host_pentest",
+            "title": "Terminal task",
+            "objective": "Remain terminal.",
+            "actor_id": "operator",
+        },
+    ).json()["task"]
+    completed = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{created['task_id']}:update",
+        json={"status": "completed", "summary": "done", "actor_id": "operator"},
+    )
+    revived = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks/{created['task_id']}:update",
+        json={"status": "ready", "summary": "late revive", "actor_id": "operator"},
+    )
+
+    assert completed.status_code == 200
+    assert revived.status_code == 400
+    assert "already terminal" in revived.json()["detail"]
+    runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
+    task = next(item for item in runtime["tasks"] if item["task_id"] == created["task_id"])
+    assert task["status"] == "completed"
+
+
 def test_worker_writes_cannot_revive_a_cancelled_task() -> None:
     store = InMemoryControlPlaneStore()
     client = TestClient(create_app(store=store))

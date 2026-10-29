@@ -753,6 +753,14 @@ def register_engagement_agent_runtime_routes(
         task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
         if task is None:
             raise ContractViolation(f"unknown agent runtime task {task_id}")
+        if (
+            task.status in {"completed", "failed", "cancelled"}
+            and request.status is not None
+            and request.status != task.status
+        ):
+            raise ContractViolation(
+                f"task {task_id} is already terminal: {task.status}"
+            )
         updated_task = task.model_copy(
             update={
                 "status": request.status or task.status,

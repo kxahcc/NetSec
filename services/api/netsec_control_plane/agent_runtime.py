@@ -2433,9 +2433,19 @@ def _apply_task_runtime_events(
                     if appended_refs:
                         child_evidence[child_id] = [*existing_refs, *appended_refs]
                 merged_metadata["agent_child_evidence_refs"] = child_evidence
+            requested_status = str(update.get("status") or "")
+            status = (
+                current.status
+                if (
+                    current.status in _TERMINAL_TASK_STATUSES
+                    and requested_status
+                    and requested_status != current.status
+                )
+                else (update.get("status") or current.status)
+            )
             by_id[task_id] = current.model_copy(
                 update={
-                    "status": update.get("status") or current.status,
+                    "status": status,
                     "next_action": update.get("next_action") or current.next_action,
                     # An explicit empty collection is a meaningful state
                     # transition: approvals clear blockers and a fresh
@@ -2501,6 +2511,8 @@ def _apply_task_runtime_events(
         elif event_type == "agent_runtime.task_released":
             lease = _lease_from_payload(event.payload.get("lease"))
             status = event.payload.get("status") or current.status
+            if current.status in _TERMINAL_TASK_STATUSES and status != current.status:
+                status = current.status
             by_id[task_id] = current.model_copy(
                 update={
                     "status": status,
