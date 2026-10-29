@@ -797,32 +797,37 @@ def test_claim_boundary_prompt_is_an_append_of_the_previous_claim() -> None:
             json.dumps(message, ensure_ascii=False, separators=(",", ":")) for message in messages
         )
 
-    # Persistence starts at the volatile block, exactly as the runner does.
-    vol_1 = "volatile-block-node-1"
-    dynamic_1 = [{"role": "user", "content": json.dumps({"node": vol_1})}]
-    turns_1 = [
-        {"role": "assistant", "content": "probe", "tool_calls": []},
-        {"role": "tool", "tool_call_id": "c1", "content": "200"},
-    ]
-    persisted_1 = [*dynamic_1, *turns_1]
-    claim_1 = _serialize([*prefix, *persisted_1])
-
     import netsec_control_plane.agent_worker_runner as runner
 
-    task_2 = {
-        **task,
-        "metadata": {
-            "host_stage_run_agent": True,
-            runner._PERSISTED_TRANSCRIPT_KEY: persisted_1,
-        },
-    }
-    persisted_loaded = _load_persisted_tool_loop_turns(task_2)
-    assert persisted_loaded == persisted_1
+    persisted: list[dict] = []
+    previous_request = ""
+    for index in range(1, 6):
+        dynamic = [
+            {"role": "user", "content": json.dumps({"node": f"volatile-block-node-{index}"})}
+        ]
+        turns = [
+            {"role": "assistant", "content": "probe", "tool_calls": []},
+            {"role": "tool", "tool_call_id": f"c{index}", "content": "200"},
+        ]
+        claim_task = {
+            **task,
+            "metadata": {
+                "host_stage_run_agent": True,
+                runner._PERSISTED_TRANSCRIPT_KEY: list(persisted),
+            },
+        }
+        assert _load_persisted_tool_loop_turns(claim_task) == persisted
+        claim = _serialize([*prefix, *_claim_tail_messages(claim_task, dynamic)])
+        if previous_request:
+            assert claim.startswith(previous_request)
+            appended = claim[len(previous_request) :]
+            assert appended.startswith(
+                json.dumps(dynamic[0], ensure_ascii=False, separators=(",", ":"))
+            )
+        persisted.extend([*dynamic, *turns])
+        previous_request = _serialize([*prefix, *persisted])
 
-    dynamic_2 = [{"role": "user", "content": json.dumps({"node": "volatile-block-node-2"})}]
-    claim_2 = _serialize([*prefix, *_claim_tail_messages(task_2, dynamic_2)])
-    assert claim_2.startswith(claim_1)
-    assert claim_2[len(claim_1) :].startswith(json.dumps(dynamic_2[0], ensure_ascii=False, separators=(",", ":")))
+    assert len(persisted) == 15
 
 
 def test_run_transcript_survives_node_boundaries() -> None:
