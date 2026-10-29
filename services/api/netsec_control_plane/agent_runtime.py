@@ -129,6 +129,18 @@ class AgentRuntimeContextWindow(BaseModel):
     deferred_resource_hints: tuple[str, ...] = Field(default_factory=tuple)
 
 
+# Context identity is semantic, not presentation.  Section titles, source
+# labels, explanations, and token estimates may change without changing what
+# the model is actually looking at; only identity, lane, retention, and refs
+# participate in the fingerprint.
+_CONTEXT_FINGERPRINT_SECTION_FIELDS = (
+    "section_id",
+    "priority",
+    "retained",
+    "refs",
+)
+
+
 class AgentRuntimeSession(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -3687,11 +3699,23 @@ def _safe_part(value: str) -> str:
 
 
 def _context_hash(window: AgentRuntimeContextWindow) -> str:
+    """Hash the explicit context-identity whitelist, never presentation fields."""
+
     encoded = json.dumps(
         {
+            "schema_version": window.schema_version,
             "strategy": window.strategy,
-            "sections": [section.model_dump(mode="json") for section in window.sections],
-            "retained_tokens": window.retained_tokens,
+            "sections": [
+                {
+                    field: (
+                        list(section.refs)
+                        if field == "refs"
+                        else getattr(section, field)
+                    )
+                    for field in _CONTEXT_FINGERPRINT_SECTION_FIELDS
+                }
+                for section in window.sections
+            ],
         },
         sort_keys=True,
         ensure_ascii=False,
