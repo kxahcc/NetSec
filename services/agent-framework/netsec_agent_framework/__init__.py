@@ -94,6 +94,10 @@ from .execution_kernel import (
     compile_execution_kernel,
     default_csrf_state_change_arguments,
 )
+from .execution_core import (
+    ExecutionCoreAlreadyActiveError,
+    LangGraphExecutionCore,
+)
 from .tool_gateway import (
     CancellableToolGateway,
     canonical_external_mcp_resource_uri,
@@ -159,6 +163,8 @@ __all__ = [
     "ExecutionCancellation",
     "ExecutionCancelledError",
     "ExecutionKernelState",
+    "ExecutionCoreAlreadyActiveError",
+    "LangGraphExecutionCore",
     "MEMORY_FACT_LIMIT",
     "merge_memory_facts",
     "normalize_memory_fact",

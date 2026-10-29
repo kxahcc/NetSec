@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from langgraph.checkpoint.memory import MemorySaver
 
 
@@ -29,10 +31,15 @@ from netsec_agent_framework.mission import (  # noqa: E402
 )
 from netsec_agent_framework.tool_gateway import (  # noqa: E402
     CancellableToolGateway,
+    ExecutionCancelledError,
     ExecutionCancellation,
     ToolGatewayResult,
     ToolRuntimeCallableGateway,
     normalize_tool_runtime_result,
+)
+from netsec_agent_framework import (  # noqa: E402
+    ExecutionCoreAlreadyActiveError,
+    LangGraphExecutionCore,
 )
 
 
@@ -368,6 +375,79 @@ def test_execution_kernel_carries_mission_scope_and_work_order_lifecycle() -> No
     assert payload["mission_scope"]["scope_snapshot_id"] == "scope-kernel"
     assert payload["work_order_summaries"][0]["work_order_id"] == "csrf-state-change"
     assert "work_orders" not in payload
+
+
+def test_execution_core_has_one_active_runner_and_explicit_cancellation() -> None:
+    class BlockingGraph:
+        def __init__(self) -> None:
+            self.started = threading.Event()
+            self.release = threading.Event()
+
+        def invoke(self, state: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+            self.started.set()
+            self.release.wait(timeout=5)
+            return {"ok": True, "thread_id": config["configurable"]["thread_id"]}
+
+    graph = BlockingGraph()
+    core = LangGraphExecutionCore(graph, run_id="run-core-1")
+    results: list[dict[str, Any]] = []
+    worker = threading.Thread(
+        target=lambda: results.append(
+            core.run({"target": "http://127.0.0.1:9100"}, thread_id="thread-1")
+        )
+    )
+    worker.start()
+    assert graph.started.wait(timeout=5)
+    assert core.active is True
+    with pytest.raises(ExecutionCoreAlreadyActiveError):
+        core.run({"target": "http://127.0.0.1:9100"}, thread_id="thread-2")
+    core.cancel("operator_cancelled")
+    graph.release.set()
+    worker.join(timeout=5)
+
+    assert results == [
+        {"ok": True, "thread_id": "thread-1"}
+    ]
+    assert core.active is False
+    assert core.status() == {
+        "run_id": "run-core-1",
+        "active": False,
+        "cancelled": True,
+        "cancellation_reason": "operator_cancelled",
+        "invocation_count": 1,
+        "last_thread_id": "thread-1",
+        "last_error_type": "",
+    }
+
+
+def test_execution_core_rejects_cancelled_execution_before_graph_entry() -> None:
+    class UnreachedGraph:
+        def invoke(self, *_args: object, **_kwargs: object) -> dict[str, Any]:
+            raise AssertionError("cancelled core must not enter the graph")
+
+    core = LangGraphExecutionCore(UnreachedGraph(), run_id="run-core-cancelled")
+    core.cancel("operator_cancelled_before_core")
+
+    with pytest.raises(ExecutionCancelledError):
+        core.run({"target": "http://127.0.0.1:9100"}, thread_id="thread-cancelled")
+    assert core.status()["invocation_count"] == 0
+
+
+def test_execution_core_exposes_langgraph_checkpoint() -> None:
+    gateway = FakeGateway()
+    writer = FakeReportWriter()
+    graph = compile_execution_kernel(
+        gateway=gateway,
+        report_writer=writer,
+        cancellation=ExecutionCancellation(),
+        checkpointer=MemorySaver(),
+    )
+    core = LangGraphExecutionCore(graph, run_id="run-core-checkpoint")
+
+    result = core.run({"target": "http://127.0.0.1:9100"}, thread_id="thread-checkpoint")
+
+    assert result["finding"]["status"] == "confirmed"
+    assert core.checkpoint(thread_id="thread-checkpoint") is not None
 
 
 def test_execution_kernel_requires_artifacts_and_evidence_refs() -> None:

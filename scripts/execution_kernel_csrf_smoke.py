@@ -31,6 +31,7 @@ from netsec_agent_framework.execution_kernel import (  # noqa: E402
     ProviderReportWriter,
     compile_execution_kernel,
 )
+from netsec_agent_framework import LangGraphExecutionCore  # noqa: E402
 from netsec_agent_framework.tool_gateway import (  # noqa: E402
     CancellableToolGateway,
     ExternalMCPToolGateway,
@@ -320,9 +321,14 @@ def main() -> int:
         report_writer=writer,
         cancellation=cancellation,
     )
+    execution_core = LangGraphExecutionCore(
+        graph,
+        run_id="execution-kernel-smoke",
+        cancellation=cancellation,
+    )
     if args.cancel_before:
         cancellation.cancel("operator_cancelled_before_kernel")
-    state = graph.invoke(
+    state = execution_core.run(
         {
             "target": args.target,
             "request_headers": {"Cookie": cookie},
@@ -331,7 +337,8 @@ def main() -> int:
                 "rollback": (args.rollback_marker,),
                 "readback": (args.readback_marker,),
             },
-        }
+        },
+        thread_id=engagement_id,
     )
     payload = {
         "engagement_id": engagement_id,
@@ -348,6 +355,7 @@ def main() -> int:
         "cache_probe": cache_probe,
         "model_usage": getattr(writer, "calls", []),
         "gateway_calls": base_gateway.calls,
+        "execution_core": execution_core.status(),
     }
     print(json.dumps(payload, ensure_ascii=False, indent=2))
     if state.get("cancelled"):
