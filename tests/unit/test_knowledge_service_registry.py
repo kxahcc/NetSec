@@ -556,6 +556,42 @@ def test_knowledge_sql_catalog_store_syncs_registry_and_index_runs(tmp_path: Pat
     assert documents[0][0].status is KnowledgeStatus.ACTIVE
 
 
+def test_sql_catalog_bounded_fallback_does_not_hydrate_the_full_corpus(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from netsec_knowledge_service import sql_store as knowledge_sql_store_module
+
+    runtime_root = tmp_path / "runtime-knowledge"
+    registry = KnowledgeRegistry(root=runtime_root)
+    sql_store = KnowledgeSqlCatalogStore(create_engine("sqlite+pysqlite:///:memory:", future=True))
+    catalog = KnowledgeCatalogStore(runtime_root=runtime_root, registry=registry, sql_store=sql_store)
+    for ordinal in range(3):
+        catalog.upsert_source(
+            KnowledgeSourceUpsertRequest(
+                actor_id="operator",
+                source_id=f"bounded-fallback-{ordinal}",
+                title=f"Bounded fallback {ordinal}",
+                body=f"# Bounded fallback {ordinal}\n\nKnowledge bootstrap must stay bounded.\n",
+                source_type="builtin",
+                status="active",
+            )
+        )
+
+    monkeypatch.setattr(knowledge_sql_store_module, "_SQL_FALLBACK_CHUNK_LIMIT", 2)
+    query = KnowledgeQuery(query="bounded knowledge bootstrap", max_results=10)
+    response = sql_store.search(query, lexical_candidates={})
+    documents = sql_store._search_documents(
+        query,
+        embedding_provider=None,
+        vector_ranks=None,
+        lexical_candidates={},
+    )
+
+    assert "sql_fallback_candidates_bounded:2" in response.retrieval.notes
+    assert len(documents) == 2
+
+
 def test_hash_embedding_provider_is_deterministic_and_batched() -> None:
     provider = HashEmbeddingProvider(dimension=32)
     vectors = batched_embeddings(

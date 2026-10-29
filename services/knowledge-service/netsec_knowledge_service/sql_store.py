@@ -76,6 +76,8 @@ from .sql_schema import (
     knowledge_schema_status,
 )
 
+_SQL_FALLBACK_CHUNK_LIMIT = 512
+
 
 class KnowledgeSqlCatalogStore:
     """Authoritative searchable generation for sources, chunks and vectors.
@@ -1093,6 +1095,12 @@ class KnowledgeSqlCatalogStore:
                 model=embedding_provider.model,
                 limit=max(query.max_results * 8, 40),
             )
+        candidate_keys = set((vector_ranks or {}).keys()) | set((lexical_candidates or {}).keys())
+        if not candidate_keys:
+            retrieval_notes = (
+                *retrieval_notes,
+                f"sql_fallback_candidates_bounded:{_SQL_FALLBACK_CHUNK_LIMIT}",
+            )
         documents = self._search_documents(
             query,
             embedding_provider=embedding_provider,
@@ -1618,10 +1626,7 @@ class KnowledgeSqlCatalogStore:
         # candidates defeated ANN/BM25 and made each Agent startup take more
         # than a minute.  Hydrate only the union required by RRF.  SQLite and
         # SQL-only validation retain the existing bounded-corpus fallback.
-        candidate_lanes_present = vector_ranks is not None or lexical_candidates is not None
         candidate_keys = set((vector_ranks or {}).keys()) | set((lexical_candidates or {}).keys())
-        if candidate_lanes_present and not candidate_keys:
-            return ()
         candidate_chunks_by_source: dict[tuple[str, str], set[str]] = {}
         for source_id, version, chunk_id in candidate_keys:
             candidate_chunks_by_source.setdefault((source_id, version), set()).add(chunk_id)
@@ -1632,6 +1637,7 @@ class KnowledgeSqlCatalogStore:
                 start=1,
             )
         }
+        fallback_chunks_remaining = _SQL_FALLBACK_CHUNK_LIMIT if not candidate_keys else None
         with self.engine.begin() as conn:
             source_query = select(knowledge_sources)
             if candidate_chunks_by_source:
@@ -1667,7 +1673,11 @@ class KnowledgeSqlCatalogStore:
                 if ttl_state == "expired" and not query.include_expired:
                     continue
 
-                selected_chunk_ids = candidate_chunks_by_source.get((source.source_id, source.version))
+                selected_chunk_ids = (
+                    candidate_chunks_by_source.get((source.source_id, source.version))
+                    if candidate_chunks_by_source
+                    else None
+                )
                 # pgvector ranks already carry the semantic ordering; there is
                 # no reason to deserialize the full JSON vector again.
                 embedding_by_chunk = (
@@ -1689,6 +1699,8 @@ class KnowledgeSqlCatalogStore:
                     )
                 if selected_chunk_ids is not None:
                     chunk_query = chunk_query.where(_chunked_in(knowledge_chunks.c.chunk_id, selected_chunk_ids))
+                if fallback_chunks_remaining is not None:
+                    chunk_query = chunk_query.limit(fallback_chunks_remaining)
                 chunk_rows = conn.execute(chunk_query.order_by(knowledge_chunks.c.ordinal)).mappings()
                 for chunk_row in chunk_rows:
                     chunk = KnowledgeChunk.model_validate(chunk_row["chunk_json"])
@@ -1703,6 +1715,10 @@ class KnowledgeSqlCatalogStore:
                             lexical_score=(lexical_candidates or {}).get((source.source_id, source.version, chunk.chunk_id)),
                         )
                     )
+                    if fallback_chunks_remaining is not None:
+                        fallback_chunks_remaining -= 1
+                if fallback_chunks_remaining == 0:
+                    break
         return tuple(documents)
 
     def _pgvector_candidate_ranks(

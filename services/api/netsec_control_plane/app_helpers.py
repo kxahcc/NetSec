@@ -747,6 +747,8 @@ _knowledge_bootstrap_cache: dict[str, tuple[float, tuple[Any, ...]]] = {}
 
 _knowledge_bootstrap_cache_lock = threading.Lock()
 
+_knowledge_bootstrap_degraded_until = 0.0
+
 _KNOWLEDGE_BOOTSTRAP_CACHE_MAX_AGE_SECONDS = 60.0
 
 _SAFE_RUNTIME_DISPATCH_WORKERS = {
@@ -4638,6 +4640,7 @@ def _agent_context_knowledge(
     mission_id: str,
     conversation_id: str,
 ) -> tuple[str, tuple[Any, ...], str]:
+    global _knowledge_bootstrap_degraded_until
     knowledge_query = _build_agent_knowledge_query(
         effective_request,
         agent_role=agent_role,
@@ -4671,7 +4674,13 @@ def _agent_context_knowledge(
             and time.monotonic() - cached_knowledge[0] <= _KNOWLEDGE_BOOTSTRAP_CACHE_MAX_AGE_SECONDS
         ):
             knowledge_hits = cached_knowledge[1]
-    if enable_knowledge and not knowledge_hits and cached_knowledge is None:
+        knowledge_bootstrap_degraded = time.monotonic() < _knowledge_bootstrap_degraded_until
+    if enable_knowledge and knowledge_bootstrap_degraded and not knowledge_hits and cached_knowledge is None:
+        knowledge_bootstrap_warning = (
+            "Knowledge bootstrap is temporarily skipped after a previous timeout; "
+            "the Agent may use knowledge_search after the first model turn."
+        )
+    elif enable_knowledge and not knowledge_hits and cached_knowledge is None:
         knowledge_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-context-knowledge")
         knowledge_future = knowledge_executor.submit(
             _search_agent_knowledge,
@@ -4690,6 +4699,8 @@ def _agent_context_knowledge(
                 "Knowledge bootstrap exceeded 8 seconds and was skipped; "
                 "the Agent may use knowledge_search after the first model turn."
             )
+            with _knowledge_bootstrap_cache_lock:
+                _knowledge_bootstrap_degraded_until = time.monotonic() + 60.0
         except Exception as exc:
             knowledge_hits = ()
             knowledge_bootstrap_warning = (
@@ -6245,11 +6256,12 @@ def _search_agent_knowledge(
         ).hits
         if catalog_hits:
             return catalog_hits
-        # A healthy vector/catalog backend returning zero hits is a legitimate
-        # miss, but a degraded or not-yet-indexed backend must not silently
-        # empty the Knowledge lane.  Fall back to the portable filesystem
-        # projection so builtin reviewed knowledge still reaches the Agent.
-        return knowledge_registry.search(query).hits
+        # Agent bootstrap is bounded by contract.  A catalog miss or a degraded
+        # external index must not fall back to deserializing the complete
+        # filesystem corpus: that turned a bounded startup lane into an
+        # unbounded TF-IDF job on the Kali knowledge base.  The Agent can still
+        # call knowledge_search explicitly when it needs more material.
+        return ()
     if knowledge_sql_store is not None and knowledge_sql_store.has_indexed_documents():
         return knowledge_sql_store.search(query, embedding_provider=knowledge_embedding_provider).hits
     return knowledge_registry.search(query).hits

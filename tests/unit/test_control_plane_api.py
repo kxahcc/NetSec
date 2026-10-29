@@ -7238,7 +7238,7 @@ def test_auto_forced_skill_refs_maps_coverage_and_findings() -> None:
     assert "wstg-apit-01" not in no_false_api
 
 
-def test_search_agent_knowledge_falls_back_to_registry_when_catalog_empty() -> None:
+def test_search_agent_knowledge_does_not_fall_back_to_full_registry() -> None:
     from types import SimpleNamespace
 
     from netsec_control_plane.app_helpers import _search_agent_knowledge
@@ -7267,8 +7267,8 @@ def test_search_agent_knowledge_falls_back_to_registry_when_catalog_empty() -> N
         knowledge_catalog_store=FakeCatalog(),
     )
 
-    assert registry.calls == 1
-    assert hits[0].marker == "registry-hit"
+    assert registry.calls == 0
+    assert hits == ()
 
 
 def test_builtin_knowledge_files_load_in_registry() -> None:
