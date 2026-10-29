@@ -100,6 +100,7 @@ def _run_subprocess_cancellable(
     cancellation: Any | None,
     cwd: str | None = None,
     stdin: str | None = None,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run a native process while allowing cooperative cancellation.
 
@@ -107,6 +108,21 @@ def _run_subprocess_cancellable(
     helper keeps the process handle available, polls the cancellation token,
     and terminates the whole process group when an operator cancels the run.
     """
+
+    if cancellation is None:
+        return subprocess.run(
+            argv,
+            check=False,
+            capture_output=True,
+            text=True,
+            cwd=cwd,
+            start_new_session=True,
+            timeout=timeout,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            **_subprocess_stdin_kwargs(stdin),
+        )
 
     process = subprocess.Popen(
         argv,
@@ -117,6 +133,7 @@ def _run_subprocess_cancellable(
         text=True,
         encoding="utf-8",
         errors="replace",
+        env=env,
         start_new_session=os.name == "posix",
     )
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="netsec-tool") as pool:
@@ -512,6 +529,7 @@ class ToolExecutor:
         stderr_sections: list[str] = []
         before_states: list[dict[str, Any]] = []
         after_states: list[dict[str, Any]] = []
+        was_cancelled = False
 
         if impact_ports:
             before_states = _probe_tcp_port_states(rhost, impact_ports, timeout_seconds=2.0)
@@ -525,22 +543,22 @@ class ToolExecutor:
                     f"ActiveMQ OpenWire command probe script not found: {script_ref}. "
                     "Place the operator-reviewed amq46604_oob.py at this path or pass script_path."
                 )
-            completed = subprocess.run(
+            completed = _run_subprocess_cancellable(
                 plan.argv,
-                check=False,
-                capture_output=True,
-                text=True,
-                cwd=plan.cwd,
-                start_new_session=True,
                 timeout=tool.timeout_seconds,
-                encoding="utf-8",
-                errors="replace",
-                stdin=subprocess.DEVNULL,
+                cancellation=self.cancellation,
+                cwd=plan.cwd,
             )
             status = "success" if completed.returncode == 0 else "failed"
             returncode = completed.returncode
             stdout_sections.append(completed.stdout)
             stderr_sections.append(completed.stderr)
+        except ToolExecutionCancelled as exc:
+            was_cancelled = True
+            status = "cancelled"
+            returncode = None
+            stdout_sections.append(exc.stdout)
+            stderr_sections.append(exc.stderr or exc.reason)
         except subprocess.TimeoutExpired as exc:
             status = "timeout"
             returncode = None
@@ -551,7 +569,7 @@ class ToolExecutor:
             returncode = 1
             stderr_sections.append(f"{type(exc).__name__}: {exc}")
 
-        if impact_ports:
+        if impact_ports and not was_cancelled:
             after_states = _probe_tcp_port_states(rhost, impact_ports, timeout_seconds=2.0)
             stdout_sections.append(_format_activemq_port_states("AFTER", after_states))
 
@@ -698,17 +716,12 @@ class ToolExecutor:
         try:
             if tool.id in {"local_shell_command", "target_shell_command"}:
                 timeout = _effective_tool_timeout(tool, arguments)
-                completed = subprocess.run(
+                completed = _run_subprocess_cancellable(
                     plan.argv,
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                    cwd=plan.cwd,
-                    start_new_session=True,
                     timeout=timeout,
-                    encoding="utf-8",
-                    errors="replace",
-                    **_subprocess_stdin_kwargs(plan.stdin),
+                    cancellation=self.cancellation,
+                    cwd=plan.cwd,
+                    stdin=plan.stdin,
                 )
                 status = "success" if completed.returncode == 0 else "failed"
                 stdout = completed.stdout
@@ -988,19 +1001,22 @@ class ToolExecutor:
                 env["POC_INPUTS_JSON"] = json_dumps(inputs)
                 env["POC_SANDBOX_DIR"] = str(sandbox_root)
                 try:
-                    completed = subprocess.run(
+                    completed = _run_subprocess_cancellable(
                         [sys.executable, str(script_path)],
+                        timeout=timeout,
+                        cancellation=self.cancellation,
                         cwd=sandbox_root,
                         env=env,
-                        capture_output=True,
-                        text=True,
-                        timeout=timeout,
-                        errors="replace",
                     )
                     returncode = completed.returncode
                     stdout_text = completed.stdout
                     stderr_text = completed.stderr
                     status = "success" if returncode == 0 else "failed"
+                except ToolExecutionCancelled as exc:
+                    returncode = None
+                    stdout_text = exc.stdout
+                    stderr_text = exc.stderr or exc.reason
+                    status = "cancelled"
                 except subprocess.TimeoutExpired as exc:
                     returncode = None
                     stdout_text = _timeout_stream_to_text(exc.stdout)
@@ -1045,6 +1061,11 @@ class ToolExecutor:
             status = "timeout"
             stdout = _timeout_stream_to_text(exc.stdout)
             stderr = _timeout_stream_to_text(exc.stderr) or f"Timed out after {tool.timeout_seconds}s"
+            returncode = None
+        except ToolExecutionCancelled as exc:
+            status = "cancelled"
+            stdout = exc.stdout
+            stderr = exc.stderr or exc.reason
             returncode = None
         except (OSError, UnicodeError, ValueError, RuntimeError, subprocess.SubprocessError, ToolExecutionError) as exc:
             status = "failed"
@@ -1460,16 +1481,10 @@ class ToolExecutor:
                     resolved_binary = resolve_binary_path(fallback_command[0]) or shutil.which(fallback_command[0])
                     if not resolved_binary:
                         raise ToolExecutionError(f"Binary not found: {fallback_command[0]}")
-                    completed = subprocess.run(
+                    completed = _run_subprocess_cancellable(
                         [resolved_binary, *fallback_command[1:]],
-                        check=False,
-                        capture_output=True,
-                        text=True,
-                        start_new_session=True,
                         timeout=_effective_tool_timeout(tool, arguments),
-                        encoding="utf-8",
-                        errors="replace",
-                        stdin=subprocess.DEVNULL,
+                        cancellation=self.cancellation,
                     )
                     stdout = clean_metasploit_output(redact_text(completed.stdout))
                     stderr_console = redact_text(completed.stderr)
@@ -1488,6 +1503,18 @@ class ToolExecutor:
                     )
                     if status == "failed" and stderr_console:
                         stderr = f"{fallback_error}\nconsole fallback: {stderr_console}"
+                except ToolExecutionCancelled as fallback_exc:
+                    stderr = str(fallback_exc.reason)
+                    status = "cancelled"
+                    returncode = None
+                    rpc_state.update(
+                        {
+                            "kind": "rpc_cancelled_console_fallback",
+                            "status": status,
+                            "fallback_error": fallback_error,
+                            "console_command": list(fallback_command),
+                        }
+                    )
                 except (ToolExecutionError, subprocess.TimeoutExpired, OSError) as fallback_exc:
                     stderr = f"{fallback_error}\nconsole fallback also failed: {fallback_exc}"
                     status = "failed"
