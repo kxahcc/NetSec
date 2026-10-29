@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Iterator
 from typing import Any
 
 from .tool_gateway import ExecutionCancellation, ExecutionCancelledError
@@ -85,6 +86,52 @@ class LangGraphExecutionCore:
                 self._active = False
                 self._invocation_count += 1
         return dict(result or {})
+
+    def stream(
+        self,
+        state: dict[str, Any],
+        *,
+        config: dict[str, Any] | None = None,
+        stream_mode: str = "updates",
+    ) -> Iterator[Any]:
+        """Stream one owned graph execution, including interrupt-producing runs."""
+
+        source_config = dict(config or {})
+        configurable = dict(source_config.get("configurable") or {})
+        thread_id = str(configurable.get("thread_id") or "")
+        if not thread_id:
+            raise ValueError("thread_id is required for durable graph execution")
+        with self._lock:
+            if self._active:
+                raise ExecutionCoreAlreadyActiveError(
+                    f"execution core {self.run_id!r} already has an active runner"
+                )
+            if self.cancellation.cancelled:
+                raise ExecutionCancelledError(self.cancellation.reason)
+            self._active = True
+            self._last_thread_id = thread_id
+            self._last_error_type = ""
+        effective_config = {
+            **source_config,
+            "configurable": {
+                **configurable,
+                "thread_id": thread_id,
+            },
+        }
+        try:
+            yield from self.graph.stream(
+                state,
+                config=effective_config,
+                stream_mode=stream_mode,
+            )
+        except Exception as exc:
+            with self._lock:
+                self._last_error_type = type(exc).__name__
+            raise
+        finally:
+            with self._lock:
+                self._active = False
+                self._invocation_count += 1
 
     def checkpoint(self, *, thread_id: str) -> Any:
         checkpointer = getattr(self.graph, "checkpointer", None)

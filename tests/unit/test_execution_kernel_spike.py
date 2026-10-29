@@ -450,6 +450,45 @@ def test_execution_core_exposes_langgraph_checkpoint() -> None:
     assert core.checkpoint(thread_id="thread-checkpoint") is not None
 
 
+def test_execution_core_owns_streaming_graph_runs() -> None:
+    class StreamingGraph:
+        def stream(
+            self,
+            state: dict[str, Any],
+            *,
+            config: dict[str, Any],
+            stream_mode: str,
+        ):
+            assert stream_mode == "updates"
+            assert config["configurable"]["thread_id"] == "thread-stream"
+            yield {"node_a": {"ok": True}}
+            yield {"node_b": {"ok": True}}
+
+    core = LangGraphExecutionCore(StreamingGraph(), run_id="run-core-stream")
+    events = core.stream(
+        {"target": "http://127.0.0.1:9100"},
+        config={"configurable": {"thread_id": "thread-stream"}},
+    )
+    assert next(events) == {"node_a": {"ok": True}}
+    assert core.active is True
+    with pytest.raises(ExecutionCoreAlreadyActiveError):
+        next(
+            core.stream(
+                {"target": "http://127.0.0.1:9100"},
+                config={"configurable": {"thread_id": "thread-stream-2"}},
+            )
+        )
+    assert next(events) == {"node_b": {"ok": True}}
+    with pytest.raises(StopIteration):
+        next(events)
+    assert core.active is False
+    assert core.status()["invocation_count"] == 1
+
+    with pytest.raises(ValueError):
+        next(core.stream({"target": "http://127.0.0.1:9100"}))
+    assert core.status()["invocation_count"] == 1
+
+
 def test_execution_kernel_requires_artifacts_and_evidence_refs() -> None:
     gateway = FakeGateway(
         result=ToolGatewayResult(

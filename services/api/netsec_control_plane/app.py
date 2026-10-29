@@ -54,6 +54,7 @@ from netsec_agent_framework import (
     compile_host_pentest_langgraph,
     detect_agent_framework_stack,
     durable_checkpointer,
+    LangGraphExecutionCore,
     host_stage_state_to_langgraph_state,
 )
 from netsec_agent_framework.langgraph_backend import AgentFrameworkDependencyError
@@ -20733,6 +20734,10 @@ def _run_host_stage_framework(
             checkpointer=durable_checkpointer(_langgraph_checkpoint_uri(runtime.active_settings)),
             entrypoint=entrypoint,
         )
+        execution_core = LangGraphExecutionCore(
+            compiled_graph,
+            run_id=run_id,
+        )
         stream_config = {
             "recursion_limit": max(request.max_nodes + 2, 4),
             "configurable": {
@@ -20767,7 +20772,11 @@ def _run_host_stage_framework(
         #: Nodes whose worker was still live when the pass reached the terminal
         # node: the run stays open and the summary says why.
         terminal_pending_nodes: tuple[str, ...] = ()
-        for event in compiled_graph.stream(graph_input, config=stream_config, stream_mode="updates"):
+        for event in execution_core.stream(
+            graph_input,
+            config=stream_config,
+            stream_mode="updates",
+        ):
             if not isinstance(event, dict) or not event:
                 continue
             node_id, patch = next(iter(event.items()))
