@@ -2622,8 +2622,10 @@ def test_control_plane_api_exposes_agent_runtime_board_and_task_updates() -> Non
     assert any(event["event_type"] == "agent_runtime.task_updated" for event in client.get("/engagements/eng-agent-runtime-1/events").json()["events"])
 
 
-def test_control_plane_api_controls_runtime_session_and_rejects_internal_worker_product_fork() -> None:
-    client = TestClient(create_app())
+def test_control_plane_api_controls_runtime_session_and_rejects_internal_worker_product_fork(
+    tmp_path: Path,
+) -> None:
+    client = TestClient(create_app(model_config_store=_isolated_model_store(tmp_path)))
     engagement_id = "eng-agent-runtime-session-control-1"
     client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
     created = client.post(
@@ -2849,8 +2851,8 @@ def test_terminal_session_is_not_projected_as_paused_by_a_late_pause() -> None:
     assert session["status"] == "completed"
 
 
-def test_control_plane_api_conversation_message_retries_terminal_worker_task() -> None:
-    client = TestClient(create_app())
+def test_control_plane_api_conversation_message_retries_terminal_worker_task(tmp_path: Path) -> None:
+    client = TestClient(create_app(model_config_store=_isolated_model_store(tmp_path)))
     engagement_id = "eng-conversation-retry-1"
     client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
     created = client.post(
@@ -2905,9 +2907,13 @@ def test_control_plane_api_conversation_message_retries_terminal_worker_task() -
     assert retry_task["metadata"]["automatic_conversation_retry"] is True
 
 
-def test_control_plane_api_forks_product_conversation_with_isolated_graph_and_context_selection() -> None:
+def test_control_plane_api_forks_product_conversation_with_isolated_graph_and_context_selection(
+    tmp_path: Path,
+) -> None:
     store = InMemoryControlPlaneStore()
-    client = TestClient(create_app(store=store))
+    client = TestClient(
+        create_app(store=store, model_config_store=_isolated_model_store(tmp_path))
+    )
     engagement_id = "eng-product-conversation-fork-1"
     client.post(
         "/engagements",

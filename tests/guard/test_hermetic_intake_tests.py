@@ -39,7 +39,12 @@ def test_operator_intake_api_tests_cannot_call_the_real_model_provider() -> None
         if not isinstance(node, ast.FunctionDef):
             continue
         source = ast.get_source_segment(TEST_PATH.read_text(encoding="utf-8"), node) or ""
-        if "/operator-intake:plan" not in source and "/operator-intake:commit" not in source:
+        triggers_intake_planner = (
+            "/operator-intake:plan" in source
+            or "/operator-intake:commit" in source
+            or (":continue" in source and "operator_message" in source)
+        )
+        if not triggers_intake_planner:
             continue
         if not _uses_isolated_model_store(node) and not _monkeypatches_intake_planner(node):
             violations.append(node.name)
