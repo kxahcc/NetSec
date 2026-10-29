@@ -5,9 +5,11 @@ import os
 import re
 import time
 from typing import Any
-import urllib.error
-import urllib.request
 import json
+
+import httpx
+
+from .cancellable_http import CancellableHTTPCancelled, cancellable_http_request
 
 
 try:  # Metasploit's msgrpc API uses MessagePack.
@@ -25,6 +27,10 @@ class MetasploitRPCError(RuntimeError):
 
 
 class MetasploitRPCUnavailable(MetasploitRPCError):
+    pass
+
+
+class MetasploitRPCCancelled(MetasploitRPCError):
     pass
 
 
@@ -82,8 +88,9 @@ class MetasploitRPCResult:
 
 
 class MetasploitRPCClient:
-    def __init__(self, config: MetasploitRPCConfig) -> None:
+    def __init__(self, config: MetasploitRPCConfig, *, cancellation: Any | None = None) -> None:
         self.config = config
+        self.cancellation = cancellation
         self._token: str | None = None
 
     def login(self) -> str:
@@ -353,17 +360,24 @@ class MetasploitRPCClient:
     def _post(self, values: list[Any]) -> dict[str, Any]:
         if msgpack is None:
             raise MetasploitRPCUnavailable("Python package 'msgpack' is required for Metasploit RPC.")
-        request = urllib.request.Request(
-            self.config.url,
-            data=msgpack.packb(values, use_bin_type=True),
-            headers={"Content-Type": "binary/message-pack", "Accept": "binary/message-pack"},
-            method="POST",
-        )
         try:
-            with urllib.request.urlopen(request, timeout=self.config.timeout_seconds) as response:
-                return normalize_rpc_payload(msgpack.unpackb(response.read(), raw=False, strict_map_key=False))
-        except urllib.error.URLError as exc:
+            response = cancellable_http_request(
+                method="POST",
+                url=self.config.url,
+                headers={"Content-Type": "binary/message-pack", "Accept": "binary/message-pack"},
+                content=msgpack.packb(values, use_bin_type=True),
+                timeout_seconds=self.config.timeout_seconds,
+                cancellation=self.cancellation,
+            )
+        except CancellableHTTPCancelled as exc:
+            raise MetasploitRPCCancelled(str(exc)) from exc
+        except httpx.TimeoutException as exc:
+            raise MetasploitRPCUnavailable(
+                f"Metasploit RPC timed out after {self.config.timeout_seconds}s"
+            ) from exc
+        except httpx.HTTPError as exc:
             raise MetasploitRPCUnavailable(f"Cannot reach Metasploit RPC at {self.config.url}: {exc}") from exc
+        return normalize_rpc_payload(msgpack.unpackb(response.content, raw=False, strict_map_key=False))
 
 
 def should_use_rpc(arguments: dict[str, Any]) -> bool:

@@ -407,9 +407,9 @@ def test_url_lib_http_client_surfaces_control_plane_error_body(
 
     from netsec_control_plane.worker_pool_runner import UrlLibJsonHttpClient
 
-    def fake_urlopen(req: Any, timeout: float | None = None) -> Any:
+    def fake_request(**kwargs: Any) -> Any:
         raise HTTPError(
-            req.full_url,
+            str(kwargs["url"]),
             400,
             "Bad Request",
             Message(),
@@ -417,8 +417,8 @@ def test_url_lib_http_client_surfaces_control_plane_error_body(
         )
 
     monkeypatch.setattr(
-        "netsec_control_plane.worker_pool_runner.urllib_request.urlopen",
-        fake_urlopen,
+        "netsec_control_plane.worker_pool_runner.cancellable_http_request",
+        fake_request,
     )
     client = UrlLibJsonHttpClient("http://127.0.0.1:1")
 

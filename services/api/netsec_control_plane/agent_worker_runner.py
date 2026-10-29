@@ -69,7 +69,7 @@ from .tool_capabilities import (
     build_agent_tool_catalog,
     stable_tool_catalog_enabled,
 )
-from .worker_pool_runner import UrlLibJsonHttpClient
+from .worker_pool_runner import StopRequestedCancellation, UrlLibJsonHttpClient
 from .runner_tool_mixins import _Stage1PrioritisationToolMixin, _TestIdentityToolMixin, _AgentGraphToolMixin, _InteractionToolMixin, _AttackChainToolMixin, _KnowledgeToolMixin, _ToolInspectionMixin, _OnlineSearchMixin, _WebTrafficToolMixin, _BrowserSessionToolMixin, _PocToolMixin, _CanaryToolMixin, _RunHistoryToolMixin, _CveToolMixin, _GovernanceToolMixin, _SpaSnapshotToolMixin, _ZapToolMixin, _ApiContractToolMixin, _SelfBuiltToolMixin, _ExternalMcpToolMixin
 from .runner_helpers import (
     AGENT_GRAPH_TOOL_IDS,
@@ -554,6 +554,7 @@ def run_agent_worker_runner(
     http = client or UrlLibJsonHttpClient(
         config.control_plane_url,
         timeout_seconds=config.http_timeout_seconds,
+        cancellation=StopRequestedCancellation(stop_requested),
     )
     runner_id = config.runner_id.strip() or _default_runner_id()
     env_loaded = _load_dotenv_into_environment(config.model_secret_path)

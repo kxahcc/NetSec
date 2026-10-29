@@ -7,10 +7,15 @@ import socket
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
+from http.client import responses
 from urllib import request as urllib_request
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
+
+import httpx
+
+from agent.integrations.cancellable_http import CancellableHTTPCancelled, cancellable_http_request
 
 
 class JsonHttpClient(Protocol):
@@ -82,6 +87,7 @@ class UrlLibJsonHttpClient:
         backoff_base_seconds: float = 0.5,
         backoff_max_seconds: float = 8.0,
         bearer_token: str | None = None,
+        cancellation: Any | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout_seconds = timeout_seconds
@@ -89,6 +95,7 @@ class UrlLibJsonHttpClient:
         self.backoff_base_seconds = backoff_base_seconds
         self.backoff_max_seconds = backoff_max_seconds
         self.bearer_token = bearer_token
+        self.cancellation = cancellation
 
     def _headers(self) -> dict[str, str]:
         headers = {}
@@ -188,16 +195,48 @@ class UrlLibJsonHttpClient:
         attempt = 0
         while True:
             try:
-                with urllib_request.urlopen(req, timeout=timeout) as response:
-                    return json.loads(response.read().decode("utf-8"))
+                response = cancellable_http_request(
+                    method=req.get_method(),
+                    url=req.full_url,
+                    headers=dict(req.headers),
+                    content=req.data,
+                    timeout_seconds=timeout,
+                    cancellation=self.cancellation,
+                )
             except HTTPError as exc:
                 if attempt >= retry_ceiling or not _retryable_http_error(exc.code):
                     self._raise_with_body(exc, req.full_url)
-            except (URLError, TimeoutError, ConnectionError, OSError):
+                attempt += 1
+                time.sleep(_backoff_delay(attempt, base=self.backoff_base_seconds, cap=self.backoff_max_seconds))
+                continue
+            except CancellableHTTPCancelled:
+                raise
+            except (URLError, TimeoutError, ConnectionError, OSError, httpx.HTTPError):
                 if attempt >= retry_ceiling:
                     raise
-            attempt += 1
-            time.sleep(_backoff_delay(attempt, base=self.backoff_base_seconds, cap=self.backoff_max_seconds))
+                attempt += 1
+                time.sleep(_backoff_delay(attempt, base=self.backoff_base_seconds, cap=self.backoff_max_seconds))
+                continue
+            if response.status_code >= 400:
+                body = response.content.decode("utf-8", errors="replace")[:800]
+                reason = responses.get(response.status_code, "HTTP Error")
+                if body:
+                    reason = f"{reason}: {body}"
+                raise HTTPError(req.full_url, response.status_code, reason, None, None)
+            return json.loads(response.content.decode("utf-8"))
+
+
+@dataclass(frozen=True)
+class StopRequestedCancellation:
+    stop_requested: Callable[[], bool]
+
+    @property
+    def cancelled(self) -> bool:
+        return bool(self.stop_requested())
+
+    @property
+    def reason(self) -> str:
+        return "runner_stop_requested"
 
 
 def _retryable_http_error(code: int) -> bool:
@@ -232,7 +271,10 @@ def run_worker_pool_runner(
         raise ValueError("max_ticks must be >= 0; use 0 for continuous mode")
     if config.interval_seconds < 0:
         raise ValueError("interval_seconds must be >= 0")
-    http = client or UrlLibJsonHttpClient(config.control_plane_url)
+    http = client or UrlLibJsonHttpClient(
+        config.control_plane_url,
+        cancellation=StopRequestedCancellation(stop_requested),
+    )
     engagement = quote(config.engagement_id, safe="")
     tick_path = f"/engagements/{engagement}/agent-runtime/worker-pool:tick"
     status_path = f"/engagements/{engagement}/agent-runtime/worker-pool"

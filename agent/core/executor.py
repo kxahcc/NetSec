@@ -22,13 +22,14 @@ from agent.core.common import utc_now_iso
 from agent.integrations.metasploit import (
     MetasploitRPCClient,
     MetasploitRPCConfig,
+    MetasploitRPCCancelled,
     MetasploitRPCError,
     clean_metasploit_output,
     extract_msfconsole_script,
     redact_metasploit_script,
     should_use_rpc,
 )
-from agent.integrations.burp import BurpClient, BurpError
+from agent.integrations.burp import BurpCancelled, BurpClient, BurpError
 from agent.integrations.kali_shell import bash_manager, check_pid_alive, terminate_pid
 from agent.core.credentials import (
     CredentialResolutionError,
@@ -1137,7 +1138,12 @@ class ToolExecutor:
             minimum=5,
             maximum=300,
         )
-        client = BurpClient(base_url=base_url, api_key=api_key, timeout_seconds=timeout)
+        client = BurpClient(
+            base_url=base_url,
+            api_key=api_key,
+            timeout_seconds=timeout,
+            cancellation=self.cancellation,
+        )
         parsed_findings: tuple[dict[str, Any], ...] = ()
         try:
             if not enabled:
@@ -1196,6 +1202,22 @@ class ToolExecutor:
                 }
             else:
                 raise BurpError(f"unknown burp tool {tool.id}")
+        except BurpCancelled as exc:
+            output = ToolOutput(
+                tool_id=tool.id,
+                command=tuple(command),
+                status="cancelled",
+                returncode=None,
+                stdout=json_dumps({"type": "burp_cancelled", "tool_id": tool.id}),
+                stderr=str(exc)[:2000],
+                started_at=started_at,
+                ended_at=utc_now_iso(),
+                artifact_paths=(),
+                summary=f"Burp {tool.id} cancelled: {str(exc)[:200]}",
+                request_arguments=_redacted_arguments(arguments, tool=tool),
+            )
+            self.evidence_store.record_tool_output(output)
+            return output
         except BurpError as exc:
             payload = {"type": "burp_error", "tool_id": tool.id, "error": str(exc)}
             parsed_findings = (
@@ -1446,7 +1468,7 @@ class ToolExecutor:
             "script": redacted_script,
         }
         try:
-            client = MetasploitRPCClient(rpc_config)
+            client = MetasploitRPCClient(rpc_config, cancellation=self.cancellation)
             if tool.id == "metasploit_workspace_state":
                 result = client.read_workspace_state()
             elif tool.id == "metasploit_module_search":
@@ -1467,6 +1489,18 @@ class ToolExecutor:
                     "returncode": returncode,
                     "script": redact_metasploit_script(result.command_script),
                     "state": result.rpc_state,
+                }
+            )
+        except MetasploitRPCCancelled as exc:
+            stdout = ""
+            stderr = redact_text(str(exc))
+            status = "cancelled"
+            returncode = None
+            rpc_state.update(
+                {
+                    "kind": "rpc_cancelled",
+                    "status": status,
+                    "error": stderr,
                 }
             )
         except MetasploitRPCError as exc:

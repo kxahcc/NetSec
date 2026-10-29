@@ -274,7 +274,7 @@ def test_executor_rpc_success_persists_check_result_and_sessions(tmp_path: Path,
     monkeypatch.setenv("MSF_RPC_PASS", "netsec-pass")
 
     class FakeRPCClient:
-        def __init__(self, _config) -> None:
+        def __init__(self, _config, *, cancellation=None) -> None:
             pass
 
         def run_console_script(self, script: str, *, timeout_seconds: int | None = None) -> MetasploitRPCResult:
@@ -330,7 +330,7 @@ def test_workspace_state_rpc_uses_structured_api_without_console(tmp_path: Path,
     monkeypatch.setenv("MSF_RPC_PASS", "netsec-pass")
 
     class FakeRPCClient:
-        def __init__(self, _config) -> None:
+        def __init__(self, _config, *, cancellation=None) -> None:
             pass
 
         def read_workspace_state(self) -> MetasploitRPCResult:
@@ -367,7 +367,7 @@ def test_module_search_rpc_uses_native_module_search_without_console(tmp_path: P
     monkeypatch.setenv("MSF_RPC_PASS", "netsec-pass")
 
     class FakeRPCClient:
-        def __init__(self, _config) -> None:
+        def __init__(self, _config, *, cancellation=None) -> None:
             self.console_called = False
 
         def run_console_script(self, script: str, *, timeout_seconds: int | None = None) -> MetasploitRPCResult:
@@ -412,7 +412,7 @@ def test_module_options_rpc_uses_native_info_without_console(tmp_path: Path, mon
     monkeypatch.setenv("MSF_RPC_PASS", "netsec-pass")
 
     class FakeRPCClient:
-        def __init__(self, _config) -> None:
+        def __init__(self, _config, *, cancellation=None) -> None:
             pass
 
         def run_console_script(self, script: str, *, timeout_seconds: int | None = None) -> MetasploitRPCResult:

@@ -109,7 +109,7 @@ def test_metasploit_rpc_unavailable_falls_back_to_console(
     from agent.core.executor import ToolExecutor
 
     class UnavailableClient:
-        def __init__(self, config):
+        def __init__(self, config, *, cancellation=None):
             raise MetasploitRPCUnavailable("Cannot reach Metasploit RPC at test")
 
     monkeypatch.setattr("agent.core.executor.MetasploitRPCClient", UnavailableClient)
