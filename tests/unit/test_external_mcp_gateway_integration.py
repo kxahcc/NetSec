@@ -16,6 +16,10 @@ from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _TaskToolRuntime,
     _post_tool_loop_turn,
 )
+from netsec_control_plane.agent_interrupts import (  # noqa: E402
+    clear_agent_task_interrupt,
+    signal_agent_task_interrupt,
+)
 
 
 class _ExternalMCPClient:
@@ -252,6 +256,66 @@ def test_agent_worker_native_registered_tool_uses_gateway_validation_and_trace(t
     assert valid.gateway_trace["status"] == valid.output.status
     assert valid.gateway_trace["envelope_id"]
     assert valid.gateway_trace["evidence_count"] >= 0
+
+
+def test_native_tool_gateway_receives_task_interrupt_cancellation(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import netsec_control_plane.agent_worker_runner as runner_module
+
+    runtime, _client = _runtime(tmp_path, [])
+    captured: dict[str, Any] = {}
+
+    def fake_call_registered_tool(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        cancellation = kwargs["cancellation"]
+        captured["cancelled"] = cancellation.cancelled
+        captured["cancellation_reason"] = cancellation.reason
+        return {
+            "structuredContent": {
+                "tool": {"id": kwargs["tool_id"], "risk_level": "low"},
+                "policy_decision": {
+                    "decision": "allow",
+                    "reasons": ["test"],
+                    "arguments": kwargs["arguments"],
+                },
+                "output": {
+                    "tool_id": kwargs["tool_id"],
+                    "command": ("test",),
+                    "status": "success",
+                    "returncode": 0,
+                    "stdout": "{}",
+                    "stderr": "",
+                    "started_at": "2026-10-29T00:00:00Z",
+                    "ended_at": "2026-10-29T00:00:01Z",
+                    "summary": "fake native tool",
+                },
+            },
+            "isError": False,
+        }
+
+    monkeypatch.setattr(runner_module, "call_registered_tool", fake_call_registered_tool)
+    signal_agent_task_interrupt(
+        "eng-external-mcp-gateway",
+        str(runtime.task.get("task_id") or ""),
+        reason="host_run_cancelled",
+    )
+    try:
+        result = runtime._call_tool_runtime(
+            "nmap_host_discovery",
+            {"target": "127.0.0.1", "reason": "cancellation plumbing"},
+        )
+    finally:
+        clear_agent_task_interrupt(
+            "eng-external-mcp-gateway",
+            str(runtime.task.get("task_id") or ""),
+        )
+
+    cancellation = captured["cancellation"]
+    assert captured["cancelled"] is True
+    assert captured["cancellation_reason"] == "host_run_cancelled"
+    assert result.output.status == "success"
 
 
 def test_agent_worker_web_traffic_first_party_tool_uses_gateway_trace(tmp_path: Path) -> None:

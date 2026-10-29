@@ -379,6 +379,7 @@ def call_registered_tool(
     mode: str | None = None,
     require_human_gate_for: tuple[str, ...] | None = None,
     stage: str | None = None,
+    cancellation: Any | None = None,
 ) -> dict[str, Any]:
     """Execute a registry tool through the native Tool Runtime service path."""
 
@@ -431,7 +432,13 @@ def call_registered_tool(
     tool_call = tool_call_from_json(tool_id, normalized_arguments)
     decision = policy.evaluate(tool, tool_call)
     store.record_policy_decision(decision)
-    output = ToolExecutor(store, dry_run=not execute, session_store=session_store, registry=registry).execute(tool, decision)
+    output = ToolExecutor(
+        store,
+        dry_run=not execute,
+        session_store=session_store,
+        registry=registry,
+        cancellation=cancellation,
+    ).execute(tool, decision)
     for finding in output.parsed_findings:
         if not isinstance(finding, dict) or finding.get("type") != "tool_registration_result":
             continue

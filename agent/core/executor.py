@@ -11,7 +11,9 @@ import shutil
 import socket
 import subprocess
 import sys
+import signal
 from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
@@ -69,8 +71,96 @@ class CommandPlan:
 CommandBuilder = Callable[[ToolSpec, dict[str, Any]], list[str] | CommandPlan]
 
 
+def _terminate_process_group(process: subprocess.Popen[Any]) -> None:
+    """Terminate a native tool process and its process group."""
+
+    try:
+        if os.name == "posix":
+            os.killpg(process.pid, signal.SIGTERM)
+        else:
+            process.terminate()
+        process.wait(timeout=1.0)
+        return
+    except (ProcessLookupError, subprocess.TimeoutExpired):
+        pass
+    try:
+        if os.name == "posix":
+            os.killpg(process.pid, signal.SIGKILL)
+        else:
+            process.kill()
+    except ProcessLookupError:
+        pass
+    process.wait(timeout=1.0)
+
+
+def _run_subprocess_cancellable(
+    argv: list[str],
+    *,
+    timeout: float,
+    cancellation: Any | None,
+    cwd: str | None = None,
+    stdin: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run a native process while allowing cooperative cancellation.
+
+    ``subprocess.run`` waits until completion, timeout, or process exit.  This
+    helper keeps the process handle available, polls the cancellation token,
+    and terminates the whole process group when an operator cancels the run.
+    """
+
+    process = subprocess.Popen(
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+        cwd=cwd,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        start_new_session=os.name == "posix",
+    )
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="netsec-tool") as pool:
+        future = pool.submit(process.communicate, input=stdin, timeout=timeout)
+        while True:
+            try:
+                stdout, stderr = future.result(timeout=0.1)
+                break
+            except FutureTimeoutError:
+                if cancellation is not None and bool(getattr(cancellation, "cancelled", False)):
+                    _terminate_process_group(process)
+                    stdout, stderr = future.result()
+                    raise ToolExecutionCancelled(
+                        str(getattr(cancellation, "reason", "") or "execution_cancelled"),
+                        stdout=stdout or "",
+                        stderr=stderr or "",
+                    ) from None
+            except subprocess.TimeoutExpired:
+                _terminate_process_group(process)
+                if cancellation is not None and bool(getattr(cancellation, "cancelled", False)):
+                    raise ToolExecutionCancelled(
+                        str(getattr(cancellation, "reason", "") or "execution_cancelled")
+                    ) from None
+                raise
+    return subprocess.CompletedProcess(
+        argv,
+        process.returncode or 0,
+        stdout=stdout or "",
+        stderr=stderr or "",
+    )
+
+
 class ToolExecutionError(Exception):
     pass
+
+
+class ToolExecutionCancelled(Exception):
+    """Raised when an in-flight native tool process was cancelled."""
+
+    def __init__(self, reason: str, *, stdout: str = "", stderr: str = "") -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.stdout = stdout
+        self.stderr = stderr
 
 
 class ToolExecutor:
@@ -81,12 +171,14 @@ class ToolExecutor:
         session_store: SessionStore | None = None,
         registry: Any | None = None,
         skill_registry: Any | None = None,
+        cancellation: Any | None = None,
     ) -> None:
         self.evidence_store = evidence_store
         self.dry_run = dry_run
         self.session_store = session_store
         self.registry = registry
         self.skill_registry = skill_registry
+        self.cancellation = cancellation
         self._builders: dict[str, CommandBuilder] = {
             "nmap_host_discovery": _build_nmap_host_discovery,
             "nmap_service_scan": _build_nmap_service_scan,
@@ -323,18 +415,27 @@ class ToolExecutor:
 
         try:
             effective_timeout = _effective_tool_timeout(tool, arguments)
-            completed = subprocess.run(
-                argv,
-                check=False,
-                capture_output=True,
-                text=True,
-                cwd=plan.cwd,
-                start_new_session=True,
-                timeout=effective_timeout,
-                encoding="utf-8",
-                errors="replace",
-                **_subprocess_stdin_kwargs(plan.stdin),
-            )
+            if self.cancellation is None:
+                completed = subprocess.run(
+                    argv,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    cwd=plan.cwd,
+                    start_new_session=True,
+                    timeout=effective_timeout,
+                    encoding="utf-8",
+                    errors="replace",
+                    **_subprocess_stdin_kwargs(plan.stdin),
+                )
+            else:
+                completed = _run_subprocess_cancellable(
+                    argv,
+                    timeout=effective_timeout,
+                    cancellation=self.cancellation,
+                    cwd=plan.cwd,
+                    stdin=plan.stdin,
+                )
             status = "success" if completed.returncode == 0 else "failed"
             stdout = redact_text(completed.stdout)
             stderr = redact_text(completed.stderr)
@@ -348,6 +449,11 @@ class ToolExecutor:
             status = "timeout"
             stdout = redact_text(_timeout_stream_to_text(exc.stdout))
             stderr = redact_text(_timeout_stream_to_text(exc.stderr) or f"Timed out after {effective_timeout}s")
+            returncode = None
+        except ToolExecutionCancelled as exc:
+            status = "cancelled"
+            stdout = redact_text(exc.stdout)
+            stderr = redact_text(exc.stderr or exc.reason)
             returncode = None
         except (OSError, UnicodeError, ValueError, subprocess.SubprocessError) as exc:
             status = "failed"

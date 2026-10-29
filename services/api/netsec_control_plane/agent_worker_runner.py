@@ -224,6 +224,25 @@ class _TaskExecutionTrace:
     route: str = ""
 
 
+class _AgentTaskToolCancellation:
+    """Adapt the in-process task interrupt to the native executor contract."""
+
+    def __init__(self, *, engagement_id: str, task_id: str) -> None:
+        self.engagement_id = engagement_id
+        self.task_id = task_id
+
+    def _reading(self) -> tuple[bool, str]:
+        return agent_task_interrupt_pending(self.engagement_id, self.task_id)
+
+    @property
+    def cancelled(self) -> bool:
+        return self._reading()[0]
+
+    @property
+    def reason(self) -> str:
+        return self._reading()[1]
+
+
 class _AgentWorkerStreamInterrupted(Exception):
     """Model streaming was aborted by daemon shutdown or operator pause."""
 
@@ -4526,6 +4545,10 @@ class _TaskToolRuntime(
         self._external_mcp_gateway_calls: list[dict[str, Any]] = []
         self._native_tool_policy_tracker = PolicyViolationTracker()
         self._native_tool_gateway_calls: list[dict[str, Any]] = []
+        self._native_tool_cancellation = _AgentTaskToolCancellation(
+            engagement_id=config.engagement_id,
+            task_id=str(task.get("task_id") or ""),
+        )
         self._shared_lock = threading.RLock()
         self.knowledge_retrieval_guard = self._initial_knowledge_retrieval_guard()
         self._persist_knowledge_retrieval_guard()
@@ -5234,6 +5257,7 @@ class _TaskToolRuntime(
                 mode=self.mode,
                 require_human_gate_for=self.require_human_gate_for,
                 stage=self._stage_boundary(),
+                cancellation=self._native_tool_cancellation,
             )
             from agent.integrations.tool_runtime_result import result_from_payload
 
