@@ -210,12 +210,14 @@ def test_direct_model_tools_expose_agent_skill_and_native_tools_with_schemas() -
 
 
 def test_host_pentest_catalog_exposes_web_validation_toolset_up_front() -> None:
+    required_tool_ids = _required_tool_ids("host_pentest", "host_pentest_running")
     catalog = build_agent_tool_catalog(
         agent_role="host_pentest",
         current_phase="host_pentest_running",
         tools_path=str(ROOT / "configs" / "tool-registry.yaml"),
         mcp_servers_path=str(ROOT / "configs" / "runtime.defaults.yaml"),
-        required_tool_ids=_required_tool_ids("host_pentest", "host_pentest_running"),
+        required_tool_ids=required_tool_ids,
+        max_tools=64,
     )
     ids = {tool.tool_id for tool in (*catalog.callable_tools, *catalog.gated_tools, *catalog.unavailable_tools)}
     for tool_id in (
@@ -241,8 +243,8 @@ def test_host_pentest_catalog_exposes_web_validation_toolset_up_front() -> None:
         # cold-starts the prompt cache on every node change.  Being a union, it may
         # exceed the per-node cap by the handful of tools only some phases expose --
         # dropping those to hit 64 exactly would reintroduce the capability loss the
-        # union exists to prevent.  Keep a bound, but allow the union slack.
-        assert len(catalog.callable_tools) <= 72
+        # union exists to prevent.  Required ids are the only allowed overflow.
+        assert len(catalog.callable_tools) <= 64 + len(set(required_tool_ids))
 
 
 def test_channel_verdict_minimum_effort_enforcement() -> None:
