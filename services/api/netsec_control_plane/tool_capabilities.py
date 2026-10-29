@@ -27,6 +27,11 @@ from agent.integrations.mcp import mcp_bootstrap_tools, native_knowledge_tools
 _CATALOG_CACHE: dict[str, tuple[float, AgentToolCapabilityCatalog]] = {}
 _CATALOG_CACHE_LOCK = threading.Lock()
 _CATALOG_CACHE_TTL_SECONDS = 10.0
+_REGISTRY_SOURCE_CACHE: dict[tuple[str, int, int], ToolRegistry] = {}
+_REGISTRY_SOURCE_CACHE_LOCK = threading.Lock()
+_RUNTIME_YAML_CACHE: dict[tuple[str, int, int], Any] = {}
+_RUNTIME_YAML_CACHE_LOCK = threading.Lock()
+_RUNTIME_YAML_CACHE_MISSING = object()
 
 # ``run.stable_tool_catalog`` (configs/runtime.defaults.yaml) is the ASM
 # workstream's cache switch.  Providers bill a prompt as cached only for the
@@ -1362,25 +1367,47 @@ def _file_signature(path: str) -> tuple[str, int, int]:
 
 
 def _load_registry(tools_path: str, warnings: list[str]) -> ToolRegistry:
+    signature = _file_signature(tools_path)
+    with _REGISTRY_SOURCE_CACHE_LOCK:
+        cached = _REGISTRY_SOURCE_CACHE.get(signature)
+    if cached is not None:
+        return cached
     try:
-        return ToolRegistry.from_file(tools_path)
+        registry = ToolRegistry.from_file(tools_path)
     except (FileNotFoundError, ValueError, KeyError) as exc:
         warnings.append(f"Tool registry {tools_path!r} could not be loaded: {exc}. Built-in fallback tools are still exposed.")
         registry = ToolRegistry([])
         registry.ensure_builtin_tools()
         return registry
+    with _REGISTRY_SOURCE_CACHE_LOCK:
+        _REGISTRY_SOURCE_CACHE[signature] = registry
+    return registry
 
 
-def _load_external_mcp_servers(path: str, warnings: list[str]) -> tuple[AgentExternalMCPServerStatus, ...]:
+def _load_runtime_yaml_document(path: str, warnings: list[str]) -> dict[str, Any]:
+    signature = _file_signature(path)
+    with _RUNTIME_YAML_CACHE_LOCK:
+        cached = _RUNTIME_YAML_CACHE.get(signature, _RUNTIME_YAML_CACHE_MISSING)
+    if cached is not _RUNTIME_YAML_CACHE_MISSING:
+        return cached if isinstance(cached, dict) else {}
     config_path = Path(path)
     if not config_path.exists():
-        return ()
+        return {}
     try:
         raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as exc:
-        warnings.append(f"External MCP server config {path!r} could not be loaded: {exc}.")
+        warnings.append(f"External MCP config {path!r} could not be loaded: {exc}.")
+        return {}
+    document = raw if isinstance(raw, dict) else {}
+    with _RUNTIME_YAML_CACHE_LOCK:
+        _RUNTIME_YAML_CACHE[signature] = document
+    return document
+
+
+def _load_external_mcp_servers(path: str, warnings: list[str]) -> tuple[AgentExternalMCPServerStatus, ...]:
+    document = _external_mcp_document(_load_runtime_yaml_document(path, warnings))
+    if not document:
         return ()
-    document = _external_mcp_document(raw)
     servers = document.get("servers")
     if not isinstance(servers, list):
         warnings.append(f"External MCP server config {path!r} does not contain a servers list.")
@@ -1436,15 +1463,9 @@ def _load_external_mcp_servers(path: str, warnings: list[str]) -> tuple[AgentExt
 
 
 def _load_external_mcp_tool_schemas(path: str, warnings: list[str]) -> tuple[AgentExternalMCPToolSchemaStatus, ...]:
-    config_path = Path(path)
-    if not config_path.exists():
+    document = _external_mcp_document(_load_runtime_yaml_document(path, warnings))
+    if not document:
         return ()
-    try:
-        raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError) as exc:
-        warnings.append(f"External MCP tool schema config {path!r} could not be loaded: {exc}.")
-        return ()
-    document = _external_mcp_document(raw)
     raw_tools = document.get("tools", document.get("tool_schemas", ()))
     if not raw_tools:
         return ()
