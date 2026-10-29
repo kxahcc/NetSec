@@ -103,6 +103,10 @@ def _close_test_clients_after_each_test(monkeypatch: pytest.MonkeyPatch) -> Iter
     instances and closing them after each test keeps the file stable.
     """
 
+    # This file exercises API contracts, not Kali's real network scanners.  A
+    # missed per-test env flag previously left non-daemon bootstrap threads
+    # running live probes and blocked interpreter shutdown on Kali.
+    monkeypatch.setenv("NETSEC_TEST_DISABLE_BOOTSTRAP", "1")
     clients: list[TestClient] = []
     original_init = TestClient.__init__
 
