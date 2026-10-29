@@ -4961,17 +4961,38 @@ class _TaskToolRuntime(
         return self._synthetic_result(
             tool_id=gateway_result.tool_id or resolved_tool_id,
             status=gateway_result.status,
-            summary=str(
-                gateway_result.payload.get("correction")
-                or gateway_result.payload.get("error")
-                or gateway_result.error
-                or f"First-party tool gateway returned {gateway_result.status}."
+            summary=self._gateway_result_summary(
+                gateway_result,
+                label="First-party tool",
             ),
             stdout=dict(gateway_result.payload),
             stderr=gateway_result.error,
             command=("tool-gateway", gateway_result.tool_id or resolved_tool_id),
             request_arguments=dict(gateway_result.request_arguments or arguments),
             gateway_trace=gateway_trace,
+        )
+
+    @staticmethod
+    def _gateway_result_summary(gateway_result: Any, *, label: str) -> str:
+        payload = gateway_result.payload if isinstance(gateway_result.payload, dict) else {}
+        if payload.get("error") == "tool_arguments_invalid":
+            problems: list[str] = []
+            missing = payload.get("missing")
+            unknown = payload.get("unknown")
+            type_errors = payload.get("type_errors")
+            if isinstance(missing, list) and missing:
+                problems.append("missing " + ", ".join(str(item) for item in missing))
+            if isinstance(unknown, list) and unknown:
+                problems.append("unknown " + ", ".join(str(item) for item in unknown))
+            if isinstance(type_errors, list) and type_errors:
+                problems.append("; ".join(str(item) for item in type_errors))
+            if problems:
+                return "tool_arguments_invalid (" + "; ".join(problems) + ")"
+        return str(
+            payload.get("correction")
+            or payload.get("error")
+            or gateway_result.error
+            or f"{label} gateway returned {gateway_result.status}."
         )
 
     def _call_first_party_tool(self, tool_id: str, arguments: dict[str, Any]) -> Any | None:
@@ -4992,11 +5013,23 @@ class _TaskToolRuntime(
 
 
         if tool_id in AGENT_GRAPH_TOOL_IDS:
-            return self._call_agent_graph_tool(tool_id, arguments)
+            return self._call_first_party_gateway_tool(
+                self._call_agent_graph_tool,
+                tool_id,
+                arguments,
+            )
         if tool_id in INTERACTION_TOOL_IDS:
-            return self._call_interaction_tool(tool_id, arguments)
+            return self._call_first_party_gateway_tool(
+                self._call_interaction_tool,
+                tool_id,
+                arguments,
+            )
         if tool_id in ATTACK_CHAIN_TOOL_IDS:
-            return self._call_attack_chain_tool(tool_id, arguments)
+            return self._call_first_party_gateway_tool(
+                self._call_attack_chain_tool,
+                tool_id,
+                arguments,
+            )
         if tool_id in WEB_TRAFFIC_TOOL_IDS:
             return self._call_first_party_gateway_tool(
                 self._call_web_traffic_tool,
@@ -5022,13 +5055,29 @@ class _TaskToolRuntime(
                 arguments,
             )
         if tool_id in CVE_TOOL_IDS:
-            return self._call_cve_lookup(arguments)
+            return self._call_first_party_gateway_tool(
+                lambda _tool_id, gateway_arguments: self._call_cve_lookup(gateway_arguments),
+                tool_id,
+                arguments,
+            )
         if tool_id in HISTORY_TOOL_IDS:
-            return self._call_run_history_search(arguments)
+            return self._call_first_party_gateway_tool(
+                lambda _tool_id, gateway_arguments: self._call_run_history_search(gateway_arguments),
+                tool_id,
+                arguments,
+            )
         if tool_id in GOVERNANCE_TOOL_IDS:
-            return self._call_governance_tool(tool_id, arguments)
+            return self._call_first_party_gateway_tool(
+                self._call_governance_tool,
+                tool_id,
+                arguments,
+            )
         if tool_id in SPA_SNAPSHOT_TOOL_IDS:
-            return self._call_spa_snapshot_tool(tool_id, arguments)
+            return self._call_first_party_gateway_tool(
+                self._call_spa_snapshot_tool,
+                tool_id,
+                arguments,
+            )
         if tool_id in ZAP_TOOL_IDS:
             return self._call_first_party_gateway_tool(
                 self._call_zap_tool,
@@ -5036,21 +5085,45 @@ class _TaskToolRuntime(
                 arguments,
             )
         if tool_id in API_CONTRACT_TOOL_IDS:
-            return self._call_api_contract_tool(tool_id, arguments)
+            return self._call_first_party_gateway_tool(
+                self._call_api_contract_tool,
+                tool_id,
+                arguments,
+            )
         if tool_id in SELF_BUILT_TOOL_IDS:
-            return self._call_self_built_tool(tool_id, arguments)
+            return self._call_first_party_gateway_tool(
+                self._call_self_built_tool,
+                tool_id,
+                arguments,
+            )
         if tool_id == "test_identity_read":
-            return self._call_test_identity_read(arguments)
+            return self._call_first_party_gateway_tool(
+                lambda _tool_id, gateway_arguments: self._call_test_identity_read(gateway_arguments),
+                tool_id,
+                arguments,
+            )
         if tool_id == "test_identity_register":
-            return self._call_test_identity_register(arguments)
+            return self._call_first_party_gateway_tool(
+                lambda _tool_id, gateway_arguments: self._call_test_identity_register(gateway_arguments),
+                tool_id,
+                arguments,
+            )
         if tool_id == "stage1_prioritisation":
-            return self._call_stage1_prioritisation(arguments)
+            return self._call_first_party_gateway_tool(
+                lambda _tool_id, gateway_arguments: self._call_stage1_prioritisation(gateway_arguments),
+                tool_id,
+                arguments,
+            )
         if tool_id in {"tool_search", "tool_detail"}:
             catalog_result = self._inspect_control_plane_tools(tool_id, arguments)
             if catalog_result is not None:
                 return catalog_result
         if tool_id == "online_search":
-            return self._call_online_search(arguments)
+            return self._call_first_party_gateway_tool(
+                lambda _tool_id, gateway_arguments: self._call_online_search(gateway_arguments),
+                tool_id,
+                arguments,
+            )
         if tool_id == "resource_read":
             resource = self._read_control_plane_resource(arguments)
             if resource is not None:
@@ -5113,7 +5186,11 @@ class _TaskToolRuntime(
             return handled
         tool_id = _canonical_knowledge_tool_id(tool_id)
         if tool_id in NATIVE_KNOWLEDGE_TOOL_IDS:
-            return self._call_knowledge_gateway(tool_id, arguments)
+            return self._call_first_party_gateway_tool(
+                self._call_knowledge_gateway,
+                tool_id,
+                arguments,
+            )
         resolved_tool_id = self.registry.resolve(tool_id)
 
         def execute_native_tool(
@@ -5168,11 +5245,9 @@ class _TaskToolRuntime(
         return self._synthetic_result(
             tool_id=gateway_result.tool_id or resolved_tool_id,
             status=gateway_result.status,
-            summary=str(
-                gateway_result.payload.get("correction")
-                or gateway_result.payload.get("error")
-                or gateway_result.error
-                or f"Native tool gateway returned {gateway_result.status}."
+            summary=self._gateway_result_summary(
+                gateway_result,
+                label="Native tool",
             ),
             stdout=dict(gateway_result.payload),
             stderr=gateway_result.error,

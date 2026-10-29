@@ -1762,6 +1762,7 @@ tools:
     input_schema:
       items:
         type: array
+        required: true
         items:
           type: object
           properties:

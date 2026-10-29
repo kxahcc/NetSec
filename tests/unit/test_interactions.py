@@ -110,7 +110,10 @@ def test_agent_runner_dispatches_interaction_tools_via_control_plane() -> None:
         envelope={"risk_mode": "safe_mode"},
     )
 
-    runtime._call_tool_runtime("interaction_start", {"purpose": "ssrf probe", "ttl_seconds": 600})
+    runtime._call_tool_runtime(
+        "interaction_start",
+        {"reason": "create an authorized callback", "purpose": "ssrf probe", "ttl_seconds": 600},
+    )
     assert client.posts[0][0] == "/interactions:start"
     assert client.posts[0][1]["purpose"] == "ssrf probe"
 
@@ -151,6 +154,9 @@ def test_agent_runner_dispatches_interaction_tools_via_nested_tool_call() -> Non
 
     runtime._call_tool_runtime(
         "tool_call",
-        {"tool_id": "interaction_poll", "arguments": {"token": "t0k3n"}},
+        {
+            "tool_id": "interaction_poll",
+            "arguments": {"reason": "poll the authorized callback", "token": "t0k3n"},
+        },
     )
     assert client.posts[0][0] == "/interactions:poll"

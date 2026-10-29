@@ -315,3 +315,58 @@ def test_agent_worker_zap_first_party_tool_uses_gateway_trace(tmp_path: Path) ->
     assert json.loads(result.output.stdout)["error"] == "tool_arguments_invalid"
     assert runtime._native_tool_gateway_calls[-1]["status"] == "invalid_arguments"
     assert client.posts == []
+
+
+def test_agent_worker_platform_tool_families_use_gateway_trace(tmp_path: Path) -> None:
+    runtime, client = _runtime(tmp_path, [])
+    cases = (
+        "roe_check",
+        "spa_snapshot_record",
+        "api_contract_import",
+        "payload_generate",
+        "cve_lookup",
+        "run_history_search",
+    )
+
+    for tool_id in cases:
+        result = runtime._call_tool_runtime(tool_id, {})
+
+        assert result.output.status == "invalid_arguments", tool_id
+        assert result.gateway_trace["information_source"] == "native_tool_runtime", tool_id
+        assert result.gateway_trace["engagement_id"] == "eng-external-mcp-gateway", tool_id
+        assert result.gateway_trace["agent_role"] == "host_pentest", tool_id
+        assert result.gateway_trace["worker_kind"] == "host_tool_runtime", tool_id
+        assert json.loads(result.output.stdout)["error"] == "tool_arguments_invalid", tool_id
+
+    assert client.posts == []
+
+
+def test_agent_worker_task_tools_use_gateway_trace(tmp_path: Path) -> None:
+    runtime, client = _runtime(tmp_path, [])
+
+    prioritisation = runtime._call_tool_runtime("stage1_prioritisation", {})
+    identity = runtime._call_tool_runtime("test_identity_read", {})
+
+    assert prioritisation.output.status == "invalid_arguments"
+    assert identity.output.status == "invalid_arguments"
+    for result in (prioritisation, identity):
+        assert result.gateway_trace["information_source"] == "native_tool_runtime"
+        assert result.gateway_trace["engagement_id"] == "eng-external-mcp-gateway"
+        assert result.gateway_trace["agent_role"] == "host_pentest"
+        assert result.gateway_trace["worker_kind"] == "host_tool_runtime"
+    assert client.posts == []
+
+
+def test_agent_worker_knowledge_tool_uses_gateway_trace(tmp_path: Path) -> None:
+    runtime, client = _runtime(tmp_path, [])
+
+    result = runtime._call_tool_runtime("knowledge_search", {})
+
+    assert result.output.status == "invalid_arguments"
+    assert result.gateway_trace["information_source"] == "native_tool_runtime"
+    assert result.gateway_trace["engagement_id"] == "eng-external-mcp-gateway"
+    assert result.gateway_trace["agent_role"] == "host_pentest"
+    assert result.gateway_trace["worker_kind"] == "host_tool_runtime"
+    assert "missing reason" in result.output.summary
+    assert "missing reason, query" in result.output.summary
+    assert client.posts == []

@@ -62,7 +62,10 @@ def test_the_nested_path_dispatches_the_id_based_tools() -> None:
     # exists to drive: the model can correct the call and try again.
     malformed = runtime._call_tool_runtime(
         "tool_call",
-        {"tool_id": "stage1_prioritisation", "arguments": {"priorities": [{"unit": "u"}]}},
+        {
+            "tool_id": "stage1_prioritisation",
+            "arguments": {"reason": "record priority", "priorities": [{"unit": "u"}]},
+        },
     )
     assert malformed.output.status == "invalid_arguments"
     assert "items" in malformed.output.summary
@@ -86,6 +89,7 @@ def test_a_well_formed_nested_call_reaches_the_control_plane() -> None:
         {
             "tool_id": "stage1_prioritisation",
             "arguments": {
+                "reason": "record the model's mapping priority",
                 "items": [
                     {
                         "unit": "http://127.0.0.1:9100/login.php",
@@ -93,7 +97,7 @@ def test_a_well_formed_nested_call_reaches_the_control_plane() -> None:
                         "reason": "the login wall gates every other class on this target",
                         "evidence_refs": [],
                     }
-                ]
+                ],
             },
         },
     )

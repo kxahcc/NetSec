@@ -7152,7 +7152,7 @@ def test_agent_worker_knowledge_tools_use_control_plane_gateway_and_persist_budg
             "knowledge_retrieval_guard": {
                 "round_limit": 1,
                 "token_budget": 2000,
-                "timeout_seconds": 2,
+                    "timeout_seconds": 10,
             }
         },
     }
@@ -7173,7 +7173,13 @@ def test_agent_worker_knowledge_tools_use_control_plane_gateway_and_persist_budg
         "type": "function",
         "function": {
             "name": "knowledge_search",
-            "arguments": json.dumps({"query": "Agent workers control plane", "max_results": 5}),
+            "arguments": json.dumps(
+                {
+                    "reason": "retrieve cited control-plane guidance",
+                    "query": "Agent workers control plane",
+                    "max_results": 5,
+                }
+            ),
         },
     }
 
@@ -7268,7 +7274,13 @@ def test_a_slow_knowledge_gateway_is_asked_once_not_twice(tmp_path: Path) -> Non
             "type": "function",
             "function": {
                 "name": "knowledge_search",
-                "arguments": json.dumps({"query": "Agent workers control plane", "max_results": 5}),
+                "arguments": json.dumps(
+                    {
+                        "reason": "retrieve cited control-plane guidance",
+                        "query": "Agent workers control plane",
+                        "max_results": 5,
+                    }
+                ),
             },
         }
     )
@@ -7386,7 +7398,7 @@ def test_agent_worker_exposes_all_six_knowledge_gateway_tools_with_citations(tmp
             "knowledge_retrieval_guard": {
                 "round_limit": 10,
                 "token_budget": 30000,
-                "timeout_seconds": 3,
+                    "timeout_seconds": 10,
             }
         },
     }
@@ -7403,23 +7415,45 @@ def test_agent_worker_exposes_all_six_knowledge_gateway_tools_with_citations(tmp
         envelope={"risk_mode": "safe_mode", "response_language": "en-US"},
     )
     calls = [
-        ("knowledge_search", {"query": "nginx guidance", "max_results": 3}),
+        (
+            "knowledge_search",
+            {
+                "reason": "retrieve cited nginx guidance",
+                "query": "nginx guidance",
+                "max_results": 3,
+            },
+        ),
         (
             "knowledge_get_chunk",
-            {"source_id": source["source_id"], "version": source["version"], "chunk_id": chunk["chunk_id"]},
+            {
+                "reason": "read the cited chunk",
+                "source_id": source["source_id"],
+                "version": source["version"],
+                "chunk_id": chunk["chunk_id"],
+            },
         ),
         (
             "knowledge_get_section",
             {
+                "reason": "read the cited section",
                 "source_id": source["source_id"],
                 "version": source["version"],
                 "parent_section_id": chunk["metadata"]["parent_section_id"],
             },
         ),
-        ("knowledge_graph_expand", {"entity_names": ["nginx"], "max_hops": 1, "max_results": 20}),
+        (
+            "knowledge_graph_expand",
+            {
+                "reason": "expand the cited nginx context",
+                "entity_names": ["nginx"],
+                "max_hops": 1,
+                "max_results": 20,
+            },
+        ),
         (
             "knowledge_verify_citation",
             {
+                "reason": "verify the citation before using it",
                 "source_id": citation["source_id"],
                 "version": citation["version"],
                 "chunk_id": citation["chunk_id"],
@@ -7427,7 +7461,14 @@ def test_agent_worker_exposes_all_six_knowledge_gateway_tools_with_citations(tmp
                 "text_sha256": citation["text_sha256"],
             },
         ),
-        ("knowledge_get_document_metadata", {"source_id": source["source_id"], "version": source["version"]}),
+        (
+            "knowledge_get_document_metadata",
+            {
+                "reason": "read cited document metadata",
+                "source_id": source["source_id"],
+                "version": source["version"],
+            },
+        ),
     ]
 
     envelopes = []

@@ -203,7 +203,10 @@ def test_agent_runner_dispatches_attack_chain_tools_via_nested_tool_call() -> No
 
     runtime._call_tool_runtime(
         "tool_call",
-        {"tool_id": "attack_chain_view", "arguments": {}},
+        {
+            "tool_id": "attack_chain_view",
+            "arguments": {"reason": "review the current authorized chain"},
+        },
     )
     assert client.gets[0].endswith("/attack-chains")
 
@@ -211,7 +214,12 @@ def test_agent_runner_dispatches_attack_chain_tools_via_nested_tool_call() -> No
         "tool_call",
         {
             "tool_id": "attack_chain_advance",
-            "arguments": {"chain_id": "chain-1", "step_id": "step-1", "status": "validated"},
+            "arguments": {
+                "reason": "record the validated chain step",
+                "chain_id": "chain-1",
+                "step_id": "step-1",
+                "status": "validated",
+            },
         },
     )
     assert client.posts[0][0].endswith("/attack-chains/chain-1:advance-step")

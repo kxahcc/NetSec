@@ -477,7 +477,14 @@ def test_agent_graph_tools_dispatch_via_nested_tool_call_and_resolve_agent_id() 
     # Nested tool_call dispatch (the stable bootstrap path).
     runtime._call_tool_runtime(
         "tool_call",
-        {"tool_id": "agent_finish", "arguments": {"result_summary": "done", "report_to_parent": True}},
+            {
+                "tool_id": "agent_finish",
+                "arguments": {
+                    "reason": "finish after completion",
+                    "result_summary": "done",
+                    "report_to_parent": True,
+                },
+            },
     )
     assert client.posts[-1][0].endswith("/agents/subagent_abc:finish")
 
