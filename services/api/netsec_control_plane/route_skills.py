@@ -4,6 +4,7 @@ from urllib.parse import quote
 from fastapi import Query
 from netsec_skill_service import SkillStatus
 from netsec_skill_service import (
+    active_skill_user_id,
     SkillEvaluationListResponse,
     SkillEvaluationRequest,
     SkillEvaluationResponse,
@@ -78,6 +79,9 @@ def register_skills_routes(
 ) -> None:
     _skills_list_cache = {}
 
+    def _invalidate_skills_list_cache() -> None:
+        _skills_list_cache.clear()
+
     @app.get("/skills", response_model=SkillListResponse)
     def list_skills(include_non_production: bool = False) -> SkillListResponse:
         """The skill catalog, cached for one minute.
@@ -88,7 +92,7 @@ def register_skills_routes(
         """
         import time as _time
 
-        cache_key = (include_non_production,)
+        cache_key = (include_non_production, active_skill_user_id())
         now = _time.monotonic()
         cached = _skills_list_cache.get(cache_key)
         if cached and now - cached[1] < 60.0:
@@ -150,6 +154,7 @@ def register_skills_routes(
         except (FileExistsError, OSError, TypeError, ValueError) as exc:
             raise ContractViolation(str(exc)) from exc
         active_skill_registry.set_enabled(skill.name, True)
+        _invalidate_skills_list_cache()
         return SkillPluginCreateResponse(
             skill=_skill_summary(skill, enabled=True),
             path=str(path),

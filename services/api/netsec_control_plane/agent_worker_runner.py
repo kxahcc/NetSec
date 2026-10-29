@@ -4751,7 +4751,7 @@ class _TaskToolRuntime(
                     )
                 else:
                     interrupt_pending, interrupt_reason = agent_task_interrupt_pending(
-                        self.config.engagement_id,
+                        str(self.task.get("engagement_id") or ""),
                         str(self.task.get("task_id") or ""),
                     )
                     if interrupt_pending:
@@ -4760,7 +4760,7 @@ class _TaskToolRuntime(
                         )
                     result = self._call_tool_runtime(tool_id, arguments)
                     interrupt_pending, interrupt_reason = agent_task_interrupt_pending(
-                        self.config.engagement_id,
+                        str(self.task.get("engagement_id") or ""),
                         str(self.task.get("task_id") or ""),
                     )
                     if interrupt_pending:

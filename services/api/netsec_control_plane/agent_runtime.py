@@ -2446,12 +2446,18 @@ def _apply_task_runtime_events(
                         child_evidence[child_id] = [*existing_refs, *appended_refs]
                 merged_metadata["agent_child_evidence_refs"] = child_evidence
             requested_status = str(update.get("status") or "")
+            authoritative_rearm = (
+                str(event.payload.get("authority") or "")
+                == "control_plane_host_stage_sync"
+                and bool(current.metadata.get("host_stage_run_agent"))
+            )
             status = (
                 current.status
                 if (
                     current.status in _TERMINAL_TASK_STATUSES
                     and requested_status
                     and requested_status != current.status
+                    and not authoritative_rearm
                 )
                 else (update.get("status") or current.status)
             )

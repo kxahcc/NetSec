@@ -26,7 +26,14 @@ from .models import (
     SkillABComparison,
 )
 from .learning import SkillLearningStore
-from .registry import SkillAvailabilityStore, SkillRegistry, default_skills_root, load_skill_file, load_skill_markdown
+from .registry import (
+    SkillAvailabilityStore,
+    SkillRegistry,
+    active_skill_user_id,
+    default_skills_root,
+    load_skill_file,
+    load_skill_markdown,
+)
 from .lifecycle import SkillLifecycleStore
 from .distiller import (
     SkillDistillationCheck,
@@ -57,6 +64,7 @@ __all__ = [
     "SkillDraftStore",
     "SkillRegistry",
     "SkillAvailabilityStore",
+    "active_skill_user_id",
     "SkillReview",
     "SkillStatus",
     "SkillStatusUpdateRequest",

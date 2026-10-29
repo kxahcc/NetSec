@@ -208,6 +208,12 @@ def reset_skill_user_overlay(token: contextvars.Token) -> None:
     _ACTIVE_USER_OVERLAY.reset(token)
 
 
+def active_skill_user_id() -> str | None:
+    """Return the user whose private skill overlay is active in this context."""
+
+    return _ACTIVE_USER_OVERLAY.get()
+
+
 class SkillRegistry:
     def __init__(
         self,

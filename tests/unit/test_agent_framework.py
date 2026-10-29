@@ -6542,16 +6542,20 @@ def test_host_l3_observation_promoted_by_model_claim_without_prior_accept() -> N
             "update_task": True,
         },
     )
-    assert fabricated.status_code == 200
-    # turn 3 does not claim the observation, so it stays out of accepted set;
-    # the fabricated id never came from Tool Runtime and must stay unresolved.
-    assert fabricated.json()["evidence_refs"] == []
+    # The terminal-task write boundary is stronger than the old audit path: a
+    # completed task must not accept another worker turn, even one whose only
+    # purpose is to claim a fabricated evidence id.
+    assert fabricated.status_code == 400
+    assert fabricated.json()["detail"] == "task_completed: worker writes are closed for this runtime task"
     history = client.get(
         f"/engagements/{engagement_id}/agent-runtime/tasks/{task['task_id']}/tool-loop"
     ).json()
-    assert history["turns"][2]["evidence_ref_ids"] == []
-    assert "ev-fabricated-not-from-tool-runtime" not in history["turns"][2]["evidence_ref_ids"]
-    assert "ev-fabricated-not-from-tool-runtime" not in history["turns"][2]["observation_evidence_ref_ids"]
+    assert len(history["turns"]) == 2
+    assert all(
+        "ev-fabricated-not-from-tool-runtime" not in turn["evidence_ref_ids"]
+        and "ev-fabricated-not-from-tool-runtime" not in turn["observation_evidence_ref_ids"]
+        for turn in history["turns"]
+    )
 
 
 def test_host_poc_strategy_tool_loop_progress_binds_strategy_refs() -> None:

@@ -45,7 +45,9 @@ from netsec_control_plane import InMemoryControlPlaneStore, create_app
 # (`/system/memory` and `/system/memory:trim`), the Host run-agent sync endpoint,
 # and the two mission report reads.  They are deliberate capabilities, so the
 # alarm moves with them rather than staying red on a healthy route surface.
-_EXPECTED_ROUTE_COUNT = 426
+# Two read/write splits followed: execution-envelope load became an explicit
+# POST, and the MCP resource catalog gained an audited POST beside its GET.
+_EXPECTED_ROUTE_COUNT = 428
 
 # A representative subset of critical route paths.  If one of these disappears
 # the count assertion usually fires first, but explicit paths make a failure
@@ -60,6 +62,10 @@ _CRITICAL_PATHS = (
     "/engagements/{engagement_id}/agent-runtime",
     "/engagements/{engagement_id}/host-runs:prepare",
     "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:worker-report",
+    "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/execution-envelope",
+    "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}/execution-envelope:load",
+    "/engagements/{engagement_id}/mcp-connectors/{server_id}/resources",
+    "/engagements/{engagement_id}/mcp-connectors/{server_id}/resources:list",
     "/action-requests/{action_request_id}:decide",
     # F80: the only way a login wall gets a session the crawler can reuse.
     "/engagements/{engagement_id}/web-login:attempt",

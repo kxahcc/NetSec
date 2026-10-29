@@ -10090,6 +10090,7 @@ def _arm_host_stage_run_agent_for_explicit_start(
         conversation_id=run_agent.conversation_id,
         graph_run_id=run_agent.graph_run_id,
         payload={
+            "authority": "control_plane_host_stage_sync",
             "task_id": run_agent.task_id,
             "update": {
                 "status": "ready",
@@ -11420,6 +11421,7 @@ def _sync_host_stage_run_agent_after_graph(
         conversation_id=run_agent.conversation_id,
         graph_run_id=run_agent.graph_run_id,
         payload={
+            "authority": "control_plane_host_stage_sync",
             "task_id": run_agent.task_id,
             "update": {
                 "status": target_status,
@@ -15231,6 +15233,7 @@ def _materialize_host_stage_runtime_tasks(
                     conversation_id=root_task.conversation_id,
                     graph_run_id=root_task.graph_run_id,
                     payload={
+                        "authority": "control_plane_host_stage_sync",
                         "task_id": root_task.task_id,
                         "update": {
                             "status": run_agent_status,

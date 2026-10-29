@@ -9756,10 +9756,27 @@ def _sync_host_runs_with_pool_state(
     for record in active_store.list_host_runs(engagement_id):
         status = str(getattr(record, "status", "") or "")
         if not paused and status == paused_status:
+            pause_event = next(
+                (
+                    event
+                    for event in reversed(active_store.list_events(engagement_id))
+                    if event.event_type == "host_run.paused"
+                    and event.run_id == record.run_id
+                    and isinstance(event.payload, dict)
+                ),
+                None,
+            )
+            previous_status = str(
+                (pause_event.payload.get("previous_status") if pause_event else None) or ""
+            )
             resumed_status = (
-                HostRunStatus.RUNNING
-                if record.execution_requested
-                else HostRunStatus.PREPARED
+                HostRunStatus(previous_status)
+                if previous_status in {"running", "queued", "prepared"}
+                else (
+                    HostRunStatus.RUNNING
+                    if record.execution_requested
+                    else HostRunStatus.PREPARED
+                )
             )
             updated = record.model_copy(
                 update={
