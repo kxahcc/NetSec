@@ -11197,6 +11197,16 @@ def _sync_host_stage_run_agent_after_graph(
     last_executed_node: str = "",
     force_complete: bool = False, active_model_config_store, active_store
 ) -> AgentEvent | None:
+    try:
+        host_record = active_store.get_host_run(engagement_id, run_id)
+    except Exception:  # noqa: BLE001 - the normal task path reports the missing run.
+        host_record = None
+    if host_record is not None and str(
+        getattr(host_record.status, "value", host_record.status) or ""
+    ) in {"succeeded", "failed", "cancelled"}:
+        # A terminal Host run owns the task lifecycle.  A lightweight pre-claim
+        # sync arriving after cancellation must not re-arm its run agent.
+        return None
     # Direct, cache-independent run-agent sync after a graph execution:
     # computes status/current node from the freshly built framework state
     # and writes the task update itself.  The materializer path is
