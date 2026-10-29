@@ -28,6 +28,8 @@ from netsec_agent_framework import (  # noqa: E402
     HostPentestStageState,
     NetSecAgentGlobalState,
     build_agent_context_assembly_chain,
+    CONTEXT_SECTION_CONTRACT,
+    validate_context_sections,
     build_host_node_execution_envelope,
     build_host_pentest_graph_spec,
     canonical_graph_spec,
@@ -3035,8 +3037,34 @@ def test_langchain_context_assembly_chain_builds_cited_prompt_envelope() -> None
     assert output["compression_policy"]["strategy"] == "pinned_hot_retrieved_deferred"
     assert "ev-web-1" in output["context_sections"]["pinned_refs"]["evidence"]
     assert output["context_sections"]["information_sources"]["observation"][0]["information_source"] == "observation"
+    assert output["context_contract"] == {
+        "valid": True,
+        "missing": [],
+        "unknown": [],
+        "required_sections": list(CONTEXT_SECTION_CONTRACT["sections"]),
+    }
     assert output["retrieval_guard"]["rounds_used"] == 1
     assert output["retrieval_guard"]["tokens_used"] > 0
+
+
+def test_context_section_contract_rejects_drift() -> None:
+    complete = dict.fromkeys(CONTEXT_SECTION_CONTRACT["sections"], {})
+    drifted = {"pinned_refs": {}, "unexpected_section": {}}
+
+    assert validate_context_sections(complete)["valid"] is True
+    assert validate_context_sections(drifted) == {
+        "valid": False,
+        "missing": [
+            "hot_refs",
+            "retrieved_refs",
+            "information_sources",
+            "skill_context",
+            "deferred_refs",
+            "extra_context",
+        ],
+        "unknown": ["unexpected_section"],
+        "required_sections": list(CONTEXT_SECTION_CONTRACT["sections"]),
+    }
 
 
 def test_context_assembly_retrieval_guard_opens_circuit_and_stops_retries() -> None:

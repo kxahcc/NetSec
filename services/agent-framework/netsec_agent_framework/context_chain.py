@@ -59,12 +59,42 @@ class AgentContextAssemblyOutput(BaseModel):
     system_prompt: str
     task_prompt: str
     context_sections: dict[str, Any] = Field(default_factory=dict)
+    context_contract: dict[str, Any] = Field(default_factory=dict)
     retrieval_documents: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     citations: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
     tool_contract: dict[str, Any] = Field(default_factory=dict)
     compression_policy: dict[str, Any] = Field(default_factory=dict)
     retrieval_guard: KnowledgeRetrievalGuardState = Field(default_factory=KnowledgeRetrievalGuardState)
     warnings: tuple[str, ...] = Field(default_factory=tuple)
+
+
+CONTEXT_SECTION_CONTRACT: dict[str, Any] = {
+    "schema_version": "netsec.agent_context_sections/1",
+    "sections": {
+        "pinned_refs": {"lane": "pinned"},
+        "hot_refs": {"lane": "hot"},
+        "retrieved_refs": {"lane": "retrieved"},
+        "information_sources": {"lane": "retrieved"},
+        "skill_context": {"lane": "retrieved"},
+        "deferred_refs": {"lane": "deferred"},
+        "extra_context": {"lane": "extension"},
+    },
+}
+
+
+def validate_context_sections(sections: dict[str, Any]) -> dict[str, Any]:
+    """Return the context-section contract audit for one assembly output."""
+
+    expected = tuple(CONTEXT_SECTION_CONTRACT["sections"])
+    actual = tuple(sections)
+    missing = tuple(key for key in expected if key not in sections)
+    unknown = tuple(key for key in actual if key not in expected)
+    return {
+        "valid": not missing and not unknown,
+        "missing": list(missing),
+        "unknown": list(unknown),
+        "required_sections": list(expected),
+    }
 
 
 def build_agent_context_assembly_chain(
@@ -182,6 +212,7 @@ def _assemble_output(payload: dict[str, Any]) -> dict[str, Any]:
     warnings = list(payload.get("warnings") or [])
     warnings.extend(_context_warnings(model, retrieved_documents=documents))
     context_sections = _context_sections(model, documents=documents)
+    context_contract = validate_context_sections(context_sections)
     tool_contract = _tool_contract(model.tool_catalog, context_plan=model.context_plan)
     compression_policy = _compression_policy(model, documents=documents)
     prompt_values = _render_prompts(
@@ -208,6 +239,7 @@ def _assemble_output(payload: dict[str, Any]) -> dict[str, Any]:
         system_prompt=prompt_values["system_prompt"],
         task_prompt=prompt_values["task_prompt"],
         context_sections=context_sections,
+        context_contract=context_contract,
         retrieval_documents=documents,
         citations=citations,
         tool_contract=tool_contract,

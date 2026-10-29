@@ -66,6 +66,8 @@ from .context_chain import (
     AgentContextAssemblyInput,
     AgentContextAssemblyOutput,
     build_agent_context_assembly_chain,
+    CONTEXT_SECTION_CONTRACT,
+    validate_context_sections,
 )
 from .agent_execution import (
     AgentExecutionResourceReadIntent,
@@ -134,6 +136,8 @@ __all__ = [
     "AgentRuntimeServiceResult",
     "AgentContextAssemblyInput",
     "AgentContextAssemblyOutput",
+    "CONTEXT_SECTION_CONTRACT",
+    "validate_context_sections",
     "AgentExecutionResourceReadIntent",
     "AgentExecutionToolIntent",
     "AgentNodeExecutionEnvelope",
