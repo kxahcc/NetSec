@@ -5004,11 +5004,23 @@ class _TaskToolRuntime(
                 arguments,
             )
         if tool_id in BROWSER_SESSION_TOOL_IDS:
-            return self._call_browser_session_tool(tool_id, arguments)
+            return self._call_first_party_gateway_tool(
+                self._call_browser_session_tool,
+                tool_id,
+                arguments,
+            )
         if tool_id in POC_TOOL_IDS:
-            return self._call_poc_tool(tool_id, arguments)
+            return self._call_first_party_gateway_tool(
+                self._call_poc_tool,
+                tool_id,
+                arguments,
+            )
         if tool_id in CANARY_TOOL_IDS:
-            return self._call_canary_tool(tool_id, arguments)
+            return self._call_first_party_gateway_tool(
+                self._call_canary_tool,
+                tool_id,
+                arguments,
+            )
         if tool_id in CVE_TOOL_IDS:
             return self._call_cve_lookup(arguments)
         if tool_id in HISTORY_TOOL_IDS:
@@ -5018,7 +5030,11 @@ class _TaskToolRuntime(
         if tool_id in SPA_SNAPSHOT_TOOL_IDS:
             return self._call_spa_snapshot_tool(tool_id, arguments)
         if tool_id in ZAP_TOOL_IDS:
-            return self._call_zap_tool(tool_id, arguments)
+            return self._call_first_party_gateway_tool(
+                self._call_zap_tool,
+                tool_id,
+                arguments,
+            )
         if tool_id in API_CONTRACT_TOOL_IDS:
             return self._call_api_contract_tool(tool_id, arguments)
         if tool_id in SELF_BUILT_TOOL_IDS:

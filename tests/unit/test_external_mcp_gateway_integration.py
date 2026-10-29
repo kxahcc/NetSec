@@ -267,3 +267,51 @@ def test_agent_worker_web_traffic_first_party_tool_uses_gateway_trace(tmp_path: 
     assert payload["error"] == "tool_arguments_invalid"
     assert runtime._native_tool_gateway_calls[-1]["status"] == "invalid_arguments"
     assert client.posts == []
+
+
+def test_agent_worker_browser_session_first_party_tool_uses_gateway_trace(tmp_path: Path) -> None:
+    runtime, client = _runtime(tmp_path, [])
+
+    result = runtime._call_tool_runtime("browser_session_observe", {})
+
+    assert result.output.status == "invalid_arguments"
+    assert result.gateway_trace["information_source"] == "native_tool_runtime"
+    assert result.gateway_trace["engagement_id"] == "eng-external-mcp-gateway"
+    assert result.gateway_trace["agent_role"] == "host_pentest"
+    assert result.gateway_trace["worker_kind"] == "host_tool_runtime"
+    payload = json.loads(result.output.stdout)
+    assert payload["error"] == "tool_arguments_invalid"
+    assert runtime._native_tool_gateway_calls[-1]["status"] == "invalid_arguments"
+    assert client.posts == []
+
+
+def test_agent_worker_poc_and_canary_tools_use_gateway_trace(tmp_path: Path) -> None:
+    runtime, client = _runtime(tmp_path, [])
+
+    poc = runtime._call_tool_runtime("poc_contract_verify", {})
+    canary = runtime._call_tool_runtime("canary_create", {})
+
+    assert poc.output.status == "invalid_arguments"
+    assert canary.output.status == "invalid_arguments"
+    for result in (poc, canary):
+        assert result.gateway_trace["information_source"] == "native_tool_runtime"
+        assert result.gateway_trace["engagement_id"] == "eng-external-mcp-gateway"
+        assert result.gateway_trace["agent_role"] == "host_pentest"
+        assert result.gateway_trace["worker_kind"] == "host_tool_runtime"
+        assert json.loads(result.output.stdout)["error"] == "tool_arguments_invalid"
+    assert client.posts == []
+
+
+def test_agent_worker_zap_first_party_tool_uses_gateway_trace(tmp_path: Path) -> None:
+    runtime, client = _runtime(tmp_path, [])
+
+    result = runtime._call_tool_runtime("zap_spider", {})
+
+    assert result.output.status == "invalid_arguments"
+    assert result.gateway_trace["information_source"] == "native_tool_runtime"
+    assert result.gateway_trace["engagement_id"] == "eng-external-mcp-gateway"
+    assert result.gateway_trace["agent_role"] == "host_pentest"
+    assert result.gateway_trace["worker_kind"] == "host_tool_runtime"
+    assert json.loads(result.output.stdout)["error"] == "tool_arguments_invalid"
+    assert runtime._native_tool_gateway_calls[-1]["status"] == "invalid_arguments"
+    assert client.posts == []
