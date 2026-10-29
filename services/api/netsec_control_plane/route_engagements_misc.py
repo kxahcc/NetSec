@@ -695,6 +695,19 @@ def register_engagement_misc_routes(
         if daemon:
             projection_started = time.monotonic()
             records = active_store.list_engagements(owner_user_id=owner)
+            host_runs_by_engagement = _events_by_engagement(
+                active_store.list_host_runs_globally()
+            )
+            batch_signature_reader = getattr(active_store, "event_ledger_signatures", None)
+            if callable(batch_signature_reader):
+                ledger_signatures = batch_signature_reader()
+            else:
+                ledger_signatures = {
+                    record.engagement_id: active_store.event_ledger_signature(
+                        record.engagement_id
+                    )
+                    for record in records
+                }
 
             def _explicit_node_recovery(events: list[Any]) -> bool:
                 for event in reversed(events):
@@ -790,15 +803,12 @@ def register_engagement_misc_routes(
                     worker_pool=_cached_worker_pool_switch(record),
                 )
 
-            def _cached_daemon_summary(record: Any) -> EngagementSummary:
-                host_runs = active_store.list_host_runs(record.engagement_id)
-                try:
-                    event_count, latest_sequence = active_store.event_ledger_signature(
-                        record.engagement_id
-                    )
-                    event_signature = f"{int(event_count)}:{int(latest_sequence)}"
-                except Exception:  # noqa: BLE001 - rebuild when no cheap signature exists.
-                    event_signature = ""
+            def _cached_daemon_summary(
+                record: Any,
+                *,
+                host_runs: tuple[Any, ...],
+                event_signature: str,
+            ) -> EngagementSummary:
                 host_signature = "|".join(
                     f"{run.run_id}:{getattr(run.status, 'value', run.status)}"
                     for run in host_runs
@@ -818,7 +828,23 @@ def register_engagement_misc_routes(
 
             def _build_daemon_engagement_list() -> EngagementListResponse:
                 result = EngagementListResponse(
-                    engagements=tuple(_cached_daemon_summary(record) for record in records)
+                    engagements=tuple(
+                        _cached_daemon_summary(
+                            record,
+                            host_runs=host_runs_by_engagement.get(
+                                record.engagement_id,
+                                (),
+                            ),
+                            event_signature=":".join(
+                                str(part)
+                                for part in ledger_signatures.get(
+                                    record.engagement_id,
+                                    (),
+                                )
+                            ),
+                        )
+                        for record in records
+                    )
                 )
                 time_list_projection(
                     "engagements-daemon",

@@ -3,7 +3,6 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
@@ -37,3 +36,52 @@ def test_engagements_list_cache_serves_and_invalidates() -> None:
     again = client.get("/engagements")
     assert again.status_code == 200
     assert len(again.json()["engagements"]) == 1
+
+
+def test_daemon_engagement_list_batches_scheduler_reads() -> None:
+    class CountingStore:
+        def __init__(self) -> None:
+            self.inner = InMemoryControlPlaneStore()
+            self.global_host_run_reads = 0
+            self.batch_signature_reads = 0
+            self.single_signature_reads = 0
+
+        def __getattr__(self, name: str):
+            return getattr(self.inner, name)
+
+        def list_host_runs_globally(self):
+            self.global_host_run_reads += 1
+            return self.inner.list_host_runs_globally()
+
+        def event_ledger_signatures(self):
+            self.batch_signature_reads += 1
+            return {
+                record.engagement_id: (0, 0)
+                for record in self.inner.list_engagements()
+            }
+
+        def event_ledger_signature(self, engagement_id: str):
+            self.single_signature_reads += 1
+            return self.inner.event_ledger_signature(engagement_id)
+
+    store = CountingStore()
+    client = TestClient(create_app(store=store, settings=ServerSettings(host="127.0.0.1", port=8000)))
+    for index in range(3):
+        created = client.post(
+            "/engagements",
+            json={"root_domains": [f"example-{index}.test"], "risk_mode": "safe_mode"},
+        )
+        assert created.status_code == 200
+
+    listed = client.get("/engagements?daemon=1")
+    assert listed.status_code == 200
+    assert len(listed.json()["engagements"]) == 3
+    assert store.global_host_run_reads == 1
+    assert store.batch_signature_reads == 1
+    assert store.single_signature_reads == 0
+
+    cached = client.get("/engagements?daemon=1")
+    assert cached.status_code == 200
+    assert len(cached.json()["engagements"]) == 3
+    # Even if a TTL refresh runs, it must use the batched scheduler reads.
+    assert store.single_signature_reads == 0
