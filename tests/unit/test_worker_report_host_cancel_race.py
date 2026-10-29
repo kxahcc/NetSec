@@ -12,6 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api")
 
 from netsec_control_plane import app as control_plane_app
 from netsec_control_plane import InMemoryControlPlaneStore, create_app
+from netsec_control_plane.agent_worker_runner import (
+    _report_task_failure,
+    AgentWorkerRunnerConfig,
+)
 from netsec_control_plane.agent_runtime import (
     AgentRuntimeContextWindow,
     AgentRuntimeTaskLease,
@@ -181,6 +185,48 @@ def test_terminal_host_run_cannot_be_revived_by_run_agent_sync(monkeypatch) -> N
     )
 
     assert event is None
+
+
+def test_late_worker_failure_report_rejection_preserves_cancelled_state() -> None:
+    class Client:
+        def get_json(self, path: str) -> dict[str, object]:
+            assert path.endswith("/tool-loop?limit=50")
+            return {"turns": []}
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            if path.endswith("/tool-loop:turn"):
+                raise RuntimeError('Bad Request: {"detail":"host_run_cancelled"}')
+            raise AssertionError("a cancelled task must not receive a fallback release")
+
+    task = {
+        "task_id": "task-run-agent",
+        "agent_role": "host_pentest",
+        "worker_kind": "host_pentest",
+        "host_run_id": "host-run",
+        "mission_id": "mission",
+        "conversation_id": "conversation",
+        "graph_run_id": "graph-run",
+        "lease": {
+            "lease_id": "lease-1",
+            "worker_id": "worker-1",
+            "holder_id": "worker-1",
+        },
+    }
+
+    summary = _report_task_failure(
+        Client(),
+        AgentWorkerRunnerConfig(
+            control_plane_url="http://127.0.0.1:8000",
+            engagement_id="eng",
+            actor_id="worker",
+        ),
+        task=task,
+        runner_id="runner-1",
+        exc=RuntimeError('worker failed before cancellation'),
+    )
+
+    assert summary.status == "cancelled"
+    assert summary.blocker == "host_run_cancelled"
 
 
 def test_worker_writes_cannot_revive_a_cancelled_task() -> None:

@@ -245,6 +245,9 @@ _ENGAGEMENT_BUDGET_INTERRUPT_CATEGORIES: dict[str, str] = {
     "engagement_tool_budget_exhausted": "tool_budget_exhausted",
 }
 
+_TERMINAL_TASK_REJECTION_MARKERS = ("task_cancelled", "host_run_cancelled")
+_HOST_RUN_CANCELLED_MARKER = "host_run_cancelled"
+
 
 def engagement_budget_interrupt(reason: str) -> tuple[str, str] | None:
     """``(blocker, failure category)`` when a budget gate stopped this claim, else ``None``."""
@@ -6773,6 +6776,43 @@ def _report_task_failure(
             },
         )
     except Exception as report_exc:
+        report_text = str(report_exc).lower()
+        cancellation_blocker = next(
+            (
+                marker
+                for marker in _TERMINAL_TASK_REJECTION_MARKERS
+                if marker in report_text
+            ),
+            "",
+        )
+        if cancellation_blocker:
+            return AgentWorkerTaskSummary(
+                task_id=task_id,
+                agent_role=str(task.get("agent_role") or ""),
+                worker_kind=str(task.get("worker_kind") or ""),
+                host_run_id=str(task.get("host_run_id") or ""),
+                lease_id=lease_id,
+                status="cancelled",
+                turn_count=turn_index,
+                tool_call_count=0,
+                envelope_count=0,
+                summary=(
+                    "Task was already cancelled; the late worker failure report "
+                    "was rejected without overwriting the terminal state."
+                ),
+                next_action="host_mission_cancelled"
+                if cancellation_blocker == _HOST_RUN_CANCELLED_MARKER
+                else "task_cancelled",
+                blocker=cancellation_blocker,
+                execution_id=execution_id,
+                llm_provider=provider,
+                llm_model=model,
+                dry_run_llm=_effective_dry_run_llm(config),
+                execute_tools=config.execute_tools,
+                mission_id=str(task.get("mission_id") or ""),
+                conversation_id=str(task.get("conversation_id") or ""),
+                graph_run_id=str(task.get("graph_run_id") or ""),
+            )
         if lease_id:
             try:
                 client.post_json(
