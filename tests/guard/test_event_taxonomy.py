@@ -196,3 +196,25 @@ def test_in_memory_store_rejects_unclassified_event_types() -> None:
             actor="test",
             payload={},
         )
+
+
+def test_agent_framework_bridge_uses_the_explicit_event_emitter() -> None:
+    path = CONTROL_PLANE_ROOT / "agent_framework_bridge.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    direct_calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "append_event"
+    ]
+    emitter_calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "emit_control_plane_event"
+    ]
+
+    assert direct_calls == []
+    assert emitter_calls, "the Agent Framework bridge must emit durable events explicitly"

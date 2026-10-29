@@ -50,6 +50,7 @@ from netsec_web_intel_agent.domains import is_subdomain, registrable_domain
 
 from .conversation_memory import ConversationMemoryQuery, build_conversation_memory_snapshot
 from .coverage_guidance import coverage_gap_guidance
+from .event_emitter import emit_control_plane_event
 from .status_digest import build_status_digest
 from .host_evidence import collect_evidence_refs
 from .evidence_diff import evidence_judgement_ref
@@ -611,7 +612,7 @@ def _auto_resolve_candidate_assets(
                 asset.asset_id: asset.value for asset in assets if asset.asset_id in private_leak_ids
             }
             try:
-                store.append_event(
+                emit_control_plane_event(store,
                     engagement_id,
                     event_type="asset_review.private_ip_leak",
                     actor=actor,
@@ -669,7 +670,7 @@ def _record_host_lane_gap(
     """
 
     try:
-        store.append_event(
+        emit_control_plane_event(store,
             engagement_id,
             event_type=HOST_LANE_ENTRY_GAP_EVENT,
             actor=actor,
@@ -904,7 +905,7 @@ def _close_handed_off_obligations(
     )
     if already:
         return 0
-    store.append_event(
+    emit_control_plane_event(store,
         engagement_id,
         event_type=MISSION_HANDOFF_EVENT,
         actor=actor,
@@ -1493,7 +1494,7 @@ def run_engagement_agent_graph(
         host_handoff_fn=host_handoff_fn,
     )
     for approval in auto_approvals:
-        store.append_event(
+        emit_control_plane_event(store,
             engagement_id,
             event_type="agent_framework.gate_auto_approved",
             actor="runtime_dispatcher",
@@ -1785,7 +1786,7 @@ def _prove_obligation_by_experiment(
             skill_registry=skill_registry,
             knowledge_registry=knowledge_registry,
         )
-        store.append_event(
+        emit_control_plane_event(store,
             engagement_id,
             event_type="agent_runtime.obligation_consultation",
             actor=actor,
@@ -1813,7 +1814,7 @@ def _prove_obligation_by_experiment(
             name=str(action.get("name") or ""),
             skill_registry=skill_registry,
         )
-        store.append_event(
+        emit_control_plane_event(store,
             engagement_id,
             event_type="agent_runtime.obligation_skill_loaded",
             actor=actor,
@@ -2292,7 +2293,7 @@ def _record_obligation_verdict(
         fallback = str(latest.get("evidence_ref") or "")
         if fallback:
             refs.append(fallback)
-    store.append_event(
+    emit_control_plane_event(store,
         engagement_id,
         event_type="agent_runtime.evidence_judgement_recorded",
         actor=actor,
@@ -2589,7 +2590,7 @@ def _verify_one_obligation(
     # verdict row per decision, and the third attempt is followed by the close-out pass
     # that writes the terminal state with its named gap.
     if previous and _verdict_answer(previous) == _verdict_answer(verdict):
-        store.append_event(
+        emit_control_plane_event(store,
             engagement_id,
             event_type=OBLIGATION_VERDICT_REPEATED_EVENT,
             actor=actor,
@@ -3265,7 +3266,7 @@ def _engagement_graph_production_service_caller(
                 next_action=stage1_next_action,
                 actor=actor,
             )
-        service_event = store.append_event(
+        service_event = emit_control_plane_event(store,
             engagement_id,
             event_type="agent_framework.service_handler_executed",
             actor=actor,
@@ -3926,7 +3927,7 @@ def _ensure_graph_runtime_task_locked(
             "metadata": metadata,
         }
     )
-    event = store.append_event(
+    event = emit_control_plane_event(store,
         engagement_id,
         event_type="agent_runtime.task_created",
         actor=actor,
@@ -4365,7 +4366,7 @@ def _append_stage1_summary_event(
         for event in store.list_events(engagement_id)
     ):
         return None
-    return store.append_event(
+    return emit_control_plane_event(store,
         engagement_id,
         event_type="stage1.summary",
         actor=actor,
@@ -4763,7 +4764,7 @@ def append_graph_interrupt_action_requests(
             resume_payload=resume_payload,
         )
         created.append(
-            store.append_event(
+            emit_control_plane_event(store,
                 engagement_id,
                 event_type="action_request.created",
                 actor=actor,
@@ -4875,7 +4876,7 @@ def append_engagement_agent_graph_run_event(
     handler_mode: Literal["binding", "production_plan"] | None = None,
 ) -> AgentEvent:
     runtime_trace = _graph_run_runtime_trace(graph_run)
-    event = store.append_event(
+    event = emit_control_plane_event(store,
         engagement_id,
         event_type=event_type,
         actor=actor,
@@ -5024,7 +5025,7 @@ def _freeze_mission_coverage_once(
     )
     if already:
         return
-    store.append_event(
+    emit_control_plane_event(store,
         engagement_id,
         event_type=MISSION_COVERAGE_EVENT,
         actor="control_plane",
