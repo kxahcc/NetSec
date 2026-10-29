@@ -112,6 +112,14 @@ from .memory import (
     merge_memory_facts,
     normalize_memory_fact,
 )
+from .mission import (
+    WORK_ORDER_LIMIT,
+    merge_work_orders,
+    mission_scope_summary,
+    normalize_mission_scope,
+    target_allowed_by_mission_scope,
+    work_order_summaries,
+)
 
 __all__ = [
     "AgentFrameworkComponent",
@@ -154,6 +162,12 @@ __all__ = [
     "MEMORY_FACT_LIMIT",
     "merge_memory_facts",
     "normalize_memory_fact",
+    "WORK_ORDER_LIMIT",
+    "merge_work_orders",
+    "mission_scope_summary",
+    "normalize_mission_scope",
+    "target_allowed_by_mission_scope",
+    "work_order_summaries",
     "ReportWriter",
     "ToolGateway",
     "ToolDispatchGateway",

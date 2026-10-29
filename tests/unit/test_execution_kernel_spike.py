@@ -22,6 +22,11 @@ from netsec_agent_framework.memory import (  # noqa: E402
     merge_memory_facts,
     normalize_memory_fact,
 )
+from netsec_agent_framework.mission import (  # noqa: E402
+    WORK_ORDER_LIMIT,
+    merge_work_orders,
+    normalize_mission_scope,
+)
 from netsec_agent_framework.tool_gateway import (  # noqa: E402
     CancellableToolGateway,
     ExecutionCancellation,
@@ -259,6 +264,110 @@ def test_provider_report_writer_compacts_memory_facts() -> None:
             "source_refs": ["evidence:csrf-state-change"],
         }
     ]
+
+
+def test_mission_scope_and_work_orders_are_bounded_typed_state() -> None:
+    scope = normalize_mission_scope(
+        {
+            "scope_snapshot_id": "scope-kernel",
+            "mission_id": "mission-kernel",
+            "allowed_roots": ["http://127.0.0.1:9100"],
+            "denied_patterns": ["/admin"],
+            "risk_mode": "open_mode",
+            "proof_channels": ["http://proof.test/upload"],
+            "objectives": "Validate authorized CSRF behavior.",
+        }
+    )
+    work_orders = merge_work_orders(
+        {
+            "work_order_id": f"order-{index}",
+            "target": "http://127.0.0.1:9100",
+            "tool_id": "http_state_change_workflow",
+            "hypothesis": "Tokenless state change is accepted.",
+            "evidence_level": "l3_safe_validation",
+            "required_evidence": ["change", "rollback", "readback"],
+            "status": "ready",
+        }
+        for index in range(WORK_ORDER_LIMIT + 10)
+    )
+
+    assert scope["schema_version"] == "netsec.kernel_mission_scope/1"
+    assert scope["allowed_roots"] == ["http://127.0.0.1:9100"]
+    assert len(work_orders) == WORK_ORDER_LIMIT
+    assert work_orders[0]["evidence_level"] == "l3_safe_validation"
+
+
+def test_execution_kernel_blocks_target_outside_mission_scope() -> None:
+    gateway = FakeGateway()
+    writer = FakeReportWriter()
+    graph = compile_execution_kernel(
+        gateway=gateway,
+        report_writer=writer,
+        cancellation=ExecutionCancellation(),
+    )
+
+    result = graph.invoke(
+        {
+            "target": "http://192.0.2.10:9100",
+            "mission_scope": {
+                "scope_snapshot_id": "scope-kernel",
+                "allowed_roots": ["http://127.0.0.1:9100"],
+            },
+        }
+    )
+
+    assert result["finding"]["status"] == "blocked"
+    assert result["finding"]["blocker"] == "target_outside_mission_scope"
+    assert result["writes"] == ["scope:target_blocked"]
+    assert gateway.calls == []
+    assert writer.calls == []
+
+
+def test_execution_kernel_carries_mission_scope_and_work_order_lifecycle() -> None:
+    gateway = FakeGateway()
+    writer = FakeReportWriter()
+    graph = compile_execution_kernel(
+        gateway=gateway,
+        report_writer=writer,
+        cancellation=ExecutionCancellation(),
+    )
+    mission_scope = {
+        "scope_snapshot_id": "scope-kernel",
+        "mission_id": "mission-kernel",
+        "allowed_roots": ["http://127.0.0.1:9100"],
+        "risk_mode": "open_mode",
+        "objectives": "Validate authorized CSRF behavior.",
+    }
+    work_order = {
+        "work_order_id": "csrf-state-change",
+        "target": "http://127.0.0.1:9100",
+        "tool_id": "http_state_change_workflow",
+        "hypothesis": "Tokenless state change is accepted.",
+        "evidence_level": "l3_safe_validation",
+        "required_evidence": ["change", "rollback", "readback"],
+        "evidence_refs": ["evidence:csrf-state-change"],
+        "status": "ready",
+    }
+
+    result = graph.invoke(
+        {
+            "target": "http://127.0.0.1:9100",
+            "mission_scope": mission_scope,
+            "work_orders": [work_order],
+        }
+    )
+
+    assert result["mission_scope"] == normalize_mission_scope(mission_scope)
+    assert result["work_orders"][0]["status"] == "closed"
+    assert result["finding"]["work_orders"][0]["status"] == "closed"
+    assert writer.calls[0]["finding"]["mission_scope"] == normalize_mission_scope(mission_scope)
+
+    provider = FakeChatProvider()
+    ProviderReportWriter(provider).write_report(result["finding"])
+    payload = json.loads(provider.calls[0]["messages"][1]["content"])["confirmed_finding"]
+    assert payload["mission_scope"]["scope_snapshot_id"] == "scope-kernel"
+    assert payload["work_order_summaries"][0]["work_order_id"] == "csrf-state-change"
+    assert "work_orders" not in payload
 
 
 def test_execution_kernel_requires_artifacts_and_evidence_refs() -> None:

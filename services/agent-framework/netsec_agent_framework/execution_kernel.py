@@ -11,6 +11,13 @@ from .tool_gateway import (
     ToolGatewayResult,
 )
 from .memory import merge_memory_facts
+from .mission import (
+    merge_work_orders,
+    mission_scope_summary,
+    normalize_mission_scope,
+    target_allowed_by_mission_scope,
+    work_order_summaries,
+)
 
 
 class ReportWriter(Protocol):
@@ -54,9 +61,17 @@ class ProviderReportWriter:
             if isinstance(memory_facts, list)
             else []
         )
+        mission_scope = finding.get("mission_scope")
+        mission_scope = dict(mission_scope) if isinstance(mission_scope, dict) else {}
+        work_orders = finding.get("work_orders")
+        work_orders = (
+            [dict(item) for item in work_orders if isinstance(item, dict)]
+            if isinstance(work_orders, list)
+            else []
+        )
         prompt_finding = {
             key: value for key, value in finding.items()
-            if key not in {"evidence_records", "memory_facts"}
+            if key not in {"evidence_records", "memory_facts", "mission_scope", "work_orders"}
         }
         prompt_finding["evidence_refs"] = list(
             dict.fromkeys(
@@ -92,6 +107,8 @@ class ProviderReportWriter:
             }
             for item in memory_facts
         ]
+        prompt_finding["mission_scope"] = mission_scope_summary(mission_scope)
+        prompt_finding["work_order_summaries"] = work_order_summaries(work_orders)
         messages = [
             {"role": "system", "content": self.SYSTEM_PROMPT},
             {
@@ -174,6 +191,8 @@ def build_provider_report_writer(
 
 class ExecutionKernelState(TypedDict, total=False):
     target: str
+    mission_scope: dict[str, Any]
+    work_orders: Annotated[list[dict[str, Any]], _merge_work_orders]
     request_headers: dict[str, str]
     state_change_assertions: dict[str, tuple[str, ...]]
     cancelled: bool
@@ -201,6 +220,10 @@ def _merge_unique_writes(left: list[str], right: list[str]) -> list[str]:
 
 def _merge_memory_facts(left: list[dict[str, Any]], right: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return merge_memory_facts(left, right)
+
+
+def _merge_work_orders(left: list[dict[str, Any]], right: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return merge_work_orders(left, right)
 
 
 def default_csrf_state_change_arguments(
@@ -330,7 +353,10 @@ def compile_execution_kernel(
     def plan(state: ExecutionKernelState) -> dict[str, Any]:
         if cancellation.cancelled:
             return {"cancelled": True, "cancellation_reason": cancellation.reason}
-        return {}
+        return {
+            "mission_scope": normalize_mission_scope(state.get("mission_scope")),
+            "work_orders": merge_work_orders(state.get("work_orders") or ()),
+        }
 
     def execute(state: ExecutionKernelState) -> dict[str, Any]:
         if cancellation.cancelled:
@@ -340,6 +366,24 @@ def compile_execution_kernel(
             headers=state.get("request_headers") or {},
             assertions=state.get("state_change_assertions") or {},
         )
+        mission_scope = normalize_mission_scope(state.get("mission_scope"))
+        allowed, scope_reason = target_allowed_by_mission_scope(
+            str(state.get("target") or ""),
+            mission_scope,
+        )
+        if not allowed:
+            return {
+                "finding": {
+                    "class": "csrf",
+                    "status": "blocked",
+                    "blocker": "target_outside_mission_scope",
+                    "reason": scope_reason,
+                    "mission_scope": mission_scope,
+                    "work_orders": merge_work_orders(state.get("work_orders") or ()),
+                },
+                "writes": ["scope:target_blocked"],
+            }
+        work_orders = merge_work_orders(state.get("work_orders") or ())
         result = gateway.execute("http_state_change_workflow", arguments)
         if cancellation.cancelled or result.status == "cancelled":
             return {
@@ -361,6 +405,17 @@ def compile_execution_kernel(
                 "evidence_records": [dict(item) for item in result.evidence_records],
                 "error": result.error,
             },
+            "work_orders": merge_work_orders(
+                work_orders,
+                (
+                    {
+                        **item,
+                        "status": "executed",
+                    }
+                    for item in work_orders
+                    if item.get("status") in {"ready", "running"}
+                ),
+            ),
             "tool_envelope": result.envelope,
             "evidence_records": [dict(item) for item in result.evidence_records],
             "writes": ["tool:http_state_change_workflow"],
@@ -385,7 +440,22 @@ def compile_execution_kernel(
         finding["envelope_id"] = raw.get("envelope_id") or ""
         finding["evidence_records"] = [dict(item) for item in result.evidence_records]
         finding["memory_facts"] = merge_memory_facts(state.get("memory_facts") or ())
-        return {"finding": finding}
+        finding["mission_scope"] = normalize_mission_scope(state.get("mission_scope"))
+        work_orders = merge_work_orders(state.get("work_orders") or ())
+        next_status = "closed" if finding.get("status") == "confirmed" else "needs_evidence"
+        next_work_orders = merge_work_orders(
+            work_orders,
+            (
+                {
+                    **item,
+                    "status": next_status,
+                }
+                for item in work_orders
+                if item.get("status") in {"executed", "ready", "running"}
+            ),
+        )
+        finding["work_orders"] = next_work_orders
+        return {"finding": finding, "work_orders": next_work_orders}
 
     def report(state: ExecutionKernelState) -> dict[str, Any]:
         if cancellation.cancelled:
@@ -415,7 +485,11 @@ def compile_execution_kernel(
         return "cancelled" if state.get("cancelled") else "execute"
 
     def route_after_execute(state: ExecutionKernelState) -> str:
-        return "cancelled" if state.get("cancelled") else "judge"
+        if state.get("cancelled"):
+            return "cancelled"
+        if (state.get("finding") or {}).get("status") == "blocked":
+            return END
+        return "judge"
 
     def route_after_judge(state: ExecutionKernelState) -> str:
         if state.get("cancelled"):
@@ -444,7 +518,7 @@ def compile_execution_kernel(
     graph.add_conditional_edges(
         "execute",
         route_after_execute,
-        {"judge": "judge", "cancelled": "cancelled"},
+        {"judge": "judge", "cancelled": "cancelled", END: END},
     )
     graph.add_conditional_edges(
         "judge",
