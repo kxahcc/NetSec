@@ -6252,6 +6252,7 @@ def _search_agent_knowledge(
     knowledge_catalog_store: KnowledgeCatalogStore | None = None,
 ) -> tuple[KnowledgeSearchHit, ...]:
     if knowledge_catalog_store is not None:
+        allow_registry_fallback = getattr(knowledge_catalog_store, "sql_store", None) is None
         # The Agent context query is machine-built from target/phase/tech terms
         # and is already rich enough for hybrid retrieval.  Skipping the
         # synchronous LLM rewrite keeps context assembly fast and reliable;
@@ -6265,6 +6266,7 @@ def _search_agent_knowledge(
             skip_reranker=True,
             query_embedding_timeout_seconds=4.0,
             bounded_candidates_only=True,
+            allow_registry_fallback=allow_registry_fallback,
         ).hits
         if catalog_hits:
             return catalog_hits

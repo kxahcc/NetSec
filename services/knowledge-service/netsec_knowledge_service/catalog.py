@@ -22,6 +22,7 @@ from .models import (
     KnowledgeGraphCandidateStatus,
     KnowledgeQuery,
     KnowledgeReindexResponse,
+    KnowledgeRetrievalTrace,
     KnowledgeSearchResponse,
     KnowledgeSource,
     KnowledgeSourceDocumentResponse,
@@ -248,6 +249,7 @@ class KnowledgeCatalogStore:
         skip_reranker: bool = False,
         query_embedding_timeout_seconds: float = 12.0,
         bounded_candidates_only: bool = False,
+        allow_registry_fallback: bool = True,
     ) -> KnowledgeSearchResponse:
         """Search authoritative SQL with optional generation-matched OpenSearch BM25 candidates."""
 
@@ -258,6 +260,14 @@ class KnowledgeCatalogStore:
                 query = rewritten
 
         if self.sql_store is None or not self.sql_store.has_indexed_documents():
+            if not allow_registry_fallback:
+                return KnowledgeSearchResponse(
+                    query=query,
+                    hits=(),
+                    retrieval=KnowledgeRetrievalTrace(
+                        notes=("registry_fallback_disabled",),
+                    ),
+                )
             return self.registry.search(query)
         lexical_candidates: dict[tuple[str, str, str], float] | None = None
         notes: list[str] = list(rewrite_notes)
@@ -347,6 +357,7 @@ class KnowledgeCatalogStore:
         skip_reranker: bool = True,
         query_embedding_timeout_seconds: float = 4.0,
         bounded_candidates_only: bool = True,
+        allow_registry_fallback: bool = True,
         reranker: KnowledgeReranker | None = None,
         top_n: int | None = None,
     ) -> KnowledgeSearchResponse:
@@ -372,6 +383,7 @@ class KnowledgeCatalogStore:
             skip_reranker=skip_reranker,
             query_embedding_timeout_seconds=query_embedding_timeout_seconds,
             bounded_candidates_only=bounded_candidates_only,
+            allow_registry_fallback=allow_registry_fallback,
         )
         if not response.hits:
             return response
@@ -385,6 +397,7 @@ class KnowledgeCatalogStore:
                 skip_reranker=skip_reranker,
                 query_embedding_timeout_seconds=query_embedding_timeout_seconds,
                 bounded_candidates_only=bounded_candidates_only,
+                allow_registry_fallback=allow_registry_fallback,
             )
 
         graph_key = (

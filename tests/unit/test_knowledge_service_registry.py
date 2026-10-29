@@ -592,6 +592,36 @@ def test_sql_catalog_bounded_fallback_does_not_hydrate_the_full_corpus(
     assert len(documents) == 2
 
 
+def test_sql_catalog_can_disable_full_registry_fallback(tmp_path: Path) -> None:
+    root = tmp_path / "knowledge"
+    root.mkdir(parents=True)
+    write_knowledge_file(
+        root / "stage-one-guidance.md",
+        source_id="stage-one-guidance",
+        source_type="builtin",
+        trust_level="operator_reviewed",
+        title="Stage one guidance",
+        summary="Stage one context guidance.",
+        body="# Stage one guidance\n\nUse approved scope and target-bound evidence.\n",
+    )
+    registry = KnowledgeRegistry(root=root)
+    catalog = KnowledgeCatalogStore(
+        runtime_root=tmp_path / "runtime-knowledge",
+        registry=registry,
+        sql_store=KnowledgeSqlCatalogStore(
+            create_engine("sqlite+pysqlite:///:memory:", future=True)
+        ),
+    )
+    query = KnowledgeQuery(query="stage one context guidance", max_results=3)
+
+    registry_response = catalog.search(query)
+    bounded_response = catalog.search(query, allow_registry_fallback=False)
+
+    assert registry_response.hits
+    assert bounded_response.hits == ()
+    assert "registry_fallback_disabled" in bounded_response.retrieval.notes
+
+
 def test_hash_embedding_provider_is_deterministic_and_batched() -> None:
     provider = HashEmbeddingProvider(dimension=32)
     vectors = batched_embeddings(
