@@ -27,6 +27,7 @@ from netsec_web_intel_agent import DiscoveredAsset  # noqa: E402
 from netsec_v2_contracts import (  # noqa: E402
     AssetStatus,
     AssetType,
+    ContractViolation,
     HostRunRecord,
     HostRunStatus,
     LayeredQuotas,
@@ -107,6 +108,22 @@ def test_latest_global_event_query_returns_one_row_per_engagement(tmp_path: Path
 
         assert len(latest) == 1
         assert latest[0].payload["status"] == "completed"
+
+
+def test_append_event_rejects_unclassified_event_types(tmp_path: Path) -> None:
+    with disposable_sqlite_path() as path:
+        store = SqlControlPlaneStore(sqlite_url(path))
+        store.create_engagement(
+            EngagementCreateRequest(engagement_id="eng-taxonomy", root_domains=("example.test",))
+        )
+
+        with pytest.raises(ContractViolation, match="unclassified durable event_type"):
+            store.append_event(
+                "eng-taxonomy",
+                event_type="totally_unknown_event",
+                actor="test",
+                payload={},
+            )
 
 
 @contextmanager

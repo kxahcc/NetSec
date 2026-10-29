@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Literal
 
+from netsec_v2_contracts import ContractViolation
+
 
 EventCategory = Literal[
     "product",
@@ -19,6 +21,7 @@ _EVENT_CATEGORY_PREFIXES: tuple[tuple[str, EventCategory], ...] = (
     ("agent_framework.", "execution"),
     ("agent_graph.", "execution"),
     ("agent_runtime.", "execution"),
+    ("asm_depth.", "execution"),
     ("action_governance.", "governance"),
     ("action_request.", "governance"),
     ("api_contract.", "execution"),
@@ -35,6 +38,7 @@ _EVENT_CATEGORY_PREFIXES: tuple[tuple[str, EventCategory], ...] = (
     ("engagement.", "product"),
     ("evidence_diff.", "evaluation"),
     ("external_mcp.", "integration"),
+    ("graph_run.", "execution"),
     ("handoffs.", "product"),
     ("host_run.", "product"),
     ("host_runs.", "product"),
@@ -79,3 +83,12 @@ def classify_event_type(event_type: str) -> EventCategory | None:
         if text.startswith(prefix):
             return category
     return None
+
+
+def assert_event_type_is_classified(event_type: str) -> EventCategory:
+    """Reject unclassified durable events at the write boundary."""
+
+    category = classify_event_type(event_type)
+    if category is None:
+        raise ContractViolation(f"unclassified durable event_type: {event_type!r}")
+    return category

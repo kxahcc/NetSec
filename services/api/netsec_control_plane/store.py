@@ -33,6 +33,7 @@ from netsec_web_intel_agent import (
 )
 
 from .engagements import EngagementCreateRequest, create_scope_policy_snapshot
+from .event_taxonomy import assert_event_type_is_classified
 from .obligations import existing_selection_for
 
 
@@ -1014,6 +1015,7 @@ class InMemoryControlPlaneStore:
     ) -> AgentEvent:
         if engagement_id not in self._events:
             raise ContractViolation(f"unknown engagement {engagement_id}")
+        assert_event_type_is_classified(event_type)
         if event_type.startswith(_VIEW_CACHE_INVALIDATING_EVENT_PREFIXES):
             self._mutation_version += 1
         event = AgentEvent(

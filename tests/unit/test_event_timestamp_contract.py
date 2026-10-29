@@ -17,7 +17,7 @@ def test_agent_events_default_to_timezone_aware_utc() -> None:
     event = AgentEvent(
         event_id="evt-time-1",
         engagement_id="eng-time-1",
-        event_type="contract.probe",
+        event_type="api_contract.probe",
         actor="test",
     )
 
@@ -35,7 +35,7 @@ def test_event_store_round_trip_preserves_utc_timestamp() -> None:
     )
     event = store.append_event(
         "eng-time-1",
-        event_type="contract.probe",
+        event_type="api_contract.probe",
         actor="test",
         payload={},
     )

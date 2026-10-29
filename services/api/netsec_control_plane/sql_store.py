@@ -53,6 +53,7 @@ from netsec_web_intel_agent import (
 )
 
 from .engagements import EngagementCreateRequest, create_scope_policy_snapshot
+from .event_taxonomy import assert_event_type_is_classified
 from .obligations import existing_selection_for
 from .store import (
     AgentEventView,
@@ -1392,6 +1393,7 @@ class SqlControlPlaneStore:
         graph_run_id: str | None = None,
         evidence_refs: tuple[EvidenceReference, ...] = (),
     ) -> AgentEvent:
+        assert_event_type_is_classified(event_type)
         if not self._engagement_exists(conn, engagement_id):
             raise ContractViolation(f"unknown engagement {engagement_id}")
         event = AgentEvent(
