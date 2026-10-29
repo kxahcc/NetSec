@@ -11088,10 +11088,12 @@ def _coverage_fanout_wait_seconds(
 
 
 def _maybe_run_auto_retention(*, active_store, _retention_state) -> None:
+    auto_enabled = os.environ.get("NETSEC_AUTO_RETENTION", "").strip().lower() in {"1", "true", "yes"}
+    if not auto_enabled:
+        return
     if time.monotonic() - _retention_state["last_run"] < 21600:
         return
     _retention_state["last_run"] = time.monotonic()
-    auto_enabled = os.environ.get("NETSEC_AUTO_RETENTION", "").strip().lower() in {"1", "true", "yes"}
     run_retention(
         Path.cwd(),
         active_store,
