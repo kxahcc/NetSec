@@ -2265,6 +2265,7 @@ class HostStageRunResponse(BaseModel):
     status: Literal["completed", "interrupted", "waiting_worker", "blocked", "failed"]
     graph_thread_id: str = ""
     checkpoint_id: str = ""
+    execution_core: dict[str, Any] = Field(default_factory=dict)
     materialization: HostStageMaterializeResponse
     node_executions: tuple[HostStageNodeExecutionRecord, ...] = Field(default_factory=tuple)
     state: HostStageFrameworkStateResponse

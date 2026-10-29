@@ -4324,6 +4324,11 @@ def test_host_stage_framework_run_releases_worker_node_without_projecting_placeh
     assert payload["backend"] == "langgraph"
     assert payload["status"] == "waiting_worker"
     assert payload["metrics"]["entrypoint"] == "host_context_bootstrap"
+    assert payload["execution_core"]["run_id"] == run_id
+    assert payload["execution_core"]["active"] is False
+    assert payload["execution_core"]["invocation_count"] == 1
+    assert payload["execution_core"]["last_thread_id"] == payload["graph_thread_id"]
+    assert payload["execution_core"]["last_error_type"] == ""
     assert [record["node_id"] for record in payload["node_executions"]] == ["host_context_bootstrap"]
     assert payload["node_executions"][0]["status"] == "waiting_worker"
 

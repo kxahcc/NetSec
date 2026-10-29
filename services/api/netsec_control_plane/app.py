@@ -21212,6 +21212,7 @@ def _run_host_stage_framework(
             "agent_context_fingerprint": context_fingerprint,
             "graph_thread_id": graph_thread_id,
             "checkpoint_id": checkpoint_id,
+            "execution_core": execution_core.status(),
         },
     )
     if run_status == "completed":
@@ -21274,6 +21275,7 @@ def _run_host_stage_framework(
         status=run_status,
         graph_thread_id=graph_thread_id,
         checkpoint_id=checkpoint_id,
+        execution_core=execution_core.status(),
         materialization=materialization,
         node_executions=tuple(execution_records),
         state=final_state,
