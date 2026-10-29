@@ -69,6 +69,7 @@ from .evidence_replay import (
     evidence_records_from_envelope,
 )
 from .engagement_lifecycle import engagement_cancelled
+from .event_emitter import emit_control_plane_event
 from .payload_generator import (
     auto_learn_payload_candidates,
 )
@@ -159,7 +160,7 @@ def _record_knowledge_tool_retrieval(
             return
         payload = getattr(tool_call_event, "payload", None)
         payload = payload if isinstance(payload, dict) else {}
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.knowledge_retrieved",
             actor=str(getattr(request, "actor_id", "") or "agent_worker"),
@@ -225,7 +226,7 @@ def _record_claim_miss(
         if str(payload.get("signature") or "") == signature:
             return
         break
-    store.append_event(
+    emit_control_plane_event(store,
         engagement_id,
         event_type="agent_runtime.task_claim_missed",
         actor=str(request.actor_id or "agent_worker"),
@@ -277,7 +278,7 @@ def pause_session_core(
         for task in tasks
         if task.status not in {"completed", "cancelled", "failed"}
     )
-    event = active_store.append_event(
+    event = emit_control_plane_event(active_store,
         engagement_id,
         event_type="agent_runtime.session_paused",
         actor=actor_id,
@@ -426,7 +427,7 @@ def register_engagement_agent_runtime_routes(
     ) -> AgentRuntimeSessionArchiveResponse:
         snapshot = current_engagement_agent_runtime(engagement_id)
         session = _runtime_session_by_id(snapshot, session_id)
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.session_archived",
             actor=actor_id,
@@ -517,7 +518,7 @@ def register_engagement_agent_runtime_routes(
         operator_message_event_id = ""
         if operator_message:
             events.append(
-                active_store.append_event(
+                emit_control_plane_event(active_store,
                     engagement_id,
                     event_type="operator.message",
                     actor=request.actor_id,
@@ -545,7 +546,7 @@ def register_engagement_agent_runtime_routes(
                 events.append(amendment_event)
             except Exception as exc:  # noqa: BLE001 - amendment is advisory; never block session continue.
                 events.append(
-                    active_store.append_event(
+                    emit_control_plane_event(active_store,
                         engagement_id,
                         event_type="operator_intake.amend_failed",
                         actor=request.actor_id,
@@ -602,7 +603,7 @@ def register_engagement_agent_runtime_routes(
                 engagement_id=engagement_id,
             )
             events.append(
-                active_store.append_event(
+                emit_control_plane_event(active_store,
                     engagement_id,
                     event_type="agent_runtime.task_created",
                     actor=request.actor_id,
@@ -615,7 +616,7 @@ def register_engagement_agent_runtime_routes(
             )
             affected.append(retry_task.task_id)
         events.append(
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="agent_runtime.session_continued",
                 actor=request.actor_id,
@@ -708,7 +709,7 @@ def register_engagement_agent_runtime_routes(
             leased_task = _claimed_task_with_coverage_guidance(
                 active_store, engagement_id, leased_task
             )
-            event = active_store.append_event(
+            event = emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="agent_runtime.task_leased",
                 actor=request.actor_id,
@@ -772,7 +773,7 @@ def register_engagement_agent_runtime_routes(
                 "metadata": {**task.metadata, **request.metadata, "summary": request.summary},
             }
         )
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.task_updated",
             actor=request.actor_id,
@@ -814,7 +815,7 @@ def register_engagement_agent_runtime_routes(
         if current_lease is not None and current_lease.status == "active" and current_lease.expires_at > datetime.now(timezone.utc):
             raise ContractViolation(f"task {task_id} already has an active lease")
         leased_task = task_with_lease(task, request)
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.task_leased",
             actor=request.actor_id,
@@ -855,7 +856,7 @@ def register_engagement_agent_runtime_routes(
         if task.lease.expires_at <= datetime.now(timezone.utc):
             raise ContractViolation(f"task {task_id} lease already expired")
         updated_task = task_with_heartbeat(task, request)
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.task_heartbeat",
             actor=request.actor_id,
@@ -887,7 +888,7 @@ def register_engagement_agent_runtime_routes(
         if task.lease is not None and request.lease_id and request.lease_id != task.lease.lease_id:
             raise ContractViolation(f"task {task_id} lease id does not match")
         released_task = task_with_release(task, request)
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.task_released",
             actor=request.actor_id,
@@ -939,7 +940,7 @@ def register_engagement_agent_runtime_routes(
                 },
             ),
         )
-        update_event = active_store.append_event(
+        update_event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.task_updated",
             actor=request.actor_id,
@@ -961,7 +962,7 @@ def register_engagement_agent_runtime_routes(
                 },
             },
         )
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.task_released",
             actor=request.actor_id,
@@ -1026,7 +1027,7 @@ def register_engagement_agent_runtime_routes(
                 return AgentRuntimeMutationResponse(
                     engagement_id=engagement_id,
                     task=existing,
-                    event=active_store.append_event(
+                    event=emit_control_plane_event(active_store,
                         engagement_id,
                         event_type="agent_runtime.task_updated",
                         actor=request.actor_id,
@@ -1059,7 +1060,7 @@ def register_engagement_agent_runtime_routes(
                 },
             }
         )
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.task_updated",
             actor=request.actor_id,
@@ -1082,7 +1083,7 @@ def register_engagement_agent_runtime_routes(
                 },
             },
         )
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.task_created",
             actor=request.actor_id,
@@ -1115,7 +1116,7 @@ def register_engagement_agent_runtime_routes(
             task_ids=request.task_ids,
         )
         for event in events:
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type=event.event_type,
                 actor=event.actor,
@@ -1206,7 +1207,7 @@ def register_engagement_agent_runtime_routes(
         event = (
             previous
             if unchanged and previous is not None
-            else active_store.append_event(
+            else emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="agent_runtime.worker_pool_configured",
                 actor=request.actor_id,
@@ -1256,7 +1257,7 @@ def register_engagement_agent_runtime_routes(
             elif policy.paused:
                 skipped_reason = "worker_pool_paused"
         if skipped_reason:
-            event = active_store.append_event(
+            event = emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="agent_runtime.worker_pool_tick_skipped",
                 actor=request.actor_id,
@@ -1291,7 +1292,7 @@ def register_engagement_agent_runtime_routes(
                 reason=f"{request.reason}; worker_pool_tick_id={tick_id}",
             ),
         )
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.worker_pool_tick_completed",
             actor=request.actor_id,
@@ -1325,7 +1326,7 @@ def register_engagement_agent_runtime_routes(
         request: AgentRuntimeWorkerPoolRunnerHeartbeatRequest,
     ) -> AgentRuntimeWorkerPoolRunnerHeartbeatResponse:
         active_store.get_engagement(engagement_id)
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.worker_pool_runner_heartbeat",
             actor=request.actor_id,
@@ -1408,7 +1409,7 @@ def register_engagement_agent_runtime_routes(
 
             if not record_event:
                 return None
-            return active_store.append_event(*args, **kwargs)
+            return emit_control_plane_event(active_store, *args, **kwargs)
 
         start_event = _append_envelope_event(
             engagement_id,
@@ -1630,7 +1631,7 @@ def register_engagement_agent_runtime_routes(
                 "checkpoint_id": f"runtime-task:{task_id}:{request.execution_id or request.turn_index}",
             },
         )
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="action_request.created",
             actor=request.actor_id,
@@ -1640,7 +1641,7 @@ def register_engagement_agent_runtime_routes(
             graph_run_id=graph_run_id,
             payload={"action_request": action_request.model_dump(mode="json")},
         )
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.task_updated",
             actor=request.actor_id,
@@ -1703,7 +1704,7 @@ def register_engagement_agent_runtime_routes(
                 for item in task.metadata.get("consumed_tool_gates", ())
                 if isinstance(item, dict)
             )
-            event = active_store.append_event(
+            event = emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="agent_runtime.task_updated",
                 actor=request.actor_id,
@@ -1740,7 +1741,7 @@ def register_engagement_agent_runtime_routes(
         task = _runtime_task_by_id(engagement_id, task_id)
         _require_worker_task_writable(task)
         event_type = f"agent_runtime.model_call_{request.status}"
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type=event_type,
             actor=request.actor_id,
@@ -1848,7 +1849,7 @@ def register_engagement_agent_runtime_routes(
     ) -> AgentEvent:
         task = _runtime_task_by_id(engagement_id, task_id)
         _require_worker_task_writable(task)
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type=f"agent_runtime.tool_call_{request.status}",
             actor=request.actor_id,
@@ -2088,7 +2089,7 @@ def register_engagement_agent_runtime_routes(
                 "judge_required": judge_required,
             },
         }
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.tool_loop_turn_recorded",
             actor=request.actor_id,
@@ -2134,7 +2135,7 @@ def register_engagement_agent_runtime_routes(
             pass
         reflection_outcome = request.metadata.get("reflection_outcome") if isinstance(request.metadata, dict) else None
         if isinstance(reflection_outcome, dict) and reflection_outcome:
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="agent_runtime.reflection.completed",
                 actor=request.actor_id,
@@ -2164,7 +2165,7 @@ def register_engagement_agent_runtime_routes(
             # G60: persist the unified evaluation report for conclusion nodes
             # so the graph can route non-accepted verdicts back to the same
             # node, bounded by max_eval_rounds (G61/G62).
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="agent_runtime.eval_report_recorded",
                 actor=request.actor_id,
@@ -2363,7 +2364,7 @@ def register_engagement_agent_runtime_routes(
                 },
             )
             compact_service_result = compact_runtime_service_result(runtime_service_result)
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="agent_runtime.production_service_handler_completed",
                 actor=request.actor_id,

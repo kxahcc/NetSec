@@ -29,6 +29,7 @@ from .interactions import (
     InteractionStatusResponse,
 )
 from .external_policy import load_model_pricing
+from .event_emitter import emit_control_plane_event
 from .context_planner import _required_tool_ids
 from .flow_eval import FlowEvalRequest, FlowEvalResponse, run_flow_eval_scenario
 from .retention import RetentionPolicy, run_retention
@@ -384,7 +385,7 @@ def register_platform_routes(
                 boundary_assessments=tuple(item.model_dump(mode="json") for item in ingestion.boundary_assessments),
                 event=ingestion.event,
             )
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             record.engagement_id,
             event_type="operator_intake.committed",
             actor=request.actor_id,
@@ -420,7 +421,7 @@ def register_platform_routes(
         )
         conversation_id = runtime_conversation_id(record.engagement_id, "supervisor")
         if request.skill_refs:
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 record.engagement_id,
                 event_type="agent_context.skills_selected",
                 actor=request.actor_id,
@@ -518,7 +519,7 @@ def register_platform_routes(
                         )
                 except Exception as exc:
                     graph_start_error = str(exc) or exc.__class__.__name__
-                    active_store.append_event(
+                    emit_control_plane_event(active_store,
                         record.engagement_id,
                         event_type="agent_framework.graph_start_failed",
                         actor="agent_runtime",
@@ -538,7 +539,7 @@ def register_platform_routes(
                 # prevented the event feed from showing work already happening.
                 # Persist the queue marker before returning, then let a daemon
                 # thread perform the same authoritative graph path.
-                active_store.append_event(
+                emit_control_plane_event(active_store,
                     record.engagement_id,
                     event_type="agent_framework.graph_start_queued",
                     actor="agent_runtime",
@@ -558,7 +559,7 @@ def register_platform_routes(
                         _execute_engagement_agent_graph(record.engagement_id, graph_request)
                     except Exception as exc:  # noqa: BLE001 - durable event is the user-visible failure path.
                         error = str(exc) or exc.__class__.__name__
-                        active_store.append_event(
+                        emit_control_plane_event(active_store,
                             record.engagement_id,
                             event_type="agent_framework.graph_start_failed",
                             actor="agent_runtime",
