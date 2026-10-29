@@ -107,6 +107,11 @@ def _close_test_clients_after_each_test(monkeypatch: pytest.MonkeyPatch) -> Iter
     # missed per-test env flag previously left non-daemon bootstrap threads
     # running live probes and blocked interpreter shutdown on Kali.
     monkeypatch.setenv("NETSEC_TEST_DISABLE_BOOTSTRAP", "1")
+    monkeypatch.setattr(
+        _CONTROL_PLANE_APP_HELPERS,
+        "_search_agent_knowledge",
+        lambda _query, **_kwargs: (),
+    )
     clients: list[TestClient] = []
     original_init = TestClient.__init__
 
@@ -123,6 +128,20 @@ def _close_test_clients_after_each_test(monkeypatch: pytest.MonkeyPatch) -> Iter
             pass
 
 
+@pytest.fixture
+def real_agent_knowledge_bootstrap(
+    _close_test_clients_after_each_test: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Restore real bounded Knowledge bootstrap for tests that assert hits."""
+
+    monkeypatch.setattr(
+        _CONTROL_PLANE_APP_HELPERS,
+        "_search_agent_knowledge",
+        _REAL_SEARCH_AGENT_KNOWLEDGE,
+    )
+
+
 def _isolated_model_store(tmp_path: Path) -> LocalModelConfigStore:
     # Never read the developer machine's real runtime/config secrets: tests
     # must stay hermetic (no accidental real-model calls or file coupling).
@@ -133,6 +152,10 @@ def _isolated_model_store(tmp_path: Path) -> LocalModelConfigStore:
         secret_path=tmp_path / "secrets" / "model-provider.env",
         environ={},
     )
+
+
+_CONTROL_PLANE_APP_HELPERS = importlib.import_module("netsec_control_plane.app_helpers")
+_REAL_SEARCH_AGENT_KNOWLEDGE = _CONTROL_PLANE_APP_HELPERS._search_agent_knowledge
 
 
 class FakeHostRunExecutor:
@@ -2260,7 +2283,9 @@ Use approved scope, ScopeGuard, target-bound evidence, and Human Gate review bef
     assert rollback.json()["skill"]["status"] == "approved"
 
 
-def test_control_plane_api_builds_stage1_agent_context_pack() -> None:
+def test_control_plane_api_builds_stage1_agent_context_pack(
+    real_agent_knowledge_bootstrap: None,
+) -> None:
     with workspace_temp_dir("api-agent-context-stage1") as temp_dir:
         runtime_root = temp_dir / "runtime-knowledge"
         registry = KnowledgeRegistry(root=temp_dir / "builtin-knowledge", extra_roots=(runtime_root,))
@@ -2454,7 +2479,9 @@ def test_host_pentest_validation_catalog_keeps_web_enumeration_required_tools() 
             assert tool_id in visible, (phase, tool_id)
 
 
-def test_control_plane_api_builds_host_agent_context_pack_for_prepared_run() -> None:
+def test_control_plane_api_builds_host_agent_context_pack_for_prepared_run(
+    real_agent_knowledge_bootstrap: None,
+) -> None:
     with workspace_temp_dir("api-agent-context-host") as temp_dir:
         runtime_root = temp_dir / "runtime-knowledge"
         registry = KnowledgeRegistry(root=temp_dir / "builtin-knowledge", extra_roots=(runtime_root,))
