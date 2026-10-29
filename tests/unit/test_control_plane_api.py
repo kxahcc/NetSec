@@ -706,7 +706,7 @@ def test_control_plane_api_plans_operator_intake_from_natural_language(tmp_path:
     assert "operator_intake:commit" in payload["next_actions"]
 
 
-def test_runtime_task_knowledge_enabled_resolves_intent_and_explicit_override() -> None:
+def test_runtime_task_knowledge_enabled_resolves_intent_and_explicit_override(tmp_path: Path) -> None:
     from netsec_control_plane.agent_runtime import (
         AgentRuntimeTaskCreateRequest,
         task_from_create_request,
@@ -714,7 +714,7 @@ def test_runtime_task_knowledge_enabled_resolves_intent_and_explicit_override() 
     from netsec_control_plane.app_helpers import _runtime_task_knowledge_enabled
 
     store = InMemoryControlPlaneStore()
-    client = TestClient(create_app(store=store))
+    client = TestClient(create_app(store=store, model_config_store=_isolated_model_store(tmp_path)))
     engagement_id = "eng-knowledge-toggle-1"
     client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
     intake_plan = client.post(
@@ -766,8 +766,8 @@ def test_runtime_task_knowledge_enabled_resolves_intent_and_explicit_override() 
     assert _runtime_task_knowledge_enabled(store, explicit_off, default=True) is False
 
 
-def test_control_plane_api_replans_with_explicit_operator_targets() -> None:
-    client = TestClient(create_app())
+def test_control_plane_api_replans_with_explicit_operator_targets(tmp_path: Path) -> None:
+    client = TestClient(create_app(model_config_store=_isolated_model_store(tmp_path)))
 
     planned = client.post(
         "/operator-intake:plan",
@@ -863,8 +863,10 @@ def test_control_plane_api_commit_replans_when_confirmed_targets_changed(
     assert planner_calls == [(), ("changed.example.test",)]
 
 
-def test_control_plane_api_operator_intake_clears_router_target_blocker_after_deterministic_parse() -> None:
-    client = TestClient(create_app())
+def test_control_plane_api_operator_intake_clears_router_target_blocker_after_deterministic_parse(
+    tmp_path: Path,
+) -> None:
+    client = TestClient(create_app(model_config_store=_isolated_model_store(tmp_path)))
 
     planned = client.post(
         "/operator-intake:plan",
@@ -881,8 +883,10 @@ def test_control_plane_api_operator_intake_clears_router_target_blocker_after_de
     assert payload["blockers"] == []
 
 
-def test_control_plane_api_propagates_response_language_to_intake_and_agent_context() -> None:
-    client = TestClient(create_app())
+def test_control_plane_api_propagates_response_language_to_intake_and_agent_context(
+    tmp_path: Path,
+) -> None:
+    client = TestClient(create_app(model_config_store=_isolated_model_store(tmp_path)))
 
     committed = client.post(
         "/operator-intake:commit",
@@ -1041,6 +1045,7 @@ def test_control_plane_api_confirmed_direct_host_product_flow_creates_one_host_m
     client = TestClient(
         create_app(
             host_run_executor=FakeHostRunExecutor(),
+            model_config_store=_isolated_model_store(tmp_path),
             settings=ServerSettings(
                 langgraph_checkpoint_uri=f"sqlite:///{tmp_path / 'direct-host-product.sqlite3'}",
             ),
@@ -1121,6 +1126,7 @@ def test_control_plane_api_action_request_rejects_scope_expansion_then_retries(
     client = TestClient(
         create_app(
             store=store,
+            model_config_store=_isolated_model_store(tmp_path),
             settings=ServerSettings(
                 langgraph_checkpoint_uri=f"sqlite:///{tmp_path / 'action-request-retry.sqlite3'}",
             )
@@ -3110,9 +3116,11 @@ def test_control_plane_api_forks_product_conversation_with_isolated_graph_and_co
     assert fork_report.json()["conversation_id"] == fork_conversation_id
 
 
-def test_control_plane_api_returns_agent_runtime_session_cockpit() -> None:
+def test_control_plane_api_returns_agent_runtime_session_cockpit(tmp_path: Path) -> None:
     store = InMemoryControlPlaneStore()
-    client = TestClient(create_app(store=store))
+    client = TestClient(
+        create_app(store=store, model_config_store=_isolated_model_store(tmp_path))
+    )
     engagement_id = "eng-agent-runtime-session-cockpit-1"
     client.post("/engagements", json={"engagement_id": engagement_id, "root_domains": ["example.test"]})
     intake_plan = client.post(
@@ -10804,6 +10812,7 @@ def test_control_plane_api_open_mode_auto_approves_human_gates(
     client = TestClient(
         create_app(
             store=store,
+            model_config_store=_isolated_model_store(tmp_path),
             settings=ServerSettings(
                 langgraph_checkpoint_uri=f"sqlite:///{tmp_path / 'openmode-gates.sqlite3'}",
             ),
@@ -10935,6 +10944,7 @@ def test_control_plane_api_open_mode_select_gate_materializes_targets(tmp_path: 
     client = TestClient(
         create_app(
             store=store,
+            model_config_store=_isolated_model_store(tmp_path),
             settings=ServerSettings(
                 langgraph_checkpoint_uri=f"sqlite:///{tmp_path / 'select-gates.sqlite3'}",
             ),
