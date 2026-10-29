@@ -553,6 +553,22 @@ def test_execution_core_stream_stops_between_nodes_after_cancel() -> None:
     assert core.status()["last_error_type"] == "ExecutionCancelledError"
 
 
+def test_cancelled_execution_core_requires_explicit_resume_binding() -> None:
+    class Graph:
+        def stream(self, *_args: object, **_kwargs: object):
+            return iter(())
+
+    registry = LangGraphExecutionCoreRegistry()
+    core = registry.bind(Graph(), run_id="run-cancel-bind")
+    core.cancel("operator_cancelled")
+
+    with pytest.raises(ExecutionCancelledError):
+        registry.bind(Graph(), run_id="run-cancel-bind")
+
+    resumed = registry.bind(Graph(), run_id="run-cancel-bind", resume=True)
+    assert resumed.status()["cancelled"] is False
+
+
 def test_execution_kernel_requires_artifacts_and_evidence_refs() -> None:
     gateway = FakeGateway(
         result=ToolGatewayResult(

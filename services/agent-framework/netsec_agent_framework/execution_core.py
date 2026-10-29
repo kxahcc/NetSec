@@ -161,6 +161,7 @@ class LangGraphExecutionCoreRegistry:
         *,
         run_id: str,
         cancellation: ExecutionCancellation | None = None,
+        resume: bool = False,
     ) -> LangGraphExecutionCore:
         """Bind a freshly compiled graph to the durable run's persistent owner.
 
@@ -185,6 +186,8 @@ class LangGraphExecutionCoreRegistry:
                 raise ExecutionCoreAlreadyActiveError(
                     f"execution core {run_id!r} already has an active runner"
                 )
+            if core.cancellation.cancelled and not resume:
+                raise ExecutionCancelledError(core.cancellation.reason)
             core.graph = graph
             core.cancellation = cancellation or ExecutionCancellation()
             return core

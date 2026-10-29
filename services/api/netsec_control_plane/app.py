@@ -20737,6 +20737,7 @@ def _run_host_stage_framework(
         execution_core = runtime.execution_core_registry.bind(
             compiled_graph,
             run_id=run_id,
+            resume=bool(request.resume_from_checkpoint_id or request.resume_payload),
         )
         stream_config = {
             "recursion_limit": max(request.max_nodes + 2, 4),
