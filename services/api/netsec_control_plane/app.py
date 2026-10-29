@@ -25481,6 +25481,7 @@ def create_app(
         active_skill_registry=active_skill_registry,
         active_store=active_store,
         active_subagent_fanout_policy=active_subagent_fanout_policy,
+        execution_core_registry=execution_core_registry,
         store=store,
     )
 

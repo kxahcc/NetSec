@@ -526,6 +526,33 @@ def test_execution_core_registry_owns_one_run_across_requests() -> None:
     assert registry.status("run-registry")["invocation_count"] == 2
 
 
+def test_execution_core_stream_stops_between_nodes_after_cancel() -> None:
+    class StreamingGraph:
+        def stream(
+            self,
+            state: dict[str, Any],
+            *,
+            config: dict[str, Any],
+            stream_mode: str,
+        ):
+            yield {"node_a": {"ok": True}}
+            yield {"node_b": {"ok": True}}
+
+    core = LangGraphExecutionCore(StreamingGraph(), run_id="run-core-cancel-stream")
+    events = core.stream(
+        {"target": "http://127.0.0.1:9100"},
+        config={"configurable": {"thread_id": "thread-cancel-stream"}},
+    )
+    assert next(events) == {"node_a": {"ok": True}}
+    core.cancel("operator_cancelled_between_nodes")
+
+    with pytest.raises(ExecutionCancelledError):
+        next(events)
+
+    assert core.active is False
+    assert core.status()["last_error_type"] == "ExecutionCancelledError"
+
+
 def test_execution_kernel_requires_artifacts_and_evidence_refs() -> None:
     gateway = FakeGateway(
         result=ToolGatewayResult(

@@ -119,11 +119,19 @@ class LangGraphExecutionCore:
             },
         }
         try:
-            yield from self.graph.stream(
+            event_iterator = self.graph.stream(
                 state,
                 config=effective_config,
                 stream_mode=stream_mode,
             )
+            while True:
+                try:
+                    event = next(event_iterator)
+                except StopIteration:
+                    break
+                if self.cancellation.cancelled:
+                    raise ExecutionCancelledError(self.cancellation.reason)
+                yield event
         except Exception as exc:
             with self._lock:
                 self._last_error_type = type(exc).__name__

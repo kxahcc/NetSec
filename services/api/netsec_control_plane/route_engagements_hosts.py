@@ -80,6 +80,7 @@ def register_engagement_host_routes(
     active_skill_registry: Any,
     active_store: Any,
     active_subagent_fanout_policy: Any,
+    execution_core_registry: Any,
     store: Any,
 ) -> None:
     @app.post("/engagements/{engagement_id}/subagent-fanout:plan")
@@ -268,6 +269,10 @@ def register_engagement_host_routes(
             actor=request.actor_id,
             reason=request.reason,
             terminate_process=request.terminate_process,
+        )
+        execution_core_registry.cancel(
+            run_id,
+            reason=request.reason or "operator cancelled Host run",
         )
         _cancel_host_runtime_tasks(
             record,
