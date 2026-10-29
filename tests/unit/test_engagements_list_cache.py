@@ -45,6 +45,8 @@ def test_daemon_engagement_list_batches_scheduler_reads() -> None:
             self.global_host_run_reads = 0
             self.batch_signature_reads = 0
             self.single_signature_reads = 0
+            self.recent_event_reads = 0
+            self.global_latest_event_reads = 0
 
         def __getattr__(self, name: str):
             return getattr(self.inner, name)
@@ -64,6 +66,14 @@ def test_daemon_engagement_list_batches_scheduler_reads() -> None:
             self.single_signature_reads += 1
             return self.inner.event_ledger_signature(engagement_id)
 
+        def list_recent_events(self, engagement_id: str, **kwargs):
+            self.recent_event_reads += 1
+            return self.inner.list_recent_events(engagement_id, **kwargs)
+
+        def list_latest_events_by_type_globally(self, event_type: str):
+            self.global_latest_event_reads += 1
+            return self.inner.list_latest_events_by_type_globally(event_type)
+
     store = CountingStore()
     client = TestClient(create_app(store=store, settings=ServerSettings(host="127.0.0.1", port=8000)))
     for index in range(3):
@@ -79,9 +89,12 @@ def test_daemon_engagement_list_batches_scheduler_reads() -> None:
     assert store.global_host_run_reads == 1
     assert store.batch_signature_reads == 1
     assert store.single_signature_reads == 0
+    assert store.recent_event_reads == 0
+    assert store.global_latest_event_reads == 4
 
     cached = client.get("/engagements?daemon=1")
     assert cached.status_code == 200
     assert len(cached.json()["engagements"]) == 3
     # Even if a TTL refresh runs, it must use the batched scheduler reads.
     assert store.single_signature_reads == 0
+    assert store.recent_event_reads == 0

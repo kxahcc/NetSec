@@ -122,6 +122,7 @@ from .app_models import (
     PassiveDiscoveryResponse,
     WebSurfaceProbeRequest,
     WebSurfaceProbeResponse,
+    WorkerPoolSwitch,
 )
 
 _daemon_summary_cache: dict[str, tuple[str, EngagementSummary]] = {}
@@ -708,47 +709,76 @@ def register_engagement_misc_routes(
                     )
                     for record in records
                 }
+            graph_events_by_engagement = _latest_event_by_engagement(
+                active_store.list_latest_events_by_type_globally(
+                    "agent_framework.graph_run"
+                )
+            )
+            cancelled_events_by_engagement = _latest_event_by_engagement(
+                active_store.list_latest_events_by_type_globally(CANCELLED_EVENT)
+            )
+            worker_pool_events_by_engagement = _latest_event_by_engagement(
+                active_store.list_latest_events_by_type_globally(
+                    "agent_runtime.worker_pool_configured"
+                )
+            )
+            task_update_events_by_engagement = _latest_event_by_engagement(
+                active_store.list_latest_events_by_type_globally(
+                    "agent_runtime.task_updated"
+                )
+            )
 
-            def _explicit_node_recovery(events: list[Any]) -> bool:
-                for event in reversed(events):
-                    payload = event.payload if isinstance(event.payload, dict) else {}
-                    update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
-                    metadata = (
-                        update.get("metadata")
-                        if isinstance(update.get("metadata"), dict)
-                        else {}
-                    )
-                    if "node_budget_recovery" not in metadata:
-                        continue
-                    return bool(
-                        metadata.get("node_budget_recovery") is True
-                        and str(update.get("status") or "") == "ready"
-                    )
-                return False
+            def _explicit_node_recovery(event: Any | None) -> bool:
+                if event is None:
+                    return False
+                payload = event.payload if isinstance(event.payload, dict) else {}
+                update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
+                metadata = (
+                    update.get("metadata")
+                    if isinstance(update.get("metadata"), dict)
+                    else {}
+                )
+                return bool(
+                    metadata.get("node_budget_recovery") is True
+                    and str(update.get("status") or "") == "ready"
+                )
 
-            def _daemon_summary(record: Any, host_runs: tuple[Any, ...]) -> EngagementSummary:
+            def _worker_pool_switch(record: Any, event: Any | None) -> WorkerPoolSwitch | None:
+                if event is None:
+                    return WorkerPoolSwitch(
+                        enabled=not bool(record.demo_mode),
+                        paused=bool(record.demo_mode),
+                    )
+                payload = event.payload if isinstance(event.payload, dict) else {}
+                policy = payload.get("policy")
+                if not isinstance(policy, dict):
+                    return None
+                return WorkerPoolSwitch(
+                    enabled=bool(policy.get("enabled", True)),
+                    paused=bool(policy.get("paused", False)),
+                )
+
+            def _daemon_summary(
+                record: Any,
+                host_runs: tuple[Any, ...],
+                *,
+                graph_event: Any | None,
+                cancelled_event: Any | None,
+                worker_pool_event: Any | None,
+                task_update_event: Any | None,
+            ) -> EngagementSummary:
                 statuses = tuple(
                     str(getattr(run.status, "value", run.status) or "")
                     for run in host_runs
                 )
-                graph_events = active_store.list_recent_events(
-                    record.engagement_id,
-                    limit=1,
-                    event_type_prefix="agent_framework.graph_run",
-                )
                 graph_payload = (
-                    graph_events[-1].payload
-                    if graph_events and isinstance(graph_events[-1].payload, dict)
+                    graph_event.payload
+                    if graph_event is not None and isinstance(graph_event.payload, dict)
                     else {}
                 )
-                lifecycle_events = active_store.list_recent_events(
-                    record.engagement_id,
-                    limit=40,
-                    event_type_prefix="engagement.",
-                )
-                cancelled = any(
-                    event.event_type == "engagement.cancelled"
-                    for event in lifecycle_events
+                cancelled = (
+                    cancelled_event is not None
+                    and cancelled_event.event_type == CANCELLED_EVENT
                 )
                 running = sum(status == "running" for status in statuses)
                 prepared = sum(status == "prepared" for status in statuses)
@@ -762,12 +792,9 @@ def register_engagement_misc_routes(
                     current_phase = "host_run_review"
                 else:
                     current_phase = str(graph_payload.get("current_phase") or "asset_discovery")
-                explicit_node_recovery = current_phase == "host_run_review" and _explicit_node_recovery(
-                    active_store.list_recent_events(
-                        record.engagement_id,
-                        limit=200,
-                        event_type_prefix="agent_runtime.task_updated",
-                    )
+                explicit_node_recovery = (
+                    current_phase == "host_run_review"
+                    and _explicit_node_recovery(task_update_event)
                 )
                 return EngagementSummary(
                     engagement_id=record.engagement_id,
@@ -792,15 +819,15 @@ def register_engagement_misc_routes(
                             graph_payload.get("status") or ""
                         ),
                         "latest_graph_run_at": (
-                            graph_events[-1].created_at.isoformat()
-                            if graph_events
+                            graph_event.created_at.isoformat()
+                            if graph_event is not None
                             else ""
                         ),
                         "explicit_node_recovery": explicit_node_recovery,
                     },
                     demo_mode=record.demo_mode,
                     cancelled=cancelled,
-                    worker_pool=_cached_worker_pool_switch(record),
+                    worker_pool=_worker_pool_switch(record, worker_pool_event),
                 )
 
             def _cached_daemon_summary(
@@ -808,6 +835,10 @@ def register_engagement_misc_routes(
                 *,
                 host_runs: tuple[Any, ...],
                 event_signature: str,
+                graph_event: Any | None,
+                cancelled_event: Any | None,
+                worker_pool_event: Any | None,
+                task_update_event: Any | None,
             ) -> EngagementSummary:
                 host_signature = "|".join(
                     f"{run.run_id}:{getattr(run.status, 'value', run.status)}"
@@ -818,7 +849,14 @@ def register_engagement_misc_routes(
                     cached = _daemon_summary_cache.get(record.engagement_id)
                     if cached is not None and cached[0] == signature:
                         return cached[1]
-                summary = _daemon_summary(record, host_runs)
+                summary = _daemon_summary(
+                    record,
+                    host_runs,
+                    graph_event=graph_event,
+                    cancelled_event=cancelled_event,
+                    worker_pool_event=worker_pool_event,
+                    task_update_event=task_update_event,
+                )
                 with _daemon_summary_cache_lock:
                     _daemon_summary_cache[record.engagement_id] = (signature, summary)
                     if len(_daemon_summary_cache) > 256:
@@ -841,6 +879,18 @@ def register_engagement_misc_routes(
                                     record.engagement_id,
                                     (),
                                 )
+                            ),
+                            graph_event=graph_events_by_engagement.get(
+                                record.engagement_id
+                            ),
+                            cancelled_event=cancelled_events_by_engagement.get(
+                                record.engagement_id
+                            ),
+                            worker_pool_event=worker_pool_events_by_engagement.get(
+                                record.engagement_id
+                            ),
+                            task_update_event=task_update_events_by_engagement.get(
+                                record.engagement_id
                             ),
                         )
                         for record in records
