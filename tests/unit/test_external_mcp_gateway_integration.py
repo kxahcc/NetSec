@@ -408,3 +408,53 @@ def test_agent_worker_stops_before_tool_when_interrupt_lands_after_model(
         assert exc.reason == "host_run_cancelled"
     else:
         raise AssertionError("expected the tool dispatch to be interrupted")
+
+
+def test_agent_worker_does_not_mint_evidence_when_interrupt_lands_during_tool(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import netsec_control_plane.agent_worker_runner as runner_module
+
+    runtime, _client = _runtime(tmp_path, [])
+    interrupt_state = {"pending": False}
+
+    def pending(_engagement_id: str, _task_id: str) -> tuple[bool, str]:
+        return interrupt_state["pending"], "host_run_cancelled"
+
+    def execute_tool(tool_id: str, arguments: dict[str, Any]) -> Any:
+        interrupt_state["pending"] = True
+        return runtime._synthetic_result(
+            tool_id=tool_id,
+            status="success",
+            summary="tool returned after cancellation",
+            stdout={"cancelled_during_tool": True},
+            stderr="",
+            command=("tool-runtime", tool_id),
+            request_arguments=arguments,
+        )
+
+    def fail_envelope(*args: object, **kwargs: object) -> Any:
+        raise AssertionError("cancelled tool result must not be enveloped")
+
+    runtime._call_tool_runtime = execute_tool
+    monkeypatch.setattr(runner_module, "agent_task_interrupt_pending", pending)
+    monkeypatch.setattr(runner_module, "_build_envelope_for_result", fail_envelope)
+
+    try:
+        runtime.execute_model_tool_call(
+            {
+                "id": "call-interrupted-during-tool",
+                "type": "function",
+                "function": {
+                    "name": "nmap_host_discovery",
+                    "arguments": json.dumps(
+                        {"target": "127.0.0.1", "reason": "interrupted during tool"}
+                    ),
+                },
+            }
+        )
+    except _AgentWorkerStreamInterrupted as exc:
+        assert exc.reason == "host_run_cancelled"
+    else:
+        raise AssertionError("expected the post-tool cancellation check to fire")

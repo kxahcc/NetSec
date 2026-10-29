@@ -4733,6 +4733,14 @@ class _TaskToolRuntime(
                             reason=interrupt_reason or "agent_message"
                         )
                     result = self._call_tool_runtime(tool_id, arguments)
+                    interrupt_pending, interrupt_reason = agent_task_interrupt_pending(
+                        self.config.engagement_id,
+                        str(self.task.get("task_id") or ""),
+                    )
+                    if interrupt_pending:
+                        raise _AgentWorkerStreamInterrupted(
+                            reason=interrupt_reason or "agent_message"
+                        )
                     if read_uri:
                         with self._shared_lock:
                             self._artifact_read_counts[read_uri] = self._artifact_read_counts.get(read_uri, 0) + 1
