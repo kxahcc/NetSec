@@ -105,6 +105,11 @@ from .tool_gateway import (
     normalize_tool_runtime_result as normalize_tool_gateway_result,
     validate_tool_arguments,
 )
+from .memory import (
+    MEMORY_FACT_LIMIT,
+    merge_memory_facts,
+    normalize_memory_fact,
+)
 
 __all__ = [
     "AgentFrameworkComponent",
@@ -142,6 +147,9 @@ __all__ = [
     "ExecutionCancellation",
     "ExecutionCancelledError",
     "ExecutionKernelState",
+    "MEMORY_FACT_LIMIT",
+    "merge_memory_facts",
+    "normalize_memory_fact",
     "ReportWriter",
     "ToolGateway",
     "ToolDispatchGateway",

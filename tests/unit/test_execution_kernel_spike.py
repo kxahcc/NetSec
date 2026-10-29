@@ -17,6 +17,11 @@ from netsec_agent_framework.execution_kernel import (  # noqa: E402
     compile_execution_kernel,
     default_csrf_state_change_arguments,
 )
+from netsec_agent_framework.memory import (  # noqa: E402
+    MEMORY_FACT_LIMIT,
+    merge_memory_facts,
+    normalize_memory_fact,
+)
 from netsec_agent_framework.tool_gateway import (  # noqa: E402
     CancellableToolGateway,
     ExecutionCancellation,
@@ -168,6 +173,92 @@ def test_execution_kernel_confirms_csrf_with_workflow_evidence() -> None:
     }
     assert len(writer.calls) == 1
     assert checkpointer.get(config) is not None
+
+
+def test_memory_facts_are_bounded_and_replaceable_by_id() -> None:
+    facts = [
+        {"fact_id": f"fact-{index}", "fact": f"durable fact {index}"}
+        for index in range(MEMORY_FACT_LIMIT + 10)
+    ]
+    updated = {
+        "fact_id": "fact-0",
+        "fact": "updated durable fact",
+        "source_refs": ["evidence:csrf-state-change", "evidence:csrf-state-change"],
+    }
+
+    merged = merge_memory_facts(facts, [updated])
+    replaced = merge_memory_facts(
+        [{"fact_id": "fact-0", "fact": "old fact"}],
+        [updated],
+    )
+
+    assert len(merged) == MEMORY_FACT_LIMIT
+    assert replaced == [
+        {
+            "fact_id": "fact-0",
+            "fact": "updated durable fact",
+            "source_refs": ["evidence:csrf-state-change"],
+            "scope": "mission",
+            "updated_at": "",
+        }
+    ]
+    assert normalize_memory_fact({"fact_id": "", "fact": "missing id"}) is None
+    assert normalize_memory_fact("not-a-mapping") is None
+
+
+def test_execution_kernel_carries_durable_memory_facts_to_the_report() -> None:
+    gateway = FakeGateway()
+    writer = FakeReportWriter()
+    graph = compile_execution_kernel(
+        gateway=CancellableToolGateway(
+            gateway=gateway,
+            cancellation=ExecutionCancellation(),
+        ),
+        report_writer=writer,
+        cancellation=ExecutionCancellation(),
+    )
+    memory_fact = {
+        "fact_id": "csrf-rollback-policy",
+        "fact": "State-changing CSRF validation must restore the prior value in the same workflow.",
+        "source_refs": ["evidence:csrf-state-change"],
+    }
+
+    result = graph.invoke(
+        {
+            "target": "http://127.0.0.1:9100",
+            "memory_facts": [memory_fact],
+        }
+    )
+
+    assert result["finding"]["memory_facts"] == [normalize_memory_fact(memory_fact)]
+    assert writer.calls[0]["finding"]["memory_facts"] == [normalize_memory_fact(memory_fact)]
+
+
+def test_provider_report_writer_compacts_memory_facts() -> None:
+    provider = FakeChatProvider()
+    writer = ProviderReportWriter(provider)
+    memory_fact = {
+        "fact_id": "csrf-rollback-policy",
+        "fact": "Rollback is mandatory in the same workflow.",
+        "source_refs": ["evidence:csrf-state-change"],
+    }
+
+    writer.write_report(
+        {
+            "status": "confirmed",
+            "memory_facts": [memory_fact],
+        }
+    )
+
+    payload = json.loads(provider.calls[0]["messages"][1]["content"])["confirmed_finding"]
+    assert "memory_facts" not in payload
+    assert payload["memory_fact_summaries"] == [
+        {
+            "fact_id": "csrf-rollback-policy",
+            "fact": "Rollback is mandatory in the same workflow.",
+            "source_refs": ["evidence:csrf-state-change"],
+        }
+    ]
 
 
 def test_execution_kernel_requires_artifacts_and_evidence_refs() -> None:

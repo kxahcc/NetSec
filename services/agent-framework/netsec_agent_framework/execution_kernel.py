@@ -10,6 +10,7 @@ from .tool_gateway import (
     ToolGateway,
     ToolGatewayResult,
 )
+from .memory import merge_memory_facts
 
 
 class ReportWriter(Protocol):
@@ -47,9 +48,15 @@ class ProviderReportWriter:
             if isinstance(evidence_records, list)
             else []
         )
+        memory_facts = finding.get("memory_facts")
+        memory_facts = (
+            [dict(item) for item in memory_facts if isinstance(item, dict)]
+            if isinstance(memory_facts, list)
+            else []
+        )
         prompt_finding = {
             key: value for key, value in finding.items()
-            if key != "evidence_records"
+            if key not in {"evidence_records", "memory_facts"}
         }
         prompt_finding["evidence_refs"] = list(
             dict.fromkeys(
@@ -74,6 +81,16 @@ class ProviderReportWriter:
                 "artifact_hash": str(item.get("artifact_hash") or ""),
             }
             for item in evidence_records
+        ]
+        prompt_finding["memory_fact_summaries"] = [
+            {
+                "fact_id": str(item.get("fact_id") or ""),
+                "fact": str(item.get("fact") or ""),
+                "source_refs": [
+                    str(ref) for ref in item.get("source_refs") or () if str(ref)
+                ],
+            }
+            for item in memory_facts
         ]
         messages = [
             {"role": "system", "content": self.SYSTEM_PROMPT},
@@ -167,6 +184,7 @@ class ExecutionKernelState(TypedDict, total=False):
     tool_result: dict[str, Any]
     tool_envelope: dict[str, Any]
     evidence_records: list[dict[str, Any]]
+    memory_facts: Annotated[list[dict[str, Any]], _merge_memory_facts]
     finding: dict[str, Any]
     report: str
 
@@ -179,6 +197,10 @@ def _merge_unique_writes(left: list[str], right: list[str]) -> list[str]:
             seen.add(item)
             merged.append(item)
     return merged
+
+
+def _merge_memory_facts(left: list[dict[str, Any]], right: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return merge_memory_facts(left, right)
 
 
 def default_csrf_state_change_arguments(
@@ -362,6 +384,7 @@ def compile_execution_kernel(
         finding = _state_change_evidence(result)
         finding["envelope_id"] = raw.get("envelope_id") or ""
         finding["evidence_records"] = [dict(item) for item in result.evidence_records]
+        finding["memory_facts"] = merge_memory_facts(state.get("memory_facts") or ())
         return {"finding": finding}
 
     def report(state: ExecutionKernelState) -> dict[str, Any]:
