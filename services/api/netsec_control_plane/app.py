@@ -9806,7 +9806,11 @@ def _cancel_host_runtime_tasks(
         if task.host_run_id != record.run_id or task.status in {"completed", "failed", "cancelled"}:
             continue
         if task.status == "running" or (task.lease is not None and task.lease.status == "active"):
-            signal_agent_task_interrupt(record.engagement_id, task.task_id)
+            signal_agent_task_interrupt(
+                record.engagement_id,
+                task.task_id,
+                reason=reason,
+            )
         active_store.append_event(
             record.engagement_id,
             event_type="agent_runtime.task_updated",

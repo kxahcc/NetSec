@@ -46,6 +46,21 @@ def agent_task_interrupt_requested(engagement_id: str, task_id: str) -> tuple[bo
         return True, entry[1]
 
 
+def agent_task_interrupt_pending(engagement_id: str, task_id: str) -> tuple[bool, str]:
+    """Read an interrupt without consuming it.
+
+    The model-stream poller consumes the one-shot signal.  A signal that lands
+    after the provider response but before tool dispatch still has to stop the
+    target-facing call, so the tool preflight needs a non-consuming read.
+    """
+
+    with _lock:
+        entry = _flags.get((engagement_id, task_id))
+        if entry is None or not entry[0].is_set():
+            return False, ""
+        return True, entry[1]
+
+
 def clear_agent_task_interrupt(engagement_id: str, task_id: str) -> None:
     """Best-effort clear used when a claim starts or a task terminates."""
 

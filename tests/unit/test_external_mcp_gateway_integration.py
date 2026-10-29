@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+    _AgentWorkerStreamInterrupted,
     AgentWorkerRunnerConfig,
     _TaskToolRuntime,
     _post_tool_loop_turn,
@@ -370,3 +371,40 @@ def test_agent_worker_knowledge_tool_uses_gateway_trace(tmp_path: Path) -> None:
     assert "missing reason" in result.output.summary
     assert "missing reason, query" in result.output.summary
     assert client.posts == []
+
+
+def test_agent_worker_stops_before_tool_when_interrupt_lands_after_model(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import netsec_control_plane.agent_worker_runner as runner_module
+
+    runtime, _client = _runtime(tmp_path, [])
+
+    def fail_if_called(tool_id: str, arguments: dict[str, Any]) -> Any:
+        raise AssertionError("interrupted worker must not dispatch a tool")
+
+    runtime._call_tool_runtime = fail_if_called
+    monkeypatch.setattr(
+        runner_module,
+        "agent_task_interrupt_pending",
+        lambda engagement_id, task_id: (True, "host_run_cancelled"),
+    )
+
+    try:
+        runtime.execute_model_tool_call(
+            {
+                "id": "call-interrupted-tool",
+                "type": "function",
+                "function": {
+                    "name": "nmap_host_discovery",
+                    "arguments": json.dumps(
+                        {"target": "127.0.0.1", "reason": "interrupted before dispatch"}
+                    ),
+                },
+            }
+        )
+    except _AgentWorkerStreamInterrupted as exc:
+        assert exc.reason == "host_run_cancelled"
+    else:
+        raise AssertionError("expected the tool dispatch to be interrupted")

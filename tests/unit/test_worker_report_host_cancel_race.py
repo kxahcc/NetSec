@@ -105,7 +105,7 @@ def test_cancelling_host_run_interrupts_and_releases_active_lease(monkeypatch) -
         tasks=(task,),
         context_window=AgentRuntimeContextWindow(strategy="test"),
     )
-    interrupts: list[str] = []
+    interrupts: list[tuple[str, str]] = []
 
     class Store:
         def __init__(self) -> None:
@@ -130,7 +130,9 @@ def test_cancelling_host_run_interrupts_and_releases_active_lease(monkeypatch) -
     monkeypatch.setattr(
         control_plane_app,
         "signal_agent_task_interrupt",
-        lambda engagement_id, task_id: interrupts.append(task_id),
+        lambda engagement_id, task_id, reason="agent_message": interrupts.append(
+            (task_id, reason)
+        ),
     )
     store = Store()
 
@@ -143,7 +145,7 @@ def test_cancelling_host_run_interrupts_and_releases_active_lease(monkeypatch) -
     )
 
     assert cancelled_ids == ("task-run-agent",)
-    assert interrupts == ["task-run-agent"]
+    assert interrupts == [("task-run-agent", "operator cancelled Host run")]
     release = next(
         call["payload"]
         for call in store.calls

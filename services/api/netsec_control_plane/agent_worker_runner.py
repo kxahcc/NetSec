@@ -46,7 +46,11 @@ from agent.storage.evidence import EvidenceStore
 from agent.storage.session import SessionStore
 from netsec_agent_framework.tool_gateway import PolicyViolationTracker, ToolRuntimeCallableGateway
 
-from .agent_interrupts import agent_task_interrupt_requested, clear_agent_task_interrupt
+from .agent_interrupts import (
+    agent_task_interrupt_pending,
+    agent_task_interrupt_requested,
+    clear_agent_task_interrupt,
+)
 from .evidence_replay import (
     artifact_index_from_envelopes,
     artifact_index_from_records,
@@ -4720,6 +4724,14 @@ class _TaskToolRuntime(
                         request_arguments=arguments,
                     )
                 else:
+                    interrupt_pending, interrupt_reason = agent_task_interrupt_pending(
+                        self.config.engagement_id,
+                        str(self.task.get("task_id") or ""),
+                    )
+                    if interrupt_pending:
+                        raise _AgentWorkerStreamInterrupted(
+                            reason=interrupt_reason or "agent_message"
+                        )
                     result = self._call_tool_runtime(tool_id, arguments)
                     if read_uri:
                         with self._shared_lock:
