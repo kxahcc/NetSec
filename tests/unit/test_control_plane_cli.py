@@ -22,9 +22,19 @@ from netsec_control_plane.worker_pool_service_preflight import (  # noqa: E402
 )
 
 
-def test_control_plane_cli_defaults_to_loopback() -> None:
+def test_control_plane_cli_defaults_to_loopback(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv("NETSEC_V2_DATABASE_URL", raising=False)
     parser = build_parser()
-    settings = settings_from_args(parser.parse_args([]))
+    settings = settings_from_args(
+        parser.parse_args(
+            [
+                "--system-config-path",
+                str(tmp_path / "system.json"),
+                "--system-secret-path",
+                str(tmp_path / "system.env"),
+            ]
+        )
+    )
 
     assert settings.host == "127.0.0.1"
     assert settings.port == 8000
