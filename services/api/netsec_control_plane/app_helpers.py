@@ -36,6 +36,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from typing import Any, Literal, Sequence
+from weakref import WeakKeyDictionary
 
 from urllib.parse import quote, urlparse
 
@@ -747,7 +748,7 @@ _knowledge_bootstrap_cache: dict[str, tuple[float, tuple[Any, ...]]] = {}
 
 _knowledge_bootstrap_cache_lock = threading.Lock()
 
-_knowledge_bootstrap_degraded_until = 0.0
+_knowledge_bootstrap_degraded_until: WeakKeyDictionary[Any, float] = WeakKeyDictionary()
 
 _KNOWLEDGE_BOOTSTRAP_CACHE_MAX_AGE_SECONDS = 60.0
 
@@ -4640,7 +4641,6 @@ def _agent_context_knowledge(
     mission_id: str,
     conversation_id: str,
 ) -> tuple[str, tuple[Any, ...], str]:
-    global _knowledge_bootstrap_degraded_until
     knowledge_query = _build_agent_knowledge_query(
         effective_request,
         agent_role=agent_role,
@@ -4652,6 +4652,7 @@ def _agent_context_knowledge(
     )
     knowledge_bootstrap_warning = ""
     knowledge_hits: tuple[Any, ...] = ()
+    knowledge_backend = knowledge_catalog_store or knowledge_sql_store or knowledge_registry
     knowledge_cache_key = hashlib.sha256(
         json.dumps(
             {
@@ -4674,7 +4675,12 @@ def _agent_context_knowledge(
             and time.monotonic() - cached_knowledge[0] <= _KNOWLEDGE_BOOTSTRAP_CACHE_MAX_AGE_SECONDS
         ):
             knowledge_hits = cached_knowledge[1]
-        knowledge_bootstrap_degraded = time.monotonic() < _knowledge_bootstrap_degraded_until
+        try:
+            knowledge_bootstrap_degraded = (
+                time.monotonic() < _knowledge_bootstrap_degraded_until.get(knowledge_backend, 0.0)
+            )
+        except TypeError:
+            knowledge_bootstrap_degraded = False
     if enable_knowledge and knowledge_bootstrap_degraded and not knowledge_hits and cached_knowledge is None:
         knowledge_bootstrap_warning = (
             "Knowledge bootstrap is temporarily skipped after a previous timeout; "
@@ -4700,7 +4706,13 @@ def _agent_context_knowledge(
                 "the Agent may use knowledge_search after the first model turn."
             )
             with _knowledge_bootstrap_cache_lock:
-                _knowledge_bootstrap_degraded_until = time.monotonic() + 60.0
+                try:
+                    _knowledge_bootstrap_degraded_until[knowledge_backend] = time.monotonic() + 60.0
+                except TypeError:
+                    # An unhashable/non-weakref backend cannot safely share a
+                    # circuit breaker; skip the cooldown instead of poisoning
+                    # unrelated knowledge stores.
+                    pass
         except Exception as exc:
             knowledge_hits = ()
             knowledge_bootstrap_warning = (
