@@ -54,7 +54,7 @@ from netsec_agent_framework import (
     compile_host_pentest_langgraph,
     detect_agent_framework_stack,
     durable_checkpointer,
-    LangGraphExecutionCore,
+    LangGraphExecutionCoreRegistry,
     host_stage_state_to_langgraph_state,
 )
 from netsec_agent_framework.langgraph_backend import AgentFrameworkDependencyError
@@ -20734,7 +20734,7 @@ def _run_host_stage_framework(
             checkpointer=durable_checkpointer(_langgraph_checkpoint_uri(runtime.active_settings)),
             entrypoint=entrypoint,
         )
-        execution_core = LangGraphExecutionCore(
+        execution_core = runtime.execution_core_registry.bind(
             compiled_graph,
             run_id=run_id,
         )
@@ -22493,6 +22493,7 @@ def create_app(
     knowledge_maintenance_daemon = _knowledge.knowledge_maintenance_daemon
     active_host_executor = host_run_executor or GraphHostRunExecutor()
     active_host_scheduler = HostRunScheduler(active_store, executor=active_host_executor)
+    execution_core_registry = LangGraphExecutionCoreRegistry()
     if enable_background_services:
         threading.Thread(
             target=_warmup_context_caches,
@@ -25034,6 +25035,7 @@ def create_app(
     runtime.__dict__.update(_knowledge.__dict__)
     runtime.active_host_executor = active_host_executor
     runtime.active_host_scheduler = active_host_scheduler
+    runtime.execution_core_registry = execution_core_registry
     runtime.active_auth_backend = active_auth_backend
     runtime.active_hook_registry = active_hook_registry
     runtime.active_notification_outbox = active_notification_outbox

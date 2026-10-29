@@ -138,3 +138,58 @@ class LangGraphExecutionCore:
         if checkpointer is None:
             return None
         return checkpointer.get({"configurable": {"thread_id": thread_id}})
+
+
+class LangGraphExecutionCoreRegistry:
+    """Process-local registry of single-owner execution cores by run id."""
+
+    def __init__(self) -> None:
+        self._cores: dict[str, LangGraphExecutionCore] = {}
+        self._lock = threading.RLock()
+
+    def bind(
+        self,
+        graph: Any,
+        *,
+        run_id: str,
+        cancellation: ExecutionCancellation | None = None,
+    ) -> LangGraphExecutionCore:
+        """Bind a freshly compiled graph to the durable run's persistent owner.
+
+        Binding is allowed only when that run has no active runner.  A new
+        request may replace the compiled graph (its node handlers close over the
+        current request), but not the ownership identity.
+        """
+
+        if not run_id:
+            raise ValueError("run_id is required for execution-core ownership")
+        with self._lock:
+            core = self._cores.get(run_id)
+            if core is None:
+                core = LangGraphExecutionCore(
+                    graph,
+                    run_id=run_id,
+                    cancellation=cancellation,
+                )
+                self._cores[run_id] = core
+                return core
+            if core.active:
+                raise ExecutionCoreAlreadyActiveError(
+                    f"execution core {run_id!r} already has an active runner"
+                )
+            core.graph = graph
+            core.cancellation = cancellation or ExecutionCancellation()
+            return core
+
+    def status(self, run_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            core = self._cores.get(run_id)
+            return core.status() if core is not None else None
+
+    def cancel(self, run_id: str, reason: str = "execution_cancelled") -> bool:
+        with self._lock:
+            core = self._cores.get(run_id)
+            if core is None:
+                return False
+            core.cancel(reason)
+            return True

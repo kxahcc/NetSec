@@ -40,6 +40,7 @@ from netsec_agent_framework.tool_gateway import (  # noqa: E402
 from netsec_agent_framework import (  # noqa: E402
     ExecutionCoreAlreadyActiveError,
     LangGraphExecutionCore,
+    LangGraphExecutionCoreRegistry,
 )
 
 
@@ -487,6 +488,42 @@ def test_execution_core_owns_streaming_graph_runs() -> None:
     with pytest.raises(ValueError):
         next(core.stream({"target": "http://127.0.0.1:9100"}))
     assert core.status()["invocation_count"] == 1
+
+
+def test_execution_core_registry_owns_one_run_across_requests() -> None:
+    class Graph:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def stream(
+            self,
+            state: dict[str, Any],
+            *,
+            config: dict[str, Any],
+            stream_mode: str,
+        ):
+            yield {"node": self.name}
+
+    registry = LangGraphExecutionCoreRegistry()
+    first = registry.bind(Graph("first"), run_id="run-registry")
+    events = first.stream(
+        {"target": "http://127.0.0.1:9100"},
+        config={"configurable": {"thread_id": "thread-registry"}},
+    )
+    assert next(events) == {"node": "first"}
+
+    with pytest.raises(ExecutionCoreAlreadyActiveError):
+        registry.bind(Graph("second"), run_id="run-registry")
+
+    assert next(events, None) is None
+    second = registry.bind(Graph("second"), run_id="run-registry")
+    assert list(
+        second.stream(
+            {"target": "http://127.0.0.1:9100"},
+            config={"configurable": {"thread_id": "thread-registry"}},
+        )
+    ) == [{"node": "second"}]
+    assert registry.status("run-registry")["invocation_count"] == 2
 
 
 def test_execution_kernel_requires_artifacts_and_evidence_refs() -> None:

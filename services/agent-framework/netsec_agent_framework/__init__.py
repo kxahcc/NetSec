@@ -97,6 +97,7 @@ from .execution_kernel import (
 from .execution_core import (
     ExecutionCoreAlreadyActiveError,
     LangGraphExecutionCore,
+    LangGraphExecutionCoreRegistry,
 )
 from .tool_gateway import (
     CancellableToolGateway,
@@ -165,6 +166,7 @@ __all__ = [
     "ExecutionKernelState",
     "ExecutionCoreAlreadyActiveError",
     "LangGraphExecutionCore",
+    "LangGraphExecutionCoreRegistry",
     "MEMORY_FACT_LIMIT",
     "merge_memory_facts",
     "normalize_memory_fact",
