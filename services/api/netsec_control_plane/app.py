@@ -4562,6 +4562,20 @@ def _input_evidence_context_from_refs(
         "input_evidence_records": records,
     }
 
+def _merge_host_stage_input_evidence_ids(
+    existing: tuple[str, ...],
+    recorded: tuple[str, ...],
+) -> tuple[str, ...]:
+    """Keep handoff evidence and add evidence produced by the Host run."""
+
+    return tuple(
+        dict.fromkeys(
+            item
+            for item in (*existing, *recorded)
+            if str(item or "").strip()
+        )
+    )[:64]
+
 def _runtime_task_input_evidence_context(
     engagement_id: str,
     task: AgentRuntimeTask, *, active_store,
@@ -11390,18 +11404,18 @@ def _sync_host_stage_run_agent_after_graph(
         # An active lease means a worker currently owns the run agent;
         # a released lease (report done) must not block re-arming it.
         return None
-    stable_input_evidence_ids = (
-        tuple(
-            str(item).strip()
-            for item in (run_agent.metadata.get("input_evidence_refs") or ())
-            if str(item).strip()
-        )
-        if run_agent.metadata.get("input_evidence_refs")
-        else _host_stage_recorded_evidence_ids(
+    existing_input_evidence_ids = tuple(
+        str(item).strip()
+        for item in (run_agent.metadata.get("input_evidence_refs") or ())
+        if str(item).strip()
+    )
+    stable_input_evidence_ids = _merge_host_stage_input_evidence_ids(
+        existing_input_evidence_ids,
+        _host_stage_recorded_evidence_ids(
             engagement_id=engagement_id,
             active_store=active_store,
             run_id=run_id,
-        )
+        ),
     )
     input_evidence_context = _input_evidence_context_from_refs(
         engagement_id,
@@ -15380,22 +15394,22 @@ def _materialize_host_stage_runtime_tasks(
     updated_events: list[AgentEvent] = []
     created_task_ids: list[str] = []
     reused_task_ids: list[str] = []
-    # The persistent run-agent's input contract is immutable.  Re-reading every
-    # recorded evidence id on each graph sync let later resource_read outputs
-    # displace the original handoff evidence in the L3 read plan, so the model
-    # opened the right bytes while the replay index no longer recognized the ids.
-    stable_input_evidence_ids = (
+    existing_input_evidence_ids = (
         tuple(
             str(item).strip()
             for item in (root_task.metadata.get("input_evidence_refs") or ())
             if str(item).strip()
         )
         if root_task is not None and root_task.metadata.get("host_stage_run_agent")
-        else _host_stage_recorded_evidence_ids(
+        else ()
+    )
+    stable_input_evidence_ids = _merge_host_stage_input_evidence_ids(
+        existing_input_evidence_ids,
+        _host_stage_recorded_evidence_ids(
             engagement_id=engagement_id,
             active_store=runtime.active_store,
             run_id=run_id,
-        )
+        ),
     )
     input_evidence_context = _input_evidence_context_from_refs(
         engagement_id,

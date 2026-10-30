@@ -40,6 +40,7 @@ from netsec_control_plane.app import (  # noqa: E402
     _host_stage_node_waiting_pass_count,
     _host_stage_node_budget_guard,
     _host_stage_effective_resume_checkpoint_id,
+    _merge_host_stage_input_evidence_ids,
     _host_stage_reopen_counts,
     _host_stage_run_entrypoint,
     _host_stage_run_agent_pending_execution,
@@ -1204,6 +1205,17 @@ def test_contract_retry_progress_is_not_a_final_worker_result() -> None:
             active_store=Store,
         )
         is None
+    )
+
+
+def test_host_input_evidence_keeps_handoff_and_adds_run_evidence() -> None:
+    existing = ("evidence:handoff", "ev_tool_shared")
+    recorded = ("ev_tool_new", "ev_tool_shared", "evidence:handoff")
+
+    assert _merge_host_stage_input_evidence_ids(existing, recorded) == (
+        "evidence:handoff",
+        "ev_tool_shared",
+        "ev_tool_new",
     )
 
 
