@@ -21463,6 +21463,38 @@ def _worker_report_needs_host_graph_continuation(task: Any) -> bool:
     return bool(metadata.get("host_stage_run_agent") and task.host_run_id)
 
 
+def _worker_report_needs_global_graph_continuation(task: Any) -> bool:
+    metadata = task.metadata if isinstance(task.metadata, dict) else {}
+    return (
+        str(metadata.get("source") or "") == "agent_framework_service_handler"
+        and bool(str(metadata.get("graph_node_id") or "").strip())
+        and not _worker_report_needs_host_graph_continuation(task)
+    )
+
+
+def _global_graph_generation_is_ready(
+    *,
+    engagement_id: str,
+    runtime: Any,
+) -> bool:
+    snapshot = current_engagement_agent_runtime(
+        engagement_id,
+        active_model_config_store=runtime.active_model_config_store,
+        active_store=runtime.active_store,
+    )
+    global_rows = tuple(
+        task
+        for task in snapshot.tasks
+        if _worker_report_needs_global_graph_continuation(task)
+    )
+    if not global_rows:
+        return False
+    return all(
+        str(task.status or "") in {"completed", "failed", "cancelled", "blocked"}
+        for task in global_rows
+    )
+
+
 def _run_control_plane_host_graph_continuation(
     *,
     engagement_id: str,
@@ -21522,6 +21554,47 @@ def _run_control_plane_host_graph_continuation(
             break
 
 
+def _run_control_plane_global_graph_continuation(
+    *,
+    engagement_id: str,
+    actor_id: str,
+    report_id: str,
+    runtime: Any,
+) -> None:
+    """Continue the product graph after a terminal global worker generation."""
+
+    response = _execute_engagement_agent_graph(
+        engagement_id,
+        EngagementAgentGraphRunRequest(
+            actor_id=actor_id,
+            max_nodes=8,
+            require_langgraph=True,
+            handler_mode="production_plan",
+            reason=(
+                "continue authoritative LangGraph from control-plane worker report "
+                f"{report_id}"
+            ),
+        ),
+        runtime=runtime,
+    )
+    emit_control_plane_event(
+        runtime.active_store,
+        engagement_id,
+        event_type="agent_runtime.graph_continuation_completed",
+        actor=actor_id,
+        mission_id=response.state.global_state.mission_id or None,
+        conversation_id=response.state.global_state.conversation_id or None,
+        graph_run_id=response.state.global_state.graph_run_id or None,
+        payload={
+            "schema_version": "netsec.agent_runtime_graph_continuation/1",
+            "report_id": report_id,
+            "status": response.graph_run.status,
+            "scope": "global",
+            "source": "worker_report",
+        },
+    )
+
+
 def _schedule_control_plane_graph_continuation(
     *,
     engagement_id: str,
@@ -21532,10 +21605,15 @@ def _schedule_control_plane_graph_continuation(
 ) -> None:
     if str(runtime.active_settings.agent_worker_execution_mode) != "projection":
         return
-    if not _worker_report_needs_host_graph_continuation(task):
+    host_continuation = _worker_report_needs_host_graph_continuation(task)
+    global_continuation = _worker_report_needs_global_graph_continuation(task)
+    if not host_continuation and not global_continuation:
         return
-    run_id = str(task.host_run_id or "")
-    if not run_id:
+    run_id = str(task.host_run_id or "") if host_continuation else ""
+    if global_continuation and not _global_graph_generation_is_ready(
+        engagement_id=engagement_id,
+        runtime=runtime,
+    ):
         return
     key = (engagement_id, run_id)
     with runtime.graph_continuation_lock:
@@ -21556,19 +21634,28 @@ def _schedule_control_plane_graph_continuation(
             "schema_version": "netsec.agent_runtime_graph_continuation/1",
             "report_id": report_id,
             "task_id": task.task_id,
+            "scope": "host" if host_continuation else "global",
             "source": "worker_report",
         },
     )
 
     def run_continuation() -> None:
         try:
-            _run_control_plane_host_graph_continuation(
-                engagement_id=engagement_id,
-                run_id=run_id,
-                actor_id=actor_id,
-                report_id=report_id,
-                runtime=runtime,
-            )
+            if host_continuation:
+                _run_control_plane_host_graph_continuation(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    actor_id=actor_id,
+                    report_id=report_id,
+                    runtime=runtime,
+                )
+            else:
+                _run_control_plane_global_graph_continuation(
+                    engagement_id=engagement_id,
+                    actor_id=actor_id,
+                    report_id=report_id,
+                    runtime=runtime,
+                )
         except Exception as exc:  # noqa: BLE001 - continuation failure is audited.
             logging.getLogger(__name__).exception(
                 "control-plane Host graph continuation failed"
