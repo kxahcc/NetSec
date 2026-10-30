@@ -51,7 +51,7 @@ from .evidence_standard import render_evidence_skeleton
 from .class_vocabulary import class_alias, is_known_class
 from .context_planner import _required_tool_ids
 from .probe_spec_registry import normalize_probe_spec_lists, probe_spec_execution_mode
-from .proof_lanes import proof_lane_plan
+from .proof_lanes import proof_lane_for_class, proof_lane_plan
 from .route_health import RouteHealthRegistry
 from .tool_capabilities import RESIDENT_TOOL_CAP
 
@@ -2163,13 +2163,45 @@ def _node_output_contract_node_variant(
             else None,
         }
     if node_id == "poc_strategy_selection":
+        poc_channels = _envelope_attack_channels(envelope)
+        poc_lane_plan = []
+        for row in proof_lane_plan(poc_channels)[:8]:
+            lane = proof_lane_for_class(row["classes"][0] if row["classes"] else "")
+            poc_lane_plan.append(
+                {
+                    "lane_id": lane.lane_id,
+                    "classes": row["classes"],
+                    "channel_ids": row["channel_ids"],
+                    "candidate_tools": list(lane.candidate_tools),
+                    "evidence_shapes": list(lane.evidence_shapes),
+                    "proof_steps": list(lane.proof_steps),
+                }
+            )
         return {
             **base,
             "node_required_refs": ("poc_strategy_refs",),
+            "proof_lane_plan": poc_lane_plan,
             "accepted_shapes": {
                 "poc_strategy_refs": ["poc_strategy:<stable-id>"],
-                "poc_strategies": [{"id": "poc_strategy:<id>", "tool": "...", "safety_gate": "..."}],
+                "poc_strategies": [
+                    {
+                        "id": "poc_strategy:<id>",
+                        "proof_lane_id": "copy from proof_lane_plan",
+                        "channel_refs": ["copy exact channel ids for this lane"],
+                        "tool": "one candidate tool from the lane, or a justified alternative",
+                        "evidence_shape": "one evidence shape allowed by the lane",
+                        "evidence_requirement": "what exact target-bound result would prove this class",
+                        "safety_gate": "risk, scope and rollback/fork boundary",
+                        "why": "why this strategy changes the proof state",
+                    }
+                ],
             },
+            "proof_lane_strategy_requirement": (
+                "Choose strategies per proof lane. Keep channel_refs bound to the lane's input "
+                "channels, prefer the lane's candidate_tools, and state the lane's evidence_shape "
+                "and proof_steps. Do not reuse one strategy sentence across unrelated classes. "
+                "An alternative tool is allowed only with a concrete reason tied to this target's evidence."
+            ),
             "node_scope": (
                 "Strategy selection ONLY: do not execute target probes here. Use the L3/access evidence "
                 "already in your observations. Do not call curl/nmap/sqlmap/ffuf/kali_bash/tool_call or "
@@ -4880,6 +4912,59 @@ def _l3_proof_lane_problems(
     return tuple(problems)
 
 
+def _poc_strategy_lane_problems(
+    channels: Sequence[dict[str, Any]],
+    strategies: Sequence[dict[str, Any]],
+) -> tuple[dict[str, Any], ...]:
+    lanes_by_channel: dict[str, str] = {}
+    for channel in channels:
+        lane_id = str(channel.get("proof_lane_id") or "").strip()
+        if not lane_id:
+            continue
+        for key in ("channel_id", "finding_id"):
+            value = str(channel.get(key) or "").strip()
+            if value:
+                lanes_by_channel[value] = lane_id
+    problems: list[dict[str, Any]] = []
+    for row in strategies:
+        refs = {
+            str(item).strip()
+            for item in (
+                *(_strings(row.get("channel_refs"))),
+                *(_strings(row.get("channel_ref"))),
+                *(_strings(row.get("channel_id"))),
+            )
+            if str(item).strip()
+        }
+        expected_lanes = {
+            lane
+            for lane in (lanes_by_channel.get(ref, "") for ref in refs)
+            if lane
+        }
+        if not expected_lanes:
+            continue
+        observed = str(row.get("proof_lane_id") or "").strip()
+        if len(expected_lanes) > 1:
+            problems.append(
+                {
+                    "strategy": str(row.get("id") or ""),
+                    "problem": "strategy_crosses_proof_lanes",
+                    "expected": sorted(expected_lanes),
+                    "observed": observed,
+                }
+            )
+        elif observed != next(iter(expected_lanes)):
+            problems.append(
+                {
+                    "strategy": str(row.get("id") or ""),
+                    "problem": "proof_lane_mismatch",
+                    "expected": [next(iter(expected_lanes))],
+                    "observed": observed,
+                }
+            )
+    return tuple(problems)
+
+
 def _judge_proof_lane_problems(
     judgement_queue: Sequence[dict[str, Any]],
     rows: Sequence[dict[str, Any]],
@@ -7033,6 +7118,34 @@ def _normalize_node_contract(
         }
         state.repair_actions = list(_dedupe_strings((*state.repair_actions, "emit_poc_strategy_refs", "bind_strategy_to_evidence_standard")))
         state.blocker = state.blocker or "host_poc_strategy_refs_missing"
+
+    if node_id == "poc_strategy_selection" and state.status == "completed":
+        strategy_lane_problems = _poc_strategy_lane_problems(
+            _envelope_attack_channels(envelope),
+            _dict_tuple(parsed.get("poc_strategies") or parsed.get("strategies")),
+        )
+        if strategy_lane_problems:
+            state.status = "deferred"
+            state.summary = _localized(
+                envelope,
+                "Host PoC strategy 没有保持 channel 与 proof lane 的一一归属。",
+                "Host PoC strategies did not preserve channel-to-proof-lane ownership.",
+            )
+            state.next_action = "copy_proof_lane_id_into_every_poc_strategy"
+            state.failure_attribution = {
+                **state.failure_attribution,
+                "category": state.failure_attribution.get("category") or "strategy_selection",
+                "blockers": _dedupe_strings(
+                    (*_strings(state.failure_attribution.get("blockers")), "host_poc_strategy_lane_mismatch")
+                ),
+                "poc_strategy_lane_problems": list(strategy_lane_problems[:8]),
+            }
+            state.repair_actions = list(
+                _dedupe_strings(
+                    (*state.repair_actions, "copy_proof_lane_id_into_every_poc_strategy")
+                )
+            )
+            state.blocker = state.blocker or "host_poc_strategy_lane_mismatch"
 
     strict_proof_nodes = {
         "command_primitive_verification": (

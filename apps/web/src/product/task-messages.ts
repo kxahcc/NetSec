@@ -64,6 +64,7 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   copy_hypothesis_contract_into_every_work_order: "task.next.copyHypothesisContractIntoEveryWorkOrder",
   copy_proof_lane_id_into_every_candidate: "task.next.copyProofLaneIdIntoEveryCandidate",
   copy_proof_lane_id_into_every_judgement: "task.next.copyProofLaneIdIntoEveryJudgement",
+  copy_proof_lane_id_into_every_poc_strategy: "task.next.copyProofLaneIdIntoEveryPocStrategy",
   eval_report_not_accepted: "task.next.evalReportNotAccepted",
   host_run_terminal_task_closed: "task.next.hostRunTerminalTaskClosed",
   engagement_settled_task_closed: "task.next.engagementSettledTaskClosed",

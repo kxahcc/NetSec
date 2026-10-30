@@ -16,6 +16,7 @@ from netsec_control_plane.runner_helpers import (  # noqa: E402
     _node_output_contract,
     _node_output_contract_node_variant,
     _normalize_node_contract,
+    _poc_strategy_lane_problems,
 )
 
 
@@ -488,6 +489,69 @@ def test_judge_rejects_rows_without_the_queued_proof_lane() -> None:
             "channel_id": "obligation:sqli",
             "expected": "web.sqli",
             "observed": "",
+        },
+    )
+
+
+def test_poc_strategy_contract_splits_distinct_proof_lanes() -> None:
+    contract = _node_output_contract_node_variant(
+        {},
+        "poc_strategy_selection",
+        {
+            "context_refs": {
+                "attack_channels": [
+                    {
+                        "channel_id": "obligation:sqli",
+                        "category": "sqli",
+                    },
+                    {
+                        "channel_id": "obligation:cmdi",
+                        "category": "command_injection",
+                    },
+                ]
+            }
+        },
+        {},
+    )
+
+    by_lane = {row["lane_id"]: row for row in contract["proof_lane_plan"]}
+    assert set(by_lane) == {"web.sqli", "web.command_injection"}
+    assert "sqlmap_safe_probe" in by_lane["web.sqli"]["candidate_tools"]
+    assert "kali_bash_exec" in by_lane["web.command_injection"]["candidate_tools"]
+    shape = contract["accepted_shapes"]["poc_strategies"][0]
+    assert "proof_lane_id" in shape
+    assert "channel_refs" in shape
+    assert "evidence_shape" in shape
+    assert "proof_lane_strategy_requirement" in contract
+
+
+def test_poc_strategy_cannot_mix_channels_from_two_proof_lanes() -> None:
+    problems = _poc_strategy_lane_problems(
+        [
+            {
+                "channel_id": "obligation:sqli",
+                "proof_lane_id": "web.sqli",
+            },
+            {
+                "channel_id": "obligation:cmdi",
+                "proof_lane_id": "web.command_injection",
+            },
+        ],
+        [
+            {
+                "id": "poc_strategy:mixed",
+                "channel_refs": ["obligation:sqli", "obligation:cmdi"],
+                "proof_lane_id": "web.sqli",
+            }
+        ],
+    )
+
+    assert problems == (
+        {
+            "strategy": "poc_strategy:mixed",
+            "problem": "strategy_crosses_proof_lanes",
+            "expected": ["web.command_injection", "web.sqli"],
+            "observed": "web.sqli",
         },
     )
 
