@@ -118,6 +118,7 @@ from .runner_helpers import (
     _model_facing_tool_result,
     _default_runner_id,
     _direct_model_tools,
+    _enforce_stage1_prioritisation_step,
     _direct_tool_names,
     _dry_run_tool_call,
     _effective_tool_call,
@@ -1788,6 +1789,7 @@ def _run_claimed_task_impl(
     last_degradation_turn = 0
     degradation: dict[str, Any] | None = None
     claimed_tool_ids: set[str] = set()
+    successful_tool_ids: set[str] = set()
     route_meta: dict[str, Any] | None = None
     final_status = "deferred"
     final_summary = ""
@@ -3185,6 +3187,11 @@ def _run_claimed_task_impl(
                 worker_kind=str(task.get("worker_kind") or ""),
                 envelope=envelope,
             )
+            normalized = _enforce_stage1_prioritisation_step(
+                normalized,
+                successful_tool_ids=successful_tool_ids,
+                worker_kind=str(task.get("worker_kind") or ""),
+            )
             # replay every accepted judgement against the artifact it cites.
             # A record that is missing, hashless or changed downgrades the
             # judgement to needs_evidence (our record is untrusted); the finding
@@ -3738,6 +3745,8 @@ def _run_claimed_task_impl(
                 successful_call_attempts[tool_fingerprint] = (
                     successful_call_attempts.get(tool_fingerprint, 0) + 1
                 )
+                if tool_status in {"success", "completed", "partial", "ok"}:
+                    successful_tool_ids.add(requested_tool_id)
             tool_records.append(call_record)
             if envelope_payload:
                 envelopes.append(envelope_payload)

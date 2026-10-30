@@ -18,9 +18,41 @@ sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_control_plane import InMemoryControlPlaneStore, create_app  # noqa: E402
+from netsec_control_plane.runner_helpers import (  # noqa: E402
+    _enforce_stage1_prioritisation_step,
+)
 from netsec_control_plane.stage1_prioritisation import evaluate_prioritisation  # noqa: E402
 from netsec_v2_contracts.models import WebServiceObservation, WebSurface  # noqa: E402
 from netsec_control_plane.app_helpers import _build_stage1_recommendations  # noqa: E402
+
+
+def test_stage1_cannot_complete_without_a_recorded_model_priority() -> None:
+    normalized = {
+        "status": "completed",
+        "summary": "surface mapped",
+        "failure_attribution": {"blockers": []},
+        "repair_actions": [],
+    }
+
+    deferred = _enforce_stage1_prioritisation_step(
+        normalized,
+        successful_tool_ids={"curl_http_probe"},
+        worker_kind="web_surface",
+    )
+    assert deferred["status"] == "deferred"
+    assert deferred["blocker"] == "stage1_prioritisation_missing"
+
+    accepted = _enforce_stage1_prioritisation_step(
+        {
+            "status": "completed",
+            "summary": "surface mapped",
+            "failure_attribution": {"blockers": []},
+            "repair_actions": [],
+        },
+        successful_tool_ids={"stage1_prioritisation"},
+        worker_kind="web_surface",
+    )
+    assert accepted["status"] == "completed"
 
 
 def test_a_priority_without_a_reason_is_refused() -> None:
@@ -159,14 +191,6 @@ def test_the_record_route_refuses_an_unsupported_item_and_keeps_the_supported_on
 
     store, engagement_id, asset_id = _engagement_with_a_live_asset()
     client = TestClient(create_app(store=store))
-    # An observation carries the evidence id the supported item will cite.
-    observation = store.list_recent_events(engagement_id, limit=10)
-    evidence_ids = {
-        str(getattr(ref, "evidence_id", ""))
-        for event in observation
-        for ref in (getattr(event, "evidence_refs", ()) or ())
-        if getattr(ref, "evidence_id", "")
-    }
     # The live-assessment path above records no evidence refs in this fixture, so cite one by
     # recording an event that carries it -- that is exactly where the platform looks.
     from netsec_v2_contracts.models import EvidenceReference, EvidenceStage, EvidenceType, TargetBinding

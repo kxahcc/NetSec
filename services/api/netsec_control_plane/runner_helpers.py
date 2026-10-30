@@ -2735,6 +2735,54 @@ def _direct_model_tools(
     for row in mcp_rows[4:]:
         _append(row)
     return mcp_tools_to_deepseek_tools(result)
+
+
+def _enforce_stage1_prioritisation_step(
+    normalized: dict[str, Any],
+    *,
+    successful_tool_ids: set[str],
+    worker_kind: str,
+) -> dict[str, Any]:
+    """Require the mapping agent to record its own target priority."""
+
+    if (
+        worker_kind not in {"web_surface", "technology_waf"}
+        or str(normalized.get("status") or "") != "completed"
+        or "stage1_prioritisation" in successful_tool_ids
+    ):
+        return normalized
+    failure = (
+        normalized.get("failure_attribution")
+        if isinstance(normalized.get("failure_attribution"), dict)
+        else {}
+    )
+    normalized["status"] = "deferred"
+    normalized["summary"] = (
+        "Stage 1 mapped the surface but did not record the model's own target priority."
+    )
+    normalized["next_action"] = "call_stage1_prioritisation_with_mapped_items"
+    normalized["failure_attribution"] = {
+        **failure,
+        "category": failure.get("category") or "structured_output_invalid",
+        "blockers": list(
+            dict.fromkeys(
+                (
+                    *(_strings(failure.get("blockers"))),
+                    "stage1_prioritisation_missing",
+                )
+            )
+        ),
+    }
+    normalized["repair_actions"] = list(
+        dict.fromkeys(
+            (
+                *(_strings(normalized.get("repair_actions"))),
+                "call_stage1_prioritisation_with_mapped_items",
+            )
+        )
+    )
+    normalized["blocker"] = normalized.get("blocker") or "stage1_prioritisation_missing"
+    return normalized
 def _direct_tool_names(
     *,
     envelope: dict[str, Any],
