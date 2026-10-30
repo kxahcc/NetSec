@@ -132,6 +132,26 @@ def test_priority_retry_allows_the_required_tool_and_names_its_shape() -> None:
     assert "stage1_prioritisation" in plan["correction"]
 
 
+def test_priority_correction_is_not_hidden_by_source_attribution() -> None:
+    normalized, messages = _judge_turn_using("knowledge_search")
+    normalized["failure_attribution"] = {
+        "category": "structured_output_invalid",
+        "blockers": ["stage1_prioritisation_missing"],
+    }
+    normalized = _note_source_attribution_missing(normalized, ("knowledge_search",))
+    plan = _contract_retry_plan(
+        normalized,
+        {},
+        envelope={"response_language": "en-US", "worker_kind": "web_surface"},
+        turn_index=1,
+        config=_Config(),
+    )
+
+    assert plan is not None
+    assert "source_usage" in plan["correction"]
+    assert "stage1_prioritisation" in plan["correction"]
+
+
 def test_channel_coverage_progress_includes_the_missing_channel_set() -> None:
     normalized = {
         "status": "deferred",
