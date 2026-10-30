@@ -5035,7 +5035,15 @@ class _TaskToolRuntime(
             if isinstance(type_errors, list) and type_errors:
                 problems.append("; ".join(str(item) for item in type_errors))
             if problems:
-                return "tool_arguments_invalid (" + "; ".join(problems) + ")"
+                required = payload.get("required")
+                properties = payload.get("properties")
+                contract: list[str] = []
+                if isinstance(required, list) and required:
+                    contract.append("required top-level: " + ", ".join(str(item) for item in required))
+                if isinstance(properties, list) and properties:
+                    contract.append("accepted top-level: " + ", ".join(str(item) for item in properties))
+                suffix = ("; " + "; ".join(contract)) if contract else ""
+                return "tool_arguments_invalid (" + "; ".join(problems) + suffix + ")"
         return str(
             payload.get("correction")
             or payload.get("error")

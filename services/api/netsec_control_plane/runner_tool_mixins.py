@@ -112,13 +112,20 @@ class _Stage1PrioritisationToolMixin:
                 for row in rejected[:5]
                 if isinstance(row, dict)
             )
+            item_contract = (
+                "每条 item 必须使用 unit、priority、reason、evidence_refs；"
+                "validation 使用 tools、gate、rationale。"
+            )
             return self._synthetic_result(
                 tool_id="stage1_prioritisation",
                 status="partial" if accepted else "invalid_arguments",
                 summary=_localized(
                     self.envelope,
-                    f"记录了 {accepted} 条优先级，{len(rejected)} 条被拒：{detail}",
-                    f"recorded {accepted} priorit(ies); {len(rejected)} refused: {detail}",
+                    f"记录了 {accepted} 条优先级，{len(rejected)} 条被拒：{detail}。{item_contract}",
+                    "recorded "
+                    f"{accepted} priorit(ies); {len(rejected)} refused: {detail}. "
+                    "Each item must use unit, priority, reason and evidence_refs; "
+                    "validation must use tools, gate and rationale.",
                 ),
                 stdout={"accepted": accepted, "rejected": rejected},
                 stderr="",

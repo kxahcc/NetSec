@@ -69,6 +69,8 @@ def test_the_nested_path_dispatches_the_id_based_tools() -> None:
     )
     assert malformed.output.status == "invalid_arguments"
     assert "items" in malformed.output.summary
+    assert "required top-level: reason, items" in malformed.output.summary
+    assert "accepted top-level:" in malformed.output.summary
     assert "adapter" not in malformed.output.summary
 
     runtime._call_tool_runtime(

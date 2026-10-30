@@ -3499,7 +3499,13 @@ def _task_specs_for_graph_node(
                         "Then record your own priority for what you found with stage1_prioritisation: for each unit "
                         "worth testing, say high/medium/low, why, which evidence ids support that, and how you would "
                         "validate it. The console publishes your priority as the model decision; if you do not record "
-                        "one, it can only publish the platform's rule ordering and will label it as such."
+                        "one, it can only publish the platform's rule ordering and will label it as such. "
+                        "Use exactly this top-level shape: "
+                        '{"reason":"why this prioritisation turn is useful","items":['
+                        '{"unit":"asset id, finding id or URL","priority":"high|medium|low",'
+                        '"reason":"operator-readable reason","evidence_refs":["evidence_id"],'
+                        '"validation":{"tools":["tool_id"],"gate":"safe_validation","rationale":"how to validate"}}'
+                        "]}. Do not use units/why/evidence_ids/how_to_validate as field names."
                         f"{omitted_note}"
                     ),
                     target_asset_ids=llm_web_target_ids,
