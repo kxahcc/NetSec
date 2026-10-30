@@ -66,11 +66,39 @@ def compare_spec_to_compiled(spec: AgentGraphSpec, compiled: Any) -> tuple[str, 
     from .graph_semantics import graph_router_for  # noqa: PLC0415 - graph_semantics imports this module
 
     if graph_router_for(spec) is None:
-        # This graph is compiled *from its condition names*: each one is looked up in the
-        # compiler's route table, so a renamed condition is a different branch and the
-        # names have to match.
-        if spec_conditional != compiled_conditional:
-            issues.append(f"conditional edge mismatch: spec-only={sorted(spec_conditional - compiled_conditional)} compiled-only={sorted(compiled_conditional - spec_conditional)}")
+        # This graph is compiled from its condition names.  Compare the concrete
+        # source->target transitions first: LangGraph may collapse several
+        # condition labels that share one target into a single rendered edge.
+        # Single-condition transitions still compare their condition name exactly.
+        spec_transitions = {(source, target) for source, target, _ in spec_conditional}
+        compiled_transitions = {(source, target) for source, target, _ in compiled_conditional}
+        if spec_transitions != compiled_transitions:
+            issues.append(
+                "conditional transition mismatch: spec-only="
+                f"{sorted(spec_transitions - compiled_transitions)} "
+                "compiled-only="
+                f"{sorted(compiled_transitions - spec_transitions)}"
+            )
+        spec_conditions: dict[tuple[str, str], set[str]] = {}
+        for source, target, condition in spec_conditional:
+            spec_conditions.setdefault((source, target), set()).add(condition)
+        compiled_conditions: dict[tuple[str, str], set[str]] = {}
+        for source, target, condition in compiled_conditional:
+            compiled_conditions.setdefault((source, target), set()).add(condition)
+        for transition in sorted(spec_transitions & compiled_transitions):
+            expected = spec_conditions.get(transition, set())
+            observed = compiled_conditions.get(transition, set())
+            if len(expected) == 1 and observed and observed != expected:
+                issues.append(
+                    f"conditional edge mismatch at {transition!r}: "
+                    f"spec={sorted(expected)} compiled={sorted(observed)}"
+                )
+            elif len(expected) > 1 and observed and not observed.issubset(expected):
+                issues.append(
+                    f"conditional edge mismatch at {transition!r}: "
+                    f"compiled labels {sorted(observed)} are not a subset of "
+                    f"spec labels {sorted(expected)}"
+                )
         return tuple(issues)
 
     # A router-driven graph the compiler reaches through one route function.  LangGraph

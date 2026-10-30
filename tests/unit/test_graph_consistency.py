@@ -361,6 +361,12 @@ def test_l3_route_requires_l3_candidate_refs_not_cumulative_evidence():
     assert _route_after_l3({"evidence_refs": ["ev:web-access"]}) == "no_l3_candidate_or_repair_needed"
     assert _route_after_l3({"l3_candidate_refs": ["l3:1"]}) == "l3_candidate_ready"
     assert _route_after_l3({"l3_candidate_refs": ["l3:1"], "evidence_refs": ["ev:web-access"]}) == "l3_candidate_ready"
+    assert _route_after_l3(
+        {
+            "l3_candidate_refs": ["l3:1"],
+            "metadata": {"requires_poc_strategy": False},
+        }
+    ) == "l3_deep_proof_not_required"
 
 
 def test_l1_and_l5_do_not_use_unconditional_pass_through_edges():
@@ -373,6 +379,12 @@ def test_l1_and_l5_do_not_use_unconditional_pass_through_edges():
     assert _route_after_l5({"l5_impact_refs": ["l5:1"]}) == "l5_terminal"
     assert _route_after_l5({"status": "waiting_worker"}) == "waiting_for_host_state"
     assert _route_after_poc({"poc_strategy_refs": ["poc:1"]}) == "poc_strategy_ready"
+    assert _route_after_poc(
+        {
+            "poc_strategy_refs": ["poc:1"],
+            "metadata": {"requires_command_primitive": False},
+        }
+    ) == "poc_evidence_only_terminal"
     assert _route_after_poc({}) == "poc_strategy_missing"
     assert _route_after_poc({"status": "deferred"}) == "waiting_for_host_state"
 
@@ -480,6 +492,10 @@ def test_host_graph_metadata_projects_only_routing_facts():
             "requires_web_channel_review": True,
             "resume_prepared": False,
             "approved_gate_consumed": True,
+            "requires_poc_strategy": False,
+            "requires_command_primitive": False,
+            "requires_l4": False,
+            "requires_l5": False,
             "context_cache_key": "should-not-enter-graph-state",
             "agent_context": {"huge": "payload"},
         }
@@ -487,6 +503,10 @@ def test_host_graph_metadata_projects_only_routing_facts():
         "requires_web_channel_review": True,
         "resume_prepared": False,
         "approved_gate_consumed": True,
+        "requires_poc_strategy": False,
+        "requires_command_primitive": False,
+        "requires_l4": False,
+        "requires_l5": False,
     }
 
 

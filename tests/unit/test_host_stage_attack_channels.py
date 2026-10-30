@@ -189,6 +189,10 @@ def test_host_stage_attack_channels_carry_the_asm_hypothesis_contract() -> None:
     assert channel["proof_lane_id"] == "web.sqli"
     assert "differential" in channel["required_evidence_shapes"]
     assert "send_bounded_probe" in channel["proof_steps"]
+    assert channel["requires_poc_strategy"] is True
+    assert channel["requires_command_primitive"] is False
+    assert channel["requires_l4"] is False
+    assert channel["requires_l5"] is False
 
 
 def test_context_hypotheses_do_not_invent_attack_channels() -> None:

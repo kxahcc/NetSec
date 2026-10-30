@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 from netsec_control_plane.proof_lanes import (  # noqa: E402
     proof_lane_for_class,
     proof_lane_plan,
+    proof_lane_requirements,
 )
 
 
@@ -61,3 +62,27 @@ def test_lane_contracts_are_target_independent() -> None:
     ).read_text(encoding="utf-8")
     assert "DVWA" not in source
     assert "127.0.0.1" not in source
+
+
+def test_info_exposure_does_not_force_deeper_proof_stages() -> None:
+    requirements = proof_lane_requirements(
+        ({"category": "security_misconfiguration"}, {"category": "auth"})
+    )
+
+    assert requirements["active_proof_lane_ids"] == [
+        "web.auth",
+        "web.info_exposure",
+    ]
+    assert requirements["requires_poc_strategy"] is False
+    assert requirements["requires_command_primitive"] is False
+    assert requirements["requires_l4"] is False
+    assert requirements["requires_l5"] is False
+
+
+def test_command_injection_requests_the_full_proof_chain() -> None:
+    requirements = proof_lane_requirements(({"category": "command_injection"},))
+
+    assert requirements["requires_poc_strategy"] is True
+    assert requirements["requires_command_primitive"] is True
+    assert requirements["requires_l4"] is True
+    assert requirements["requires_l5"] is True

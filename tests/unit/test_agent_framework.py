@@ -1315,6 +1315,7 @@ def _prepare_host_stage_fixture(
     service: str = "https",
     port: int = 443,
     risk_mode: str = "manual_review",
+    candidate_finding: CandidateFinding | None = None,
 ) -> tuple[str, str]:
     engagement = store.create_engagement(EngagementCreateRequest(engagement_id=engagement_id, root_domains=("example.test",)))
     ingestion = store.ingest_discovered_assets(
@@ -1364,7 +1365,9 @@ def _prepare_host_stage_fixture(
             ),
         ),
         candidate_findings=(
-            CandidateFinding(
+            candidate_finding
+            if candidate_finding is not None
+            else CandidateFinding(
                 finding_id=f"finding-{engagement_id}-admin-1",
                 title="Admin interface candidate",
                 category="admin_interface",
@@ -1458,6 +1461,10 @@ def test_host_stage_framework_state_consumes_asm_hypotheses() -> None:
         str(item.get("hypothesis_id") or "").startswith("asm-hyp-finding-")
         for item in state["attack_channels"]
     )
+    assert state["metadata"]["requires_poc_strategy"] is False
+    assert state["metadata"]["requires_command_primitive"] is False
+    assert state["metadata"]["requires_l4"] is False
+    assert state["metadata"]["requires_l5"] is False
 
 
 def _approve_host_runtime_start_gate(
@@ -2066,12 +2073,26 @@ def test_host_stage_routes_command_l4_l5_repair_actions() -> None:
     assert _route_after_command_primitive(
         {"risk_mode": "safe_mode", "command_primitive_refs": ["command_primitive:verified"]}
     ) == "command_primitive_missing_or_l4_disabled"
+    assert _route_after_command_primitive(
+        {
+            "risk_mode": "manual_review",
+            "command_primitive_refs": ["command_primitive:verified"],
+            "metadata": {"requires_l4": False},
+        }
+    ) == "command_primitive_evidence_only_terminal"
     assert _route_after_l4(
         {"risk_mode": "open_mode", "l4_control_refs": ["l4_control:verified"]}
     ) == "l4_verified_and_l5_enabled"
     assert _route_after_l4(
         {"risk_mode": "manual_review", "l4_control_refs": ["l4_control:verified"]}
     ) == "l4_verified_and_l5_enabled"
+    assert _route_after_l4(
+        {
+            "risk_mode": "open_mode",
+            "l4_control_refs": ["l4_control:verified"],
+            "metadata": {"requires_l5": False},
+        }
+    ) == "l4_evidence_only_terminal"
     # Advisory repair notes alone must not loop the run back into repair;
     # only unresolved blockers or judge-authored attribution send it back.
     assert _route_after_host_evidence({"repair_actions": ["repair_command_primitive"]}) == "evidence_accepted_or_blocked"
@@ -4627,11 +4648,27 @@ def test_host_l4_action_request_approval_releases_worker_owned_l4_node(
                 host="127.0.0.1",
                 port=8000,
                 langgraph_checkpoint_uri=f"sqlite:///{tmp_path / 'host-l4-gate-resume.sqlite3'}",
+                # This test exercises durable gate release explicitly; projection
+                # continuation has its own serialized driver tests.
+                agent_worker_execution_mode="execution",
             ),
         )
     )
     engagement_id = "eng-host-l4-gate-resume-1"
-    _, run_id = _prepare_host_stage_fixture(client, store, engagement_id=engagement_id)
+    _, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id=engagement_id,
+        candidate_finding=CandidateFinding(
+            finding_id="finding-host-l4-gate-command-injection",
+            title="Command injection candidate",
+            category="command_injection",
+            channel_type="query_param",
+            url="https://admin.example.test/exec",
+            param="cmd",
+            method="GET",
+        ),
+    )
 
     if not detect_agent_framework_stack().ready:
         pytest.skip("LangGraph stack is required for durable Host gate resume coverage")
@@ -4745,6 +4782,10 @@ def test_host_l4_action_request_approval_releases_worker_owned_l4_node(
             "summary": "Recorded L4 control evidence was accepted.",
         },
     )
+
+    core_status = client.app.state.runtime.execution_core_registry.status(run_id)
+    assert core_status is not None
+    assert core_status["active"] is False
 
     continued = client.post(
         f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework:run",

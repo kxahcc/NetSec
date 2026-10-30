@@ -22,6 +22,10 @@ class ProofLane:
     candidate_tools: tuple[str, ...]
     evidence_shapes: tuple[str, ...]
     proof_steps: tuple[str, ...]
+    requires_poc_strategy: bool = False
+    requires_command_primitive: bool = False
+    requires_l4: bool = False
+    requires_l5: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -30,6 +34,10 @@ class ProofLane:
             "candidate_tools": list(self.candidate_tools),
             "evidence_shapes": list(self.evidence_shapes),
             "proof_steps": list(self.proof_steps),
+            "requires_poc_strategy": self.requires_poc_strategy,
+            "requires_command_primitive": self.requires_command_primitive,
+            "requires_l4": self.requires_l4,
+            "requires_l5": self.requires_l5,
         }
 
 
@@ -45,6 +53,7 @@ _LANES: tuple[ProofLane, ...] = (
             "bind_response_delta",
             "readback_effect",
         ),
+        requires_poc_strategy=True,
     ),
     ProofLane(
         lane_id="web.xss",
@@ -68,6 +77,10 @@ _LANES: tuple[ProofLane, ...] = (
             "readback_or_callback",
             "bind_command_effect",
         ),
+        requires_poc_strategy=True,
+        requires_command_primitive=True,
+        requires_l4=True,
+        requires_l5=True,
     ),
     ProofLane(
         lane_id="web.path_traversal",
@@ -90,6 +103,7 @@ _LANES: tuple[ProofLane, ...] = (
             "access_uploaded_artifact",
             "prove_content_or_execution",
         ),
+        requires_poc_strategy=True,
     ),
     ProofLane(
         lane_id="web.auth",
@@ -193,6 +207,8 @@ _LANES: tuple[ProofLane, ...] = (
             "match_safe_template_or_probe",
             "verify_target_response",
         ),
+        requires_poc_strategy=True,
+        requires_command_primitive=True,
     ),
     ProofLane(
         lane_id="host.subdomain_takeover",
@@ -259,3 +275,20 @@ def proof_lane_plan(
         if channel_id and channel_id not in row["channel_ids"]:
             row["channel_ids"].append(channel_id)
     return tuple(rows.values())
+
+
+def proof_lane_requirements(channels: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """Project the maximum proof depth required by the active channels' lanes."""
+
+    lanes = {
+        proof_lane_for_class(channel.get("category"))
+        for channel in channels
+        if isinstance(channel, Mapping)
+    }
+    return {
+        "active_proof_lane_ids": sorted(lane.lane_id for lane in lanes),
+        "requires_poc_strategy": any(lane.requires_poc_strategy for lane in lanes),
+        "requires_command_primitive": any(lane.requires_command_primitive for lane in lanes),
+        "requires_l4": any(lane.requires_l4 for lane in lanes),
+        "requires_l5": any(lane.requires_l5 for lane in lanes),
+    }

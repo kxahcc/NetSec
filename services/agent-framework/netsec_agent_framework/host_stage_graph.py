@@ -167,6 +167,10 @@ _HOST_GRAPH_METADATA_KEYS = frozenset({
     "requires_web_channel_review",
     "resume_prepared",
     "approved_gate_consumed",
+    "requires_poc_strategy",
+    "requires_command_primitive",
+    "requires_l4",
+    "requires_l5",
 })
 
 
@@ -620,14 +624,18 @@ def _host_edges() -> tuple[AgentGraphEdge, ...]:
         AgentGraphEdge(source="l2_hypothesis_generation", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="l2_repair_needed"),
         AgentGraphEdge(source="l2_hypothesis_generation", target="host_report_recovery", framework_target="langgraph_conditional_edge", condition="blocked_no_hypotheses"),
         AgentGraphEdge(source="l3_safe_validation", target="poc_strategy_selection", framework_target="langgraph_conditional_edge", condition="l3_candidate_ready"),
+        AgentGraphEdge(source="l3_safe_validation", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="l3_deep_proof_not_required"),
         AgentGraphEdge(source="l3_safe_validation", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="no_l3_candidate_or_repair_needed"),
         AgentGraphEdge(source="poc_strategy_selection", target="host_high_risk_gate", framework_target="langgraph_conditional_edge", condition="poc_strategy_ready"),
+        AgentGraphEdge(source="poc_strategy_selection", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="poc_evidence_only_terminal"),
         AgentGraphEdge(source="poc_strategy_selection", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="poc_strategy_missing"),
         AgentGraphEdge(source="host_high_risk_gate", target="command_primitive_verification", framework_target="langgraph_conditional_edge", condition="operator_approved"),
         AgentGraphEdge(source="host_high_risk_gate", target="host_report_recovery", framework_target="langgraph_conditional_edge", condition="operator_rejected_or_paused"),
         AgentGraphEdge(source="command_primitive_verification", target="l4_control_validation", framework_target="langgraph_conditional_edge", condition="command_primitive_verified_and_l4_enabled"),
+        AgentGraphEdge(source="command_primitive_verification", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="command_primitive_evidence_only_terminal"),
         AgentGraphEdge(source="command_primitive_verification", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="command_primitive_missing_or_l4_disabled"),
         AgentGraphEdge(source="l4_control_validation", target="l5_impact_validation", framework_target="langgraph_conditional_edge", condition="l4_verified_and_l5_enabled"),
+        AgentGraphEdge(source="l4_control_validation", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="l4_evidence_only_terminal"),
         AgentGraphEdge(source="l4_control_validation", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="l4_missing_or_l5_disabled"),
         AgentGraphEdge(source="l5_impact_validation", target="host_evidence_judge", framework_target="langgraph_conditional_edge", condition="l5_terminal"),
         AgentGraphEdge(source="host_evidence_judge", target="web_attack_channel_review", framework_target="langgraph_conditional_edge", condition="repair_web_review"),
@@ -850,6 +858,12 @@ def _route_after_l2(state: HostPentestLangGraphState) -> str:
     return "hypotheses_ready" if state.get("hypothesis_refs") else "blocked_no_hypotheses"
 
 
+def _proof_lane_flag(state: HostPentestLangGraphState, key: str, *, default: bool = True) -> bool:
+    metadata = state.get("metadata") if isinstance(state.get("metadata"), dict) else {}
+    value = metadata.get(key, state.get(key, default))
+    return default if value is None else bool(value)
+
+
 def _route_after_l3(state: HostPentestLangGraphState) -> str:
     waiting = _waiting_route(state)
     if waiting:
@@ -857,14 +871,22 @@ def _route_after_l3(state: HostPentestLangGraphState) -> str:
     # L3 completion is scoped to this node's output refs. ``evidence_refs`` is
     # cumulative and may already be non-empty from web_access_validation, so it
     # must not be used as the L3 proof gate.
-    return "l3_candidate_ready" if state.get("l3_candidate_refs") else "no_l3_candidate_or_repair_needed"
+    if not state.get("l3_candidate_refs"):
+        return "no_l3_candidate_or_repair_needed"
+    if not _proof_lane_flag(state, "requires_poc_strategy"):
+        return "l3_deep_proof_not_required"
+    return "l3_candidate_ready"
 
 
 def _route_after_poc(state: HostPentestLangGraphState) -> str:
     waiting = _waiting_route(state)
     if waiting:
         return waiting
-    return "poc_strategy_ready" if state.get("poc_strategy_refs") else "poc_strategy_missing"
+    if not state.get("poc_strategy_refs"):
+        return "poc_strategy_missing"
+    if not _proof_lane_flag(state, "requires_command_primitive"):
+        return "poc_evidence_only_terminal"
+    return "poc_strategy_ready"
 
 
 def _route_after_high_risk_gate(state: HostPentestLangGraphState) -> str:
@@ -889,7 +911,11 @@ def _route_after_command_primitive(state: HostPentestLangGraphState) -> str:
     if waiting:
         return waiting
     risk_mode = str(state.get("risk_mode") or "")
-    return "command_primitive_verified_and_l4_enabled" if (state.get("command_primitive_refs") and risk_mode in {"manual_review", "open_mode"}) else "command_primitive_missing_or_l4_disabled"
+    if not state.get("command_primitive_refs") or risk_mode not in {"manual_review", "open_mode"}:
+        return "command_primitive_missing_or_l4_disabled"
+    if not _proof_lane_flag(state, "requires_l4"):
+        return "command_primitive_evidence_only_terminal"
+    return "command_primitive_verified_and_l4_enabled"
 
 
 def _route_after_l4(state: HostPentestLangGraphState) -> str:
@@ -897,7 +923,11 @@ def _route_after_l4(state: HostPentestLangGraphState) -> str:
     if waiting:
         return waiting
     risk_mode = str(state.get("risk_mode") or "")
-    return "l4_verified_and_l5_enabled" if (state.get("l4_control_refs") and risk_mode in {"manual_review", "open_mode"}) else "l4_missing_or_l5_disabled"
+    if not state.get("l4_control_refs") or risk_mode not in {"manual_review", "open_mode"}:
+        return "l4_missing_or_l5_disabled"
+    if not _proof_lane_flag(state, "requires_l5"):
+        return "l4_evidence_only_terminal"
+    return "l4_verified_and_l5_enabled"
 
 
 def _route_after_l5(state: HostPentestLangGraphState) -> str:

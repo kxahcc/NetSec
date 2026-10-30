@@ -353,6 +353,7 @@ from .gate_policy import (
     decide_host_high_risk_gate,
 )
 from .subagent_parallel import FANOUT_VALIDATION_NODES, SubagentFanoutPolicy
+from .proof_lanes import proof_lane_requirements
 from .cve_intel import (
     CveIntelStore,
 )
@@ -9617,6 +9618,8 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
         target_asset is not None
         and target_asset.asset_type in {AssetType.ROOT_DOMAIN, AssetType.SUBDOMAIN, AssetType.URL}
     )
+    attack_channels = _host_stage_attack_channels(host_run, events, store=active_store)
+    lane_requirements = proof_lane_requirements(attack_channels)
     state = HostPentestStageState(
         engagement_id=engagement_id,
         mission_id=host_mission,
@@ -9631,7 +9634,7 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
         status=status,
         risk_mode=host_run.handoff.risk_mode.value,
         autonomy_mode=_host_stage_autonomy_mode(host_run),
-        attack_channels=_host_stage_attack_channels(host_run, events, store=active_store),
+        attack_channels=attack_channels,
         service_finding_refs=service_finding_refs,
         hypothesis_refs=hypothesis_refs,
         work_order_refs=work_order_refs,
@@ -9733,6 +9736,7 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
                 _tool_result_envelope_summary(envelope) for envelope in tool_result_envelopes[:12]
             ],
             "host_stage_reopen_counts": dict(reopen_counts),
+            **lane_requirements,
         },
     )
     if (
@@ -20903,6 +20907,7 @@ def _run_host_stage_framework(
 
         return handler
 
+    execution_stream: Any = None
     try:
         compiled_graph = compile_host_pentest_langgraph(
             node_handlers={node.node_id: _handler(node.node_id) for node in graph.nodes},
@@ -20948,11 +20953,18 @@ def _run_host_stage_framework(
         #: Nodes whose worker was still live when the pass reached the terminal
         # node: the run stays open and the summary says why.
         terminal_pending_nodes: tuple[str, ...] = ()
-        for event in execution_core.stream(
+        execution_stream = execution_core.stream(
             graph_input,
             config=stream_config,
             stream_mode="updates",
-        ):
+        )
+
+        def _close_execution_stream() -> None:
+            close = getattr(execution_stream, "close", None)
+            if callable(close):
+                close()
+
+        for event in execution_stream:
             if not isinstance(event, dict) or not event:
                 continue
             node_id, patch = next(iter(event.items()))
@@ -21081,6 +21093,7 @@ def _run_host_stage_framework(
                     )
                 )
                 run_status = "interrupted"
+                _close_execution_stream()
                 break
             graph_state.update(patch or {})
             node = nodes_by_id.get(node_id)
@@ -21180,9 +21193,11 @@ def _run_host_stage_framework(
                 or execution.metadata.get("awaiting_fanout_subagents")
             ):
                 run_status = "waiting_worker"
+                _close_execution_stream()
                 break
             if execution is not None and execution.status in {"waiting_user", "blocked", "failed", "deferred"}:
                 run_status = "interrupted" if execution.status in {"waiting_user", "deferred"} else execution.status  # type: ignore[assignment]
+                _close_execution_stream()
                 break
             if node_id in graph.terminal_nodes:
                 # Reaching the terminal node is not the same as "the run is
@@ -21197,8 +21212,10 @@ def _run_host_stage_framework(
                 if pending_worker_nodes:
                     run_status = "waiting_worker"
                     terminal_pending_nodes = pending_worker_nodes
+                    _close_execution_stream()
                     break
                 run_status = "completed"
+                _close_execution_stream()
                 break
             if executed_count >= request.max_nodes:
                 # A bounded coordinator turn is normal in the durable
@@ -21206,8 +21223,13 @@ def _run_host_stage_framework(
                 # next graph-released runtime node will be claimed by the
                 # Agent Worker on the following tick.
                 run_status = "waiting_worker"
+                _close_execution_stream()
                 break
     except AgentFrameworkDependencyError as exc:
+        if execution_stream is not None:
+            close_stream = getattr(execution_stream, "close", None)
+            if callable(close_stream):
+                close_stream()
         event = emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_runtime.host_stage_run_blocked",
@@ -21238,6 +21260,10 @@ def _run_host_stage_framework(
             notes=(str(exc),),
         )
     except Exception as exc:  # pragma: no cover - defensive FastAPI boundary
+        if execution_stream is not None:
+            close_stream = getattr(execution_stream, "close", None)
+            if callable(close_stream):
+                close_stream()
         logger.exception("Host LangGraph execution failed")
         event = emit_control_plane_event(runtime.active_store,
             engagement_id,

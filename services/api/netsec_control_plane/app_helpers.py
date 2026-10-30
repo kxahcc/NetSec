@@ -8915,6 +8915,10 @@ def _host_stage_attack_channels(
         channel["required_evidence_shapes"] = list(lane.evidence_shapes)
         channel["proof_steps"] = list(lane.proof_steps)
         channel["proof_lane_candidate_tools"] = list(lane.candidate_tools)
+        channel["requires_poc_strategy"] = lane.requires_poc_strategy
+        channel["requires_command_primitive"] = lane.requires_command_primitive
+        channel["requires_l4"] = lane.requires_l4
+        channel["requires_l5"] = lane.requires_l5
     return tuple(channels)
 
 
