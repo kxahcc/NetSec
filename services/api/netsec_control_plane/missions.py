@@ -1380,6 +1380,8 @@ def _host_mission_status(host_run: Any, sessions: tuple[AgentRuntimeSession, ...
         return MissionStatus.COMPLETED
     if run_status == "failed":
         return MissionStatus.FAILED
+    if run_status == "budget_exhausted":
+        return MissionStatus.FAILED
     if run_status == "cancelled":
         return MissionStatus.CANCELLED
     if run_status == "paused":

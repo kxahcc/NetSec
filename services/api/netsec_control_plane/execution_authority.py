@@ -139,7 +139,8 @@ class TaskBoardExecutionAuthority:
             terminal_host_run_ids = frozenset(
                 record.run_id
                 for record in self.store.list_host_runs(engagement_id)
-                if record.status.value in {"succeeded", "failed", "cancelled"}
+                if record.status.value
+                in {"succeeded", "budget_exhausted", "failed", "cancelled"}
             )
             task, skipped_task_ids, reason = claimable_task_from_snapshot(
                 snapshot,

@@ -1554,7 +1554,7 @@ def _host_runs_all_terminal(host_runs: tuple[Any, ...]) -> bool:
     for run in host_runs:
         status = getattr(run, "status", None)
         value = status if isinstance(status, str) else str(getattr(status, "value", None) or "")
-        if value not in {"succeeded", "failed", "cancelled"}:
+        if value not in {"succeeded", "budget_exhausted", "failed", "cancelled"}:
             return False
     return True
 
@@ -2280,7 +2280,7 @@ def _derive_supervisor_root_status(host_runs: tuple[Any, ...]) -> str:
     """
     if not host_runs:
         return "running"
-    terminal_statuses = {"succeeded", "failed", "cancelled"}
+    terminal_statuses = {"succeeded", "budget_exhausted", "failed", "cancelled"}
     statuses: set[str] = set()
     for run in host_runs:
         status = getattr(run, "status", None)
@@ -2288,7 +2288,13 @@ def _derive_supervisor_root_status(host_runs: tuple[Any, ...]) -> str:
             statuses.add(status)
         else:
             statuses.add(str(getattr(status, "value", None) or ""))
-    return "completed" if statuses <= terminal_statuses else "running"
+    if not statuses <= terminal_statuses:
+        return "running"
+    if statuses.intersection({"failed", "budget_exhausted"}):
+        return "failed"
+    if "cancelled" in statuses:
+        return "cancelled"
+    return "completed"
 
 
 def _derived_tasks(

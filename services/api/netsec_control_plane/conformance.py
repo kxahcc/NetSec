@@ -82,7 +82,11 @@ def build_conformance_report(
     approved_assessed = stage2_ready_assets(approved_assets, assessment)
     host_run_count = len(host_runs)
     prepared_host_runs = tuple(run for run in host_runs if run.status.value == "prepared")
-    terminal_host_runs = tuple(run for run in host_runs if run.status.value in {"succeeded", "failed", "cancelled"})
+    terminal_host_runs = tuple(
+        run
+        for run in host_runs
+        if run.status.value in {"succeeded", "budget_exhausted", "failed", "cancelled"}
+    )
     event_types = tuple(event.event_type for event in events)
     sync_event_count = sum(1 for event in events if event.event_type.startswith("host_run.evidence_sync"))
 

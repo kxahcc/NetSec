@@ -168,8 +168,14 @@ def build_agent_conversation_summaries(
                 recorded_phase=conversation_phase,
             )
             settled = str(run_status).strip().lower()
-            if settled in {"succeeded", "cancelled", "failed"}:
-                conversation_status = "completed" if settled == "succeeded" else settled
+            if settled in {"succeeded", "budget_exhausted", "cancelled", "failed"}:
+                conversation_status = (
+                    "completed"
+                    if settled == "succeeded"
+                    else "failed"
+                    if settled == "budget_exhausted"
+                    else settled
+                )
         conversations.append(
             AgentConversationSummary(
                 conversation_id=session.session_id,

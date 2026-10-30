@@ -2833,7 +2833,7 @@ def _with_obligation_roles(
                         or getattr(run, "status", "")
                         or ""
                     )
-                    not in {"succeeded", "failed", "cancelled"}
+                    not in {"succeeded", "budget_exhausted", "failed", "cancelled"}
                 )
                 if active_runs:
                     return AgentGraphServiceResult(
@@ -5308,7 +5308,11 @@ def _derive_current_node_and_phase_raw(
     events: tuple[AgentEvent, ...],
 ) -> tuple[str, str]:
     if host_runs:
-        if evidence_refs and all(run.status.value in {"succeeded", "failed", "cancelled"} for run in host_runs):
+        if evidence_refs and all(
+            run.status.value
+            in {"succeeded", "budget_exhausted", "failed", "cancelled"}
+            for run in host_runs
+        ):
             return "evidence_judge", "evidence_judge"
         return "host_pentest", "host_pentest"
     if selected_target_ids:
@@ -5557,7 +5561,10 @@ def _metrics(
         "host_run_count": len(host_runs),
         "running_host_run_count": host_counts.get("running", 0),
         "prepared_host_run_count": host_counts.get("prepared", 0),
-        "terminal_host_run_count": sum(host_counts.get(status, 0) for status in ("succeeded", "failed", "cancelled")),
+        "terminal_host_run_count": sum(
+            host_counts.get(status, 0)
+            for status in ("succeeded", "budget_exhausted", "failed", "cancelled")
+        ),
         "evidence_ref_count": len(evidence_refs),
         "skill_ref_count": len(skill_refs),
         "knowledge_ref_count": len(knowledge_refs),

@@ -26,7 +26,8 @@ def test_supervisor_root_running_while_host_runs_active():
 
 def test_supervisor_root_completed_when_all_host_runs_terminal():
     assert _derive_supervisor_root_status((_run("succeeded"),)) == "completed"
-    assert _derive_supervisor_root_status((_run("failed"), _run("cancelled"))) == "completed"
+    assert _derive_supervisor_root_status((_run("failed"), _run("cancelled"))) == "failed"
+    assert _derive_supervisor_root_status((_run("budget_exhausted"),)) == "failed"
 
 
 def test_supervisor_root_accepts_enum_status_value():

@@ -902,7 +902,7 @@ class AgentWorkerDaemon:
             for record in records
             if isinstance(record, dict)
             and str(record.get("status") or "").lower()
-            in {"succeeded", "failed", "cancelled"}
+            in {"succeeded", "budget_exhausted", "failed", "cancelled"}
         }
 
     def _run_engagement_workers(

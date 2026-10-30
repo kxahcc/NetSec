@@ -11305,7 +11305,7 @@ def _sync_host_stage_run_agent_after_graph(
         host_record = None
     if host_record is not None and str(
         getattr(host_record.status, "value", host_record.status) or ""
-    ) in {"succeeded", "failed", "cancelled"}:
+    ) in {"succeeded", "budget_exhausted", "failed", "cancelled"}:
         # A terminal Host run owns the task lifecycle.  A lightweight pre-claim
         # sync arriving after cancellation must not re-arm its run agent.
         return None
@@ -14316,7 +14316,14 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
         host_runs = runtime.active_store.list_host_runs(engagement_id)
         if not any(
             str(run.status or "").lower()
-            in {"completed", "succeeded", "failed", "cancelled", "paused"}
+            in {
+                "completed",
+                "succeeded",
+                "budget_exhausted",
+                "failed",
+                "cancelled",
+                "paused",
+            }
             for run in host_runs
         ):
             return
@@ -14550,7 +14557,8 @@ def _maybe_auto_report_drafts(engagement_id: str, actor_id: str = "system", *, r
                     if run.run_id in run_ids
                 )
                 terminal = bool(mission_runs) and all(
-                    str(getattr(run.status, "value", run.status)) in {"succeeded", "failed", "cancelled"}
+                    str(getattr(run.status, "value", run.status))
+                    in {"succeeded", "budget_exhausted", "failed", "cancelled"}
                     for run in mission_runs
                 )
             if not terminal:
@@ -22971,7 +22979,12 @@ def _decide_action_request(
                     selected_engagement_id,
                     selected.host_run_id,
                 )
-                if current_host_record.status.value not in {"succeeded", "failed", "cancelled"}:
+                if current_host_record.status.value not in {
+                    "succeeded",
+                    "budget_exhausted",
+                    "failed",
+                    "cancelled",
+                }:
                     current_host_record = runtime.active_host_scheduler.cancel_host_run(
                         selected_engagement_id,
                         selected.host_run_id,

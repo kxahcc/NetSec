@@ -2570,7 +2570,13 @@ def _report_partial_state(
     runs = tuple(host_runs or ())
     for run in runs:
         status = str(getattr(getattr(run, "status", ""), "value", getattr(run, "status", "")) or "").lower()
-        if status in {"completed", "succeeded", "failed", "cancelled"}:
+        if status in {
+            "completed",
+            "succeeded",
+            "budget_exhausted",
+            "failed",
+            "cancelled",
+        }:
             continue
         run_id = str(getattr(run, "run_id", "") or "")
         if status == "paused":

@@ -257,7 +257,11 @@ def build_readiness_summary(
     missing_core_tools = tuple(tool for tool in ("pd-httpx", "nmap") if tool in missing_tools)
     syncs = collect_host_run_evidence_sync_records(events)
     synced_run_ids = {sync.run_id for sync in syncs}
-    completed_runs = tuple(run for run in host_runs if run.status.value in {"succeeded", "failed", "cancelled"})
+    completed_runs = tuple(
+        run
+        for run in host_runs
+        if run.status.value in {"succeeded", "budget_exhausted", "failed", "cancelled"}
+    )
     completed_unsynced_runs = tuple(run for run in completed_runs if run.run_id not in synced_run_ids)
     prepared_runs = tuple(run for run in host_runs if run.status.value == "prepared")
     running_runs = tuple(run for run in host_runs if run.status.value == "running")

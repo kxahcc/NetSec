@@ -10281,7 +10281,12 @@ def _host_stage_phase(
     latest = recovery.flow.latest_phase or recovery.session_index.latest_phase
     if latest:
         return str(latest)
-    if host_run.status.value in {"succeeded", "failed", "cancelled"}:
+    if host_run.status.value in {
+        "succeeded",
+        "budget_exhausted",
+        "failed",
+        "cancelled",
+    }:
         return "host_report_recovery"
     if l5_refs:
         return "l5_impact_validation"
@@ -10309,6 +10314,7 @@ def _host_stage_status(
         "prepared": "waiting_user",
         "queued": "waiting_user",
         "succeeded": "completed",
+        "budget_exhausted": "blocked",
         "failed": "blocked",
         "cancelled": "blocked",
     }
@@ -10328,6 +10334,8 @@ def _host_stage_blockers(
         blockers.append("host_runtime_failed")
     if host_run.status.value == "cancelled":
         blockers.append("host_runtime_cancelled")
+    if host_run.status.value == "budget_exhausted":
+        blockers.append("host_runtime_budget_exhausted")
     if recovery.snapshot_check and not recovery.snapshot_check.ok and host_run.execution_requested:
         blockers.append(f"snapshot_check_failed:{recovery.snapshot_check.reason or 'unknown'}")
     for event in host_events:
@@ -10384,7 +10392,7 @@ def _latest_pending_host_action_request(
             for item in candidates
             if str(item[1].get("gate_type") or "") in {"resume_or_fork", "host_checkpoint_resume"}
         )
-    elif host_run.status.value == "succeeded":
+    elif host_run.status.value in {"succeeded", "budget_exhausted"}:
         candidates = ()
     elif host_run.execution_requested:
         # The host_start ActionRequest is completed after the graph run returns
@@ -13298,7 +13306,7 @@ def _runtime_projection_has_required_host_tasks(
             getattr(getattr(host_run, "status", None), "value", getattr(host_run, "status", ""))
             or ""
         )
-        if status_value in {"succeeded", "failed", "cancelled"}:
+        if status_value in {"succeeded", "budget_exhausted", "failed", "cancelled"}:
             continue
         run_id = str(getattr(host_run, "run_id", "") or "")
         if not run_id:
@@ -13489,7 +13497,11 @@ def _build_flow_state(
     prepared_runs = tuple(run for run in host_runs if run.status.value == "prepared")
     running_runs = tuple(run for run in host_runs if run.status.value == "running")
     paused_runs = tuple(run for run in host_runs if run.status.value == "paused")
-    completed_runs = tuple(run for run in host_runs if run.status.value in {"succeeded", "failed", "cancelled"})
+    completed_runs = tuple(
+        run
+        for run in host_runs
+        if run.status.value in {"succeeded", "budget_exhausted", "failed", "cancelled"}
+    )
     succeeded_runs = tuple(run for run in host_runs if run.status.value == "succeeded")
     failed_runs = tuple(run for run in host_runs if run.status.value == "failed")
     cancelled_runs = tuple(run for run in host_runs if run.status.value == "cancelled")

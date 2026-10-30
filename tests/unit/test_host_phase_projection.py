@@ -42,6 +42,16 @@ def test_terminal_run_never_reports_an_in_flight_node() -> None:
     assert (phase, source) == ("host_report_recovery", "terminal_run")
 
 
+def test_budget_exhausted_run_is_terminal_for_phase_projection() -> None:
+    phase, source = project_host_run_phase(
+        run_status="budget_exhausted",
+        node_tasks=[_task("l3_safe_validation", "ready")],
+        recorded_phase="host_report_recovery",
+    )
+
+    assert (phase, source) == ("host_report_recovery", "terminal_run")
+
+
 def test_terminal_run_falls_back_to_the_last_completed_node() -> None:
     phase, source = project_host_run_phase(
         run_status="failed",
