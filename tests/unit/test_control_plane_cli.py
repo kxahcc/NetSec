@@ -43,6 +43,25 @@ def test_control_plane_cli_defaults_to_loopback(tmp_path, monkeypatch) -> None:
     assert settings.database_url.startswith("sqlite:///")
 
 
+def test_control_plane_cli_accepts_daemon_execution_mode(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv("NETSEC_V2_AGENT_WORKER_EXECUTION_MODE", raising=False)
+    parser = build_parser()
+    settings = settings_from_args(
+        parser.parse_args(
+            [
+                "--system-config-path",
+                str(tmp_path / "system.json"),
+                "--system-secret-path",
+                str(tmp_path / "system.env"),
+                "--agent-worker-execution-mode",
+                "projection",
+            ]
+        )
+    )
+
+    assert settings.agent_worker_execution_mode == "projection"
+
+
 def test_control_plane_cli_blocks_external_bind_without_auth() -> None:
     parser = build_parser()
     settings = settings_from_args(parser.parse_args(["--host", "0.0.0.0"]))

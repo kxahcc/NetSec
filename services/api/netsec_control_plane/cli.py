@@ -468,6 +468,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Product Agent worker lifecycle. Embedded is the single-node default; external is for a supervised daemon.",
     )
     parser.add_argument(
+        "--agent-worker-execution-mode",
+        choices=("execution", "projection"),
+        default=os.getenv("NETSEC_V2_AGENT_WORKER_EXECUTION_MODE", "execution"),
+        help=(
+            "Embedded daemon authority. Execution keeps the current worker handshake; "
+            "projection observes without claiming work or advancing graphs."
+        ),
+    )
+    parser.add_argument(
         "--agent-worker-poll-interval",
         type=float,
         default=float(os.getenv("NETSEC_V2_AGENT_WORKER_POLL_INTERVAL", "10")),
@@ -524,6 +533,7 @@ def settings_from_args(args: argparse.Namespace) -> ServerSettings:
         knowledge_graph=saved_system_config.knowledge_graph,
         knowledge_object_storage=saved_system_config.object_storage,
         agent_worker_mode=args.agent_worker_mode,
+        agent_worker_execution_mode=args.agent_worker_execution_mode,
         agent_worker_poll_interval_seconds=args.agent_worker_poll_interval,
         agent_worker_max_tasks_per_engagement=args.agent_worker_max_tasks,
         agent_worker_max_parallel_tasks_per_engagement=args.agent_worker_max_parallel,
