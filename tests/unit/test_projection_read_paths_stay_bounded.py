@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 import sys
 from typing import Any
@@ -17,6 +18,10 @@ from netsec_control_plane import (  # noqa: E402
     EngagementCreateRequest,
     InMemoryControlPlaneStore,
     create_app,
+)
+from netsec_control_plane.reporting import EngagementReportResponse  # noqa: E402
+from netsec_control_plane.route_reports import (  # noqa: E402
+    _with_report_currentness,
 )
 
 
@@ -92,6 +97,37 @@ def test_report_lifecycle_reads_only_report_events() -> None:
     assert response.json()["revisions"] == []
     assert store.full_event_reads == before
     assert store.event_type_reads == 1
+
+
+def test_persisted_report_currentness_does_not_rebuild_the_report() -> None:
+    store = CountingStore()
+    store.create_engagement(
+        EngagementCreateRequest(
+            engagement_id="eng-report-currentness-bounded",
+            root_domains=("example.test",),
+        )
+    )
+    report = EngagementReportResponse(
+        engagement_id="eng-report-currentness-bounded",
+        report_id="report-bounded:r1",
+        document_id="report-bounded",
+        revision=1,
+        lifecycle_status="draft",
+        generated_at=datetime.now(timezone.utc),
+        title="Bounded report",
+        executive_summary="",
+        safety_boundary=(),
+        source_sha256="a" * 64,
+        markdown_sha256="",
+        metrics={},
+        sections=(),
+        markdown="",
+    )
+
+    result = _with_report_currentness(store, report)
+
+    assert result.is_source_current is True
+    assert store.full_event_reads == 0
 
 
 def test_lightweight_conversation_catalog_hides_archived_primary() -> None:

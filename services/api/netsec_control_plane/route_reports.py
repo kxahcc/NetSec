@@ -20,6 +20,49 @@ from .reporting import (
 # NOTE: no names from the wildcard imports are used by this module.
 
 
+def _with_report_currentness(
+    active_store: Any,
+    report: EngagementReportResponse,
+) -> EngagementReportResponse:
+    """Read freshness from post-generation events, not a full report rebuild."""
+
+    read_after = getattr(active_store, "list_events_after_created_at", None)
+    currentness_events = (
+        read_after(
+            report.engagement_id,
+            created_at=report.generated_at,
+            limit=5000,
+        )
+        if callable(read_after)
+        else (
+            event
+            for event in active_store.list_events(report.engagement_id)
+            if event.created_at > report.generated_at
+        )
+    )
+    is_current = True
+    for event in currentness_events:
+        event_type = str(event.event_type or "")
+        if event_type.startswith(
+            ("report.", "agent_runtime.report_", "agent_runtime.host_report_")
+        ):
+            continue
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        metadata = (
+            payload.get("metadata")
+            if isinstance(payload.get("metadata"), dict)
+            else {}
+        )
+        if (
+            str(payload.get("worker_kind") or "") == "report_writer"
+            or str(metadata.get("worker_kind") or "") == "report_writer"
+        ):
+            continue
+        is_current = False
+        break
+    return report.model_copy(update={"is_source_current": is_current})
+
+
 
 
 def register_reports_routes(
@@ -104,16 +147,7 @@ def register_reports_routes(
     @app.get("/reports/{report_id}", response_model=EngagementReportResponse)
     def get_persisted_report(report_id: str) -> EngagementReportResponse:
         report = _report_snapshot_by_id(report_id, active_store=active_store)
-        live = (
-            current_mission_report(
-                report.mission_id,
-                conversation_id=report.conversation_id,
-                response_language=report.response_language,
-            )
-            if report.mission_id
-            else current_engagement_report(report.engagement_id, response_language=report.response_language)
-        )
-        return report.model_copy(update={"is_source_current": report.source_sha256 == live.source_sha256})
+        return _with_report_currentness(active_store, report)
     @app.post("/reports/{report_id}:submit", response_model=EngagementReportResponse)
     def submit_report_for_review(report_id: str, request: ReportReviewRequest) -> EngagementReportResponse:
         response = _transition_persisted_report(
