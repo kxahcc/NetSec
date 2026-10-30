@@ -4042,6 +4042,21 @@ def _report_snapshot_by_id(report_id: str, *, active_store) -> EngagementReportR
 
     scanned = 0
     events_seen = 0
+    read_by_types_globally = getattr(
+        active_store,
+        "list_events_by_types_globally",
+        None,
+    )
+    if callable(read_by_types_globally):
+        report_events = read_by_types_globally(tuple(REPORT_LIFECYCLE_EVENT_TYPES))
+        events_seen = len(report_events)
+        payload = lifecycle_report_payload(report_events, report_id)
+        if payload is not None:
+            return EngagementReportResponse.model_validate(readable_report_payload(payload))
+    # In-memory/custom stores without a global typed index still use the
+    # generic fallback. Production SQL stores take the typed branch above:
+    # scanning every engagement's full event ledger made one persisted report
+    # read take ~15 seconds with 100+ historical engagements.
     for engagement in active_store.list_engagements():
         scanned += 1
         events = active_store.list_events(engagement.engagement_id)

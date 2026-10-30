@@ -23,6 +23,7 @@ from netsec_control_plane.reporting import EngagementReportResponse  # noqa: E40
 from netsec_control_plane.route_reports import (  # noqa: E402
     _with_report_currentness,
 )
+from netsec_control_plane.app import _report_snapshot_by_id  # noqa: E402
 
 
 class CountingStore:
@@ -128,6 +129,56 @@ def test_persisted_report_currentness_does_not_rebuild_the_report() -> None:
 
     assert result.is_source_current is True
     assert store.full_event_reads == 0
+
+
+def test_persisted_report_lookup_uses_the_global_report_event_index() -> None:
+    store = CountingStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(
+            engagement_id="eng-report-lookup-bounded",
+            root_domains=("example.test",),
+        )
+    )
+    report_id = "reportdoc_bounded:r1"
+    store.append_event(
+        engagement.engagement_id,
+        event_type="report.draft_created",
+        actor="operator",
+        payload={
+            "lifecycle": {
+                "document_id": "reportdoc_bounded",
+                "report_id": report_id,
+                "engagement_id": engagement.engagement_id,
+                "revision": 1,
+                "status": "draft",
+            },
+            "report": {
+                "schema_version": "netsec.report/1",
+                "engagement_id": engagement.engagement_id,
+                "report_id": report_id,
+                "document_id": "reportdoc_bounded",
+                "revision": 1,
+                "lifecycle_status": "draft",
+                "title": "Bounded report",
+                "executive_summary": "",
+                "safety_boundary": [],
+                "source_sha256": "a" * 64,
+                "markdown_sha256": "",
+                "metrics": {},
+                "sections": [],
+                "markdown": "",
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+            },
+        },
+    )
+    before_full = store.full_event_reads
+    before_global = store.global_event_type_reads
+
+    snapshot = _report_snapshot_by_id(report_id, active_store=store)
+
+    assert snapshot.report_id == report_id
+    assert store.full_event_reads == before_full
+    assert store.global_event_type_reads == before_global + 1
 
 
 def test_lightweight_conversation_catalog_hides_archived_primary() -> None:
