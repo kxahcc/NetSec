@@ -152,6 +152,18 @@ def test_priority_correction_is_not_hidden_by_source_attribution() -> None:
     assert "stage1_prioritisation" in plan["correction"]
 
 
+def test_priority_repair_instruction_requires_the_tool_before_final() -> None:
+    from netsec_control_plane.runner_helpers import _contract_repair_tool_instruction
+
+    instruction = _contract_repair_tool_instruction(
+        {"contract_missing": "stage1_prioritisation_missing"}
+    )
+
+    assert "requires a tool action" in instruction
+    assert "stage1_prioritisation" in instruction
+    assert "Do not finalize" in instruction
+
+
 def test_channel_coverage_progress_includes_the_missing_channel_set() -> None:
     normalized = {
         "status": "deferred",

@@ -115,6 +115,7 @@ from .runner_helpers import (
     _classify_model_call_failure,
     _compact_context_plan,
     _compact_message_history_for_budget,
+    _contract_repair_tool_instruction,
     _contract_repair_tools_allowed,
     _model_facing_tool_result,
     _default_runner_id,
@@ -1891,10 +1892,11 @@ def _run_claimed_task_impl(
     repair_turns = 0
     if repair_only_claim:
         if _contract_repair_tools_allowed(task_metadata):
+            specific_tool_instruction = _contract_repair_tool_instruction(task_metadata)
             messages.append(
                 {
                     "role": "user",
-                    "content": (
+                    "content": specific_tool_instruction or (
                         "Contract repair mode: the previous final response was missing evidence-backed contract "
                         "fields. FIRST re-emit the contract from observations already recorded, generating the "
                         "required stable ids (e.g. command_primitive:<id>, l5_impact:<id>) and citing the "

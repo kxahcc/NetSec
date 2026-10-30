@@ -8805,6 +8805,25 @@ def _contract_repair_tools_allowed(task_metadata: dict[str, Any]) -> bool:
     return not bool(task_metadata.get("contract_repair_only"))
 
 
+def _contract_repair_tool_instruction(task_metadata: dict[str, Any]) -> str:
+    """A repair turn that is impossible without one specific tool call."""
+
+    contract_text = " ".join(
+        (
+            str(task_metadata.get("contract_missing") or ""),
+            str(task_metadata.get("contract_retry_correction") or ""),
+        )
+    )
+    if "stage1_prioritisation_missing" in contract_text:
+        return (
+            "Contract repair requires a tool action before the final response: call "
+            "stage1_prioritisation now with top-level reason and items. Every item must "
+            "include unit, priority, reason, and evidence_refs; validation uses tools, gate, "
+            "and rationale. Do not finalize until that call succeeds."
+        )
+    return ""
+
+
 def _bounded_stage1_turn_cap(worker_kind: str, default_cap: int) -> int:
     """Cap per-claim tool turns for stage-1/coordination worker kinds.
 
