@@ -56,6 +56,7 @@ def _with_report_currentness(
         if (
             str(payload.get("worker_kind") or "") == "report_writer"
             or str(metadata.get("worker_kind") or "") == "report_writer"
+            or str(payload.get("task_id") or "").startswith("task.report.writer.")
         ):
             continue
         is_current = False

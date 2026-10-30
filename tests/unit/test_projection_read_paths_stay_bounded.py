@@ -125,10 +125,31 @@ def test_persisted_report_currentness_does_not_rebuild_the_report() -> None:
         markdown="",
     )
 
+    store.append_event(
+        report.engagement_id,
+        event_type="agent_runtime.task_updated",
+        actor="report_writer",
+        payload={
+            "task_id": f"task.report.writer.{report.engagement_id}",
+            "update": {"status": "completed"},
+        },
+    )
+
     result = _with_report_currentness(store, report)
 
     assert result.is_source_current is True
     assert store.full_event_reads == 0
+
+    store.append_event(
+        report.engagement_id,
+        event_type="agent_runtime.tool_loop_turn_recorded",
+        actor="host_pentest",
+        payload={"task_id": "task.host.new-evidence"},
+    )
+
+    stale = _with_report_currentness(store, report)
+
+    assert stale.is_source_current is False
 
 
 def test_persisted_report_lookup_uses_the_global_report_event_index() -> None:

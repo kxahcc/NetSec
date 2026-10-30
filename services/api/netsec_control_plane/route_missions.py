@@ -135,7 +135,22 @@ def register_missions_routes(
                         )
                     )
                     for event in currentness_events:
-                        if str(event.event_type or "").startswith(("report.", "agent_runtime.report_")):
+                        event_type = str(event.event_type or "")
+                        if event_type.startswith(("report.", "agent_runtime.report_")):
+                            continue
+                        event_payload = event.payload if isinstance(event.payload, dict) else {}
+                        event_metadata = (
+                            event_payload.get("metadata")
+                            if isinstance(event_payload.get("metadata"), dict)
+                            else {}
+                        )
+                        if (
+                            str(event_payload.get("worker_kind") or "") == "report_writer"
+                            or str(event_metadata.get("worker_kind") or "") == "report_writer"
+                            or str(event_payload.get("task_id") or "").startswith(
+                                "task.report.writer."
+                            )
+                        ):
                             continue
                         is_current = False
                         break

@@ -433,6 +433,9 @@ def register_engagement_report_routes(
                         if (
                             str(event_payload.get("worker_kind") or "") == "report_writer"
                             or str(event_metadata.get("worker_kind") or "") == "report_writer"
+                            or str(event_payload.get("task_id") or "").startswith(
+                                "task.report.writer."
+                            )
                         ):
                             continue
                         is_current = False
