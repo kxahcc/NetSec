@@ -2771,6 +2771,20 @@ def _node_tool_discipline(task: dict[str, Any]) -> str:
             "This node's deliverable is the service contract. Reconfirm what the handoff "
             "lacks with the right bounded probe for the fact that is missing, then emit it."
         ),
+        "web_existence_validation": (
+            "For login/auth channels, obtain generic candidate credentials with "
+            "credential_candidate_query and establish the session with web_login_form. "
+            "Record credential_accepted_refs and authenticated_surface_refs from that session. "
+            "Use kali_bash_exec/curl only for request-pair evidence that a specialist tool cannot "
+            "express, or after the specialist failed with a named reason; never rely on a temporary "
+            "local cookie jar as the only cross-node session."
+        ),
+        "web_access_validation": (
+            "Reuse the recorded authenticated session (browser_session_list/web_login_form) before "
+            "probing protected modules. Enumerate every authenticated module and input surface, then "
+            "bind the class-specific work orders and validation evidence. Do not stop at the login "
+            "redirect or re-authenticate with a fresh ad-hoc cookie jar when a recorded session exists."
+        ),
         "l2_hypothesis_generation": (
             "This node's deliverable is hypotheses plus work orders, derived from existing "
             "observations, Knowledge and Skills. Re-enumeration belongs to the validation nodes."

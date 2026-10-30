@@ -2717,6 +2717,23 @@ def test_contract_retry_plan_requeues_structured_output_invalid() -> None:
     assert "automatically" in plan["summary"]
 
 
+def test_web_validation_nodes_prefer_the_recorded_auth_session() -> None:
+    from netsec_control_plane.runner_helpers import _node_tool_discipline
+
+    existence = _node_tool_discipline(
+        {"metadata": {"host_stage_node": "web_existence_validation"}}
+    )
+    access = _node_tool_discipline(
+        {"metadata": {"host_stage_node": "web_access_validation"}}
+    )
+
+    assert "credential_candidate_query" in existence
+    assert "web_login_form" in existence
+    assert "cookie jar" in existence
+    assert "browser_session_list" in access
+    assert "authenticated module" in access
+
+
 def test_contract_retry_plan_escalates_after_max_attempts_or_turn_budget() -> None:
     config = AgentWorkerRunnerConfig(
         control_plane_url="http://127.0.0.1",
