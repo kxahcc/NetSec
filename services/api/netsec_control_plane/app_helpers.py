@@ -75,6 +75,7 @@ from netsec_agent_framework.langchain_adapters import AgentFrameworkDependencyEr
 
 from netsec_skill_service import NetSecSkill, SkillRegistry, SkillStatus
 from .engagement_lifecycle import engagement_cancelled
+from .event_emitter import emit_control_plane_event
 from .evidence_diff import evidence_judgement_ref
 from .evidence_standard import EVIDENCE_SHAPE_VOCABULARY
 from .claim_registry import ref_token
@@ -2211,7 +2212,7 @@ def _record_web_surface_probe_assessment(
 
     existing = store.get_web_assessment(engagement_id)
     if not probe_run.dry_run and not assessed_asset_ids:
-        event = store.append_event(
+        event = emit_control_plane_event(store,
             engagement_id,
             event_type="web_surface.probe_failed",
             actor=actor,
@@ -2394,7 +2395,7 @@ def _decide_agent_action_candidate(
     updated_payload = candidate.model_dump()
     updated_payload.update(update)
     updated = AgentActionCandidate.model_validate(updated_payload)
-    event = store.append_event(
+    event = emit_control_plane_event(store,
         engagement_id,
         event_type=next_event_type,
         actor=actor_id,
@@ -2727,7 +2728,7 @@ def _append_web_repair_action_candidates(
     )
     if not candidates:
         return None
-    return store.append_event(
+    return emit_control_plane_event(store,
         engagement_id,
         event_type="agent_action.candidates_created",
         actor=actor,
@@ -7656,7 +7657,7 @@ def _declare_probe_outcome_on_channel(
         # The declaration goes through the same event type the ledger reads, so
         # the probe has exactly one way to influence a verdict: give the Judge
         # something to judge.
-        store.append_event(
+        emit_control_plane_event(store,
             engagement_id,
             event_type="agent_runtime.evidence_judgement_recorded",
             actor="capability_probe",
@@ -7949,7 +7950,7 @@ def _host_run_capability_probe_pass(
         if evidence_ref is not None:
             payload["evidence_ref_ids"] = [evidence_ref.evidence_id]
         appended.append(
-            store.append_event(
+            emit_control_plane_event(store,
                 engagement_id,
                 event_type="agent_runtime.capability_probe_executed",
                 actor=actor_id,
@@ -8045,7 +8046,7 @@ def _host_run_capability_probe_pass(
                     evidence_type=EvidenceType.RAW_OUTPUT,
                     observed_at=datetime.now(timezone.utc),
                 )
-                store.append_event(
+                emit_control_plane_event(store,
                     engagement_id,
                     event_type="agent_runtime.capability_probe_executed",
                     actor=actor_id,
@@ -8126,7 +8127,7 @@ def _host_run_capability_probe_pass(
                     }
                 ],
             }
-            event = store.append_event(
+            event = emit_control_plane_event(store,
                 engagement_id,
                 event_type="agent_runtime.capability_probe_executed",
                 actor=actor_id,
@@ -8223,7 +8224,7 @@ def bootstrap_host_session(
     session_id = str(reading.get("session_id") or "")
     if not session_id:
         return ""
-    store.append_event(
+    emit_control_plane_event(store,
         engagement_id,
         event_type="agent_runtime.session_bootstrapped",
         actor=actor_id,
@@ -8371,7 +8372,7 @@ def _distill_evidence_learned_pass(
         # structural checks).  Naming it is what keeps this from reading as "there was
         # simply nothing to learn".
         distill_reason = f"{distill_reason}; no payload learned: {', '.join(outcome.gap_reasons[:3])}"
-    event = store.append_event(
+    event = emit_control_plane_event(store,
         engagement_id,
         event_type="agent_runtime.evidence_learning_distilled",
         actor=actor_id,
@@ -8417,7 +8418,7 @@ def _process_proposed_probe_spec_pass(
     ):
         return 0, None
     added = process_proposed_specs(events)
-    event = store.append_event(
+    event = emit_control_plane_event(store,
         engagement_id,
         event_type="agent_runtime.probe_spec_proposals_processed",
         actor=actor_id,
@@ -8949,7 +8950,7 @@ def spawn_subagent_fanout(
                 },
             ),
         )
-        store.append_event(
+        emit_control_plane_event(store,
             engagement_id,
             event_type="agent_runtime.task_created",
             actor=actor_id,
@@ -8959,7 +8960,7 @@ def spawn_subagent_fanout(
             graph_run_id=stage_state.graph_run_id or None,
             payload={"task": task.model_dump(mode="json"), "source": "coverage_fanout"},
         )
-        store.append_event(
+        emit_control_plane_event(store,
             engagement_id,
             event_type="agent_graph.registered",
             actor=actor_id,
@@ -14934,7 +14935,7 @@ def hook_model_call_sink(store: Any, engagement_id: str, actor: str) -> Any:
 
     def _sink(call: Mapping[str, Any]) -> None:
         try:
-            store.append_event(
+            emit_control_plane_event(store,
                 engagement_id,
                 event_type="agent_runtime.model_call_completed",
                 actor=actor or "control_plane",

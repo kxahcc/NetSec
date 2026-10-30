@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from netsec_v2_contracts import AgentEvent, AttackPath
 
 from .agent_runtime import AgentRuntimeTaskCreateRequest, task_from_create_request
+from .event_emitter import emit_control_plane_event
 
 
 ChainStepStatus = Literal["pending", "current", "validated", "failed", "blocked"]
@@ -258,7 +259,7 @@ def materialize_attack_chains(
             continue
         chain = chain_from_path(engagement_id=engagement_id, path=path)
         events.append(
-            store.append_event(
+            emit_control_plane_event(store,
                 engagement_id,
                 event_type="attack_chain.created",
                 actor=actor_id,
@@ -288,7 +289,7 @@ def advance_attack_chain(
             f"attack chain {chain_id} is at step {chain.current_step_id}, not {request.step_id}"
         )
     events = [
-        store.append_event(
+        emit_control_plane_event(store,
             engagement_id,
             event_type="attack_chain.advanced",
             actor=request.actor_id,
@@ -308,7 +309,7 @@ def advance_attack_chain(
     updated_chain = next((item for item in updated if item.chain_id == chain_id), chain)
     if updated_chain.status == "completed":
         events.append(
-            store.append_event(
+            emit_control_plane_event(store,
                 engagement_id,
                 event_type="attack_chain.completed",
                 actor=request.actor_id,
@@ -397,7 +398,7 @@ def materialize_attack_chain_step_task(
         current_phase="host_pentest",
         request=request,
     )
-    return store.append_event(
+    return emit_control_plane_event(store,
         engagement_id,
         event_type="agent_runtime.task_created",
         actor=actor_id,

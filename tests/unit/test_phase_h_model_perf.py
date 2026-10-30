@@ -79,25 +79,15 @@ def test_g50_retryable_http_error_classification() -> None:
 def test_g50_http_client_retries_transient_errors_then_succeeds(monkeypatch) -> None:
     calls = {"count": 0}
 
-    class FakeResponse:
-        def read(self):
-            return b'{"ok": true}'
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
-    def fake_urlopen(_req, timeout=30):
+    def fake_request(**kwargs):
         calls["count"] += 1
         if calls["count"] <= 2:
-            raise HTTPError(_req.full_url, 503, "Service Unavailable", {}, None)
-        return FakeResponse()
+            raise HTTPError(str(kwargs["url"]), 503, "Service Unavailable", {}, None)
+        return SimpleNamespace(status_code=200, content=b'{"ok": true}')
 
     monkeypatch.setattr(
-        "netsec_control_plane.worker_pool_runner.urllib_request.urlopen",
-        fake_urlopen,
+        "netsec_control_plane.worker_pool_runner.cancellable_http_request",
+        fake_request,
     )
     monkeypatch.setattr("netsec_control_plane.worker_pool_runner.time.sleep", lambda _seconds: None)
     monkeypatch.setattr("netsec_control_plane.worker_pool_runner.random.uniform", lambda _a, _b: 1.0)
@@ -109,13 +99,13 @@ def test_g50_http_client_retries_transient_errors_then_succeeds(monkeypatch) -> 
 def test_g50_http_client_does_not_retry_client_errors(monkeypatch) -> None:
     calls = {"count": 0}
 
-    def fake_urlopen(_req, timeout=30):
+    def fake_request(**kwargs):
         calls["count"] += 1
-        raise HTTPError(_req.full_url, 422, "Unprocessable", {}, None)
+        raise HTTPError(str(kwargs["url"]), 422, "Unprocessable", {}, None)
 
     monkeypatch.setattr(
-        "netsec_control_plane.worker_pool_runner.urllib_request.urlopen",
-        fake_urlopen,
+        "netsec_control_plane.worker_pool_runner.cancellable_http_request",
+        fake_request,
     )
     monkeypatch.setattr("netsec_control_plane.worker_pool_runner.random.uniform", lambda _a, _b: 1.0)
     client = UrlLibJsonHttpClient("http://control:8000", max_retries=3)

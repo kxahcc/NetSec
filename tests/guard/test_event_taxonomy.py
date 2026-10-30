@@ -206,6 +206,8 @@ def test_execution_entry_modules_use_the_explicit_event_emitter() -> None:
         CONTROL_PLANE_ROOT / "route_engagements_agent_graph.py",
         CONTROL_PLANE_ROOT / "route_engagements_misc.py",
         CONTROL_PLANE_ROOT / "app.py",
+        CONTROL_PLANE_ROOT / "app_helpers.py",
+        CONTROL_PLANE_ROOT / "attack_chains.py",
     ):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         direct_calls = [
