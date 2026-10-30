@@ -212,6 +212,7 @@ from .conversation_memory import (
     build_conversation_memory_snapshot,
 )
 from .context_planner import _required_tool_ids
+from .event_emitter import emit_control_plane_event
 from .host_phase import project_host_run_phase, settle_host_phase
 from .hooks import HookRegistry, dispatch_hooks
 from .schedules import ScheduleRegistry
@@ -4052,7 +4053,7 @@ def _inherit_host_mission_context(record: HostRunRecord, *, actor_id: str, activ
         # and zero `agent_context.skills_selected` events).
         if inherited_skill_refs:
             created.append(
-                active_store.append_event(
+                emit_control_plane_event(active_store,
                     record.engagement_id,
                     event_type="agent_context.skills_selected",
                     actor=actor_id,
@@ -4088,7 +4089,7 @@ def _inherit_host_mission_context(record: HostRunRecord, *, actor_id: str, activ
         inherited_knowledge_refs = tuple(dict.fromkeys((*source_knowledge_refs, *current_knowledge_refs)))
         if inherited_knowledge_refs or source_knowledge_event is not None:
             created.append(
-                active_store.append_event(
+                emit_control_plane_event(active_store,
                     record.engagement_id,
                     event_type="agent_context.knowledge_selected",
                     actor=actor_id,
@@ -4204,7 +4205,7 @@ def _dispatch_evidence_judge_worker(
         ),
         "resource_read_policy": "Use focused resource_read for exact raw lines before accepting or rejecting a specific claim.",
     }
-    event = active_store.append_event(
+    event = emit_control_plane_event(active_store,
         engagement_id,
         event_type="agent_runtime.evidence_judged",
         actor="evidence_judge",
@@ -5008,7 +5009,7 @@ def _append_report_lifecycle_event(
     active_store,
 ) -> AgentEvent:
     lifecycle = report_lifecycle_revision(report)
-    return active_store.append_event(
+    return emit_control_plane_event(active_store,
         report.engagement_id,
         event_type=lifecycle_event_type(report.lifecycle_status),
         actor=actor_id,
@@ -5040,7 +5041,7 @@ def _host_stage_node_execution(
     active_store,
 ) -> AgentRuntimeDispatchExecution:
     host_run = active_store.get_host_run(engagement_id, run_id)
-    event = active_store.append_event(
+    event = emit_control_plane_event(active_store,
         engagement_id,
         event_type="agent_runtime.host_stage_node_executed",
         actor=actor_id,
@@ -5226,7 +5227,7 @@ def _ensure_host_runtime_start_action_request(
         },
     )
     return (
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             record.engagement_id,
             event_type="action_request.created",
             actor=actor_id,
@@ -5264,7 +5265,7 @@ def _publish_host_stage_guidance(
     if not run_agent_task_id:
         return
     try:
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.task_updated",
             actor=actor_id,
@@ -5360,7 +5361,7 @@ def _dispatch_skill_loader_worker(
     context: AgentContextResponse,
  *, active_skill_registry, active_store) -> AgentRuntimeDispatchExecution:
     skill_lane = _context_plan_lane(context, "skill")
-    event = active_store.append_event(
+    event = emit_control_plane_event(active_store,
         engagement_id,
         event_type="agent_runtime.skill_catalog_ready",
         actor=request.actor_id,
@@ -5410,7 +5411,7 @@ def _dispatch_knowledge_retriever_worker(
         default=active_agent_runtime_config_store.get_document().enable_knowledge_default,
     )
     if not knowledge_enabled:
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.knowledge_skipped",
             actor=request.actor_id,
@@ -5448,7 +5449,7 @@ def _dispatch_knowledge_retriever_worker(
         if not context.knowledge_hits
         else ()
     )
-    event = active_store.append_event(
+    event = emit_control_plane_event(active_store,
         engagement_id,
         event_type="agent_runtime.knowledge_retrieved",
         actor=request.actor_id,
@@ -5568,7 +5569,7 @@ def _dispatch_technology_waf_worker(
         "boundary_flag_count": len(boundary_flags),
         "evidence_ref_count": len(evidence_refs),
     }
-    event = active_store.append_event(
+    event = emit_control_plane_event(active_store,
         engagement_id,
         event_type="agent_runtime.technology_waf_context_built",
         actor=request.actor_id,
@@ -6079,7 +6080,7 @@ def _record_applied_skill_outcomes(
         )
         path = active_skill_learning_store.record(outcome)
         events.append(
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="skill.learning_signal_recorded",
                 actor="skill_learning",
@@ -6412,7 +6413,7 @@ def _dispatch_governance(event: AgentEvent, *, active_hook_registry, active_noti
                 task_id,
                 reason="hook_pause",
             )
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="agent_runtime.task_interrupt_requested",
                 actor="system:hooks",
@@ -6533,7 +6534,7 @@ def _ensure_host_mission_control_records(record: HostRunRecord, *, actor_id: str
         ):
             continue
         created.append(
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type=event_type,
                 actor=actor_id,
@@ -6567,7 +6568,7 @@ def _regenerate_learning_recommendations(engagement_id: str, actor_id: str, *, a
         engagement_id,
         recommendations,
     )
-    active_store.append_event(
+    emit_control_plane_event(active_store,
         engagement_id,
         event_type="learning_loop.generated",
         actor=actor_id,
@@ -8210,7 +8211,7 @@ def _append_host_stage_tool_loop_progress_event(
     )
     if not progress:
         return None
-    return active_store.append_event(
+    return emit_control_plane_event(active_store,
         engagement_id,
         event_type="agent_runtime.host_stage_tool_loop_progress",
         actor=request.actor_id,
@@ -8280,7 +8281,7 @@ def _runtime_reap_expired_leases_if_enabled(
     appended: list[AgentEvent] = []
     for event in events:
         appended.append(
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type=event.event_type,
                 actor=event.actor,
@@ -8293,7 +8294,7 @@ def _runtime_reap_expired_leases_if_enabled(
         )
     if expired_task_ids:
         appended.append(
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="agent_runtime.worker_pool_expired_leases_reaped",
                 actor=actor_id,
@@ -9401,7 +9402,7 @@ def _deliver_agent_inbox(
         # Queued/ready parents still receive messages: persist the inbox so
         # the next claim processes it instead of silently dropping it.
         return (
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="agent_runtime.task_updated",
                 actor=actor_id,
@@ -9424,7 +9425,7 @@ def _deliver_agent_inbox(
         )
     if task.status == "waiting_agent":
         return (
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="agent_runtime.task_updated",
                 actor=actor_id,
@@ -9448,7 +9449,7 @@ def _deliver_agent_inbox(
             ),
         )
     if task.status == "running" and task.lease is not None and task.lease.status == "active":
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.task_updated",
             actor=actor_id,
@@ -9811,7 +9812,7 @@ def _cancel_host_runtime_tasks(
                 task.task_id,
                 reason=reason,
             )
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             record.engagement_id,
             event_type="agent_runtime.task_updated",
             actor=actor_id,
@@ -9849,7 +9850,7 @@ def _cancel_host_runtime_tasks(
                     },
                 ),
             )
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 record.engagement_id,
                 event_type="agent_runtime.task_released",
                 actor=actor_id,
@@ -9919,7 +9920,7 @@ def _cancel_superseded_stage1_tasks(
         # (r11's three validators).  Recording that lets the cockpit and the
         # report say so instead of implying the enrichment ran and was redundant.
         never_executed = not getattr(task, "lease", None) and not getattr(task, "attempt_count", 0)
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.task_updated",
             actor="system:stage2_handoff",
@@ -9979,7 +9980,7 @@ def _complete_host_runtime_start_coordination_tasks(
         # status/current node), never "completed as a shell".
         next_status = "ready"
         updated.append(
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 record.engagement_id,
                 event_type="agent_runtime.task_updated",
                 actor=actor_id,
@@ -10081,7 +10082,7 @@ def _arm_host_stage_run_agent_for_explicit_start(
         and str(metadata.get("host_stage_node") or "") == node_id
     ):
         return None
-    return active_store.append_event(
+    return emit_control_plane_event(active_store,
         engagement_id,
         event_type="agent_runtime.task_updated",
         actor=actor_id,
@@ -10144,7 +10145,7 @@ def _release_gate_blocked_tasks(engagement_id: str, request_id: str, *, active_m
             continue
         if task.status not in {"waiting_user", "deferred"}:
             continue
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.task_updated",
             actor="system:gate_timeout",
@@ -10879,7 +10880,7 @@ def _apply_session_worker_pool_control(
         }
     )
     events.append(
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.worker_pool_configured",
             actor=actor_id,
@@ -11160,7 +11161,7 @@ def _release_host_stage_node_to_agent_worker(
         stage_state.risk_mode != "manual_review"
         or gate_approved
     )
-    return active_store.append_event(
+    return emit_control_plane_event(active_store,
         engagement_id,
         event_type="agent_runtime.task_updated",
         actor=actor_id,
@@ -11414,7 +11415,7 @@ def _sync_host_stage_run_agent_after_graph(
         and all(run_agent.metadata.get(key) == value for key, value in target_metadata.items())
     ):
         return None
-    return active_store.append_event(
+    return emit_control_plane_event(active_store,
         engagement_id,
         event_type="agent_runtime.task_updated",
         actor=actor_id,
@@ -11538,7 +11539,7 @@ def _sync_subagent_graph_status_from_task(
             )
             completion_message_id = new_message_id()
             events.append(
-                active_store.append_event(
+                emit_control_plane_event(active_store,
                     engagement_id,
                     event_type="agent_graph.completed",
                     actor=actor_id,
@@ -11600,7 +11601,7 @@ def _sync_subagent_graph_status_from_task(
                     )
                 )
     events.append(
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_graph.status_changed",
             actor=actor_id,
@@ -11622,7 +11623,7 @@ def _sync_subagent_graph_status_from_task(
         # one behind; the console then reported an open task with two blockers on
         # a run that was over).  Close it as failed with the blocker kept.
         events.append(
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="agent_runtime.task_updated",
                 actor=actor_id,
@@ -11813,7 +11814,7 @@ def _try_sync_asset_graph_neo4j(engagement_id: str, *, active_knowledge_graph_re
             counts = active_knowledge_graph_replica.replace_asset_graph(
                 _asset_graph_sync_payload(active_store, engagement_id)
             )
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="asset_graph.neo4j_synced",
                 actor="asset_graph_syncer",
@@ -11821,7 +11822,7 @@ def _try_sync_asset_graph_neo4j(engagement_id: str, *, active_knowledge_graph_re
             )
         except Exception as exc:  # noqa: BLE001 - best-effort sync.
             try:
-                active_store.append_event(
+                emit_control_plane_event(active_store,
                     engagement_id,
                     event_type="asset_graph.neo4j_sync_failed",
                     actor="asset_graph_syncer",
@@ -11916,7 +11917,7 @@ def _auto_cve_enrich_web_assessment(engagement_id: str, *, active_mcp_connector_
             except Exception as exc:  # noqa: BLE001 - enrichment must never break probing.
                 results.append({"technology": tech, "query": query, "error": f"{type(exc).__name__}: {str(exc)[:300]}"})
         artifact_uri = _write_cve_enrichment_artifact(engagement_id, results)
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="web_surface.cve_enrichment_completed",
             actor="cve_auto_enricher",
@@ -11964,7 +11965,7 @@ def _process_web_agent_report(
                         discoveries,
                         actor=request.actor_id,
                     )
-                    committed = active_store.append_event(
+                    committed = emit_control_plane_event(active_store,
                         engagement_id,
                         event_type="agent_runtime.asset_discoveries_committed",
                         actor=request.actor_id,
@@ -11986,7 +11987,7 @@ def _process_web_agent_report(
         if discovery_rejection is not None:
             reason, validation_error = discovery_rejection
             return (
-                active_store.append_event(
+                emit_control_plane_event(active_store,
                     engagement_id,
                     event_type="agent_runtime.web_output_rejected",
                     actor="web_output_contract_validator",
@@ -12012,7 +12013,7 @@ def _process_web_agent_report(
                 # empty hypothesis set instead of rejecting the worker and
                 # burning contract retries that replay the probe loop.
                 web_events.append(
-                    active_store.append_event(
+                    emit_control_plane_event(active_store,
                         engagement_id,
                         event_type="agent_runtime.attack_paths_degraded",
                         actor="web_output_contract_validator",
@@ -12033,7 +12034,7 @@ def _process_web_agent_report(
                 incoming_paths = tuple(AttackPath.model_validate(item) for item in raw_paths)
             except ValueError as exc:
                 return (
-                    active_store.append_event(
+                    emit_control_plane_event(active_store,
                         engagement_id,
                         event_type="agent_runtime.web_output_rejected",
                         actor="web_output_contract_validator",
@@ -12071,7 +12072,7 @@ def _process_web_agent_report(
                     "path_count": len(incoming_paths),
                 },
             )
-            committed = active_store.append_event(
+            committed = emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="agent_runtime.attack_paths_committed",
                 actor=request.actor_id,
@@ -12107,7 +12108,7 @@ def _process_web_agent_report(
         # verdict: this is an explicit "optional field omitted", not a
         # degradation.
         web_events.append(
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="agent_runtime.web_output_degraded",
                 actor="web_output_contract_validator",
@@ -12201,7 +12202,7 @@ def _process_web_agent_report(
     salvage_warnings.extend(evidence_warnings)
     if salvage_warnings:
         web_events.append(
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="agent_runtime.web_output_degraded",
                 actor="web_output_contract_validator",
@@ -12263,7 +12264,7 @@ def _process_web_agent_report(
         return tuple(
             [
                 *web_events,
-                active_store.append_event(
+                emit_control_plane_event(active_store,
                     engagement_id,
                     event_type="agent_runtime.web_output_rejected",
                     actor="web_output_contract_validator",
@@ -12326,7 +12327,7 @@ def _process_web_agent_report(
         },
     )
     assessed_event = active_store.list_events(engagement_id)[-1]
-    committed = active_store.append_event(
+    committed = emit_control_plane_event(active_store,
         engagement_id,
         event_type="agent_runtime.web_assessment_committed",
         actor=request.actor_id,
@@ -12808,7 +12809,7 @@ def _ensure_skill_publication_action_request(
             "evidence_refs": list(record.skill.upstream_refs),
         },
     )
-    runtime.active_store.append_event(
+    emit_control_plane_event(runtime.active_store,
         engagement_id,
         event_type="action_request.created",
         actor=actor_id,
@@ -12851,7 +12852,7 @@ def _process_skill_intelligence_report(
             proposal = SkillLLMDraftProposal.model_validate(proposal_payload)
         except ValueError as exc:
             generated.append(
-                runtime.active_store.append_event(
+                emit_control_plane_event(runtime.active_store,
                     engagement_id,
                     event_type="skill.llm_distillation_rejected",
                     actor="skill_contract_validator",
@@ -12867,7 +12868,7 @@ def _process_skill_intelligence_report(
                 )
             )
             return tuple(generated)
-        proposal_event = runtime.active_store.append_event(
+        proposal_event = emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="skill.llm_distillation_proposed",
             actor=request.actor_id,
@@ -12928,7 +12929,7 @@ def _process_skill_intelligence_report(
                 ),
             ).model_copy(update={"status": "ready", "next_action": "run_skill_reviewer"})
             generated.append(
-                runtime.active_store.append_event(
+                emit_control_plane_event(runtime.active_store,
                     engagement_id,
                     event_type="agent_runtime.task_created",
                     actor="skill_intelligence",
@@ -12965,7 +12966,7 @@ def _process_skill_intelligence_report(
             result = SkillDistiller().distill_llm_proposal(source, distillation_request, proposal, verdict)
         except (FileNotFoundError, ValueError) as exc:
             generated.append(
-                runtime.active_store.append_event(
+                emit_control_plane_event(runtime.active_store,
                     engagement_id,
                     event_type="skill.llm_review_blocked",
                     actor="skill_contract_validator",
@@ -12996,7 +12997,7 @@ def _process_skill_intelligence_report(
                 source_run_id=task.host_run_id or "", runtime=runtime
             )
         generated.append(
-            runtime.active_store.append_event(
+            emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type=(
                     "skill.llm_review_completed"
@@ -13155,7 +13156,7 @@ def _benchmark_record_oracle_contract(
         payload["learned_from"] = learned_from
     if raw_rejection:
         payload["raw_rejection"] = str(raw_rejection)[:300]
-    appended = runtime.active_store.append_event(
+    appended = emit_control_plane_event(runtime.active_store,
         engagement_id,
         event_type=_BENCHMARK_ORACLE_CONTRACT_EVENT,
         actor=actor_id,
@@ -13293,7 +13294,7 @@ def _benchmark_proof_submission(engagement_id: str, actor_id: str = "system", *,
                 "verdict_message": outcome_result.verdict_message,
                 "verdict_source": outcome_result.verdict_source,
             }
-            runtime.active_store.append_event(
+            emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.benchmark_submission",
                 actor=actor_id,
@@ -13430,7 +13431,7 @@ def _benchmark_verdict_probe(engagement_id: str, actor_id: str = "system", *, ru
                     "conversation_id": latest.conversation_id or "",
                     "graph_run_id": latest.graph_run_id or "",
                 }
-            runtime.active_store.append_event(
+            emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.benchmark_verdict",
                 actor=actor_id,
@@ -14050,7 +14051,7 @@ def _run_report_writer(
             )
         except Exception as exc:  # noqa: BLE001 - one mission failure must not drop the project reports
             print(f"[report-writer] mission {mission_id} generation failed: {type(exc).__name__}: {exc}", flush=True)
-    runtime.active_store.append_event(
+    emit_control_plane_event(runtime.active_store,
         engagement_id,
         event_type="agent_runtime.report_writer_completed",
         actor=actor_id,
@@ -14129,7 +14130,7 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
                 "engagement_id": engagement_id,
             },
         }
-        runtime.active_store.append_event(
+        emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_runtime.task_created",
             actor=actor_id,
@@ -14142,7 +14143,7 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
         # this transition the embedded daemon can see a ready report_writer task
         # and start a second generic worker while the direct generation thread is
         # still inside its model call.
-        runtime.active_store.append_event(
+        emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_runtime.task_updated",
             actor=actor_id,
@@ -14179,7 +14180,7 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
                     else "deferred"
                 )
                 try:
-                    runtime.active_store.append_event(
+                    emit_control_plane_event(runtime.active_store,
                         engagement_id,
                         event_type="agent_runtime.task_updated",
                         actor=actor_id,
@@ -14518,7 +14519,7 @@ def _bootstrap_passive_discovery(engagement_id: str, actor: str, *, runtime) -> 
                 ),
                 active_store=runtime.active_store,
             )
-            runtime.active_store.append_event(
+            emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="passive_discovery.bootstrap_completed",
                 actor=actor,
@@ -14545,7 +14546,7 @@ def _bootstrap_passive_discovery(engagement_id: str, actor: str, *, runtime) -> 
                         ).start()
         except Exception as exc:  # noqa: BLE001 - best-effort safety net.
             try:
-                runtime.active_store.append_event(
+                emit_control_plane_event(runtime.active_store,
                     engagement_id,
                     event_type="passive_discovery.bootstrap_failed",
                     actor=actor,
@@ -14811,7 +14812,7 @@ def _run_web_surface_bootstrap(engagement_id: str, actor: str, runtime: Any) -> 
         )
         if web_probe_session["reason"] and not _has_auth_session_unavailable_event(engagement_id, runtime):
             try:
-                runtime.active_store.append_event(
+                emit_control_plane_event(runtime.active_store,
                     engagement_id,
                     event_type="web_surface.auth_session_unavailable",
                     actor=actor,
@@ -14865,7 +14866,7 @@ def _run_web_surface_bootstrap(engagement_id: str, actor: str, runtime: Any) -> 
             for chunk_index, chunk in enumerate(chunks, start=1):
                 include_port_lane = len(chunk) <= port_scan_quota
                 if not include_port_lane:
-                    runtime.active_store.append_event(
+                    emit_control_plane_event(runtime.active_store,
                         engagement_id,
                         event_type="web_surface.port_lane_skipped",
                         actor=actor,
@@ -14927,7 +14928,7 @@ def _run_web_surface_bootstrap(engagement_id: str, actor: str, runtime: Any) -> 
                     total_failures += len(probe_run.command_failures)
                     last_event_id = event.event_id
                     try:
-                        runtime.active_store.append_event(
+                        emit_control_plane_event(runtime.active_store,
                             engagement_id,
                             event_type="web_surface.bootstrap_chunk_completed",
                             actor=actor,
@@ -14948,7 +14949,7 @@ def _run_web_surface_bootstrap(engagement_id: str, actor: str, runtime: Any) -> 
                     first_id = chunk[0].asset_id if chunk else ""
                     chunk_errors.append(f"{first_id}: {type(exc).__name__}: {exc}"[:400])
                     try:
-                        runtime.active_store.append_event(
+                        emit_control_plane_event(runtime.active_store,
                             engagement_id,
                             event_type="web_surface.bootstrap_chunk_failed",
                             actor=actor,
@@ -14974,7 +14975,7 @@ def _run_web_surface_bootstrap(engagement_id: str, actor: str, runtime: Any) -> 
                 )
             except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
                 pass
-            runtime.active_store.append_event(
+            emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="web_surface.bootstrap_completed",
                 actor=actor,
@@ -15024,7 +15025,7 @@ def _run_web_surface_bootstrap(engagement_id: str, actor: str, runtime: Any) -> 
             except Exception:  # noqa: BLE001 - coverage is best-effort metadata.
                 pass
         try:
-            runtime.active_store.append_event(
+            emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="web_surface.bootstrap_failed",
                 actor=actor,
@@ -15176,7 +15177,7 @@ def _materialize_host_stage_runtime_tasks(
         )
         created_task_ids.append(run_agent_task_id)
         created_events.append(
-            runtime.active_store.append_event(
+            emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.task_created",
                 actor=actor_id,
@@ -15226,7 +15227,7 @@ def _materialize_host_stage_runtime_tasks(
         )
         if needs_sync:
             updated_events.append(
-                runtime.active_store.append_event(
+                emit_control_plane_event(runtime.active_store,
                     engagement_id,
                     event_type="agent_runtime.task_updated",
                     actor=actor_id,
@@ -15318,7 +15319,7 @@ def _materialize_host_stage_runtime_tasks(
             )
             if existing_task.lease is None and needs_sync:
                 updated_events.append(
-                    runtime.active_store.append_event(
+                    emit_control_plane_event(runtime.active_store,
                         engagement_id,
                         event_type="agent_runtime.task_updated",
                         actor=actor_id,
@@ -15347,7 +15348,7 @@ def _materialize_host_stage_runtime_tasks(
             continue
         created_task_ids.append(spec.task_id)
         created_events.append(
-            runtime.active_store.append_event(
+            emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.task_created",
                 actor=actor_id,
@@ -15391,7 +15392,7 @@ def _materialize_host_stage_runtime_tasks(
     # context files on a no-op synchronization.
     summary_event = None
     if created_events:
-        summary_event = runtime.active_store.append_event(
+        summary_event = emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_runtime.host_stage_materialized",
             actor=actor_id,
@@ -15739,7 +15740,7 @@ def _materialize_asm_depth_runtime_task(
     # parallel.  Supersede the older, unleased ones and record why.
     authoritative = select_asm_run_agent_generation(existing)
     for conflict in claimable_asm_run_agent_conflicts(existing):
-        store.append_event(
+        emit_control_plane_event(store,
             engagement_id,
             event_type="agent_runtime.task_updated",
             actor=actor_id,
@@ -15816,7 +15817,7 @@ def _materialize_asm_depth_runtime_task(
             next_action=state.node,
             metadata=asm_depth_task_metadata(state, plan),
         )
-        store.append_event(
+        emit_control_plane_event(store,
             engagement_id,
             event_type="agent_runtime.task_created",
             actor=actor_id,
@@ -15845,7 +15846,7 @@ def _materialize_asm_depth_runtime_task(
             next_state = advance_asm_depth(state, **inputs).model_copy(
                 update={"no_response_asset_ids": tuple(lane_summary["no_response_asset_ids"])}
             )
-            store.append_event(
+            emit_control_plane_event(store,
                 engagement_id,
                 event_type=ASM_DEPTH_STATE_EVENT,
                 actor=actor_id,
@@ -15864,7 +15865,7 @@ def _materialize_asm_depth_runtime_task(
             )
             state = next_state
             advanced = True
-            store.append_event(
+            emit_control_plane_event(store,
                 engagement_id,
                 event_type="agent_runtime.task_updated",
                 actor=actor_id,
@@ -15910,7 +15911,7 @@ def _materialize_asm_depth_runtime_task(
                         "asm_depth_redispatch_index": generation,
                     },
                 )
-                store.append_event(
+                emit_control_plane_event(store,
                     engagement_id,
                     event_type="agent_runtime.task_created",
                     actor=actor_id,
@@ -15923,7 +15924,7 @@ def _materialize_asm_depth_runtime_task(
                 )
                 created_task_ids.append(redispatch_task.task_id)
             # Keep the plan/lane view fresh without advancing the machine.
-            store.append_event(
+            emit_control_plane_event(store,
                 engagement_id,
                 event_type="agent_runtime.task_updated",
                 actor=actor_id,
@@ -16190,7 +16191,7 @@ def _apply_operator_intake_amendment(
             "asset_ids": asset_ids,
         }
     )
-    event = runtime.active_store.append_event(
+    event = emit_control_plane_event(runtime.active_store,
         request.engagement_id,
         event_type="operator_intake.amended",
         actor=request.actor_id,
@@ -16238,7 +16239,7 @@ def _seed_one_click_root_urls(engagement_id: str, urls: tuple[str, ...], *, runt
                 actor_id="operator",
                 reason="operator authorized one-click URL target intake",
             )
-        runtime.active_store.append_event(
+        emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="operator_intake.url_targets_seeded",
             actor="operator",
@@ -16355,7 +16356,7 @@ def _distill_skill_draft_from_web_assessment(
             graph_run_id=graph_run_id,
             source_run_id=source_run_id or "", runtime=runtime
         )
-    event = runtime.active_store.append_event(
+    event = emit_control_plane_event(runtime.active_store,
         engagement_id,
         event_type=(
             f"{event_type_prefix}_created"
@@ -16946,7 +16947,7 @@ def _append_projected_host_stage_tool_loop_turn(
             "judge_required": bool(evidence_ref_ids or request.evidence_judgements or node_id in {"host_evidence_judge", "command_primitive_verification", "l4_control_validation", "l5_impact_validation"}),
         },
     }
-    turn_event = runtime.active_store.append_event(
+    turn_event = emit_control_plane_event(runtime.active_store,
         engagement_id,
         event_type="agent_runtime.tool_loop_turn_recorded",
         actor=actor_id,
@@ -17242,7 +17243,7 @@ def _host_stage_report_recovery(
     except Exception as exc:  # noqa: BLE001 - a report persistence failure must not fail the terminal node.
         report_id = str(report.report_id or "")
         report_sha256 = str(report.markdown_sha256 or "")
-        runtime.active_store.append_event(
+        emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_runtime.host_report_persist_failed",
             actor=str(actor_id or "system"),
@@ -17395,7 +17396,7 @@ def _host_report_recovery_completion_gate(
         # Record the consistency check itself so the run's history answers
         # "how many channels reached which verdict" without re-deriving it.
         try:
-            audit_store.append_event(
+            emit_control_plane_event(audit_store,
                 engagement_id,
                 event_type="agent_runtime.channel_terminal_states_recorded",
                 actor=str(actor_id or "system"),
@@ -18209,7 +18210,7 @@ def _evaluate_host_stage_node(
         active_store=runtime.active_store,
     )
     agent_execution_summary = compact_agent_execution_envelope(agent_execution_envelope)
-    plan_event = runtime.active_store.append_event(
+    plan_event = emit_control_plane_event(runtime.active_store,
         engagement_id,
         event_type="agent_runtime.host_stage_llm_execution_planned",
         actor=actor_id,
@@ -18274,7 +18275,7 @@ def _evaluate_host_stage_node(
             }
         )
         kwargs["metadata"] = metadata
-        feedback_event = runtime.active_store.append_event(
+        feedback_event = emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_runtime.host_stage_observation_feedback",
             actor=actor_id,
@@ -19737,7 +19738,7 @@ def _complete_host_runtime_start_gate_after_direct_start(
     )
     if action_request is None:
         return
-    runtime.active_store.append_event(
+    emit_control_plane_event(runtime.active_store,
         record.engagement_id,
         event_type="action_request.decided",
         actor=actor_id,
@@ -19753,7 +19754,7 @@ def _complete_host_runtime_start_gate_after_direct_start(
             "requested_resume_payload": {"source": "host_runs:start"},
         },
     )
-    runtime.active_store.append_event(
+    emit_control_plane_event(runtime.active_store,
         record.engagement_id,
         event_type="action_request.execution_started",
         actor=actor_id,
@@ -19767,7 +19768,7 @@ def _complete_host_runtime_start_gate_after_direct_start(
             "attempt": action_request.execution_attempts + 1,
         },
     )
-    runtime.active_store.append_event(
+    emit_control_plane_event(runtime.active_store,
         record.engagement_id,
         event_type="action_request.completed",
         actor="agent_runtime",
@@ -19904,7 +19905,7 @@ def _dispatch_host_handoff_worker(
     refreshed_context_fingerprints = tuple(
         value for materialization in materializations for value in (materialization.agent_context_fingerprint,) if value
     )
-    event = runtime.active_store.append_event(
+    event = emit_control_plane_event(runtime.active_store,
         engagement_id,
         event_type="agent_runtime.host_handoff_prepared",
         actor=request.actor_id,
@@ -20055,7 +20056,7 @@ def _dispatch_single_runtime_task(
             "tool_intent_count": len(compact_execution_envelope.get("tool_intents") or ()),
         },
     )
-    context_event = runtime.active_store.append_event(
+    context_event = emit_control_plane_event(runtime.active_store,
         engagement_id,
         event_type="agent_runtime.worker_context_planned",
         actor=request.actor_id,
@@ -20071,7 +20072,7 @@ def _dispatch_single_runtime_task(
             "framework_context_assembly": framework_context_assembly_summary,
         },
     )
-    handler_started_event = runtime.active_store.append_event(
+    handler_started_event = emit_control_plane_event(runtime.active_store,
         engagement_id,
         event_type="agent_runtime.production_service_handler_started",
         actor=request.actor_id,
@@ -20149,7 +20150,7 @@ def _dispatch_single_runtime_task(
         metadata=execution.metadata,
     )
     compact_service_result = compact_runtime_service_result(runtime_service_result)
-    handler_completed_event = runtime.active_store.append_event(
+    handler_completed_event = emit_control_plane_event(runtime.active_store,
         engagement_id,
         event_type="agent_runtime.production_service_handler_completed",
         actor=request.actor_id,
@@ -20369,7 +20370,7 @@ def _run_host_stage_framework(
             pre_events.append(recovery_event)
     if request.approved_gate_ids:
         pre_events.append(
-            runtime.active_store.append_event(
+            emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.host_stage_gates_approved",
                 actor=request.actor_id,
@@ -20388,7 +20389,7 @@ def _run_host_stage_framework(
     dependency_status = detect_agent_framework_stack()
     if not dependency_status.ready:
         status: Literal["blocked", "failed"] = "blocked" if request.require_langgraph else "failed"
-        event = runtime.active_store.append_event(
+        event = emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_runtime.host_stage_run_blocked",
             actor=request.actor_id,
@@ -20460,7 +20461,7 @@ def _run_host_stage_framework(
     # review to report recovery and nothing in the event stream said who chose
     # that; a decision without a reason is a defect whether or not it is wrong.
     pre_events.append(
-        runtime.active_store.append_event(
+        emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_runtime.host_stage_entrypoint_resolved",
             actor=request.actor_id,
@@ -20493,7 +20494,7 @@ def _run_host_stage_framework(
             node for node in terminal_nodes if node not in completed_node_ids
         ]
         if unfinished_terminals:
-            deferred_event = runtime.active_store.append_event(
+            deferred_event = emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.host_stage_run_deferred",
                 actor=request.actor_id,
@@ -20624,7 +20625,7 @@ def _run_host_stage_framework(
             if interrupt_spec is not None and projected.risk_mode == "open_mode":
                 # Fully-open mode: Host Human Gates are auto-approved with an
                 # audited decision, matching the global graph semantics.
-                runtime.active_store.append_event(
+                emit_control_plane_event(runtime.active_store,
                     engagement_id,
                     event_type="agent_framework.gate_auto_approved",
                     actor=request.actor_id,
@@ -20834,7 +20835,7 @@ def _run_host_stage_framework(
                     host_run_id=run_id,
                 ):
                     superseded_events.append(
-                        runtime.active_store.append_event(
+                        emit_control_plane_event(runtime.active_store,
                             engagement_id,
                             event_type="action_request.superseded",
                             actor="agent_runtime",
@@ -20856,7 +20857,7 @@ def _run_host_stage_framework(
                     # The same interrupt ID may already be waiting. Re-emit the
                     # enriched payload under that ID so the projection replaces
                     # an older generic prompt without creating a duplicate gate.
-                    action_event = runtime.active_store.append_event(
+                    action_event = emit_control_plane_event(runtime.active_store,
                         engagement_id,
                         event_type="action_request.created",
                         actor="agent_runtime",
@@ -20867,7 +20868,7 @@ def _run_host_stage_framework(
                         payload={"action_request": action_request.model_dump(mode="json")},
                     )
                 else:
-                    action_event = runtime.active_store.append_event(
+                    action_event = emit_control_plane_event(runtime.active_store,
                         engagement_id,
                         event_type="action_request.created",
                         actor="agent_runtime",
@@ -20884,7 +20885,7 @@ def _run_host_stage_framework(
                 )
                 gate_task_event = None
                 if gate_task is not None:
-                    gate_task_event = runtime.active_store.append_event(
+                    gate_task_event = emit_control_plane_event(runtime.active_store,
                         engagement_id,
                         event_type="agent_runtime.task_updated",
                         actor="agent_runtime",
@@ -21052,7 +21053,7 @@ def _run_host_stage_framework(
                 run_status = "waiting_worker"
                 break
     except AgentFrameworkDependencyError as exc:
-        event = runtime.active_store.append_event(
+        event = emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_runtime.host_stage_run_blocked",
             actor=request.actor_id,
@@ -21083,7 +21084,7 @@ def _run_host_stage_framework(
         )
     except Exception as exc:  # pragma: no cover - defensive FastAPI boundary
         logger.exception("Host LangGraph execution failed")
-        event = runtime.active_store.append_event(
+        event = emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_runtime.host_stage_run_failed",
             actor=request.actor_id,
@@ -21166,7 +21167,7 @@ def _run_host_stage_framework(
         active_skill_registry=runtime.active_skill_registry,
         active_store=runtime.active_store,
     )
-    summary_event = runtime.active_store.append_event(
+    summary_event = emit_control_plane_event(runtime.active_store,
         engagement_id,
         event_type="agent_runtime.host_stage_run_completed",
         actor=request.actor_id,
@@ -21474,7 +21475,7 @@ def _apply_worker_report(
             pass
     if rejection_reason:
         report_id = f"worker_report_rejected_{uuid4().hex}"
-        rejected_event = runtime.active_store.append_event(
+        rejected_event = emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_runtime.worker_report_rejected",
             actor=request.actor_id,
@@ -21504,7 +21505,7 @@ def _apply_worker_report(
     report_id = f"worker_report_{uuid4().hex}"
     reported_at = datetime.now(timezone.utc)
     report_payload = _worker_report_payload(report_id, task_id, request, task, reported_at)
-    report_event = runtime.active_store.append_event(
+    report_event = emit_control_plane_event(runtime.active_store,
         engagement_id,
         event_type="agent_runtime.worker_reported",
         actor=request.actor_id,
@@ -21545,7 +21546,7 @@ def _apply_worker_report(
             "metadata": effective_metadata,
         }
     )
-    update_event = runtime.active_store.append_event(
+    update_event = emit_control_plane_event(runtime.active_store,
         engagement_id,
         event_type="agent_runtime.task_updated",
         actor=request.actor_id,
@@ -21580,7 +21581,7 @@ def _apply_worker_report(
         task_metadata = task.metadata if isinstance(task.metadata, dict) else {}
         report_metrics = request.metrics if isinstance(request.metrics, dict) else {}
         report_metadata = request.metadata if isinstance(request.metadata, dict) else {}
-        memory_event = runtime.active_store.append_event(
+        memory_event = emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_runtime.memory_snapshot_recorded",
             actor=request.actor_id,
@@ -21629,7 +21630,7 @@ def _apply_worker_report(
         # G33: every task records which skills it actually used and how the
         # run ended, so skill search/ranking can learn from outcomes.
         events.append(
-            runtime.active_store.append_event(
+            emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.skill_usage_feedback_recorded",
                 actor=request.actor_id,
@@ -21659,7 +21660,7 @@ def _apply_worker_report(
         # when the Knowledge graph store is available, candidate entities
         # for the review gate.
         events.append(
-            runtime.active_store.append_event(
+            emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.entity_observation_recorded",
                 actor=request.actor_id,
@@ -21692,7 +21693,7 @@ def _apply_worker_report(
     )
     if observation_feedback:
         events.append(
-            runtime.active_store.append_event(
+            emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.observation_feedback_recorded",
                 actor=request.actor_id,
@@ -21728,7 +21729,7 @@ def _apply_worker_report(
             ),
         )
         events.append(
-            runtime.active_store.append_event(
+            emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.task_released",
                 actor=request.actor_id,
@@ -21840,7 +21841,7 @@ def _load_action_request_decision_context(action_request_id: str, request: Actio
         == action_request_id
         for event in existing_events
     ):
-        runtime.active_store.append_event(
+        emit_control_plane_event(runtime.active_store,
             selected_engagement_id,
             event_type="action_request.created",
             actor="control_plane",
@@ -21854,7 +21855,7 @@ def _load_action_request_decision_context(action_request_id: str, request: Actio
 
 
 def _append_action_request_decision_events(selected: Any, selected_engagement_id: str, request: ActionRequestDecisionRequest, *, runtime: Any) -> tuple[Any, Any]:
-    decision_event = runtime.active_store.append_event(
+    decision_event = emit_control_plane_event(runtime.active_store,
         selected_engagement_id,
         event_type="action_request.decided",
         actor=request.actor_id,
@@ -21873,7 +21874,7 @@ def _append_action_request_decision_events(selected: Any, selected_engagement_id
             "requested_resume_payload": request.resume_payload,
         },
     )
-    execution_started_event = runtime.active_store.append_event(
+    execution_started_event = emit_control_plane_event(runtime.active_store,
         selected_engagement_id,
         event_type="action_request.execution_started",
         actor=request.actor_id,
@@ -21930,7 +21931,7 @@ def _decide_action_request(
                     ),
                 )
                 runtime.active_skill_registry.set_enabled(skill.name, True)
-                runtime.active_store.append_event(
+                emit_control_plane_event(runtime.active_store,
                     selected_engagement_id,
                     event_type="skill.approved",
                     actor=request.actor_id,
@@ -21958,7 +21959,7 @@ def _decide_action_request(
                     actor_id=request.actor_id,
                     notes=request.reason or "Rejected through the Skill publication Human Gate.",
                 )
-                runtime.active_store.append_event(
+                emit_control_plane_event(runtime.active_store,
                     selected_engagement_id,
                     event_type="skill.rejected",
                     actor=request.actor_id,
@@ -22000,7 +22001,7 @@ def _decide_action_request(
                     "note": "Originating runtime task was superseded while the tool gate waited; the tool action was not replayed.",
                 }
                 resumed = False
-                runtime.active_store.append_event(
+                emit_control_plane_event(runtime.active_store,
                     selected_engagement_id,
                     event_type="action_request.superseded",
                     actor=request.actor_id,
@@ -22049,7 +22050,7 @@ def _decide_action_request(
                             "continuation_kind": "execute_approved_tool_then_resume_llm",
                         }
                     )
-                runtime.active_store.append_event(
+                emit_control_plane_event(runtime.active_store,
                     selected_engagement_id,
                     event_type="agent_runtime.task_updated",
                     actor=request.actor_id,
@@ -22363,7 +22364,7 @@ def _decide_action_request(
                 "host_prepare": host_prepare_payload,
             }
             resumed = True
-        runtime.active_store.append_event(
+        emit_control_plane_event(runtime.active_store,
             selected_engagement_id,
             event_type="action_request.completed",
             actor="agent_runtime",
@@ -22375,7 +22376,7 @@ def _decide_action_request(
         )
     except Exception as exc:
         execution_error = str(exc) or exc.__class__.__name__
-        runtime.active_store.append_event(
+        emit_control_plane_event(runtime.active_store,
             selected_engagement_id,
             event_type="action_request.execution_failed",
             actor="agent_runtime",
@@ -22820,7 +22821,7 @@ def create_app(
             if direct_host_entry and host_runs
             else graph_run_id_for(summary_conversation_id)
         )
-        event = runtime.active_store.append_event(
+        event = emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="host_runs.prepared",
             actor=request.actor_id,
@@ -22900,7 +22901,7 @@ def create_app(
         created_events: list[AgentEvent] = []
         for task in tasks:
             created_events.append(
-                runtime.active_store.append_event(
+                emit_control_plane_event(runtime.active_store,
                     engagement_id,
                     event_type="agent_runtime.task_created",
                     actor=request.actor_id,
@@ -22916,7 +22917,7 @@ def create_app(
                     },
                 )
             )
-        plan_event = runtime.active_store.append_event(
+        plan_event = emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_runtime.plan_materialized",
             actor=request.actor_id,
@@ -23060,7 +23061,7 @@ def create_app(
             )
             fork_graph_status = "interrupted" if source_pending is not None else "blocked"
             fork_graph_events.append(
-                runtime.active_store.append_event(
+                emit_control_plane_event(runtime.active_store,
                     engagement_id,
                     event_type="agent_runtime.host_graph_forked",
                     actor=request.actor_id,
@@ -23108,7 +23109,7 @@ def create_app(
                     }
                 )
                 fork_graph_events.append(
-                    runtime.active_store.append_event(
+                    emit_control_plane_event(runtime.active_store,
                         engagement_id,
                         event_type="action_request.created",
                         actor="agent_runtime",
@@ -23195,7 +23196,7 @@ def create_app(
         )
         if source_skill_event is not None:
             fork_graph_events.append(
-                runtime.active_store.append_event(
+                emit_control_plane_event(runtime.active_store,
                     engagement_id,
                     event_type="agent_context.skills_selected",
                     actor=request.actor_id,
@@ -23222,7 +23223,7 @@ def create_app(
         )
         if source_knowledge_event is not None:
             fork_graph_events.append(
-                runtime.active_store.append_event(
+                emit_control_plane_event(runtime.active_store,
                     engagement_id,
                     event_type="agent_context.knowledge_selected",
                     actor=request.actor_id,
@@ -23243,7 +23244,7 @@ def create_app(
             )
         events = [
             *fork_graph_events,
-            runtime.active_store.append_event(
+            emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.task_created",
                 actor=request.actor_id,
@@ -23253,7 +23254,7 @@ def create_app(
                 graph_run_id=forked_task.graph_run_id,
                 payload={"task": forked_task.model_dump(mode="json")},
             ),
-            runtime.active_store.append_event(
+            emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.session_forked",
                 actor=request.actor_id,
@@ -23315,7 +23316,7 @@ def create_app(
         )
         for gate_event in gate_events:
             events.append(
-                runtime.active_store.append_event(
+                emit_control_plane_event(runtime.active_store,
                     engagement_id,
                     event_type=str(gate_event["event_type"]),
                     actor=str(gate_event["actor"]),
@@ -23355,7 +23356,7 @@ def create_app(
             for task in tasks:
                 materialized_task_ids.append(task.task_id)
                 events.append(
-                    runtime.active_store.append_event(
+                    emit_control_plane_event(runtime.active_store,
                         engagement_id,
                         event_type="agent_runtime.task_created",
                         actor=request.actor_id,
@@ -23369,7 +23370,7 @@ def create_app(
                 )
             if tasks:
                 events.append(
-                    runtime.active_store.append_event(
+                    emit_control_plane_event(runtime.active_store,
                         engagement_id,
                         event_type="agent_runtime.plan_materialized",
                         actor=request.actor_id,
@@ -23407,7 +23408,7 @@ def create_app(
                             note=request.reason,
                         ),
                     )
-                    event = runtime.active_store.append_event(
+                    event = emit_control_plane_event(runtime.active_store,
                         engagement_id,
                         event_type="agent_runtime.task_leased",
                         actor=request.actor_id,
@@ -23449,7 +23450,7 @@ def create_app(
             claim_reason = "maintenance-only tick; claim-next owns production task claiming"
         if assignments:
             events.append(
-                runtime.active_store.append_event(
+                emit_control_plane_event(runtime.active_store,
                     engagement_id,
                     event_type="agent_runtime.scheduler_tick",
                     actor=request.actor_id,
@@ -23524,7 +23525,7 @@ def create_app(
                 ),
                 stop_reason_hint="maintenance_worker_kinds_required",
             )
-            skipped_event = runtime.active_store.append_event(
+            skipped_event = emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.dispatch_skipped",
                 actor=request.actor_id,
@@ -23536,7 +23537,7 @@ def create_app(
                     "filtered_worker_kinds": [],
                 },
             )
-            completed_event = runtime.active_store.append_event(
+            completed_event = emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.dispatch_completed",
                 actor=request.actor_id,
@@ -23580,7 +23581,7 @@ def create_app(
                 filtered_worker_kinds=filtered_worker_kinds,
                 dry_run=request.dry_run,
             )
-            skipped_event = runtime.active_store.append_event(
+            skipped_event = emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.dispatch_skipped",
                 actor=request.actor_id,
@@ -23591,7 +23592,7 @@ def create_app(
                     "filtered_worker_kinds": list(filtered_worker_kinds),
                 },
             )
-            completed_event = runtime.active_store.append_event(
+            completed_event = emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.dispatch_completed",
                 actor=request.actor_id,
@@ -23656,7 +23657,7 @@ def create_app(
         executed_task_ids: list[str] = []
         skipped_task_ids: list[str] = list(tick.skipped_task_ids)
         if filtered_worker_kinds:
-            skipped_event = runtime.active_store.append_event(
+            skipped_event = emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.dispatch_skipped",
                 actor=request.actor_id,
@@ -23690,7 +23691,7 @@ def create_app(
             filtered_worker_kinds=filtered_worker_kinds,
             dry_run=request.dry_run,
         )
-        completed_event = runtime.active_store.append_event(
+        completed_event = emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_runtime.dispatch_completed",
             actor=request.actor_id,
@@ -23773,7 +23774,7 @@ def create_app(
             dispatches=tuple(dispatches),
             dry_run=request.dispatch.dry_run,
         )
-        loop_event = runtime.active_store.append_event(
+        loop_event = emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_runtime.dispatch_loop_completed",
             actor=request.actor_id,
@@ -23868,7 +23869,7 @@ def create_app(
             for item in snapshot.tasks
         )
         task = task.model_copy(update={"status": "planned" if session_has_active_task else "ready"})
-        event = runtime.active_store.append_event(
+        event = emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_runtime.task_created",
             actor=request.actor_id,
@@ -25193,7 +25194,7 @@ def create_app(
             projection=projection,
             conversation_id=conversation_id,
         )
-        event = runtime.active_store.append_event(
+        event = emit_control_plane_event(runtime.active_store,
             engagement_id,
             event_type="agent_context.skills_selected",
             actor=request.actor_id,
