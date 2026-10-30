@@ -7286,7 +7286,9 @@ def _normalize_node_contract(
         if not isinstance(verdicts, list):
             problems = (("channel_verdicts_missing", "channel_verdicts must be a list for every handed-off channel"),)
         else:
-            envelope_channels = _envelope_attack_channels(envelope)
+            envelope_channels = _proof_channel_candidates(
+                _envelope_attack_channels(envelope)
+            )
             problems = _channel_verdict_minimum_effort_problems(
                 verdicts,
                 channels=envelope_channels,
@@ -7319,7 +7321,7 @@ def _normalize_node_contract(
                     }
                     for channel in _uncovered_channel_verdict_rows(
                         verdicts,
-                        envelope_channels,
+                        _proof_channel_candidates(envelope_channels),
                     )[:16]
                 ],
             }
@@ -7786,8 +7788,10 @@ def _normalize_final_agent_response(
     message: dict[str, Any],
     envelope: dict[str, Any],
     task: dict[str, Any],
+    evidence_aliases: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     node_id = _agent_node_id(envelope, task)
+    _replace_evidence_aliases(parsed, evidence_aliases or {})
     _normalize_channel_verdict_schema(parsed)
     status = str(parsed.get("status") or "completed")
     if status not in {"running", "waiting_user", "blocked", "deferred", "completed", "failed"}:
@@ -8159,7 +8163,7 @@ def _channel_verdict_minimum_effort_problems(
         if not isinstance(verdict, dict):
             problems.append((f"channel_verdict_{index}_invalid", "verdict entry must be an object"))
             continue
-        channel = str(verdict.get("channel_finding_id") or f"channel[{index}]")
+        channel = f"channel_verdict[{index}]"
         v = str(verdict.get("verdict") or "").strip().lower()
         if v not in {"confirmed", "refuted", "unresolved"}:
             problems.append((f"channel_{channel}_verdict_invalid", f"verdict={v!r} must be confirmed/refuted/unresolved"))
@@ -8185,20 +8189,32 @@ def _channel_verdict_minimum_effort_problems(
                 problems.append(
                     (f"channel_{channel}_unresolved_without_repair", "unresolved requires repair_actions")
                 )
-    for channel in _uncovered_channel_verdict_rows(verdicts, channels):
-        channel_id = str(
-            channel.get("channel_id")
-            or channel.get("finding_id")
-            or channel.get("url")
-            or "unknown"
-        )
+    proof_channels = _proof_channel_candidates(channels)
+    for index, _channel in enumerate(
+        _uncovered_channel_verdict_rows(verdicts, proof_channels)
+    ):
         problems.append(
             (
-                f"channel_{channel_id}_uncovered",
-                "emit one channel_verdicts row using the exact handed-off channel_id or finding_id",
+                f"handed_off_channel_{index}_uncovered",
+                "emit one channel_verdicts row using the exact channel_id from "
+                "failure_attribution.required_channel_verdicts",
             )
         )
     return tuple(dict.fromkeys(problems))
+
+
+def _proof_channel_candidates(
+    channels: tuple[dict[str, Any], ...],
+) -> tuple[dict[str, Any], ...]:
+    """Exclude observation-only rows that are not obligations to prove."""
+
+    from .app_helpers import _is_proof_lane_context_only
+
+    return tuple(
+        channel
+        for channel in channels
+        if not _is_proof_lane_context_only(channel.get("category"))
+    )
 
 
 def _uncovered_channel_verdict_rows(
@@ -9218,6 +9234,40 @@ def _normalize_channel_verdict_schema(parsed: dict[str, Any]) -> None:
             item.setdefault("reason", reason)
         normalized.append(item)
     parsed["channel_verdicts"] = normalized
+
+
+def _replace_evidence_aliases(
+    value: Any,
+    aliases: Mapping[str, str],
+) -> None:
+    """Replace tool-envelope ids in evidence fields with their evidence ids."""
+
+    if not aliases:
+        return
+    evidence_keys = {
+        "evidence",
+        "evidence_id",
+        "evidence_ref",
+        "evidence_refs",
+        "evidence_ref_ids",
+        "basis_refs",
+    }
+
+    def replace(item: Any) -> Any:
+        if isinstance(item, str):
+            return aliases.get(item, item)
+        if isinstance(item, list):
+            return [replace(child) for child in item]
+        if isinstance(item, tuple):
+            return tuple(replace(child) for child in item)
+        if isinstance(item, dict):
+            for key, child in item.items():
+                item[key] = replace(child) if key in evidence_keys else child
+                if key not in evidence_keys:
+                    replace(item[key])
+        return item
+
+    replace(value)
 
 
 def _tool_requires_confirmation(result: Any) -> bool:

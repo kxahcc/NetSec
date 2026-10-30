@@ -1816,6 +1816,7 @@ def _run_claimed_task_impl(
     degradation: dict[str, Any] | None = None
     claimed_tool_ids: set[str] = set()
     successful_tool_ids: set[str] = set()
+    evidence_aliases: dict[str, str] = {}
     route_meta: dict[str, Any] | None = None
     final_status = "deferred"
     final_summary = ""
@@ -3206,6 +3207,7 @@ def _run_claimed_task_impl(
                 message=message,
                 envelope=envelope,
                 task=task,
+                evidence_aliases=evidence_aliases,
             )
             normalized = _enforce_fingerprint_cve_step(
                 normalized,
@@ -3782,6 +3784,21 @@ def _run_claimed_task_impl(
             tool_records.append(call_record)
             if envelope_payload:
                 envelopes.append(envelope_payload)
+                envelope_id = str(envelope_payload.get("envelope_id") or "").strip()
+                for evidence_ref in (
+                    *(envelope_payload.get("evidence_refs") or ()),
+                    *(envelope_payload.get("observation_evidence_refs") or ()),
+                ):
+                    if not isinstance(evidence_ref, dict):
+                        continue
+                    evidence_id = str(
+                        evidence_ref.get("evidence_id")
+                        or evidence_ref.get("evidence_ref")
+                        or ""
+                    ).strip()
+                    if envelope_id and evidence_id:
+                        evidence_aliases[envelope_id] = evidence_id
+                        break
                 for evidence_id, located in artifact_index_from_envelopes([envelope_payload]).items():
                     evidence_artifacts.setdefault(evidence_id, located)
                     turn_evidence_ids.add(str(evidence_id))

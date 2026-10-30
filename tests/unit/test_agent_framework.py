@@ -10038,6 +10038,7 @@ def test_web_verdict_normalization_keeps_coverage_and_evidence_strict() -> None:
     from netsec_control_plane.runner_helpers import (
         _channel_verdict_minimum_effort_problems,
         _normalize_channel_verdict_schema,
+        _replace_evidence_aliases,
     )
 
     parsed = {
@@ -10064,12 +10065,19 @@ def test_web_verdict_normalization_keeps_coverage_and_evidence_strict() -> None:
         channels=({"channel_id": "candidate:sqli"},),
     ) == ()
     assert any(
-        "candidate:xss_uncovered" in code
+        "handed_off_channel_0_uncovered" in code
         for code, _detail in _channel_verdict_minimum_effort_problems(
             parsed["channel_verdicts"],
             channels=({"channel_id": "candidate:xss"},),
         )
     )
+
+    _replace_evidence_aliases(
+        parsed,
+        {"ev-tool-1": "ev-tool-canonical"},
+    )
+    assert parsed["channel_verdicts"][0]["evidence_ref"] == "ev-tool-canonical"
+    assert parsed["channel_verdicts"][0]["evidence_refs"] == ("ev-tool-canonical",)
 
 
 def test_endpoint_closure_assessment_does_not_require_an_agent_context() -> None:
