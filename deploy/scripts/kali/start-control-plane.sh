@@ -7,6 +7,10 @@
 # Override with env vars when the host/topology changes (e.g. another NAT).
 set -e
 cd /home/kali/netsec
+# The server's safe fallback is projection-only, which observes tasks but never
+# claims them. This product launch script owns task execution, so make that
+# authority explicit while still allowing an operator to force projection mode.
+export NETSEC_V2_AGENT_WORKER_EXECUTION_MODE="${NETSEC_V2_AGENT_WORKER_EXECUTION_MODE:-execution}"
 # Canonical tool location, shared by the registry and every subprocess.
 # `agent/core/tool_discovery._augmented_path_env()` appends ``~/.local/bin`` and
 # ``~/go/bin`` for *lookups* only ("used for resolution, not written into the
