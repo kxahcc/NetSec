@@ -11447,7 +11447,8 @@ def _sync_host_stage_run_agent_after_graph(
             progress_created_at = getattr(latest_recovery_progress, "created_at", None)
             progress_payload = (
                 latest_recovery_progress.payload
-                if isinstance(latest_recovery_progress.payload, dict)
+                if latest_recovery_progress is not None
+                and isinstance(latest_recovery_progress.payload, dict)
                 else {}
             )
             recovery_succeeded = (
