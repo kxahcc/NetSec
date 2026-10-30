@@ -37,11 +37,13 @@ def register_reports_routes(
     @app.get("/engagements/{engagement_id}/reports", response_model=ReportLifecycleListResponse)
     def list_engagement_reports(
         engagement_id: str,
-        language: str = Query("en-US"),
+        language: str | None = Query(None),
         kind: Literal["results", "audit"] = Query("results"),
     ) -> ReportLifecycleListResponse:
         active_store.get_engagement(engagement_id)
-        response_language = normalize_response_language(language)
+        response_language = (
+            normalize_response_language(language) if language is not None else ""
+        )
         read_by_types = getattr(active_store, "list_events_by_types", None)
         events = (
             read_by_types(
@@ -61,7 +63,10 @@ def register_reports_routes(
             payload = lifecycle_report_payload(events, revision.report_id) or {}
             return (
                 str(payload.get("report_kind") or "") == kind
-                and str(payload.get("response_language") or "") == response_language
+                and (
+                    not response_language
+                    or str(payload.get("response_language") or "") == response_language
+                )
             )
 
         revisions = tuple(

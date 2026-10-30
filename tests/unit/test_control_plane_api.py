@@ -8915,6 +8915,11 @@ def test_control_plane_api_returns_unified_report_preview_without_secret_leakage
         assert revisions[report_one_id]["status"] == "superseded"
         assert revisions[report_one_id]["superseded_by"] == report_two_id
         assert revisions[report_two_id]["status"] == "final"
+        default_lifecycle = client.get("/engagements/eng-report-api-1/reports")
+        assert default_lifecycle.status_code == 200
+        assert {
+            item["report_id"] for item in default_lifecycle.json()["revisions"]
+        } == {report_one_id, report_two_id}
 
         markdown = client.get("/engagements/eng-report-api-1/report.md")
         assert markdown.status_code == 200
