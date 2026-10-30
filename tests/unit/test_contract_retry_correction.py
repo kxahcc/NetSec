@@ -85,6 +85,32 @@ def test_channel_coverage_retry_names_exact_channel_ids() -> None:
     assert plan["repair_only"] is False
 
 
+def test_channel_minimum_effort_retry_names_the_missing_row_fields() -> None:
+    normalized = {
+        "status": "deferred",
+        "failure_attribution": {
+            "category": "structured_output_invalid",
+            "blockers": ["channel_verdict_minimum_effort_not_met"],
+            "channel_verdict_problems": [
+                "refuted_without_alternatives: obligation:web:path:/docs",
+                "unresolved_without_repair: obligation:web:path:/phpinfo.php",
+            ],
+        },
+    }
+    plan = _contract_retry_plan(
+        normalized,
+        {},
+        envelope={"response_language": "en-US"},
+        turn_index=1,
+        config=_Config(),
+    )
+
+    assert plan is not None
+    assert "obligation:web:path:/docs" in plan["correction"]
+    assert "attempted_alternatives" in plan["correction"]
+    assert "repair_actions" in plan["correction"]
+
+
 def test_channel_coverage_progress_includes_the_missing_channel_set() -> None:
     normalized = {
         "status": "deferred",

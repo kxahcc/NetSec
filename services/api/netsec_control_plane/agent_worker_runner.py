@@ -7665,6 +7665,18 @@ def _contract_retry_plan(
     missing_hint = ", ".join(blockers) if blockers else str(
         failure_attribution.get("category") or "the required output contract"
     )
+    channel_verdict_problems = tuple(
+        str(item)
+        for item in (failure_attribution.get("channel_verdict_problems") or ())
+        if str(item).strip()
+    )
+    if channel_verdict_problems and "channel_verdict_minimum_effort_not_met" in blockers:
+        missing_hint = (
+            "channel_verdict_minimum_effort_not_met -- "
+            + "; ".join(channel_verdict_problems[:8])
+            + ". For refuted rows add target-bound evidence_ref and attempted_alternatives; "
+            "for unresolved/needs_evidence rows add concrete repair_actions."
+        )
     # an unread citation is not a shape problem -- the model must open the
     # evidence before it can honestly judge it, so the correction says so.
     unread_ids = [
