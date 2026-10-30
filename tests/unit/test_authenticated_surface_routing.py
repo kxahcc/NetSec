@@ -89,6 +89,30 @@ def test_credential_acceptance_without_surface_cannot_complete() -> None:
     assert normalized["blocker"] == "authenticated_surface_refs_missing"
 
 
+def test_existence_verdict_does_not_mint_access_proof() -> None:
+    parsed = {
+        "status": "completed",
+        "summary": "The login endpoint is reachable.",
+        "channel_verdicts": [
+            {
+                "channel_finding_id": "candidate:login",
+                "verdict": "confirmed",
+                "reason": "GET /login.php returned 200",
+                "evidence_ref": "ev-reachability",
+            }
+        ],
+    }
+
+    refs = _structured_refs_from_response(
+        parsed,
+        envelope={"node_id": "web_existence_validation"},
+        task={"metadata": {"host_stage_node": "web_existence_validation"}},
+    )
+
+    assert tuple(refs["web_existence_refs"]) == ("ev-reachability",)
+    assert tuple(refs.get("web_access_refs", ())) == ()
+
+
 def test_credential_flag_inside_l3_candidate_routes_to_surface_enumeration() -> None:
     parsed = {
         "status": "completed",

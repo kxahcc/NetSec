@@ -41,6 +41,7 @@ from netsec_control_plane.app import (  # noqa: E402
     _host_stage_effective_resume_checkpoint_id,
     _host_stage_reopen_counts,
     _host_stage_run_entrypoint,
+    _host_stage_run_agent_pending_execution,
 )
 from netsec_control_plane.app_helpers import _l3_ref_to_attack_channel  # noqa: E402
 
@@ -1143,6 +1144,13 @@ def test_successor_map_matches_the_graph_edges() -> None:
     assert host_stage_successor_node(
         "web_access_validation", {"web_access_refs": ["x"], "status": "running"}
     ) == "l3_safe_validation"
+
+
+def test_contract_retry_keeps_worker_execution_pending() -> None:
+    assert _host_stage_run_agent_pending_execution(SimpleNamespace(status="ready")) is True
+    assert _host_stage_run_agent_pending_execution(SimpleNamespace(status="running")) is True
+    assert _host_stage_run_agent_pending_execution(SimpleNamespace(status="completed")) is False
+    assert _host_stage_run_agent_pending_execution(None) is False
 
 
 def test_visit_and_output_signature_helpers() -> None:

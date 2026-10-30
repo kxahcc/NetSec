@@ -77,6 +77,7 @@ def test_derived_refs_anchor_on_the_evidence_id_not_the_event_id() -> None:
     envelope = {
         "tool_id": "curl_http_probe",
         "summary": "HTTP/1.1 200 OK",
+        "request_arguments": {"load_cookie_jar_path": "/tmp/browser-session.json"},
         "evidence_refs": [{"evidence_id": "ev_tool_abc123"}],
     }
     refs: list[str] = []
@@ -92,12 +93,18 @@ def test_derived_refs_anchor_on_the_evidence_id_not_the_event_id() -> None:
     # regresses for producers that do not carry one.
     compact: list[str] = []
     _append_web_access_refs_from_tool_record(
-        {"tool_id": "httpx", "summary": "HTTP/2 200"}, "evt_999", compact
+        {
+            "tool_id": "httpx",
+            "summary": "HTTP/2 200",
+            "request_arguments": {"browser_session_id": "browser_123"},
+        },
+        "evt_999",
+        compact,
     )
     assert compact == ["web_access:evt_999:httpx:200"], compact
 
 
-def test_web_access_refs_derive_generically_from_http_statuses():
+def test_web_access_refs_reject_bare_reachability_evidence():
     events = (
         _tool_ev("e1", "curl_http_probe", "HTTP/1.1 200 OK\n<html>real content</html>"),
         _tool_ev("e2", "curl_http_probe", "HTTP/1.1 401 Unauthorized\nWWW-Authenticate: Basic"),
@@ -105,12 +112,29 @@ def test_web_access_refs_derive_generically_from_http_statuses():
         _tool_ev("e4", "httpx", "HTTP/2 503 Service Unavailable"),
     )
     refs = _derive_web_access_refs_from_tool_evidence(events, "run-1")
-    assert any(":200" in r for r in refs)
-    assert any(":401" in r for r in refs)
-    assert not any(":404" in r for r in refs)
-    assert not any(":503" in r for r in refs)
-    # Protocol-level derivation must never embed target/lab-specific names.
-    assert not any("dvwa" in r.lower() for r in refs)
+    assert refs == ()
+
+
+def test_web_access_refs_require_a_session_or_specialist_validation():
+    session_envelope = {
+        "tool_id": "curl_http_probe",
+        "summary": "HTTP/1.1 200 OK\nauthenticated module",
+        "request_arguments": {"load_cookie_jar_path": "/tmp/browser-session.json"},
+        "evidence_refs": [{"evidence_id": "ev_tool_session"}],
+    }
+    refs: list[str] = []
+    _append_web_access_refs_from_tool_record(session_envelope, "evt_session", refs)
+    assert refs == ["web_access:ev_tool_session:curl_http_probe:200"]
+
+    specialist = {
+        "tool_id": "sqlmap_safe_probe",
+        "status": "success",
+        "summary": "injectable parameter confirmed",
+        "evidence_refs": [{"evidence_id": "ev_tool_sqlmap"}],
+    }
+    refs = []
+    _append_web_access_refs_from_tool_record(specialist, "evt_sqlmap", refs)
+    assert refs == ["web_access:ev_tool_sqlmap:sqlmap_safe_probe:success"]
 
 
 def test_web_access_projection_uses_derived_refs_when_worker_omits_them():

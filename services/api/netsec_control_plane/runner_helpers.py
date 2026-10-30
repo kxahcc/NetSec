@@ -8120,13 +8120,19 @@ def _structured_refs_from_response(
             continue
         confirmed_ref = str(verdict.get("evidence_ref") or verdict.get("evidence_id") or "").strip()
         if confirmed_ref:
-            refs["web_access_refs"].append(confirmed_ref)
             refs["web_existence_refs"].append(confirmed_ref)
-            if (
+            credential_accepted = (
                 str(verdict.get("shape") or verdict.get("evidence_shape") or "").strip().lower()
                 == "credential_accepted"
                 or bool(verdict.get("credential_accepted"))
-            ):
+            )
+            # Existence validation proves that a channel is reachable; it does
+            # not prove that authorization, a session, sensitive data or an
+            # injection primitive was exercised.  Only the access node (or an
+            # explicit credential-acceptance verdict) may mint access proof.
+            if node_id == "web_access_validation" or credential_accepted:
+                refs["web_access_refs"].append(confirmed_ref)
+            if credential_accepted:
                 refs["credential_accepted_refs"].append(confirmed_ref)
     for key in ("l3_candidate_refs", "validation_refs"):
         values = _ref_strings(parsed.get(key))

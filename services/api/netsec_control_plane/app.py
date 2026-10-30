@@ -11146,6 +11146,22 @@ def _host_stage_node_waits_for_agent_worker(
     return task.status in {"planned", "ready", "running", "waiting_user"}
 
 
+def _host_stage_run_agent_pending_execution(run_agent: AgentRuntimeTask | None) -> bool:
+    """Whether the persistent run agent still owns executable work.
+
+    A structured-output contract retry leaves the run agent ``ready`` after the
+    graph has already recorded the failed attempt as a real node visit.  The
+    loop guard must not interpret that failed turn as "no new output" while the
+    retry is still queued; doing so closes the node with platform-authored
+    coverage before the model gets its next turn.
+    """
+
+    return bool(
+        run_agent is not None
+        and run_agent.status in {"planned", "ready", "running"}
+    )
+
+
 def _has_active_coverage_fanout_tasks(
     engagement_id: str,
     *,
@@ -18351,6 +18367,7 @@ def _evaluate_host_stage_node(
         active_model_config_store=runtime.active_model_config_store,
         active_store=runtime.active_store,
     )
+    worker_execution_pending = _host_stage_run_agent_pending_execution(run_agent)
     run_agent_metadata = (
         run_agent.metadata
         if run_agent is not None and isinstance(run_agent.metadata, dict)
@@ -18556,6 +18573,7 @@ def _evaluate_host_stage_node(
     )
     repeated_without_new_output = (
         node_id not in _HOST_STAGE_REPEATABLE_WAIT_NODES
+        and not worker_execution_pending
         and not worker_has_not_reported
         and not node_recovery_requested
         and node_visits >= 1
@@ -18564,6 +18582,7 @@ def _evaluate_host_stage_node(
     )
     visit_budget_exceeded = (
         node_id not in _HOST_STAGE_REPEATABLE_WAIT_NODES
+        and not worker_execution_pending
         and not worker_has_not_reported
         and not node_recovery_requested
         and visit_budget > 0

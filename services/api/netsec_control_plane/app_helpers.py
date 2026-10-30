@@ -9865,20 +9865,56 @@ def _append_web_access_refs_from_tool_record(
 ) -> None:
     """Classify one bounded HTTP probe as a generic access decision.
 
-    Access differs from existence: a reachable channel that returns 2xx/3xx/401
-    or 403 has produced an access/authorization signal (accessible, redirect,
-    auth-required or forbidden). 404/410 is negative existence (no access
-    decision) and 5xx is an indeterminate server state, so neither becomes an
-    access ref. This keeps the derivation protocol-level and target-agnostic.
+    Access differs from existence.  A bare unauthenticated 2xx/3xx/401/403 only
+    proves that a URL exists; treating it as access proof skips the session,
+    authorization and injection work owned by ``web_access_validation``.
+    Generic HTTP probes therefore count only when they carry an established
+    browser/cookie session.  Specialist validation tools may also produce an
+    access ref when they complete, because their result is the validation turn
+    itself.  The model can always emit an explicit access ref for evidence the
+    platform cannot classify safely.
     """
     # Same anchor rule as existence: prefer the evidence id the envelope minted
     # (it carries artifact + hash + target binding) over the event id.
     anchor = _record_evidence_anchor(record) or event_id
     tool_id = str(record.get("tool_id") or "")
-    if tool_id not in {"curl_http_probe", "httpx", "httpx_probe", "ffuf_content_discovery"}:
+    generic_http_tools = {
+        "curl_http_probe",
+        "httpx",
+        "httpx_probe",
+        "ffuf_content_discovery",
+    }
+    specialist_access_tools = {
+        "browser_verify",
+        "dalfox_xss_scan",
+        "sqlmap_safe_probe",
+        "zap_active_scan",
+    }
+    if tool_id not in generic_http_tools and tool_id not in specialist_access_tools:
         return
     summary = str(record.get("summary") or "")
     if not summary:
+        return
+    if tool_id in specialist_access_tools:
+        status = str(record.get("status") or "").strip().lower()
+        if status in {"success", "completed", "ok"}:
+            refs.append(f"web_access:{anchor}:{tool_id}:success")
+        return
+    request_arguments = (
+        record.get("request_arguments")
+        if isinstance(record.get("request_arguments"), dict)
+        else {}
+    )
+    session_bound = any(
+        str(request_arguments.get(key) or "").strip()
+        for key in (
+            "browser_session_id",
+            "cookie_header",
+            "cookie_jar_path",
+            "load_cookie_jar_path",
+        )
+    )
+    if not session_bound:
         return
     if tool_id == "ffuf_content_discovery":
         for name, code in re.findall(r"([A-Za-z0-9_./-]+)\s*\[Status:\s*(\d{3})", summary):
@@ -9897,10 +9933,10 @@ def _derive_web_access_refs_from_tool_evidence(
 ) -> tuple[str, ...]:
     """Deterministically derive web_access_refs from bounded HTTP tool evidence.
 
-    The web_access_validation contract advances on web_access_refs, but the
-    model often keeps probing channels without emitting the structured field,
-    inflating turn count and cost. Deriving access refs from the probe responses
-    (2xx/3xx/401/403 = a real access decision) closes that loop generically.
+    The fallback only recognizes evidence that already crossed the existence
+    boundary: a generic HTTP request with a recorded session, or a specialist
+    validation tool completing its turn.  Bare reachability is never promoted
+    to access proof.
     """
     refs: list[str] = []
     allowed_run_ids = {None, "", run_id}
