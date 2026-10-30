@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any, Literal, Sequence
 from weakref import WeakKeyDictionary
 
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
 import urllib.request
 
@@ -8505,6 +8505,44 @@ def _channel_identity(
     )
 
 
+_PROOF_LANE_CONTEXT_ONLY_CATEGORIES = frozenset({
+    "technology",
+    "waf",
+    "cdn",
+    "service",
+    "port",
+    "tls",
+    "headers",
+    "asset",
+    "url",
+    "version",
+    "version_disclosure",
+    "info",
+    "unknown",
+    "login_interface",
+    "admin_interface",
+    "api_endpoint",
+})
+
+
+def _is_proof_lane_context_only(value: Any) -> bool:
+    return normalize_class_token(value) in _PROOF_LANE_CONTEXT_ONLY_CATEGORIES
+
+
+def _host_target_base_url(host_run: Any) -> str:
+    target = getattr(getattr(host_run, "handoff", None), "target", None)
+    base_url = str(getattr(target, "url", "") or "").strip()
+    if base_url:
+        return base_url
+    host = str(getattr(target, "host", "") or getattr(target, "ip", "") or "").strip()
+    port = getattr(target, "port", None)
+    service = str(getattr(target, "service", "") or "").lower()
+    if not host:
+        return ""
+    scheme = "https" if "https" in service else "http"
+    return f"{scheme}://{host}:{int(port)}" if port else f"{scheme}://{host}"
+
+
 def _host_stage_attack_channels(
     host_run: HostRunRecord,
     events: tuple[AgentEvent, ...],
@@ -8549,7 +8587,8 @@ def _host_stage_attack_channels(
             ),
         }
         for finding in host_run.handoff.hypotheses
-        if finding.channel_type or finding.url
+        if (finding.channel_type or finding.url)
+        and not _is_proof_lane_context_only(finding.category)
     ]
     # Stage 1 can describe the same endpoint as a bare host:port and as a full
     # URL. The judgement ledger already uses claim identity; the Host channel
@@ -8559,6 +8598,51 @@ def _host_stage_attack_channels(
     for channel in channels:
         channels_by_claim.setdefault(_candidate_claim_identity(channel), channel)
     channels = list(channels_by_claim.values())
+    asm_hypotheses = tuple(getattr(host_run.handoff, "asm_hypotheses", ()) or ())
+    if asm_hypotheses:
+        channels_by_finding_id = {
+            str(channel.get("finding_id") or ""): channel
+            for channel in channels
+            if str(channel.get("finding_id") or "").strip()
+        }
+        for hypothesis in asm_hypotheses:
+            provenance = getattr(hypothesis, "provenance", None)
+            provenance = provenance if isinstance(provenance, dict) else {}
+            source_finding_id = str(provenance.get("source_finding_id") or "").strip()
+            hypothesis_id = str(getattr(hypothesis, "hypothesis_id", "") or "").strip()
+            channel = channels_by_finding_id.get(source_finding_id)
+            if channel is None:
+                # A hypothesis without a concrete candidate channel is context
+                # for L2, not an executable proof lane.  Inventing a GET channel
+                # from its fallback binding turned admin/technology observations
+                # into Web work and pushed L3 into its large channel-contract
+                # branch even though no input surface existed.
+                continue
+            channel["hypothesis_id"] = hypothesis_id
+            channel["claim"] = str(getattr(hypothesis, "claim", "") or "")
+            channel["evidence_criteria"] = [
+                str(item)
+                for item in (getattr(hypothesis, "evidence_criteria", ()) or ())
+                if str(item).strip()
+            ]
+            channel["falsification_criteria"] = [
+                str(item)
+                for item in (getattr(hypothesis, "falsification_criteria", ()) or ())
+                if str(item).strip()
+            ]
+            channel["suggested_probes"] = [
+                str(item)
+                for item in (getattr(hypothesis, "suggested_probes", ()) or ())
+                if str(item).strip()
+            ]
+            channel["tools"] = [
+                str(item)
+                for item in (getattr(hypothesis, "tools", ()) or ())
+                if str(item).strip()
+            ]
+            channel["evidence_level"] = str(getattr(hypothesis, "evidence_level", "") or "")
+            channel["evidence_level_cap"] = str(getattr(hypothesis, "evidence_level_cap", "") or "")
+            channel["origin"] = str(getattr(hypothesis, "origin", "") or "")
     # De-duplicate by identity, not by URL: two work orders about the same URL
     # are *two* units when they name different input points, and collapsing them
     # by URL is how "which parameter is untested" stopped being answerable.
@@ -8581,6 +8665,8 @@ def _host_stage_attack_channels(
         if not category:
             declared_type = normalize_class_token(order.get("channel_type") or "")
             category = declared_type if is_vulnerability_class(declared_type) else UNCLASSIFIED
+        if _is_proof_lane_context_only(category):
+            continue
         if not url and not strategy:
             continue
         identity = _channel_identity(
@@ -8609,6 +8695,15 @@ def _host_stage_attack_channels(
                 "param": str(order.get("param") or order.get("channel_param") or ""),
                 "method": str(order.get("method") or "GET"),
                 "validation_strategy": str(order.get("validation_strategy") or ""),
+                "hypothesis_id": str(order.get("hypothesis_id") or ""),
+                "evidence_level": str(order.get("evidence_level") or ""),
+                "evidence_level_cap": str(order.get("evidence_level_cap") or ""),
+                "evidence_criteria": list(
+                    _strings_from_any(order.get("evidence_criteria"))
+                ),
+                "falsification_criteria": list(
+                    _strings_from_any(order.get("falsification_criteria"))
+                ),
                 "source": "l2_work_order",
                 # Which instruments could decide this class.  Input, not a decision: the
                 # model still picks one and has to give a reason with the call.
@@ -8637,6 +8732,8 @@ def _host_stage_attack_channels(
         channel = _l3_ref_to_attack_channel(ref_id, observed_paths)
         if not channel:
             continue
+        if _is_proof_lane_context_only(channel.get("category")):
+            continue
         seen_finding_ids.add(ref_id.lower())
         channels.append(channel)
     # Observed module endpoints (e.g. /vulnerabilities/sqli_blind/) are real
@@ -8658,8 +8755,14 @@ def _host_stage_attack_channels(
         return path.rstrip("/").lower() or "/"
 
     seen_paths = {_channel_path_key(str(ch.get("url") or "")) for ch in channels}
+    target_base_url = _host_target_base_url(host_run)
     for path in observed_paths:
-        low = path.lower().strip()
+        observed_url = (
+            urljoin(target_base_url, str(path or "").strip())
+            if target_base_url
+            else str(path or "").strip()
+        )
+        low = observed_url.lower().strip()
         # The engagement root is already the target boundary. Re-adding it as
         # an observed channel duplicates root exposure candidates and makes the
         # Host lane prove the same target twice.
@@ -8675,7 +8778,10 @@ def _host_stage_attack_channels(
         # with an explicit `unclassified` category instead of a class inferred
         # from its path words.
         category, hint = module if module else ("unclassified", "observed")
-        fid = f"candidate:observed-{hint}"
+        fid = (
+            f"candidate:observed-{hint}-"
+            f"{hashlib.sha256(observed_url.encode('utf-8')).hexdigest()[:12]}"
+        )
         if fid.lower() in seen_finding_ids:
             continue
         seen_finding_ids.add(fid.lower())
@@ -8690,7 +8796,7 @@ def _host_stage_attack_channels(
                 "severity_signal": "unknown",
                 "stage_cap": "l3_candidate",
                 "channel_type": category,
-                "url": path,
+                "url": observed_url,
                 "param": "",
                 "method": "GET",
                 "source": "observed_surface",
@@ -8739,6 +8845,8 @@ def _host_stage_attack_channels(
             if child_count < 2:
                 continue
         for module_name, (category, hint) in profile.items():
+            if _is_proof_lane_context_only(category):
+                continue
             url = f"{index_url}/{module_name}/"
             if url.lower() in seen_urls:
                 continue
@@ -9386,6 +9494,11 @@ def _service_refs_from_tool_result_envelopes(envelopes: tuple[ToolResultEnvelope
 
 def _host_stage_hypothesis_refs(host_run: HostRunRecord, events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
     refs = [finding.finding_id for finding in host_run.handoff.hypotheses]
+    refs.extend(
+        str(getattr(hypothesis, "hypothesis_id", "") or "")
+        for hypothesis in (getattr(host_run.handoff, "asm_hypotheses", ()) or ())
+        if str(getattr(hypothesis, "hypothesis_id", "") or "").strip()
+    )
     refs.extend(_host_stage_refs_from_events(events, host_run.run_id, ("hypothesis_refs", "l2_refs")))
     return _dedupe_preserve_order(refs)
 

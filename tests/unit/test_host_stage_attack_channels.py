@@ -14,8 +14,10 @@ for sub in ("packages/contracts", "services/agent-framework", "services/web-inte
 from netsec_control_plane import app_helpers  # noqa: E402
 from netsec_control_plane.app_helpers import (  # noqa: E402
     _host_stage_attack_channels,
+    _host_stage_hypothesis_refs,
     _observed_path_module,
 )
+from netsec_v2_contracts import CandidateFinding, Hypothesis  # noqa: E402
 
 
 def _host_run(lab_profile_ref: str = "") -> SimpleNamespace:
@@ -34,6 +36,30 @@ def _store(observed_paths: tuple[str, ...]) -> SimpleNamespace:
         get_web_assessment=lambda eid: SimpleNamespace(
             web_surface=SimpleNamespace(observed_paths=observed_paths),
         ),
+    )
+
+
+def _asm_hypothesis(
+    *,
+    hypothesis_id: str = "asm-hyp-candidate-1",
+    source_finding_id: str = "candidate-1",
+    target_binding: str = "http://target.test/search?q=1",
+    claim_code: str = "sqli",
+) -> Hypothesis:
+    return Hypothesis(
+        hypothesis_id=hypothesis_id,
+        origin="asm",
+        target_binding=target_binding,
+        claim="the search parameter is injectable",
+        claim_code=claim_code,
+        claim_detail="search parameter",
+        evidence_criteria=("a bounded request pair returns a database-specific difference",),
+        falsification_criteria=("the bounded request pair returns identical responses",),
+        suggested_probes=("sqlmap_safe_probe",),
+        tools=("sqlmap_safe_probe",),
+        evidence_level="l3_fingerprinted",
+        evidence_level_cap="l4_hypothesis",
+        provenance={"source_finding_id": source_finding_id},
     )
 
 
@@ -108,6 +134,152 @@ def test_path_names_no_longer_classify_anything():
 
     assert _observed_path_module("/shop/sql-injection/") is None
     assert _observed_path_module("/api/xss/") is None
+
+
+def test_host_stage_hypothesis_refs_include_asm_hypotheses() -> None:
+    host_run = SimpleNamespace(
+        run_id="run-asm-hypothesis",
+        handoff=SimpleNamespace(
+            hypotheses=(),
+            asm_hypotheses=(_asm_hypothesis(),),
+        ),
+    )
+
+    refs = _host_stage_hypothesis_refs(host_run, ())
+
+    assert refs == ("asm-hyp-candidate-1",)
+
+
+def test_host_stage_attack_channels_carry_the_asm_hypothesis_contract() -> None:
+    host_run = SimpleNamespace(
+        engagement_id="eng-asm-hypothesis",
+        run_id="run-asm-hypothesis",
+        handoff=SimpleNamespace(
+            hypotheses=(
+                CandidateFinding(
+                    finding_id="candidate-1",
+                    title="Search parameter is injectable",
+                    category="sqli",
+                    channel_type="query_param",
+                    url="http://target.test/search?q=1",
+                    param="q",
+                    method="GET",
+                ),
+            ),
+            asm_hypotheses=(_asm_hypothesis(),),
+            scope_snapshot=SimpleNamespace(lab_profile_ref=""),
+        ),
+    )
+
+    channels = _host_stage_attack_channels(host_run, (), store=_store(()))
+
+    assert len(channels) == 1
+    channel = channels[0]
+    assert channel["hypothesis_id"] == "asm-hyp-candidate-1"
+    assert channel["category"] == "sqli"
+    assert channel["url"] == "http://target.test/search?q=1"
+    assert channel["evidence_criteria"] == [
+        "a bounded request pair returns a database-specific difference"
+    ]
+    assert channel["falsification_criteria"] == [
+        "the bounded request pair returns identical responses"
+    ]
+    assert channel["evidence_level"] == "l3_fingerprinted"
+    assert channel["evidence_level_cap"] == "l4_hypothesis"
+
+
+def test_context_hypotheses_do_not_invent_attack_channels() -> None:
+    host_run = SimpleNamespace(
+        engagement_id="eng-context-hypothesis",
+        run_id="run-context-hypothesis",
+        handoff=SimpleNamespace(
+            hypotheses=(),
+            asm_hypotheses=(
+                _asm_hypothesis(
+                    hypothesis_id="asm-hyp-context",
+                    source_finding_id="",
+                    target_binding="http://target.test/",
+                    claim_code="admin_interface",
+                ),
+            ),
+            scope_snapshot=SimpleNamespace(lab_profile_ref=""),
+        ),
+    )
+
+    channels = _host_stage_attack_channels(host_run, (), store=_store(()))
+
+    assert not channels
+
+
+def test_technology_handoff_stays_context_not_a_proof_channel() -> None:
+    host_run = SimpleNamespace(
+        engagement_id="eng-technology-context",
+        run_id="run-technology-context",
+        handoff=SimpleNamespace(
+            target=SimpleNamespace(url="http://target.test/"),
+            hypotheses=(
+                CandidateFinding(
+                    finding_id="candidate:asm-technology-1",
+                    title="Apache version disclosure",
+                    category="technology",
+                    channel_type="http",
+                    url="http://target.test/",
+                ),
+            ),
+            asm_hypotheses=(),
+            scope_snapshot=SimpleNamespace(lab_profile_ref=""),
+        ),
+    )
+
+    channels = _host_stage_attack_channels(host_run, (), store=_store(()))
+
+    assert channels == ()
+
+
+def test_l2_work_orders_preserve_the_shared_hypothesis_contract() -> None:
+    host_run = SimpleNamespace(
+        engagement_id="eng-l2-hypothesis",
+        run_id="run-l2-hypothesis",
+        handoff=SimpleNamespace(
+            hypotheses=(),
+            asm_hypotheses=(),
+            scope_snapshot=SimpleNamespace(lab_profile_ref=""),
+        ),
+    )
+    events = (
+        SimpleNamespace(
+            event_type="agent_runtime.tool_loop_turn_recorded",
+            run_id="run-l2-hypothesis",
+            payload={
+                "metadata": {
+                    "agent_work_orders": [
+                        {
+                            "id": "wo-sqli",
+                            "category": "sqli",
+                            "channel_url": "http://target.test/search?q=1",
+                            "method": "GET",
+                            "param": "q",
+                            "validation_strategy": "request pair",
+                            "hypothesis_id": "asm-hyp-sqli",
+                            "evidence_level": "l3_fingerprinted",
+                            "evidence_level_cap": "l4_hypothesis",
+                            "evidence_criteria": ("database-specific response delta",),
+                            "falsification_criteria": ("identical request-pair responses",),
+                        }
+                    ]
+                }
+            },
+        ),
+    )
+
+    channels = _host_stage_attack_channels(host_run, events, store=_store(()))
+
+    channel = next(item for item in channels if item["source"] == "l2_work_order")
+    assert channel["hypothesis_id"] == "asm-hyp-sqli"
+    assert channel["evidence_level"] == "l3_fingerprinted"
+    assert channel["evidence_level_cap"] == "l4_hypothesis"
+    assert channel["evidence_criteria"] == ["database-specific response delta"]
+    assert channel["falsification_criteria"] == ["identical request-pair responses"]
     assert _observed_path_module("/api/upload/") is None
     assert _observed_path_module("/admin/remote-command/") is None
     assert _observed_path_module("/totally-unknown-thing/") is None

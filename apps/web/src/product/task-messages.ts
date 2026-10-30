@@ -60,6 +60,8 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   repair_worker_contract_or_target_binding: "task.next.repairWorkerContractOrTargetBinding",
   retry_subagent_result_delivery: "task.next.retrySubagentResultDelivery",
   emit_work_order_or_no_surface_for_every_core_class: "task.next.emitWorkOrderOrNoSurfaceForEveryCoreClass",
+  emit_one_work_order_per_handed_off_channel: "task.next.emitOneWorkOrderPerHandedOffChannel",
+  copy_hypothesis_contract_into_every_work_order: "task.next.copyHypothesisContractIntoEveryWorkOrder",
   eval_report_not_accepted: "task.next.evalReportNotAccepted",
   host_run_terminal_task_closed: "task.next.hostRunTerminalTaskClosed",
   engagement_settled_task_closed: "task.next.engagementSettledTaskClosed",
