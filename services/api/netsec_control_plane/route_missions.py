@@ -22,6 +22,7 @@ from .missions import (
     build_lightweight_mission_list,
 )
 from .report_lifecycle import (
+    REPORT_LIFECYCLE_EVENT_TYPES,
     ReportDraftRequest,
     ReportLifecycleListResponse,
     lifecycle_report_payload,
@@ -93,7 +94,15 @@ def register_missions_routes(
             report_kind=report_kind,
         )
         if view != "live":
-            events = active_store.list_events(engagement_id)
+            read_by_types = getattr(active_store, "list_events_by_types", None)
+            events = (
+                read_by_types(
+                    engagement_id,
+                    tuple(REPORT_LIFECYCLE_EVENT_TYPES),
+                )
+                if callable(read_by_types)
+                else active_store.list_events(engagement_id)
+            )
             projection_reports = project_report_lifecycle(
                 events,
                 engagement_id=engagement_id,
@@ -107,9 +116,25 @@ def register_missions_routes(
                 if payload is not None:
                     report = EngagementReportResponse.model_validate(readable_report_payload(payload))
                     is_current = True
-                    for event in events:
-                        if event.created_at <= report.generated_at:
-                            continue
+                    read_after = getattr(
+                        active_store,
+                        "list_events_after_created_at",
+                        None,
+                    )
+                    currentness_events = (
+                        read_after(
+                            engagement_id,
+                            created_at=report.generated_at,
+                            limit=5000,
+                        )
+                        if callable(read_after)
+                        else (
+                            event
+                            for event in active_store.list_events(engagement_id)
+                            if event.created_at > report.generated_at
+                        )
+                    )
+                    for event in currentness_events:
                         if str(event.event_type or "").startswith(("report.", "agent_runtime.report_")):
                             continue
                         is_current = False

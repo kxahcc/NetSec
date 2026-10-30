@@ -740,6 +740,34 @@ class SqlControlPlaneStore:
                 tuple(AgentEvent.model_validate(row) for row in rows)
             )
 
+    def list_events_by_types(
+        self,
+        engagement_id: str,
+        event_types: tuple[str, ...],
+    ) -> tuple[AgentEvent, ...]:
+        """Read selected event types for one Engagement from the type index.
+
+        Projections such as report lifecycle only need a small, stable event
+        family. Reading ``list_events`` first made a 282-byte revision list
+        decode every tool, evidence and model event in the project.
+        """
+
+        if not event_types:
+            return ()
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, engagement_id)
+            rows = conn.execute(
+                select(events.c.event)
+                .where(
+                    events.c.engagement_id == engagement_id,
+                    events.c.event_type.in_(tuple(event_types)),
+                )
+                .order_by(events.c.sequence_id)
+            ).scalars()
+            return _normalize_event_sequence_clocks(
+                tuple(AgentEvent.model_validate(row) for row in rows)
+            )
+
     def list_events_by_types_globally(
         self,
         event_types: tuple[str, ...],
@@ -888,6 +916,35 @@ class SqlControlPlaneStore:
                 query = query.where(events.c.sequence_id > int(anchor))
             rows = conn.execute(
                 query.order_by(events.c.sequence_id.asc()).limit(max(1, min(int(limit), 5000)))
+            ).scalars()
+            return _normalize_event_sequence_clocks(
+                tuple(AgentEvent.model_validate(row) for row in rows)
+            )
+
+    def list_events_after_created_at(
+        self,
+        engagement_id: str,
+        *,
+        created_at: datetime,
+        limit: int,
+    ) -> tuple[AgentEvent, ...]:
+        """Read only the event delta after a timestamp.
+
+        Persisted-report currentness used to decode the complete project ledger
+        just to compare one report timestamp with the newest event. The
+        ``(engagement_id, created_at)`` index makes this a bounded delta read.
+        """
+
+        with self.engine.begin() as conn:
+            self._get_engagement(conn, engagement_id)
+            rows = conn.execute(
+                select(events.c.event)
+                .where(
+                    events.c.engagement_id == engagement_id,
+                    events.c.created_at > created_at,
+                )
+                .order_by(events.c.sequence_id)
+                .limit(max(1, min(int(limit), 5000)))
             ).scalars()
             return _normalize_event_sequence_clocks(
                 tuple(AgentEvent.model_validate(row) for row in rows)

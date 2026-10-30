@@ -19,6 +19,7 @@ from .host_evidence import (
 from .localization import normalize_response_language
 from .readiness import ReadinessResponse
 from .report_lifecycle import (
+    REPORT_LIFECYCLE_EVENT_TYPES,
     lifecycle_report_payload,
     project_report_lifecycle,
     report_document_id,
@@ -381,7 +382,15 @@ def register_engagement_report_routes(
         response_language = normalize_response_language(language)
         document_id = report_document_id(engagement_id, response_language=response_language, report_kind=kind)
         if view != "live":
-            events = active_store.list_events(engagement_id)
+            read_by_types = getattr(active_store, "list_events_by_types", None)
+            events = (
+                read_by_types(
+                    engagement_id,
+                    tuple(REPORT_LIFECYCLE_EVENT_TYPES),
+                )
+                if callable(read_by_types)
+                else active_store.list_events(engagement_id)
+            )
             projection = project_report_lifecycle(
                 events,
                 engagement_id=engagement_id,
@@ -393,9 +402,25 @@ def register_engagement_report_routes(
                 if payload is not None:
                     report = EngagementReportResponse.model_validate(readable_report_payload(payload))
                     is_current = True
-                    for event in events:
-                        if event.created_at <= report.generated_at:
-                            continue
+                    read_after = getattr(
+                        active_store,
+                        "list_events_after_created_at",
+                        None,
+                    )
+                    currentness_events = (
+                        read_after(
+                            engagement_id,
+                            created_at=report.generated_at,
+                            limit=5000,
+                        )
+                        if callable(read_after)
+                        else (
+                            event
+                            for event in active_store.list_events(engagement_id)
+                            if event.created_at > report.generated_at
+                        )
+                    )
+                    for event in currentness_events:
                         event_type = str(event.event_type or "")
                         if event_type.startswith(("report.", "agent_runtime.report_", "agent_runtime.host_report_")):
                             continue

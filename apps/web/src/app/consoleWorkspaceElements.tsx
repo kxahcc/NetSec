@@ -359,6 +359,7 @@ export function createConsoleWorkspaceElements(ctx: ConsoleWorkspaceElementsCont
       <TaskCenterPage
         L={L}
         t={t}
+        engagements={ctx.engagements}
         missions={ctx.missions}
         missionDetail={ctx.missionDetail}
         selectedMissionId={ctx.selectedMissionId}

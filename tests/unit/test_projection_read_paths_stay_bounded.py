@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "web-intel-agent"))
+sys.path.insert(0, str(ROOT / "services" / "skill-service"))
+sys.path.insert(0, str(ROOT / "services" / "knowledge-service"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_control_plane import (  # noqa: E402
+    EngagementCreateRequest,
+    InMemoryControlPlaneStore,
+    create_app,
+)
+
+
+class CountingStore:
+    def __init__(self) -> None:
+        self.inner = InMemoryControlPlaneStore()
+        self.full_event_reads = 0
+        self.event_type_reads = 0
+        self.global_event_type_reads = 0
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+    def list_events(self, engagement_id: str):
+        self.full_event_reads += 1
+        return self.inner.list_events(engagement_id)
+
+    def list_events_by_types(
+        self,
+        engagement_id: str,
+        event_types: tuple[str, ...],
+    ):
+        self.event_type_reads += 1
+        return self.inner.list_events_by_types(engagement_id, event_types)
+
+    def list_events_by_types_globally(self, event_types: tuple[str, ...]):
+        self.global_event_type_reads += 1
+        return self.inner.list_events_by_types_globally(event_types)
+
+
+def test_lightweight_global_conversations_do_not_rebuild_full_project_projections() -> None:
+    store = CountingStore()
+    store.create_engagement(
+        EngagementCreateRequest(
+            engagement_id="eng-light-conversations",
+            root_domains=("example.test",),
+        )
+    )
+    client = TestClient(
+        create_app(store=store, enable_background_services=False)
+    )
+    before = store.full_event_reads
+
+    response = client.get("/agent-conversations?lightweight=true")
+
+    assert response.status_code == 200, response.text
+    conversations = response.json()["conversations"]
+    assert len(conversations) == 1
+    assert conversations[0]["engagement_id"] == "eng-light-conversations"
+    assert conversations[0]["mission_type"] == "web_asset"
+    assert store.full_event_reads == before
+    assert store.global_event_type_reads >= 1
+
+
+def test_report_lifecycle_reads_only_report_events() -> None:
+    store = CountingStore()
+    store.create_engagement(
+        EngagementCreateRequest(
+            engagement_id="eng-report-lifecycle-bounded",
+            root_domains=("example.test",),
+        )
+    )
+    client = TestClient(
+        create_app(store=store, enable_background_services=False)
+    )
+    before = store.full_event_reads
+
+    response = client.get(
+        "/engagements/eng-report-lifecycle-bounded/reports?language=en-US"
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["revisions"] == []
+    assert store.full_event_reads == before
+    assert store.event_type_reads == 1
+
+
+def test_lightweight_conversation_catalog_hides_archived_primary() -> None:
+    store = CountingStore()
+    store.create_engagement(
+        EngagementCreateRequest(
+            engagement_id="eng-light-conversation-archive",
+            root_domains=("example.test",),
+        )
+    )
+    client = TestClient(
+        create_app(store=store, enable_background_services=False)
+    )
+    conversation = client.get(
+        "/engagements/eng-light-conversation-archive/agent-conversations"
+    ).json()["conversations"][0]
+
+    archived = client.delete(
+        f"/conversations/{conversation['conversation_id']}"
+        "?actor_id=operator&reason=test"
+    )
+
+    assert archived.status_code == 200, archived.text
+    response = client.get("/agent-conversations?lightweight=true")
+    assert response.status_code == 200, response.text
+    assert response.json()["conversations"] == []

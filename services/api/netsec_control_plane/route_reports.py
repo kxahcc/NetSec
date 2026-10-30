@@ -7,10 +7,12 @@ from netsec_v2_contracts import (
 )
 from .localization import normalize_response_language
 from .report_lifecycle import (
+    REPORT_LIFECYCLE_EVENT_TYPES,
     ReportDraftRequest,
     ReportLifecycleListResponse,
     ReportReviewRequest,
     lifecycle_report_payload,
+    project_report_lifecycle,
 )
 from .reporting import (
     EngagementReportResponse,
@@ -40,12 +42,20 @@ def register_reports_routes(
     ) -> ReportLifecycleListResponse:
         active_store.get_engagement(engagement_id)
         response_language = normalize_response_language(language)
-        projection = _report_lifecycle_projection(
+        read_by_types = getattr(active_store, "list_events_by_types", None)
+        events = (
+            read_by_types(
+                engagement_id,
+                tuple(REPORT_LIFECYCLE_EVENT_TYPES),
+            )
+            if callable(read_by_types)
+            else active_store.list_events(engagement_id)
+        )
+        projection = project_report_lifecycle(
+            tuple(events),
             engagement_id=engagement_id,
             document_id="",
-            active_store=active_store,
         )
-        events = active_store.list_events(engagement_id)
 
         def _matches_requested_report(revision: Any) -> bool:
             payload = lifecycle_report_payload(events, revision.report_id) or {}

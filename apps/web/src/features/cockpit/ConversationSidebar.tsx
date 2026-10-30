@@ -17,6 +17,7 @@ import { api } from "../../api";
 import { compact } from "../../ui-format";
 import { conversationProductTitle } from "../../product/mission-presentation";
 import { projectDisplayTitle } from "../../product/project-presentation";
+import { netsecQueryKeys } from "../../product/query-keys";
 import { STAGE_SEPARATOR, splitStageTitle } from "../../product/stage-labels";
 
 function sidebarRank(conversation: AgentConversationSummary): number {
@@ -53,7 +54,7 @@ export function ConversationSidebar({
   );
   const branchOrdinalById = useMemo(() => buildBranchOrdinals(conversations), [conversations]);
   const { data: engagementsData } = useQuery({
-    queryKey: ["netsec", "engagements"],
+    queryKey: netsecQueryKeys.global.engagements,
     queryFn: () => api.listEngagements() as Promise<{ engagements?: EngagementSummary[] }>,
     staleTime: 30_000,
   });

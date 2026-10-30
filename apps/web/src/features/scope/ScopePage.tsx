@@ -24,6 +24,7 @@ import { api } from "../../api";
 import { STAGE_PREFIX, stripStagePrefix } from "../../product/stage-labels";
 import { projectStatus, projectStatusLabel } from "../../product/project-status";
 import { projectDisplayTitle, projectTargetLabel } from "../../product/project-presentation";
+import { netsecQueryKeys } from "../../product/query-keys";
 import { runtimeTaskTone } from "../../ui-format";
 import type { EngagementSummary, LayeredQuotas, Mission, QuotaStateResponse } from "../../types";
 import { formatTimestamp } from "../../product/time-format";
@@ -274,7 +275,7 @@ export function ScopePage({
         const nextTitle = stripProjectPrefix(input?.value?.trim() || "");
         if (!nextTitle) return;
         await api.renameEngagement(engagement.engagement_id, nextTitle);
-        await queryClient.invalidateQueries({ queryKey: ["netsec", "engagements"] });
+        await queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.engagements });
         await onRefresh();
       },
     });
@@ -289,7 +290,7 @@ export function ScopePage({
       cancelText: L("generated.cancel.68f563da"),
       onOk: async () => {
         await api.deleteEngagement(engagement.engagement_id);
-        await queryClient.invalidateQueries({ queryKey: ["netsec", "engagements"] });
+        await queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.engagements });
         await onRefresh();
       },
     });

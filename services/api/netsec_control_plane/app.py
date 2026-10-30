@@ -261,6 +261,10 @@ from .missions import (
     build_lightweight_mission_list,
     build_mission_control_projection,
 )
+from .agent_conversations import (
+    AgentConversationListResponse,
+    build_agent_conversation_summaries_from_lightweight_missions,
+)
 from .stage_labels import stage_title
 from .mcp_config import (
     LocalMCPConnectorConfigStore,
@@ -5326,8 +5330,17 @@ def _report_lifecycle_projection(
     document_id: str,
     active_store,
 ) -> ReportLifecycleListResponse:
+    read_by_types = getattr(active_store, "list_events_by_types", None)
+    events = (
+        read_by_types(
+            engagement_id,
+            tuple(REPORT_LIFECYCLE_EVENT_TYPES),
+        )
+        if callable(read_by_types)
+        else active_store.list_events(engagement_id)
+    )
     return project_report_lifecycle(
-        active_store.list_events(engagement_id),
+        tuple(events),
         engagement_id=engagement_id,
         mission_id=mission_id,
         conversation_id=conversation_id,
@@ -12538,14 +12551,26 @@ def current_engagement_report(
     assets = runtime.active_store.list_assets(engagement_id)
     assessment = runtime.active_store.get_web_assessment(engagement_id)
     host_runs = runtime.active_store.list_host_runs(engagement_id)
-    events = runtime.active_store.list_events(engagement_id)
     cache_key = f"report:{engagement_id}:::{response_language}:{report_kind}"
+    ledger_signature_reader = getattr(
+        runtime.active_store,
+        "event_ledger_signature",
+        None,
+    )
+    if callable(ledger_signature_reader):
+        event_count, latest_sequence = ledger_signature_reader(engagement_id)
+        event_signature = f"{int(event_count)}:{int(latest_sequence)}"
+    else:
+        event_signature = _stateful_event_signature(
+            runtime.active_store.list_recent_events(engagement_id, limit=600)
+        )
     signature = (
-        f"{_stateful_event_signature(events)}|{len(host_runs)}|{len(assets)}|"
+        f"{event_signature}|{_host_runs_signature(host_runs)}|{len(assets)}|"
         f"{len(assessment.candidate_findings) if assessment else 0}"
     )
 
     def _build() -> EngagementReportResponse:
+        events = runtime.active_store.list_events(engagement_id)
         try:
             model_provider = runtime.active_model_config_store.get_role_status("host_pentest")
         except ValueError:
@@ -12665,41 +12690,54 @@ def current_mission_report(
         host_runs = ()
         assets = all_assets
     host_run_ids = set(mission.host_run_ids)
-    events = tuple(
-        event
-        for event in runtime.active_store.list_events(engagement_id)
-        if event.conversation_id == selected_conversation_id
-        or event.graph_run_id == selected_graph_run_id
-        or (
-            event.mission_id == mission_id
-            and event.conversation_id in {None, selected_conversation_id}
-            and event.graph_run_id in {None, selected_graph_run_id}
-        )
-        or (
-            event.run_id in host_run_ids
-            and event.conversation_id is None
-            and event.graph_run_id is None
-        )
-    )
-    try:
-        model_provider = runtime.active_model_config_store.get_role_status("host_pentest")
-    except ValueError:
-        model_provider = None
-    flow_state = _build_flow_state(
-        engagement_id,
-        assets=assets,
-        assessment=assessment,
-        host_runs=host_runs,
-        model_provider=model_provider,
-        events=events,
-    )
     cache_key = f"report:{engagement_id}:{mission_id}:{selected_conversation_id}:{response_language}:{report_kind}"
+    ledger_signature_reader = getattr(
+        runtime.active_store,
+        "event_ledger_signature",
+        None,
+    )
+    if callable(ledger_signature_reader):
+        event_count, latest_sequence = ledger_signature_reader(engagement_id)
+        event_signature = f"{int(event_count)}:{int(latest_sequence)}"
+    else:
+        event_signature = _stateful_event_signature(
+            runtime.active_store.list_recent_events(engagement_id, limit=600)
+        )
     signature = (
-        f"{_stateful_event_signature(events)}|{len(host_runs)}|{len(assets)}|"
+        f"{event_signature}|{_host_runs_signature(host_runs)}|{len(assets)}|"
         f"{len(assessment.candidate_findings) if assessment else 0}"
     )
 
     def _build() -> EngagementReportResponse:
+        engagement_events = runtime.active_store.list_events(engagement_id)
+        events = tuple(
+            event
+            for event in engagement_events
+            if event.conversation_id == selected_conversation_id
+            or event.graph_run_id == selected_graph_run_id
+            or (
+                event.mission_id == mission_id
+                and event.conversation_id in {None, selected_conversation_id}
+                and event.graph_run_id in {None, selected_graph_run_id}
+            )
+            or (
+                event.run_id in host_run_ids
+                and event.conversation_id is None
+                and event.graph_run_id is None
+            )
+        )
+        try:
+            model_provider = runtime.active_model_config_store.get_role_status("host_pentest")
+        except ValueError:
+            model_provider = None
+        flow_state = _build_flow_state(
+            engagement_id,
+            assets=assets,
+            assessment=assessment,
+            host_runs=host_runs,
+            model_provider=model_provider,
+            events=events,
+        )
         return build_engagement_report(
             engagement=engagement,
             assets=assets,
@@ -12720,7 +12758,7 @@ def current_mission_report(
             # check.  See ``evidence_number_map_for``.
             evidence_number_map=evidence_number_map_for(
                 assessment_refs=assessment.evidence_refs if assessment else (),
-                host_events=runtime.active_store.list_events(engagement_id),
+                host_events=engagement_events,
             ),
         )
 
@@ -24700,7 +24738,21 @@ def create_app(
                         )
                     )
 
-                missions_view_cache.serve("missions:system:lightweight", _build_mission_view)
+                mission_view = _build_mission_view()
+                missions_view_cache.set(
+                    "missions:system:lightweight",
+                    mission_view,
+                )
+                conversations_view_cache.set(
+                    "conversations:system:lightweight",
+                    AgentConversationListResponse(
+                        conversations=(
+                            build_agent_conversation_summaries_from_lightweight_missions(
+                                mission_view.missions
+                            )
+                        )
+                    ),
+                )
             except Exception:  # noqa: BLE001 - warm-up must never be fatal
                 pass
             # Seed the Knowledge view before the heavier system-status stages.

@@ -12,7 +12,7 @@ import {
 } from "@ant-design/icons";
 import { Button, Card, Flex, Input, Modal, Select, Space, Tag, Tooltip, Typography, message } from "antd";
 import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api";
 import type { ComponentProps } from "react";
 
@@ -48,6 +48,7 @@ import {
   stagePrefixForMissionType,
   stripStagePrefix,
 } from "../../product/stage-labels";
+import { netsecQueryKeys } from "../../product/query-keys";
 
 const { Text, Title } = Typography;
 type SessionCockpitCardProps = ComponentProps<typeof SessionCockpitCard>;
@@ -55,6 +56,7 @@ type SessionCockpitCardProps = ComponentProps<typeof SessionCockpitCard>;
 interface TaskCenterPageProps {
   L: (keyOrZh: string, params?: Record<string, string | number | boolean>) => string;
   t: (key: string) => string;
+  engagements: EngagementSummary[];
   missions: Mission[];
   missionDetail: MissionDetailResponse | null;
   selectedMissionId: string;
@@ -101,6 +103,7 @@ interface TaskCenterPageProps {
 export function TaskCenterPage({
   L,
   t,
+  engagements,
   missions,
   missionDetail,
   selectedMissionId,
@@ -137,18 +140,11 @@ export function TaskCenterPage({
   const [projectSort, setProjectSort] = useState<"latest" | "oldest" | "name_asc" | "name_desc">("latest");
   const [missionSearch, setMissionSearch] = useState("");
   const [missionSort, setMissionSort] = useState<"latest" | "oldest" | "name_asc" | "name_desc">("latest");
-  const { data: engagementsData } = useQuery({
-    queryKey: ["netsec", "engagements"],
-    queryFn: () => api.listEngagements() as Promise<{ engagements?: EngagementSummary[] }>,
-    staleTime: 30_000,
-    refetchInterval: 5000,
-  });
-  const engagements = engagementsData?.engagements || [];
   // Project and mission catalogs load independently; while either has not
   // answered yet the page must say it is still syncing instead of rendering
   // "0 任务 / 暂无项目", which reads as real state and made operators think
   // their projects had disappeared after a control-plane restart.
-  const catalogSyncing = engagementsData === undefined || !engagementCatalogLoaded || !missionsLoaded;
+  const catalogSyncing = !engagementCatalogLoaded || !missionsLoaded;
   const projectSearchText = projectSearch.trim().toLowerCase();
   const missionSearchText = missionSearch.trim().toLowerCase();
   const leftProjects = engagements.filter((project) => {
@@ -287,7 +283,7 @@ export function TaskCenterPage({
         const nextTitle = stripProjectPrefix(input?.value?.trim() || "");
         if (!nextTitle) return;
         await api.renameEngagement(engagement.engagement_id, nextTitle);
-        await queryClient.invalidateQueries({ queryKey: ["netsec", "engagements"] });
+        await queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.engagements });
         onRefresh();
       },
     });
@@ -317,7 +313,7 @@ export function TaskCenterPage({
         if (!nextRest || !mission.primary_conversation_id) return;
         const nextTitle = prefix ? `${prefix} · ${nextRest}` : nextRest;
         await api.renameConversation(mission.primary_conversation_id, nextTitle);
-        await queryClient.invalidateQueries({ queryKey: ["netsec", "engagements"] });
+        await queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.engagements });
         onRefresh();
       },
     });
@@ -337,7 +333,7 @@ export function TaskCenterPage({
       cancelText: L("generated.cancel.68f563da"),
       onOk: async () => {
         await api.archiveConversation(mission.primary_conversation_id);
-        await queryClient.invalidateQueries({ queryKey: ["netsec", "engagements"] });
+        await queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.engagements });
         onRefresh();
       },
     });
@@ -372,14 +368,14 @@ export function TaskCenterPage({
   }
 
   function handleDeleteProjectConfirmed(engagement: EngagementSummary) {
-    const queryKey = ["netsec", "engagements"] as const;
+    const queryKey = netsecQueryKeys.global.engagements;
     queryClient.setQueryData<{ engagements?: EngagementSummary[] }>(queryKey, (current) => ({
       engagements: (current?.engagements || []).filter((item) => item.engagement_id !== engagement.engagement_id),
     }));
     void api.deleteEngagement(engagement.engagement_id)
       .catch(() => message.error(L("generated.deleteConversationFailed")))
       .finally(() => {
-        void queryClient.invalidateQueries({ queryKey: ["netsec", "engagements"] });
+        void queryClient.invalidateQueries({ queryKey: netsecQueryKeys.global.engagements });
         onRefresh();
       });
   }

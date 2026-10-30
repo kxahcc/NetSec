@@ -567,8 +567,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  agentConversations: (includeArchived = false) =>
-    requestJson(`/agent-conversations?include_archived=${includeArchived ? "true" : "false"}`),
+  agentConversations: (includeArchived = false, lightweight = true) =>
+    requestJson(
+      `/agent-conversations?include_archived=${includeArchived ? "true" : "false"}${
+        lightweight && !includeArchived ? "&lightweight=true" : ""
+      }`,
+    ),
   engagementAgentConversations: (engagementId: string, includeArchived = false) =>
     requestJson(
       `/engagements/${encodeURIComponent(engagementId)}/agent-conversations?include_archived=${includeArchived ? "true" : "false"}`,

@@ -45,6 +45,13 @@ LIGHTWEIGHT_MISSION_EVENT_TYPES = (
     "mission.created",
     "mission.renamed",
     "operator_intake.committed",
+    "conversation.archived",
+    "conversation.restored",
+    "report.draft_created",
+    "report.review_submitted",
+    "report.finalized",
+    "report.superseded",
+    "report.deleted",
 )
 
 
@@ -448,23 +455,34 @@ def build_lightweight_mission_list(
             f"graph:{graph_run_id}",
         )
         activity = index.activity(*primary_keys)
-        missions.append(
-            primary.model_copy(
-                update={
-                    "title": title,
-                    "status": index.lifecycle_status(
-                        *primary_keys,
-                        fallback=primary.status,
-                    ),
-                    "updated_at": max(
-                        (
-                            primary.updated_at,
-                            *(item for item in (activity,) if item is not None),
-                        )
-                    ),
-                }
+        if not _conversation_archived(
+            events,
+            conversation_id,
+            conversation_id,
+        ):
+            missions.append(
+                primary.model_copy(
+                    update={
+                        "title": title,
+                        "status": index.lifecycle_status(
+                            *primary_keys,
+                            fallback=primary.status,
+                        ),
+                        "updated_at": max(
+                            (
+                                primary.updated_at,
+                                *(item for item in (activity,) if item is not None),
+                            )
+                        ),
+                        **_mission_report_projection_fields(
+                            events,
+                            engagement_id=engagement_id,
+                            mission_id=stage1_id,
+                            conversation_id=conversation_id,
+                        ),
+                    }
+                )
             )
-        )
         emitted_ids.add(stage1_id)
 
     for host_run in host_runs:
@@ -505,29 +523,47 @@ def build_lightweight_mission_list(
             f"run:{run_id}",
         )
         activity = index.activity(*host_keys)
-        missions.append(
-            host_mission.model_copy(
-                update={
-                    "title": title,
-                    "status": _host_mission_status(host_run, ()),
-                    "parent_mission_id": None if direct_host_entry else stage1_id,
-                    "source_handoff_id": host_run.handoff.handoff_id,
-                    "target": _host_target_binding(host_run),
-                    "host_run_ids": (run_id,),
-                    "updated_at": max(
-                        (
-                            host_mission.updated_at,
-                            host_run.updated_at,
-                            *(item for item in (activity,) if item is not None),
-                        )
-                    ),
-                }
+        if not _conversation_archived(
+            events,
+            conversation_id,
+            conversation_id,
+        ):
+            missions.append(
+                host_mission.model_copy(
+                    update={
+                        "title": title,
+                        "status": _host_mission_status(host_run, ()),
+                        "parent_mission_id": None if direct_host_entry else stage1_id,
+                        "source_handoff_id": host_run.handoff.handoff_id,
+                        "target": _host_target_binding(host_run),
+                        "host_run_ids": (run_id,),
+                        "updated_at": max(
+                            (
+                                host_mission.updated_at,
+                                host_run.updated_at,
+                                *(item for item in (activity,) if item is not None),
+                            )
+                        ),
+                        **_mission_report_projection_fields(
+                            events,
+                            engagement_id=engagement_id,
+                            mission_id=mission_id,
+                            conversation_id=conversation_id,
+                        ),
+                    }
+                )
             )
-        )
         emitted_ids.add(mission_id)
 
     for mission in recorded.values():
         if mission.mission_id in emitted_ids:
+            continue
+        if _conversation_archived(
+            events,
+            str(mission.primary_conversation_id or ""),
+            str(mission.primary_conversation_id or ""),
+        ):
+            emitted_ids.add(mission.mission_id)
             continue
         missions.append(mission)
         emitted_ids.add(mission.mission_id)

@@ -110,6 +110,38 @@ def test_latest_global_event_query_returns_one_row_per_engagement(tmp_path: Path
         assert latest[0].payload["status"] == "completed"
 
 
+def test_event_type_read_model_scopes_before_decoding_payloads(tmp_path: Path) -> None:
+    with disposable_sqlite_path() as path:
+        store = SqlControlPlaneStore(sqlite_url(path))
+        store.create_engagement(
+            EngagementCreateRequest(
+                engagement_id="eng-event-types",
+                root_domains=("example.test",),
+            )
+        )
+        store.append_event(
+            "eng-event-types",
+            event_type="agent_framework.graph_run",
+            actor="runtime",
+            payload={"status": "running"},
+        )
+        store.append_event(
+            "eng-event-types",
+            event_type="agent_runtime.tool_call_started",
+            actor="runtime",
+            payload={"tool_id": "unrelated"},
+        )
+
+        selected = store.list_events_by_types(
+            "eng-event-types",
+            ("agent_framework.graph_run",),
+        )
+
+        assert len(selected) == 1
+        assert selected[0].event_type == "agent_framework.graph_run"
+        assert selected[0].payload["status"] == "running"
+
+
 def test_append_event_rejects_unclassified_event_types(tmp_path: Path) -> None:
     with disposable_sqlite_path() as path:
         store = SqlControlPlaneStore(sqlite_url(path))

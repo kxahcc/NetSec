@@ -277,6 +277,70 @@ def build_agent_conversation_summaries_from_projection(
     return tuple(sorted(result, key=lambda item: (item.updated_at, item.created_at), reverse=True))
 
 
+def build_agent_conversation_summaries_from_lightweight_missions(
+    missions: tuple[Any, ...],
+) -> tuple[AgentConversationSummary, ...]:
+    """Build the cross-project navigation catalog without runtime projections.
+
+    The global sidebar needs stable Conversation identity and enough display
+    state to navigate. It does not need every branch, action request and
+    runtime task from every historical project. The selected project keeps the
+    authoritative engagement-scoped projection, which overlays this catalog and
+    restores branches and exact pending counts for the task being viewed.
+    """
+
+    conversations = []
+    for mission in missions:
+        conversation_id = str(
+            getattr(mission, "primary_conversation_id", "") or ""
+        ).strip()
+        if not conversation_id:
+            continue
+        status = _enum_value(getattr(mission, "status", ""))
+        mission_type = _enum_value(getattr(mission, "mission_type", ""))
+        host_run_ids = tuple(getattr(mission, "host_run_ids", ()) or ())
+        report_id = getattr(mission, "report_id", None)
+        conversations.append(
+            AgentConversationSummary(
+                conversation_id=conversation_id,
+                engagement_id=str(getattr(mission, "engagement_id", "") or ""),
+                mission_id=str(getattr(mission, "mission_id", "") or ""),
+                mission_type=mission_type,
+                parent_mission_id=str(
+                    getattr(mission, "parent_mission_id", "") or ""
+                ),
+                session_id=conversation_id,
+                root_task_id="",
+                host_run_id=str(host_run_ids[0] if host_run_ids else ""),
+                graph_run_id=str(
+                    getattr(mission, "active_graph_run_id", "") or ""
+                ),
+                title=str(getattr(mission, "title", "") or ""),
+                summary=str(getattr(mission, "objective", "") or ""),
+                status=status,
+                current_phase=status,
+                report_ready=bool(report_id),
+                report_id=report_id,
+                report_status=getattr(mission, "report_status", None),
+                report_revision=int(
+                    getattr(mission, "report_revision", 0) or 0
+                ),
+                evidence_count=len(
+                    tuple(getattr(mission, "evidence_refs", ()) or ())
+                ),
+                created_at=getattr(mission, "created_at"),
+                updated_at=getattr(mission, "updated_at"),
+            )
+        )
+    return tuple(
+        sorted(
+            conversations,
+            key=lambda item: (item.updated_at, item.created_at),
+            reverse=True,
+        )
+    )
+
+
 def _enum_value(value: Any) -> str:
     return str(getattr(value, "value", value) or "")
 
