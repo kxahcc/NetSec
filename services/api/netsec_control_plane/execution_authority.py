@@ -103,6 +103,20 @@ class TaskBoardExecutionAuthority:
                 "execution_core_cancelled: worker writes are closed for this Host run"
             )
 
+    @staticmethod
+    def _require_host_run_agent_checkpoint(task: AgentRuntimeTask) -> str:
+        metadata = task.metadata if isinstance(task.metadata, dict) else {}
+        if not bool(metadata.get("host_stage_run_agent")):
+            return ""
+        checkpoint_id = str(metadata.get("checkpoint_id") or "").strip()
+        if not checkpoint_id:
+            raise ContractViolation(
+                "host_stage_run_agent_requires_execution_core_checkpoint: "
+                "the task board may not drive a Host run-agent before LangGraph "
+                "syncs a durable checkpoint"
+            )
+        return checkpoint_id
+
     def claim_next(
         self,
         engagement_id: str,
@@ -143,6 +157,7 @@ class TaskBoardExecutionAuthority:
                 )
             core_status = self._execution_core_status(task)
             self._require_core_claimable(task, core_status)
+            checkpoint_id = self._require_host_run_agent_checkpoint(task)
             leased_task = task_with_lease(
                 task,
                 AgentRuntimeTaskLeaseRequest(
@@ -170,6 +185,7 @@ class TaskBoardExecutionAuthority:
                     "note": request.note,
                     "claim_next": True,
                     "execution_core": core_status,
+                    "execution_core_checkpoint_id": checkpoint_id,
                     "claim_criteria": {
                         "agent_role": request.agent_role,
                         "worker_kind": request.worker_kind,

@@ -179,3 +179,41 @@ def test_task_cancel_cancels_the_owning_execution_core() -> None:
 
     assert response.task.status == "cancelled"
     assert registry.cancelled == [("run-core-gate", "operator cancelled core-gated task")]
+
+
+def test_host_run_agent_claim_requires_durable_checkpoint() -> None:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-core-gate", root_domains=("example.test",))
+    )
+    task = _task(engagement.engagement_id).model_copy(
+        update={"metadata": {"host_stage_run_agent": True}}
+    )
+    registry = FakeExecutionCoreRegistry(None)
+    authority = _authority(store, _snapshot(engagement.engagement_id, task), registry)
+
+    with pytest.raises(ContractViolation, match="requires_execution_core_checkpoint"):
+        authority.claim_next(engagement.engagement_id, _claim_request())
+
+
+def test_host_run_agent_claim_records_durable_checkpoint() -> None:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-core-gate", root_domains=("example.test",))
+    )
+    task = _task(engagement.engagement_id).model_copy(
+        update={
+            "metadata": {
+                "host_stage_run_agent": True,
+                "checkpoint_id": "checkpoint-core-gate",
+            }
+        }
+    )
+    registry = FakeExecutionCoreRegistry(None)
+    authority = _authority(store, _snapshot(engagement.engagement_id, task), registry)
+
+    response = authority.claim_next(engagement.engagement_id, _claim_request())
+
+    assert response.claimed is True
+    assert response.event is not None
+    assert response.event.payload["execution_core_checkpoint_id"] == "checkpoint-core-gate"
