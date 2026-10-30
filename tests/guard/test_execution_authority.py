@@ -141,3 +141,26 @@ def test_worker_report_owns_projection_graph_continuation() -> None:
     }
 
     assert "_schedule_control_plane_graph_continuation" in scheduled_calls
+
+
+def test_graph_runs_schedule_projection_workers() -> None:
+    app_path = CONTROL_PLANE_ROOT / "app.py"
+    tree = ast.parse(app_path.read_text(encoding="utf-8"), filename=str(app_path))
+    graph_functions = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name in {"_execute_engagement_agent_graph", "_run_host_stage_framework"}
+    }
+
+    assert set(graph_functions) == {
+        "_execute_engagement_agent_graph",
+        "_run_host_stage_framework",
+    }
+    for name, function_node in graph_functions.items():
+        calls = {
+            node.func.id
+            for node in ast.walk(function_node)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        }
+        assert "_schedule_control_plane_worker_after_graph" in calls, name

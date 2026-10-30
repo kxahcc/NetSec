@@ -41,6 +41,7 @@ def test_control_plane_cli_defaults_to_loopback(tmp_path, monkeypatch) -> None:
     require_safe_bind(settings)
     assert settings.database_url is not None
     assert settings.database_url.startswith("sqlite:///")
+    assert settings.agent_worker_execution_mode == "projection"
 
 
 def test_control_plane_cli_accepts_daemon_execution_mode(tmp_path, monkeypatch) -> None:

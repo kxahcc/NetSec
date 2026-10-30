@@ -188,6 +188,7 @@ from .agent_runtime import (
     sweep_expired_task_leases,
     _task_is_projection_only,
 )
+from .agent_worker_runner import AgentWorkerRunnerConfig, run_agent_worker_runner
 from .agent_graph import (
     AgentGraphSnapshot,
     build_agent_graph_snapshot,
@@ -16024,6 +16025,129 @@ def _materialize_asm_depth_after_graph_run_impl(
         return {"engagement_id": engagement_id, "error": str(exc)}
 
 
+def _schedule_control_plane_worker_after_graph(
+    *,
+    engagement_id: str,
+    actor_id: str,
+    source: str,
+    runtime: Any,
+) -> None:
+    """Schedule the next single-task worker when projection mode owns execution."""
+
+    if str(runtime.active_settings.agent_worker_execution_mode) != "projection":
+        return
+    if not getattr(runtime, "control_plane_execution_enabled", True):
+        return
+    snapshot = current_engagement_agent_runtime(
+        engagement_id,
+        active_model_config_store=runtime.active_model_config_store,
+        active_store=runtime.active_store,
+    )
+    task = next(
+        (
+            item
+            for item in snapshot.tasks
+            if item.status == "ready"
+            and not _task_is_projection_only(item)
+            and str(item.metadata.get("execution_owner") or "agent_worker") == "agent_worker"
+        ),
+        None,
+    )
+    if task is None:
+        return
+    key = (engagement_id, task.task_id)
+    with runtime.graph_continuation_lock:
+        if key in runtime.control_plane_worker_in_flight:
+            return
+        runtime.control_plane_worker_in_flight.add(key)
+
+    emit_control_plane_event(
+        runtime.active_store,
+        engagement_id,
+        event_type="agent_runtime.control_plane_worker_scheduled",
+        actor=actor_id,
+        run_id=task.host_run_id,
+        mission_id=task.mission_id or None,
+        conversation_id=task.conversation_id or None,
+        graph_run_id=task.graph_run_id or None,
+        payload={
+            "schema_version": "netsec.agent_control_plane_worker/1",
+            "task_id": task.task_id,
+            "worker_kind": task.worker_kind,
+            "source": source,
+        },
+    )
+
+    def run_worker() -> None:
+        try:
+            summary = run_agent_worker_runner(
+                AgentWorkerRunnerConfig(
+                    control_plane_url=f"http://127.0.0.1:{runtime.active_settings.port}",
+                    engagement_id=engagement_id,
+                    actor_id="control_plane_execution_driver",
+                    runner_id="control-plane-execution-driver",
+                    config_path=runtime.active_settings.runtime_config_path,
+                    tools_path=runtime.active_settings.tools_path,
+                    mcp_servers_path=runtime.active_mcp_connector_store.catalog_path(),
+                    model_secret_path=str(runtime.active_model_config_store.secret_path),
+                    max_tasks=1,
+                    max_turns_per_task=runtime.active_settings.agent_worker_max_turns_per_task,
+                    max_total_turns_per_task=runtime.active_settings.agent_worker_max_total_turns_per_task,
+                    execute_tools=runtime.active_settings.agent_worker_execute_tools,
+                    dry_run_llm=False,
+                    allow_model_dry_run_fallback=False,
+                    recorded_llm_path="",
+                    include_planned=False,
+                    heartbeat_enabled=False,
+                    persistent_runner=True,
+                    http_timeout_seconds=300.0,
+                    max_context_assembly_retries=1,
+                    reason="control-plane execution driver after graph pass",
+                ),
+                client=getattr(runtime, "control_plane_worker_client", None),
+                stop_requested=runtime.control_plane_worker_stop.is_set,
+            )
+            emit_control_plane_event(
+                runtime.active_store,
+                engagement_id,
+                event_type="agent_runtime.control_plane_worker_completed",
+                actor=actor_id,
+                run_id=task.host_run_id,
+                payload={
+                    "schema_version": "netsec.agent_control_plane_worker/1",
+                    "task_id": task.task_id,
+                    "source": source,
+                    "claimed_count": summary.claimed_count,
+                    "completed_count": summary.completed_count,
+                    "failed_count": summary.failed_count,
+                    "stop_reason": summary.stop_reason,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - worker failure is audited.
+            logging.getLogger(__name__).exception(
+                "control-plane execution worker failed"
+            )
+            emit_control_plane_event(
+                runtime.active_store,
+                engagement_id,
+                event_type="agent_runtime.control_plane_worker_failed",
+                actor=actor_id,
+                run_id=task.host_run_id,
+                payload={
+                    "schema_version": "netsec.agent_control_plane_worker/1",
+                    "task_id": task.task_id,
+                    "source": source,
+                    "error_type": type(exc).__name__,
+                    "error": str(exc)[:1200],
+                },
+            )
+        finally:
+            with runtime.graph_continuation_lock:
+                runtime.control_plane_worker_in_flight.discard(key)
+
+    runtime.graph_continuation_executor.submit(run_worker)
+
+
 def _execute_engagement_agent_graph(
     engagement_id: str,
     request: EngagementAgentGraphRunRequest, *, runtime
@@ -16117,6 +16241,12 @@ def _execute_engagement_agent_graph(
     _benchmark_verdict_probe(engagement_id, actor_id=request.actor_id, runtime=runtime)
     _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id, runtime=runtime)
     _enqueue_report_writer(engagement_id, actor_id=request.actor_id, runtime=runtime)
+    _schedule_control_plane_worker_after_graph(
+        engagement_id=engagement_id,
+        actor_id=request.actor_id,
+        source="global_graph",
+        runtime=runtime,
+    )
     if host_stage_materializations:
         return graph_response.model_copy(
             update={
@@ -21288,6 +21418,12 @@ def _run_host_stage_framework(
         _benchmark_verdict_probe(engagement_id, actor_id=request.actor_id, runtime=runtime)
         _maybe_auto_report_drafts(engagement_id, actor_id=request.actor_id, runtime=runtime)
         _enqueue_report_writer(engagement_id, actor_id=request.actor_id, runtime=runtime)
+    _schedule_control_plane_worker_after_graph(
+        engagement_id=engagement_id,
+        actor_id=request.actor_id,
+        source="host_graph",
+        runtime=runtime,
+    )
     return HostStageRunResponse(
         engagement_id=engagement_id,
         run_id=run_id,
@@ -21614,6 +21750,12 @@ def _schedule_control_plane_graph_continuation(
         engagement_id=engagement_id,
         runtime=runtime,
     ):
+        _schedule_control_plane_worker_after_graph(
+            engagement_id=engagement_id,
+            actor_id=actor_id,
+            source="global_generation",
+            runtime=runtime,
+        )
         return
     key = (engagement_id, run_id)
     with runtime.graph_continuation_lock:
@@ -21639,46 +21781,43 @@ def _schedule_control_plane_graph_continuation(
         },
     )
 
-    def run_continuation() -> None:
-        try:
-            if host_continuation:
-                _run_control_plane_host_graph_continuation(
-                    engagement_id=engagement_id,
-                    run_id=run_id,
-                    actor_id=actor_id,
-                    report_id=report_id,
-                    runtime=runtime,
-                )
-            else:
-                _run_control_plane_global_graph_continuation(
-                    engagement_id=engagement_id,
-                    actor_id=actor_id,
-                    report_id=report_id,
-                    runtime=runtime,
-                )
-        except Exception as exc:  # noqa: BLE001 - continuation failure is audited.
-            logging.getLogger(__name__).exception(
-                "control-plane Host graph continuation failed"
-            )
-            emit_control_plane_event(
-                runtime.active_store,
-                engagement_id,
-                event_type="agent_runtime.graph_continuation_failed",
-                actor=actor_id,
+    try:
+        if host_continuation:
+            _run_control_plane_host_graph_continuation(
+                engagement_id=engagement_id,
                 run_id=run_id,
-                payload={
-                    "schema_version": "netsec.agent_runtime_graph_continuation/1",
-                    "report_id": report_id,
-                    "error_type": type(exc).__name__,
-                    "error": str(exc)[:1200],
-                    "source": "worker_report",
-                },
+                actor_id=actor_id,
+                report_id=report_id,
+                runtime=runtime,
             )
-        finally:
-            with runtime.graph_continuation_lock:
-                runtime.graph_continuation_in_flight.discard(key)
-
-    runtime.graph_continuation_executor.submit(run_continuation)
+        else:
+            _run_control_plane_global_graph_continuation(
+                engagement_id=engagement_id,
+                actor_id=actor_id,
+                report_id=report_id,
+                runtime=runtime,
+            )
+    except Exception as exc:  # noqa: BLE001 - continuation failure is audited.
+        logging.getLogger(__name__).exception(
+            "control-plane graph continuation failed"
+        )
+        emit_control_plane_event(
+            runtime.active_store,
+            engagement_id,
+            event_type="agent_runtime.graph_continuation_failed",
+            actor=actor_id,
+            run_id=run_id,
+            payload={
+                "schema_version": "netsec.agent_runtime_graph_continuation/1",
+                "report_id": report_id,
+                "error_type": type(exc).__name__,
+                "error": str(exc)[:1200],
+                "source": "worker_report",
+            },
+        )
+    finally:
+        with runtime.graph_continuation_lock:
+            runtime.graph_continuation_in_flight.discard(key)
 
 
 def _apply_worker_report(
@@ -22932,6 +23071,7 @@ def create_app(
             yield
         finally:
             runtime.knowledge_reindex_pending.set()
+            runtime.control_plane_worker_stop.set()
             runtime.graph_continuation_executor.shutdown(
                 wait=False,
                 cancel_futures=True,
@@ -25294,6 +25434,10 @@ def create_app(
         thread_name_prefix="netsec-control-plane-graph-continuation",
     )
     graph_continuation_in_flight: set[tuple[str, str]] = set()
+    control_plane_worker_in_flight: set[tuple[str, str]] = set()
+    control_plane_worker_stop = threading.Event()
+    control_plane_worker_client = None
+    control_plane_execution_enabled = enable_background_services
     graph_continuation_lock = threading.RLock()
 
     # Single runtime dependency object shared by the route/worker closures.
@@ -25315,6 +25459,7 @@ def create_app(
     runtime.ldap_interaction_server = ldap_interaction_server
     runtime.dns_interaction_server = dns_interaction_server
     runtime.app = app
+    app.state.runtime = runtime
     runtime.model_stream_lock = model_stream_lock
     runtime.model_stream_store = model_stream_store
     runtime.knowledge_reindex_pending = knowledge_reindex_pending
@@ -25329,6 +25474,10 @@ def create_app(
     runtime.tool_gate_consume_lock = tool_gate_consume_lock
     runtime.graph_continuation_executor = graph_continuation_executor
     runtime.graph_continuation_in_flight = graph_continuation_in_flight
+    runtime.control_plane_worker_in_flight = control_plane_worker_in_flight
+    runtime.control_plane_worker_stop = control_plane_worker_stop
+    runtime.control_plane_worker_client = control_plane_worker_client
+    runtime.control_plane_execution_enabled = control_plane_execution_enabled
     runtime.graph_continuation_lock = graph_continuation_lock
     runtime.report_engagement_agent_runtime_worker_result = report_engagement_agent_runtime_worker_result
     runtime.prepare_host_runs = prepare_host_runs

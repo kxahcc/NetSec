@@ -5575,7 +5575,11 @@ def test_agent_worker_allows_noop_host_reflection_after_accepted_evidence(tmp_pa
         create_app(
             store=store,
             model_config_store=_configured_recorded_model_store(tmp_path / "model"),
-            settings=ServerSettings(host="127.0.0.1", port=8000),
+            settings=ServerSettings(
+                host="127.0.0.1",
+                port=8000,
+                agent_worker_execution_mode="execution",
+            ),
         )
     )
     engagement_id = "eng-host-repair-noop-replay-1"
