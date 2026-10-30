@@ -7677,6 +7677,15 @@ def _contract_retry_plan(
             + ". For refuted rows add target-bound evidence_ref and attempted_alternatives; "
             "for unresolved/needs_evidence rows add concrete repair_actions."
         )
+    if "stage1_prioritisation_missing" in blockers:
+        missing_hint = (
+            "stage1_prioritisation_missing -- call stage1_prioritisation now with "
+            '{"reason":"why this prioritisation turn is useful","items":['
+            '{"unit":"asset id or URL","priority":"high|medium|low","reason":"why",'
+            '"evidence_refs":["recorded evidence id"],'
+            '"validation":{"tools":["tool id"],"gate":"safe_validation","rationale":"how"}}]}. '
+            "Use top-level items and reason; do not use units/why/evidence_ids/how_to_validate."
+        )
     # an unread citation is not a shape problem -- the model must open the
     # evidence before it can honestly judge it, so the correction says so.
     unread_ids = [
@@ -7803,6 +7812,7 @@ def _contract_retry_plan(
             "missing_refs",
             "work_order",
             "channel",
+            "stage1_prioritisation",
             # deciding *which* shape carries a verdict can require reading the
             # artifact again, so that retry must not run repair-only.  The marker has
             # to name the evidence-shape gap: a bare "shape" also matched

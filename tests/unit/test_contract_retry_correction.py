@@ -111,6 +111,27 @@ def test_channel_minimum_effort_retry_names_the_missing_row_fields() -> None:
     assert "repair_actions" in plan["correction"]
 
 
+def test_priority_retry_allows_the_required_tool_and_names_its_shape() -> None:
+    plan = _contract_retry_plan(
+        {
+            "status": "deferred",
+            "failure_attribution": {
+                "category": "structured_output_invalid",
+                "blockers": ["stage1_prioritisation_missing"],
+            },
+        },
+        {},
+        envelope={"response_language": "en-US", "worker_kind": "web_surface"},
+        turn_index=1,
+        config=_Config(),
+    )
+
+    assert plan is not None
+    assert plan["repair_only"] is False
+    assert '"items"' in plan["correction"]
+    assert "stage1_prioritisation" in plan["correction"]
+
+
 def test_channel_coverage_progress_includes_the_missing_channel_set() -> None:
     normalized = {
         "status": "deferred",
