@@ -5698,9 +5698,18 @@ def _unwrap_nested_resource_read(response: dict[str, Any]) -> dict[str, Any]:
     original bytes.
     """
 
+    resource = response.get("resource") if isinstance(response.get("resource"), dict) else {}
     text = response.get("text")
     if not isinstance(text, str):
-        return response
+        # The control-plane endpoint commonly returns the wrapper directly:
+        # {"type":"resource_read_result","resource":{"text":"<slice json>"}}.
+        # The older path below only handled that wrapper after it had already
+        # been serialized into a top-level ``text`` field, so Host workers saw
+        # metadata instead of the artifact and spent another read on the
+        # resource_read output they had just produced.
+        text = resource.get("text") if isinstance(resource.get("text"), str) else None
+        if not isinstance(text, str):
+            return response
     unwrapped_uri = ""
     for _ in range(5):
         try:
@@ -5720,8 +5729,9 @@ def _unwrap_nested_resource_read(response: dict[str, Any]) -> dict[str, Any]:
             text = inner_text
             continue
         if (
-            parsed.get("schema_version") == "v2.contracts/1"
-            and parsed.get("uri")
+            parsed.get("schema_version")
+            in {"v2.contracts/1", "netsec.tool_runtime_resource_slice/1"}
+            and (parsed.get("uri") or parsed.get("resolved_uri"))
             and isinstance(parsed.get("text"), str)
         ):
             unwrapped_uri = str(
@@ -5739,6 +5749,11 @@ def _unwrap_nested_resource_read(response: dict[str, Any]) -> dict[str, Any]:
         "byte_count": len(text.encode("utf-8")),
         "line_count": len(text.splitlines()),
     }
+    if resource:
+        updated["resource"] = {
+            **resource,
+            "text": text,
+        }
     if unwrapped_uri:
         updated["unwrapped_uri"] = unwrapped_uri
     return updated

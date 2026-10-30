@@ -405,6 +405,33 @@ def test_nested_resource_read_artifacts_unwrap_serialized_responses() -> None:
     assert unwrapped["unwrapped_uri"] == "artifacts/runs/run-1/evidence/original.stdout.txt"
 
 
+def test_direct_resource_read_wrapper_is_unwrapped_before_model_observation() -> None:
+    slice_text = json.dumps(
+        {
+            "schema_version": "netsec.tool_runtime_resource_slice/1",
+            "mode": "head",
+            "status": "ok",
+            "resolved_uri": "/home/tester/artifacts/runs/run-1/evidence/httpx.json",
+            "text": "HTTP/1.1 200 OK\nactual artifact bytes",
+        },
+        ensure_ascii=False,
+    )
+    response = {
+        "type": "resource_read_result",
+        "resource": {
+            "uri": "artifacts/runs/run-1/evidence/httpx.json",
+            "mimeType": "application/json",
+            "text": slice_text,
+        },
+    }
+
+    unwrapped = _unwrap_nested_resource_read(response)
+
+    assert unwrapped["unwrapped_resource_read_result"] is True
+    assert unwrapped["text"] == "HTTP/1.1 200 OK\nactual artifact bytes"
+    assert unwrapped["resource"]["text"] == unwrapped["text"]
+
+
 def test_recorded_session_is_attached_to_browser_verify() -> None:
     raw_call = {
         "id": "call-browser",
