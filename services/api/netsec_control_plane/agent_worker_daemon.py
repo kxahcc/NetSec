@@ -4120,6 +4120,10 @@ def _row_structurally_finished(row: dict[str, Any]) -> bool:
     cancelled = safe_int(metrics.get("cancelled_host_run_count"), default=0)
     if running:
         return False
+    if prepared:
+        # A prepared run is not terminal even when aggregate counters are
+        # temporarily inconsistent during projection refresh.
+        return False
     if str(metrics.get("latest_graph_run_status") or "").strip() == "completed":
         return True
     if host_run_count <= 0:

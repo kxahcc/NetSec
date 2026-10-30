@@ -105,3 +105,25 @@ def test_a_well_formed_nested_call_reaches_the_control_plane() -> None:
         "the model's own prioritisation must reach the control plane, not the executor's "
         "'needs an adapter' fallback"
     )
+
+
+def test_a_provider_safe_external_mcp_name_reaches_the_connector() -> None:
+    from agent.core.tool_call import provider_tool_function_name
+
+    client = _RecordingClient()
+    runtime = _runtime(client)
+    provider_name = provider_tool_function_name("external_mcp:cve:cve_by_product")
+
+    runtime._call_tool_runtime(
+        "tool_call",
+        {
+            "tool_id": provider_name,
+            "arguments": {"keyword": "Apache HTTP Server"},
+            "reason": "fingerprint-to-CVE lookup",
+        },
+    )
+
+    assert any(
+        path.endswith("/mcp-connectors/cve/tools/cve_by_product:call")
+        for path, _ in client.posts
+    )

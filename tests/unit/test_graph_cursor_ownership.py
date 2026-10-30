@@ -554,6 +554,88 @@ def test_the_obligation_roles_are_served_before_the_plain_dispatch(
     assert "obligation_missing_for_prove" in missing.blockers
 
 
+def test_open_mode_decide_hands_stage1_off_before_trying_recon_obligations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from netsec_agent_framework.service_handlers import (
+        AgentGraphServiceCall,
+        AgentGraphServiceResult,
+    )
+    from netsec_control_plane import agent_framework_bridge, obligation_runtime
+    from netsec_control_plane.obligations import ObligationKey, ObligationLedger
+
+    key = ObligationKey.build(
+        domain="recon",
+        unit_kind="endpoint",
+        endpoint="http://target.test/login.php",
+        claim_class="endpoint_referenced",
+    )
+    ledger = ObligationLedger.from_items([{"key": key, "origin": "enumeration"}])
+
+    class _Event:
+        event_type = "agent_runtime.tool_call_completed"
+        payload = {
+            "tool_id": "httpx_probe",
+            "observed_urls": ["http://target.test/login.php"],
+        }
+        created_at = "2026-10-31T00:00:00Z"
+
+    class _Store:
+        def list_events(self, _engagement_id):
+            return [_Event()]
+
+        def list_host_runs(self, _engagement_id):
+            return []
+
+    monkeypatch.setattr(
+        obligation_runtime,
+        "obligation_ledger_from_events",
+        lambda _events: ledger,
+    )
+    monkeypatch.setattr(
+        agent_framework_bridge,
+        "_stage2_eligible_selection",
+        lambda _store, _engagement_id, _state: (("asset-a",), "model_batch"),
+    )
+    calls: list[dict] = []
+
+    def _plain_caller(call, state):  # noqa: ANN001, ANN202
+        calls.append(dict(state.metadata))
+        return AgentGraphServiceResult(
+            node_id=call.node_id,
+            status="completed",
+            state_patch={
+                "selected_target_ids": ["asset-a"],
+                "host_run_ids": ["host-run-a"],
+            },
+        )
+
+    guarded = agent_framework_bridge._with_obligation_roles(
+        _plain_caller,
+        store=_Store(),
+        engagement_id="eng-stage1-handoff",
+    )
+    call = AgentGraphServiceCall(
+        node_id="decide",
+        graph_node_id="decide",
+        title="Decide",
+        agent_role="supervisor",
+        netsec_service="netsec_control_plane.asset_review",
+    )
+    result = guarded(
+        call,
+        NetSecAgentGlobalState(
+            engagement_id="eng-stage1-handoff",
+            metadata={"risk_mode": "open_mode"},
+        ),
+    )
+
+    assert len(calls) == 1
+    assert result.state_patch["host_run_ids"] == ["host-run-a"]
+    assert result.state_patch["metadata"]["stage2_handoff"]["started"] is True
+    assert result.state_patch["metadata"]["obligation_batch"]
+
+
 def test_a_service_result_keeps_the_metadata_it_patches_in() -> None:
     """A reading a node records has to survive the adapter, not be overwritten by it.
 

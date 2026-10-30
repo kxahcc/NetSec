@@ -2755,6 +2755,42 @@ def _with_obligation_roles(
                 model_hook=model_hook,
                 previous_batch=previous_batch if isinstance(previous_batch, Mapping) else None,
             )
+            batch_metadata = patch.get("metadata") if isinstance(patch.get("metadata"), dict) else {}
+            handoff_state = global_state.model_copy(
+                update={
+                    "metadata": {
+                        **(global_state.metadata or {}),
+                        **batch_metadata,
+                    }
+                }
+            )
+            risk_mode = str((global_state.metadata or {}).get("risk_mode") or "").strip().lower()
+            if (
+                risk_mode == "open_mode"
+                and not store.list_host_runs(engagement_id)
+                and _stage2_eligible_selection(store, engagement_id, handoff_state)[0]
+            ):
+                # Stage 1's decide is the two-stage boundary.  Letting the
+                # obligation selector consume this node first sent referenced
+                # mapping facts through prove/verify, so a complete Stage 1
+                # surface never reached target selection or Host handoff.  The
+                # batch still owns the selection: the production caller reads it
+                # when mapping obligations to eligible assets.
+                handoff_result = caller(call, handoff_state)
+                handoff_patch = dict(getattr(handoff_result, "state_patch", None) or {})
+                if handoff_patch.get("host_run_ids"):
+                    handoff_patch["metadata"] = {
+                        **(handoff_patch.get("metadata") or {}),
+                        **batch_metadata,
+                        "stage2_handoff": {
+                            "started": True,
+                            "selected_target_ids": list(
+                                handoff_patch.get("selected_target_ids") or ()
+                            ),
+                            "host_run_ids": list(handoff_patch.get("host_run_ids") or ()),
+                        },
+                    }
+                    return handoff_result.model_copy(update={"state_patch": handoff_patch})
             return AgentGraphServiceResult(
                 node_id=str(getattr(call, "node_id", "") or "target_selection"),
                 status="completed",

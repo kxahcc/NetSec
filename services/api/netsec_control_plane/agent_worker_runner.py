@@ -5191,9 +5191,24 @@ class _TaskToolRuntime(
         handled = self._call_first_party_tool(tool_id, arguments)
         if handled is not None:
             return handled
+        if tool_id.startswith("external_mcp:"):
+            # Direct provider tools arrive here after their provider-safe name
+            # has been decoded back to the canonical external id.  Only the
+            # nested ``tool_call`` branch used to recognise that namespace, so
+            # the direct path fell through to the native registry and returned
+            # "not callable" for a registered connector.
+            confirmed = self._consume_tool_gate(tool_id, arguments)
+            return self._call_external_mcp_tool(
+                tool_id,
+                arguments,
+                confirmed=confirmed,
+            )
         if tool_id == "tool_call":
-            nested_tool_id = str(arguments.get("tool_id") or arguments.get("tool") or arguments.get("name") or "").strip()
-            nested_arguments = arguments.get("arguments") if isinstance(arguments.get("arguments"), dict) else {}
+            nested_tool_id, nested_arguments, _reason = normalize_dynamic_tool_call_arguments(
+                arguments
+            )
+            if _reason and not nested_arguments.get("reason"):
+                nested_arguments["reason"] = _reason
             if not nested_tool_id:
                 return self._synthetic_result(
                     tool_id="tool_call",
