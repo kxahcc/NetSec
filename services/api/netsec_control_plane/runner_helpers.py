@@ -2721,7 +2721,7 @@ def _direct_model_tools(
     # Harness tools (agent/skill/interaction/attack-chain) remain visible even
     # if all ordinary slots were consumed by the required set.
     for row in product_rows:
-        _append(row)
+        _append(row, required=True)
     # Approved MCP connectors are an operator-provided capability, not a long-tail
     # native adapter.  If every normal slot is already occupied by required native
     # tools, appending MCP rows last makes them permanently invisible even though
