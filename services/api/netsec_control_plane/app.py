@@ -22622,6 +22622,7 @@ def create_app(
                 mcp_servers_path=active_mcp_connector_store.catalog_path(),
                 model_secret_path=str(active_model_config_store.secret_path),
                 execute_tools=active_settings.agent_worker_execute_tools,
+                execution_mode=active_settings.agent_worker_execution_mode,
             )
         )
         if enable_background_services and active_settings.agent_worker_mode == "embedded"

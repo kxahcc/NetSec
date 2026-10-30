@@ -1049,6 +1049,45 @@ class _FakeControlPlaneClient:
         raise AssertionError((path, payload))
 
 
+def test_projection_daemon_polls_without_execution_side_effects() -> None:
+    daemon = AgentWorkerDaemon(
+        AgentWorkerDaemonConfig(
+            control_plane_url="http://control-plane.test",
+            execution_mode="projection",
+        )
+    )
+    reads: list[str] = []
+
+    class ProjectionClient:
+        def get_json(self, path: str) -> dict[str, object]:
+            reads.append(path)
+            if path == "/engagements?daemon=1":
+                return {
+                    "engagements": [
+                        {
+                            "engagement_id": "eng-projection",
+                            "current_phase": "host_pentest_running",
+                            "metrics": {"running_host_run_count": 1},
+                        }
+                    ]
+                }
+            raise AssertionError(path)
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            raise AssertionError((path, payload))
+
+    daemon._poll_once(ProjectionClient())
+
+    assert reads == ["/engagements?daemon=1"]
+    assert daemon._pool is None
+    state = daemon.snapshot()
+    assert state["execution_mode"] == "projection"
+    assert state["status"] == "running"
+    assert state["engagement_count"] == 1
+    assert state["claimed_task_ids"] == ()
+    assert state["has_ready"] is False
+
+
 def test_embedded_worker_defaults_to_single_released_task_and_consumes_then_releases_one_host_node() -> None:
     config_path = _runtime_config_path(1, 1)
     daemon = AgentWorkerDaemon(

@@ -89,3 +89,38 @@ def test_task_board_authority_is_gated_by_execution_core_registry() -> None:
     assert "execution_core_registry" in route_arguments
     assert "execution_core_registry" in authority_arguments
     assert "execution_core_registry" in constructor_keywords
+
+
+def test_daemon_projection_mode_is_wired_from_server_settings() -> None:
+    server_path = CONTROL_PLANE_ROOT / "server.py"
+    app_path = CONTROL_PLANE_ROOT / "app.py"
+    server_tree = ast.parse(
+        server_path.read_text(encoding="utf-8"), filename=str(server_path)
+    )
+    app_tree = ast.parse(app_path.read_text(encoding="utf-8"), filename=str(app_path))
+
+    server_settings = next(
+        node
+        for node in server_tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "ServerSettings"
+    )
+    setting_names = {
+        statement.target.id
+        for statement in server_settings.body
+        if isinstance(statement, ast.AnnAssign)
+        and isinstance(statement.target, ast.Name)
+    }
+    config_calls = [
+        node
+        for node in ast.walk(app_tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "AgentWorkerDaemonConfig"
+    ]
+
+    assert "agent_worker_execution_mode" in setting_names
+    assert config_calls
+    assert any(
+        any(keyword.arg == "execution_mode" for keyword in call.keywords)
+        for call in config_calls
+    )

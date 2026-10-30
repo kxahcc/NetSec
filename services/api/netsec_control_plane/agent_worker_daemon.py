@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 from agent.core.common import safe_int, utc_now_iso
@@ -447,6 +447,10 @@ class AgentWorkerDaemonConfig:
     max_task_wall_clock_seconds: float = 900.0
     auth_bearer_token: str | None = None
     runner_id: str = field(default_factory=lambda: f"embedded-agent-worker:{socket.gethostname()}")
+    #: ``execution`` keeps the current embedded worker/daemon handshake.
+    #: ``projection`` is the P5 retirement target: the daemon observes the
+    #: engagement list but never claims work, advances a graph, or mutates leases.
+    execution_mode: Literal["execution", "projection"] = "execution"
     # Recorded-LLM fixtures are test/demo artifacts, not product configuration:
     # they live under tests/fixtures so `configs/` stays target-neutral.
     recorded_llm_path: str = "tests/fixtures/replay/demo-full-flow.json"
@@ -608,6 +612,7 @@ class AgentWorkerDaemon:
         payload.update(
             {
                 "mode": "embedded",
+                "execution_mode": self.config.execution_mode,
                 "online": bool(self._thread is not None and self._thread.is_alive()),
                 "control_plane_url": self.config.control_plane_url,
                 "poll_interval_seconds": self.config.poll_interval_seconds,
@@ -639,13 +644,14 @@ class AgentWorkerDaemon:
             max_retries=1,
             bearer_token=self.config.auth_bearer_token,
         )
-        # One persistent pool bounds the total thread count.  A stuck claim
-        # occupies a slot only until the runner's wall-clock ceiling fires,
-        # and the poll cycle never waits for every future to finish.
-        self._pool = ThreadPoolExecutor(
-            max_workers=max(4, self.config.max_parallel_tasks_per_engagement),
-            thread_name_prefix="netsec-agent-worker-pool",
-        )
+        if self.config.execution_mode == "execution":
+            # One persistent pool bounds the total thread count.  A stuck claim
+            # occupies a slot only until the runner's wall-clock ceiling fires,
+            # and the poll cycle never waits for every future to finish.
+            self._pool = ThreadPoolExecutor(
+                max_workers=max(4, self.config.max_parallel_tasks_per_engagement),
+                thread_name_prefix="netsec-agent-worker-pool",
+            )
         self._set_state(status="running")
         while not self._stop.is_set():
             try:
@@ -661,6 +667,29 @@ class AgentWorkerDaemon:
         self._set_state(status="stopped", active_engagement_id="")
 
     def _poll_once(self, client: UrlLibJsonHttpClient) -> None:
+        if self.config.execution_mode == "projection":
+            engagements_payload = client.get_json("/engagements?daemon=1")
+            engagements = (
+                engagements_payload.get("engagements")
+                if isinstance(engagements_payload, dict)
+                else []
+            )
+            rows = (
+                [item for item in engagements if isinstance(item, dict)]
+                if isinstance(engagements, list)
+                else []
+            )
+            self._set_state(
+                status="running",
+                poll_count=self._state_value("poll_count") + 1,
+                last_poll_at=utc_now_iso(),
+                engagement_count=len(rows),
+                active_engagement_id="",
+                claimed_task_ids=(),
+                has_ready=False,
+                free_slots=0,
+            )
+            return
         # The scheduler only needs the model availability bit. Calling the
         # full system status here rebuilt knowledge/skill/tool projections on
         # every poll and competed with active Host workers for CPU.
