@@ -12640,6 +12640,33 @@ def current_engagement_report(
 
 
 def locate_mission(mission_id: str, *, runtime):
+    # Mission ids are globally unique and the creation record already carries
+    # their Engagement. Resolve that one fact from the type index before
+    # building projections; walking every historical Engagement made an
+    # unscoped 282-byte report-version response take about 20 seconds.
+    try:
+        creation_events = runtime.active_store.list_events_by_types_globally(
+            ("mission.created",)
+        )
+    except Exception:  # noqa: BLE001 - fall back to the exact projection scan.
+        creation_events = ()
+    for event in reversed(creation_events):
+        if str(event.mission_id or "") != mission_id:
+            continue
+        projection = current_mission_projection(
+            event.engagement_id,
+            runtime=runtime,
+        )
+        mission = next(
+            (
+                item
+                for item in projection.missions
+                if item.mission_id == mission_id
+            ),
+            None,
+        )
+        if mission is not None:
+            return event.engagement_id, mission, projection
     for engagement in runtime.active_store.list_engagements():
         projection = current_mission_projection(engagement.engagement_id, runtime=runtime)
         mission = next((item for item in projection.missions if item.mission_id == mission_id), None)
@@ -12776,6 +12803,72 @@ def locate_conversation(conversation_id: str, *, runtime):
     # session.<eid>.<role>.<host_asset_...>. Strip ".main" and match the
     # longest child so frontend action-request lookups never 500.
     base = conversation_id[:-5] if str(conversation_id).endswith(".main") else conversation_id
+    candidate_engagement_ids: list[str] = []
+    for engagement in runtime.active_store.list_engagements():
+        engagement_id = str(engagement.engagement_id)
+        if (
+            conversation_id == engagement_id
+            or f".{engagement_id}." in conversation_id
+            or conversation_id.startswith(f"{engagement_id}.")
+            or (
+                base
+                and (
+                    f".{engagement_id}." in base
+                    or base.startswith(f"{engagement_id}.")
+                )
+            )
+        ):
+            candidate_engagement_ids.append(engagement_id)
+    try:
+        creation_events = runtime.active_store.list_events_by_types_globally(
+            (
+                "conversation.created",
+                "agent_runtime.session_forked",
+                "agent_runtime.host_graph_forked",
+            )
+        )
+    except Exception:  # noqa: BLE001 - fall back to the exact projection scan.
+        creation_events = ()
+    for event in reversed(creation_events):
+        payload_session_id = str(event.payload.get("session_id") or "")
+        event_conversation_id = str(
+            event.payload.get("conversation_id")
+            or event.conversation_id
+            or ""
+        )
+        if not (
+            event_conversation_id == conversation_id
+            or (base and event_conversation_id.startswith(base + "."))
+            or payload_session_id == conversation_id
+        ):
+            continue
+        if event.engagement_id not in candidate_engagement_ids:
+            candidate_engagement_ids.append(event.engagement_id)
+
+    for engagement_id in candidate_engagement_ids:
+        projection = current_mission_projection(engagement_id, runtime=runtime)
+        item = next(
+            (
+                candidate
+                for candidate in projection.conversations
+                if candidate.conversation_id == conversation_id
+            ),
+            None,
+        )
+        if item is not None:
+            return engagement_id, item, projection
+        child = next(
+            (
+                candidate
+                for candidate in projection.conversations
+                if base
+                and candidate.conversation_id.startswith(base + ".")
+            ),
+            None,
+        )
+        if child is not None:
+            return engagement_id, child, projection
+
     matches: list[tuple[int, object]] = []
     for engagement in runtime.active_store.list_engagements():
         projection = current_mission_projection(engagement.engagement_id, runtime=runtime)

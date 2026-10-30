@@ -441,6 +441,22 @@ export function useEngagementEventFeed({
         pollIntervalSeconds: 3,
       }),
     );
+    let reconnectTimer: number | null = null;
+    const reconnectFromCurrentCursor = () => {
+      if (closed) {
+        return;
+      }
+      setEventStreamConnected(false);
+      source.close();
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+      }
+      reconnectTimer = window.setTimeout(() => {
+        if (!closed) {
+          setEventStreamReconnectTick((current) => current + 1);
+        }
+      }, 1500);
+    };
     source.onopen = () => {
       if (closed) {
         return;
@@ -521,27 +537,28 @@ export function useEngagementEventFeed({
       }));
     });
     source.addEventListener("stream_closed", () => {
-      if (!closed) {
-        setEventStreamConnected(false);
-      }
+      reconnectFromCurrentCursor();
     });
     source.onerror = () => {
       if (closed) {
         return;
       }
-      setEventStreamConnected(false);
       setEventFeedStatus((current) => ({
         ...current,
         lastPollAt: new Date().toISOString(),
         error: "SSE stream interrupted; EventSource will retry or switch to poll.",
       }));
+      reconnectFromCurrentCursor();
     };
     return () => {
       closed = true;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+      }
       source.close();
       setEventStreamConnected(false);
     };
-  }, [engagementId, enabled, eventFeedHydrated, transport]);
+  }, [engagementId, enabled, eventFeedHydrated, eventStreamReconnectTick, transport]);
 
   return {
     eventStreamConnected,
