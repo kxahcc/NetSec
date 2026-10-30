@@ -1032,6 +1032,36 @@ def test_a_ready_worker_segment_resumes_the_same_node() -> None:
     assert decision["rule"] == "resume_latest_non_terminal"
 
 
+def test_a_deferred_report_recovery_resumes_the_owed_validation_node() -> None:
+    state = _state(
+        attack_channels=({"channel_id": "channel-1", "category": "sqli"},),
+        web_existence_refs=("web_existence:channel-1",),
+        web_access_refs=("web_access:channel-1",),
+        l3_candidate_refs=("candidate:channel-1",),
+        metadata={
+            "latest_host_stage_node": "host_report_recovery",
+            "latest_host_stage_node_status": "deferred",
+        },
+    )
+    decision: dict = {}
+    entry = _host_stage_run_entrypoint(
+        build_host_pentest_graph_spec(),
+        state,
+        requested="auto",
+        node_task_statuses={
+            "web_existence_validation": "completed",
+            "web_access_validation": "completed",
+            "l3_safe_validation": "completed",
+            "poc_strategy_selection": "planned",
+            "host_report_recovery": "deferred",
+        },
+        decision=decision,
+    )
+
+    assert entry == "poc_strategy_selection"
+    assert decision["rule"] == "owed_validation_node"
+
+
 def test_pending_terminal_node_is_not_short_circuited_as_finished() -> None:
     """r11: host_report_recovery was 'planned' *and* the latest node.
 

@@ -3366,6 +3366,20 @@ def _host_stage_run_entrypoint(
         adopted_from_history = True
     if latest_node in node_ids and latest_status == "completed" and latest_node in terminal_nodes:
         return note("terminal_completed", "")
+    if (
+        latest_node == "host_report_recovery"
+        and latest_status in {"ready", "waiting_worker", "deferred"}
+    ):
+        owed_validation_node = _host_stage_owed_validation_node(
+            state,
+            completed_nodes=completed_nodes,
+        )
+        if owed_validation_node and owed_validation_node in node_ids:
+            return note(
+                "owed_validation_node",
+                owed_validation_node,
+                owed_validation_node=owed_validation_node,
+            )
     if latest_node in node_ids and latest_status in {
         "ready",
         "waiting_user",
@@ -18200,6 +18214,24 @@ _HOST_PROBE_FIRST_NODES = frozenset(
 )
 
 
+def _web_access_needs_authenticated_surface(
+    node_id: str,
+    stage_state: HostPentestStageState,
+) -> bool:
+    """Login success is not the end of Web access validation.
+
+    A credential-established session changes the reachable surface.  Completing
+    the node without authenticated modules/input points would skip SQLi, XSS,
+    upload, traversal and access-control work that only exists after login.
+    """
+
+    return bool(
+        node_id == "web_access_validation"
+        and stage_state.credential_accepted_refs
+        and not stage_state.authenticated_surface_refs
+    )
+
+
 def _evaluate_host_stage_node(
     *,
     engagement_id: str,
@@ -19036,6 +19068,34 @@ def _evaluate_host_stage_node(
             if node_id == "web_existence_validation"
             else stage_state.web_access_refs
         )
+        if _web_access_needs_authenticated_surface(node_id, stage_state):
+            return emit(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                node_id=node_id,
+                actor_id=actor_id,
+                status="deferred",
+                summary=(
+                    "A credential was accepted, but the authenticated application surface "
+                    "has not been enumerated yet."
+                ),
+                next_action="enumerate_authenticated_surface",
+                blockers=("authenticated_surface_not_enumerated",),
+                evidence_refs=stage_state.evidence_refs,
+                metrics={
+                    **context_summary,
+                    "credential_accepted_count": len(stage_state.credential_accepted_refs),
+                    "authenticated_surface_count": len(stage_state.authenticated_surface_refs),
+                },
+                metadata={
+                    "failure_category": "coverage_gap",
+                    "repair_actions": [
+                        "reuse the recorded browser session",
+                        "enumerate authenticated modules and input surfaces",
+                        "bind each discovered module to evidence before completing",
+                    ],
+                },
+            )
         if web_repair_budget_exceeded and not web_refs:
             return emit(
                 engagement_id=engagement_id,

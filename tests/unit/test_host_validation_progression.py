@@ -14,6 +14,7 @@ from netsec_control_plane.app import (  # noqa: E402
     _host_report_recovery_completion_gate,
     _host_stage_owed_validation_node,
     _host_stage_state_from_langgraph_state,
+    _web_access_needs_authenticated_surface,
 )
 
 
@@ -29,6 +30,27 @@ def test_checkpoint_state_cannot_lose_handed_off_channels() -> None:
     )
 
     assert [item["channel_id"] for item in merged.attack_channels] == ["channel-1"]
+
+
+def test_login_success_without_authenticated_surface_is_not_complete() -> None:
+    logged_in = HostPentestStageState(
+        engagement_id="eng-auth-surface",
+        credential_accepted_refs=("ev_tool_login",),
+        web_access_refs=("ev_tool_login",),
+    )
+    inventoried = logged_in.model_copy(
+        update={"authenticated_surface_refs": ("authenticated_surface:sqli",)}
+    )
+
+    assert _web_access_needs_authenticated_surface(
+        "web_access_validation", logged_in
+    )
+    assert not _web_access_needs_authenticated_surface(
+        "web_access_validation", inventoried
+    )
+    assert not _web_access_needs_authenticated_surface(
+        "web_existence_validation", logged_in
+    )
 
 
 def test_report_recovery_cannot_downgrade_before_l3_runs() -> None:
