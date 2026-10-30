@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 from fastapi import Query
 from netsec_v2_contracts import (
@@ -37,7 +39,7 @@ def register_engagement_roe_routes(
     ) -> RoEResponse:
         active_store.get_engagement(engagement_id)
         roe = active_roe_store.upsert(engagement_id, request)
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="roe.updated",
             actor=request.actor_id,
@@ -82,7 +84,7 @@ def register_engagement_roe_routes(
         roe = active_roe_store.expire(engagement_id, roe_id, actor_id)
         if roe is None:
             raise ContractViolation("roe not found")
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="roe.expired",
             actor=actor_id,

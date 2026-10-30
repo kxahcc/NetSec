@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 import os
 import time
@@ -79,7 +81,7 @@ def run_retention(
     if audit is not None:
         audit("retention.cleaned", audit_payload)
     elif not skip_store_event:
-        store.append_event(
+        emit_control_plane_event(store,
             engagement_id,
             event_type="retention.cleaned",
             actor="system:retention",

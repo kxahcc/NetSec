@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 import os
 from pathlib import Path
@@ -69,7 +71,7 @@ def register_regression_routes(
             evaluation = None
         else:
             active_store.get_engagement(engagement_id)
-            event = active_store.append_event(
+            event = emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="regression.run_started",
                 actor=str(request.get("actor_id") or "operator"),
@@ -81,7 +83,7 @@ def register_regression_routes(
                 case,
             )
             if evaluation["passed"]:
-                active_store.append_event(
+                emit_control_plane_event(active_store,
                     engagement_id,
                     event_type="regression.case_completed",
                     actor=str(request.get("actor_id") or "operator"),
@@ -93,7 +95,7 @@ def register_regression_routes(
                     },
                 )
             else:
-                active_store.append_event(
+                emit_control_plane_event(active_store,
                     engagement_id,
                     event_type="regression.case_failed",
                     actor=str(request.get("actor_id") or "operator"),

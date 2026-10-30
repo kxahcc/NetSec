@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 import hashlib
 import json
@@ -188,7 +190,7 @@ def register_cve_intel_routes(
                 cached=False,
                 source="local_curated_degraded",
             )
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="cve_intel.looked_up",
             actor=request.actor_id,

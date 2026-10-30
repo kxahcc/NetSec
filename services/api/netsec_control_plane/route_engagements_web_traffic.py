@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 import httpx
 import time
@@ -80,7 +82,7 @@ def register_engagement_web_traffic_routes(
     ) -> HttpRequestTemplate:
         active_store.get_engagement(engagement_id)
         template = active_web_traffic_store.create_template(engagement_id, request)
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="web_traffic.template_created",
             actor=request.actor_id,
@@ -327,7 +329,7 @@ def register_engagement_web_traffic_routes(
             failure_category="",
             duration_ms=0,
         )
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="web_traffic.intruder_completed",
             actor=request.actor_id,

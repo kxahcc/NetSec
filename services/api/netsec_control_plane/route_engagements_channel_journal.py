@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 import threading
 from fastapi import Query
@@ -93,7 +95,7 @@ def register_engagement_channel_journal_routes(
             next_action=request.next_action,
         )
         final = updated or entry
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="channel_journal.recorded",
             actor=request.actor_id,

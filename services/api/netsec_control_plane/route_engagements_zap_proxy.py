@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 from typing import Any
 from pydantic import BaseModel, Field
@@ -86,7 +88,7 @@ def register_engagement_zap_proxy_routes(
             payload=payload,
             label=f"zap spider {request.url}",
         )
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="zap.spider_started",
             actor=request.actor_id,
@@ -126,7 +128,7 @@ def register_engagement_zap_proxy_routes(
             payload=payload,
             label=f"zap active scan {request.url}",
         )
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="zap.active_scan_started",
             actor=request.actor_id,
@@ -204,7 +206,7 @@ def register_engagement_zap_proxy_routes(
             session = active_proxy_session_store.start(engagement_id, request)
         except ValueError as exc:
             raise ContractViolation(str(exc)) from exc
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="proxy_session.started",
             actor=request.actor_id,
@@ -242,7 +244,7 @@ def register_engagement_zap_proxy_routes(
         session = active_proxy_session_store.stop(engagement_id, request.session_id)
         if session is None:
             raise ContractViolation("proxy session not found")
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="proxy_session.stopped",
             actor=request.actor_id,
@@ -274,7 +276,7 @@ def register_engagement_zap_proxy_routes(
             data=request.data,
             timeout_seconds=5.0,
         )
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="proxy_send_raw.completed",
             actor=request.actor_id,
@@ -292,7 +294,7 @@ def register_engagement_zap_proxy_routes(
             request.candidate,
             markers=request.markers,
         )
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="evidence_diff.compared",
             actor=request.actor_id,
@@ -317,7 +319,7 @@ def register_engagement_zap_proxy_routes(
             expected_sha256=request.expected_sha256,
             expected_markers=request.expected_markers,
         )
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="evidence_diff.rechecked",
             actor=request.actor_id,

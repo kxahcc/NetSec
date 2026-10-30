@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 import json
 import subprocess
@@ -100,7 +102,7 @@ def dispatch_hooks(
                     }
                 except Exception as exc:  # noqa: BLE001 - hook failures are audited, not fatal.
                     action_results["script"] = {"error": str(exc)[:300]}
-        store.append_event(
+        emit_control_plane_event(store,
             engagement_id,
             event_type="hook.dispatched",
             actor="system:hooks",

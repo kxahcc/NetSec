@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 import json
 import time
@@ -184,7 +186,7 @@ def dispatch_notifications(
                         pass
                 except (HTTPError, URLError, OSError):
                     pass
-        store.append_event(
+        emit_control_plane_event(store,
             engagement_id,
             event_type="notification.dispatched",
             actor="system:notifications",

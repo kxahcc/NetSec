@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 from netsec_v2_contracts import (
     ContractViolation,
@@ -30,7 +32,7 @@ def register_engagement_spa_snapshot_routes(
     ) -> SpaSnapshot:
         active_store.get_engagement(engagement_id)
         snapshot = active_spa_snapshot_store.create(engagement_id, request)
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="spa_snapshot.created",
             actor=request.actor_id,

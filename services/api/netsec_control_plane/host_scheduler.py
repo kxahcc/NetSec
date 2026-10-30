@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 import re
 from dataclasses import dataclass
@@ -470,7 +472,7 @@ class HostRunScheduler:
         )
         closed: list[str] = []
         for task in open_tasks:
-            self.store.append_event(
+            emit_control_plane_event(self.store,
                 engagement_id,
                 event_type="agent_runtime.task_updated",
                 actor=actor,

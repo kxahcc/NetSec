@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 from fastapi import Query
 from netsec_v2_contracts import (
@@ -124,7 +126,7 @@ def register_engagement_attack_chain_routes(
         if chain is None:
             raise ContractViolation("attack chain not found")
         rolled = rollback_attack_chain(chain, note=request.note)
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="attack_chain.rolled_back",
             actor=request.actor_id,

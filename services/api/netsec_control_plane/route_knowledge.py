@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 import httpx
 from datetime import datetime, timedelta, timezone
@@ -722,7 +724,7 @@ def register_knowledge_routes(
                     document_service=active_knowledge_document_service,
                 )
             )
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="knowledge.network_context_fetch_completed",
             actor=request.actor_id,

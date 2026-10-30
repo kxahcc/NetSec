@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 import hashlib
 from collections.abc import Iterable
@@ -135,7 +137,7 @@ def append_host_run_action_candidates(
     ]
     if not candidates:
         return None
-    return store.append_event(
+    return emit_control_plane_event(store,
         engagement_id,
         event_type=AGENT_ACTION_CANDIDATES_CREATED_EVENT,
         actor=actor,
@@ -193,7 +195,7 @@ def append_runtime_worker_report_action_candidates(
         else:
             used_retries = int(task.metadata.get("auto_retry_count") or 0)
             if used_retries < MAX_RUNTIME_AUTO_RETRIES:
-                return store.append_event(
+                return emit_control_plane_event(store,
                     engagement_id,
                     event_type="agent_runtime.task_updated",
                     actor=actor,
@@ -232,7 +234,7 @@ def append_runtime_worker_report_action_candidates(
                     },
                 )
     report_id = str(report_event.payload.get("report_id") or "")
-    return store.append_event(
+    return emit_control_plane_event(store,
         engagement_id,
         event_type=AGENT_ACTION_CANDIDATES_CREATED_EVENT,
         actor=actor,

@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 from datetime import datetime, timezone
 from typing import Any
@@ -66,7 +68,7 @@ def register_schedules_routes(
             if rule.engagement_id:
                 try:
                     active_store.get_engagement(rule.engagement_id)
-                    event = active_store.append_event(
+                    event = emit_control_plane_event(active_store,
                         rule.engagement_id,
                         event_type="schedule.triggered",
                         actor="system:schedules",
@@ -90,7 +92,7 @@ def register_schedules_routes(
                         )
                         action_result["task_id"] = created.task.task_id
                     elif rule.action == "report":
-                        active_store.append_event(
+                        emit_control_plane_event(active_store,
                             rule.engagement_id,
                             event_type="report.generation_requested",
                             actor="system:schedules",

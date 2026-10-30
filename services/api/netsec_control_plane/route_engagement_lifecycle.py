@@ -8,6 +8,8 @@ rather than a restore quietly spending budget again.
 """
 
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 from collections.abc import Callable
 from typing import Any
@@ -119,7 +121,7 @@ def register_engagement_lifecycle_routes(
             if str(task.status) in _TERMINAL_RUNTIME_TASK_STATUSES:
                 continue
             signal_agent_task_interrupt(engagement_id, task.task_id, reason=reason)
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="agent_runtime.task_updated",
                 actor=actor_id,
@@ -177,7 +179,7 @@ def register_engagement_lifecycle_routes(
             reason=request.reason or "project cancelled",
         )
         if not already:
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type=CANCELLED_EVENT,
                 actor=request.actor_id,
@@ -215,7 +217,7 @@ def register_engagement_lifecycle_routes(
         active_store.get_engagement(engagement_id)
         was_cancelled = engagement_cancelled(active_store.list_events(engagement_id))
         if was_cancelled:
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type=RESTORED_EVENT,
                 actor=request.actor_id,

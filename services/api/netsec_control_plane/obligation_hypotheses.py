@@ -15,6 +15,8 @@ raised.
 """
 
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 from collections.abc import Mapping, Sequence
 import re
@@ -200,7 +202,7 @@ def propose_hypotheses(
     hypotheses = normalize_hypotheses(payload, units=units)
     if not hypotheses:
         return {"offered_units": offered, "recorded": 0, "reason": "no_usable_hypothesis"}
-    store.append_event(
+    emit_control_plane_event(store,
         engagement_id,
         event_type=HYPOTHESES_EVENT_TYPE,
         actor=actor,

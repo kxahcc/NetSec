@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 from urllib.parse import quote
 from fastapi import Query
@@ -214,7 +216,7 @@ def register_skills_routes(
                     )
                     if skill.name not in selected:
                         continue
-                    active_store.append_event(
+                    emit_control_plane_event(active_store,
                         engagement.engagement_id,
                         event_type="agent_context.skills_selected",
                         actor=request.actor_id,

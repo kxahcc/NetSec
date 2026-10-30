@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 from netsec_v2_contracts import (
     AgentActionCandidateStatus,
@@ -198,7 +200,7 @@ def register_engagement_agent_actions_routes(
             actor="agent_retry_planner",
             probe_run=probe_run,
         )
-        retry_event = active_store.append_event(
+        retry_event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_action.retry_executed",
             actor=request.actor_id,

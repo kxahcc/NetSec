@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 from typing import Any
 from fastapi import Query
@@ -71,7 +73,7 @@ def register_engagement_conversation_memory_routes(
             conversation_id=source.conversation_id,
             graph_run_id=source.graph_run_id,
         )
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="conversation_memory.annotated",
             actor=request.actor_id,
@@ -108,7 +110,7 @@ def register_engagement_conversation_memory_routes(
         reason: str = Query(default="delete memory item from Web UI", max_length=800),
     ) -> dict[str, Any]:
         source = _memory_item_or_raise(engagement_id, memory_id)
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="conversation_memory.deleted",
             actor=actor_id,
@@ -140,7 +142,7 @@ def register_engagement_conversation_memory_routes(
         target = _memory_item_or_raise(engagement_id, memory_id)
         for source_id in request.source_memory_ids:
             _memory_item_or_raise(engagement_id, source_id)
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="conversation_memory.merged",
             actor=request.actor_id,
@@ -170,7 +172,7 @@ def register_engagement_conversation_memory_routes(
         request: ConversationMemoryCorrectRequest,
     ) -> dict[str, Any]:
         target = _memory_item_or_raise(engagement_id, memory_id)
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="conversation_memory.corrected",
             actor=request.actor_id,

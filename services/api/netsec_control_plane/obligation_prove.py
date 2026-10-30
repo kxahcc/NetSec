@@ -24,6 +24,8 @@ methods and payloads are bounded, the observation is recorded as an artifact, an
 """
 
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 import json
 import re
@@ -476,7 +478,7 @@ def record_experiment(
 
     obligation_id = str(obligation.get("obligation_id") or obligation.get("id") or "")
     evidence_ref = _evidence_ref(plan, observation, obligation)
-    store.append_event(
+    emit_control_plane_event(store,
         engagement_id,
         event_type=EXPERIMENT_EVENT_TYPE,
         actor=actor,

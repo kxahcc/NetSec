@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 from netsec_v2_contracts import (
     ContractViolation,
@@ -42,7 +44,7 @@ def register_engagement_poc_routes(
     ) -> PoCContract:
         active_store.get_engagement(engagement_id)
         poc = active_poc_store.create(engagement_id, request)
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="poc_contract.created",
             actor=request.actor_id,
@@ -105,7 +107,7 @@ def register_engagement_poc_routes(
             reason=reason,
         )
         final = updated or poc
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="poc_contract.verified",
             actor=request.actor_id,

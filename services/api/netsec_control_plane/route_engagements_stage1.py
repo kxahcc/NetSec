@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 
 from collections.abc import Mapping
@@ -123,7 +125,7 @@ def register_engagement_stage1_routes(
         )
         event_id = ""
         if decision.accepted:
-            event = active_store.append_event(
+            event = emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="stage1.prioritisation.recorded",
                 actor=request.actor_id,

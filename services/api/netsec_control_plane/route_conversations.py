@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 from fastapi import Query
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -102,7 +104,7 @@ def register_conversations_routes(
         )
         conversations_view_cache.invalidate()
         missions_view_cache.invalidate()
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="conversation.archived",
             actor=actor_id,
@@ -148,7 +150,7 @@ def register_conversations_routes(
             )
         conversations_view_cache.invalidate()
         missions_view_cache.invalidate()
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="conversation.renamed",
             actor=actor_id,
@@ -163,7 +165,7 @@ def register_conversations_routes(
                 "reason": "operator renamed conversation from Web UI",
             },
         )
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="mission.renamed",
             actor=actor_id,
@@ -200,7 +202,7 @@ def register_conversations_routes(
         )
         conversations_view_cache.invalidate()
         missions_view_cache.invalidate()
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="conversation.restored",
             actor=actor_id,

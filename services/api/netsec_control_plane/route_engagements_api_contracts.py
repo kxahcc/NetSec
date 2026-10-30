@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 from typing import Any
 from fastapi import Query
@@ -35,7 +37,7 @@ def register_engagement_api_contract_routes(
         if not request.spec:
             raise ContractViolation("api contract spec is empty")
         contract = active_api_contract_store.create(engagement_id, request)
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="api_contract.imported",
             actor=request.actor_id,
@@ -107,7 +109,7 @@ def register_engagement_api_contract_routes(
                 next_action=order.next_action,
             )
             projected.append(channel.channel_id)
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="api_contract.planned",
             actor=actor_id,

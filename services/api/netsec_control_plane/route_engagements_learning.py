@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 from typing import Any
 from fastapi import Query
@@ -65,7 +67,7 @@ def register_engagement_learning_routes(
         )
         if recommendation is None:
             raise ContractViolation("learning recommendation not found")
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="learning_loop.ignored",
             actor=actor_id,
@@ -94,7 +96,7 @@ def register_engagement_learning_routes(
         )
         if recommendation is None:
             raise ContractViolation("learning recommendation not found")
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="learning_loop.queued",
             actor=actor_id,
@@ -142,7 +144,7 @@ def register_engagement_learning_routes(
             include_host_runs=False,
             event_type_prefix="skill.learning_loop_draft",
         )
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="learning_loop.distilled",
             actor=actor_id,

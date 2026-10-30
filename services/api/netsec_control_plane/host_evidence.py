@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 import hashlib
 import json
@@ -91,7 +93,7 @@ def sync_host_run_evidence(
     )
     existing_event = find_host_run_evidence_sync_event(events, sync.sync_id)
     if existing_event is None:
-        existing_event = store.append_event(
+        existing_event = emit_control_plane_event(store,
             engagement_id,
             event_type=HOST_EVIDENCE_SYNC_EVENT,
             actor=actor,

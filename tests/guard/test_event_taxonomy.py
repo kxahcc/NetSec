@@ -198,17 +198,19 @@ def test_in_memory_store_rejects_unclassified_event_types() -> None:
         )
 
 
-def test_execution_entry_modules_use_the_explicit_event_emitter() -> None:
-    for path in (
-        CONTROL_PLANE_ROOT / "agent_framework_bridge.py",
-        CONTROL_PLANE_ROOT / "route_platform.py",
-        CONTROL_PLANE_ROOT / "route_engagements_runtime.py",
-        CONTROL_PLANE_ROOT / "route_engagements_agent_graph.py",
-        CONTROL_PLANE_ROOT / "route_engagements_misc.py",
-        CONTROL_PLANE_ROOT / "app.py",
-        CONTROL_PLANE_ROOT / "app_helpers.py",
-        CONTROL_PLANE_ROOT / "attack_chains.py",
-    ):
+def test_control_plane_producers_use_the_explicit_event_emitter() -> None:
+    allowed_direct_append_modules = {
+        # Persistence owns append_event; the emitter is its producer API.
+        "store.py",
+        "sql_store.py",
+        # span_tree._append_event mutates an in-memory tree node, not a store.
+        "span_tree.py",
+        # The emitter itself is the boundary that calls the store.
+        "event_emitter.py",
+    }
+    for path in CONTROL_PLANE_ROOT.rglob("*.py"):
+        if "__pycache__" in path.parts or path.name in allowed_direct_append_modules:
+            continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         direct_calls = [
             node
@@ -217,13 +219,5 @@ def test_execution_entry_modules_use_the_explicit_event_emitter() -> None:
             and isinstance(node.func, ast.Attribute)
             and node.func.attr == "append_event"
         ]
-        emitter_calls = [
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "emit_control_plane_event"
-        ]
 
         assert direct_calls == [], f"{path} must not call append_event directly"
-        assert emitter_calls, f"{path} must emit durable events explicitly"

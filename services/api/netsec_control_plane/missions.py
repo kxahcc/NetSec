@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 from datetime import datetime, timezone
 from typing import Any
@@ -142,7 +144,7 @@ def record_primary_lane_creation(
         ("graph_run.created", "graph_run", graph_record.model_dump(mode="json")),
     ):
         events.append(
-            store.append_event(
+            emit_control_plane_event(store,
                 engagement_id,
                 event_type=event_type,
                 actor=actor,

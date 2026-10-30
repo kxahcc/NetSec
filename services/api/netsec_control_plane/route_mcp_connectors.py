@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 from typing import Any, Literal
 from fastapi import Query
@@ -355,7 +357,7 @@ def register_mcp_connectors_routes(
                         checks=tuple(checks),
                         transport_result=transport_result,
                     )
-            event = active_store.append_event(
+            event = emit_control_plane_event(active_store,
                 engagement_id,
                 event_type=_external_mcp_tool_call_event_type(response),
                 actor=request.actor_id,
@@ -493,7 +495,7 @@ def register_mcp_connectors_routes(
                 )
         event = None
         if record_event:
-            event = active_store.append_event(
+            event = emit_control_plane_event(active_store,
                 engagement_id,
                 event_type=_mcp_resources_list_event_type(response),
                 actor=request.actor_id,
@@ -690,7 +692,7 @@ def register_mcp_connectors_routes(
                         "truncated": bool(redacted_result.get("truncated")),
                     },
                 )
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type=_mcp_resource_read_event_type(response),
             actor=request.actor_id,

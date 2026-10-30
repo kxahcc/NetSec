@@ -13,6 +13,8 @@ rather than being ground through.
 """
 
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -127,7 +129,7 @@ def run_form_login(
             established_session_id = session.session_id
             established_cookies = dict(cookies)
 
-        store.append_event(
+        emit_control_plane_event(store,
             engagement_id,
             event_type=WEB_LOGIN_ATTEMPT_EVENT,
             actor=actor_id,
@@ -154,7 +156,7 @@ def run_form_login(
             # The attempt is recorded first and the session it proved second: reading the
             # history in order, the attempt is what establishes the session, not the other
             # way round.
-            store.append_event(
+            emit_control_plane_event(store,
                 engagement_id,
                 event_type=WEB_LOGIN_SESSION_EVENT,
                 actor=actor_id,

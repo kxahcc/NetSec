@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 from fastapi import Query
 from netsec_v2_contracts import (
@@ -45,7 +47,7 @@ def register_engagement_action_routes(
     ) -> ActionMutationResponse:
         active_store.get_engagement(engagement_id)
         action = active_action_governance_store.register(engagement_id, request)
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="action_governance.registered",
             actor=request.actor_id,
@@ -101,7 +103,7 @@ def register_engagement_action_routes(
         action = active_action_governance_store.mark_executed(engagement_id, action_id)
         if action is None:
             raise ContractViolation("action not found")
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="action_governance.executed",
             actor=actor_id,
@@ -132,7 +134,7 @@ def register_engagement_action_routes(
         )
         if action is None:
             raise ContractViolation("action not found")
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="action_governance.rolled_back",
             actor=request.actor_id,

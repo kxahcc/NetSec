@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 import json
 from typing import Any
@@ -35,7 +37,7 @@ def register_playbooks_routes(
         active_store.get_engagement(engagement_id)
         context = dict(request.get("context") or {})
         run_payload = playbook_run_payload(playbook, context)
-        started = active_store.append_event(
+        started = emit_control_plane_event(active_store,
             engagement_id,
             event_type="playbook.run_started",
             actor=str(request.get("actor_id") or "operator"),

@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 from fastapi import Query
 from netsec_v2_contracts import (
@@ -118,7 +120,7 @@ def register_engagement_browser_session_routes(
     ) -> BrowserSessionMutationResponse:
         active_store.get_engagement(engagement_id)
         session = active_browser_session_store.create(engagement_id, request)
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="browser_session.created",
             actor=request.actor_id,
@@ -166,7 +168,7 @@ def register_engagement_browser_session_routes(
             challenge_solved=challenge_solved,
         )
         final = updated or session
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="browser_session.observed",
             actor=request.actor_id,
@@ -201,7 +203,7 @@ def register_engagement_browser_session_routes(
         )
         if updated is None:
             raise ContractViolation("browser session not found")
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="browser_session.solved",
             actor=actor_id,

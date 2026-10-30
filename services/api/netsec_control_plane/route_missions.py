@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 import time
 
@@ -589,7 +591,7 @@ def register_missions_routes(
             projection=projection,
             conversation_id=conversation_id,
         )
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_context.knowledge_selected",
             actor=request.actor_id,

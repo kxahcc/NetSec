@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 from fastapi import Query
 from netsec_v2_contracts import (
@@ -38,7 +40,7 @@ def register_engagement_canary_routes(
     ) -> CanaryMutationResponse:
         active_store.get_engagement(engagement_id)
         record = active_canary_store.create(engagement_id, request)
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="canary.created",
             actor=request.actor_id,
@@ -68,7 +70,7 @@ def register_engagement_canary_routes(
         if primary is None:
             raise ContractViolation("no active canary matched")
         for match in matches:
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="canary.observed",
                 actor=request.actor_id,
@@ -101,7 +103,7 @@ def register_engagement_canary_routes(
         record = active_canary_store.expire(engagement_id, canary_id, actor_id)
         if record is None:
             raise ContractViolation("canary not found")
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="canary.expired",
             actor=actor_id,

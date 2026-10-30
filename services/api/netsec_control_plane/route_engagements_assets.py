@@ -1,4 +1,6 @@
 from __future__ import annotations
+from __future__ import annotations
+from .event_emitter import emit_control_plane_event
 
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi import Query
@@ -98,7 +100,7 @@ def register_engagement_asset_routes(
             counts = active_knowledge_graph_replica.replace_asset_graph(
                 _asset_graph_sync_payload(active_store, engagement_id)
             )
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="asset_graph.neo4j_synced",
                 actor=request.actor_id,
