@@ -293,6 +293,7 @@ export function useEngagementWorkflowActions({
     advanceSelectionGeneration();
     setBlankConversationIntentImmediately(false);
     setCurrentEngagementId(engagementId);
+    localState.setReportScope("engagement");
     // Selecting a project is a container-level switch: clear the previously
     // selected task so pages (reports, assets, host, deep-test) render the
     // project-level view instead of a stale ASM/Host mission.  The runtime
@@ -313,6 +314,7 @@ export function useEngagementWorkflowActions({
     advanceSelectionGeneration();
     setBlankConversationIntentImmediately(false);
     setPendingSkillRefs([]);
+    localState.setReportScope("mission");
     setSelectedMissionId(mission.mission_id);
     setSelectedConversationId(conversationId);
     setPreferredConversationSessionId(conversationId);
@@ -325,6 +327,7 @@ export function useEngagementWorkflowActions({
     advanceSelectionGeneration();
     setBlankConversationIntentImmediately(false);
     setPendingSkillRefs([]);
+    localState.setReportScope("mission");
     setSelectedMissionId(mission.mission_id);
     setSelectedConversationId(conversationId);
     setPreferredConversationSessionId(conversationId);

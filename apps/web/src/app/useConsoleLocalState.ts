@@ -53,6 +53,14 @@ export function useConsoleLocalState({
     window.localStorage.setItem(REPORT_SCOPE_STORAGE_KEY, reportScope);
   }, [reportScope]);
   useEffect(() => {
+    // The project/mission selection is not persisted together with reportScope.
+    // On reload the console can restore a project while retaining the old
+    // "mission" scope, which suppresses the report-version query entirely.
+    if (reportScope === "mission" && !selectedMissionId) {
+      setReportScope("engagement");
+    }
+  }, [reportScope, selectedMissionId]);
+  useEffect(() => {
     writeStoredBlankConversationIntent(blankConversationIntent);
   }, [blankConversationIntent]);
 

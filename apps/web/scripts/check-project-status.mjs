@@ -54,6 +54,40 @@ if (!fs.existsSync(presentationPath)) {
   failures.push("src/product/project-presentation.ts: projectDisplayTitle is not exported");
 }
 
+const workflowActionsPath = path.join(srcRoot, "app", "useEngagementWorkflowActions.ts");
+if (!fs.existsSync(workflowActionsPath)) {
+  failures.push("src/app/useEngagementWorkflowActions.ts is missing");
+} else {
+  const source = fs.readFileSync(workflowActionsPath, "utf8");
+  for (const [functionName, scope] of [
+    ["selectEngagementInPlace", "engagement"],
+    ["selectMissionInPlace", "mission"],
+    ["selectMission", "mission"],
+  ]) {
+    const start = source.indexOf(`async function ${functionName}(`);
+    const next = start >= 0 ? source.indexOf("\n  async function ", start + 1) : -1;
+    const body = start >= 0 ? source.slice(start, next >= 0 ? next : undefined) : "";
+    if (!body.includes(`localState.setReportScope("${scope}")`)) {
+      failures.push(
+        `${path.relative(process.cwd(), workflowActionsPath)}: ${functionName} must synchronize reportScope to "${scope}"`,
+      );
+    }
+  }
+}
+
+const localStatePath = path.join(srcRoot, "app", "useConsoleLocalState.ts");
+if (!fs.existsSync(localStatePath)) {
+  failures.push("src/app/useConsoleLocalState.ts is missing");
+} else if (
+  !fs
+    .readFileSync(localStatePath, "utf8")
+    .includes('if (reportScope === "mission" && !selectedMissionId)')
+) {
+  failures.push(
+    "src/app/useConsoleLocalState.ts: a restored project must switch reportScope back to engagement",
+  );
+}
+
 if (failures.length) {
   console.error(`project status check failed (${failures.length})`);
   for (const failure of failures) console.error(`- ${failure}`);
