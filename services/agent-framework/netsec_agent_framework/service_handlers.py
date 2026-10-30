@@ -342,12 +342,14 @@ def _service_node_handler(
         )
         visited = [*state.get("visited_nodes", []), node_id]
         patch["visited_nodes"] = visited
-        if node_id == ENUMERATE:
+        if node_id == ENUMERATE and service_result.status == "completed":
             # C65: "nothing enumerated yet" and "enumerated and found nothing" are
             # different facts, and the graph has to tell them apart to stop looking.
             # Without this marker an empty ledger sends `decide` back to `enumerate`
-            # forever, bounded only by the caller's node budget -- a run that ends on a
-            # timeout instead of on a reason.
+            # forever, bounded only by the caller's node budget.  The marker belongs to
+            # a completed enumeration only: a handler that materialized a worker and
+            # returned deferred has not looked yet, and marking it here let the graph
+            # close an empty ledger while that worker was still starting.
             patch["metadata"] = {
                 **(patch.get("metadata") or {}),
                 "obligation_enumeration": {

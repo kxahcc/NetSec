@@ -2707,6 +2707,16 @@ def _with_obligation_roles(
             # just saw: a ledger of mapping facts alone closes without examining a single
             # vulnerability class.
             result = caller(call, global_state)
+            if result.status != "completed":
+                state_patch = dict(getattr(result, "state_patch", None) or {})
+                state_patch["metadata"] = {
+                    **(state_patch.get("metadata") or {}),
+                    "obligation_hypotheses": {
+                        "recorded": 0,
+                        "reason": "enumeration_not_completed",
+                    },
+                }
+                return result.model_copy(update={"state_patch": state_patch})
             reading = _propose_hypotheses_once(
                 store=store,
                 engagement_id=engagement_id,

@@ -3389,6 +3389,7 @@ def test_engagement_backed_graph_state_reaches_host_stage_with_refs(tmp_path: Pa
 def test_engagement_graph_production_handlers_materialize_web_runtime_tasks(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NETSEC_TEST_DISABLE_BOOTSTRAP", "1")
     store = InMemoryControlPlaneStore()
+    engagement_id = f"eng-framework-prod-web-{uuid4().hex}"
     client = TestClient(
         create_app(
             store=store,
@@ -3396,7 +3397,7 @@ def test_engagement_graph_production_handlers_materialize_web_runtime_tasks(monk
         )
     )
     engagement = store.create_engagement(
-        EngagementCreateRequest(engagement_id="eng-framework-prod-web-1", root_domains=("example.test",))
+        EngagementCreateRequest(engagement_id=engagement_id, root_domains=("example.test",))
     )
     ingestion = store.ingest_discovered_assets(
         engagement.engagement_id,
@@ -3413,10 +3414,10 @@ def test_engagement_graph_production_handlers_materialize_web_runtime_tasks(monk
     store.approve_assets(engagement.engagement_id, (asset_id,), actor_id="operator")
 
     response = client.post(
-        "/engagements/eng-framework-prod-web-1/agent-framework/graph:run",
+        f"/engagements/{engagement_id}/agent-framework/graph:run",
         json={"max_nodes": 4, "actor_id": "operator", "reason": "unit test production graph web tasks"},
     )
-    events = client.get("/engagements/eng-framework-prod-web-1/events").json()["events"]
+    events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
 
     assert response.status_code == 200, response.text
     graph_run = response.json()["graph_run"]
@@ -3430,6 +3431,12 @@ def test_engagement_graph_production_handlers_materialize_web_runtime_tasks(monk
     handler_events = [event for event in events if event["event_type"] == "agent_framework.service_handler_executed"]
     task_events = [event for event in events if event["event_type"] == "agent_runtime.task_created"]
     assert handler_events
+    assert graph_run["status"] == "waiting_worker"
+    assert [item["node_id"] for item in graph_run["node_runs"]] == ["enumerate"]
+    assert graph_run["node_runs"][0]["status"] == "waiting_worker"
+    assert graph_run["final_state"]["current_phase"] == "web_surface_assessment"
+    assert "obligation_enumeration" not in graph_run["final_state"]["metadata"]
+    assert [event["payload"]["node_id"] for event in handler_events] == ["enumerate"]
     worker_kinds = {
         event["payload"]["task"]["worker_kind"]
         for event in task_events
@@ -3454,10 +3461,10 @@ def test_engagement_graph_production_handlers_materialize_web_runtime_tasks(monk
         )
 
     second_response = client.post(
-        "/engagements/eng-framework-prod-web-1/agent-framework/graph:run",
+        f"/engagements/{engagement_id}/agent-framework/graph:run",
         json={"max_nodes": 4, "actor_id": "operator", "reason": "unit test production graph web tasks duplicate check"},
     )
-    second_events = client.get("/engagements/eng-framework-prod-web-1/events").json()["events"]
+    second_events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
     assert second_response.status_code == 200
     second_task_events = [
         event
@@ -3487,10 +3494,10 @@ def test_engagement_graph_production_handlers_materialize_web_runtime_tasks(monk
     )
 
     third_response = client.post(
-        "/engagements/eng-framework-prod-web-1/agent-framework/graph:run",
+        f"/engagements/{engagement_id}/agent-framework/graph:run",
         json={"max_nodes": 4, "actor_id": "operator", "reason": "unit test production graph web tasks idempotency check"},
     )
-    third_events = client.get("/engagements/eng-framework-prod-web-1/events").json()["events"]
+    third_events = client.get(f"/engagements/{engagement_id}/events").json()["events"]
     assert third_response.status_code == 200
     third_handler_events = [
         event

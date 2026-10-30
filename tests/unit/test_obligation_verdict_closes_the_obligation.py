@@ -130,6 +130,10 @@ class _Store:
         actor: str = "",
         payload: object = None,
         run_id: str = "",
+        mission_id: str | None = None,
+        conversation_id: str | None = None,
+        graph_run_id: str | None = None,
+        evidence_refs: object = (),
     ) -> None:
         self.events.append(
             {
@@ -137,7 +141,11 @@ class _Store:
                 "event_type": event_type,
                 "actor": actor,
                 "run_id": run_id,
+                "mission_id": mission_id,
+                "conversation_id": conversation_id,
+                "graph_run_id": graph_run_id,
                 "payload": payload or {},
+                "evidence_refs": evidence_refs,
                 "created_at": "2026-09-18T00:00:00Z",
             }
         )

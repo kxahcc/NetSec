@@ -30,8 +30,22 @@ GraphRunBackend = Literal["langgraph", "spec_dry_run", "dependency_missing"]
 #: because "this advance used its whole step budget before the work finished" is not
 #: "something is in the way": measured on r26 (2026-09-20), a reader (and this session's
 #: own monitor) took ``blocked`` for "stuck" and mis-diagnosed a working budget gate.
-GraphRunStatus = Literal["completed", "interrupted", "blocked", "failed", "step_budget_reached"]
-GraphNodeRunStatus = Literal["completed", "interrupted", "skipped"]
+GraphRunStatus = Literal[
+    "completed",
+    "interrupted",
+    "waiting_worker",
+    "blocked",
+    "failed",
+    "step_budget_reached",
+]
+GraphNodeRunStatus = Literal[
+    "completed",
+    "interrupted",
+    "waiting_worker",
+    "blocked",
+    "failed",
+    "skipped",
+]
 GraphRuntimeMode = Literal["dry_run", "production_plan", "production_runtime"]
 
 
@@ -811,11 +825,21 @@ def _run_langgraph_execution(
         checkpoint = _langgraph_checkpoint_record(graph, stream_config, node_id=node_id, state=state)
         checkpoints.append(checkpoint)
         state_patch = _jsonable_patch(patch or {})
+        reported = str(
+            ((state_patch.get("metadata") or {}).get("last_service_handler_status") or "")
+        ).strip()
+        node_status: GraphNodeRunStatus = "completed"
+        if reported == "deferred":
+            node_status = "waiting_worker"
+        elif reported == "blocked":
+            node_status = "blocked"
+        elif reported == "failed":
+            node_status = "failed"
         node_runs.append(
             AgentGraphNodeRunRecord(
                 node_id=node_id,
                 title=node.title,
-                status="completed",
+                status=node_status,
                 phase=state.current_phase,
                 state_patch=state_patch,
                 checkpoint_id=checkpoint.checkpoint_id,
@@ -823,13 +847,10 @@ def _run_langgraph_execution(
         )
         executed_count += 1
         if node_id in spec.terminal_nodes:
-            reported = str(
-                ((state_patch.get("metadata") or {}).get("last_service_handler_status") or "")
-            ).strip()
             if reported in {"deferred", "blocked", "failed"}:
                 # The terminal node ran and refused to finish: the run's own status
                 # has to say so, otherwise "walked to the end" reads as "done".
-                status = "blocked"
+                status = "waiting_worker" if reported == "deferred" else reported
                 state = _patch_state(
                     state,
                     blockers=(*state.blockers, f"terminal_node_did_not_complete:{node_id}"),
@@ -837,6 +858,17 @@ def _run_langgraph_execution(
                 )
             else:
                 status = "completed"
+            break
+        if reported == "deferred":
+            # A service node that materialized a Runtime worker has not produced the
+            # fact its outgoing edge is conditional on yet.  Continuing here let the
+            # global graph run enumerate -> decide -> close while the Stage 1 worker
+            # was still starting, and the close gate then treated the empty ledger as
+            # a terminal result.  One advance now owns one truthful worker wait.
+            status = "waiting_worker"
+            break
+        if reported in {"blocked", "failed"}:
+            status = reported
             break
         if executed_count >= request.max_nodes:
             status = "blocked"

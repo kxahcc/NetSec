@@ -136,6 +136,11 @@ def build_node_patch(node: AgentGraphNode, state: NetSecAgentGlobalState) -> dic
 
 #: The phase each node's patch reports, in the same shape the old branches returned.
 _NODE_PHASES: dict[str, str] = {
+    "enumerate": "web_surface_assessment",
+    "decide": "target_selection",
+    "prove": "host_pentest",
+    "verify": "evidence_judge",
+    "close": "reporting",
     "operator_intake": "intake",
     "scope_confirmation": "scope_confirmed",
     "web_asset_discovery": "asset_discovery",
