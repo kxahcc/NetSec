@@ -2713,12 +2713,15 @@ def _direct_model_tools(
         row = rows.get(tool_id)
         if row is not None:
             product_rows.append(row)
-    # Harness tools (agent/skill/interaction/attack-chain) are always exposed
-    # first so they survive the cap even as the tool registry grows.
-    for row in product_rows:
-        _append(row)
+    # Role-required tools are the node's executable contract. Pin them before
+    # optional harness rows so catalog growth cannot make a required scanner or
+    # approved MCP connector lose the cap race.
     for row in required_rows:
         _append(row, required=True)
+    # Harness tools (agent/skill/interaction/attack-chain) remain visible even
+    # if all ordinary slots were consumed by the required set.
+    for row in product_rows:
+        _append(row)
     # Approved MCP connectors are an operator-provided capability, not a long-tail
     # native adapter.  If every normal slot is already occupied by required native
     # tools, appending MCP rows last makes them permanently invisible even though

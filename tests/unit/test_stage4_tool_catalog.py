@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
+from agent.core.tool_call import provider_tool_function_name  # noqa: E402
 from agent.integrations.mcp import BOOTSTRAP_TOOL_IDS, NATIVE_KNOWLEDGE_TOOL_IDS  # noqa: E402
 from netsec_control_plane.agent_worker_runner import _direct_model_tools  # noqa: E402
 from netsec_control_plane.agent_worker_runner import _normalize_model_deferred_status  # noqa: E402
@@ -106,7 +107,11 @@ def test_every_host_phase_keeps_required_tools_under_inflated_catalog() -> None:
             str((tool.get("function") or {}).get("name") or tool.get("tool_id") or "")
             for tool in tools
         }
-        missing = [tool_id for tool_id in required if tool_id not in names]
+        missing = [
+            tool_id
+            for tool_id in required
+            if provider_tool_function_name(tool_id) not in names
+        ]
         assert not missing, f"{phase}: required tools missing from direct catalog: {missing}"
         # The cap may be exceeded by required rows (bypass) but never by the
         # +32 safety margin.

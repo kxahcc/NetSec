@@ -2448,6 +2448,7 @@ def test_web_asset_required_tools_include_enumeration_scenario_tools() -> None:
             "httpx_probe",
             "whatweb_fingerprint",
             "curl_http_probe",
+            "stage1_prioritisation",
         ):
             assert tool_id in required, (phase, tool_id)
 

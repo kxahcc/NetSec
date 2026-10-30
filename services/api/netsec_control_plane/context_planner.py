@@ -648,6 +648,7 @@ def _required_tool_ids(agent_role: str, current_phase: str, worker_kind: str = "
             "knowledge_get_chunk",
             "knowledge_get_section",
             *skill_tools,
+            "stage1_prioritisation",
         )
     if agent_role == "host_pentest":
         common_web = (
