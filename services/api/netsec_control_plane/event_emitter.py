@@ -38,14 +38,18 @@ def emit_control_plane_event(
     if not callable(append_event):
         raise ContractViolation("event emitter requires a control-plane store with append_event")
     assert_event_type_is_classified(event_type)
+    kwargs: dict[str, Any] = {
+        "event_type": event_type,
+        "actor": actor,
+        "payload": payload,
+        "run_id": run_id,
+        "mission_id": mission_id,
+        "conversation_id": conversation_id,
+        "graph_run_id": graph_run_id,
+    }
+    if evidence_refs:
+        kwargs["evidence_refs"] = evidence_refs
     return append_event(
         engagement_id,
-        event_type=event_type,
-        actor=actor,
-        payload=payload,
-        run_id=run_id,
-        mission_id=mission_id,
-        conversation_id=conversation_id,
-        graph_run_id=graph_run_id,
-        evidence_refs=evidence_refs,
+        **kwargs,
     )

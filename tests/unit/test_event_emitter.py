@@ -17,6 +17,22 @@ class RecordingStore:
         return {"event_id": "evt-recorded"}
 
 
+class StrictOptionalStore:
+    def append_event(
+        self,
+        engagement_id: str,
+        *,
+        event_type: str,
+        actor: str,
+        payload: dict[str, Any],
+        run_id: str | None = None,
+        mission_id: str | None = None,
+        conversation_id: str | None = None,
+        graph_run_id: str | None = None,
+    ) -> dict[str, str]:
+        return {"engagement_id": engagement_id, "event_type": event_type}
+
+
 def test_event_emitter_writes_through_the_store_contract() -> None:
     store = RecordingStore()
 
@@ -43,9 +59,23 @@ def test_event_emitter_writes_through_the_store_contract() -> None:
             "mission_id": "mission-1",
             "conversation_id": "conversation-1",
             "graph_run_id": "graph-run-1",
-            "evidence_refs": (),
         }
     ]
+
+
+def test_event_emitter_omits_empty_evidence_refs_for_store_compatibility() -> None:
+    event = emit_control_plane_event(
+        StrictOptionalStore(),
+        "eng-emitter",
+        event_type="agent_runtime.task_created",
+        actor="agent_runtime",
+        payload={},
+    )
+
+    assert event == {
+        "engagement_id": "eng-emitter",
+        "event_type": "agent_runtime.task_created",
+    }
 
 
 @pytest.mark.parametrize(
