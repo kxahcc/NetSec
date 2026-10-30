@@ -211,6 +211,31 @@ def test_context_hypotheses_do_not_invent_attack_channels() -> None:
     assert not channels
 
 
+def test_technology_handoff_stays_context_not_a_proof_channel() -> None:
+    host_run = SimpleNamespace(
+        engagement_id="eng-technology-context",
+        run_id="run-technology-context",
+        handoff=SimpleNamespace(
+            target=SimpleNamespace(url="http://target.test/"),
+            hypotheses=(
+                CandidateFinding(
+                    finding_id="candidate:asm-technology-1",
+                    title="Apache version disclosure",
+                    category="technology",
+                    channel_type="http",
+                    url="http://target.test/",
+                ),
+            ),
+            asm_hypotheses=(),
+            scope_snapshot=SimpleNamespace(lab_profile_ref=""),
+        ),
+    )
+
+    channels = _host_stage_attack_channels(host_run, (), store=_store(()))
+
+    assert channels == ()
+
+
 def test_l2_work_orders_preserve_the_shared_hypothesis_contract() -> None:
     host_run = SimpleNamespace(
         engagement_id="eng-l2-hypothesis",

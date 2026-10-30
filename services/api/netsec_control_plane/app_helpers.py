@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any, Literal, Sequence
 from weakref import WeakKeyDictionary
 
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
 import urllib.request
 
@@ -8505,6 +8505,44 @@ def _channel_identity(
     )
 
 
+_PROOF_LANE_CONTEXT_ONLY_CATEGORIES = frozenset({
+    "technology",
+    "waf",
+    "cdn",
+    "service",
+    "port",
+    "tls",
+    "headers",
+    "asset",
+    "url",
+    "version",
+    "version_disclosure",
+    "info",
+    "unknown",
+    "login_interface",
+    "admin_interface",
+    "api_endpoint",
+})
+
+
+def _is_proof_lane_context_only(value: Any) -> bool:
+    return normalize_class_token(value) in _PROOF_LANE_CONTEXT_ONLY_CATEGORIES
+
+
+def _host_target_base_url(host_run: Any) -> str:
+    target = getattr(getattr(host_run, "handoff", None), "target", None)
+    base_url = str(getattr(target, "url", "") or "").strip()
+    if base_url:
+        return base_url
+    host = str(getattr(target, "host", "") or getattr(target, "ip", "") or "").strip()
+    port = getattr(target, "port", None)
+    service = str(getattr(target, "service", "") or "").lower()
+    if not host:
+        return ""
+    scheme = "https" if "https" in service else "http"
+    return f"{scheme}://{host}:{int(port)}" if port else f"{scheme}://{host}"
+
+
 def _host_stage_attack_channels(
     host_run: HostRunRecord,
     events: tuple[AgentEvent, ...],
@@ -8549,7 +8587,8 @@ def _host_stage_attack_channels(
             ),
         }
         for finding in host_run.handoff.hypotheses
-        if finding.channel_type or finding.url
+        if (finding.channel_type or finding.url)
+        and not _is_proof_lane_context_only(finding.category)
     ]
     # Stage 1 can describe the same endpoint as a bare host:port and as a full
     # URL. The judgement ledger already uses claim identity; the Host channel
@@ -8626,6 +8665,8 @@ def _host_stage_attack_channels(
         if not category:
             declared_type = normalize_class_token(order.get("channel_type") or "")
             category = declared_type if is_vulnerability_class(declared_type) else UNCLASSIFIED
+        if _is_proof_lane_context_only(category):
+            continue
         if not url and not strategy:
             continue
         identity = _channel_identity(
@@ -8691,6 +8732,8 @@ def _host_stage_attack_channels(
         channel = _l3_ref_to_attack_channel(ref_id, observed_paths)
         if not channel:
             continue
+        if _is_proof_lane_context_only(channel.get("category")):
+            continue
         seen_finding_ids.add(ref_id.lower())
         channels.append(channel)
     # Observed module endpoints (e.g. /vulnerabilities/sqli_blind/) are real
@@ -8712,8 +8755,14 @@ def _host_stage_attack_channels(
         return path.rstrip("/").lower() or "/"
 
     seen_paths = {_channel_path_key(str(ch.get("url") or "")) for ch in channels}
+    target_base_url = _host_target_base_url(host_run)
     for path in observed_paths:
-        low = path.lower().strip()
+        observed_url = (
+            urljoin(target_base_url, str(path or "").strip())
+            if target_base_url
+            else str(path or "").strip()
+        )
+        low = observed_url.lower().strip()
         # The engagement root is already the target boundary. Re-adding it as
         # an observed channel duplicates root exposure candidates and makes the
         # Host lane prove the same target twice.
@@ -8729,7 +8778,10 @@ def _host_stage_attack_channels(
         # with an explicit `unclassified` category instead of a class inferred
         # from its path words.
         category, hint = module if module else ("unclassified", "observed")
-        fid = f"candidate:observed-{hint}"
+        fid = (
+            f"candidate:observed-{hint}-"
+            f"{hashlib.sha256(observed_url.encode('utf-8')).hexdigest()[:12]}"
+        )
         if fid.lower() in seen_finding_ids:
             continue
         seen_finding_ids.add(fid.lower())
@@ -8744,7 +8796,7 @@ def _host_stage_attack_channels(
                 "severity_signal": "unknown",
                 "stage_cap": "l3_candidate",
                 "channel_type": category,
-                "url": path,
+                "url": observed_url,
                 "param": "",
                 "method": "GET",
                 "source": "observed_surface",
@@ -8793,6 +8845,8 @@ def _host_stage_attack_channels(
             if child_count < 2:
                 continue
         for module_name, (category, hint) in profile.items():
+            if _is_proof_lane_context_only(category):
+                continue
             url = f"{index_url}/{module_name}/"
             if url.lower() in seen_urls:
                 continue

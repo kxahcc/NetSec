@@ -131,6 +131,7 @@ def test_observed_root_does_not_duplicate_the_target_boundary() -> None:
         engagement_id="eng-root",
         run_id="host-root",
         handoff=SimpleNamespace(
+            target=SimpleNamespace(url="http://127.0.0.1:9100/"),
             hypotheses=(
                 CandidateFinding(
                     finding_id="root-exposure",
@@ -162,7 +163,7 @@ def test_observed_root_does_not_duplicate_the_target_boundary() -> None:
     assert [channel["url"] for channel in channels if "login.php" in channel["url"]] == [
         "http://127.0.0.1:9100/login.php"
     ]
-    assert any(channel["url"] == "/admin/" for channel in channels)
+    assert any(channel["url"] == "http://127.0.0.1:9100/admin/" for channel in channels)
 
 
 def test_identity_ignores_the_generated_id_and_trailing_slash() -> None:
