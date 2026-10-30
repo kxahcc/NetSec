@@ -3452,6 +3452,16 @@ def test_engagement_graph_production_handlers_materialize_web_runtime_tasks(monk
         for event in task_events
         if event["payload"].get("source") == "agent_framework_service_handler"
     )
+
+    waiting_response = client.post(
+        f"/engagements/{engagement_id}/agent-framework/graph:run",
+        json={"max_nodes": 4, "actor_id": "operator", "reason": "concurrent bootstrap advance"},
+    )
+    waiting_run = waiting_response.json()["graph_run"]
+    assert waiting_run["status"] == "waiting_worker"
+    assert waiting_run["node_runs"] == []
+    assert waiting_run["final_state"]["metadata"]["graph_parked_reason"] == "runtime_worker_generation_active"
+
     for task in (event["payload"]["task"] for event in task_events if event["payload"].get("source") == "agent_framework_service_handler"):
         store.append_event(
             engagement.engagement_id,

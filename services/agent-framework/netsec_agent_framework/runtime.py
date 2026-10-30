@@ -336,7 +336,13 @@ class NetSecGraphExecutionRuntime:
             notes=tuple(notes),
         )
 
-    def parked_run(self, request: AgentGraphRunRequest, *, reason: str = "") -> AgentGraphRunResponse:
+    def parked_run(
+        self,
+        request: AgentGraphRunRequest,
+        *,
+        reason: str = "",
+        status: Literal["interrupted", "waiting_worker"] = "interrupted",
+    ) -> AgentGraphRunResponse:
         """A run that executes **zero** nodes because the engagement is parked.
 
         Mirrors the rule the Host stage already learned the hard way
@@ -369,7 +375,7 @@ class NetSecGraphExecutionRuntime:
         return AgentGraphRunResponse(
             run_id=_run_id(),
             backend="langgraph",
-            status="interrupted",
+            status=status,
             dry_run=request.dry_run,
             dependency_status=detect_agent_framework_stack(),
             initial_state_sha256=_state_hash(request.initial_state),
@@ -377,7 +383,7 @@ class NetSecGraphExecutionRuntime:
             final_state=state,
             checkpoints=(checkpoint,),
             notes=(
-                f"Parked on an undecided operator gate ({reason or 'operator_gate'}); "
+                f"Parked before graph execution ({reason or 'operator_gate'}); "
                 "no graph nodes were executed this pass.",
             ),
         )

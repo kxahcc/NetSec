@@ -458,7 +458,18 @@ def _parameters_schema(tool: ToolSpec) -> dict[str, Any]:
         "reason": {
             "type": "string",
             "description": "Why this tool is useful for the current attack-chain state.",
-        }
+        },
+        # The executor already honours a bounded per-call timeout for every
+        # adapter, and the worker prompt tells the model it may set one.  Keep
+        # that control argument in the common schema instead of making the
+        # gateway reject it for tools whose command template does not happen to
+        # spell the field again.
+        "timeout_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400,
+            "description": ARGUMENT_DESCRIPTIONS["timeout_seconds"],
+        },
     }
     required = ["reason"]
     for name, spec in tool.input_schema.items():

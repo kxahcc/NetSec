@@ -103,6 +103,7 @@ def test_tool_timeout_is_model_tunable_and_capped() -> None:
 
     registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     nmap = registry.get("nmap_scan")
+    katana = registry.get("katana_crawl")
 
     assert nmap.timeout_seconds == 600
     assert nmap.max_timeout_seconds == 3600
@@ -113,6 +114,8 @@ def test_tool_timeout_is_model_tunable_and_capped() -> None:
     assert _effective_tool_timeout(nmap, {"timeout_seconds": 1}) == 1
     assert _effective_tool_timeout(nmap, {"timeout": 1500}) == 1500
     assert "timeout_seconds" in nmap.input_schema
+    assert "timeout_seconds" in registry.parameters_schema("katana_crawl")["properties"]
+    assert "timeout_seconds" not in katana.input_schema
 
     subfinder = registry.get("subfinder_passive")
     assert _tool_max_timeout(subfinder) == 1800

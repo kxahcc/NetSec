@@ -1479,10 +1479,24 @@ def run_engagement_agent_graph(
         if request.handler_mode == "production_plan"
         else ""
     )
+    worker_wait_reason = ""
+    if request.handler_mode == "production_plan" and not parked_reason:
+        worker_wait_reason = _graph_worker_generation_wait_reason(store, engagement_id)
     if parked_reason:
         # Do not re-enter a graph that is waiting for the operator: it would
         # replay the pre-interrupt node on every poll.
         graph_run = graph_runtime.parked_run(graph_run_request, reason=parked_reason)
+    elif worker_wait_reason:
+        # A graph service node materializes Runtime work; the worker, not a
+        # second graph advance, owns the facts for that node until it reports.
+        # Bootstrap events may request another advance while the worker is
+        # still running; execute zero nodes rather than selecting Stage 2 from
+        # a half-complete Stage 1 snapshot.
+        graph_run = graph_runtime.parked_run(
+            graph_run_request,
+            reason=worker_wait_reason,
+            status="waiting_worker",
+        )
     else:
         graph_run = graph_runtime.run(graph_run_request)
     graph_run, auto_approvals = _auto_resume_open_mode_gates(
@@ -4836,6 +4850,47 @@ def _graph_runtime_nodes_have_unfinished_tasks(
     # coverage.
     terminal_statuses = {"completed", "cancelled"}
     return any(status not in terminal_statuses for status in statuses.values())
+
+
+def _graph_worker_generation_wait_reason(
+    store: ControlPlaneStore,
+    engagement_id: str,
+) -> str:
+    """Whether Runtime still has claimable/running graph-materialized work.
+
+    The task event stream is the shared projection used by both graph entry and
+    worker dispatch.  Terminal failures are excluded here on purpose: the next
+    graph advance must be allowed to read them and surface the failure instead
+    of parking forever.  Active and retryable states keep the graph out until
+    the worker reports a terminal boundary.
+    """
+
+    statuses: dict[str, str] = {}
+    for event in store.list_events(engagement_id):
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        if event.event_type == "agent_runtime.task_created":
+            task = payload.get("task") if isinstance(payload.get("task"), dict) else {}
+            metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+            task_id = str(task.get("task_id") or "").strip()
+            if not task_id or str(metadata.get("source") or "") != "agent_framework_service_handler":
+                continue
+            statuses[task_id] = str(task.get("status") or "ready").strip().lower()
+            continue
+        task_id = str(payload.get("task_id") or "").strip()
+        if not task_id or task_id not in statuses:
+            continue
+        if event.event_type == "agent_runtime.task_updated":
+            update = payload.get("update") if isinstance(payload.get("update"), dict) else {}
+            if update.get("status") is not None:
+                statuses[task_id] = str(update.get("status") or "").strip().lower()
+        elif event.event_type == "agent_runtime.task_released" and payload.get("status") is not None:
+            statuses[task_id] = str(payload.get("status") or "").strip().lower()
+    active = {"ready", "running", "leased", "claimed", "queued", "started", "deferred"}
+    return (
+        "runtime_worker_generation_active"
+        if any(status in active for status in statuses.values())
+        else ""
+    )
 
 
 def _engagement_has_probing_web_assets(store: ControlPlaneStore, engagement_id: str) -> bool:

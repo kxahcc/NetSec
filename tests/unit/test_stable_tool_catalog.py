@@ -335,4 +335,7 @@ def test_stable_bootstrap_reads_the_operator_mcp_store(tmp_path: Path) -> None:
         if str(row.get("source") or "") != "external_mcp"
     }
     assert native_callable <= direct_names
-    assert any(name.startswith("external_mcp:") for name in direct_names)
+    # Provider function names must satisfy strict identifier syntax, so the
+    # canonical ``external_mcp:<server>:<tool>`` id is reversibly encoded on
+    # the wire.
+    assert any(name.startswith("external_mcp__cve__") for name in direct_names)

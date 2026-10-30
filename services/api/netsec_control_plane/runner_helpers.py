@@ -2719,9 +2719,17 @@ def _direct_model_tools(
         _append(row)
     for row in required_rows:
         _append(row, required=True)
+    # Approved MCP connectors are an operator-provided capability, not a long-tail
+    # native adapter.  If every normal slot is already occupied by required native
+    # tools, appending MCP rows last makes them permanently invisible even though
+    # discovery says they are approved and callable.  Reserve a small, stable
+    # prefix for MCP; the rest remains reachable through tool_search.
+    reserved_mcp_rows = mcp_rows[:4]
+    for row in reserved_mcp_rows:
+        _append(row, required=True)
     for row in native_rows:
         _append(row)
-    for row in mcp_rows:
+    for row in mcp_rows[4:]:
         _append(row)
     return mcp_tools_to_deepseek_tools(result)
 def _direct_tool_names(
