@@ -336,12 +336,17 @@ def test_projection_graph_pass_schedules_one_control_plane_worker(monkeypatch) -
     assert len(submitted) == 1
     assert runtime.control_plane_worker_in_flight == {("eng-worker", "task-ready")}
     submitted[0]()
-    assert runtime.control_plane_worker_in_flight == set()
     assert len(runner_configs) == 1
     runner_config = runner_configs[0]
     assert runner_config.engagement_id == "eng-worker"
     assert runner_config.max_tasks == 1
     assert runner_config.control_plane_url == "http://127.0.0.1:8000"
+    # The graph pass itself scheduled exactly one worker.  Executing it may
+    # schedule a follow-up only because this fixture's snapshot still reports
+    # the task as ready; that is the completion-boundary retry path, not a
+    # second graph-pass submission.
+    assert len(submitted) == 2
+    assert runtime.control_plane_worker_in_flight == {("eng-worker", "task-ready")}
     event_types = [event.event_type for event in store.list_events("eng-worker")]
     assert "agent_runtime.control_plane_worker_scheduled" in event_types
     assert "agent_runtime.control_plane_worker_completed" in event_types
@@ -517,3 +522,157 @@ def test_projection_mode_cycles_worker_report_into_graph_continuation(
     assert "agent_runtime.worker_reported" in event_types
     assert "agent_runtime.graph_continuation_scheduled" in event_types
     assert "agent_runtime.graph_continuation_completed" in event_types
+
+
+def test_projection_worker_completion_reschedules_auto_retry(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """A ready-for-retry report must not strand work behind the in-flight guard."""
+
+    from netsec_control_plane import app as app_module
+
+    store = InMemoryControlPlaneStore()
+    model_store = LocalModelConfigStore(
+        ModelProviderDefaults(),
+        config_path=tmp_path / "config" / "model-provider.json",
+        secret_path=tmp_path / "secrets" / "model-provider.env",
+        environ={},
+    )
+    client = TestClient(
+        create_app(
+            store=store,
+            model_config_store=model_store,
+            settings=ServerSettings(
+                host="127.0.0.1",
+                port=8000,
+                agent_worker_execution_mode="projection",
+            ),
+        )
+    )
+    engagement_id = "eng-projection-auto-retry"
+    client.post(
+        "/engagements",
+        json={"engagement_id": engagement_id, "root_domains": ["example.test"]},
+    )
+    created = client.post(
+        f"/engagements/{engagement_id}/agent-runtime/tasks",
+        json={
+            "agent_role": "web_asset_intelligence",
+            "title": "Projection auto-retry worker",
+            "objective": "Exercise the projection retry cycle.",
+            "worker_kind": "web_surface",
+            "priority": 90,
+            "actor_id": "operator",
+            "metadata": {
+                "source": "agent_framework_service_handler",
+                "graph_node_id": "web_surface_assessment",
+                "execution_owner": "agent_worker",
+            },
+        },
+    )
+    assert created.status_code == 200, created.text
+
+    class TestClientJson:
+        def get_json(self, path: str) -> dict[str, object]:
+            response = client.get(path)
+            assert response.status_code < 400, response.text
+            return response.json()
+
+        def post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+            response = client.post(path, json=payload)
+            assert response.status_code < 400, response.text
+            return response.json()
+
+    runtime = client.app.state.runtime
+    runtime.control_plane_worker_client = TestClientJson()
+    runtime.control_plane_execution_enabled = True
+    graph_calls: list[dict[str, object]] = []
+
+    def fake_execute_engagement_agent_graph(*args: object, **kwargs: object) -> SimpleNamespace:
+        graph_calls.append({"args": args, **kwargs})
+        return SimpleNamespace(
+            graph_run=SimpleNamespace(status="completed"),
+            state=SimpleNamespace(
+                global_state=SimpleNamespace(
+                    mission_id="mission-auto-retry",
+                    conversation_id="conversation-auto-retry",
+                    graph_run_id="graph-run-auto-retry",
+                )
+            ),
+        )
+
+    monkeypatch.setattr(
+        app_module,
+        "_execute_engagement_agent_graph",
+        fake_execute_engagement_agent_graph,
+    )
+
+    worker_runs: list[int] = []
+
+    def fake_run_agent_worker_runner(config: object, **kwargs: object) -> SimpleNamespace:
+        worker_runs.append(len(worker_runs) + 1)
+        worker_client = kwargs["client"]
+        claim = worker_client.post_json(
+            f"/engagements/{config.engagement_id}/agent-runtime/tasks:claim-next",
+            {
+                "execution_owner": "agent_worker",
+                "worker_id": f"projection-worker-{len(worker_runs)}",
+                "holder_id": f"projection-holder-{len(worker_runs)}",
+                "actor_id": "control_plane_execution_driver",
+                "note": "projection auto-retry smoke claim",
+            },
+        )
+        assert claim["claimed"] is True
+        task = claim["task"]
+        report = worker_client.post_json(
+            f"/engagements/{config.engagement_id}/agent-runtime/tasks/{task['task_id']}:worker-report",
+            {
+                "actor_id": "control_plane_execution_driver",
+                "worker_id": f"projection-worker-{len(worker_runs)}",
+                "holder_id": f"projection-holder-{len(worker_runs)}",
+                "lease_id": task["lease"]["lease_id"],
+                "status": "ready" if len(worker_runs) == 1 else "completed",
+                "summary": "Projection retry worker report.",
+                "next_action": "Continue the authoritative graph.",
+                "release_lease": True,
+            },
+        )
+        expected_status = "ready" if len(worker_runs) == 1 else "completed"
+        assert report["task"]["status"] == expected_status
+        return SimpleNamespace(
+            claimed_count=1,
+            completed_count=0 if len(worker_runs) == 1 else 1,
+            failed_count=0 if len(worker_runs) == 1 else 0,
+            stop_reason="max_tasks_reached",
+        )
+
+    monkeypatch.setattr(
+        app_module,
+        "run_agent_worker_runner",
+        fake_run_agent_worker_runner,
+    )
+
+    app_module._schedule_control_plane_worker_after_graph(
+        engagement_id=engagement_id,
+        actor_id="control_plane",
+        source="global_graph",
+        runtime=runtime,
+    )
+
+    deadline = time.monotonic() + 5.0
+    while (len(worker_runs) < 2 or not graph_calls) and time.monotonic() < deadline:
+        time.sleep(0.02)
+
+    assert len(worker_runs) == 2
+    assert len(graph_calls) == 1
+    events = store.list_events(engagement_id)
+    scheduled_sources = [
+        str(event.payload.get("source"))
+        for event in events
+        if event.event_type == "agent_runtime.control_plane_worker_scheduled"
+    ]
+    assert scheduled_sources == ["global_graph", "worker_completion"]
+    assert "agent_runtime.graph_continuation_completed" in {
+        event.event_type for event in events
+    }

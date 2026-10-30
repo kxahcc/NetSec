@@ -16079,6 +16079,7 @@ def _schedule_control_plane_worker_after_graph(
     )
 
     def run_worker() -> None:
+        summary = None
         try:
             summary = run_agent_worker_runner(
                 AgentWorkerRunnerConfig(
@@ -16144,6 +16145,24 @@ def _schedule_control_plane_worker_after_graph(
         finally:
             with runtime.graph_continuation_lock:
                 runtime.control_plane_worker_in_flight.discard(key)
+            # A worker report may return a task to ``ready`` (for example an
+            # automatic contract retry) while this worker is still in flight.
+            # That report-time schedule is correctly suppressed by the guard
+            # above, so the driver must re-check ready work only after the
+            # worker has fully returned.  If a report or graph continuation
+            # already scheduled another task, its own in-flight key deduplicates
+            # this call.
+            if (
+                summary is not None
+                and summary.claimed_count > 0
+                and not runtime.control_plane_worker_stop.is_set()
+            ):
+                _schedule_control_plane_worker_after_graph(
+                    engagement_id=engagement_id,
+                    actor_id=actor_id,
+                    source="worker_completion",
+                    runtime=runtime,
+                )
 
     runtime.graph_continuation_executor.submit(run_worker)
 
