@@ -3345,17 +3345,6 @@ def _host_stage_run_entrypoint(
         for node in (reopen_nodes or ())
         if str(node or "").strip() in node_ids
     }
-    if reopened_nodes:
-        candidates = [
-            node for node in reopened_nodes
-            if statuses.get(node, "") in pending_statuses
-        ]
-        if candidates:
-            chosen = min(
-                candidates,
-                key=lambda node: graph_order.index(node) if node in graph_order else len(graph_order),
-            )
-            return note("reopened_node", chosen, reopened=sorted(reopened_nodes))
     completed_nodes = {
         node_id for node_id, status in statuses.items() if status == "completed"
     }
@@ -3413,6 +3402,23 @@ def _host_stage_run_entrypoint(
                     successor,
                     from_node=latest_node,
                 )
+    # A repair marker on an earlier node must not outrank the mandatory successor
+    # of the node that just completed.  Live Host evidence showed the judge
+    # reopening L2 while web_existence had just finished; the resolver then chose
+    # L2 and skipped web_access_validation, so the authenticated surface was never
+    # inventoried.  The adjacent forward edge is the graph's own next fact;
+    # reopened nodes are considered only when that edge is unavailable.
+    if reopened_nodes:
+        candidates = [
+            node for node in reopened_nodes
+            if statuses.get(node, "") in pending_statuses
+        ]
+        if candidates:
+            chosen = min(
+                candidates,
+                key=lambda node: graph_order.index(node) if node in graph_order else len(graph_order),
+            )
+            return note("reopened_node", chosen, reopened=sorted(reopened_nodes))
     # Safety net: when the projection cannot name the current node, walk
     # the *executed history* backwards and take the first node that still has a
     # forward successor.  Graph order alone is not enough -- after

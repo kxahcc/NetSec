@@ -103,6 +103,20 @@ def test_a_wrapped_platform_ref_resolves_to_its_evidence_id() -> None:
     assert report[RECORD_OK] == 1
 
 
+def test_an_ev_prefixed_evidence_id_resolves_to_the_record_it_names() -> None:
+    """The prompt's ``ev:<id>`` shorthand must not turn ``ev_tool_x`` into a
+    different evidence id."""
+
+    index = artifact_index_from_envelopes([_envelope("ev_tool_1", "a.txt", DIGEST)])
+    prefixed = {
+        "evidence_ref": "ev:ev_tool_1",
+        "status": "accepted",
+    }
+    rows, report = verify_judgements([prefixed], index, read_bytes=lambda _u: BODY)
+    assert rows[0]["status"] == "accepted", rows[0]
+    assert report[RECORD_OK] == 1
+
+
 def test_non_accepted_rows_are_left_alone() -> None:
     rows, report = verify_judgements(
         [{"evidence_id": "ev_tool_1", "status": "inconclusive"}], {}, read_bytes=lambda _u: BODY

@@ -222,6 +222,14 @@ def test_a_platform_ref_citation_resolves_to_the_evidence_it_wraps() -> None:
         platform_ref_evidence_id("web_access:ev_tool_22caa5af0e41c326776d9fa3:curl_http_probe:200")
         == "ev_tool_22caa5af0e41c326776d9fa3"
     )
+    assert (
+        platform_ref_evidence_id("ev:ev_tool_22caa5af0e41c326776d9fa3")
+        == "ev_tool_22caa5af0e41c326776d9fa3"
+    )
+    assert (
+        platform_ref_evidence_id("ev:evidence_web_surface_demo")
+        == "evidence_web_surface_demo"
+    )
     assert platform_ref_evidence_id("web_access:chan-1") == ""
     assert platform_ref_evidence_id("ev_tool_plain") == ""
 

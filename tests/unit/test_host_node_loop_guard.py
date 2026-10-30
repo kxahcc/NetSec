@@ -928,13 +928,8 @@ def test_automatic_continuation_does_not_resume_stale_checkpoint() -> None:
     )
 
 
-def test_ready_reopened_node_wins_over_planned_branch() -> None:
-    state = _state(
-        metadata={
-            "latest_host_stage_node": "host_high_risk_gate",
-            "latest_host_stage_node_status": "completed",
-        },
-    )
+def test_ready_reopened_node_is_used_when_no_adjacent_successor_exists() -> None:
+    state = _state()
     entry = _host_stage_run_entrypoint(
         build_host_pentest_graph_spec(),
         state,
@@ -953,6 +948,47 @@ def test_ready_reopened_node_wins_over_planned_branch() -> None:
         command_primitive_refs=("command_primitive:sqli_readback",),
     )
     assert _host_stage_node_requires_reopen("command_primitive_verification", state) is False
+
+
+def test_completed_web_existence_precedes_an_unrelated_reopened_l2() -> None:
+    """The mandatory next edge wins over an older repair marker.
+
+    A judge pass may reopen L2 while web existence is still the current fact.
+    Starting L2 there skips web access validation and never inventories the
+    authenticated surface.
+    """
+
+    state = _state(
+        attack_channels=({"channel_id": "channel-1", "channel_type": "login_form"},),
+        web_existence_refs=("web_existence:login",),
+        metadata={
+            "latest_host_stage_node": "web_existence_validation",
+            "latest_host_stage_node_status": "completed",
+        },
+    )
+    decision: dict = {}
+    entry = _host_stage_run_entrypoint(
+        build_host_pentest_graph_spec(),
+        state,
+        requested="auto",
+        node_task_statuses={
+            "host_context_bootstrap": "completed",
+            "web_attack_channel_review": "completed",
+            "web_existence_validation": "completed",
+            "web_access_validation": "planned",
+            "l2_hypothesis_generation": "ready",
+        },
+        executed_nodes=(
+            "host_context_bootstrap",
+            "web_attack_channel_review",
+            "web_existence_validation",
+        ),
+        reopen_nodes=("l2_hypothesis_generation",),
+        decision=decision,
+    )
+
+    assert entry == "web_access_validation"
+    assert decision["rule"] == "successor"
 
 
 def test_completed_node_resumes_at_its_deterministic_successor() -> None:

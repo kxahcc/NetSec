@@ -219,7 +219,13 @@ def verdict_evidence_refs(item: Mapping[str, Any]) -> list[str]:
 #: Platform-derived refs look like ``<scheme>:<evidence_id>:<detail...>``.  The
 #: scheme is protocol vocabulary (existence / access), and only the middle token
 #: is an evidence id.
-_PLATFORM_REF_SCHEMES = ("web_access", "web_existence", "web_access_ref", "web_existence_ref")
+_PLATFORM_REF_SCHEMES = (
+    "ev",
+    "web_access",
+    "web_existence",
+    "web_access_ref",
+    "web_existence_ref",
+)
 
 
 def platform_ref_evidence_id(value: Any) -> str:
