@@ -451,6 +451,24 @@ def test_execution_core_exposes_langgraph_checkpoint() -> None:
     assert core.checkpoint(thread_id="thread-checkpoint") is not None
 
 
+def test_execution_core_exposes_durable_checkpoint_id() -> None:
+    class Checkpointer:
+        def get(self, config: dict[str, Any]) -> dict[str, Any]:
+            assert config["configurable"]["thread_id"] == "thread-checkpoint-id"
+            return {"id": "checkpoint-owning-core"}
+
+    class Graph:
+        checkpointer = Checkpointer()
+
+        def invoke(self, *_args: object, **_kwargs: object) -> dict[str, Any]:
+            return {}
+
+    core = LangGraphExecutionCore(Graph(), run_id="run-core-checkpoint-id")
+    core.run({}, thread_id="thread-checkpoint-id")
+
+    assert core.checkpoint_id() == "checkpoint-owning-core"
+
+
 def test_execution_core_owns_streaming_graph_runs() -> None:
     class StreamingGraph:
         def stream(

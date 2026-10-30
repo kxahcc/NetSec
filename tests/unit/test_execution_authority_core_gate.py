@@ -26,12 +26,21 @@ from netsec_v2_contracts import ContractViolation  # noqa: E402
 
 
 class FakeExecutionCoreRegistry:
-    def __init__(self, status: dict[str, Any] | None) -> None:
+    def __init__(
+        self,
+        status: dict[str, Any] | None,
+        *,
+        checkpoint_id: str = "",
+    ) -> None:
         self.status_value = status
+        self.checkpoint_id_value = checkpoint_id
         self.cancelled: list[tuple[str, str]] = []
 
     def status(self, run_id: str) -> dict[str, Any] | None:
         return self.status_value
+
+    def checkpoint_id(self, run_id: str, *, thread_id: str | None = None) -> str:
+        return self.checkpoint_id_value
 
     def cancel(self, run_id: str, reason: str = "execution_cancelled") -> bool:
         self.cancelled.append((run_id, reason))
@@ -217,3 +226,62 @@ def test_host_run_agent_claim_records_durable_checkpoint() -> None:
     assert response.claimed is True
     assert response.event is not None
     assert response.event.payload["execution_core_checkpoint_id"] == "checkpoint-core-gate"
+
+
+def test_host_run_agent_checkpoint_must_match_owning_core() -> None:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-core-gate", root_domains=("example.test",))
+    )
+    task = _task(engagement.engagement_id).model_copy(
+        update={
+            "metadata": {
+                "host_stage_run_agent": True,
+                "checkpoint_id": "checkpoint-stale",
+            }
+        }
+    )
+    registry = FakeExecutionCoreRegistry(
+        {
+            "run_id": "run-core-gate",
+            "active": False,
+            "cancelled": False,
+            "cancellation_reason": "",
+        },
+        checkpoint_id="checkpoint-owning-core",
+    )
+    authority = _authority(store, _snapshot(engagement.engagement_id, task), registry)
+
+    with pytest.raises(ContractViolation, match="checkpoint_mismatch"):
+        authority.claim_next(engagement.engagement_id, _claim_request())
+
+
+def test_host_run_agent_checkpoint_match_is_audited() -> None:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-core-gate", root_domains=("example.test",))
+    )
+    task = _task(engagement.engagement_id).model_copy(
+        update={
+            "metadata": {
+                "host_stage_run_agent": True,
+                "checkpoint_id": "langgraph://checkpoint/checkpoint-owning-core",
+            }
+        }
+    )
+    registry = FakeExecutionCoreRegistry(
+        {
+            "run_id": "run-core-gate",
+            "active": False,
+            "cancelled": False,
+            "cancellation_reason": "",
+        },
+        checkpoint_id="checkpoint-owning-core",
+    )
+    authority = _authority(store, _snapshot(engagement.engagement_id, task), registry)
+
+    response = authority.claim_next(engagement.engagement_id, _claim_request())
+
+    assert response.claimed is True
+    assert response.event is not None
+    assert response.event.payload["execution_core_checkpoint_verified"] is True

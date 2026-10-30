@@ -147,6 +147,28 @@ class LangGraphExecutionCore:
             return None
         return checkpointer.get({"configurable": {"thread_id": thread_id}})
 
+    def checkpoint_id(self, *, thread_id: str | None = None) -> str:
+        """Return the durable checkpoint id for this core's last graph thread.
+
+        LangGraph's current savers return a checkpoint mapping with an ``id``
+        field.  Older/adapted savers may return a tuple-like object with a
+        ``config``; support both so the authority validates the durable fact,
+        not one saver implementation's shape.
+        """
+
+        effective_thread_id = str(thread_id or self._last_thread_id or "").strip()
+        if not effective_thread_id:
+            return ""
+        checkpoint = self.checkpoint(thread_id=effective_thread_id)
+        if isinstance(checkpoint, dict):
+            return str(checkpoint.get("id") or "").strip()
+        config = getattr(checkpoint, "config", None)
+        if isinstance(config, dict):
+            configurable = config.get("configurable")
+            if isinstance(configurable, dict):
+                return str(configurable.get("checkpoint_id") or "").strip()
+        return ""
+
 
 class LangGraphExecutionCoreRegistry:
     """Process-local registry of single-owner execution cores by run id."""
@@ -196,6 +218,16 @@ class LangGraphExecutionCoreRegistry:
         with self._lock:
             core = self._cores.get(run_id)
             return core.status() if core is not None else None
+
+    def checkpoint_id(
+        self,
+        run_id: str,
+        *,
+        thread_id: str | None = None,
+    ) -> str:
+        with self._lock:
+            core = self._cores.get(run_id)
+            return core.checkpoint_id(thread_id=thread_id) if core is not None else ""
 
     def cancel(self, run_id: str, reason: str = "execution_cancelled") -> bool:
         with self._lock:

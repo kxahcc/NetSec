@@ -117,6 +117,13 @@ class TaskBoardExecutionAuthority:
             )
         return checkpoint_id
 
+    @staticmethod
+    def _normalize_checkpoint_id(value: str) -> str:
+        normalized = str(value or "").strip()
+        if normalized.startswith("langgraph://checkpoint/"):
+            normalized = normalized.removeprefix("langgraph://checkpoint/")
+        return normalized.strip("/")
+
     def claim_next(
         self,
         engagement_id: str,
@@ -158,6 +165,21 @@ class TaskBoardExecutionAuthority:
             core_status = self._execution_core_status(task)
             self._require_core_claimable(task, core_status)
             checkpoint_id = self._require_host_run_agent_checkpoint(task)
+            checkpoint_verified = False
+            if checkpoint_id and core_status is not None:
+                core_checkpoint_id = self.execution_core_registry.checkpoint_id(
+                    str(task.host_run_id or "")
+                )
+                if (
+                    not core_checkpoint_id
+                    or self._normalize_checkpoint_id(core_checkpoint_id)
+                    != self._normalize_checkpoint_id(checkpoint_id)
+                ):
+                    raise ContractViolation(
+                        "host_stage_run_agent_checkpoint_mismatch: task metadata "
+                        "does not match the owning ExecutionCore checkpoint"
+                    )
+                checkpoint_verified = True
             leased_task = task_with_lease(
                 task,
                 AgentRuntimeTaskLeaseRequest(
@@ -186,6 +208,7 @@ class TaskBoardExecutionAuthority:
                     "claim_next": True,
                     "execution_core": core_status,
                     "execution_core_checkpoint_id": checkpoint_id,
+                    "execution_core_checkpoint_verified": checkpoint_verified,
                     "claim_criteria": {
                         "agent_role": request.agent_role,
                         "worker_kind": request.worker_kind,

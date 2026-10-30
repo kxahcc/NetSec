@@ -5755,6 +5755,7 @@ def test_run_agent_ready_after_node_report_releases_lease(tmp_path: Path) -> Non
         },
     )
     assert gr.status_code == 200, gr.text
+    graph_checkpoint_id = str(gr.json().get("checkpoint_id") or "")
     runtime = client.get(f"/engagements/{engagement_id}/agent-runtime").json()
     run_agent = next(
         item
@@ -5769,6 +5770,8 @@ def test_run_agent_ready_after_node_report_releases_lease(tmp_path: Path) -> Non
     assert run_agent["status"] == "ready"
     assert run_agent["lease"]["status"] == "released"
     assert run_agent["metadata"]["host_stage_node"] == "l1_service_recheck"
+    assert graph_checkpoint_id
+    assert run_agent["metadata"]["checkpoint_id"] == graph_checkpoint_id
 
 
 def test_evidence_judge_accepts_bound_input_evidence_records() -> None:

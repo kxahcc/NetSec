@@ -11199,6 +11199,7 @@ def _sync_host_stage_run_agent_after_graph(
     actor_id: str,
     approved_gate_ids: tuple[str, ...] = (),
     last_executed_node: str = "",
+    checkpoint_id: str = "",
     force_complete: bool = False, active_model_config_store, active_store
 ) -> AgentEvent | None:
     try:
@@ -11378,7 +11379,7 @@ def _sync_host_stage_run_agent_after_graph(
         "host_stage_node": current_node,
         "requires_explicit_host_runtime_start": _host_stage_requires_explicit_runtime_start(state),
         "graph_run_id": run_agent.graph_run_id or state.graph_run_id,
-        "checkpoint_id": str(state.metadata.get("latest_checkpoint") or ""),
+        "checkpoint_id": str(checkpoint_id or state.metadata.get("latest_checkpoint") or ""),
         "host_stage_node_model_call_count": previous_call_counts,
         "host_stage_node_uncached_tokens": previous_uncached_tokens,
         # A graph re-arm is a new proof segment. The runner's force-final flag
@@ -21271,7 +21272,9 @@ def _run_host_stage_framework(
         approved_gate_ids=request.approved_gate_ids,
         last_executed_node=(
             execution_records[-1].node_id if execution_records else ""
-        ), active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store
+        ),
+        checkpoint_id=checkpoint_id,
+        active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store
     )
     if run_status == "completed":
         _auto_sync_host_run_evidence(
