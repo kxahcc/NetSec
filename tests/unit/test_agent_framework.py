@@ -10072,6 +10072,47 @@ def test_web_verdict_normalization_keeps_coverage_and_evidence_strict() -> None:
     )
 
 
+def test_endpoint_closure_assessment_does_not_require_an_agent_context() -> None:
+    from unittest.mock import MagicMock
+
+    from netsec_control_plane.app_helpers import _record_web_surface_probe_assessment
+    from netsec_web_intel_agent.web_surface import (
+        WebSurfaceProbeAssetResult,
+        WebSurfaceProbeRunResult,
+    )
+
+    store = MagicMock()
+    store.get_web_assessment.return_value = None
+    store.list_events.side_effect = [[], [SimpleNamespace()]]
+    store.record_web_assessment.return_value = SimpleNamespace()
+    probe_run = WebSurfaceProbeRunResult(
+        run_id="endpoint-closure-run",
+        dry_run=True,
+        asset_results=(
+            WebSurfaceProbeAssetResult(
+                asset_id="asset-url",
+                target="https://example.test",
+                agent_context_fingerprint="ctx-from-probe",
+            ),
+        ),
+    )
+
+    _record_web_surface_probe_assessment(
+        store=store,
+        engagement_id="eng-endpoint-closure",
+        requested_asset_ids=("asset-url",),
+        assessed_asset_ids=("asset-url",),
+        probe_run=probe_run,
+        agent_context=None,
+        actor="test",
+        extra_payload={"endpoint_closure": True},
+    )
+
+    payload = store.record_web_assessment.call_args.kwargs["payload"]
+    assert payload["agent_context_fingerprint"] == "ctx-from-probe"
+    assert payload["agent_context_role"] == "endpoint_coverage_closure"
+
+
 def test_proof_node_refutation_requires_bound_evidence() -> None:
     """V2-D B5: a bare refuted_refs token must not close a proof-loop channel.
 

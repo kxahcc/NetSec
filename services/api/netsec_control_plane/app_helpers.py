@@ -2166,7 +2166,7 @@ def _record_web_surface_probe_assessment(
     requested_asset_ids: tuple[str, ...],
     assessed_asset_ids: tuple[str, ...],
     probe_run: WebSurfaceProbeRunResult,
-    agent_context: AgentContextResponse,
+    agent_context: AgentContextResponse | None,
     actor: str,
     extra_payload: dict[str, Any] | None = None,
 ) -> tuple[WebAssessmentRecord, AgentEvent]:
@@ -2200,8 +2200,23 @@ def _record_web_surface_probe_assessment(
         # be supplied*, which is why hypotheses had to be guessed from field
         # mappings and path names (design review 03 §4.2, ledger A6).
         "input_points": _serialized_input_points(_derive_probe_input_points(probe_run)),
-        "agent_context_fingerprint": agent_context.context_fingerprint,
-        "agent_context_role": agent_context.agent_role,
+        "agent_context_fingerprint": (
+            agent_context.context_fingerprint
+            if agent_context is not None
+            else next(
+                (
+                    str(result.agent_context_fingerprint or "")
+                    for result in probe_run.asset_results
+                    if str(result.agent_context_fingerprint or "").strip()
+                ),
+                "",
+            )
+        ),
+        "agent_context_role": (
+            agent_context.agent_role
+            if agent_context is not None
+            else "endpoint_coverage_closure"
+        ),
         "warnings": list(probe_run.warnings),
         "truncated": probe_run.truncated,
         "outcome": outcome,
