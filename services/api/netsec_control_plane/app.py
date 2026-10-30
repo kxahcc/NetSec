@@ -354,6 +354,14 @@ from .gate_policy import (
 )
 from .subagent_parallel import FANOUT_VALIDATION_NODES, SubagentFanoutPolicy
 from .proof_lanes import proof_lane_requirements
+from .proof_lane_workboard import (
+    COMMAND_STAGE,
+    L3_STAGE,
+    L4_STAGE,
+    L5_STAGE,
+    POC_STAGE,
+    build_lane_workboard,
+)
 from .cve_intel import (
     CveIntelStore,
 )
@@ -3957,6 +3965,31 @@ def _host_stage_proof_evidence_channels(state: HostPentestStageState) -> tuple[d
         ch
         for ch in state.attack_channels
         if _host_stage_finding_token(str(ch.get("finding_id") or "")) in backed
+    )
+
+
+def _host_stage_channels_for_lane_stage(
+    state: HostPentestStageState,
+    stage: str,
+) -> tuple[dict[str, Any], ...] | None:
+    """Filter node inputs through the event-derived lane workboard."""
+
+    board = state.metadata.get("proof_lane_workboard") if isinstance(state.metadata, dict) else None
+    if not isinstance(board, dict) or board.get("schema_version") != "netsec.proof_lane_workboard/1":
+        return None
+    eligible: set[str] = set()
+    for item in board.get("items") or ():
+        if not isinstance(item, dict) or str(item.get("current_stage") or "") != stage:
+            continue
+        for key in ("channel_id", "finding_id"):
+            value = str(item.get(key) or "").strip()
+            if value:
+                eligible.add(value)
+    return tuple(
+        channel
+        for channel in state.attack_channels
+        if str(channel.get("channel_id") or "").strip() in eligible
+        or str(channel.get("finding_id") or "").strip() in eligible
     )
 
 def _require_admin() -> None:
@@ -9166,19 +9199,25 @@ def _host_stage_agent_execution_envelope(
                 active_store=active_store,
             )
             task_metadata.update(input_evidence_context)
-    proof_loop_nodes = {"command_primitive_verification", "l4_control_validation", "l5_impact_validation"}
-    candidate_context_nodes = {"poc_strategy_selection", *proof_loop_nodes}
-    if str(getattr(node, "node_id", "") or "") in candidate_context_nodes and active_store is not None:
+    node_id = str(getattr(node, "node_id", "") or "")
+    proof_loop_nodes = {COMMAND_STAGE, L4_STAGE, L5_STAGE}
+    candidate_context_nodes = {POC_STAGE, *proof_loop_nodes}
+    if node_id in candidate_context_nodes and active_store is not None:
         candidate_records = _host_stage_declared_candidate_records(
             tuple(active_store.list_events(state.engagement_id)),
             state.host_run_id,
         )[:8]
         if candidate_records:
             task_metadata.setdefault("proof_candidates", candidate_records)
-    if str(getattr(node, "node_id", "") or "") in proof_loop_nodes:
-        state = state.model_copy(
-            update={"attack_channels": _host_stage_proof_evidence_channels(state)}
-        )
+    lane_stage_nodes = {L3_STAGE, POC_STAGE, COMMAND_STAGE, L4_STAGE, L5_STAGE}
+    if node_id in lane_stage_nodes:
+        lane_channels = _host_stage_channels_for_lane_stage(state, node_id)
+        if lane_channels is not None:
+            state = state.model_copy(update={"attack_channels": lane_channels})
+        elif node_id in proof_loop_nodes:
+            state = state.model_copy(
+                update={"attack_channels": _host_stage_proof_evidence_channels(state)}
+            )
     return build_host_node_execution_envelope(
         node=node,
         state=state,
@@ -9620,6 +9659,11 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
     )
     attack_channels = _host_stage_attack_channels(host_run, events, store=active_store)
     lane_requirements = proof_lane_requirements(attack_channels)
+    lane_workboard = build_lane_workboard(
+        attack_channels,
+        events,
+        run_id=run_id,
+    )
     state = HostPentestStageState(
         engagement_id=engagement_id,
         mission_id=host_mission,
@@ -9737,6 +9781,7 @@ def _build_host_stage_framework_state(engagement_id: str, run_id: str, *, active
             ],
             "host_stage_reopen_counts": dict(reopen_counts),
             **lane_requirements,
+            "proof_lane_workboard": lane_workboard,
         },
     )
     if (
