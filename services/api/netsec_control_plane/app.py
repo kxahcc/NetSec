@@ -5243,7 +5243,15 @@ def _latest_host_stage_tool_loop_progress_event(
             continue
         if task_id and str(payload.get("task_id") or "") != task_id:
             continue
-        if final_only and str(payload.get("status") or "") == "running":
+        if final_only and str(payload.get("status") or "") not in {
+            "completed",
+            "deferred",
+            "blocked",
+            "failed",
+        }:
+            # ``ready`` means a contract retry is still owed to the worker.
+            # Treating it as final let the graph consume the rejected turn and
+            # close the node before the model's corrected response arrived.
             continue
         if production_only and _host_stage_progress_is_projection(payload, events=events):
             continue

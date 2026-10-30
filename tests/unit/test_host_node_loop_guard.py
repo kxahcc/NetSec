@@ -32,6 +32,7 @@ from netsec_control_plane.app import (  # noqa: E402
     _sync_host_stage_run_agent_after_graph,
     _host_stage_l2_category_coverage_missing,
     _host_stage_node_waits_for_agent_worker,
+    _latest_host_stage_tool_loop_progress_event,
     _host_stage_node_last_output_signature,
     _host_stage_node_requires_reopen,
     _host_stage_node_output_signature,
@@ -1151,6 +1152,59 @@ def test_contract_retry_keeps_worker_execution_pending() -> None:
     assert _host_stage_run_agent_pending_execution(SimpleNamespace(status="running")) is True
     assert _host_stage_run_agent_pending_execution(SimpleNamespace(status="completed")) is False
     assert _host_stage_run_agent_pending_execution(None) is False
+
+
+def test_contract_retry_progress_is_not_a_final_worker_result() -> None:
+    ready_retry = SimpleNamespace(
+        event_type="agent_runtime.host_stage_tool_loop_progress",
+        run_id="host-loop",
+        payload={
+            "host_stage_node": "l3_safe_validation",
+            "task_id": "run-agent-1",
+            "status": "ready",
+        },
+    )
+    completed_previous = SimpleNamespace(
+        event_type="agent_runtime.host_stage_tool_loop_progress",
+        run_id="host-loop",
+        payload={
+            "host_stage_node": "l3_safe_validation",
+            "task_id": "run-agent-1",
+            "status": "completed",
+        },
+    )
+
+    class Store:
+        events = (completed_previous, ready_retry)
+
+        @classmethod
+        def list_events(cls, _engagement_id: str) -> tuple[SimpleNamespace, ...]:
+            return cls.events
+
+    selected = _latest_host_stage_tool_loop_progress_event(
+        engagement_id="eng-loop",
+        run_id="host-loop",
+        node_id="l3_safe_validation",
+        task_id="run-agent-1",
+        final_only=True,
+        production_only=False,
+        active_store=Store,
+    )
+    assert selected is completed_previous
+
+    Store.events = (ready_retry,)
+    assert (
+        _latest_host_stage_tool_loop_progress_event(
+            engagement_id="eng-loop",
+            run_id="host-loop",
+            node_id="l3_safe_validation",
+            task_id="run-agent-1",
+            final_only=True,
+            production_only=False,
+            active_store=Store,
+        )
+        is None
+    )
 
 
 def test_visit_and_output_signature_helpers() -> None:
