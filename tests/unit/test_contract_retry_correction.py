@@ -111,6 +111,43 @@ def test_channel_minimum_effort_retry_names_the_missing_row_fields() -> None:
     assert "repair_actions" in plan["correction"]
 
 
+def test_channel_minimum_effort_retry_names_every_exact_handoff_channel() -> None:
+    normalized = {
+        "status": "deferred",
+        "failure_attribution": {
+            "category": "structured_output_invalid",
+            "blockers": ["channel_verdict_minimum_effort_not_met"],
+            "channel_verdict_problems": [
+                "channel_obligation:web:input:sqli_uncovered: use the exact channel_id"
+            ],
+            "required_channel_verdicts": [
+                {
+                    "channel_id": "obligation:web:input:sqli",
+                    "finding_id": "candidate:sqli",
+                    "category": "sqli",
+                },
+                {
+                    "channel_id": "obligation:web:input:xss",
+                    "finding_id": "candidate:xss",
+                    "category": "xss",
+                },
+            ],
+        },
+    }
+
+    plan = _contract_retry_plan(
+        normalized,
+        {},
+        envelope={"response_language": "en-US"},
+        turn_index=1,
+        config=_Config(),
+    )
+
+    assert plan is not None
+    assert "obligation:web:input:sqli [sqli]" in plan["correction"]
+    assert "obligation:web:input:xss [xss]" in plan["correction"]
+
+
 def test_priority_retry_allows_the_required_tool_and_names_its_shape() -> None:
     plan = _contract_retry_plan(
         {

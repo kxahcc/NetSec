@@ -7286,9 +7286,10 @@ def _normalize_node_contract(
         if not isinstance(verdicts, list):
             problems = (("channel_verdicts_missing", "channel_verdicts must be a list for every handed-off channel"),)
         else:
+            envelope_channels = _envelope_attack_channels(envelope)
             problems = _channel_verdict_minimum_effort_problems(
                 verdicts,
-                channels=_envelope_attack_channels(envelope),
+                channels=envelope_channels,
             )
         if problems:
             state.status = "deferred"
@@ -7309,7 +7310,18 @@ def _normalize_node_contract(
                 "blockers": _dedupe_strings(
                     (*_strings(state.failure_attribution.get("blockers")), "channel_verdict_minimum_effort_not_met")
                 ),
-                "channel_verdict_problems": [f"{code}: {detail}" for code, detail in problems[:6]],
+                "channel_verdict_problems": [f"{code}: {detail}" for code, detail in problems[:12]],
+                "required_channel_verdicts": [
+                    {
+                        key: channel.get(key)
+                        for key in ("channel_id", "finding_id", "category", "url", "method", "param")
+                        if channel.get(key)
+                    }
+                    for channel in _uncovered_channel_verdict_rows(
+                        verdicts,
+                        envelope_channels,
+                    )[:16]
+                ],
             }
             state.repair_actions = list(
                 _dedupe_strings(
@@ -8143,17 +8155,11 @@ def _channel_verdict_minimum_effort_problems(
     """
 
     problems: list[tuple[str, str]] = []
-    covered_channels: set[str] = set()
     for index, verdict in enumerate(verdicts):
         if not isinstance(verdict, dict):
             problems.append((f"channel_verdict_{index}_invalid", "verdict entry must be an object"))
             continue
         channel = str(verdict.get("channel_finding_id") or f"channel[{index}]")
-        covered_channels.update(
-            _proof_channel_normalized_token(str(verdict.get(key) or ""))
-            for key in ("channel_finding_id", "channel_id", "finding_id", "channel")
-            if str(verdict.get(key) or "").strip()
-        )
         v = str(verdict.get("verdict") or "").strip().lower()
         if v not in {"confirmed", "refuted", "unresolved"}:
             problems.append((f"channel_{channel}_verdict_invalid", f"verdict={v!r} must be confirmed/refuted/unresolved"))
@@ -8179,6 +8185,36 @@ def _channel_verdict_minimum_effort_problems(
                 problems.append(
                     (f"channel_{channel}_unresolved_without_repair", "unresolved requires repair_actions")
                 )
+    for channel in _uncovered_channel_verdict_rows(verdicts, channels):
+        channel_id = str(
+            channel.get("channel_id")
+            or channel.get("finding_id")
+            or channel.get("url")
+            or "unknown"
+        )
+        problems.append(
+            (
+                f"channel_{channel_id}_uncovered",
+                "emit one channel_verdicts row using the exact handed-off channel_id or finding_id",
+            )
+        )
+    return tuple(dict.fromkeys(problems))
+
+
+def _uncovered_channel_verdict_rows(
+    verdicts: list[dict[str, Any]],
+    channels: tuple[dict[str, Any], ...],
+) -> tuple[dict[str, Any], ...]:
+    """Return handed-off channels for which no verdict names the exact identity."""
+
+    covered_channels = {
+        _proof_channel_normalized_token(str(verdict.get(key) or ""))
+        for verdict in verdicts
+        if isinstance(verdict, dict)
+        for key in ("channel_finding_id", "channel_id", "finding_id", "channel")
+        if str(verdict.get(key) or "").strip()
+    }
+    uncovered: list[dict[str, Any]] = []
     for channel in channels:
         identities = {
             _proof_channel_normalized_token(str(channel.get(key) or ""))
@@ -8186,19 +8222,8 @@ def _channel_verdict_minimum_effort_problems(
             if str(channel.get(key) or "").strip()
         }
         if identities and identities.isdisjoint(covered_channels):
-            channel_id = str(
-                channel.get("channel_id")
-                or channel.get("finding_id")
-                or channel.get("url")
-                or "unknown"
-            )
-            problems.append(
-                (
-                    f"channel_{channel_id}_uncovered",
-                    "emit one channel_verdicts row using the exact handed-off channel_id or finding_id",
-                )
-            )
-    return tuple(dict.fromkeys(problems))
+            uncovered.append(channel)
+    return tuple(uncovered)
 def _structured_refs_from_response(
     parsed: dict[str, Any],
     *,
@@ -9158,7 +9183,14 @@ def _normalize_channel_verdict_schema(parsed: dict[str, Any]) -> None:
         if channel:
             item["channel_finding_id"] = channel
         verdict = str(item.get("verdict") or item.get("status") or "").strip().lower()
-        if verdict in {"not_confirmed", "inconclusive", "needs_evidence", "unproven"}:
+        if verdict in {
+            "confirmed_low",
+            "confirmed_informational",
+            "validated",
+            "supported",
+        }:
+            verdict = "confirmed"
+        elif verdict in {"not_confirmed", "inconclusive", "needs_evidence", "unproven", "skipped"}:
             verdict = "unresolved"
         if verdict:
             item["verdict"] = verdict

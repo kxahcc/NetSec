@@ -7711,11 +7711,28 @@ def _contract_retry_plan(
         if str(item).strip()
     )
     if channel_verdict_problems and "channel_verdict_minimum_effort_not_met" in blockers:
+        required_channels = tuple(
+            row
+            for row in (failure_attribution.get("required_channel_verdicts") or ())
+            if isinstance(row, dict)
+        )
+        required_channel_hint = ""
+        if required_channels:
+            required_channel_hint = (
+                " Every handed-off channel needs its own row using the exact channel_id: "
+                + "; ".join(
+                    f"{row.get('channel_id') or row.get('finding_id')} "
+                    f"[{row.get('category') or 'unclassified'}]"
+                    for row in required_channels[:16]
+                )
+                + "."
+            )
         missing_hint = (
             "channel_verdict_minimum_effort_not_met -- "
-            + "; ".join(channel_verdict_problems[:8])
+            + "; ".join(channel_verdict_problems[:12])
             + ". For refuted rows add target-bound evidence_ref and attempted_alternatives; "
             "for unresolved/needs_evidence rows add concrete repair_actions."
+            + required_channel_hint
         )
     stage1_priority_instruction = ""
     if "stage1_prioritisation_missing" in blockers:
