@@ -1184,12 +1184,23 @@ def _node_output_contract_worker_variant(base: dict[str, Any], worker_kind: str,
         }
     if worker_kind == "evidence_judge":
         metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
+        judge_base = {
+            key: value
+            for key, value in base.items()
+            if key
+            not in {
+                "mode_change_request",
+                "proposed_probe_specs",
+                "retrieval_decision",
+                "risk_mode_escalation_rule",
+            }
+        }
         # Judge only the focused proof/candidate evidence, never every raw
         # observation. Real runs produced 60+ observation refs and the model
         # could not emit one judgement per ref, deferring the node repeatedly.
         input_evidence_refs = list(_strings(metadata.get("input_evidence_refs") or task.get("evidence_refs")))[:12]
         return {
-            **base,
+            **judge_base,
             "node_required_refs": ("evidence_judgements", "judgement_counts"),
             "source_usage": [dict(row) for row in SOURCE_USAGE_SHAPE],
             "source_usage_boundary": SOURCE_USAGE_BOUNDARY,

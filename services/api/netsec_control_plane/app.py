@@ -13872,6 +13872,7 @@ def _host_report_recovery_completed(event_dicts: list[dict[str, Any]]) -> bool:
     for event in event_dicts:
         if str(event.get("event_type") or "") not in {
             "agent_runtime.host_stage_node_executed",
+            "agent_framework.service_handler_executed",
             "agent_runtime.worker_reported",
             "agent_runtime.observation_feedback_recorded",
         }:

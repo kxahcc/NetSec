@@ -14,7 +14,7 @@ that is neither is left out of the route list rather than guessed -- the batch s
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence
+from typing import Any, Sequence
 
 from netsec_v2_contracts import AssetType
 

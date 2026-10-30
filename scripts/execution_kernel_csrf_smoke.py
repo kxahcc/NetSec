@@ -36,6 +36,7 @@ from netsec_agent_framework.tool_gateway import (  # noqa: E402
     CancellableToolGateway,
     ExternalMCPToolGateway,
     ExecutionCancellation,
+    ExecutionCancelledError,
     ToolDispatchGateway,
     ToolGateway,
     ToolRuntimeCallableGateway,
@@ -328,18 +329,35 @@ def main() -> int:
     )
     if args.cancel_before:
         cancellation.cancel("operator_cancelled_before_kernel")
-    state = execution_core.run(
-        {
-            "target": args.target,
-            "request_headers": {"Cookie": cookie},
-            "state_change_assertions": {
-                "change": (args.change_marker,),
-                "rollback": (args.rollback_marker,),
-                "readback": (args.readback_marker,),
+    try:
+        state = execution_core.run(
+            {
+                "target": args.target,
+                "request_headers": {"Cookie": cookie},
+                "state_change_assertions": {
+                    "change": (args.change_marker,),
+                    "rollback": (args.rollback_marker,),
+                    "readback": (args.readback_marker,),
+                },
             },
-        },
-        thread_id=engagement_id,
-    )
+            thread_id=engagement_id,
+        )
+    except ExecutionCancelledError as exc:
+        state = {
+            "cancelled": True,
+            "cancellation_reason": str(exc),
+            "finding": None,
+            "report": None,
+            "tool_calls": len(base_gateway.calls),
+            "model_calls": len(getattr(writer, "calls", [])),
+            "writes": (
+                ["tool:http_state_change_workflow"]
+                if base_gateway.calls
+                else []
+            ),
+            "tool_envelope": None,
+            "evidence_records": [],
+        }
     payload = {
         "engagement_id": engagement_id,
         "engagement_created": bool(created),

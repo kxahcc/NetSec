@@ -325,10 +325,9 @@ def test_a_tasks_inputs_are_not_part_of_its_output_contract() -> None:
     contract = _node_output_contract(envelope=envelope, task=task)
     split, inputs = _split_contract_inputs(contract)
 
-    # The shape of what the run measured: the inputs are the bulk of it, and the contract
-    # the trimmer may not touch is what carries them (C56; C61 then took the guidance out,
-    # so the contract before this split is ~11k rather than the measured 16.5k).
-    assert _dynamic_block_size(contract) > 10_000
+    # The split must move the task's evidence out of the exempt contract. The
+    # judge contract has since been reduced further by removing work guidance.
+    assert _dynamic_block_size(contract) > _dynamic_block_size(inputs)
     assert sorted(inputs) == ["input_evidence_records", "input_evidence_refs"]
     assert _dynamic_block_size(split) < _VOLATILE_NON_CONTRACT_BUDGET_CHARS
     assert _dynamic_block_size(inputs) > 4_000
@@ -414,6 +413,13 @@ def test_guidance_is_not_part_of_the_output_contract() -> None:
     contract = _node_output_contract(envelope=envelope, task=task)
 
     assert "tool_selection_hints" not in contract
+    for guidance_key in (
+        "mode_change_request",
+        "proposed_probe_specs",
+        "retrieval_decision",
+        "risk_mode_escalation_rule",
+    ):
+        assert guidance_key not in contract
     assert _dynamic_block_size(_split_contract_inputs(contract)[0]) < 8_000, (
         "the contract still carries guidance: 16,454 characters was the measured size "
         "before C61"

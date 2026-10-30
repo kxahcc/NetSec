@@ -1,5 +1,24 @@
 from __future__ import annotations
 
+import importlib.util
+import shutil
+import sys
+from datetime import datetime, timezone
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from netsec_knowledge_service import KNOWLEDGE_SQL_SCHEMA_VERSION
+from netsec_v2_contracts import AgentEvent, Asset, HostRunRecord
+
+from .agent_actions import collect_agent_action_candidates
+from .external_policy import load_tool_policy
+from .host_evidence import collect_host_run_evidence_sync_records
+from .model_config import RoleModelProviderStatus, ModelProviderStatus
+from .server import LOOPBACK_HOSTS, ServerSettings
+from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
+from .store import EngagementRecord, WebAssessmentRecord
+
 #: The remediation codes this module publishes.  The console owns their words
 #: (`apps/web/src/features/settings/settings-action-codes.ts`), and
 #: `apps/web/scripts/check-settings-actions.mjs` holds the two ends together.
@@ -145,25 +164,6 @@ READINESS_TITLE_CODES: tuple[str, ...] = (
     "readiness_title_host_run_recovery_surface",
     "readiness_title_completed_host_evidence_sync_gap",
 )
-
-import shutil
-import sys
-import importlib.util
-from datetime import datetime, timezone
-from typing import Any, Literal
-
-from pydantic import BaseModel, ConfigDict, Field
-
-from netsec_knowledge_service import KNOWLEDGE_SQL_SCHEMA_VERSION
-from netsec_v2_contracts import AgentEvent, Asset, HostRunRecord
-
-from .agent_actions import collect_agent_action_candidates
-from .external_policy import load_tool_policy
-from .host_evidence import collect_host_run_evidence_sync_records
-from .model_config import RoleModelProviderStatus, ModelProviderStatus
-from .server import LOOPBACK_HOSTS, ServerSettings
-from .stage2_readiness import stage2_ready_assets, stage2_web_coverage_missing_assets
-from .store import EngagementRecord, WebAssessmentRecord
 
 READINESS_SCHEMA_VERSION = "netsec.readiness/1"
 ReadinessStatus = Literal["ok", "warn", "blocked", "pending"]
