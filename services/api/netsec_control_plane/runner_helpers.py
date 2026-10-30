@@ -7286,7 +7286,10 @@ def _normalize_node_contract(
         if not isinstance(verdicts, list):
             problems = (("channel_verdicts_missing", "channel_verdicts must be a list for every handed-off channel"),)
         else:
-            problems = _channel_verdict_minimum_effort_problems(verdicts)
+            problems = _channel_verdict_minimum_effort_problems(
+                verdicts,
+                channels=_envelope_attack_channels(envelope),
+            )
         if problems:
             state.status = "deferred"
             state.summary = _localized(
@@ -7773,6 +7776,7 @@ def _normalize_final_agent_response(
     task: dict[str, Any],
 ) -> dict[str, Any]:
     node_id = _agent_node_id(envelope, task)
+    _normalize_channel_verdict_schema(parsed)
     status = str(parsed.get("status") or "completed")
     if status not in {"running", "waiting_user", "blocked", "deferred", "completed", "failed"}:
         status = "completed"
@@ -8125,7 +8129,11 @@ def _normalize_final_agent_response(
         "repair_actions": tuple(_dedupe_strings(state.repair_actions)),
         "metadata": state.metadata,
     }
-def _channel_verdict_minimum_effort_problems(verdicts: list[dict[str, Any]]) -> tuple[tuple[str, str], ...]:
+def _channel_verdict_minimum_effort_problems(
+    verdicts: list[dict[str, Any]],
+    *,
+    channels: tuple[dict[str, Any], ...] = (),
+) -> tuple[tuple[str, str], ...]:
     """Enforce the minimum-effort contract on Web channel verdicts.
 
     refuted verdicts must cite at least one bounded probe tool evidence ref and
@@ -8135,11 +8143,17 @@ def _channel_verdict_minimum_effort_problems(verdicts: list[dict[str, Any]]) -> 
     """
 
     problems: list[tuple[str, str]] = []
+    covered_channels: set[str] = set()
     for index, verdict in enumerate(verdicts):
         if not isinstance(verdict, dict):
             problems.append((f"channel_verdict_{index}_invalid", "verdict entry must be an object"))
             continue
         channel = str(verdict.get("channel_finding_id") or f"channel[{index}]")
+        covered_channels.update(
+            _proof_channel_normalized_token(str(verdict.get(key) or ""))
+            for key in ("channel_finding_id", "channel_id", "finding_id", "channel")
+            if str(verdict.get(key) or "").strip()
+        )
         v = str(verdict.get("verdict") or "").strip().lower()
         if v not in {"confirmed", "refuted", "unresolved"}:
             problems.append((f"channel_{channel}_verdict_invalid", f"verdict={v!r} must be confirmed/refuted/unresolved"))
@@ -8165,6 +8179,25 @@ def _channel_verdict_minimum_effort_problems(verdicts: list[dict[str, Any]]) -> 
                 problems.append(
                     (f"channel_{channel}_unresolved_without_repair", "unresolved requires repair_actions")
                 )
+    for channel in channels:
+        identities = {
+            _proof_channel_normalized_token(str(channel.get(key) or ""))
+            for key in ("channel_id", "finding_id")
+            if str(channel.get(key) or "").strip()
+        }
+        if identities and identities.isdisjoint(covered_channels):
+            channel_id = str(
+                channel.get("channel_id")
+                or channel.get("finding_id")
+                or channel.get("url")
+                or "unknown"
+            )
+            problems.append(
+                (
+                    f"channel_{channel_id}_uncovered",
+                    "emit one channel_verdicts row using the exact handed-off channel_id or finding_id",
+                )
+            )
     return tuple(dict.fromkeys(problems))
 def _structured_refs_from_response(
     parsed: dict[str, Any],
@@ -8216,6 +8249,25 @@ def _structured_refs_from_response(
         refs["credential_accepted_refs"].extend(_ref_strings(parsed.get(key)))
     for key in ("authenticated_surface_refs", "authenticated_surface"):
         refs["authenticated_surface_refs"].extend(_ref_strings(parsed.get(key)))
+    for row in (
+        *_dict_tuple(parsed.get("l3_candidate_refs")),
+        *_dict_tuple(parsed.get("l3_candidates")),
+        *_dict_tuple(parsed.get("web_access_validations")),
+        *_dict_tuple(parsed.get("web_access_results")),
+    ):
+        row_evidence = _strings(
+            row.get("evidence_refs")
+            or row.get("evidence_ref")
+            or row.get("evidence_id")
+        )
+        if bool(row.get("credential_accepted")) and row_evidence:
+            refs["credential_accepted_refs"].append(row_evidence[0])
+        refs["authenticated_surface_refs"].extend(
+            _ref_strings(
+                row.get("authenticated_surface")
+                or row.get("authenticated_surfaces")
+            )
+        )
     refs["web_access_refs"].extend(
         _refs_from_object_list(
             parsed.get("web_access_validations") or parsed.get("web_access_results"),
@@ -9062,6 +9114,7 @@ def _enforce_fingerprint_cve_step(
     del envelope
     if str(normalized.get("status") or "") != "completed":
         return normalized
+
     if worker_kind not in {"technology_waf", "web_surface", "safe_validation", "attack_correlator"}:
         return normalized
     technologies = parsed.get("technologies") if isinstance(parsed.get("technologies"), list) else []
@@ -9082,6 +9135,59 @@ def _enforce_fingerprint_cve_step(
         },
         "repair_actions": ("cve_lookup_required",),
     }
+
+
+def _normalize_channel_verdict_schema(parsed: dict[str, Any]) -> None:
+    """Accept common model spellings without weakening verdict evidence gates."""
+
+    verdicts = parsed.get("channel_verdicts")
+    if not isinstance(verdicts, list):
+        return
+    normalized: list[dict[str, Any]] = []
+    for raw in verdicts:
+        if not isinstance(raw, dict):
+            normalized.append(raw)
+            continue
+        item = dict(raw)
+        channel = str(
+            item.get("channel_finding_id")
+            or item.get("channel_id")
+            or item.get("finding_id")
+            or ""
+        ).strip()
+        if channel:
+            item["channel_finding_id"] = channel
+        verdict = str(item.get("verdict") or item.get("status") or "").strip().lower()
+        if verdict in {"not_confirmed", "inconclusive", "needs_evidence", "unproven"}:
+            verdict = "unresolved"
+        if verdict:
+            item["verdict"] = verdict
+        evidence_refs = _strings(
+            item.get("evidence_refs")
+            or item.get("evidence_ref")
+            or item.get("evidence_id")
+            or item.get("evidence")
+        )
+        if evidence_refs:
+            item.setdefault("evidence_ref", evidence_refs[0])
+            item["evidence_refs"] = evidence_refs
+        for key in ("attempted_alternatives", "repair_actions"):
+            value = item.get(key)
+            if isinstance(value, str) and value.strip():
+                item[key] = [value.strip()]
+        reason = str(
+            item.get("reason")
+            or item.get("notes")
+            or item.get("note")
+            or item.get("summary")
+            or ""
+        ).strip()
+        if reason:
+            item.setdefault("reason", reason)
+        normalized.append(item)
+    parsed["channel_verdicts"] = normalized
+
+
 def _tool_requires_confirmation(result: Any) -> bool:
     decision = getattr(result, "decision", None)
     if getattr(decision, "decision", None) is Decision.REQUIRE_CONFIRMATION:

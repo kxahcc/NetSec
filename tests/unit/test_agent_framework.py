@@ -10034,6 +10034,44 @@ def test_web_verdict_minimum_effort_and_mode_change_request_are_enforced() -> No
     assert escalated["metadata"]["mode_change_request"]["target_mode"] == "manual_review"
 
 
+def test_web_verdict_normalization_keeps_coverage_and_evidence_strict() -> None:
+    from netsec_control_plane.runner_helpers import (
+        _channel_verdict_minimum_effort_problems,
+        _normalize_channel_verdict_schema,
+    )
+
+    parsed = {
+        "channel_verdicts": [
+            {
+                "channel_id": "candidate:sqli",
+                "verdict": "inconclusive",
+                "evidence_refs": ["ev-tool-1"],
+                "repair_actions": "retry with sqlmap_safe_probe and the recorded session",
+            }
+        ]
+    }
+    _normalize_channel_verdict_schema(parsed)
+    verdict = parsed["channel_verdicts"][0]
+
+    assert verdict["channel_finding_id"] == "candidate:sqli"
+    assert verdict["verdict"] == "unresolved"
+    assert verdict["evidence_ref"] == "ev-tool-1"
+    assert verdict["repair_actions"] == [
+        "retry with sqlmap_safe_probe and the recorded session"
+    ]
+    assert _channel_verdict_minimum_effort_problems(
+        parsed["channel_verdicts"],
+        channels=({"channel_id": "candidate:sqli"},),
+    ) == ()
+    assert any(
+        "candidate:xss_uncovered" in code
+        for code, _detail in _channel_verdict_minimum_effort_problems(
+            parsed["channel_verdicts"],
+            channels=({"channel_id": "candidate:xss"},),
+        )
+    )
+
+
 def test_proof_node_refutation_requires_bound_evidence() -> None:
     """V2-D B5: a bare refuted_refs token must not close a proof-loop channel.
 
