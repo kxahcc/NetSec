@@ -8535,6 +8535,7 @@ _PROOF_LANE_CONTEXT_ONLY_CATEGORIES = frozenset({
     "version_disclosure",
     "info",
     "unknown",
+    "unclassified",
     "login_interface",
     "admin_interface",
     "api_endpoint",
