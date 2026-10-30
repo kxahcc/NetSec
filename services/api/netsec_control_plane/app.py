@@ -14348,19 +14348,46 @@ def _run_report_writer(
             )
         except Exception as exc:  # noqa: BLE001 - one mission failure must not drop the project reports
             print(f"[report-writer] mission {mission_id} generation failed: {type(exc).__name__}: {exc}", flush=True)
+    mission_results_report_ids = tuple(
+        str(item.get("results_report_id") or "")
+        for item in mission_report_ids
+        if str(item.get("results_report_id") or "").strip()
+    )
+    has_results_report = results_draft is not None or bool(mission_results_report_ids)
+    event_payload = {
+        "schema_version": "netsec.report_writer/3",
+        # Empty means "the model produced no body for this kind", which is a fact the reader
+        # has to be able to see: nothing was persisted and the export will say so.
+        "results_report_id": results_draft.report_id if results_draft is not None else "",
+        "audit_report_id": audit_draft.report_id if audit_draft is not None else "",
+        "mission_report_ids": mission_report_ids,
+        "language": response_language,
+    }
+    if not has_results_report:
+        emit_control_plane_event(runtime.active_store,
+            engagement_id,
+            event_type="agent_runtime.report_writer_deferred",
+            actor=actor_id,
+            payload={
+                **event_payload,
+                "reason": "report_writer_model_body_missing",
+                "blockers": ["report_writer_model_body_missing"],
+            },
+        )
+        return {
+            "status": "deferred",
+            "reason": "report_writer_model_body_missing",
+            "blockers": ["report_writer_model_body_missing"],
+            "engagement_id": engagement_id,
+            "results_report_id": "",
+            "audit_report_id": event_payload["audit_report_id"],
+            "mission_report_ids": mission_report_ids,
+        }
     emit_control_plane_event(runtime.active_store,
         engagement_id,
         event_type="agent_runtime.report_writer_completed",
         actor=actor_id,
-        payload={
-            "schema_version": "netsec.report_writer/3",
-            # Empty means "the model produced no body for this kind", which is a fact the reader
-            # has to be able to see: nothing was persisted and the export will say so.
-            "results_report_id": results_draft.report_id if results_draft is not None else "",
-            "audit_report_id": audit_draft.report_id if audit_draft is not None else "",
-            "mission_report_ids": mission_report_ids,
-            "language": response_language,
-        },
+        payload=event_payload,
     )
     return {
         "status": "completed",
