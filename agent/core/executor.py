@@ -737,14 +737,14 @@ class ToolExecutor:
                     )
                 timeout = _effective_tool_timeout(tool, arguments)
                 session_id = _safe_session_id(str(arguments.get("session_id") or "default"))
+                run_dir = self.evidence_store.run_dir
+                run_dir.mkdir(parents=True, exist_ok=True)
                 if arguments.get("cwd"):
                     cwd = str(_resolve_local_cwd(arguments.get("cwd")))
                 else:
                     # Default to the run sandbox so model-written artifacts
                     # (curl -o, helper scripts) land under artifacts/runs
                     # instead of polluting the repository root.
-                    run_dir = self.evidence_store.run_dir
-                    run_dir.mkdir(parents=True, exist_ok=True)
                     cwd = str(run_dir)
                 env = arguments.get("env") if isinstance(arguments.get("env"), dict) else None
                 shell_command = _rewrite_current_run_artifact_paths(

@@ -1926,6 +1926,65 @@ def test_executor_local_internal_runtime_error_returns_tool_output(tmp_path: Pat
     assert "stdin is closed" in output.stderr
 
 
+def test_kali_bash_exec_explicit_cwd_keeps_run_dir_for_artifact_rewrite(
+    tmp_path: Path, monkeypatch
+) -> None:
+    registry = ToolRegistry.from_file("configs/tool-registry.yaml")
+    store = EvidenceStore(tmp_path)
+    executor = ToolExecutor(store, dry_run=False, registry=registry)
+    tool = registry.get("kali_bash_exec")
+    artifact = store.run_dir / "evidence" / "proof.txt"
+    artifact.parent.mkdir(parents=True, exist_ok=True)
+    artifact.write_text("proof marker\n", encoding="utf-8")
+    relative_uri = f"artifacts/runs/{store.run_dir.name}/evidence/proof.txt"
+    recorded: dict[str, Any] = {}
+
+    class FakeResult:
+        status = "success"
+        returncode = 0
+        stdout = "proof marker"
+        stderr = ""
+        session = {"session_id": "default", "alive": True}
+        job = {}
+
+        def to_dict(self) -> dict[str, Any]:
+            return {
+                "status": self.status,
+                "returncode": self.returncode,
+                "stdout": self.stdout,
+                "stderr": self.stderr,
+                "session": self.session,
+                "job": self.job,
+            }
+
+    class FakeManager:
+        def exec(self, **kwargs: Any) -> FakeResult:
+            recorded.update(kwargs)
+            return FakeResult()
+
+    monkeypatch.setattr("agent.core.executor.bash_manager", lambda: FakeManager())
+
+    output = executor.execute(
+        tool,
+        PolicyDecision(
+            Decision.ALLOW,
+            ("test",),
+            ToolCall(
+                tool.id,
+                {
+                    "command": f"grep proof {relative_uri}",
+                    "cwd": str(tmp_path),
+                },
+            ),
+        ),
+    )
+
+    assert output.status == "success"
+    assert recorded["cwd"] == str(tmp_path)
+    assert relative_uri not in recorded["command"]
+    assert "/evidence/proof.txt" in recorded["command"].replace("\\", "/")
+
+
 def test_kali_bash_tools_build_persistent_operator_shell_commands(tmp_path: Path) -> None:
     registry = ToolRegistry.from_file("configs/tool-registry.yaml")
     store = EvidenceStore(tmp_path)
