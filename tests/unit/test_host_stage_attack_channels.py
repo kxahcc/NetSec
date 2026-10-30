@@ -186,6 +186,9 @@ def test_host_stage_attack_channels_carry_the_asm_hypothesis_contract() -> None:
     ]
     assert channel["evidence_level"] == "l3_fingerprinted"
     assert channel["evidence_level_cap"] == "l4_hypothesis"
+    assert channel["proof_lane_id"] == "web.sqli"
+    assert "differential" in channel["required_evidence_shapes"]
+    assert "send_bounded_probe" in channel["proof_steps"]
 
 
 def test_context_hypotheses_do_not_invent_attack_channels() -> None:

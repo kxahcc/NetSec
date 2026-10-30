@@ -78,6 +78,7 @@ from .engagement_lifecycle import engagement_cancelled
 from .event_emitter import emit_control_plane_event
 from .evidence_diff import evidence_judgement_ref
 from .evidence_standard import EVIDENCE_SHAPE_VOCABULARY
+from .proof_lanes import proof_lane_for_class
 from .claim_registry import ref_token
 
 #: The shapes a proof may be *stated* in, rendered from the one list the judge
@@ -8908,6 +8909,12 @@ def _host_stage_attack_channels(
                     "source": "module_index_href",
                 }
             )
+    for channel in channels:
+        lane = proof_lane_for_class(channel.get("category"))
+        channel["proof_lane_id"] = lane.lane_id
+        channel["required_evidence_shapes"] = list(lane.evidence_shapes)
+        channel["proof_steps"] = list(lane.proof_steps)
+        channel["proof_lane_candidate_tools"] = list(lane.candidate_tools)
     return tuple(channels)
 
 

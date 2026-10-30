@@ -9080,6 +9080,7 @@ def _host_stage_agent_execution_envelope(
             source: str,
             candidate_ref: str = "",
             proof_ref: str = "",
+            proof_lane_id: str = "",
         ) -> None:
             key = channel_id or proof_ref or candidate_ref
             if not key or key in seen_queue_ids:
@@ -9110,6 +9111,7 @@ def _host_stage_agent_execution_envelope(
                     "method": method,
                     "evidence_refs": evidence_refs[:4],
                     "proof_ref": proof_ref,
+                    "proof_lane_id": proof_lane_id,
                     "summary": summary[:240],
                     "source": source,
                 }
@@ -9129,6 +9131,7 @@ def _host_stage_agent_execution_envelope(
                 summary=str(row.get("summary") or ""),
                 source="proof",
                 proof_ref=str((row.get("proof_refs") or [""])[0] or ""),
+                proof_lane_id=str(row.get("proof_lane_id") or ""),
             )
         for channel in state.attack_channels:
             if not _objective_allows(str(channel.get("category") or "")):
@@ -9142,6 +9145,7 @@ def _host_stage_agent_execution_envelope(
                 evidence_refs=[],
                 summary=str(channel.get("title") or ""),
                 source=str(channel.get("source") or "channel"),
+                proof_lane_id=str(channel.get("proof_lane_id") or ""),
             )
         if judgement_queue:
             task_metadata["judgement_queue"] = judgement_queue[:48]

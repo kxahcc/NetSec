@@ -119,6 +119,7 @@ def test_the_judge_receives_one_row_per_pending_channel() -> None:
         {
             "channel_id": "obligation:web:input:http://target.test/search:id:get:query:sqli",
             "category": "sqli",
+            "proof_lane_id": "web.sqli",
             "endpoint": "http://target.test/search",
             "parameter": "id",
             "method": "GET",
@@ -128,6 +129,7 @@ def test_the_judge_receives_one_row_per_pending_channel() -> None:
         {
             "channel_id": "obligation:web:endpoint:http://target.test/upload::post::upload",
             "category": "upload",
+            "proof_lane_id": "web.file_upload",
             "endpoint": "http://target.test/upload",
             "parameter": "",
             "method": "POST",
@@ -154,8 +156,10 @@ def test_the_judge_receives_one_row_per_pending_channel() -> None:
     assert "For every judgement_queue row" in boundary
     assert "judgement_queue_channel_ids" in contract
     assert "judgement_id and claim are not channel identities" in boundary
-    assert "Copy channel_id verbatim" in boundary
+    assert "Copy channel_id and proof_lane_id verbatim" in boundary
     assert "never accepted" in boundary
+    assert "proof_lane_id" in str(contract.get("proof_lane_boundary") or "")
+    assert contract["judgement_queue"][0]["proof_lane_id"] == "web.sqli"
 
 
 def test_missing_judgement_queue_rows_are_a_contract_retry() -> None:

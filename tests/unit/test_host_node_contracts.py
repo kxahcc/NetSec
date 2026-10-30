@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -11,6 +12,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 from netsec_control_plane.runner_helpers import (  # noqa: E402
     _FinalResponseState,
     _bind_l3_candidate_rows_to_sole_work_order,
+    _judge_proof_lane_problems,
     _node_output_contract,
     _node_output_contract_node_variant,
     _normalize_node_contract,
@@ -343,6 +345,151 @@ def test_l3_contract_exposes_work_orders_when_no_channels_exist() -> None:
     candidate_shape = contract["accepted_shapes"]["l3_candidates"][0]
     assert candidate_shape["work_order_ref"].startswith("copy one exact id")
     assert "parameter" in candidate_shape
+
+
+def test_l3_contract_groups_channels_into_explicit_proof_lanes() -> None:
+    contract = _node_output_contract_node_variant(
+        {},
+        "l3_safe_validation",
+        {
+            "context_refs": {
+                "attack_channels": [
+                    {
+                        "channel_id": "obligation:sqli",
+                        "category": "sqli",
+                        "proof_lane_id": "web.sqli",
+                        "required_evidence_shapes": ["differential", "readback"],
+                        "proof_steps": ["establish_baseline", "send_bounded_probe"],
+                    },
+                    {
+                        "channel_id": "obligation:xss",
+                        "category": "xss",
+                        "proof_lane_id": "web.xss",
+                        "required_evidence_shapes": ["browser_execution"],
+                        "proof_steps": ["submit_marker_payload"],
+                    },
+                ]
+            }
+        },
+        {},
+    )
+
+    assert contract["proof_lane_plan"] == [
+        {
+            "lane_id": "web.sqli",
+            "classes": ["sqli"],
+            "channel_ids": ["obligation:sqli"],
+        },
+        {
+            "lane_id": "web.xss",
+            "classes": ["xss"],
+            "channel_ids": ["obligation:xss"],
+        },
+    ]
+    candidate_shape = contract["accepted_shapes"]["l3_candidates"][0]
+    assert "proof_lane_id" in candidate_shape
+    assert "proof_lane_requirement" in contract
+
+
+def test_l3_proof_lane_plan_stays_within_the_volatile_contract_budget() -> None:
+    channels = [
+        {
+            "channel_id": f"obligation:{index}",
+            "category": "sqli" if index % 2 == 0 else "xss",
+        }
+        for index in range(16)
+    ]
+
+    contract = _node_output_contract_node_variant(
+        {},
+        "l3_safe_validation",
+        {"context_refs": {"attack_channels": channels}},
+        {},
+    )
+
+    assert len(json.dumps(contract, ensure_ascii=False)) <= 12_000
+
+
+def test_l3_rejects_candidate_rows_without_their_input_proof_lane() -> None:
+    state = _FinalResponseState(
+        status="completed",
+        summary="",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    parsed = {
+        "l3_candidates": [
+            {
+                "id": "candidate:sqli",
+                "work_order_ref": "obligation:sqli",
+                "class": "sqli",
+                "endpoint": "http://target.test/search?q=1",
+                "method": "GET",
+                "parameter": "q",
+                "evidence_ref": "ev-1",
+                "status": "confirmed",
+            }
+        ]
+    }
+
+    _normalize_node_contract(
+        state,
+        node_id="l3_safe_validation",
+        parsed=parsed,
+        envelope={
+            "context_refs": {
+                "attack_channels": [
+                    {
+                        "channel_id": "obligation:sqli",
+                        "finding_id": "candidate:sqli-input",
+                        "category": "sqli",
+                        "proof_lane_id": "web.sqli",
+                    }
+                ]
+            }
+        },
+        task={},
+        structured_refs={
+            "l3_candidate_refs": ("candidate:sqli",),
+        },
+        evidence_ref_ids=("ev-1",),
+    )
+
+    assert state.status == "deferred"
+    assert state.blocker == "host_l3_proof_lane_mismatch"
+    assert state.failure_attribution["proof_lane_problems"] == [
+        {"channel": "obligation:sqli", "expected": "web.sqli", "observed": ""}
+    ]
+
+
+def test_judge_rejects_rows_without_the_queued_proof_lane() -> None:
+    problems = _judge_proof_lane_problems(
+        [
+            {
+                "channel_id": "obligation:sqli",
+                "proof_lane_id": "web.sqli",
+            }
+        ],
+        [
+            {
+                "channel_id": "obligation:sqli",
+                "class": "sqli",
+                "status": "needs_evidence",
+            }
+        ],
+    )
+
+    assert problems == (
+        {
+            "channel_id": "obligation:sqli",
+            "expected": "web.sqli",
+            "observed": "",
+        },
+    )
 
 
 def test_sole_work_order_is_bound_to_l3_candidate_rows() -> None:

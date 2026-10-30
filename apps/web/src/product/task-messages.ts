@@ -62,6 +62,8 @@ const TASK_NEXT_ACTION_KEYS: Record<string, string> = {
   emit_work_order_or_no_surface_for_every_core_class: "task.next.emitWorkOrderOrNoSurfaceForEveryCoreClass",
   emit_one_work_order_per_handed_off_channel: "task.next.emitOneWorkOrderPerHandedOffChannel",
   copy_hypothesis_contract_into_every_work_order: "task.next.copyHypothesisContractIntoEveryWorkOrder",
+  copy_proof_lane_id_into_every_candidate: "task.next.copyProofLaneIdIntoEveryCandidate",
+  copy_proof_lane_id_into_every_judgement: "task.next.copyProofLaneIdIntoEveryJudgement",
   eval_report_not_accepted: "task.next.evalReportNotAccepted",
   host_run_terminal_task_closed: "task.next.hostRunTerminalTaskClosed",
   engagement_settled_task_closed: "task.next.engagementSettledTaskClosed",

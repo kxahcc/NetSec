@@ -51,6 +51,7 @@ from .evidence_standard import render_evidence_skeleton
 from .class_vocabulary import class_alias, is_known_class
 from .context_planner import _required_tool_ids
 from .probe_spec_registry import normalize_probe_spec_lists, probe_spec_execution_mode
+from .proof_lanes import proof_lane_plan
 from .route_health import RouteHealthRegistry
 from .tool_capabilities import RESIDENT_TOOL_CAP
 
@@ -1559,6 +1560,7 @@ def _node_output_contract_node_variant(
                         "channel_id": "the channel judged (exact id from attack_channels / work orders)",
                         "claim_id": "alias for channel_id",
                         "class": "the vulnerability class judged (category / vulnerability_class also accepted)",
+                        "proof_lane_id": "copy the lane id from judgement_queue when present",
                         "status": "accepted|needs_evidence|refuted|inconclusive",
                         "evidence": "target-bound evidence ids that decide it (list, or one comma-separated string)",
                         "evidence_ref": "alias for evidence",
@@ -1586,6 +1588,7 @@ def _node_output_contract_node_variant(
                     {
                         "channel_id": "copy this exact id",
                         "category": "the class to judge",
+                        "proof_lane_id": "the class's proof lane, when present",
                         "endpoint": "target endpoint",
                         "parameter": "parameter or empty string",
                         "method": "HTTP method",
@@ -1598,6 +1601,7 @@ def _node_output_contract_node_variant(
                         "channel": "same channel id ('<id>|<class>' is accepted; the first segment is the id)",
                         "verdict": "confirmed|refuted|unresolved",
                         "class": "the class judged",
+                        "proof_lane_id": "copy from judgement_queue when present",
                         "evidence": "target-bound evidence ids",
                         "evidence_shape": "as above (required when you confirm)",
                         "sensitivity_basis": "as above (required for an exposure/access claim)",
@@ -1625,6 +1629,12 @@ def _node_output_contract_node_variant(
                 "a ruled-out counter-hypothesis is downgraded to needs_evidence -- the platform asks "
                 "again rather than accepting it."
             ),
+            "proof_lane_boundary": (
+                "When judgement_queue carries proof_lane_id, copy it verbatim into every "
+                "evidence_judgement and channel_verdict for that channel. Judge the row "
+                "against that lane's evidence shapes; a class/lane mismatch is a new claim, "
+                "not an acceptance of the queued one."
+            ),
             "count_boundary": (
                 "judgement_counts must count the evidence_judgements and channel_verdicts rows "
                 "in the same response; confirmed counts as accepted and unresolved counts as "
@@ -1640,7 +1650,7 @@ def _node_output_contract_node_variant(
                     ],
                     "judgement_queue_boundary": (
                         "For every judgement_queue row, emit one evidence_judgement. Copy channel_id "
-                        "verbatim as the claim identity, state the vulnerability class, choose "
+                        "and proof_lane_id verbatim as the claim identity, state the vulnerability class, choose "
                         "accepted/needs_evidence/refuted/inconclusive, and provide self_review. "
                         "Rows with an evidence_ref must cite one exact id; rows without evidence are "
                         "needs_evidence, never accepted. Use the same channel_id for every evidence "
@@ -1949,6 +1959,14 @@ def _node_output_contract_node_variant(
         }
     if node_id == "l3_safe_validation":
         l3_channels = _envelope_attack_channels(envelope)
+        l3_proof_lane_plan = [
+            {
+                "lane_id": row["lane_id"],
+                "classes": row["classes"],
+                "channel_ids": row["channel_ids"],
+            }
+            for row in proof_lane_plan(l3_channels)[:8]
+        ]
         task_metadata = task.get("metadata") if isinstance(task.get("metadata"), dict) else {}
         l3_input_evidence_refs = list(
             _strings(task_metadata.get("input_evidence_refs") or task.get("evidence_refs"))
@@ -1989,6 +2007,7 @@ def _node_output_contract_node_variant(
             "input_evidence_read_plan": l3_evidence_read_plan,
             "input_channel_ids": l3_channel_ids,
             "input_work_order_ids": l3_work_order_ids,
+            "proof_lane_plan": l3_proof_lane_plan,
             "evidence_binding_policy": L3_EVIDENCE_BINDING_POLICY,
             "accepted_shapes": {
                 "l3_candidate_refs": ["candidate:<stable-id>"],
@@ -1996,6 +2015,7 @@ def _node_output_contract_node_variant(
                     {
                         "id": "candidate:<stable-id>",
                         "work_order_ref": "copy one exact id from input_work_order_ids",
+                        "proof_lane_id": "copy proof_lane_id from the matching attack_channel; required when present",
                         "class": "sqli|command_injection|xss|path_traversal|file_upload|auth|csrf|access_control|other concrete class",
                         "endpoint": "exact URL",
                         "method": "GET|POST|...",
@@ -2068,6 +2088,14 @@ def _node_output_contract_node_variant(
             )
             if l3_channels
             else None,
+            "proof_lane_requirement": (
+                "Use proof_lane_plan to keep each class group on its own evidence contract. "
+                "Copy proof_lane_id from the matching attack_channel into every l3_candidate row, "
+                "and use that channel's required_evidence_shapes/proof_steps rather than one "
+                "generic request-pair standard for every class."
+            )
+            if l3_channels
+            else None,
             "session_reuse_requirement": (
                 "If credential_accepted_refs or an authenticated surface exists, do not call "
                 "web_login_form again. Use curl_http_probe, sqlmap_safe_probe, browser_verify, or "
@@ -2097,6 +2125,7 @@ def _node_output_contract_node_variant(
                     {
                         "id": "candidate:<stable-id>",
                         "work_order_ref": "<exact input work order id>",
+                        "proof_lane_id": "<copy from the matching attack_channel>",
                         "class": "<concrete vulnerability class>",
                         "endpoint": "<exact endpoint URL>",
                         "method": "<HTTP method>",
@@ -4817,6 +4846,69 @@ def _work_order_hypothesis_contract_problems(
         if channel_values and not channel_values.issubset(order_values):
             problems.append(field)
     return tuple(problems)
+
+
+def _l3_proof_lane_problems(
+    channels: Sequence[dict[str, Any]],
+    rows: Sequence[dict[str, Any]],
+) -> tuple[tuple[str, str, str], ...]:
+    """Rows whose proof_lane_id is missing or differs from their input channel."""
+
+    channels_by_id: dict[str, dict[str, Any]] = {}
+    for channel in channels:
+        for key in ("channel_id", "finding_id"):
+            value = str(channel.get(key) or "").strip()
+            if value:
+                channels_by_id[value] = channel
+    problems: list[tuple[str, str, str]] = []
+    for row in rows:
+        ref = str(
+            row.get("work_order_ref")
+            or row.get("channel_ref")
+            or row.get("channel_id")
+            or ""
+        ).strip()
+        channel = channels_by_id.get(ref)
+        if channel is None:
+            continue
+        expected = str(channel.get("proof_lane_id") or "").strip()
+        if not expected:
+            continue
+        observed = str(row.get("proof_lane_id") or "").strip()
+        if observed != expected:
+            problems.append((ref, expected, observed))
+    return tuple(problems)
+
+
+def _judge_proof_lane_problems(
+    judgement_queue: Sequence[dict[str, Any]],
+    rows: Sequence[dict[str, Any]],
+) -> tuple[dict[str, str], ...]:
+    expected_lanes = {
+        str(row.get("channel_id") or "").strip(): str(row.get("proof_lane_id") or "").strip()
+        for row in judgement_queue
+        if isinstance(row, dict)
+        and str(row.get("channel_id") or "").strip()
+        and str(row.get("proof_lane_id") or "").strip()
+    }
+    problems: list[dict[str, str]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        channel_id = judge_decision_channel_id(row)
+        expected = expected_lanes.get(channel_id, "")
+        if not expected:
+            continue
+        observed = str(row.get("proof_lane_id") or "").strip()
+        if observed != expected:
+            problems.append(
+                {
+                    "channel_id": channel_id,
+                    "expected": expected,
+                    "observed": observed,
+                }
+            )
+    return tuple(problems)
 def _local_worker_artifact_run_id(task: dict[str, Any]) -> str:
     raw = str(task.get("host_run_id") or task.get("task_id") or "agent-worker")
     worker_kind = str(task.get("worker_kind") or task.get("agent_role") or "agent-worker")
@@ -6626,6 +6718,34 @@ def _normalize_node_contract(
                     _dedupe_strings((*state.repair_actions, "emit_one_judgement_for_every_queue_row"))
                 )
                 state.blocker = state.blocker or "judge_judgement_queue_coverage_incomplete"
+            lane_problems = _judge_proof_lane_problems(
+                [
+                    row
+                    for row in (judgement_queue if isinstance(judgement_queue, list) else ())
+                    if isinstance(row, dict)
+                ],
+                judge_rows,
+            )
+            if lane_problems:
+                state.status = "deferred"
+                state.summary = _localized(
+                    envelope,
+                    "Host Evidence Judge 的判定行没有带回待判通道的 proof_lane_id。",
+                    "Host Evidence Judge rows did not carry the queued channel's proof_lane_id.",
+                )
+                state.next_action = "copy_proof_lane_id_into_every_judgement"
+                state.failure_attribution = {
+                    **state.failure_attribution,
+                    "category": "structured_output_invalid",
+                    "blockers": _dedupe_strings(
+                        (*_strings(state.failure_attribution.get("blockers")), "judge_proof_lane_mismatch")
+                    ),
+                    "proof_lane_problems": lane_problems[:12],
+                }
+                state.repair_actions = list(
+                    _dedupe_strings((*state.repair_actions, "copy_proof_lane_id_into_every_judgement"))
+                )
+                state.blocker = state.blocker or "judge_proof_lane_mismatch"
             # a row that names its channel/evidence but leaves the class empty is
             # a *recoverable* contract gap.  r21's judge wrote accepted rows with no
             # class and the only consequence was that the row was not promoted --
@@ -6800,6 +6920,37 @@ def _normalize_node_contract(
         }
         state.repair_actions = list(_dedupe_strings((*state.repair_actions, "bind_l3_candidate_to_evidence_ref")))
         state.blocker = state.blocker or "host_l3_candidate_without_evidence_ref"
+
+    if node_id == "l3_safe_validation" and state.status == "completed":
+        lane_problems = _l3_proof_lane_problems(
+            _envelope_attack_channels(envelope),
+            _dict_tuple(parsed.get("l3_candidates")),
+        )
+        if lane_problems:
+            state.status = "deferred"
+            state.summary = _localized(
+                envelope,
+                "Host L3 候选行没有带回输入通道的 proof_lane_id。",
+                "Host L3 candidate rows did not carry the input channel's proof_lane_id.",
+            )
+            state.next_action = "copy_proof_lane_id_into_every_candidate"
+            state.failure_attribution = {
+                **state.failure_attribution,
+                "category": state.failure_attribution.get("category") or "structured_output_invalid",
+                "blockers": _dedupe_strings(
+                    (*_strings(state.failure_attribution.get("blockers")), "host_l3_proof_lane_mismatch")
+                ),
+                "proof_lane_problems": [
+                    {"channel": ref, "expected": expected, "observed": observed}
+                    for ref, expected, observed in lane_problems[:8]
+                ],
+            }
+            state.repair_actions = list(
+                _dedupe_strings(
+                    (*state.repair_actions, "copy_proof_lane_id_into_every_candidate")
+                )
+            )
+            state.blocker = state.blocker or "host_l3_proof_lane_mismatch"
 
     if node_id in {"web_existence_validation", "web_access_validation"} and state.status == "completed":
         if (

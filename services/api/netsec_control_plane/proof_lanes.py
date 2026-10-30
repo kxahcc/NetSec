@@ -1,0 +1,261 @@
+"""Class-scoped proof-lane contracts for Host validation.
+
+The class vocabulary says *what* must be proven.  This module says *how* a
+proof for that class is shaped, in the evidence vocabulary the judge already
+accepts.  It deliberately contains no target knowledge and no fixed command:
+the model chooses the instrument and the request, while the platform keeps the
+class's evidence standard stable across tools and turns.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Iterable, Mapping
+
+from .class_vocabulary import class_alias, normalize_class_token
+
+
+@dataclass(frozen=True)
+class ProofLane:
+    lane_id: str
+    classes: tuple[str, ...]
+    candidate_tools: tuple[str, ...]
+    evidence_shapes: tuple[str, ...]
+    proof_steps: tuple[str, ...]
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "lane_id": self.lane_id,
+            "classes": list(self.classes),
+            "candidate_tools": list(self.candidate_tools),
+            "evidence_shapes": list(self.evidence_shapes),
+            "proof_steps": list(self.proof_steps),
+        }
+
+
+_LANES: tuple[ProofLane, ...] = (
+    ProofLane(
+        lane_id="web.sqli",
+        classes=("sqli",),
+        candidate_tools=("sqlmap_safe_probe", "curl_http_probe"),
+        evidence_shapes=("differential", "readback", "timing"),
+        proof_steps=(
+            "establish_baseline",
+            "send_bounded_probe",
+            "bind_response_delta",
+            "readback_effect",
+        ),
+    ),
+    ProofLane(
+        lane_id="web.xss",
+        classes=("xss",),
+        candidate_tools=("dalfox_xss_scan", "browser_verify", "curl_http_probe"),
+        evidence_shapes=("browser_execution", "differential", "response_bound"),
+        proof_steps=(
+            "establish_baseline",
+            "submit_marker_payload",
+            "verify_execution_or_reflection",
+        ),
+    ),
+    ProofLane(
+        lane_id="web.command_injection",
+        classes=("command_injection",),
+        candidate_tools=("curl_http_probe", "kali_bash_exec"),
+        evidence_shapes=("callback", "readback", "differential"),
+        proof_steps=(
+            "establish_baseline",
+            "submit_marker_command",
+            "readback_or_callback",
+            "bind_command_effect",
+        ),
+    ),
+    ProofLane(
+        lane_id="web.path_traversal",
+        classes=("path_traversal",),
+        candidate_tools=("curl_http_probe",),
+        evidence_shapes=("readback", "differential"),
+        proof_steps=(
+            "establish_baseline",
+            "request_known_file_or_traversal",
+            "readback_content",
+        ),
+    ),
+    ProofLane(
+        lane_id="web.file_upload",
+        classes=("file_upload",),
+        candidate_tools=("curl_http_probe", "browser_verify"),
+        evidence_shapes=("readback", "browser_execution", "response_bound"),
+        proof_steps=(
+            "upload_bounded_marker",
+            "access_uploaded_artifact",
+            "prove_content_or_execution",
+        ),
+    ),
+    ProofLane(
+        lane_id="web.auth",
+        classes=("auth", "default_credentials", "brute_force"),
+        candidate_tools=(
+            "web_login_form",
+            "hydra_configured_credential_check",
+            "hydra_wordlist_brute",
+        ),
+        evidence_shapes=("credential_accepted", "unauthenticated_reachable"),
+        proof_steps=(
+            "submit_bounded_credentials",
+            "record_session",
+            "verify_authenticated_surface",
+        ),
+    ),
+    ProofLane(
+        lane_id="web.access_control",
+        classes=("access_control", "idor", "bola", "bopla"),
+        candidate_tools=("curl_http_probe", "browser_verify"),
+        evidence_shapes=("cross_identity", "unauthenticated_reachable", "response_bound"),
+        proof_steps=(
+            "establish_identity_a",
+            "establish_identity_b_or_anonymous",
+            "compare_object_access",
+        ),
+    ),
+    ProofLane(
+        lane_id="web.csrf",
+        classes=("csrf",),
+        candidate_tools=(
+            "http_state_change_workflow",
+            "curl_http_probe",
+            "browser_verify",
+        ),
+        evidence_shapes=("state_change_readback", "response_bound"),
+        proof_steps=(
+            "capture_authorized_state",
+            "perform_bounded_state_change",
+            "readback_change_and_rollback",
+        ),
+    ),
+    ProofLane(
+        lane_id="web.ssrf",
+        classes=("ssrf",),
+        candidate_tools=("curl_http_probe", "interaction_start"),
+        evidence_shapes=("callback", "response_bound", "differential"),
+        proof_steps=(
+            "submit_callback_target",
+            "observe_target_side_fetch",
+            "bind_callback_to_request",
+        ),
+    ),
+    ProofLane(
+        lane_id="web.open_redirect",
+        classes=("open_redirect",),
+        candidate_tools=("curl_http_probe", "browser_verify"),
+        evidence_shapes=("response_bound",),
+        proof_steps=(
+            "submit_offsite_target",
+            "read_redirect_location",
+        ),
+    ),
+    ProofLane(
+        lane_id="web.ssti",
+        classes=("ssti",),
+        candidate_tools=("curl_http_probe", "kali_bash_exec"),
+        evidence_shapes=("readback", "differential"),
+        proof_steps=(
+            "submit_templated_expression",
+            "readback_evaluated_result",
+        ),
+    ),
+    ProofLane(
+        lane_id="web.xxe",
+        classes=("xxe",),
+        candidate_tools=("curl_http_probe", "interaction_start"),
+        evidence_shapes=("readback", "callback"),
+        proof_steps=(
+            "submit_external_entity",
+            "readback_or_callback",
+        ),
+    ),
+    ProofLane(
+        lane_id="web.info_exposure",
+        classes=("info_disclosure", "security_misconfiguration"),
+        candidate_tools=("curl_http_probe", "whatweb_fingerprint", "secret_scan_run"),
+        evidence_shapes=("readback", "response_bound"),
+        proof_steps=(
+            "read_exposed_bytes",
+            "explain_sensitivity",
+        ),
+    ),
+    ProofLane(
+        lane_id="host.known_cve",
+        classes=("known_cve",),
+        candidate_tools=("nuclei_safe_templates", "nuclei_fingerprint"),
+        evidence_shapes=("version_association", "readback", "response_bound"),
+        proof_steps=(
+            "bind_observed_version",
+            "match_safe_template_or_probe",
+            "verify_target_response",
+        ),
+    ),
+    ProofLane(
+        lane_id="host.subdomain_takeover",
+        classes=("subdomain_takeover",),
+        candidate_tools=("nuclei_safe_templates",),
+        evidence_shapes=("version_association", "readback"),
+        proof_steps=(
+            "bind_dangling_dns_evidence",
+            "verify_claimability",
+        ),
+    ),
+)
+
+_LANES_BY_CLASS: dict[str, ProofLane] = {
+    class_name: lane
+    for lane in _LANES
+    for class_name in lane.classes
+}
+
+_GENERIC_LANE = ProofLane(
+    lane_id="generic.validation",
+    classes=(),
+    candidate_tools=("curl_http_probe", "browser_verify", "nuclei_safe_templates"),
+    evidence_shapes=("response_bound", "differential", "readback"),
+    proof_steps=(
+        "establish_baseline",
+        "send_bounded_probe",
+        "bind_target_effect",
+    ),
+)
+
+
+def proof_lane_for_class(value: Any) -> ProofLane:
+    key = normalize_class_token(class_alias(value))
+    return _LANES_BY_CLASS.get(key, _GENERIC_LANE)
+
+
+def proof_lane_plan(
+    channels: Iterable[Mapping[str, Any]],
+    *,
+    channel_limit: int = 32,
+) -> tuple[dict[str, Any], ...]:
+    """Group channels by lane for one bounded L3 contract block."""
+
+    rows: dict[str, dict[str, Any]] = {}
+    for channel in list(channels)[:channel_limit]:
+        if not isinstance(channel, Mapping):
+            continue
+        category = str(channel.get("category") or "").strip()
+        lane = proof_lane_for_class(category)
+        row = rows.setdefault(
+            lane.lane_id,
+            {
+                "lane_id": lane.lane_id,
+                "classes": [],
+                "channel_ids": [],
+                "evidence_shapes": list(lane.evidence_shapes),
+                "proof_steps": list(lane.proof_steps),
+            },
+        )
+        if category and category not in row["classes"]:
+            row["classes"].append(category)
+        channel_id = str(channel.get("channel_id") or channel.get("finding_id") or "").strip()
+        if channel_id and channel_id not in row["channel_ids"]:
+            row["channel_ids"].append(channel_id)
+    return tuple(rows.values())
