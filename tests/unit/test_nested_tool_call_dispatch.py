@@ -129,3 +129,26 @@ def test_a_provider_safe_external_mcp_name_reaches_the_connector() -> None:
         path.endswith("/mcp-connectors/cve/tools/cve_by_product:call")
         for path, _ in client.posts
     )
+
+
+def test_a_direct_provider_safe_external_mcp_name_reaches_the_connector() -> None:
+    from agent.core.tool_call import provider_tool_function_name
+
+    client = _RecordingClient()
+    runtime = _runtime(client)
+    provider_name = provider_tool_function_name("external_mcp:cve:cve_by_product")
+
+    runtime.execute_model_tool_call(
+        {
+            "id": "call-direct-mcp",
+            "function": {
+                "name": provider_name,
+                "arguments": '{"keyword":"Apache HTTP Server","reason":"fingerprint CVE lookup"}',
+            },
+        }
+    )
+
+    assert any(
+        path.endswith("/mcp-connectors/cve/tools/cve_by_product:call")
+        for path, _ in client.posts
+    )

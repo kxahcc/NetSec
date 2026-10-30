@@ -27,6 +27,7 @@ from agent.core.prompt_guard import guard_tool_message
 from agent.core.redaction import redact_secrets
 from agent.core.run_state import ToolObservation
 from agent.core.tool_call import (
+    internal_tool_id_from_function_name,
     normalize_dynamic_tool_call_arguments,
     provider_tool_function_name,
     tool_call_arguments,
@@ -4588,7 +4589,15 @@ class _TaskToolRuntime(
         call_id = str(raw_call.get("id") or raw_call.get("call_id") or "")
         try:
             tool_id = tool_call_function_name(raw_call)
+            canonical_tool_id = internal_tool_id_from_function_name(tool_id)
             arguments = tool_call_arguments(raw_call)
+            if canonical_tool_id != tool_id:
+                tool_id = canonical_tool_id
+                raw_call = _rewrite_tool_call_arguments(
+                    raw_call,
+                    arguments,
+                    tool_id=tool_id,
+                )
         except Exception as exc:  # noqa: BLE001 - model argument errors become observations.
             tool_id = str((raw_call.get("function") or {}).get("name") or "invalid_tool_call")
             arguments = {}
