@@ -11,6 +11,7 @@ import threading
 import time
 import traceback
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
@@ -21455,6 +21456,144 @@ def _worker_report_payload(
     return report_payload
 
 
+def _worker_report_needs_host_graph_continuation(task: Any) -> bool:
+    metadata = task.metadata if isinstance(task.metadata, dict) else {}
+    if str(metadata.get("host_stage_node") or "").strip():
+        return True
+    return bool(metadata.get("host_stage_run_agent") and task.host_run_id)
+
+
+def _run_control_plane_host_graph_continuation(
+    *,
+    engagement_id: str,
+    run_id: str,
+    actor_id: str,
+    report_id: str,
+    runtime: Any,
+) -> None:
+    """Consume a completed Host worker report without the embedded daemon.
+
+    This is the projection-daemon execution path: the worker report boundary
+    owns the continuation trigger, while LangGraph and its checkpointer own
+    progression.  The loop is bounded exactly like the daemon path so a gate
+    resolution can materialize a successor without re-entering a node forever.
+    """
+
+    for _ in range(3):
+        response = _run_host_stage_framework(
+            engagement_id=engagement_id,
+            run_id=run_id,
+            request=HostStageRunRequest(
+                actor_id=actor_id,
+                max_nodes=2,
+                require_langgraph=True,
+                start_node="auto",
+                include_completed=False,
+                include_terminal_nodes=True,
+                approved_gate_ids=[],
+                reason=(
+                    "continue Host LangGraph from control-plane worker report "
+                    f"{report_id}"
+                ),
+            ),
+            runtime=runtime,
+        )
+        emit_control_plane_event(
+            runtime.active_store,
+            engagement_id,
+            event_type="agent_runtime.graph_continuation_completed",
+            actor=actor_id,
+            run_id=run_id,
+            mission_id=response.state.state.mission_id or None,
+            conversation_id=response.state.state.conversation_id or None,
+            graph_run_id=response.state.state.graph_run_id or None,
+            payload={
+                "schema_version": "netsec.agent_runtime_graph_continuation/1",
+                "report_id": report_id,
+                "status": response.status,
+                "executed_node_count": response.metrics.get("executed_node_count", 0),
+                "source": "worker_report",
+            },
+        )
+        if (
+            int(response.metrics.get("executed_node_count") or 0) <= 0
+            or response.status == "waiting_worker"
+        ):
+            break
+
+
+def _schedule_control_plane_graph_continuation(
+    *,
+    engagement_id: str,
+    task: Any,
+    actor_id: str,
+    report_id: str,
+    runtime: Any,
+) -> None:
+    if str(runtime.active_settings.agent_worker_execution_mode) != "projection":
+        return
+    if not _worker_report_needs_host_graph_continuation(task):
+        return
+    run_id = str(task.host_run_id or "")
+    if not run_id:
+        return
+    key = (engagement_id, run_id)
+    with runtime.graph_continuation_lock:
+        if key in runtime.graph_continuation_in_flight:
+            return
+        runtime.graph_continuation_in_flight.add(key)
+
+    emit_control_plane_event(
+        runtime.active_store,
+        engagement_id,
+        event_type="agent_runtime.graph_continuation_scheduled",
+        actor=actor_id,
+        run_id=run_id,
+        mission_id=task.mission_id or None,
+        conversation_id=task.conversation_id or None,
+        graph_run_id=task.graph_run_id or None,
+        payload={
+            "schema_version": "netsec.agent_runtime_graph_continuation/1",
+            "report_id": report_id,
+            "task_id": task.task_id,
+            "source": "worker_report",
+        },
+    )
+
+    def run_continuation() -> None:
+        try:
+            _run_control_plane_host_graph_continuation(
+                engagement_id=engagement_id,
+                run_id=run_id,
+                actor_id=actor_id,
+                report_id=report_id,
+                runtime=runtime,
+            )
+        except Exception as exc:  # noqa: BLE001 - continuation failure is audited.
+            logging.getLogger(__name__).exception(
+                "control-plane Host graph continuation failed"
+            )
+            emit_control_plane_event(
+                runtime.active_store,
+                engagement_id,
+                event_type="agent_runtime.graph_continuation_failed",
+                actor=actor_id,
+                run_id=run_id,
+                payload={
+                    "schema_version": "netsec.agent_runtime_graph_continuation/1",
+                    "report_id": report_id,
+                    "error_type": type(exc).__name__,
+                    "error": str(exc)[:1200],
+                    "source": "worker_report",
+                },
+            )
+        finally:
+            with runtime.graph_continuation_lock:
+                runtime.graph_continuation_in_flight.discard(key)
+
+    runtime.graph_continuation_executor.submit(run_continuation)
+
+
 def _apply_worker_report(
     engagement_id: str,
     task_id: str,
@@ -21795,6 +21934,13 @@ def _apply_worker_report(
             events.extend(advance_events)
         except ValueError:
             pass
+    _schedule_control_plane_graph_continuation(
+        engagement_id=engagement_id,
+        task=final_task,
+        actor_id=request.actor_id,
+        report_id=report_id,
+        runtime=runtime,
+    )
     return AgentRuntimeWorkerReportResponse(
         engagement_id=engagement_id,
         report_id=report_id,
@@ -22699,6 +22845,10 @@ def create_app(
             yield
         finally:
             runtime.knowledge_reindex_pending.set()
+            runtime.graph_continuation_executor.shutdown(
+                wait=False,
+                cancel_futures=True,
+            )
             if runtime.dns_interaction_server is not None:
                 runtime.dns_interaction_server.stop()
             if runtime.ldap_interaction_server is not None:
@@ -25052,6 +25202,12 @@ def create_app(
         setattr(app.state, key, value)
     ensure_default_notification_rules(active_notification_registry)
     _retention_state: dict[str, float] = {"last_run": 0.0}
+    graph_continuation_executor = ThreadPoolExecutor(
+        max_workers=1,
+        thread_name_prefix="netsec-control-plane-graph-continuation",
+    )
+    graph_continuation_in_flight: set[tuple[str, str]] = set()
+    graph_continuation_lock = threading.RLock()
 
     # Single runtime dependency object shared by the route/worker closures.
     # It collapses the ~20 active_* singletons plus the non-active create_app
@@ -25084,6 +25240,9 @@ def create_app(
     runtime._MODEL_STREAM_ENTRY_LIMIT = _MODEL_STREAM_ENTRY_LIMIT
     runtime._MODEL_STREAM_KEY_LIMIT = _MODEL_STREAM_KEY_LIMIT
     runtime.tool_gate_consume_lock = tool_gate_consume_lock
+    runtime.graph_continuation_executor = graph_continuation_executor
+    runtime.graph_continuation_in_flight = graph_continuation_in_flight
+    runtime.graph_continuation_lock = graph_continuation_lock
     runtime.report_engagement_agent_runtime_worker_result = report_engagement_agent_runtime_worker_result
     runtime.prepare_host_runs = prepare_host_runs
 

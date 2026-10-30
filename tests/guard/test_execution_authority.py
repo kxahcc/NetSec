@@ -124,3 +124,20 @@ def test_daemon_projection_mode_is_wired_from_server_settings() -> None:
         any(keyword.arg == "execution_mode" for keyword in call.keywords)
         for call in config_calls
     )
+
+
+def test_worker_report_owns_projection_graph_continuation() -> None:
+    app_path = CONTROL_PLANE_ROOT / "app.py"
+    tree = ast.parse(app_path.read_text(encoding="utf-8"), filename=str(app_path))
+    worker_report = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_apply_worker_report"
+    )
+    scheduled_calls = {
+        node.func.id
+        for node in ast.walk(worker_report)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+
+    assert "_schedule_control_plane_graph_continuation" in scheduled_calls
