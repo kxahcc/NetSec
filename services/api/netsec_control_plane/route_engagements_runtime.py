@@ -37,19 +37,14 @@ from .agent_runtime import (
     AgentRuntimeTaskUpdateRequest,
     AgentRuntimeWorkerReportRequest,
     AgentRuntimeWorkerReportResponse,
-    claimable_task_from_snapshot,
     engagement_is_settled,
     live_automatic_retry_for,
     task_from_retry_request,
-    task_with_heartbeat,
-    task_with_lease,
-    task_with_release,
     sweep_expired_task_leases,
 )
 from .agent_conversations import (
     AgentRuntimeSessionArchiveResponse,
 )
-from .agent_interrupts import signal_agent_task_interrupt
 from .http_exchanges import exchange_from_envelope
 from .host_scheduler import assert_host_run_accepts_new_tasks
 from .mission_identity import (
@@ -69,6 +64,7 @@ from .evidence_replay import (
     evidence_records_from_envelope,
 )
 from .engagement_lifecycle import engagement_cancelled
+from .execution_authority import TaskBoardExecutionAuthority
 from .event_emitter import emit_control_plane_event
 from .payload_generator import (
     auto_learn_payload_candidates,
@@ -384,6 +380,14 @@ def register_engagement_agent_runtime_routes(
                 "host_run_cancelled: worker writes are closed for this Host run"
             )
 
+    execution_authority = TaskBoardExecutionAuthority(
+        store=active_store,
+        snapshot_provider=current_engagement_agent_runtime,
+        claim_lock=_engagement_claim_lock,
+        record_claim_miss=_record_claim_miss,
+        claimed_task_with_coverage_guidance=_claimed_task_with_coverage_guidance,
+    )
+
     @app.get("/engagements/{engagement_id}/agent-runtime", response_model=AgentRuntimeSnapshot)
     def get_engagement_agent_runtime(
         engagement_id: str,
@@ -659,88 +663,7 @@ def register_engagement_agent_runtime_routes(
         engagement_id: str,
         request: AgentRuntimeTaskClaimRequest,
     ) -> AgentRuntimeTaskClaimResponse:
-        _require_engagement_not_cancelled(engagement_id)
-        with _engagement_claim_lock(engagement_id):
-            # The lease boundary must not trust a snapshot cached before a
-            # worker-pool pause/resume event.  A stale ``session=paused`` here
-            # leaves a ready run-agent unclaimed forever.
-            snapshot = current_engagement_agent_runtime(engagement_id, force_refresh=True)
-            terminal_host_run_ids = frozenset(
-                record.run_id
-                for record in active_store.list_host_runs(engagement_id)
-                if record.status.value in {"succeeded", "failed", "cancelled"}
-            )
-            task, skipped_task_ids, reason = claimable_task_from_snapshot(
-                snapshot,
-                request,
-                terminal_host_run_ids=terminal_host_run_ids,
-            )
-            if task is None:
-                _record_claim_miss(
-                    active_store,
-                    engagement_id,
-                    request=request,
-                    snapshot=snapshot,
-                    skipped_task_ids=skipped_task_ids,
-                    reason=reason,
-                )
-                return AgentRuntimeTaskClaimResponse(
-                    engagement_id=engagement_id,
-                    claimed=False,
-                    skipped_task_ids=skipped_task_ids,
-                    reason=reason,
-                    snapshot=snapshot,
-                )
-            leased_task = task_with_lease(
-                task,
-                AgentRuntimeTaskLeaseRequest(
-                    worker_id=request.worker_id or task.worker_kind,
-                    holder_id=request.holder_id,
-                    ttl_seconds=request.ttl_seconds,
-                    actor_id=request.actor_id,
-                    note=request.note,
-                ),
-            )
-            # The model's next move depends on what the run still owes: which input units
-            # nobody has judged and which classes have no claim.  That guidance is computed
-            # at claim time, not at task creation -- the units appear *after* the task exists
-            # (measured on the first full acceptance run: the task carried an empty ask and
-            # the model judged none of the 46 units).
-            leased_task = _claimed_task_with_coverage_guidance(
-                active_store, engagement_id, leased_task
-            )
-            event = emit_control_plane_event(active_store,
-                engagement_id,
-                event_type="agent_runtime.task_leased",
-                actor=request.actor_id,
-                run_id=leased_task.host_run_id,
-                payload={
-                    "task_id": task.task_id,
-                    "lease": leased_task.lease.model_dump(mode="json") if leased_task.lease else None,
-                    "worker_id": request.worker_id or task.worker_kind,
-                    "holder_id": request.holder_id,
-                    "note": request.note,
-                    "claim_next": True,
-                    "claim_criteria": {
-                        "agent_role": request.agent_role,
-                        "worker_kind": request.worker_kind,
-                        "execution_owner": request.execution_owner,
-                        "target_asset_ids": list(request.target_asset_ids),
-                        "host_run_id": request.host_run_id,
-                        "include_planned": request.include_planned,
-                        "include_waiting_user": request.include_waiting_user,
-                    },
-                },
-            )
-        return AgentRuntimeTaskClaimResponse(
-            engagement_id=engagement_id,
-            claimed=True,
-            task=leased_task,
-            event=event,
-            skipped_task_ids=skipped_task_ids,
-            reason=reason,
-            snapshot=current_engagement_agent_runtime(engagement_id),
-        )
+        return execution_authority.claim_next(engagement_id, request)
     @app.post(
         "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:update",
         response_model=AgentRuntimeMutationResponse,
@@ -805,34 +728,7 @@ def register_engagement_agent_runtime_routes(
         task_id: str,
         request: AgentRuntimeTaskLeaseRequest,
     ) -> AgentRuntimeMutationResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
-        if task is None:
-            raise ContractViolation(f"unknown agent runtime task {task_id}")
-        if task.status in {"completed", "failed", "cancelled"}:
-            raise ContractViolation("completed, failed, or cancelled tasks cannot be leased")
-        current_lease = task.lease
-        if current_lease is not None and current_lease.status == "active" and current_lease.expires_at > datetime.now(timezone.utc):
-            raise ContractViolation(f"task {task_id} already has an active lease")
-        leased_task = task_with_lease(task, request)
-        event = emit_control_plane_event(active_store,
-            engagement_id,
-            event_type="agent_runtime.task_leased",
-            actor=request.actor_id,
-            payload={
-                "task_id": task_id,
-                "lease": leased_task.lease.model_dump(mode="json") if leased_task.lease else None,
-                "worker_id": request.worker_id or task.worker_kind,
-                "holder_id": request.holder_id,
-                "note": request.note,
-            },
-        )
-        return AgentRuntimeMutationResponse(
-            engagement_id=engagement_id,
-            task=leased_task,
-            event=event,
-            snapshot=current_engagement_agent_runtime(engagement_id),
-        )
+        return execution_authority.lease(engagement_id, task_id, request)
     @app.post(
         "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:heartbeat",
         response_model=AgentRuntimeMutationResponse,
@@ -842,36 +738,7 @@ def register_engagement_agent_runtime_routes(
         task_id: str,
         request: AgentRuntimeTaskHeartbeatRequest,
     ) -> AgentRuntimeMutationResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
-        if task is None:
-            raise ContractViolation(f"unknown agent runtime task {task_id}")
-        _require_worker_task_writable(task)
-        if task.lease is None:
-            raise ContractViolation(f"task {task_id} has no active lease to heartbeat")
-        if request.lease_id and request.lease_id != task.lease.lease_id:
-            raise ContractViolation(f"task {task_id} lease id does not match")
-        if task.lease.status != "active":
-            raise ContractViolation(f"task {task_id} lease is not active")
-        if task.lease.expires_at <= datetime.now(timezone.utc):
-            raise ContractViolation(f"task {task_id} lease already expired")
-        updated_task = task_with_heartbeat(task, request)
-        event = emit_control_plane_event(active_store,
-            engagement_id,
-            event_type="agent_runtime.task_heartbeat",
-            actor=request.actor_id,
-            payload={
-                "task_id": task_id,
-                "lease": updated_task.lease.model_dump(mode="json") if updated_task.lease else None,
-                "message": request.message,
-            },
-        )
-        return AgentRuntimeMutationResponse(
-            engagement_id=engagement_id,
-            task=updated_task,
-            event=event,
-            snapshot=current_engagement_agent_runtime(engagement_id),
-        )
+        return execution_authority.heartbeat(engagement_id, task_id, request)
     @app.post(
         "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:release",
         response_model=AgentRuntimeMutationResponse,
@@ -881,31 +748,7 @@ def register_engagement_agent_runtime_routes(
         task_id: str,
         request: AgentRuntimeTaskReleaseRequest,
     ) -> AgentRuntimeMutationResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
-        if task is None:
-            raise ContractViolation(f"unknown agent runtime task {task_id}")
-        if task.lease is not None and request.lease_id and request.lease_id != task.lease.lease_id:
-            raise ContractViolation(f"task {task_id} lease id does not match")
-        released_task = task_with_release(task, request)
-        event = emit_control_plane_event(active_store,
-            engagement_id,
-            event_type="agent_runtime.task_released",
-            actor=request.actor_id,
-            payload={
-                "task_id": task_id,
-                "status": released_task.status,
-                "lease": released_task.lease.model_dump(mode="json") if released_task.lease else None,
-                "reason": request.reason,
-                "metadata": request.metadata,
-            },
-        )
-        return AgentRuntimeMutationResponse(
-            engagement_id=engagement_id,
-            task=released_task,
-            event=event,
-            snapshot=current_engagement_agent_runtime(engagement_id),
-        )
+        return execution_authority.release(engagement_id, task_id, request)
     @app.post(
         "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:cancel",
         response_model=AgentRuntimeMutationResponse,
@@ -915,75 +758,7 @@ def register_engagement_agent_runtime_routes(
         task_id: str,
         request: AgentRuntimeTaskCancelRequest,
     ) -> AgentRuntimeMutationResponse:
-        snapshot = current_engagement_agent_runtime(engagement_id)
-        task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
-        if task is None:
-            raise ContractViolation(f"unknown agent runtime task {task_id}")
-        if task.status in {"completed", "cancelled"}:
-            raise ContractViolation(f"task {task_id} is already terminal: {task.status}")
-        signal_agent_task_interrupt(
-            engagement_id,
-            task_id,
-            reason=request.reason or "operator cancelled runtime task",
-        )
-        cancelled_task = task_with_release(
-            task,
-            AgentRuntimeTaskReleaseRequest(
-                lease_id=task.lease.lease_id if task.lease else "",
-                status="cancelled",
-                actor_id=request.actor_id,
-                reason=request.reason,
-                metadata={
-                    **request.metadata,
-                    "cancelled_by_operator": True,
-                    "cancel_requested_at": datetime.now(timezone.utc).isoformat(),
-                },
-            ),
-        )
-        update_event = emit_control_plane_event(active_store,
-            engagement_id,
-            event_type="agent_runtime.task_updated",
-            actor=request.actor_id,
-            run_id=cancelled_task.host_run_id,
-            mission_id=cancelled_task.mission_id,
-            conversation_id=cancelled_task.conversation_id,
-            graph_run_id=cancelled_task.graph_run_id,
-            payload={
-                "task_id": task_id,
-                "update": {
-                    "status": "cancelled",
-                    "next_action": "task_cancelled",
-                    "blockers": ["task_cancelled"],
-                    "metadata": {
-                        **request.metadata,
-                        "cancelled_by_operator": True,
-                        "cancellation_reason": request.reason,
-                    },
-                },
-            },
-        )
-        emit_control_plane_event(active_store,
-            engagement_id,
-            event_type="agent_runtime.task_released",
-            actor=request.actor_id,
-            run_id=cancelled_task.host_run_id,
-            payload={
-                "task_id": task_id,
-                "status": cancelled_task.status,
-                "lease": cancelled_task.lease.model_dump(mode="json") if cancelled_task.lease else None,
-                "reason": request.reason,
-                "metadata": {
-                    **request.metadata,
-                    "cancelled_by_operator": True,
-                },
-            },
-        )
-        return AgentRuntimeMutationResponse(
-            engagement_id=engagement_id,
-            task=cancelled_task,
-            event=update_event,
-            snapshot=current_engagement_agent_runtime(engagement_id),
-        )
+        return execution_authority.cancel(engagement_id, task_id, request)
     @app.post(
         "/engagements/{engagement_id}/agent-runtime/tasks/{task_id}:retry",
         response_model=AgentRuntimeMutationResponse,

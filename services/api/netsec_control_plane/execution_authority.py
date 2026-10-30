@@ -1,0 +1,332 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from datetime import datetime, timezone
+from typing import Any
+
+from netsec_v2_contracts import ContractViolation
+
+from .agent_runtime import (
+    AgentRuntimeMutationResponse,
+    AgentRuntimeTask,
+    AgentRuntimeTaskCancelRequest,
+    AgentRuntimeTaskClaimRequest,
+    AgentRuntimeTaskClaimResponse,
+    AgentRuntimeTaskHeartbeatRequest,
+    AgentRuntimeTaskLeaseRequest,
+    AgentRuntimeTaskReleaseRequest,
+    claimable_task_from_snapshot,
+    task_with_heartbeat,
+    task_with_lease,
+    task_with_release,
+)
+from .agent_interrupts import signal_agent_task_interrupt
+from .engagement_lifecycle import engagement_cancelled
+from .event_emitter import emit_control_plane_event
+
+
+class TaskBoardExecutionAuthority:
+    """The current execution-authority adapter over the legacy task board.
+
+    HTTP routes must not sign, renew, release, or select leases themselves.
+    This adapter keeps the existing task-board behaviour in one place so P5 can
+    replace its internals with the LangGraph execution core without changing the
+    API contract.
+    """
+
+    def __init__(
+        self,
+        *,
+        store: Any,
+        snapshot_provider: Callable[..., Any],
+        claim_lock: Callable[[str], AbstractContextManager[Any]],
+        record_claim_miss: Callable[..., Any],
+        claimed_task_with_coverage_guidance: Callable[..., Any],
+    ) -> None:
+        self.store = store
+        self.snapshot_provider = snapshot_provider
+        self.claim_lock = claim_lock
+        self.record_claim_miss = record_claim_miss
+        self.claimed_task_with_coverage_guidance = claimed_task_with_coverage_guidance
+
+    def _snapshot(self, engagement_id: str, *, force_refresh: bool = False) -> Any:
+        if force_refresh:
+            return self.snapshot_provider(engagement_id, force_refresh=True)
+        return self.snapshot_provider(engagement_id)
+
+    def _task_by_id(self, engagement_id: str, task_id: str) -> AgentRuntimeTask:
+        snapshot = self._snapshot(engagement_id)
+        task = next((item for item in snapshot.tasks if item.task_id == task_id), None)
+        if task is None:
+            raise ContractViolation(f"unknown agent runtime task {task_id}")
+        return task
+
+    @staticmethod
+    def _require_writable(task: AgentRuntimeTask) -> None:
+        if task.status in {"completed", "failed", "cancelled"}:
+            raise ContractViolation(
+                f"task_{task.status}: worker writes are closed for this runtime task"
+            )
+
+    def claim_next(
+        self,
+        engagement_id: str,
+        request: AgentRuntimeTaskClaimRequest,
+    ) -> AgentRuntimeTaskClaimResponse:
+        if engagement_cancelled(self.store.list_events(engagement_id)):
+            raise ContractViolation(
+                "engagement_cancelled: this project is cancelled; restore it before "
+                "creating or claiming work"
+            )
+        with self.claim_lock(engagement_id):
+            snapshot = self._snapshot(engagement_id, force_refresh=True)
+            terminal_host_run_ids = frozenset(
+                record.run_id
+                for record in self.store.list_host_runs(engagement_id)
+                if record.status.value in {"succeeded", "failed", "cancelled"}
+            )
+            task, skipped_task_ids, reason = claimable_task_from_snapshot(
+                snapshot,
+                request,
+                terminal_host_run_ids=terminal_host_run_ids,
+            )
+            if task is None:
+                self.record_claim_miss(
+                    self.store,
+                    engagement_id,
+                    request=request,
+                    snapshot=snapshot,
+                    skipped_task_ids=skipped_task_ids,
+                    reason=reason,
+                )
+                return AgentRuntimeTaskClaimResponse(
+                    engagement_id=engagement_id,
+                    claimed=False,
+                    skipped_task_ids=skipped_task_ids,
+                    reason=reason,
+                    snapshot=snapshot,
+                )
+            leased_task = task_with_lease(
+                task,
+                AgentRuntimeTaskLeaseRequest(
+                    worker_id=request.worker_id or task.worker_kind,
+                    holder_id=request.holder_id,
+                    ttl_seconds=request.ttl_seconds,
+                    actor_id=request.actor_id,
+                    note=request.note,
+                ),
+            )
+            leased_task = self.claimed_task_with_coverage_guidance(
+                self.store, engagement_id, leased_task
+            )
+            event = emit_control_plane_event(
+                self.store,
+                engagement_id,
+                event_type="agent_runtime.task_leased",
+                actor=request.actor_id,
+                run_id=leased_task.host_run_id,
+                payload={
+                    "task_id": task.task_id,
+                    "lease": leased_task.lease.model_dump(mode="json") if leased_task.lease else None,
+                    "worker_id": request.worker_id or task.worker_kind,
+                    "holder_id": request.holder_id,
+                    "note": request.note,
+                    "claim_next": True,
+                    "claim_criteria": {
+                        "agent_role": request.agent_role,
+                        "worker_kind": request.worker_kind,
+                        "execution_owner": request.execution_owner,
+                        "target_asset_ids": list(request.target_asset_ids),
+                        "host_run_id": request.host_run_id,
+                        "include_planned": request.include_planned,
+                        "include_waiting_user": request.include_waiting_user,
+                    },
+                },
+            )
+        return AgentRuntimeTaskClaimResponse(
+            engagement_id=engagement_id,
+            claimed=True,
+            task=leased_task,
+            event=event,
+            skipped_task_ids=skipped_task_ids,
+            reason=reason,
+            snapshot=self._snapshot(engagement_id),
+        )
+
+    def lease(
+        self,
+        engagement_id: str,
+        task_id: str,
+        request: AgentRuntimeTaskLeaseRequest,
+    ) -> AgentRuntimeMutationResponse:
+        task = self._task_by_id(engagement_id, task_id)
+        if task.status in {"completed", "failed", "cancelled"}:
+            raise ContractViolation("completed, failed, or cancelled tasks cannot be leased")
+        current_lease = task.lease
+        if (
+            current_lease is not None
+            and current_lease.status == "active"
+            and current_lease.expires_at > datetime.now(timezone.utc)
+        ):
+            raise ContractViolation(f"task {task_id} already has an active lease")
+        leased_task = task_with_lease(task, request)
+        event = emit_control_plane_event(
+            self.store,
+            engagement_id,
+            event_type="agent_runtime.task_leased",
+            actor=request.actor_id,
+            payload={
+                "task_id": task_id,
+                "lease": leased_task.lease.model_dump(mode="json") if leased_task.lease else None,
+                "worker_id": request.worker_id or task.worker_kind,
+                "holder_id": request.holder_id,
+                "note": request.note,
+            },
+        )
+        return AgentRuntimeMutationResponse(
+            engagement_id=engagement_id,
+            task=leased_task,
+            event=event,
+            snapshot=self._snapshot(engagement_id),
+        )
+
+    def heartbeat(
+        self,
+        engagement_id: str,
+        task_id: str,
+        request: AgentRuntimeTaskHeartbeatRequest,
+    ) -> AgentRuntimeMutationResponse:
+        task = self._task_by_id(engagement_id, task_id)
+        self._require_writable(task)
+        if task.lease is None:
+            raise ContractViolation(f"task {task_id} has no active lease to heartbeat")
+        if request.lease_id and request.lease_id != task.lease.lease_id:
+            raise ContractViolation(f"task {task_id} lease id does not match")
+        if task.lease.status != "active":
+            raise ContractViolation(f"task {task_id} lease is not active")
+        if task.lease.expires_at <= datetime.now(timezone.utc):
+            raise ContractViolation(f"task {task_id} lease already expired")
+        updated_task = task_with_heartbeat(task, request)
+        event = emit_control_plane_event(
+            self.store,
+            engagement_id,
+            event_type="agent_runtime.task_heartbeat",
+            actor=request.actor_id,
+            payload={
+                "task_id": task_id,
+                "lease": updated_task.lease.model_dump(mode="json") if updated_task.lease else None,
+                "message": request.message,
+            },
+        )
+        return AgentRuntimeMutationResponse(
+            engagement_id=engagement_id,
+            task=updated_task,
+            event=event,
+            snapshot=self._snapshot(engagement_id),
+        )
+
+    def release(
+        self,
+        engagement_id: str,
+        task_id: str,
+        request: AgentRuntimeTaskReleaseRequest,
+    ) -> AgentRuntimeMutationResponse:
+        task = self._task_by_id(engagement_id, task_id)
+        if task.lease is not None and request.lease_id and request.lease_id != task.lease.lease_id:
+            raise ContractViolation(f"task {task_id} lease id does not match")
+        released_task = task_with_release(task, request)
+        event = emit_control_plane_event(
+            self.store,
+            engagement_id,
+            event_type="agent_runtime.task_released",
+            actor=request.actor_id,
+            payload={
+                "task_id": task_id,
+                "status": released_task.status,
+                "lease": released_task.lease.model_dump(mode="json") if released_task.lease else None,
+                "reason": request.reason,
+                "metadata": request.metadata,
+            },
+        )
+        return AgentRuntimeMutationResponse(
+            engagement_id=engagement_id,
+            task=released_task,
+            event=event,
+            snapshot=self._snapshot(engagement_id),
+        )
+
+    def cancel(
+        self,
+        engagement_id: str,
+        task_id: str,
+        request: AgentRuntimeTaskCancelRequest,
+    ) -> AgentRuntimeMutationResponse:
+        task = self._task_by_id(engagement_id, task_id)
+        if task.status in {"completed", "cancelled"}:
+            raise ContractViolation(f"task {task_id} is already terminal: {task.status}")
+        signal_agent_task_interrupt(
+            engagement_id,
+            task_id,
+            reason=request.reason or "operator cancelled runtime task",
+        )
+        cancelled_task = task_with_release(
+            task,
+            AgentRuntimeTaskReleaseRequest(
+                lease_id=task.lease.lease_id if task.lease else "",
+                status="cancelled",
+                actor_id=request.actor_id,
+                reason=request.reason,
+                metadata={
+                    **request.metadata,
+                    "cancelled_by_operator": True,
+                    "cancel_requested_at": datetime.now(timezone.utc).isoformat(),
+                },
+            ),
+        )
+        update_event = emit_control_plane_event(
+            self.store,
+            engagement_id,
+            event_type="agent_runtime.task_updated",
+            actor=request.actor_id,
+            run_id=cancelled_task.host_run_id,
+            mission_id=cancelled_task.mission_id,
+            conversation_id=cancelled_task.conversation_id,
+            graph_run_id=cancelled_task.graph_run_id,
+            payload={
+                "task_id": task_id,
+                "update": {
+                    "status": "cancelled",
+                    "next_action": "task_cancelled",
+                    "blockers": ["task_cancelled"],
+                    "metadata": {
+                        **request.metadata,
+                        "cancelled_by_operator": True,
+                        "cancellation_reason": request.reason,
+                    },
+                },
+            },
+        )
+        emit_control_plane_event(
+            self.store,
+            engagement_id,
+            event_type="agent_runtime.task_released",
+            actor=request.actor_id,
+            run_id=cancelled_task.host_run_id,
+            payload={
+                "task_id": task_id,
+                "status": cancelled_task.status,
+                "lease": cancelled_task.lease.model_dump(mode="json") if cancelled_task.lease else None,
+                "reason": request.reason,
+                "metadata": {
+                    **request.metadata,
+                    "cancelled_by_operator": True,
+                },
+            },
+        )
+        return AgentRuntimeMutationResponse(
+            engagement_id=engagement_id,
+            task=cancelled_task,
+            event=update_event,
+            snapshot=self._snapshot(engagement_id),
+        )
