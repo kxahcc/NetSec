@@ -25,7 +25,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
-from netsec_control_plane.agent_worker_runner import _run_stable_bootstrap_catalog  # noqa: E402
+from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+    _direct_tool_names,
+    _run_stable_bootstrap_catalog,
+)
 from netsec_control_plane.runner_helpers import _direct_model_tools  # noqa: E402
 from netsec_control_plane.runner_tool_mixins import _tool_index_row  # noqa: E402
 from netsec_control_plane.tool_capabilities import (  # noqa: E402
@@ -85,6 +88,32 @@ def test_the_resident_kit_defers_long_tail_knowledge_tools() -> None:
     assert "knowledge_graph_expand" in bootstrap_ids
     assert "knowledge_get_document_metadata" not in bootstrap_ids
     assert "knowledge_verify_citation" not in bootstrap_ids
+
+
+def test_stage1_priority_contract_tool_is_in_the_web_resident_payload() -> None:
+    """A mandatory Stage 1 action must be callable before it becomes mandatory."""
+
+    payload = set(_payload("web_asset_intelligence"))
+    pinned = _run_stable_bootstrap_catalog(
+        agent_role="web_asset_intelligence",
+        tools_path=_TOOLS_PATH,
+        mcp_servers_path=_MCP_PATH,
+    )
+    direct_names = set(
+        _direct_tool_names(
+            envelope={
+                "agent_role": "web_asset_intelligence",
+                "worker_kind": "web_surface",
+                "tool_catalog": pinned,
+                "node_phase": "asset_discovery",
+                "resident_tool_core": True,
+            },
+            cap=RESIDENT_TOOL_CAP,
+        )
+    )
+
+    assert "stage1_prioritisation" in payload
+    assert "stage1_prioritisation" in direct_names
 
 
 def test_the_payload_does_not_grow_back_into_the_catalogue() -> None:

@@ -259,6 +259,12 @@ _RESIDENT_CORE_IDS: dict[str, tuple[str, ...]] = {
         "katana_crawl",
         "whatweb_fingerprint",
         "tlsx_probe",
+        # Stage 1 may finish without emitting the report contract, but only after
+        # the model has recorded its own target priority. Keeping this in the
+        # resident set makes that required action callable from the first turn;
+        # discovering it after the run has already mapped the surface costs an
+        # impossible contract-repair turn.
+        "stage1_prioritisation",
         "skill_search",
         "skill_load",
     ),

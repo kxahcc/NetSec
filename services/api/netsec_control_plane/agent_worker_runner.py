@@ -1261,7 +1261,31 @@ def _assemble_claimed_task_messages_and_tools(
     holder_id: str,
     execution_id: str,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, str, dict[str, Any]]:
-    direct_tool_names = _direct_tool_names(envelope=envelope, registry=runtime.registry, cap=64)
+    # ``direct_tool_names`` is part of the model-visible envelope, so it must be
+    # derived from the same run-stable catalogue as the schemas actually sent.
+    # Deriving it from the node-scoped envelope made the prompt omit a tool that
+    # the contract still required (notably Stage 1 prioritisation).
+    tool_payload_envelope = envelope
+    if config.stable_tool_catalog or stable_tool_catalog_enabled():
+        pinned_catalog = _run_stable_bootstrap_catalog(
+            agent_role=str(task.get("agent_role") or "supervisor"),
+            tools_path=str(config.tools_path),
+            mcp_servers_path=str(
+                config.mcp_servers_path or "runtime/config/mcp-connectors.yaml"
+            ),
+        )
+        if pinned_catalog:
+            tool_payload_envelope = {
+                **envelope,
+                "tool_catalog": pinned_catalog,
+                "node_phase": "web_surface_assessment",
+                "resident_tool_core": True,
+            }
+    direct_tool_names = _direct_tool_names(
+        envelope=tool_payload_envelope,
+        registry=runtime.registry,
+        cap=64,
+    )
     test_identity_summaries = runtime.fetch_test_identity_summaries()
     channel_journal_summary = _fetch_channel_journal_summary(client, config.engagement_id)
     messages, dynamic_messages, prompt_trim = _initial_messages_parts_with_trim(
