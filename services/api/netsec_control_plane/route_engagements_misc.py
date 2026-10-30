@@ -40,6 +40,7 @@ from .attack_chains import (
 )
 from .engagements import EngagementCreateRequest
 from .engagement_lifecycle import CANCELLED_EVENT, RESTORED_EVENT
+from .event_emitter import emit_control_plane_event
 from .span_tree import build_span_tree, filter_span_tree
 from .mission_identity import (
     graph_thread_id_for,
@@ -273,7 +274,7 @@ def _run_passive_discovery_core(
     record = active_store.get_engagement(engagement_id)
     runner = None if request.profile.dry_run else LocalPassiveCommandRunner()
     discovery_run = PassiveDiscoveryWorker(runner=runner).run(record.scope_snapshot, profile=request.profile)
-    event = active_store.append_event(
+    event = emit_control_plane_event(active_store,
         engagement_id,
         event_type="passive_discovery.completed",
         actor=request.actor_id,
@@ -443,7 +444,7 @@ def register_engagement_misc_routes(
             # otherwise create a fresh ActionRequest for the new proposal.
             existing = None
         if existing is not None:
-            event = active_store.append_event(
+            event = emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="action_request.reused",
                 actor=request.actor_id,
@@ -550,7 +551,7 @@ def register_engagement_misc_routes(
             status=ActionRequestStatus.WAITING_USER,
             resume_payload=resume_payload,
         )
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="action_request.created",
             actor=request.actor_id,
@@ -1001,7 +1002,7 @@ def register_engagement_misc_routes(
                 tick_interval_seconds=10,
                 notes="Auto-enabled production worker pool at engagement creation.",
             )
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 record.engagement_id,
                 event_type="agent_runtime.worker_pool_configured",
                 actor="operator",
@@ -1071,7 +1072,7 @@ def register_engagement_misc_routes(
                         metadata={"engagement_deleted": True, "deleted_by": actor_id},
                     ),
                 )
-                active_store.append_event(
+                emit_control_plane_event(active_store,
                     engagement_id,
                     event_type="agent_runtime.task_released",
                     actor=actor_id,
@@ -1097,7 +1098,7 @@ def register_engagement_misc_routes(
                 _langgraph_checkpoint_uri(active_settings),
             )
         except Exception as exc:  # noqa: BLE001 - checkpoint purge is best-effort.
-            active_store.append_event(
+            emit_control_plane_event(active_store,
                 engagement_id,
                 event_type="engagement.checkpoint_purge_failed",
                 actor=actor_id,
@@ -1334,7 +1335,7 @@ def register_engagement_misc_routes(
             skill_registry=active_skill_registry,
             virtual_resource_loader=_global_virtual_resource_payload,
         )
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.resource_read",
             actor=request.actor_id,
@@ -1379,7 +1380,7 @@ def register_engagement_misc_routes(
             engagement_id=engagement_id,
         )
         active_subagent_consistency_store.record(report)
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="subagent_consistency.checked",
             actor=actor_id,
@@ -1434,7 +1435,7 @@ def register_engagement_misc_routes(
         active_store.get_engagement(engagement_id)
         target = request.artifact_uri or request.path
         matches = scan_artifact_path(target)
-        active_store.append_event(
+        emit_control_plane_event(active_store,
             engagement_id,
             event_type="secret_scan.ran",
             actor=request.actor_id,
@@ -1822,7 +1823,7 @@ def register_engagement_misc_routes(
     @app.post("/engagements/{engagement_id}/handoffs:preview", response_model=HandoffPreviewResponse)
     def preview_handoffs(engagement_id: str, request: HandoffPreviewRequest) -> HandoffPreviewResponse:
         built = _build_stage2_handoffs(active_store, engagement_id, request, model_config_store=active_model_config_store)
-        event = active_store.append_event(
+        event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="handoffs.previewed",
             actor=request.actor_id,

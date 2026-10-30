@@ -10,6 +10,7 @@ from netsec_v2_contracts import (
     ContractViolation,
 )
 from .agent_interrupts import signal_agent_task_interrupt
+from .event_emitter import emit_control_plane_event
 from .agent_runtime import (
     AgentRuntimeTaskCreateRequest,
     task_from_create_request,
@@ -188,7 +189,7 @@ def register_engagement_agent_graph_routes(
                 if parent_task is None:
                     raise ContractViolation(f"unknown parent agent {parent_id}")
                 parent_registration_events.append(
-                    active_store.append_event(
+                    emit_control_plane_event(active_store,
                         engagement_id,
                         event_type="agent_graph.registered",
                         actor=request.actor_id,
@@ -371,7 +372,7 @@ def register_engagement_agent_graph_routes(
                 },
             ),
         )
-        created_event = active_store.append_event(
+        created_event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_runtime.task_created",
             actor=request.actor_id,
@@ -385,7 +386,7 @@ def register_engagement_agent_graph_routes(
                 "source": "agent_spawn",
             },
         )
-        registered_event = active_store.append_event(
+        registered_event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_graph.registered",
             actor=request.actor_id,
@@ -457,7 +458,7 @@ def register_engagement_agent_graph_routes(
         if request.target_agent_id and request.target_agent_id != agent_id:
             raise ContractViolation("target_agent_id must match the endpoint agent_id")
         message_id = new_message_id()
-        delivered_event = active_store.append_event(
+        delivered_event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_graph.message_delivered",
             actor=request.actor_id,
@@ -530,7 +531,7 @@ def register_engagement_agent_graph_routes(
                 and message.consumed_at is None
             ):
                 events.append(
-                    active_store.append_event(
+                    emit_control_plane_event(active_store,
                         engagement_id,
                         event_type="agent_graph.message_consumed",
                         actor=request.actor_id,
@@ -584,7 +585,7 @@ def register_engagement_agent_graph_routes(
             wait_outcome = "message_arrived"
             for message in pending_messages:
                 events.append(
-                    active_store.append_event(
+                    emit_control_plane_event(active_store,
                         engagement_id,
                         event_type="agent_graph.message_consumed",
                         actor=request.actor_id,
@@ -613,7 +614,7 @@ def register_engagement_agent_graph_routes(
             wait_outcome = "waiting"
             if task is not None and task.status != "waiting_agent":
                 events.append(
-                    active_store.append_event(
+                    emit_control_plane_event(active_store,
                         engagement_id,
                         event_type="agent_runtime.task_updated",
                         actor=request.actor_id,
@@ -741,7 +742,7 @@ def register_engagement_agent_graph_routes(
                     },
                 )
         completion_message_id = new_message_id()
-        completion_event = active_store.append_event(
+        completion_event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_graph.completed",
             actor=request.actor_id,
@@ -843,7 +844,7 @@ def register_engagement_agent_graph_routes(
                     )
                     if parent_task is not None:
                         events.append(
-                            active_store.append_event(
+                            emit_control_plane_event(active_store,
                                 engagement_id,
                                 event_type="agent_runtime.task_updated",
                                 actor=request.actor_id,
@@ -869,7 +870,7 @@ def register_engagement_agent_graph_routes(
                         # Agent timeline and consistency checks can observe
                         # which child evidence the parent accepted/merged.
                         events.append(
-                            active_store.append_event(
+                            emit_control_plane_event(active_store,
                                 engagement_id,
                                 event_type="agent_graph.evidence_accepted",
                                 actor=request.actor_id,
@@ -922,7 +923,7 @@ def register_engagement_agent_graph_routes(
         agent = next((item for item in graph.agents if item.agent_id == agent_id), None)
         if agent is None:
             raise ContractViolation(f"unknown agent {agent_id}")
-        stop_event = active_store.append_event(
+        stop_event = emit_control_plane_event(active_store,
             engagement_id,
             event_type="agent_graph.stopped",
             actor=request.actor_id,
@@ -956,7 +957,7 @@ def register_engagement_agent_graph_routes(
             if task is None or task.status in {"completed", "cancelled"}:
                 continue
             events.append(
-                active_store.append_event(
+                emit_control_plane_event(active_store,
                     engagement_id,
                     event_type="agent_runtime.task_updated",
                     actor=request.actor_id,
