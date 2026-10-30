@@ -7173,6 +7173,62 @@ def _normalize_node_contract(
                 )
             )
             state.blocker = state.blocker or "authenticated_surface_refs_missing"
+        if node_id == "web_access_validation":
+            auth_channel_keys: set[str] = set()
+            for channel in _envelope_attack_channels(envelope):
+                category = str(channel.get("category") or "").strip().lower().replace("_", "-")
+                channel_type = str(channel.get("channel_type") or "").strip().lower()
+                if category not in {"auth", "authentication"} and channel_type != "login_form":
+                    continue
+                auth_channel_keys.update(
+                    str(channel.get(key) or "").strip()
+                    for key in ("channel_id", "finding_id")
+                    if str(channel.get(key) or "").strip()
+                )
+            unresolved_auth_verdicts = []
+            for verdict in _dict_tuple(parsed.get("channel_verdicts")):
+                verdict_keys = {
+                    str(verdict.get(key) or "").strip()
+                    for key in ("channel_id", "obligation_id", "channel_finding_id", "finding_id")
+                    if str(verdict.get(key) or "").strip()
+                }
+                if not auth_channel_keys.intersection(verdict_keys):
+                    continue
+                if str(verdict.get("verdict") or verdict.get("status") or "").strip().lower() in {
+                    "needs_evidence",
+                    "unresolved",
+                    "inconclusive",
+                }:
+                    unresolved_auth_verdicts.append(verdict)
+            if unresolved_auth_verdicts and not structured_refs.get("credential_accepted_refs"):
+                state.status = "deferred"
+                state.summary = _localized(
+                    envelope,
+                    "目标存在登录通道，但本节点没有建立或明确否定会话就尝试完成访问验证。",
+                    "The target has a login channel, but this node tried to finish access validation "
+                    "without establishing or explicitly refuting a session.",
+                )
+                state.next_action = "establish_or_refute_auth_session_before_access_completion"
+                state.failure_attribution = {
+                    **state.failure_attribution,
+                    "category": "structured_output_invalid",
+                    "blockers": _dedupe_strings(
+                        (
+                            *_strings(state.failure_attribution.get("blockers")),
+                            "web_auth_session_not_resolved",
+                        )
+                    ),
+                }
+                state.repair_actions = list(
+                    _dedupe_strings(
+                        (
+                            *state.repair_actions,
+                            "use_credential_candidate_query_then_web_login_form",
+                            "enumerate_authenticated_surface_before_access_completion",
+                        )
+                    )
+                )
+                state.blocker = state.blocker or "web_auth_session_not_resolved"
         verdicts = parsed.get("channel_verdicts")
         if not isinstance(verdicts, list):
             problems = (("channel_verdicts_missing", "channel_verdicts must be a list for every handed-off channel"),)

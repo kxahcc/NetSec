@@ -113,6 +113,50 @@ def test_existence_verdict_does_not_mint_access_proof() -> None:
     assert tuple(refs.get("web_access_refs", ())) == ()
 
 
+def test_access_node_cannot_complete_with_unresolved_auth_channel() -> None:
+    parsed = {
+        "status": "completed",
+        "summary": "The login form exists, but no session was established.",
+        "channel_verdicts": [
+            {
+                "obligation_id": "obligation:web:endpoint:http://target.test/login.php::::auth",
+                "verdict": "unresolved",
+                "reason": "The login form exists but no credential attempt was made.",
+                "evidence_ref": "ev-login-form",
+                "attempted_alternatives": ["GET /login.php"],
+                "repair_actions": ["establish a recorded browser session"],
+            }
+        ],
+    }
+
+    normalized = _normalize_final_agent_response(
+        parsed,
+        message={"role": "assistant", "content": "{}"},
+        envelope={
+            "node_id": "web_access_validation",
+            "response_language": "en-US",
+            "context_refs": {
+                "attack_channels": [
+                    {
+                        "channel_id": "obligation:web:endpoint:http://target.test/login.php::::auth",
+                        "finding_id": "candidate:login",
+                        "category": "auth",
+                        "channel_type": "login_form",
+                        "url": "http://target.test/login.php",
+                    }
+                ]
+            },
+        },
+        task={
+            "worker_kind": "host_pentest",
+            "metadata": {"host_stage_node": "web_access_validation"},
+        },
+    )
+
+    assert normalized["status"] == "deferred"
+    assert normalized["blocker"] == "web_auth_session_not_resolved"
+
+
 def test_credential_flag_inside_l3_candidate_routes_to_surface_enumeration() -> None:
     parsed = {
         "status": "completed",
