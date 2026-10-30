@@ -20,6 +20,8 @@ def test_aliases_resolve_to_one_stable_lane() -> None:
     assert proof_lane_for_class("sqli").lane_id == "web.sqli"
     assert proof_lane_for_class("file_inclusion").lane_id == "web.path_traversal"
     assert proof_lane_for_class("rce").lane_id == "web.command_injection"
+    assert proof_lane_for_class("exposed-config").lane_id == "web.info_exposure"
+    assert proof_lane_for_class("autoindex").lane_id == "web.info_exposure"
 
 
 def test_unknown_class_gets_generic_contract() -> None:

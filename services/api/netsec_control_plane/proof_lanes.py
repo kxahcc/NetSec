@@ -189,7 +189,13 @@ _LANES: tuple[ProofLane, ...] = (
     ),
     ProofLane(
         lane_id="web.info_exposure",
-        classes=("info_disclosure", "security_misconfiguration"),
+        classes=(
+            "info_disclosure",
+            "security_misconfiguration",
+            "exposed_config",
+            "autoindex",
+            "secret_leak",
+        ),
         candidate_tools=("curl_http_probe", "whatweb_fingerprint", "secret_scan_run"),
         evidence_shapes=("readback", "response_bound"),
         proof_steps=(
