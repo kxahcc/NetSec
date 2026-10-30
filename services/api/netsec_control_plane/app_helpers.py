@@ -8559,6 +8559,51 @@ def _host_stage_attack_channels(
     for channel in channels:
         channels_by_claim.setdefault(_candidate_claim_identity(channel), channel)
     channels = list(channels_by_claim.values())
+    asm_hypotheses = tuple(getattr(host_run.handoff, "asm_hypotheses", ()) or ())
+    if asm_hypotheses:
+        channels_by_finding_id = {
+            str(channel.get("finding_id") or ""): channel
+            for channel in channels
+            if str(channel.get("finding_id") or "").strip()
+        }
+        for hypothesis in asm_hypotheses:
+            provenance = getattr(hypothesis, "provenance", None)
+            provenance = provenance if isinstance(provenance, dict) else {}
+            source_finding_id = str(provenance.get("source_finding_id") or "").strip()
+            hypothesis_id = str(getattr(hypothesis, "hypothesis_id", "") or "").strip()
+            channel = channels_by_finding_id.get(source_finding_id)
+            if channel is None:
+                # A hypothesis without a concrete candidate channel is context
+                # for L2, not an executable proof lane.  Inventing a GET channel
+                # from its fallback binding turned admin/technology observations
+                # into Web work and pushed L3 into its large channel-contract
+                # branch even though no input surface existed.
+                continue
+            channel["hypothesis_id"] = hypothesis_id
+            channel["claim"] = str(getattr(hypothesis, "claim", "") or "")
+            channel["evidence_criteria"] = [
+                str(item)
+                for item in (getattr(hypothesis, "evidence_criteria", ()) or ())
+                if str(item).strip()
+            ]
+            channel["falsification_criteria"] = [
+                str(item)
+                for item in (getattr(hypothesis, "falsification_criteria", ()) or ())
+                if str(item).strip()
+            ]
+            channel["suggested_probes"] = [
+                str(item)
+                for item in (getattr(hypothesis, "suggested_probes", ()) or ())
+                if str(item).strip()
+            ]
+            channel["tools"] = [
+                str(item)
+                for item in (getattr(hypothesis, "tools", ()) or ())
+                if str(item).strip()
+            ]
+            channel["evidence_level"] = str(getattr(hypothesis, "evidence_level", "") or "")
+            channel["evidence_level_cap"] = str(getattr(hypothesis, "evidence_level_cap", "") or "")
+            channel["origin"] = str(getattr(hypothesis, "origin", "") or "")
     # De-duplicate by identity, not by URL: two work orders about the same URL
     # are *two* units when they name different input points, and collapsing them
     # by URL is how "which parameter is untested" stopped being answerable.
@@ -8609,6 +8654,15 @@ def _host_stage_attack_channels(
                 "param": str(order.get("param") or order.get("channel_param") or ""),
                 "method": str(order.get("method") or "GET"),
                 "validation_strategy": str(order.get("validation_strategy") or ""),
+                "hypothesis_id": str(order.get("hypothesis_id") or ""),
+                "evidence_level": str(order.get("evidence_level") or ""),
+                "evidence_level_cap": str(order.get("evidence_level_cap") or ""),
+                "evidence_criteria": list(
+                    _strings_from_any(order.get("evidence_criteria"))
+                ),
+                "falsification_criteria": list(
+                    _strings_from_any(order.get("falsification_criteria"))
+                ),
                 "source": "l2_work_order",
                 # Which instruments could decide this class.  Input, not a decision: the
                 # model still picks one and has to give a reason with the call.
@@ -9386,6 +9440,11 @@ def _service_refs_from_tool_result_envelopes(envelopes: tuple[ToolResultEnvelope
 
 def _host_stage_hypothesis_refs(host_run: HostRunRecord, events: tuple[AgentEvent, ...]) -> tuple[str, ...]:
     refs = [finding.finding_id for finding in host_run.handoff.hypotheses]
+    refs.extend(
+        str(getattr(hypothesis, "hypothesis_id", "") or "")
+        for hypothesis in (getattr(host_run.handoff, "asm_hypotheses", ()) or ())
+        if str(getattr(hypothesis, "hypothesis_id", "") or "").strip()
+    )
     refs.extend(_host_stage_refs_from_events(events, host_run.run_id, ("hypothesis_refs", "l2_refs")))
     return _dedupe_preserve_order(refs)
 

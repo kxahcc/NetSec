@@ -1912,7 +1912,15 @@ def _expected_outputs(node_id: str) -> tuple[AgentExecutionOutputContract, ...]:
     )
     mapping = {
         "web_attack_channel_review": (
-            AgentExecutionOutputContract(key="work_orders", refs_field="work_order_refs", description="One validation work order per handed-off channel: tool, mode, evidence standard.", required=True),
+            AgentExecutionOutputContract(
+                key="work_orders",
+                refs_field="work_order_refs",
+                description=(
+                    "One validation work order per handed-off channel: hypothesis id, "
+                    "evidence level/cap, evidence criteria, tool, mode, and evidence standard."
+                ),
+                required=True,
+            ),
         ),
         "web_existence_validation": (
             AgentExecutionOutputContract(key="web_existence_refs", refs_field="web_existence_refs", description="Per-channel existence proof: reachable URL/method, response delta, matched probe.", required=True, evidence_level="observation"),

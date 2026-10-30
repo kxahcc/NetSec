@@ -29,6 +29,13 @@ from netsec_control_plane.asm_depth import (
     select_asm_run_agent_tasks,
     ScopeShape,
 )
+from netsec_v2_contracts.models import (
+    EvidenceReference,
+    EvidenceStage,
+    EvidenceType,
+    Hypothesis,
+    TargetBinding,
+)
 
 
 class _Task:
@@ -320,6 +327,25 @@ def test_hypotheses_from_findings_validate_against_the_shared_contract() -> None
     first = hypotheses[0]
     assert first["suggested_probes"] == ["curl_http_probe"]
     assert first["target_binding"] == "https://example.test/admin"
+
+
+def test_hypotheses_from_findings_preserve_evidence_reference_objects() -> None:
+    evidence = EvidenceReference(
+        evidence_id="ev-asm-1",
+        stage=EvidenceStage.WEB_ASSET,
+        target_binding=TargetBinding(url="https://example.test/admin"),
+        artifact_uri="artifacts/asm/ev-1.txt",
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+
+    payload = hypotheses_from_findings(
+        [_Finding(evidence_refs=(evidence,))]
+    )[0]
+
+    assert payload["evidence_refs"][0]["evidence_id"] == "ev-asm-1"
+    Hypothesis.model_validate(
+        {key: value for key, value in payload.items() if key != "provenance"}
+    )
 
 
 def test_hypothesis_derivation_is_empty_for_no_findings() -> None:

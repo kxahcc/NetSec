@@ -696,7 +696,9 @@ def hypotheses_from_findings(
                 "evidence_level": "l3_fingerprinted",
                 "evidence_level_cap": ASM_EVIDENCE_LEVEL_CEILING,
                 "evidence_refs": [
-                    str(getattr(ref, "evidence_id", ref))
+                    ref.model_dump(mode="json")
+                    if hasattr(ref, "model_dump")
+                    else ref
                     for ref in (getattr(finding, "evidence_refs", ()) or ())
                 ],
                 "provenance": {

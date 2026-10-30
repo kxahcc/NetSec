@@ -1434,6 +1434,32 @@ def test_host_stage_evidence_selection_is_run_and_asset_scoped() -> None:
     assert "ev-other-asset-1" not in selected
 
 
+def test_host_stage_framework_state_consumes_asm_hypotheses() -> None:
+    store = InMemoryControlPlaneStore()
+    client = TestClient(create_app(store=store))
+    engagement_id = "eng-host-asm-hypothesis-1"
+    _asset_id, run_id = _prepare_host_stage_fixture(
+        client,
+        store,
+        engagement_id=engagement_id,
+    )
+
+    response = client.get(
+        f"/engagements/{engagement_id}/host-runs/{run_id}/agent-framework/state"
+    )
+
+    assert response.status_code == 200, response.text
+    state = response.json()["state"]
+    assert any(
+        str(ref).startswith("asm-hyp-finding-")
+        for ref in state["hypothesis_refs"]
+    )
+    assert not any(
+        str(item.get("hypothesis_id") or "").startswith("asm-hyp-finding-")
+        for item in state["attack_channels"]
+    )
+
+
 def _approve_host_runtime_start_gate(
     client: TestClient,
     *,

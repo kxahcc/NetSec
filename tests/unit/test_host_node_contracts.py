@@ -44,6 +44,155 @@ def test_l2_requires_authenticated_category_coverage() -> None:
     assert "CSRF" in str(contract["category_coverage_requirement"])
 
 
+def test_web_channel_review_carries_the_shared_hypothesis_contract() -> None:
+    contract = _node_output_contract_node_variant(
+        {},
+        "web_attack_channel_review",
+        {
+            "context_refs": {
+                "attack_channels": (
+                    {
+                        "channel_id": "channel:sqli",
+                        "category": "sqli",
+                        "hypothesis_id": "asm-hyp-sqli",
+                        "evidence_level": "l3_fingerprinted",
+                        "evidence_level_cap": "l4_hypothesis",
+                        "evidence_criteria": ("request-pair database delta",),
+                    },
+                ),
+            }
+        },
+        {},
+    )
+
+    shape = contract["accepted_shapes"]["work_orders"][0]
+    assert "hypothesis_id" in shape
+    assert "evidence_level" in shape
+    assert "evidence_level_cap" in shape
+    assert "evidence_criteria" in shape
+    assert "hypothesis_contract_requirement" in contract
+    assert "copy those fields into its work order verbatim" in contract[
+        "hypothesis_contract_requirement"
+    ]
+
+
+def test_web_channel_review_rejects_work_orders_that_drop_the_hypothesis_contract() -> None:
+    state = _FinalResponseState(
+        status="completed",
+        summary="",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    channel = {
+        "finding_id": "candidate:sqli",
+        "channel_id": "channel:sqli",
+        "category": "sqli",
+        "url": "http://target.test/search?q=1",
+        "method": "GET",
+        "param": "q",
+        "hypothesis_id": "asm-hyp-sqli",
+        "evidence_level": "l3_fingerprinted",
+        "evidence_level_cap": "l4_hypothesis",
+        "evidence_criteria": ("database-specific response delta",),
+        "falsification_criteria": ("identical request-pair responses",),
+    }
+    parsed = {
+        "work_orders": [
+            {
+                "id": "channel:sqli",
+                "channel_id": "channel:sqli",
+                "channel_finding_id": "candidate:sqli",
+                "category": "sqli",
+                "channel_url": "http://target.test/search?q=1",
+                "validation_strategy": "request pair",
+                "evidence_level": "l3_fingerprinted",
+                "evidence_level_cap": "l4_hypothesis",
+                "evidence_criteria": ["database-specific response delta"],
+            }
+        ]
+    }
+
+    _normalize_node_contract(
+        state,
+        node_id="web_attack_channel_review",
+        parsed=parsed,
+        envelope={"context_refs": {"attack_channels": [channel]}},
+        task={},
+        structured_refs={"work_order_refs": ("channel:sqli",)},
+        evidence_ref_ids=(),
+    )
+
+    assert state.status == "deferred"
+    assert state.blocker == "web_review_hypothesis_contract_mismatch"
+    problems = state.failure_attribution["hypothesis_contract_problems"]
+    assert problems == [
+        {
+            "channel": "channel:sqli",
+            "missing": ["hypothesis_id", "falsification_criteria"],
+        }
+    ]
+
+
+def test_web_channel_review_accepts_a_verbatim_hypothesis_contract() -> None:
+    state = _FinalResponseState(
+        status="completed",
+        summary="",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    channel = {
+        "finding_id": "candidate:sqli",
+        "channel_id": "channel:sqli",
+        "category": "sqli",
+        "url": "http://target.test/search?q=1",
+        "method": "GET",
+        "param": "q",
+        "hypothesis_id": "asm-hyp-sqli",
+        "evidence_level": "l3_fingerprinted",
+        "evidence_level_cap": "l4_hypothesis",
+        "evidence_criteria": ("database-specific response delta",),
+        "falsification_criteria": ("identical request-pair responses",),
+    }
+    parsed = {
+        "work_orders": [
+            {
+                "id": "channel:sqli",
+                "channel_id": "channel:sqli",
+                "channel_finding_id": "candidate:sqli",
+                "category": "sqli",
+                "channel_url": "http://target.test/search?q=1",
+                "validation_strategy": "request pair",
+                "hypothesis_id": "asm-hyp-sqli",
+                "evidence_level": "l3_fingerprinted",
+                "evidence_level_cap": "l4_hypothesis",
+                "evidence_criteria": ["database-specific response delta"],
+                "falsification_criteria": ["identical request-pair responses"],
+            }
+        ]
+    }
+
+    _normalize_node_contract(
+        state,
+        node_id="web_attack_channel_review",
+        parsed=parsed,
+        envelope={"context_refs": {"attack_channels": [channel]}},
+        task={},
+        structured_refs={"work_order_refs": ("channel:sqli",)},
+        evidence_ref_ids=(),
+    )
+
+    assert state.status == "completed"
+    assert state.blocker == ""
+
+
 def test_l2_web_surface_requires_structured_class_work_orders() -> None:
     state = _FinalResponseState(
         status="completed",

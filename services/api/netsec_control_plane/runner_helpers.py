@@ -1774,11 +1774,22 @@ def _node_output_contract_node_variant(
                         "channel_finding_id": "candidate:<id> from attack_channels",
                         "channel_url": "exact URL from attack_channels",
                         "channel_type": "surface kind that carries it, e.g. query_param|form|upload|header|cookie|path",
+                        "hypothesis_id": "copy from attack_channels when present; empty when the channel has no shared hypothesis",
+                        "evidence_level": "copy from attack_channels when present",
+                        "evidence_level_cap": "copy from attack_channels when present",
+                        "evidence_criteria": ["copy from attack_channels when present"],
                         "validation_strategy": "tool/mode + exact request shape",
                         "evidence_standard": "what proves or refutes this channel",
                     }
                 ],
             },
+            "hypothesis_contract_requirement": (
+                "When an attack_channel carries the shared Hypothesis contract "
+                "(hypothesis_id, evidence_level, evidence_level_cap, evidence_criteria, "
+                "falsification_criteria), copy those fields into its work order verbatim. "
+                "Do not restate them as a different class, evidence level, or proof standard; "
+                "the Host proof lane routes and judges against the contract that Stage 1 handed off."
+            ),
             "work_order_category_requirement": (
                 "Every work order MUST declare `category` as a vulnerability class (the ledger vocabulary). "
                 "`channel_type` is the surface kind, never the class. If you cannot name the class from the "
@@ -4772,6 +4783,40 @@ def _uncovered_attack_channels(
             continue
         uncovered.append(channel)
     return tuple(uncovered)
+
+
+def _work_order_hypothesis_contract_problems(
+    channel: dict[str, Any],
+    order: dict[str, Any],
+) -> tuple[str, ...]:
+    """Fields a work order dropped from the channel's shared Hypothesis contract."""
+
+    problems: list[str] = []
+    channel_hypothesis_id = str(channel.get("hypothesis_id") or "").strip()
+    order_hypothesis_id = str(order.get("hypothesis_id") or "").strip()
+    if channel_hypothesis_id and order_hypothesis_id != channel_hypothesis_id:
+        problems.append("hypothesis_id")
+
+    for field in ("evidence_level", "evidence_level_cap"):
+        channel_value = str(channel.get(field) or "").strip()
+        order_value = str(order.get(field) or "").strip()
+        if channel_value and order_value != channel_value:
+            problems.append(field)
+
+    for field in ("evidence_criteria", "falsification_criteria"):
+        channel_values = {
+            str(item).strip()
+            for item in _strings(channel.get(field))
+            if str(item).strip()
+        }
+        order_values = {
+            str(item).strip()
+            for item in _strings(order.get(field))
+            if str(item).strip()
+        }
+        if channel_values and not channel_values.issubset(order_values):
+            problems.append(field)
+    return tuple(problems)
 def _local_worker_artifact_run_id(task: dict[str, Any]) -> str:
     raw = str(task.get("host_run_id") or task.get("task_id") or "agent-worker")
     worker_kind = str(task.get("worker_kind") or task.get("agent_role") or "agent-worker")
@@ -6222,6 +6267,87 @@ def _normalize_node_contract(
         envelope_scope_refs.get("objectives")
         or envelope_scope_refs.get("objective")
     )
+    if node_id == "web_attack_channel_review" and state.status == "completed":
+        channels = _envelope_attack_channels(envelope)
+        work_orders = list(parsed.get("work_orders")) if isinstance(parsed.get("work_orders"), list) else []
+        missing_channels = _uncovered_attack_channels(
+            tuple(channel for channel in channels if isinstance(channel, dict)),
+            [order for order in work_orders if isinstance(order, dict)],
+        )
+        contract_problems: dict[str, tuple[str, ...]] = {}
+        if not missing_channels:
+            for channel in channels:
+                if not isinstance(channel, dict) or not str(channel.get("hypothesis_id") or "").strip():
+                    continue
+                finding_id = str(channel.get("finding_id") or "").strip()
+                channel_id = str(channel.get("channel_id") or "").strip()
+                order = next(
+                    (
+                        item
+                        for item in work_orders
+                        if isinstance(item, dict)
+                        and (
+                            (finding_id and str(item.get("channel_finding_id") or "").strip() == finding_id)
+                            or (channel_id and str(item.get("channel_id") or "").strip() == channel_id)
+                        )
+                    ),
+                    None,
+                )
+                if order is None:
+                    continue
+                problems = _work_order_hypothesis_contract_problems(channel, order)
+                if problems:
+                    contract_problems[channel_id or finding_id or str(channel.get("url") or "?")] = problems
+        if missing_channels or contract_problems:
+            state.status = "deferred"
+            if missing_channels:
+                state.summary = _localized(
+                    envelope,
+                    "Host Web 通道审查没有为每个交接通道生成 work order。",
+                    "Host Web channel review did not emit one work order per handed-off channel.",
+                )
+                state.next_action = "emit_one_work_order_per_handed_off_channel"
+                state.blocker = state.blocker or "web_review_channels_uncovered"
+                state.failure_attribution = {
+                    **state.failure_attribution,
+                    "category": "structured_output_invalid",
+                    "blockers": _dedupe_strings(
+                        (*_strings(state.failure_attribution.get("blockers")), "web_review_channels_uncovered")
+                    ),
+                    "missing_channels": [
+                        {
+                            key: channel.get(key)
+                            for key in ("finding_id", "channel_id", "category", "url", "method", "param")
+                            if channel.get(key)
+                        }
+                        for channel in missing_channels[:10]
+                    ],
+                }
+                state.repair_actions = list(
+                    _dedupe_strings((*state.repair_actions, "emit_one_work_order_per_handed_off_channel"))
+                )
+            else:
+                state.summary = _localized(
+                    envelope,
+                    "Host Web 通道审查的 work order 丢失了共享 Hypothesis 合同字段。",
+                    "Host Web channel review work orders dropped shared Hypothesis contract fields.",
+                )
+                state.next_action = "copy_hypothesis_contract_into_every_work_order"
+                state.blocker = state.blocker or "web_review_hypothesis_contract_mismatch"
+                state.failure_attribution = {
+                    **state.failure_attribution,
+                    "category": "structured_output_invalid",
+                    "blockers": _dedupe_strings(
+                        (*_strings(state.failure_attribution.get("blockers")), "web_review_hypothesis_contract_mismatch")
+                    ),
+                    "hypothesis_contract_problems": [
+                        {"channel": key, "missing": list(fields)}
+                        for key, fields in contract_problems.items()
+                    ],
+                }
+                state.repair_actions = list(
+                    _dedupe_strings((*state.repair_actions, "copy_hypothesis_contract_into_work_order"))
+                )
     if node_id == "l2_hypothesis_generation" and state.status == "completed":
         hypotheses = _dict_tuple(parsed.get("hypotheses"))
         work_orders = _dict_tuple(
