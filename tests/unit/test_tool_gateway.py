@@ -56,6 +56,10 @@ def test_registry_required_fields_match_handler_contracts() -> None:
     schema = REGISTRY.parameters_schema("stage1_prioritisation")
 
     assert schema["required"] == ["reason", "items"]
+    items = schema["properties"]["items"]
+    assert items["type"] == "array"
+    assert "required" not in items
+    assert items["items"]["required"] == ["unit", "priority", "reason", "evidence_refs"]
 
 
 def test_gateway_argument_validation_names_missing_unknown_and_type_errors() -> None:

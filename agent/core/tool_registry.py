@@ -278,6 +278,12 @@ class ToolRegistry:
 
         for tool in self._tools.values():
             schema = _parameters_schema(tool)
+            invalid_required_paths = _invalid_required_paths(schema)
+            if invalid_required_paths:
+                raise ValueError(
+                    f"Tool {tool.id!r} has invalid JSON Schema required fields at: "
+                    f"{invalid_required_paths}"
+                )
             required = schema.get("required") or []
             if len(required) != len(set(required)):
                 duplicates = sorted({name for name in required if required.count(name) > 1})
@@ -490,9 +496,36 @@ def _parameters_schema(tool: ToolSpec) -> dict[str, Any]:
     }
 
 
+def _invalid_required_paths(value: Any, *, path: str = "$") -> list[str]:
+    """Find registry shorthand that leaked into provider-facing JSON Schema."""
+
+    invalid: list[str] = []
+    if isinstance(value, dict):
+        if "required" in value:
+            required = value["required"]
+            if not (
+                isinstance(required, list)
+                and all(isinstance(item, str) and item for item in required)
+            ):
+                invalid.append(f"{path}.required")
+        for key, child in value.items():
+            invalid.extend(_invalid_required_paths(child, path=f"{path}.{key}"))
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            invalid.extend(_invalid_required_paths(child, path=f"{path}[{index}]"))
+    return invalid
+
+
 def _argument_schema(name: str, spec: Any) -> dict[str, Any]:
     if isinstance(spec, dict):
         schema = dict(spec)
+        # ``required: true`` is registry shorthand consumed by
+        # ``_is_required_field``. It is not valid JSON Schema at a property
+        # definition and strict providers reject the entire request. Nested
+        # object schemas use the standard ``required: [field, ...]`` form,
+        # which must remain intact.
+        if isinstance(schema.get("required"), bool):
+            schema.pop("required")
         schema.setdefault("description", ARGUMENT_DESCRIPTIONS.get(name, f"Argument {name} for this adapter."))
         return schema
 
