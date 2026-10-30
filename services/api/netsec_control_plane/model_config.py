@@ -1253,7 +1253,12 @@ def default_role_profile(role: ModelAgentRole | str) -> ModelRoleProfileDocument
         "host_pentest": {
             "temperature": 0.1,
             "max_context_tokens": 131072,
-            "max_output_tokens": 6144,
+            # Web verdict/judge contracts contain one structured row per
+            # channel and consume hidden reasoning tokens before the final JSON.
+            # Recorded Host runs exhausted a 6144-token cap four times before
+            # emitting any verdict; 12288 leaves room for the contract without
+            # changing the model's context window.
+            "max_output_tokens": 12288,
             "per_run_token_budget": 1500000,
             "max_tool_calls": 256,
             "notes": "Consumes V2 handoff and drives the unified Host proof-loop, Command Primitive, L4/L5 gates, Evidence Judge feedback, and recovery.",

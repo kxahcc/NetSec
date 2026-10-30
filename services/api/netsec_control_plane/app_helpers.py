@@ -294,9 +294,8 @@ from .channel_journal import (
     ChannelAttempt,
     ChannelJournalStore,
 )
-from .class_vocabulary import is_vulnerability_class, normalize_class_token
+from .class_vocabulary import class_alias, is_vulnerability_class, normalize_class_token
 from .claim_registry import (
-    UNCLASSIFIED,
     judge_decision_channel_id,
     judge_decision_class,
     judge_decision_missing,
@@ -8472,6 +8471,22 @@ def _host_stage_work_orders_from_events(events: tuple[AgentEvent, ...]) -> tuple
             orders.append(order)
     return tuple(orders)
 
+
+def _work_order_channel_class(order: Mapping[str, Any]) -> str:
+    """Use the class the work order declared, not its free-form category label."""
+
+    declared = order.get("class") or order.get("claim_class")
+    if declared:
+        return class_alias(declared)
+    category = normalize_class_token(
+        order.get("category") or order.get("vulnerability_class") or ""
+    )
+    if category:
+        return class_alias(category)
+    declared_type = normalize_class_token(order.get("channel_type") or "")
+    return declared_type if is_vulnerability_class(declared_type) else "unclassified"
+
+
 def _channel_identity(
     *,
     url: str,
@@ -8523,6 +8538,7 @@ _PROOF_LANE_CONTEXT_ONLY_CATEGORIES = frozenset({
     "login_interface",
     "admin_interface",
     "api_endpoint",
+    "other",
 })
 
 
@@ -8655,17 +8671,12 @@ def _host_stage_attack_channels(
     for order in _host_stage_work_orders_from_events(events):
         url = str(order.get("channel_url") or order.get("url") or "").strip()
         strategy = str(order.get("validation_strategy") or "").strip().lower()
-        # The class is what the work order *declares*.  It used to be read out
-        # of the validation-strategy prose ("sqlmap" in the strategy -> class
-        # `sqli`), which is the same name-decides-class defect that let an index
-        # page's folder name close a blind-SQLi channel: a strategy sentence
-        # mentioning sqlmap is not a claim that this channel *is* SQLi.
-        category = normalize_class_token(
-            order.get("category") or order.get("vulnerability_class") or ""
-        )
-        if not category:
-            declared_type = normalize_class_token(order.get("channel_type") or "")
-            category = declared_type if is_vulnerability_class(declared_type) else UNCLASSIFIED
+        # The class is what the work order *declares*.  ``category`` is a
+        # presentation/coverage label and can legitimately remain
+        # ``unclassified`` for an interface.  Reading it before ``class``
+        # turned an L2 ``class=authentication`` work order into a generic
+        # validation lane, so the auth proof never reached web_login_form.
+        category = _work_order_channel_class(order)
         if _is_proof_lane_context_only(category):
             continue
         if not url and not strategy:
@@ -9176,6 +9187,13 @@ def _l3_ref_to_attack_channel(ref_id: str, observed_paths: list[str]) -> dict[st
     classified = _observed_path_module("/" + token + "/")
     category, module_hint = classified if classified else ("other", "")
     url = _observed_url_for_module(module_hint, observed_paths) if module_hint else ""
+    # A candidate ref without an exact endpoint is not a testable channel.  It
+    # used to enter the proof lanes as ``category=other`` with url="", creating
+    # duplicate, unaddressable obligations after L3 had already validated the
+    # real Stage-1 channels.  The observed-surface projection remains the
+    # canonical place where a URL-only discovery becomes a channel.
+    if not url:
+        return None
     return {
         "finding_id": name,
         # The same identity rule as every other channel, so this L3 ref and the

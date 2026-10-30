@@ -32,6 +32,7 @@ _DEFAULT_PASSWORDS = {
     "windows_admin_admin": "admin",
     "windows_administrator_empty": "",
     "http_admin_admin": "admin",
+    "http_admin_password": "password",
     "http_admin_empty": "",
 }
 
@@ -124,6 +125,16 @@ def credential_candidates(
                         source="bounded_default",
                         usable_tools=("curl_http_probe",),
                         note="Generic HTTP Basic empty-password candidate. Tools and policy still decide whether it may run.",
+                    ),
+                    CredentialCandidate(
+                        credential_id="http_admin_password",
+                        service=candidate_service,
+                        username="admin",
+                        password_ref="candidate:http_admin_password",
+                        auth_mode="default_candidate",
+                        source="bounded_default",
+                        usable_tools=("web_login_form", "curl_http_probe"),
+                        note="Generic bounded web-login default candidate. Secret material is resolved inside the registered tool.",
                     ),
                 ]
             )

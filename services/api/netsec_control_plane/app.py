@@ -10520,6 +10520,8 @@ def _host_stage_runtime_task_specs(
     active_store: Any = None,
 ) -> tuple[AgentRuntimeTask, ...]:
     graph = build_host_pentest_graph_spec()
+    list_events = getattr(active_store, "list_events", None)
+    reopen_events = tuple(list_events(engagement_id)) if callable(list_events) else ()
     root_task_id = root_task.task_id if root_task else None
     context_fingerprint = str(state.metadata.get("context_fingerprint") or state.host_run_id)
     session_id = root_task.session_id if root_task else state.conversation_id
@@ -10531,7 +10533,11 @@ def _host_stage_runtime_task_specs(
         if node.node_id == "host_report_recovery" and not include_terminal_nodes:
             continue
         status = _host_stage_node_task_status(state, node.node_id)
-        requires_reopen = _host_stage_node_requires_reopen(node.node_id, state)
+        requires_reopen = _host_stage_node_requires_reopen(
+            node.node_id,
+            state,
+            events=reopen_events,
+        )
         if requires_reopen:
             status = "ready"
         # V2 Host proof-loop nodes must remain visible to the Web UI,
@@ -10663,7 +10669,12 @@ def _host_stage_runtime_task_specs(
     return tuple(specs)
 
 
-def _host_stage_node_requires_reopen(node_id: str, state: HostPentestStageState) -> bool:
+def _host_stage_node_requires_reopen(
+    node_id: str,
+    state: HostPentestStageState,
+    *,
+    events: Iterable[Any] = (),
+) -> bool:
     """Whether repair produced new work for a node that previously closed empty."""
 
     if node_id == "l2_hypothesis_generation":
@@ -10675,14 +10686,24 @@ def _host_stage_node_requires_reopen(node_id: str, state: HostPentestStageState)
         if safe_int(reopen_counts.get(node_id), default=0) >= 2:
             return False
         return bool(_host_stage_l2_category_coverage_missing(state))
-    if node_id != "command_primitive_verification":
-        return False
-    active_strategies = tuple(
-        strategy
-        for strategy in state.poc_strategy_refs
-        if "evidence_only" not in str(strategy).lower()
-    )
-    return bool(active_strategies and not state.command_primitive_refs)
+    if node_id == "host_evidence_judge":
+        previous_signature = _host_stage_node_last_output_signature(
+            tuple(events),
+            run_id=state.host_run_id,
+            node_id=node_id,
+        )
+        return (
+            previous_signature is not None
+            and previous_signature != _host_stage_node_output_signature(state)
+        )
+    if node_id == "command_primitive_verification":
+        active_strategies = tuple(
+            strategy
+            for strategy in state.poc_strategy_refs
+            if "evidence_only" not in str(strategy).lower()
+        )
+        return bool(active_strategies and not state.command_primitive_refs)
+    return False
 
 
 def _host_stage_reopen_counts(events: Iterable[Any]) -> dict[str, int]:
@@ -11044,7 +11065,15 @@ def _host_stage_node_waits_for_agent_worker(
         # (which would loop the run agent on the same node forever).
         if (
             not force_agent_worker
-            and not _host_stage_node_requires_reopen(node_id, stage_state)
+            and not _host_stage_node_requires_reopen(
+                node_id,
+                stage_state,
+                events=(
+                    active_store.list_events(stage_state.engagement_id)
+                    if callable(getattr(active_store, "list_events", None))
+                    else ()
+                ),
+            )
             and
             _latest_host_stage_tool_loop_progress_event(
                 engagement_id=stage_state.engagement_id,
@@ -11292,6 +11321,8 @@ def _sync_host_stage_run_agent_after_graph(
         active_store=active_store,
     )
     state = state_response.state
+    list_events = getattr(active_store, "list_events", None)
+    reopen_events = tuple(list_events(engagement_id)) if callable(list_events) else ()
     run_agent = _host_stage_run_agent_task(engagement_id, run_id, active_model_config_store=active_model_config_store, active_store=active_store)
     if run_agent is None or (
         run_agent.lease is not None and run_agent.lease.status == "active"
@@ -11404,7 +11435,11 @@ def _sync_host_stage_run_agent_after_graph(
             reopen_nodes=tuple(
                 node.node_id
                 for node in build_host_pentest_graph_spec().nodes
-                if _host_stage_node_requires_reopen(node.node_id, state)
+                if _host_stage_node_requires_reopen(
+                    node.node_id,
+                    state,
+                    events=reopen_events,
+                )
             ),
         )
     phase_fallback = str(state.phase or "").strip()
@@ -18059,6 +18094,17 @@ def _host_stage_node_last_output_signature(
         payload = event.payload if isinstance(event.payload, dict) else {}
         if str(payload.get("node_id") or "") != node_id or str(event.run_id or "") != run_id:
             continue
+        # A waiting pass only re-arms the node; it has not executed the worker
+        # or produced a new state. Treating its copied signature as a prior
+        # output made the next real pass look like an immediate no-progress
+        # loop. A recorded Host run closed the Evidence Judge on its first
+        # actual execution for exactly this reason.
+        if str(payload.get("status") or "").strip().lower() in {
+            "waiting_worker",
+            "waiting_user",
+            "running",
+        }:
+            continue
         metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
         raw = metadata.get("output_signature")
         if isinstance(raw, (list, tuple)):
@@ -20807,7 +20853,11 @@ def _run_host_stage_framework(
         reopen_nodes=tuple(
             node.node_id
             for node in graph.nodes
-            if _host_stage_node_requires_reopen(node.node_id, current_state)
+            if _host_stage_node_requires_reopen(
+                node.node_id,
+                current_state,
+                events=runtime.active_store.list_events(engagement_id),
+            )
         ),
         # Which nodes have actually executed (cumulative).  A node this run has
         # never executed is outstanding work; without this the resolver could

@@ -300,12 +300,19 @@ def test_evidence_judge_has_reasoning_output_headroom() -> None:
     assert default_role_profile("report_writer").reasoning_effort == "high"
 
 
+def test_host_pentest_keeps_room_for_multichannel_verdict_contracts() -> None:
+    from netsec_control_plane.model_config import default_role_profile
+
+    profile = default_role_profile("host_pentest")
+
+    assert profile.max_output_tokens >= 12288
+
+
 def test_legacy_inherited_budget_snapshot_follows_current_default() -> None:
     """Old config files must not freeze role budgets at obsolete defaults."""
 
     from netsec_control_plane.model_config import (
         ModelProviderDefaults,
-        ModelRoleProfileDocument,
         default_role_profile,
         resolve_role_model_provider_status,
     )

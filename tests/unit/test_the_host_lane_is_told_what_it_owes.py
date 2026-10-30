@@ -9,8 +9,12 @@ to-do list were different objects.
 
 from __future__ import annotations
 
+import json
+
 from netsec_control_plane.app import _host_stage_obligations_for_target
+from netsec_control_plane.app_helpers import _work_order_channel_class
 from netsec_agent_framework.agent_execution import _host_node_task_prompt
+from netsec_control_plane.runner_helpers import _node_output_contract
 
 
 class _Key:
@@ -62,6 +66,15 @@ def test_the_prompt_names_the_obligations(monkeypatch) -> None:
     assert "http://127.0.0.1:9100/vulnerabilities/sqli|sqli" in prompt
 
 
+def test_work_order_declared_class_wins_over_unclassified_category() -> None:
+    assert _work_order_channel_class(
+        {"class": "authentication", "category": "unclassified"}
+    ) == "auth"
+    assert _work_order_channel_class(
+        {"class": "sql_injection", "category": "other"}
+    ) == "sqli"
+
+
 def test_a_lane_with_no_obligations_says_so(monkeypatch) -> None:
     class _State:
         target = "http://127.0.0.1:9100"
@@ -95,6 +108,36 @@ def test_the_prompt_uses_the_exact_channel_id_not_a_composite_label() -> None:
 
     assert "channel_id=obligation:web:login" in prompt
     assert "finding-login|login-interface" not in prompt
+
+
+def test_the_prompt_drives_auth_channels_through_the_login_chain() -> None:
+    contract = _node_output_contract(
+        envelope={
+            "node_id": "l3_safe_validation",
+            "context_refs": {
+                "attack_channels": [
+                    {
+                        "channel_id": "obligation:web:login:auth",
+                        "finding_id": "candidate:login",
+                        "category": "auth",
+                        "channel_type": "login_form",
+                        "method": "GET",
+                        "url": "http://127.0.0.1:9100/login.php",
+                        "param": "",
+                    },
+                ]
+            },
+        },
+        task={
+            "worker_kind": "host_pentest",
+            "metadata": {"host_stage_node": "l3_safe_validation"},
+        },
+    )
+    text = json.dumps(contract, ensure_ascii=False)
+
+    assert "query credential_candidate_query" in text
+    assert "use web_login_form" in text
+    assert "one rejected login is not a refutation" in text
 
 
 def test_only_the_targets_open_obligations_are_listed(monkeypatch) -> None:

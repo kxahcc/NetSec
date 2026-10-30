@@ -42,6 +42,7 @@ from netsec_control_plane.app import (  # noqa: E402
     _host_stage_reopen_counts,
     _host_stage_run_entrypoint,
 )
+from netsec_control_plane.app_helpers import _l3_ref_to_attack_channel  # noqa: E402
 
 
 def _state(**patch) -> HostPentestStageState:
@@ -692,14 +693,19 @@ def test_reopened_host_node_is_not_closed_by_history() -> None:
     assert 'reopened = bool(task.metadata.get("host_stage_reopen_reason"))' in source
     assert 'if not reopened and record.get("concluded")' in source
     assert '"host_stage_reopen_reason": str(' in source
-    assert "not _host_stage_node_requires_reopen(node_id, stage_state)" in source
+    assert "and not _host_stage_node_requires_reopen(" in source
 
 
 def test_claim_next_refreshes_runtime_snapshot() -> None:
-    source = (
+    route_source = (
         ROOT / "services/api/netsec_control_plane/route_engagements_runtime.py"
     ).read_text(encoding="utf-8")
-    assert "current_engagement_agent_runtime(engagement_id, force_refresh=True)" in source
+    authority_source = (
+        ROOT / "services/api/netsec_control_plane/execution_authority.py"
+    ).read_text(encoding="utf-8")
+
+    assert "return execution_authority.claim_next(engagement_id, request)" in route_source
+    assert "snapshot = self._snapshot(engagement_id, force_refresh=True)" in authority_source
 
 
 def test_run_agent_execution_envelope_uses_fresh_node_identity() -> None:
@@ -1063,7 +1069,11 @@ def test_visit_and_output_signature_helpers() -> None:
         SimpleNamespace(
             event_type="agent_runtime.host_stage_node_executed",
             run_id="host-loop",
-            payload={"node_id": "web_attack_channel_review", "status": "waiting_worker"},
+            payload={
+                "node_id": "web_attack_channel_review",
+                "status": "waiting_worker",
+                "metadata": {"output_signature": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]},
+            },
         ),
         SimpleNamespace(
             event_type="agent_runtime.host_stage_node_executed",
@@ -1086,6 +1096,55 @@ def test_visit_and_output_signature_helpers() -> None:
     assert _host_stage_node_output_signature(
         _state(work_order_refs=("a",), evidence_refs=("e",))
     )[:2] == (1, 0)
+
+
+def test_evidence_judge_reopens_only_when_real_proof_output_changed() -> None:
+    state = _state(
+        l3_candidate_refs=("candidate:sqli",),
+        evidence_refs=("evidence:request-pair",),
+    )
+    stale_signature = (0,) * 11
+    stale_judge = SimpleNamespace(
+        event_type="agent_runtime.host_stage_node_executed",
+        run_id="host-loop",
+        payload={
+            "node_id": "host_evidence_judge",
+            "status": "completed",
+            "metadata": {"output_signature": list(stale_signature)},
+        },
+    )
+
+    assert _host_stage_node_requires_reopen(
+        "host_evidence_judge",
+        state,
+        events=(stale_judge,),
+    ) is True
+
+    current_signature = _host_stage_node_output_signature(state)
+    current_judge = SimpleNamespace(
+        event_type="agent_runtime.host_stage_node_executed",
+        run_id="host-loop",
+        payload={
+            "node_id": "host_evidence_judge",
+            "status": "completed",
+            "metadata": {"output_signature": list(current_signature)},
+        },
+    )
+    assert _host_stage_node_requires_reopen(
+        "host_evidence_judge",
+        state,
+        events=(stale_judge, current_judge),
+    ) is False
+
+
+def test_l3_ref_without_an_endpoint_does_not_create_a_proof_channel() -> None:
+    assert (
+        _l3_ref_to_attack_channel(
+            "candidate:gitignore-config-path-disclosure",
+            ["/login.php", "/config/"],
+        )
+        is None
+    )
 
 
 def test_a_phase_name_is_not_a_node_execution() -> None:
