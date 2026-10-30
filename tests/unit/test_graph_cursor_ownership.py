@@ -46,6 +46,24 @@ def test_a_cursor_of_another_graph_starts_at_the_entrypoint() -> None:
     assert "obligation" in notes[0]
 
 
+def test_a_stage2_handoff_ends_the_stage1_graph() -> None:
+    state = NetSecAgentGlobalState(
+        engagement_id="eng-handoff-end",
+        metadata={
+            "obligation_summary": {
+                "obligation_total": 4,
+                "open_obligation_count": 2,
+            },
+            "stage2_handoff": {
+                "started": True,
+                "host_run_ids": ["host-run-1"],
+            },
+        },
+    )
+
+    assert route_obligation_graph("decide", state) == "END"
+
+
 def test_a_cursor_the_graph_owns_is_honoured() -> None:
     # A cursor that names a node of the active graph keeps resuming exactly where it
     # parked: an empty or own-naming cursor is not a substitution, so no note is

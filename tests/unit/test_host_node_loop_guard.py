@@ -1008,6 +1008,30 @@ def test_completed_node_resumes_at_its_deterministic_successor() -> None:
     assert entry == "web_existence_validation"
 
 
+def test_a_ready_worker_segment_resumes_the_same_node() -> None:
+    state = _state(
+        attack_channels=({"channel_id": "channel-1", "channel_type": "login_form"},),
+        metadata={
+            "latest_host_stage_node": "web_existence_validation",
+            "latest_host_stage_node_status": "ready",
+        },
+    )
+    decision: dict = {}
+    entry = _host_stage_run_entrypoint(
+        build_host_pentest_graph_spec(),
+        state,
+        requested="auto",
+        node_task_statuses={
+            "web_existence_validation": "ready",
+            "web_access_validation": "planned",
+        },
+        decision=decision,
+    )
+
+    assert entry == "web_existence_validation"
+    assert decision["rule"] == "resume_latest_non_terminal"
+
+
 def test_pending_terminal_node_is_not_short_circuited_as_finished() -> None:
     """r11: host_report_recovery was 'planned' *and* the latest node.
 

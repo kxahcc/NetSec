@@ -3367,6 +3367,7 @@ def _host_stage_run_entrypoint(
     if latest_node in node_ids and latest_status == "completed" and latest_node in terminal_nodes:
         return note("terminal_completed", "")
     if latest_node in node_ids and latest_status in {
+        "ready",
         "waiting_user",
         "waiting_worker",
         "deferred",

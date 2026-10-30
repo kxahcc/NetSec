@@ -219,6 +219,16 @@ def _nodes() -> tuple[AgentGraphNode, ...]:
 def _edges() -> tuple[AgentGraphEdge, ...]:
     return (
         AgentGraphEdge(source=ENUMERATE, target=DECIDE, framework_target="langgraph_edge"),
+        # Stage 1 ends at the target decision that creates the Host run.  The
+        # Host run is a separate session and owns its own obligation graph; a
+        # Stage-1 supervisor that kept proving referenced recon units here
+        # delayed the handoff and could consume its whole node budget.
+        AgentGraphEdge(
+            source=DECIDE,
+            target="END",
+            condition="stage2_handoff_started",
+            framework_target="langgraph_conditional_edge",
+        ),
         # Fan-out: one proof per selected obligation (LangGraph ``Send``).
         AgentGraphEdge(
             source=DECIDE,
@@ -369,9 +379,19 @@ def _obligations_empty_needs_enumeration(state: Any) -> bool:
     return total == 0 and not _enumeration_recorded(state)
 
 
+def _stage2_handoff_started(state: Any) -> bool:
+    handoff = _state_metadata(state).get("stage2_handoff")
+    return bool(
+        isinstance(handoff, Mapping)
+        and handoff.get("started")
+        and handoff.get("host_run_ids")
+    )
+
+
 #: Condition name -> evaluation.  The spec declares the names; this table says what
 #: they mean, and both the compiled graph and the deterministic walk read it.
 OBLIGATION_CONDITIONS: dict[str, Any] = {
+    "stage2_handoff_started": _stage2_handoff_started,
     "obligations_remain_open": _obligations_remain_open,
     "verdict_incomplete_or_new_observations": _obligations_remain_open,
     "all_obligations_terminal": _all_obligations_terminal,
