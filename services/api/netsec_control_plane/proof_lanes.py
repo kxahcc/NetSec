@@ -292,3 +292,38 @@ def proof_lane_requirements(channels: Iterable[Mapping[str, Any]]) -> dict[str, 
         "requires_l4": any(lane.requires_l4 for lane in lanes),
         "requires_l5": any(lane.requires_l5 for lane in lanes),
     }
+
+
+_PROOF_DEPTH_FLAGS: dict[str, str] = {
+    "poc_strategy": "requires_poc_strategy",
+    "command_primitive": "requires_command_primitive",
+    "l4_control": "requires_l4",
+    "l5_impact": "requires_l5",
+}
+
+
+def proof_lane_stage_plan(
+    channels: Iterable[Mapping[str, Any]],
+    *,
+    stage: str,
+    limit: int = 8,
+) -> tuple[dict[str, Any], ...]:
+    """Lane details for one proof stage, excluding lanes that stop earlier."""
+
+    flag = _PROOF_DEPTH_FLAGS.get(str(stage or "").strip())
+    if flag is None:
+        raise ValueError(f"unknown proof stage {stage!r}")
+    rows: list[dict[str, Any]] = []
+    for row in proof_lane_plan(channels, channel_limit=max(limit * 4, 32)):
+        lane = proof_lane_for_class(row["classes"][0] if row["classes"] else "")
+        if not bool(getattr(lane, flag)):
+            continue
+        rows.append(
+            {
+                **row,
+                "candidate_tools": list(lane.candidate_tools),
+            }
+        )
+        if len(rows) >= limit:
+            break
+    return tuple(rows)

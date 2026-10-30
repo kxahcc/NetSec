@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / "services" / "api"))
 from netsec_control_plane.proof_lanes import (  # noqa: E402
     proof_lane_for_class,
     proof_lane_plan,
+    proof_lane_stage_plan,
     proof_lane_requirements,
 )
 
@@ -86,3 +87,21 @@ def test_command_injection_requests_the_full_proof_chain() -> None:
     assert requirements["requires_command_primitive"] is True
     assert requirements["requires_l4"] is True
     assert requirements["requires_l5"] is True
+
+
+def test_stage_plan_excludes_lanes_that_stop_at_evidence() -> None:
+    channels = (
+        {"channel_id": "auth-1", "category": "auth"},
+        {"channel_id": "cmdi-1", "category": "command_injection"},
+        {"channel_id": "sqli-1", "category": "sqli"},
+    )
+
+    command_plan = proof_lane_stage_plan(channels, stage="command_primitive")
+    l5_plan = proof_lane_stage_plan(channels, stage="l5_impact")
+
+    assert [row["lane_id"] for row in command_plan] == [
+        "web.command_injection"
+    ]
+    assert [row["lane_id"] for row in l5_plan] == ["web.command_injection"]
+    assert command_plan[0]["channel_ids"] == ["cmdi-1"]
+    assert "curl_http_probe" in command_plan[0]["candidate_tools"]

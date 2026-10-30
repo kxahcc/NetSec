@@ -17,6 +17,7 @@ from netsec_control_plane.runner_helpers import (  # noqa: E402
     _node_output_contract_node_variant,
     _normalize_node_contract,
     _poc_strategy_lane_problems,
+    _proof_ref_lane_problems,
 )
 
 
@@ -552,6 +553,83 @@ def test_poc_strategy_cannot_mix_channels_from_two_proof_lanes() -> None:
             "problem": "strategy_crosses_proof_lanes",
             "expected": ["web.command_injection", "web.sqli"],
             "observed": "web.sqli",
+        },
+    )
+
+
+def test_command_l4_l5_contracts_only_expose_lanes_that_need_the_stage() -> None:
+    channels = [
+        {
+            "channel_id": "obligation:cmdi",
+            "category": "command_injection",
+        },
+        {
+            "channel_id": "obligation:sqli",
+            "category": "sqli",
+        },
+    ]
+
+    command_contract = _node_output_contract_node_variant(
+        {},
+        "command_primitive_verification",
+        {"context_refs": {"attack_channels": channels}},
+        {},
+    )
+    l4_contract = _node_output_contract_node_variant(
+        {},
+        "l4_control_validation",
+        {"context_refs": {"attack_channels": channels}},
+        {},
+    )
+    l5_contract = _node_output_contract_node_variant(
+        {},
+        "l5_impact_validation",
+        {"context_refs": {"attack_channels": channels}},
+        {},
+    )
+
+    assert [row["lane_id"] for row in command_contract["proof_lane_plan"]] == [
+        "web.command_injection"
+    ]
+    assert [row["lane_id"] for row in l4_contract["proof_lane_plan"]] == [
+        "web.command_injection"
+    ]
+    assert [row["lane_id"] for row in l5_contract["proof_lane_plan"]] == [
+        "web.command_injection"
+    ]
+
+
+def test_proof_refs_cannot_mix_or_drop_the_input_proof_lane() -> None:
+    problems = _proof_ref_lane_problems(
+        [
+            {"channel_id": "obligation:cmdi", "proof_lane_id": "web.command_injection"},
+            {"channel_id": "obligation:sqli", "proof_lane_id": "web.sqli"},
+        ],
+        [
+            {
+                "id": "command_primitive:mixed",
+                "channel_ref": ["obligation:cmdi", "obligation:sqli"],
+                "proof_lane_id": "web.command_injection",
+            },
+            {
+                "id": "command_primitive:missing-lane",
+                "channel_ref": "obligation:cmdi",
+            },
+        ],
+    )
+
+    assert problems == (
+        {
+            "proof_ref": "command_primitive:mixed",
+            "problem": "proof_ref_crosses_lanes",
+            "expected": ["web.command_injection", "web.sqli"],
+            "observed": "web.command_injection",
+        },
+        {
+            "proof_ref": "command_primitive:missing-lane",
+            "problem": "proof_lane_mismatch",
+            "expected": ["web.command_injection"],
+            "observed": "",
         },
     )
 

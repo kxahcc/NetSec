@@ -51,7 +51,7 @@ from .evidence_standard import render_evidence_skeleton
 from .class_vocabulary import class_alias, is_known_class
 from .context_planner import _required_tool_ids
 from .probe_spec_registry import normalize_probe_spec_lists, probe_spec_execution_mode
-from .proof_lanes import proof_lane_for_class, proof_lane_plan
+from .proof_lanes import proof_lane_for_class, proof_lane_plan, proof_lane_stage_plan
 from .route_health import RouteHealthRegistry
 from .tool_capabilities import RESIDENT_TOOL_CAP
 
@@ -2217,9 +2217,14 @@ def _node_output_contract_node_variant(
             ),
         }
     if node_id == "command_primitive_verification":
+        command_lane_plan = proof_lane_stage_plan(
+            _envelope_attack_channels(envelope),
+            stage="command_primitive",
+        )
         return {
             **base,
             "node_required_refs": ("command_primitive_refs", "evidence_ref_ids"),
+            "proof_lane_plan": list(command_lane_plan),
             "node_scope": (
                 "Execute the bounded proof selected by the active PoC strategies. Do not merely re-read "
                 "prior evidence or close the node because an endpoint requires authentication: if the run "
@@ -2241,6 +2246,7 @@ def _node_output_contract_node_variant(
                     {
                         "id": "command_primitive:<stable-id>",
                         "channel_ref": "channel:<stable-id> or obligation:<stable-id>",
+                        "proof_lane_id": "copy from the matching proof_lane_plan row",
                         "class": "sqli|xss|command_injection|path_traversal|file_upload|auth|csrf|...",
                         "url": "exact endpoint",
                         "method": "GET|POST|...",
@@ -2254,6 +2260,7 @@ def _node_output_contract_node_variant(
                     {
                         "id": "command_primitive:<id>",
                         "channel_finding_id": "candidate:<id> (the channel this proof validates)",
+                        "proof_lane_id": "copy from the matching proof_lane_plan row",
                         "proof_type": "callback|readback",
                         "evidence_ref": "ev:<target-bound-id>",
                     }
@@ -2287,14 +2294,20 @@ def _node_output_contract_node_variant(
             ),
         }
     if node_id == "l4_control_validation":
+        l4_lane_plan = proof_lane_stage_plan(
+            _envelope_attack_channels(envelope),
+            stage="l4_control",
+        )
         return {
             **base,
             "node_required_refs": ("l4_control_refs", "evidence_ref_ids"),
+            "proof_lane_plan": list(l4_lane_plan),
             "accepted_shapes": {
                 "l4_control_refs": [
                     {
                         "id": "l4_control:<stable-id>",
                         "channel_ref": "channel:<stable-id> or obligation:<stable-id>",
+                        "proof_lane_id": "copy from the matching proof_lane_plan row",
                         "class": "sqli|xss|command_injection|path_traversal|file_upload|auth|csrf|...",
                         "url": "exact endpoint",
                         "method": "GET|POST|...",
@@ -2308,6 +2321,7 @@ def _node_output_contract_node_variant(
                     {
                         "id": "l4_control:<id>",
                         "channel_finding_id": "candidate:<id> (the channel this proof validates)",
+                        "proof_lane_id": "copy from the matching proof_lane_plan row",
                         "control_channel": "same channel id; kept as an alias",
                         "evidence_ref": "ev:<target-bound-id>",
                     }
@@ -2353,14 +2367,20 @@ def _node_output_contract_node_variant(
             ),
         }
     if node_id == "l5_impact_validation":
+        l5_lane_plan = proof_lane_stage_plan(
+            _envelope_attack_channels(envelope),
+            stage="l5_impact",
+        )
         return {
             **base,
             "node_required_refs": ("l5_impact_refs", "evidence_ref_ids"),
+            "proof_lane_plan": list(l5_lane_plan),
             "accepted_shapes": {
                 "l5_impact_refs": [
                     {
                         "id": "l5_impact:<stable-id>",
                         "channel_ref": "channel:<stable-id> or obligation:<stable-id>",
+                        "proof_lane_id": "copy from the matching proof_lane_plan row",
                         "class": "sqli|xss|command_injection|path_traversal|file_upload|auth|csrf|...",
                         "url": "exact endpoint",
                         "method": "GET|POST|...",
@@ -2374,6 +2394,7 @@ def _node_output_contract_node_variant(
                     {
                         "id": "l5_impact:<id>",
                         "channel_finding_id": "candidate:<id> (the channel this proof validates)",
+                        "proof_lane_id": "copy from the matching proof_lane_plan row",
                         "impact_type": "...",
                         "before_after_evidence_ref": "ev:<target-bound-id>",
                     }
@@ -4965,6 +4986,60 @@ def _poc_strategy_lane_problems(
     return tuple(problems)
 
 
+def _proof_ref_lane_problems(
+    channels: Sequence[dict[str, Any]],
+    rows: Sequence[dict[str, Any]],
+) -> tuple[dict[str, Any], ...]:
+    lanes_by_channel: dict[str, str] = {}
+    for channel in channels:
+        lane_id = str(channel.get("proof_lane_id") or "").strip()
+        if not lane_id:
+            continue
+        for key in ("channel_id", "finding_id"):
+            value = str(channel.get(key) or "").strip()
+            if value:
+                lanes_by_channel[value] = lane_id
+    problems: list[dict[str, Any]] = []
+    for row in rows:
+        refs = {
+            str(item).strip()
+            for item in (
+                *(_strings(row.get("channel_ref"))),
+                *(_strings(row.get("channel_finding_id"))),
+                *(_strings(row.get("control_channel"))),
+                *(_strings(row.get("channel_id"))),
+            )
+            if str(item).strip()
+        }
+        expected_lanes = {
+            lane
+            for lane in (lanes_by_channel.get(ref, "") for ref in refs)
+            if lane
+        }
+        if not expected_lanes:
+            continue
+        observed = str(row.get("proof_lane_id") or "").strip()
+        if len(expected_lanes) > 1:
+            problems.append(
+                {
+                    "proof_ref": str(row.get("id") or ""),
+                    "problem": "proof_ref_crosses_lanes",
+                    "expected": sorted(expected_lanes),
+                    "observed": observed,
+                }
+            )
+        elif observed != next(iter(expected_lanes)):
+            problems.append(
+                {
+                    "proof_ref": str(row.get("id") or ""),
+                    "problem": "proof_lane_mismatch",
+                    "expected": [next(iter(expected_lanes))],
+                    "observed": observed,
+                }
+            )
+    return tuple(problems)
+
+
 def _judge_proof_lane_problems(
     judgement_queue: Sequence[dict[str, Any]],
     rows: Sequence[dict[str, Any]],
@@ -7167,6 +7242,49 @@ def _normalize_node_contract(
             "bind_l5_impact_to_before_after_evidence",
         ),
     }
+    proof_lane_rows: tuple[dict[str, Any], ...] = ()
+    if node_id == "command_primitive_verification":
+        proof_lane_rows = (
+            *_dict_tuple(parsed.get("command_primitive_refs")),
+            *_dict_tuple(parsed.get("command_primitives")),
+        )
+    elif node_id == "l4_control_validation":
+        proof_lane_rows = (
+            *_dict_tuple(parsed.get("l4_control_refs")),
+            *_dict_tuple(parsed.get("control_validations")),
+        )
+    elif node_id == "l5_impact_validation":
+        proof_lane_rows = (
+            *_dict_tuple(parsed.get("l5_impact_refs")),
+            *_dict_tuple(parsed.get("impact_validations")),
+        )
+    if node_id in strict_proof_nodes and state.status == "completed" and proof_lane_rows:
+        proof_lane_problems = _proof_ref_lane_problems(
+            _envelope_attack_channels(envelope),
+            proof_lane_rows,
+        )
+        if proof_lane_problems:
+            state.status = "deferred"
+            state.summary = _localized(
+                envelope,
+                "Host proof ref 没有保持 channel 与 proof lane 的归属。",
+                "Host proof refs did not preserve channel-to-proof-lane ownership.",
+            )
+            state.next_action = "copy_proof_lane_id_into_every_proof_ref"
+            state.failure_attribution = {
+                **state.failure_attribution,
+                "category": state.failure_attribution.get("category") or "structured_output_invalid",
+                "blockers": _dedupe_strings(
+                    (*_strings(state.failure_attribution.get("blockers")), "host_proof_lane_mismatch")
+                ),
+                "proof_lane_problems": list(proof_lane_problems[:8]),
+            }
+            state.repair_actions = list(
+                _dedupe_strings(
+                    (*state.repair_actions, "copy_proof_lane_id_into_every_proof_ref")
+                )
+            )
+            state.blocker = state.blocker or "host_proof_lane_mismatch"
     if node_id in strict_proof_nodes and state.status == "completed":
         ref_key, accepted_levels, missing_blocker, repair_action = strict_proof_nodes[node_id]
         proof_refs = structured_refs.get(ref_key) or ()
