@@ -14,6 +14,27 @@ def provider_key(provider: str) -> str:
     return str(provider or "").strip().lower().replace("-", "_")
 
 
+#: Providers whose OpenAI-compatible streaming API accepts
+#: ``stream_options.include_usage``.  Providers are added only after their
+#: endpoint has been verified to accept the field; unsolicited usage returned in
+#: the stream is still parsed for every provider.
+_STREAM_USAGE_PROVIDERS = frozenset(
+    {
+        "openai",
+        "deepseek",
+        "deepseek_official",
+        "openrouter",
+        "siliconflow",
+        "vllm",
+        "lmstudio",
+    }
+)
+
+
+def provider_supports_stream_usage(provider: str) -> bool:
+    return provider_key(provider) in _STREAM_USAGE_PROVIDERS
+
+
 #: Route prefixes that belong to the console's route vocabulary, not the vendor's model id.
 #: Stripping them is safe only for providers whose API takes the bare model name.
 _OWN_ROUTE_PREFIXES: dict[str, tuple[str, ...]] = {

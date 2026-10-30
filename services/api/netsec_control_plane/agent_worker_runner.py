@@ -28,6 +28,7 @@ from agent.core.redaction import redact_secrets
 from agent.core.run_state import ToolObservation
 from agent.core.tool_call import (
     normalize_dynamic_tool_call_arguments,
+    provider_tool_function_name,
     tool_call_arguments,
     tool_call_function_name,
 )
@@ -4853,7 +4854,7 @@ class _TaskToolRuntime(
         tool_message = {
             "role": "tool",
             "tool_call_id": call_id,
-            "name": tool_id,
+            "name": provider_tool_function_name(tool_id),
             "content": json.dumps(
                 _model_facing_tool_result(
                     tool_id=tool_id,

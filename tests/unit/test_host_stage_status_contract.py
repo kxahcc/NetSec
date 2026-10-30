@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packages" / "contracts"))
@@ -9,7 +10,9 @@ sys.path.insert(0, str(ROOT / "services" / "agent-framework"))
 sys.path.insert(0, str(ROOT / "services" / "api"))
 
 from netsec_agent_framework.host_stage_graph import HostPentestStageState  # noqa: E402
+from netsec_control_plane.app import _host_run_completion_outcome  # noqa: E402
 from netsec_control_plane.app_helpers import _host_stage_run_agent_task_status  # noqa: E402
+from netsec_v2_contracts import HostRunStatus  # noqa: E402
 
 
 def _state(*, status: str, latest_node_status: str) -> HostPentestStageState:
@@ -37,6 +40,32 @@ def test_run_agent_stays_ready_when_global_state_completed_but_node_pending() ->
 def test_run_agent_completes_only_after_node_completed() -> None:
     state = _state(status="completed", latest_node_status="completed")
     assert _host_stage_run_agent_task_status(state) == "completed"
+
+
+def test_terminal_host_graph_without_open_work_is_successful() -> None:
+    state = SimpleNamespace(blockers=(), terminal_markers=())
+
+    assert (
+        _host_run_completion_outcome(state, open_obligation_count=0)
+        is HostRunStatus.SUCCEEDED
+    )
+
+
+def test_terminal_host_graph_with_gaps_is_budget_exhausted() -> None:
+    blocked = SimpleNamespace(
+        blockers=("l2_reopen_budget_exhausted",),
+        terminal_markers=(),
+    )
+    open_obligation = SimpleNamespace(blockers=(), terminal_markers=())
+
+    assert (
+        _host_run_completion_outcome(blocked, open_obligation_count=0)
+        is HostRunStatus.BUDGET_EXHAUSTED
+    )
+    assert (
+        _host_run_completion_outcome(open_obligation, open_obligation_count=1)
+        is HostRunStatus.BUDGET_EXHAUSTED
+    )
 
 
 def test_executed_node_ids_accumulate_across_graph_passes() -> None:

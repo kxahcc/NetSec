@@ -17960,6 +17960,34 @@ def _host_stage_pending_worker_nodes(node_tasks: Any) -> tuple[str, ...]:
     return tuple(pending)
 
 
+def _host_run_completion_outcome(
+    stage_state: Any,
+    *,
+    open_obligation_count: int,
+) -> HostRunStatus:
+    """Return an honest durable outcome for a graph that reached its terminal node.
+
+    ``completed`` in the Host graph means the bounded proof loop has no more
+    graph nodes to advance.  It does not mean every channel was proved.  A
+    budget-exhausted repair, unresolved obligation or explicit blocker must
+    produce a terminal *with gaps*, never a successful Host run.
+    """
+
+    blockers = tuple(
+        str(item).strip()
+        for item in (getattr(stage_state, "blockers", None) or ())
+        if str(item).strip()
+    )
+    terminal_markers = tuple(
+        str(item).strip()
+        for item in (getattr(stage_state, "terminal_markers", None) or ())
+        if str(item).strip()
+    )
+    if open_obligation_count > 0 or blockers or terminal_markers:
+        return HostRunStatus.BUDGET_EXHAUSTED
+    return HostRunStatus.SUCCEEDED
+
+
 def _count_host_stage_waiting_passes(
     events: tuple[Any, ...], *, run_id: str, node_id: str
 ) -> int:
@@ -20829,7 +20857,10 @@ def _run_host_stage_framework(
         unfinished_terminals = [
             node for node in terminal_nodes if node not in completed_node_ids
         ]
-        if unfinished_terminals:
+        pending_worker_nodes = _host_stage_pending_worker_nodes(
+            materialization.state.node_tasks
+        )
+        if unfinished_terminals or pending_worker_nodes:
             deferred_event = emit_control_plane_event(runtime.active_store,
                 engagement_id,
                 event_type="agent_runtime.host_stage_run_deferred",
@@ -20844,9 +20875,16 @@ def _run_host_stage_framework(
                     "status": "waiting_worker",
                     "backend": "langgraph",
                     "reason": request.reason,
-                    "message": "No graph entrypoint resolved while the terminal node is still unfinished.",
-                    "failure_category": "terminal_node_not_completed",
+                    "message": (
+                        "No graph entrypoint resolved while Host work remains pending."
+                    ),
+                    "failure_category": (
+                        "terminal_node_not_completed"
+                        if unfinished_terminals
+                        else "pending_worker_nodes"
+                    ),
                     "unfinished_terminal_nodes": unfinished_terminals,
+                    "pending_worker_nodes": list(pending_worker_nodes),
                     "completed_node_ids": sorted(completed_node_ids),
                 },
             )
@@ -20875,9 +20913,10 @@ def _run_host_stage_framework(
                     "materialized_task_count": len(materialization.state.node_tasks),
                     "terminal_completed": False,
                     "unfinished_terminal_node_count": len(unfinished_terminals),
+                    "pending_worker_node_count": len(pending_worker_nodes),
                 },
                 notes=(
-                    "Host graph terminal node has not completed; the run stays open instead of reporting mid-flight.",
+                    "Host work remains pending; the run stays open instead of reporting mid-flight.",
                 ),
             )
         # Terminal node already completed and no successor remains: the
@@ -20899,6 +20938,14 @@ def _run_host_stage_framework(
             active_store=runtime.active_store,
             model_config_store=runtime.active_model_config_store,
         )
+        open_obligation_count = _engagement_open_obligation_count(
+            engagement_id,
+            runtime=runtime,
+        )
+        completion_outcome = _host_run_completion_outcome(
+            final_state.state,
+            open_obligation_count=open_obligation_count,
+        )
         # Terminal short-circuit must also close the durable Host run:
         # a run whose terminal node was consumed by an earlier graph pass
         # (e.g. worker report landed while the daemon advanced through the
@@ -20909,8 +20956,19 @@ def _run_host_stage_framework(
                 engagement_id,
                 run_id,
                 actor=request.actor_id,
-                message="Host Mission completed its LangGraph proof loop and report recovery.",
-                metadata={"terminal_completed_short_circuit": True},
+                message=(
+                    "Host Mission completed its LangGraph proof loop and report recovery."
+                    if completion_outcome is HostRunStatus.SUCCEEDED
+                    else (
+                        "Host Mission reached the end of its bounded proof loop with "
+                        "open obligations or blockers."
+                    )
+                ),
+                metadata={
+                    "terminal_completed_short_circuit": True,
+                    "open_obligation_count": open_obligation_count,
+                },
+                outcome=completion_outcome,
             )
         except Exception:
             # The run may already be terminal or not yet execution-requested;
@@ -20934,6 +20992,8 @@ def _run_host_stage_framework(
                 "executed_node_count": 0,
                 "materialized_task_count": len(final_state.node_tasks),
                 "terminal_completed": True,
+                "host_run_status": completion_outcome.value,
+                "open_obligation_count": open_obligation_count,
             },
             notes=("Host graph terminal node already completed; no further work.",),
         )
@@ -21383,6 +21443,15 @@ def _run_host_stage_framework(
                 # completed at 13:40:33), so the run summary was taken from a
                 # mid-flight snapshot.  Live worker work keeps the run open; the
                 # next pass picks the pending node up through the entrypoint.
+                materialization = _materialize_host_stage_runtime_tasks(
+                    engagement_id=engagement_id,
+                    run_id=run_id,
+                    actor_id=request.actor_id,
+                    include_completed=True,
+                    include_terminal_nodes=True,
+                    reason="refresh Host task state before terminal completion",
+                    runtime=runtime,
+                )
                 pending_worker_nodes = _host_stage_pending_worker_nodes(
                     materialization.state.node_tasks
                 )
@@ -21525,6 +21594,23 @@ def _run_host_stage_framework(
         active_skill_registry=runtime.active_skill_registry,
         active_store=runtime.active_store,
     )
+    open_obligation_count = _engagement_open_obligation_count(
+        engagement_id,
+        runtime=runtime,
+    )
+    completion_outcome = (
+        _host_run_completion_outcome(
+            _build_host_stage_framework_state(
+                engagement_id,
+                run_id,
+                active_model_config_store=runtime.active_model_config_store,
+                active_store=runtime.active_store,
+            ).state,
+            open_obligation_count=open_obligation_count,
+        )
+        if run_status == "completed"
+        else None
+    )
     summary_event = emit_control_plane_event(runtime.active_store,
         engagement_id,
         event_type="agent_runtime.host_stage_run_completed",
@@ -21571,8 +21657,9 @@ def _run_host_stage_framework(
                     ),
                 )
             ),
-            "open_obligation_count": _engagement_open_obligation_count(
-                engagement_id, runtime=runtime
+            "open_obligation_count": open_obligation_count,
+            "host_run_completion_outcome": (
+                completion_outcome.value if completion_outcome is not None else ""
             ),
             "node_statuses": {record.node_id: record.status for record in execution_records},
             "agent_execution_envelope_ids": [
@@ -21590,14 +21677,23 @@ def _run_host_stage_framework(
         },
     )
     if run_status == "completed":
+        durable_outcome = completion_outcome or HostRunStatus.BUDGET_EXHAUSTED
         runtime.active_host_scheduler.complete_host_run(
             engagement_id,
             run_id,
             actor=request.actor_id,
-            message="Host Mission completed its LangGraph proof loop and report recovery.",
+            message=(
+                "Host Mission completed its LangGraph proof loop and report recovery."
+                if durable_outcome is HostRunStatus.SUCCEEDED
+                else (
+                    "Host Mission reached the end of its bounded proof loop with "
+                    "open obligations or blockers."
+                )
+            ),
             metadata={
                 "checkpoint_id": checkpoint_id,
                 "terminal_node": execution_records[-1].node_id if execution_records else entrypoint,
+                "open_obligation_count": open_obligation_count,
                 "executed_node_ids": list(
                     _host_run_executed_node_ids(
                         engagement_id,
@@ -21607,6 +21703,7 @@ def _run_host_stage_framework(
                     )
                 ),
             },
+            outcome=durable_outcome,
         )
     final_state = _build_host_stage_framework_state(engagement_id, run_id, active_model_config_store=runtime.active_model_config_store, active_store=runtime.active_store)
     # 1.3A: graph execution changes LangGraph state (gates consumed, next

@@ -6,7 +6,7 @@ from typing import Any
 
 from agent.core.models import LLMConfig
 from agent.llm.base import LLMResult, LLMStreamChunk, extract_message_and_tool_calls, extract_usage
-from agent.llm.model_names import bare_model_name
+from agent.llm.model_names import bare_model_name, provider_supports_stream_usage
 from agent.llm.stream_guard import bounded_stream
 
 
@@ -151,7 +151,6 @@ class LiteLLMProvider:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = tool_choice
-
         raw_value = litellm.completion(**payload)
         raw = normalize_litellm_response(raw_value)
         raw.setdefault(
@@ -209,6 +208,8 @@ class LiteLLMProvider:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = tool_choice
+        if provider_supports_stream_usage(self.config.provider):
+            payload["stream_options"] = {"include_usage": True}
         try:
             stream = bounded_stream(
                 litellm.completion(**payload),
@@ -220,7 +221,23 @@ class LiteLLMProvider:
             )
             for event in stream:
                 choices = getattr(event, "choices", None) or []
+                event_usage = getattr(event, "usage", None)
+                usage: dict[str, int] = {}
+                if event_usage is not None:
+                    raw_usage = (
+                        dict(event_usage)
+                        if isinstance(event_usage, dict)
+                        else normalize_litellm_response(event_usage)
+                    )
+                    usage = extract_usage({"usage": raw_usage})
                 if not choices:
+                    if usage:
+                        yield LLMStreamChunk(
+                            content="",
+                            reasoning="",
+                            tool_call_deltas=(),
+                            usage=usage,
+                        )
                     continue
                 delta = getattr(choices[0], "delta", None)
                 if delta is None:
@@ -238,11 +255,6 @@ class LiteLLMProvider:
                         _litellm_tool_call_delta(item)
                         for item in (getattr(delta, "tool_calls", None) or ())
                     )
-                usage = getattr(event, "usage", None)
-                if isinstance(usage, dict):
-                    usage = {str(key): int(value) for key, value in usage.items() if isinstance(value, int)}
-                else:
-                    usage = {}
                 yield LLMStreamChunk(content=content, reasoning=reasoning, tool_call_deltas=tool_deltas, usage=usage)
             yield LLMStreamChunk(done=True)
         except Exception:

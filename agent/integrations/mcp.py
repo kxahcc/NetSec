@@ -20,7 +20,7 @@ from agent.core.prompt_slimming import compact_findings_for_prompt
 from agent.core.redaction import redact_text
 from agent.core.tool_arguments import normalize_tool_arguments
 from agent.core.tool_discovery import discover_known_tools, registration_templates_for_available_tools
-from agent.core.tool_call import tool_call_from_json
+from agent.core.tool_call import provider_tool_function_name, tool_call_from_json
 from agent.core.tool_call import normalize_dynamic_tool_call_arguments
 from agent.core.tool_registry import ToolRegistry
 from agent.storage.evidence import EvidenceStore
@@ -834,7 +834,7 @@ def mcp_tools_to_deepseek_tools(tools: list[dict[str, Any]]) -> list[dict[str, A
             {
                 "type": "function",
                 "function": {
-                    "name": name,
+                    "name": provider_tool_function_name(name),
                     "description": str(tool.get("description") or ""),
                     "parameters": tool.get("inputSchema") or {"type": "object", "properties": {}},
                 },
@@ -1822,7 +1822,7 @@ def _registry_index_tools(registry: ToolRegistry, *, phase: str | None = None) -
         items.append(
             {
                 "function": {
-                    "name": tool.id,
+                    "name": provider_tool_function_name(tool.id),
                     "description": f"{tool.category}; risk={tool.risk_level}; detail via tool_detail.",
                     "parameters": {
                         "type": "object",

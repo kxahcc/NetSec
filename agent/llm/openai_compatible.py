@@ -7,7 +7,7 @@ import urllib.error
 from typing import Any
 
 from agent.core.models import LLMConfig
-from agent.llm.model_names import bare_model_name
+from agent.llm.model_names import bare_model_name, provider_supports_stream_usage
 from agent.llm.base import (
     LLMResult,
     bearer_headers,
@@ -127,6 +127,8 @@ class OpenAICompatibleProvider:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = tool_choice
+        if provider_supports_stream_usage(self.config.provider):
+            payload["stream_options"] = {"include_usage": True}
         url = self.config.base_url.rstrip("/") + "/" + self.config.api_path.lstrip("/")
         headers = bearer_headers(self.config.auth_env)
         last_exc: BaseException | None = None

@@ -263,6 +263,51 @@ def test_openai_compatible_stream_retries_pre_first_byte_reset(monkeypatch) -> N
     assert any(getattr(chunk, "done", False) for chunk in chunks)
 
 
+def test_openai_compatible_stream_requests_final_usage(monkeypatch) -> None:
+    import agent.llm.openai_compatible as compatible_module
+
+    captured: dict[str, object] = {}
+
+    def fake_stream(url, payload, headers):
+        captured.update(payload)
+        yield SimpleNamespace(
+            content="ok",
+            reasoning="",
+            tool_call_deltas=(),
+            usage={},
+            done=False,
+        )
+        yield SimpleNamespace(
+            content="",
+            reasoning="",
+            tool_call_deltas=(),
+            usage={
+                "prompt_tokens": 120,
+                "completion_tokens": 8,
+                "cached_prompt_tokens": 96,
+                "uncached_prompt_tokens": 24,
+            },
+            done=True,
+        )
+
+    monkeypatch.setattr(compatible_module, "streamed_openai_chunks", fake_stream)
+    provider = OpenAICompatibleProvider(
+        LLMConfig(
+            provider="deepseek_official",
+            backend="openai_compatible",
+            base_url="https://api.deepseek.com",
+            api_path="/chat/completions",
+            model="deepseek-flash",
+            auth_env="",
+        )
+    )
+
+    chunks = list(provider.chat_stream([{"role": "user", "content": "ping"}]))
+
+    assert captured["stream_options"] == {"include_usage": True}
+    assert chunks[-1].usage["cached_prompt_tokens"] == 96
+
+
 def test_usage_normalizes_deepseek_and_nested_prompt_cache_tokens() -> None:
     deepseek_usage = extract_usage(
         {
@@ -318,6 +363,59 @@ def test_litellm_provider_sends_role_output_budget(monkeypatch) -> None:
     assert captured["model"] == "deepseek/deepseek-v4-flash"
     assert captured["max_tokens"] == 384
     assert result.usage["total_tokens"] == 5
+
+
+def test_litellm_stream_requests_and_emits_usage_only_chunk(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def completion(**payload):
+        captured.update(payload)
+        return iter(
+            [
+                SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            delta=SimpleNamespace(
+                                content="ok",
+                                reasoning_content="",
+                                tool_calls=None,
+                            )
+                        )
+                    ],
+                    usage=None,
+                ),
+                SimpleNamespace(
+                    choices=[],
+                    usage=SimpleNamespace(
+                        model_dump=lambda: {
+                            "prompt_tokens": 120,
+                            "completion_tokens": 8,
+                            "prompt_cache_hit_tokens": 96,
+                            "prompt_cache_miss_tokens": 24,
+                        }
+                    ),
+                ),
+            ]
+        )
+
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(completion=completion))
+    provider = LiteLLMProvider(
+        LLMConfig(
+            provider="deepseek_official",
+            backend="litellm",
+            base_url="https://api.deepseek.com",
+            api_path="/chat/completions",
+            model="deepseek-flash",
+            auth_env="",
+        )
+    )
+
+    chunks = list(provider.chat_stream([{"role": "user", "content": "ping"}]))
+
+    assert captured["stream_options"] == {"include_usage": True}
+    usage_chunks = [chunk for chunk in chunks if chunk.usage]
+    assert usage_chunks[-1].usage["cached_prompt_tokens"] == 96
+    assert usage_chunks[-1].usage["uncached_prompt_tokens"] == 24
 
 
 def test_litellm_provider_sends_request_timeout(monkeypatch) -> None:

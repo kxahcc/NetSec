@@ -43,9 +43,13 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     LOCAL_SHA="$(git rev-parse @)"
     UPSTREAM_SHA="$(git rev-parse '@{u}')"
     if [ "$LOCAL_SHA" != "$UPSTREAM_SHA" ]; then
-      echo "refusing to start: checkout $(git rev-parse --short HEAD) is not at its upstream $(git rev-parse --short '@{u}')" >&2
-      echo "run 'git pull --ff-only' (or fetch+merge the intended commit) first" >&2
-      exit 3
+      if [ "${NETSEC_ALLOW_UNPUBLISHED_CHECKOUT:-0}" = "1" ]; then
+        echo "warning: starting unpublished checkout $(git rev-parse --short HEAD); upstream is $(git rev-parse --short '@{u}')" >&2
+      else
+        echo "refusing to start: checkout $(git rev-parse --short HEAD) is not at its upstream $(git rev-parse --short '@{u}')" >&2
+        echo "run 'git pull --ff-only' (or set NETSEC_ALLOW_UNPUBLISHED_CHECKOUT=1 for an intentional scp/bundle deployment)" >&2
+        exit 3
+      fi
     fi
   fi
   # A dirty checkout is the other way the running code can silently differ from

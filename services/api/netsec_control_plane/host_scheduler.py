@@ -207,7 +207,12 @@ class HostRunScheduler:
         unfinished = tuple(
             run.run_id
             for run in prior_runs
-            if run.status.value not in {"succeeded", "failed", "cancelled"}
+            if run.status.value not in {
+                "succeeded",
+                "budget_exhausted",
+                "failed",
+                "cancelled",
+            }
         )
         if unfinished:
             return (
@@ -234,7 +239,12 @@ class HostRunScheduler:
             if run.handoff.chain_id == handoff.chain_id
             and (run.handoff.chain_step or 0) < handoff.chain_step
             and run.run_id != record.run_id
-            and run.status.value in {"succeeded", "failed", "cancelled"}
+            and run.status.value in {
+                "succeeded",
+                "budget_exhausted",
+                "failed",
+                "cancelled",
+            }
         )
         inherited: dict[str, Any] = {}
         for run in prior_runs:
@@ -400,6 +410,7 @@ class HostRunScheduler:
         actor: str = "agent_runtime",
         message: str = "Host Mission completed its LangGraph proof loop",
         metadata: dict[str, Any] | None = None,
+        outcome: HostRunStatus = HostRunStatus.SUCCEEDED,
     ) -> HostRunRecord:
         """Commit the terminal Host graph result to the product lifecycle.
 
@@ -408,11 +419,17 @@ class HostRunScheduler:
         global engagement graph from disagreeing about whether Stage 2 ended.
         """
 
+        if outcome not in {
+            HostRunStatus.SUCCEEDED,
+            HostRunStatus.BUDGET_EXHAUSTED,
+            HostRunStatus.FAILED,
+        }:
+            raise ContractViolation(
+                f"host run completion outcome must be terminal, got {outcome.value}"
+            )
         record = self.store.get_host_run(engagement_id, run_id)
-        if record.status is HostRunStatus.SUCCEEDED:
-            return record
         if _is_terminal(record.status):
-            raise ContractViolation(f"host run {run_id} is already terminal: {record.status.value}")
+            return record
         if not record.execution_requested or record.status not in {HostRunStatus.RUNNING, HostRunStatus.QUEUED}:
             raise ContractViolation(
                 f"host run {run_id} cannot complete before execution starts: {record.status.value}"
@@ -431,9 +448,9 @@ class HostRunScheduler:
         )
         updated = record.model_copy(
             update={
-                "status": HostRunStatus.SUCCEEDED,
+                "status": outcome,
                 "last_message": message,
-                "exit_code": 0,
+                "exit_code": 0 if outcome is HostRunStatus.SUCCEEDED else None,
                 "completed_at": now,
                 "updated_at": now,
             }
@@ -447,8 +464,9 @@ class HostRunScheduler:
                 "execution_backend": record.execution_backend,
                 "graph_entrypoint": record.graph_entrypoint,
                 "message": message,
+                "completion_outcome": outcome.value,
                 "terminal_closure_task_ids": list(terminal_closure_ids),
-                "terminal_closure_reason": "terminal_closure",
+                "terminal_closure_reason": f"terminal_closure:{outcome.value}",
                 **dict(metadata or {}),
             },
         )
@@ -670,7 +688,12 @@ def _is_durable_checkpoint_id(value: str) -> bool:
 
 
 def _is_terminal(status: HostRunStatus) -> bool:
-    return status in {HostRunStatus.SUCCEEDED, HostRunStatus.FAILED, HostRunStatus.CANCELLED}
+    return status in {
+        HostRunStatus.SUCCEEDED,
+        HostRunStatus.BUDGET_EXHAUSTED,
+        HostRunStatus.FAILED,
+        HostRunStatus.CANCELLED,
+    }
 
 
 def assert_host_run_accepts_new_tasks(

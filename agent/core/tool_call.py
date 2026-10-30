@@ -1,17 +1,130 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 from typing import Any
 
 from agent.core.models import ToolCall
 
 
 CONTROL_ACTION_NAMES = {"continue", "phase_change", "request_human_gate", "report", "stop"}
+_EXTERNAL_MCP_PROVIDER_PREFIX = "external_mcp__"
+_NATIVE_PROVIDER_PREFIX = "native__"
+_HASHED_PROVIDER_ALIAS_PREFIX = "h_"
+_PROVIDER_FUNCTION_NAME_LIMIT = 64
+_PROVIDER_ALIASES: dict[str, str] = {}
+_PROVIDER_ALIASES_BY_TOOL_ID: dict[str, str] = {}
+
+
+def _encode_provider_component(value: str) -> str:
+    """Percent-style encode bytes using only the function-name safe alphabet."""
+
+    encoded: list[str] = []
+    for byte in value.encode("utf-8"):
+        character = chr(byte)
+        if character.isascii() and (character.isalnum() or character == "-"):
+            encoded.append(character)
+        else:
+            encoded.append(f"_{byte:02x}")
+    return "".join(encoded)
+
+
+def _decode_provider_component(value: str) -> str | None:
+    decoded = bytearray()
+    index = 0
+    while index < len(value):
+        character = value[index]
+        if character != "_":
+            if not character.isascii() or not (character.isalnum() or character == "-"):
+                return None
+            decoded.extend(character.encode("ascii"))
+            index += 1
+            continue
+        if index + 2 >= len(value):
+            return None
+        try:
+            decoded.append(int(value[index + 1 : index + 3], 16))
+        except ValueError:
+            return None
+        index += 3
+    try:
+        return decoded.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _remember_provider_alias(alias: str, tool_id: str) -> str:
+    _PROVIDER_ALIASES[alias] = tool_id
+    _PROVIDER_ALIASES_BY_TOOL_ID[tool_id] = alias
+    return alias
+
+
+def _hashed_provider_alias(prefix: str, tool_id: str) -> str:
+    existing = _PROVIDER_ALIASES_BY_TOOL_ID.get(tool_id)
+    if existing:
+        return existing
+    digest = hashlib.sha256(tool_id.encode("utf-8")).hexdigest()[:32]
+    return _remember_provider_alias(
+        f"{prefix}{_HASHED_PROVIDER_ALIAS_PREFIX}{digest}",
+        tool_id,
+    )
+
+
+def provider_tool_function_name(tool_id: str) -> str:
+    """Encode an internal tool id for strict provider function-name grammars."""
+
+    value = str(tool_id or "").strip()
+    if value.startswith("external_mcp:"):
+        server_id, separator, tool_name = value.removeprefix("external_mcp:").partition(":")
+        if not separator or not server_id or not tool_name:
+            return _hashed_provider_alias(_EXTERNAL_MCP_PROVIDER_PREFIX, value)
+        alias = (
+            _EXTERNAL_MCP_PROVIDER_PREFIX
+            + _encode_provider_component(server_id)
+            + "__"
+            + _encode_provider_component(tool_name)
+        )
+        if len(alias) <= _PROVIDER_FUNCTION_NAME_LIMIT:
+            return _remember_provider_alias(alias, value)
+        return _hashed_provider_alias(_EXTERNAL_MCP_PROVIDER_PREFIX, value)
+    if re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", value):
+        return value
+    encoded = _NATIVE_PROVIDER_PREFIX + _encode_provider_component(value)
+    if len(encoded) <= _PROVIDER_FUNCTION_NAME_LIMIT:
+        return _remember_provider_alias(encoded, value)
+    return _hashed_provider_alias(_NATIVE_PROVIDER_PREFIX, value)
+
+
+def internal_tool_id_from_function_name(function_name: str) -> str:
+    """Decode a provider-safe function name back to its internal tool id."""
+
+    value = str(function_name or "").strip()
+    remembered = _PROVIDER_ALIASES.get(value)
+    if remembered:
+        return remembered
+    if value.startswith(_EXTERNAL_MCP_PROVIDER_PREFIX):
+        server_id, separator, tool_name = value.removeprefix(
+            _EXTERNAL_MCP_PROVIDER_PREFIX
+        ).partition("__")
+        if not separator or not server_id or not tool_name:
+            return value
+        decoded_server_id = _decode_provider_component(server_id)
+        decoded_tool_name = _decode_provider_component(tool_name)
+        if decoded_server_id is None or decoded_tool_name is None:
+            return value
+        return f"external_mcp:{decoded_server_id}:{decoded_tool_name}"
+    if value.startswith(_NATIVE_PROVIDER_PREFIX):
+        decoded = _decode_provider_component(
+            value.removeprefix(_NATIVE_PROVIDER_PREFIX)
+        )
+        return decoded if decoded is not None else value
+    return value
 
 
 def tool_call_function_name(raw_tool_call: dict[str, Any]) -> str:
     function = raw_tool_call.get("function") or {}
-    return str(function.get("name") or "")
+    return internal_tool_id_from_function_name(str(function.get("name") or ""))
 
 
 def tool_call_arguments(raw_tool_call: dict[str, Any]) -> dict[str, Any]:

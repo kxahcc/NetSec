@@ -14,7 +14,10 @@ python -m pytest `
   -q
 
 Write-Host "== ruff =="
-python -m ruff check services/api/netsec_control_plane
+python -m ruff check `
+  --config pyproject.toml `
+  --select E4,E7,E9,F `
+  services/api/netsec_control_plane
 
 Write-Host "== frontend typecheck/build =="
 Push-Location apps/web
