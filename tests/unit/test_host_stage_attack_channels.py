@@ -243,6 +243,36 @@ def test_technology_handoff_stays_context_not_a_proof_channel() -> None:
     assert channels == ()
 
 
+def test_login_interface_observation_remains_an_actionable_auth_channel() -> None:
+    host_run = SimpleNamespace(
+        engagement_id="eng-login-channel",
+        run_id="run-login-channel",
+        handoff=SimpleNamespace(
+            target=SimpleNamespace(url="http://target.test/login.php"),
+            hypotheses=(
+                CandidateFinding(
+                    finding_id="candidate:asm-login",
+                    title="Login interface discovered",
+                    category="login-interface",
+                    channel_type="login_form",
+                    url="http://target.test/login.php",
+                    method="GET",
+                ),
+            ),
+            asm_hypotheses=(),
+            scope_snapshot=SimpleNamespace(lab_profile_ref=""),
+        ),
+    )
+
+    channels = _host_stage_attack_channels(host_run, (), store=_store(()))
+
+    assert len(channels) == 1
+    assert channels[0]["channel_type"] == "login_form"
+    assert "web_login_form" in {
+        str(item.get("tool_id") or "") for item in channels[0]["candidate_tools"]
+    }
+
+
 def test_l2_work_orders_preserve_the_shared_hypothesis_contract() -> None:
     host_run = SimpleNamespace(
         engagement_id="eng-l2-hypothesis",

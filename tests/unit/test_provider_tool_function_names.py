@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "agent"))
 
 from agent.core.tool_call import (  # noqa: E402
     internal_tool_id_from_function_name,
+    normalize_dynamic_tool_call_arguments,
     provider_tool_function_name,
     tool_call_function_name,
 )
@@ -37,6 +38,21 @@ def test_external_mcp_name_round_trips_punctuation_and_underscores() -> None:
 
     assert provider_name == "external_mcp__ext-ticketing__ticket_2ecreate_5f_5freview"
     assert internal_tool_id_from_function_name(provider_name) == internal_id
+
+
+def test_dynamic_tool_call_wrapper_decodes_provider_safe_mcp_name() -> None:
+    internal_id = "external_mcp:cve:cve_by_product"
+    provider_name = provider_tool_function_name(internal_id)
+
+    nested_id, arguments, _reason = normalize_dynamic_tool_call_arguments(
+        {
+            "tool_id": provider_name,
+            "arguments": {"keyword": "Damn Vulnerable Web Application"},
+        }
+    )
+
+    assert nested_id == internal_id
+    assert arguments == {"keyword": "Damn Vulnerable Web Application"}
 
 
 def test_long_external_mcp_name_uses_a_bounded_reversible_alias() -> None:

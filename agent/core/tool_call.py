@@ -342,7 +342,11 @@ def _normalize_control_action_id(value: Any) -> str:
         return action
     if value is None:
         return ""
-    return str(value).strip()
+    # The dynamic ``tool_call`` wrapper receives the same provider-safe names
+    # that direct function calling exposes.  Decode them here as well, otherwise
+    # the direct path resolves ``external_mcp__server__tool`` while the nested
+    # path reports that exact provider name as an unknown tool.
+    return internal_tool_id_from_function_name(str(value).strip())
 
 
 def _argument_json_candidates(text: str) -> list[str]:

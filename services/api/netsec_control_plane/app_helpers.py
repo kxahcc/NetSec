@@ -8541,6 +8541,17 @@ _PROOF_LANE_CONTEXT_ONLY_CATEGORIES = frozenset({
     "other",
 })
 
+# Surface kinds that name a concrete place a proof can act on.  Their producer
+# often carries an observation-only category (``login_interface`` and friends),
+# which is correct for a finding row but not for a proof channel.  This mapping
+# promotes the actionable interface to the class its validator works on.
+_ACTIONABLE_WEB_CHANNEL_CLASSES = {
+    "login_form": "auth",
+    "admin_interface": "access_control",
+    "upload_endpoint": "file_upload",
+    "api_endpoint": "info_disclosure",
+}
+
 
 def _is_proof_lane_context_only(value: Any) -> bool:
     return normalize_class_token(value) in _PROOF_LANE_CONTEXT_ONLY_CATEGORIES
@@ -8574,8 +8585,15 @@ def _host_stage_attack_channels(
     only sees an empty attack_channels list and tests whatever it guesses.
     """
 
-    channels: list[dict[str, Any]] = [
-        {
+    channels: list[dict[str, Any]] = []
+    for finding in host_run.handoff.hypotheses:
+        channel_type = str(finding.channel_type or "").strip().lower()
+        category = str(finding.category or "").strip()
+        if _is_proof_lane_context_only(category):
+            category = _ACTIONABLE_WEB_CHANNEL_CLASSES.get(channel_type, "")
+        if not category or (not finding.channel_type and not finding.url):
+            continue
+        channels.append({
             "finding_id": finding.finding_id,
             # One identity for the channel, everywhere: the obligation the model
             # will be asked to settle.  ``finding_id`` stays the Stage-1 label the
@@ -8584,11 +8602,11 @@ def _host_stage_attack_channels(
                 url=finding.url,
                 method=finding.method,
                 param=finding.param,
-                category=finding.channel_type or finding.category,
+                category=category,
             )
             or finding.finding_id,
             "title": finding.title,
-            "category": finding.category,
+            "category": category,
             "severity_signal": finding.severity_signal,
             "stage_cap": finding.stage_cap,
             "channel_type": finding.channel_type,
@@ -8600,13 +8618,9 @@ def _host_stage_attack_channels(
             # answer.  The platform used to keep this mapping to itself and publish only the
             # conclusion it derived from it.
             "candidate_tools": list(
-                _validation_candidates_for_class(finding.channel_type or finding.category)
+                _validation_candidates_for_class(category)
             ),
-        }
-        for finding in host_run.handoff.hypotheses
-        if (finding.channel_type or finding.url)
-        and not _is_proof_lane_context_only(finding.category)
-    ]
+        })
     # Stage 1 can describe the same endpoint as a bare host:port and as a full
     # URL. The judgement ledger already uses claim identity; the Host channel
     # workbench must use it too or it asks the Agent to settle the same claim
