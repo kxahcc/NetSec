@@ -55,6 +55,27 @@ def test_stage1_cannot_complete_without_a_recorded_model_priority() -> None:
     assert accepted["status"] == "completed"
 
 
+def test_stage1_priority_recorded_in_an_earlier_claim_satisfies_the_gate() -> None:
+    completed = {
+        "status": "completed",
+        "summary": "surface mapped",
+        "failure_attribution": {"blockers": []},
+        "repair_actions": [],
+    }
+
+    accepted = _enforce_stage1_prioritisation_step(
+        completed,
+        successful_tool_ids=set(),
+        worker_kind="web_surface",
+        recorded_in_engagement=True,
+    )
+
+    assert accepted["status"] == "completed"
+    assert "stage1_prioritisation_missing" not in accepted.get("failure_attribution", {}).get(
+        "blockers", ()
+    )
+
+
 def test_a_priority_without_a_reason_is_refused() -> None:
     decision = evaluate_prioritisation(
         [{"unit": "asset-1", "priority": "high", "reason": "", "evidence_refs": ["ev-1"]}],

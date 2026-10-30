@@ -3218,6 +3218,11 @@ def _run_claimed_task_impl(
                 normalized,
                 successful_tool_ids=successful_tool_ids,
                 worker_kind=str(task.get("worker_kind") or ""),
+                recorded_in_engagement=_engagement_has_event(
+                    client,
+                    config.engagement_id,
+                    "stage1.prioritisation.recorded",
+                ),
             )
             # replay every accepted judgement against the artifact it cites.
             # A record that is missing, hashless or changed downgrades the
@@ -8094,6 +8099,25 @@ def _latest_engagement_event_cursor(client: JsonHttpClient, engagement_id: str) 
     except Exception:  # noqa: BLE001 - event cursor is best-effort for steering.
         return ""
     return str(payload.get("next_cursor") or "")
+
+
+def _engagement_has_event(
+    client: JsonHttpClient,
+    engagement_id: str,
+    event_type: str,
+) -> bool:
+    """Read a durable event fact without confusing it with this claim's tools."""
+
+    try:
+        payload = client.get_json(
+            f"/engagements/{quote(engagement_id, safe='')}/events?limit=500"
+        )
+    except Exception:  # noqa: BLE001 - a failed read cannot prove the fact.
+        return False
+    return any(
+        isinstance(event, dict) and str(event.get("event_type") or "") == event_type
+        for event in payload.get("events") or ()
+    )
 
 
 def _poll_operator_steering_messages(

@@ -2742,6 +2742,7 @@ def _enforce_stage1_prioritisation_step(
     *,
     successful_tool_ids: set[str],
     worker_kind: str,
+    recorded_in_engagement: bool = False,
 ) -> dict[str, Any]:
     """Require the mapping agent to record its own target priority."""
 
@@ -2749,6 +2750,7 @@ def _enforce_stage1_prioritisation_step(
         worker_kind not in {"web_surface", "technology_waf"}
         or str(normalized.get("status") or "") != "completed"
         or "stage1_prioritisation" in successful_tool_ids
+        or recorded_in_engagement
     ):
         return normalized
     failure = (
