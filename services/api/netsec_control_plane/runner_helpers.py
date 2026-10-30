@@ -7467,7 +7467,11 @@ def _normalize_node_contract(
             state.metadata["evidence_judge_feedback"] = judge_feedback
             state.repair_actions = list(_dedupe_strings((*state.repair_actions, *judge_feedback["repair_actions"])))
             if judge_feedback["blockers"] and state.status == "completed":
-                state.status = "deferred"
+                # ``needs_evidence`` is a valid judge verdict, not malformed
+                # output.  Keep the node completed so the graph can route to
+                # repair reflection with the named gaps.  Changing this to
+                # deferred made the structured-output retry consume another
+                # model turn on the same judge instead of repairing evidence.
                 state.summary = _localized(
                     envelope,
                     "Host Evidence Judge 发现证据缺口或下调了证明等级；proof-loop 必须先修复证据，或保留下调后的等级再继续。",
