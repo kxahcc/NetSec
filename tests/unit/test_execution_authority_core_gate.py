@@ -1,0 +1,181 @@
+from __future__ import annotations
+
+import sys
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packages" / "contracts"))
+sys.path.insert(0, str(ROOT / "services" / "api"))
+
+from netsec_control_plane.agent_runtime import (  # noqa: E402
+    AgentRuntimeContextWindow,
+    AgentRuntimeSnapshot,
+    AgentRuntimeTask,
+    AgentRuntimeTaskCancelRequest,
+    AgentRuntimeTaskClaimRequest,
+)
+from netsec_control_plane.engagements import EngagementCreateRequest  # noqa: E402
+from netsec_control_plane.execution_authority import TaskBoardExecutionAuthority  # noqa: E402
+from netsec_control_plane.store import InMemoryControlPlaneStore  # noqa: E402
+from netsec_v2_contracts import ContractViolation  # noqa: E402
+
+
+class FakeExecutionCoreRegistry:
+    def __init__(self, status: dict[str, Any] | None) -> None:
+        self.status_value = status
+        self.cancelled: list[tuple[str, str]] = []
+
+    def status(self, run_id: str) -> dict[str, Any] | None:
+        return self.status_value
+
+    def cancel(self, run_id: str, reason: str = "execution_cancelled") -> bool:
+        self.cancelled.append((run_id, reason))
+        if self.status_value is not None:
+            self.status_value = {
+                **self.status_value,
+                "cancelled": True,
+                "cancellation_reason": reason,
+            }
+        return True
+
+
+@contextmanager
+def _claim_lock(_engagement_id: str) -> Iterator[None]:
+    yield
+
+
+def _task(engagement_id: str) -> AgentRuntimeTask:
+    return AgentRuntimeTask(
+        task_id="task-core-gate",
+        engagement_id=engagement_id,
+        agent_role="host_pentest",
+        title="Core gate worker",
+        objective="Exercise ExecutionCore ownership.",
+        status="ready",
+        phase="host_pentest_running",
+        worker_kind="host_pentest",
+        host_run_id="run-core-gate",
+    )
+
+
+def _snapshot(engagement_id: str, task: AgentRuntimeTask) -> AgentRuntimeSnapshot:
+    return AgentRuntimeSnapshot(
+        engagement_id=engagement_id,
+        current_phase="host_pentest_running",
+        current_task_id=task.task_id,
+        tasks=(task,),
+        context_window=AgentRuntimeContextWindow(strategy="test"),
+    )
+
+
+def _authority(
+    store: InMemoryControlPlaneStore,
+    snapshot: AgentRuntimeSnapshot,
+    registry: FakeExecutionCoreRegistry,
+) -> TaskBoardExecutionAuthority:
+    return TaskBoardExecutionAuthority(
+        store=store,
+        snapshot_provider=lambda _engagement_id, **_kwargs: snapshot,
+        claim_lock=_claim_lock,
+        record_claim_miss=lambda *_args, **_kwargs: None,
+        claimed_task_with_coverage_guidance=lambda _store, _engagement_id, task: task,
+        execution_core_registry=registry,
+    )
+
+
+def _claim_request() -> AgentRuntimeTaskClaimRequest:
+    return AgentRuntimeTaskClaimRequest(
+        host_run_id="run-core-gate",
+        execution_owner="agent_worker",
+        worker_id="core-gate-worker",
+        holder_id="core-gate-holder",
+        actor_id="agent_worker",
+    )
+
+
+@pytest.mark.parametrize(
+    ("active", "cancelled"),
+    [(True, False), (False, True)],
+)
+def test_claim_is_rejected_while_core_is_active_or_cancelled(
+    active: bool,
+    cancelled: bool,
+) -> None:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-core-gate", root_domains=("example.test",))
+    )
+    task = _task(engagement.engagement_id)
+    registry = FakeExecutionCoreRegistry(
+        {
+            "run_id": "run-core-gate",
+            "active": active,
+            "cancelled": cancelled,
+            "cancellation_reason": "operator cancelled",
+        }
+    )
+    authority = _authority(store, _snapshot(engagement.engagement_id, task), registry)
+
+    with pytest.raises(ContractViolation):
+        authority.claim_next(engagement.engagement_id, _claim_request())
+
+
+def test_claim_records_inactive_core_status() -> None:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-core-gate", root_domains=("example.test",))
+    )
+    task = _task(engagement.engagement_id)
+    registry = FakeExecutionCoreRegistry(
+        {
+            "run_id": "run-core-gate",
+            "active": False,
+            "cancelled": False,
+            "cancellation_reason": "",
+        }
+    )
+    authority = _authority(store, _snapshot(engagement.engagement_id, task), registry)
+
+    response = authority.claim_next(engagement.engagement_id, _claim_request())
+
+    assert response.claimed is True
+    assert response.task is not None
+    assert response.task.lease is not None
+    assert response.task.lease.status == "active"
+    assert response.event is not None
+    assert response.event.payload["execution_core"]["run_id"] == "run-core-gate"
+    assert response.event.payload["execution_core"]["active"] is False
+
+
+def test_task_cancel_cancels_the_owning_execution_core() -> None:
+    store = InMemoryControlPlaneStore()
+    engagement = store.create_engagement(
+        EngagementCreateRequest(engagement_id="eng-core-gate", root_domains=("example.test",))
+    )
+    task = _task(engagement.engagement_id)
+    registry = FakeExecutionCoreRegistry(
+        {
+            "run_id": "run-core-gate",
+            "active": False,
+            "cancelled": False,
+            "cancellation_reason": "",
+        }
+    )
+    authority = _authority(store, _snapshot(engagement.engagement_id, task), registry)
+
+    response = authority.cancel(
+        engagement.engagement_id,
+        task.task_id,
+        AgentRuntimeTaskCancelRequest(
+            actor_id="operator",
+            reason="operator cancelled core-gated task",
+        ),
+    )
+
+    assert response.task.status == "cancelled"
+    assert registry.cancelled == [("run-core-gate", "operator cancelled core-gated task")]

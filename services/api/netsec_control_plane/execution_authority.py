@@ -43,12 +43,14 @@ class TaskBoardExecutionAuthority:
         claim_lock: Callable[[str], AbstractContextManager[Any]],
         record_claim_miss: Callable[..., Any],
         claimed_task_with_coverage_guidance: Callable[..., Any],
+        execution_core_registry: Any | None = None,
     ) -> None:
         self.store = store
         self.snapshot_provider = snapshot_provider
         self.claim_lock = claim_lock
         self.record_claim_miss = record_claim_miss
         self.claimed_task_with_coverage_guidance = claimed_task_with_coverage_guidance
+        self.execution_core_registry = execution_core_registry
 
     def _snapshot(self, engagement_id: str, *, force_refresh: bool = False) -> Any:
         if force_refresh:
@@ -67,6 +69,38 @@ class TaskBoardExecutionAuthority:
         if task.status in {"completed", "failed", "cancelled"}:
             raise ContractViolation(
                 f"task_{task.status}: worker writes are closed for this runtime task"
+            )
+
+    def _execution_core_status(self, task: AgentRuntimeTask) -> dict[str, Any] | None:
+        run_id = str(task.host_run_id or "")
+        if not run_id or self.execution_core_registry is None:
+            return None
+        return self.execution_core_registry.status(run_id)
+
+    @staticmethod
+    def _require_core_claimable(
+        task: AgentRuntimeTask,
+        core_status: dict[str, Any] | None,
+    ) -> None:
+        if core_status is None:
+            return
+        if bool(core_status.get("active")):
+            raise ContractViolation(
+                f"execution core {task.host_run_id!r} already has an active runner"
+            )
+        if bool(core_status.get("cancelled")):
+            raise ContractViolation(
+                f"execution core {task.host_run_id!r} is cancelled: "
+                f"{core_status.get('cancellation_reason') or 'execution_cancelled'}"
+            )
+
+    @staticmethod
+    def _require_core_allows_worker_write(
+        core_status: dict[str, Any] | None,
+    ) -> None:
+        if core_status is not None and bool(core_status.get("cancelled")):
+            raise ContractViolation(
+                "execution_core_cancelled: worker writes are closed for this Host run"
             )
 
     def claim_next(
@@ -107,6 +141,8 @@ class TaskBoardExecutionAuthority:
                     reason=reason,
                     snapshot=snapshot,
                 )
+            core_status = self._execution_core_status(task)
+            self._require_core_claimable(task, core_status)
             leased_task = task_with_lease(
                 task,
                 AgentRuntimeTaskLeaseRequest(
@@ -133,6 +169,7 @@ class TaskBoardExecutionAuthority:
                     "holder_id": request.holder_id,
                     "note": request.note,
                     "claim_next": True,
+                    "execution_core": core_status,
                     "claim_criteria": {
                         "agent_role": request.agent_role,
                         "worker_kind": request.worker_kind,
@@ -161,6 +198,7 @@ class TaskBoardExecutionAuthority:
         request: AgentRuntimeTaskLeaseRequest,
     ) -> AgentRuntimeMutationResponse:
         task = self._task_by_id(engagement_id, task_id)
+        self._require_core_allows_worker_write(self._execution_core_status(task))
         if task.status in {"completed", "failed", "cancelled"}:
             raise ContractViolation("completed, failed, or cancelled tasks cannot be leased")
         current_lease = task.lease
@@ -198,6 +236,7 @@ class TaskBoardExecutionAuthority:
         request: AgentRuntimeTaskHeartbeatRequest,
     ) -> AgentRuntimeMutationResponse:
         task = self._task_by_id(engagement_id, task_id)
+        self._require_core_allows_worker_write(self._execution_core_status(task))
         self._require_writable(task)
         if task.lease is None:
             raise ContractViolation(f"task {task_id} has no active lease to heartbeat")
@@ -233,6 +272,7 @@ class TaskBoardExecutionAuthority:
         request: AgentRuntimeTaskReleaseRequest,
     ) -> AgentRuntimeMutationResponse:
         task = self._task_by_id(engagement_id, task_id)
+        self._require_core_allows_worker_write(self._execution_core_status(task))
         if task.lease is not None and request.lease_id and request.lease_id != task.lease.lease_id:
             raise ContractViolation(f"task {task_id} lease id does not match")
         released_task = task_with_release(task, request)
@@ -265,6 +305,12 @@ class TaskBoardExecutionAuthority:
         task = self._task_by_id(engagement_id, task_id)
         if task.status in {"completed", "cancelled"}:
             raise ContractViolation(f"task {task_id} is already terminal: {task.status}")
+        core_status = self._execution_core_status(task)
+        if core_status is not None and not bool(core_status.get("cancelled")):
+            self.execution_core_registry.cancel(
+                str(task.host_run_id or ""),
+                reason=request.reason or "operator cancelled runtime task",
+            )
         signal_agent_task_interrupt(
             engagement_id,
             task_id,

@@ -346,6 +346,7 @@ def register_engagement_agent_runtime_routes(
     current_mission_projection: Any,
     dispatch_engagement_agent_runtime_loop: Any,
     dispatch_engagement_agent_runtime_tasks: Any,
+    execution_core_registry: Any,
     http_exchange_store: Any,
     model_stream_lock: Any,
     model_stream_store: Any,
@@ -386,6 +387,7 @@ def register_engagement_agent_runtime_routes(
         claim_lock=_engagement_claim_lock,
         record_claim_miss=_record_claim_miss,
         claimed_task_with_coverage_guidance=_claimed_task_with_coverage_guidance,
+        execution_core_registry=execution_core_registry,
     )
 
     @app.get("/engagements/{engagement_id}/agent-runtime", response_model=AgentRuntimeSnapshot)

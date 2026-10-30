@@ -25480,6 +25480,7 @@ def create_app(
         current_mission_projection=partial(current_mission_projection, runtime=runtime),
         dispatch_engagement_agent_runtime_loop=dispatch_engagement_agent_runtime_loop,
         dispatch_engagement_agent_runtime_tasks=dispatch_engagement_agent_runtime_tasks,
+        execution_core_registry=execution_core_registry,
         http_exchange_store=http_exchange_store,
         model_stream_lock=model_stream_lock,
         model_stream_store=model_stream_store,

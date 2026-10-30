@@ -50,3 +50,42 @@ def test_task_board_execution_authority_owns_the_lease_surface() -> None:
         "release",
         "cancel",
     }.issubset(methods)
+
+
+def test_task_board_authority_is_gated_by_execution_core_registry() -> None:
+    route_path = CONTROL_PLANE_ROOT / "route_engagements_runtime.py"
+    authority_path = CONTROL_PLANE_ROOT / "execution_authority.py"
+    route_tree = ast.parse(route_path.read_text(encoding="utf-8"), filename=str(route_path))
+    authority_tree = ast.parse(
+        authority_path.read_text(encoding="utf-8"), filename=str(authority_path)
+    )
+
+    route_function = next(
+        node
+        for node in route_tree.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "register_engagement_agent_runtime_routes"
+    )
+    route_arguments = {
+        argument.arg for argument in route_function.args.kwonlyargs
+    }
+    authority_constructor = next(
+        node
+        for node in ast.walk(authority_tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "__init__"
+    )
+    authority_arguments = {
+        argument.arg for argument in authority_constructor.args.kwonlyargs
+    }
+    constructor_call = next(
+        node
+        for node in ast.walk(route_tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "TaskBoardExecutionAuthority"
+    )
+    constructor_keywords = {keyword.arg for keyword in constructor_call.keywords}
+
+    assert "execution_core_registry" in route_arguments
+    assert "execution_core_registry" in authority_arguments
+    assert "execution_core_registry" in constructor_keywords
