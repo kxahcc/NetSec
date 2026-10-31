@@ -151,6 +151,45 @@ def test_subagent_completion_finding_enters_the_ledger_as_model_authored() -> No
     assert report_rows[0]["ledger_claim_kind"] == "finding"
 
 
+def test_subagent_completion_inherits_shape_from_its_evidence_judgement() -> None:
+    finding = {
+        "channel": "file_upload",
+        "url": "http://target.test/upload/",
+        "method": "POST",
+        "param": "uploaded",
+        "verdict": "confirmed",
+        "evidence_ref_ids": ["subagent:subagent_2:ev_upload"],
+        "reason": "The uploaded marker was read back from the uploads directory.",
+    }
+    shape_event = _Event(
+        "agent_runtime.tool_loop_turn_recorded",
+        {
+            "task_id": "task.subagent_2",
+            "evidence_judgements": [
+                {
+                    "evidence_ref": "subagent:subagent_2:ev_upload",
+                    "shape": "readback",
+                    "status": "accepted",
+                }
+            ],
+        },
+    )
+    completion = _Event(
+        "agent_graph.completed",
+        {
+            "agent_id": "subagent_2",
+            "task_id": "task.subagent_2",
+            "findings": ["evidence:" + json.dumps(finding, sort_keys=True)],
+        },
+    )
+
+    ledger = ledger_from_events((shape_event, completion))
+    record = ledger.records["subagent:subagent_2:file_upload"]
+
+    assert record.status == STATUS_ACCEPTED
+    assert record.evidence_shapes == ("readback",)
+
+
 def test_refuted_requires_a_counterexample() -> None:
     without = ledger_from_events(
         (

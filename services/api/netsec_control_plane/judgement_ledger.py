@@ -745,6 +745,46 @@ def _evidence_target_index(events: Iterable[Any]) -> dict[str, str]:
     return index
 
 
+def _evidence_shape_index(events: Iterable[Any]) -> dict[str, str]:
+    """evidence_id -> the shape the model's judgement row declared."""
+
+    index: dict[str, str] = {}
+    for event in events or ():
+        payload = getattr(event, "payload", None)
+        if not isinstance(payload, Mapping):
+            continue
+        bodies = [payload]
+        inner = payload.get("payload")
+        if isinstance(inner, Mapping):
+            bodies.append(inner)
+        for body in bodies:
+            holders = [body]
+            metadata = body.get("metadata")
+            if isinstance(metadata, Mapping):
+                holders.append(metadata)
+            for holder in holders:
+                rows = (
+                    holder.get("evidence_judgements")
+                    or holder.get("judgements")
+                    or holder.get("channel_verdicts")
+                    or ()
+                )
+                for row in rows or ():
+                    if not isinstance(row, Mapping):
+                        continue
+                    shape = str(row.get("shape") or row.get("evidence_shape") or "").strip()
+                    if not shape:
+                        continue
+                    refs = _strings(
+                        row.get("evidence_refs")
+                        or row.get("evidence_ref")
+                        or row.get("evidence_id")
+                    )
+                    for ref in refs:
+                        index.setdefault(ref, shape)
+    return index
+
+
 #: Containers a recorded turn keeps evidence references in.  Listed explicitly
 #: rather than searched blindly: a deep walk would also pick up ids quoted inside
 #: free text, which is the kind of "found it somewhere" this codebase avoids.
@@ -1350,7 +1390,11 @@ def _claim_id_aliases_across_events(events: Sequence[Any]) -> dict[str, str]:
     return aliases
 
 
-def _subagent_judgements_from_completion(body: Mapping[str, Any]) -> list[dict[str, Any]]:
+def _subagent_judgements_from_completion(
+    body: Mapping[str, Any],
+    *,
+    evidence_shapes: Mapping[str, str] | None = None,
+) -> list[dict[str, Any]]:
     """Transport a sub-agent's structured completion findings to the ledger.
 
     The child model already wrote the verdict, class, target and evidence refs.
@@ -1387,6 +1431,16 @@ def _subagent_judgements_from_completion(body: Mapping[str, Any]) -> list[dict[s
         if not category:
             continue
         claim_id = f"subagent:{agent_id}:{category}"
+        evidence_shape = str(raw.get("evidence_shape") or "").strip()
+        if not evidence_shape and evidence_shapes:
+            evidence_shape = next(
+                (
+                    evidence_shapes[str(ref)]
+                    for ref in evidence_refs
+                    if str(ref) in evidence_shapes
+                ),
+                "",
+            )
         rows.append(
             {
                 "claim_id": claim_id,
@@ -1397,7 +1451,7 @@ def _subagent_judgements_from_completion(body: Mapping[str, Any]) -> list[dict[s
                 "method": str(raw.get("method") or ""),
                 "parameter": str(raw.get("param") or raw.get("parameter") or ""),
                 "evidence_refs": evidence_refs,
-                "evidence_shape": str(raw.get("evidence_shape") or ""),
+                "evidence_shape": evidence_shape,
                 "reason": str(raw.get("reason") or raw.get("summary") or ""),
                 "decided_by": "subagent",
                 "information_source": "subagent",
@@ -1425,6 +1479,7 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
     # F36②: the target each evidence record was bound to.  Read once, over the whole
     # stream, so a verdict written before its evidence sync still gets the binding.
     evidence_targets = _evidence_target_index(events)
+    evidence_shapes = _evidence_shape_index(events)
     for event in events:
         event_type = str(
             getattr(event, "event_type", None)
@@ -1483,7 +1538,10 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
         # acceptance rules and the same ledger record as any other judgement.
         judgement_lists = list(_iter_judgement_lists(body))
         if event_type == "agent_graph.completed":
-            subagent_rows = _subagent_judgements_from_completion(body)
+            subagent_rows = _subagent_judgements_from_completion(
+                body,
+                evidence_shapes=evidence_shapes,
+            )
             if subagent_rows:
                 judgement_lists.append(("subagent_completion", subagent_rows))
         if _judge_turn_items := judge_node_judgements(body):
