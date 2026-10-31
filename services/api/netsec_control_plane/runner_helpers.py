@@ -6960,6 +6960,103 @@ def _normalize_proof_identity_aliases(
         )
 
 
+def _normalize_proof_judgement_identities(
+    parsed: dict[str, Any],
+    judgements: list[dict[str, Any]],
+    *,
+    node_id: str,
+) -> None:
+    """Join proof rows to their judgement rows without inventing a verdict.
+
+    Models often split one object into a proof row and an evidence judgement:
+    the proof row carries class/endpoint/method/parameter, while the judgement
+    row carries the verdict and evidence id.  Copying the already-declared
+    identity into the judgement row lets the ledger classify the claim correctly;
+    it never changes the verdict.
+    """
+
+    node_config = _PROOF_IDENTITY_NODE_ROWS.get(node_id)
+    if node_config is None:
+        return
+    ref_key, list_keys = node_config
+
+    def rows_from(value: Any) -> tuple[dict[str, Any], ...]:
+        if isinstance(value, dict):
+            return (value,)
+        if isinstance(value, (list, tuple)):
+            return tuple(item for item in value if isinstance(item, dict))
+        return ()
+
+    def identity_tokens(row: Mapping[str, Any]) -> set[str]:
+        tokens: set[str] = set()
+        for key in (
+            "id",
+            "ref",
+            "claim_id",
+            "channel_id",
+            "channel_finding_id",
+            "finding_id",
+            "candidate_ref",
+            "channel_ref",
+            "proof_ref",
+            "command_primitive_ref",
+        ):
+            value = row.get(key)
+            if isinstance(value, (list, tuple)):
+                tokens.update(str(item).strip() for item in value if str(item).strip())
+            else:
+                text = str(value or "").strip()
+                if text:
+                    tokens.add(text)
+        return tokens
+
+    proof_rows: list[dict[str, Any]] = []
+    sources = [parsed]
+    observation_updates = parsed.get("observation_updates")
+    if isinstance(observation_updates, dict):
+        sources.append(observation_updates)
+    for source in sources:
+        for key in (*list_keys, ref_key):
+            proof_rows.extend(rows_from(source.get(key)))
+
+    proof_by_token: dict[str, dict[str, Any]] = {}
+    for row in proof_rows:
+        for token in identity_tokens(row):
+            proof_by_token.setdefault(token, row)
+
+    field_aliases = {
+        "category": ("category", "class", "vulnerability_type", "proof_class", "proof_category", "proof_vulnerability_type"),
+        "target": ("endpoint", "url", "target", "proof_endpoint", "proof_url", "proof_target"),
+        "method": ("method", "proof_method", "proof_http_method"),
+        "parameter": ("parameter", "param", "proof_parameter", "proof_param"),
+        "evidence_ref": ("evidence_ref", "evidence_refs", "evidence_id", "probe_ref", "evidence_envelope"),
+        "cwe": ("cwe", "cwe_id"),
+        "evidence_shape": ("proof_type", "evidence_shape"),
+    }
+    for judgement in judgements:
+        if not isinstance(judgement, dict):
+            continue
+        match = next(
+            (
+                proof_by_token[token]
+                for token in identity_tokens(judgement)
+                if token in proof_by_token
+            ),
+            None,
+        )
+        if match is None:
+            continue
+        for destination, aliases in field_aliases.items():
+            if str(judgement.get(destination) or "").strip():
+                continue
+            value = next(
+                (match[alias] for alias in aliases if str(match.get(alias) or "").strip()),
+                None,
+            )
+            if value is not None:
+                judgement[destination] = value
+
+
 def _bind_l3_candidate_rows_to_sole_work_order(
     parsed: dict[str, Any],
     *,
@@ -8604,6 +8701,12 @@ def _normalize_final_agent_response(
             or ()
         )
     evidence_judgements = _dict_tuple(raw_judgements)
+    _normalize_proof_identity_aliases(parsed, node_id=node_id)
+    _normalize_proof_judgement_identities(
+        parsed,
+        evidence_judgements,
+        node_id=node_id,
+    )
     parsed["evidence_judgements"] = list(evidence_judgements)
     evidence_judgements = _normalize_evidence_judgement_schema(evidence_judgements)
     parsed["evidence_judgements"] = list(evidence_judgements)
@@ -8612,7 +8715,6 @@ def _normalize_final_agent_response(
         node_id=node_id,
         envelope=envelope,
     )
-    _normalize_proof_identity_aliases(parsed, node_id=node_id)
     structured_refs = _structured_refs_from_response(parsed, envelope=envelope, task=task)
     _drop_orphan_l3_candidate_refs(parsed, structured_refs)
     _bind_l3_candidate_rows_to_sole_work_order(parsed, node_id=node_id, envelope=envelope)

@@ -448,6 +448,49 @@ def test_l4_real_shape_probe_ref_and_evidence_envelope_survive_normalization() -
     assert normalized["metadata"]["l4_control_refs"]
 
 
+def test_proof_row_identity_joins_the_matching_judgement_row() -> None:
+    normalized = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "confirmed command primitive",
+            "next_action": "continue",
+            "command_primitive_refs": [
+                {
+                    "id": "command_primitive:sqli",
+                    "channel_ref": "channel:sqli",
+                    "class": "sql_injection",
+                    "url": "http://target.test/vulnerabilities/sqli/",
+                    "method": "GET",
+                    "parameter": "id",
+                    "evidence_ref": "ev_sqli",
+                    "proof_type": "readback",
+                }
+            ],
+            "evidence_judgements": [
+                {
+                    "channel_id": "channel:sqli",
+                    "status": "accepted",
+                    "evidence_id": "ev_sqli",
+                }
+            ],
+        },
+        message={"role": "assistant", "content": "confirmed"},
+        envelope={
+            "node_id": "command_primitive_verification",
+            "response_language": "en-US",
+        },
+        task={"task_id": "task", "worker_kind": "host_pentest"},
+    )
+
+    row = normalized["evidence_judgements"][0]
+    assert row["category"] == "sql_injection"
+    assert row["target"] == "http://target.test/vulnerabilities/sqli/"
+    assert row["method"] == "GET"
+    assert row["parameter"] == "id"
+    assert row["evidence_ref"] == "ev_sqli"
+    assert row["claim_kind"] == "finding"
+
+
 def test_unbound_proof_contract_is_repairable_not_accepted() -> None:
     state = _FinalResponseState(
         status="completed",
