@@ -11575,9 +11575,14 @@ def _sync_host_stage_run_agent_after_graph(
         state,
         events=reopen_events,
     )
-    current_node_waiting_worker = (
-        node_task_statuses.get(current_node) == "waiting_worker"
+    host_run_is_running = (
+        host_record is not None
+        and str(getattr(host_record.status, "value", host_record.status) or "") == "running"
     )
+    current_node_waiting_worker = host_run_is_running and node_task_statuses.get(current_node) in {
+        "waiting_worker",
+        "interrupted",
+    }
     if (
         not recovery_node
         and previous_force_final

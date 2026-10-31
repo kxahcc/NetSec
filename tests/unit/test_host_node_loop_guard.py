@@ -156,6 +156,10 @@ def test_run_agent_re_arms_at_next_node_after_l2(monkeypatch) -> None:
 
     class Store:
         @staticmethod
+        def get_host_run(*args: object, **kwargs: object) -> object:
+            return SimpleNamespace(status="running")
+
+        @staticmethod
         def append_event(*args: object, **kwargs: object) -> dict[str, object]:
             appended.update(kwargs)
             return appended
@@ -254,6 +258,10 @@ def test_budget_exhausted_same_node_rearm_stays_contract_only(monkeypatch) -> No
     )
 
     class Store:
+        @staticmethod
+        def get_host_run(*args: object, **kwargs: object) -> object:
+            return SimpleNamespace(status="running")
+
         @staticmethod
         def append_event(*args: object, **kwargs: object) -> dict[str, object]:
             appended.update(kwargs)
@@ -571,6 +579,10 @@ def test_waiting_worker_node_resets_stale_contract_retries(monkeypatch) -> None:
 
     class Store:
         @staticmethod
+        def get_host_run(*args: object, **kwargs: object) -> object:
+            return SimpleNamespace(status="running")
+
+        @staticmethod
         def append_event(*args: object, **kwargs: object) -> dict[str, object]:
             appended.update(kwargs)
             return appended
@@ -588,6 +600,63 @@ def test_waiting_worker_node_resets_stale_contract_retries(monkeypatch) -> None:
     assert metadata["contract_failure_count"] == 0
     assert metadata["contract_retries_exhausted"] is False
     assert metadata["contract_retry_summary"] == ""
+
+
+def test_interrupted_node_on_running_host_is_treated_as_waiting_worker(monkeypatch) -> None:
+    state = _state(phase="l4_control_validation")
+    state_response = SimpleNamespace(
+        state=state,
+        node_tasks=(SimpleNamespace(node_id="l4_control_validation", status="interrupted"),),
+    )
+    run_agent = SimpleNamespace(
+        task_id="run-agent-1",
+        mission_id="mission-loop",
+        conversation_id="session-loop",
+        graph_run_id="graph-loop",
+        status="ready",
+        phase="l4_control_validation",
+        lease=None,
+        next_action="continue",
+        metadata={
+            "host_stage_run_agent": True,
+            "host_stage_node": "l4_control_validation",
+            "contract_retries_exhausted": True,
+            "host_stage_node_model_call_count": {"l4_control_validation": 12},
+        },
+    )
+    appended: dict[str, object] = {}
+    for name, value in {
+        "_build_host_stage_framework_state": lambda *args, **kwargs: state_response,
+        "_host_stage_run_agent_task": lambda *args, **kwargs: run_agent,
+        "_input_evidence_context_from_refs": lambda *args, **kwargs: {},
+        "_host_stage_run_agent_task_status": lambda *args, **kwargs: "ready",
+        "_host_stage_node_waits_for_runtime_start": lambda *args, **kwargs: False,
+        "_host_stage_requires_explicit_runtime_start": lambda *args, **kwargs: False,
+        "_host_stage_node_requires_reopen": lambda *args, **kwargs: False,
+    }.items():
+        monkeypatch.setattr(f"netsec_control_plane.app.{name}", value)
+
+    class Store:
+        @staticmethod
+        def get_host_run(*args: object, **kwargs: object) -> object:
+            return SimpleNamespace(status="running")
+
+        @staticmethod
+        def append_event(*args: object, **kwargs: object) -> dict[str, object]:
+            appended.update(kwargs)
+            return appended
+
+    _sync_host_stage_run_agent_after_graph(
+        engagement_id="eng-loop",
+        run_id="host-loop",
+        actor_id="embedded_agent_worker",
+        last_executed_node="l4_control_validation",
+        active_model_config_store=SimpleNamespace(),
+        active_store=Store,
+    )
+
+    metadata = appended["payload"]["update"]["metadata"]  # type: ignore[index]
+    assert metadata["contract_retries_exhausted"] is False
 
 
 def test_explicit_start_does_not_re_arm_human_or_graph_owned_gates(monkeypatch) -> None:
