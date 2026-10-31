@@ -407,6 +407,54 @@ def test_explicit_start_re_arms_completed_run_agent(monkeypatch) -> None:
     assert update["metadata"]["contract_failure_signature"] == ""
 
 
+def test_explicit_start_refreshes_stale_terminal_markers_on_ready_recovery(monkeypatch) -> None:
+    run_agent = SimpleNamespace(
+        task_id="run-agent-1",
+        mission_id="mission-loop",
+        conversation_id="session-loop",
+        graph_run_id="graph-loop",
+        status="ready",
+        lease=None,
+        metadata={
+            "host_stage_node": "command_primitive_verification",
+            "node_budget_recovery": True,
+            "node_budget_recovery_reason": "old recovery",
+            "node_budget_recovery_baseline_call_count": 16,
+            "tool_budget_exhausted_force_final": True,
+            "contract_repair_only": True,
+            "contract_retries_exhausted": True,
+        },
+    )
+    appended: dict[str, object] = {}
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_run_agent_task",
+        lambda *args, **kwargs: run_agent,
+    )
+
+    class Store:
+        @staticmethod
+        def append_event(*args: object, **kwargs: object) -> dict[str, object]:
+            appended.update(kwargs)
+            return appended
+
+    event = _arm_host_stage_run_agent_for_explicit_start(
+        engagement_id="eng-loop",
+        run_id="host-loop",
+        start_node="command_primitive_verification",
+        actor_id="operator",
+        reason="refresh stale recovery markers",
+        active_model_config_store=SimpleNamespace(),
+        active_store=Store,
+    )
+
+    assert event is not None
+    metadata = appended["payload"]["update"]["metadata"]  # type: ignore[index]
+    assert metadata["tool_budget_exhausted_force_final"] is False
+    assert metadata["contract_repair_only"] is False
+    assert metadata["contract_retries_exhausted"] is False
+    assert metadata["node_budget_recovery_reason"] == "refresh stale recovery markers"
+
+
 def test_explicit_start_does_not_re_arm_human_or_graph_owned_gates(monkeypatch) -> None:
     monkeypatch.setattr(
         "netsec_control_plane.app._host_stage_run_agent_task",

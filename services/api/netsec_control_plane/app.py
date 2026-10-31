@@ -10222,6 +10222,9 @@ def _arm_host_stage_run_agent_for_explicit_start(
         run_agent.status == "ready"
         and metadata.get("node_budget_recovery") is True
         and str(metadata.get("host_stage_node") or "") == node_id
+        and not bool(metadata.get("tool_budget_exhausted_force_final"))
+        and not bool(metadata.get("contract_repair_only"))
+        and not bool(metadata.get("contract_retries_exhausted"))
     ):
         return None
     return emit_control_plane_event(active_store,
