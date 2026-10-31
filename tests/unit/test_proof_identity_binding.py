@@ -773,6 +773,62 @@ def test_observation_only_l3_row_is_not_a_vulnerability_proof_retry() -> None:
     assert state.failure_attribution == {}
 
 
+def test_out_of_scope_l3_rows_do_not_enter_proof_identity_contract() -> None:
+    parsed = {
+        "l3_candidates": [
+            {
+                "id": "l3_sqli",
+                "channel_ref": "obligation:web:input:http://target.test/login:POST:form:username:sqli",
+                "category": "sqli",
+                "endpoint": "http://target.test/login",
+                "method": "POST",
+                "parameter": "username",
+                "evidence_ref": "ev_sqli",
+            },
+            {
+                "id": "l3_xss",
+                "channel_ref": "obligation:web:input:http://target.test/search:GET:query:q:xss",
+                "category": "xss",
+                "endpoint": "http://target.test/search",
+                "method": "GET",
+                "parameter": "q",
+                "evidence_ref": "ev_xss",
+            },
+        ]
+    }
+    state = _FinalResponseState(
+        status="completed",
+        summary="done",
+        next_action="",
+        blocker="",
+        failure_attribution={},
+        repair_actions=[],
+        metadata={},
+        evidence_judgements=(),
+    )
+    _enforce_proof_identity_contract(
+        state,
+        node_id="l3_safe_validation",
+        parsed=parsed,
+        structured_refs={"l3_candidate_refs": ("l3_sqli", "l3_xss")},
+        envelope={
+            "response_language": "en-US",
+            "context_refs": {
+                "scope": {
+                    "objectives": (
+                        "Prove SQL injection. Do not test XSS or other classes."
+                    )
+                }
+            },
+        },
+        evidence_ref_ids={"ev_sqli", "ev_xss"},
+    )
+
+    assert state.status == "completed"
+    assert state.failure_attribution == {}
+    assert state.metadata["proof_identity_out_of_scope_refs"] == ["l3_xss"]
+
+
 def test_confirmed_verdict_covers_context_channel_without_promoting_it() -> None:
     channel = {
         "channel_id": "obligation:web:endpoint:http://target.test/:GET::apache_detect",

@@ -7242,6 +7242,31 @@ def _proof_row_is_observation_only(row: Mapping[str, Any]) -> bool:
     return claim_kind == "observation" or information_source == "observation"
 
 
+def _proof_row_within_objectives(
+    row: Mapping[str, Any],
+    objective_categories: frozenset[str] | None,
+) -> bool:
+    if objective_categories is None:
+        return True
+    proof_class = next(
+        (
+            str(row.get(key) or "").strip()
+            for key in (
+                "class",
+                "category",
+                "type",
+                "vulnerability_type",
+                "proof_class",
+                "proof_category",
+                "proof_vulnerability_type",
+            )
+            if str(row.get(key) or "").strip()
+        ),
+        "",
+    )
+    return class_alias(proof_class) in objective_categories
+
+
 def _proof_evidence_tokens(value: Any) -> set[str]:
     if isinstance(value, (list, tuple, set)):
         return {
@@ -7283,9 +7308,24 @@ def _enforce_proof_identity_contract(
     by_ref: dict[str, dict[str, Any]] = {}
     problems: list[tuple[str, tuple[str, ...]]] = []
     observation_refs: set[str] = set()
+    context_refs = envelope.get("context_refs") if isinstance(envelope.get("context_refs"), dict) else {}
+    scope = context_refs.get("scope") if isinstance(context_refs.get("scope"), dict) else {}
+    scope_objectives = str((scope or {}).get("objectives") or "")
+    objective_categories = (
+        frozenset(
+            class_alias(category)
+            for category in l2_required_categories(scope_objectives)
+        )
+        if scope_objectives
+        else None
+    )
+    out_of_scope_refs: set[str] = set()
     for row in rows:
         token = ref_token(row)
         if not token:
+            continue
+        if not _proof_row_within_objectives(row, objective_categories):
+            out_of_scope_refs.add(token)
             continue
         if _proof_row_is_observation_only(row):
             observation_refs.add(token)
@@ -7330,7 +7370,13 @@ def _enforce_proof_identity_contract(
             missing.append("proof_evidence_unresolved")
         if missing:
             problems.append((token, missing))
-    expected_refs = set(_strings(structured_refs.get(ref_key))) - observation_refs
+    expected_refs = (
+        set(_strings(structured_refs.get(ref_key)))
+        - observation_refs
+        - out_of_scope_refs
+    )
+    if out_of_scope_refs:
+        state.metadata["proof_identity_out_of_scope_refs"] = sorted(out_of_scope_refs)
     for token in sorted(expected_refs - set(by_ref)):
         problems.append((token, ("proof_identity_object_missing",)))
     if not problems:
