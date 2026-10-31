@@ -8472,13 +8472,36 @@ def _normalize_chosen_action_downgrade(
     """Translate a model-declared evidence-only downgrade into repair actions."""
 
     chosen = parsed.get("chosen_action")
-    if not isinstance(chosen, dict):
+    if isinstance(chosen, dict):
+        action = str(chosen.get("action") or "").strip().lower()
+        target = str(chosen.get("target") or "").strip()
+        reason = str(chosen.get("reason") or "").strip()
+    elif isinstance(chosen, str):
+        action = chosen.strip().lower()
+        target = ""
+        reason = ""
+    else:
         return
-    action = str(chosen.get("action") or "").strip().lower()
     if "downgrade_to_evidence_only" not in action:
         return
-    target = str(chosen.get("target") or "").strip()
-    reason = str(chosen.get("reason") or "").strip()
+    if not target:
+        targets: list[str] = []
+        updates = parsed.get("observation_updates")
+        if isinstance(updates, list):
+            for item in updates:
+                if not isinstance(item, dict):
+                    continue
+                value = str(item.get("target") or item.get("url") or "").strip()
+                if value and value not in targets:
+                    targets.append(value)
+        if len(targets) == 1:
+            target = targets[0]
+        else:
+            channels = _envelope_attack_channels(envelope)
+            if len(channels) == 1:
+                target = str(channels[0].get("url") or channels[0].get("finding_id") or "").strip()
+    if not reason:
+        reason = str(parsed.get("thought_summary") or parsed.get("summary") or "").strip()
     if not target or not reason:
         return
 

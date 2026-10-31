@@ -334,6 +334,37 @@ def test_final_response_carries_the_normalized_downgrade_action() -> None:
     ]
 
 
+def test_string_chosen_action_downgrade_uses_model_declared_observation_target() -> None:
+    parsed = {
+        "chosen_action": "downgrade_to_evidence_only",
+        "thought_summary": "attribution is not closed",
+        "observation_updates": [
+            {
+                "observation_id": "obs_l4",
+                "target": "http://target.test/login.php",
+                "detail": "negative differential",
+            }
+        ],
+        "repair_actions": [],
+    }
+    envelope = {
+        "context_refs": {
+            "attack_channels": [
+                {
+                    "finding_id": "candidate:login",
+                    "channel_id": "obligation:web:input:login",
+                    "url": "http://target.test/login.php",
+                }
+            ]
+        }
+    }
+    _normalize_chosen_action_downgrade(parsed, envelope=envelope)
+
+    assert "downgrade_to_evidence_only:candidate:login:reason=attribution is not closed" in parsed[
+        "repair_actions"
+    ]
+
+
 def test_unbound_proof_contract_is_repairable_not_accepted() -> None:
     state = _FinalResponseState(
         status="completed",
