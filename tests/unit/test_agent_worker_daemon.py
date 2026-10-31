@@ -369,6 +369,13 @@ def test_daemon_does_not_restart_old_asset_discovery_graphs() -> None:
         phase="asset_discovery",
         latest_graph_run_status="interrupted",
     )
+    daemon._kick_off_unstarted_pool_graph(
+        _NoPostClient(),
+        engagement_id="eng-old-web-surface",
+        rows=(),
+        phase="web_surface_assessment",
+        latest_graph_run_status="waiting_worker",
+    )
     assert (
         _engagement_row_needs_polling(
             {

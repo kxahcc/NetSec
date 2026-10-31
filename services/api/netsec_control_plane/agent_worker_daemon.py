@@ -2871,13 +2871,11 @@ class AgentWorkerDaemon:
         normalized_phase = str(phase or "").strip()
         if normalized_phase and normalized_phase not in _POOL_KICKOFF_PHASES:
             return
-        # Asset discovery is an entry phase. Once it has any recorded graph
-        # generation, an interrupted historical project must wait for an explicit
-        # operator resume; the daemon must not mint a new generation every poll.
-        if (
-            normalized_phase == "asset_discovery"
-            and str(latest_graph_run_status or "").strip()
-        ):
+        # Any recorded graph generation means this is not an unstarted pool.
+        # Historical projects whose task rows were cleaned up must wait for an
+        # explicit operator resume; minting a new generation every poll turns a
+        # stale projection into live scheduler demand.
+        if str(latest_graph_run_status or "").strip():
             return
         active_statuses = {"running", "waiting_user", "blocked", "deferred"}
         # Only *real* tasks count as live work.  The derived worker-plan
