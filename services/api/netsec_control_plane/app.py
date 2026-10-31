@@ -11630,7 +11630,10 @@ def _sync_host_stage_run_agent_after_graph(
                 recovery_started_at_raw
                 or datetime.now(timezone.utc).isoformat()
             ),
-            "node_budget_recovery_reason": "graph_reopened_node_after_budget",
+            "node_budget_recovery_reason": (
+                legacy_recovery_reason
+                or "graph_reopened_node_after_budget"
+            ),
         }
     if not recovery_node and run_agent.metadata.get("node_budget_recovery") is True:
         target_metadata = {

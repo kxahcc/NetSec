@@ -481,6 +481,7 @@ def test_explicit_recovery_marker_clears_after_new_worker_result(monkeypatch) ->
             "host_stage_node": "host_evidence_judge",
             "node_budget_recovery": True,
             "node_budget_recovery_at": recovery_started_at.isoformat(),
+            "node_budget_recovery_reason": "operator requested targeted rerun",
         },
     )
     appended: dict[str, object] = {}
@@ -539,6 +540,65 @@ def test_explicit_recovery_marker_clears_after_new_worker_result(monkeypatch) ->
     update = appended["payload"]["update"]  # type: ignore[index]
     assert update["metadata"]["node_budget_recovery"] is False
     assert update["metadata"]["node_budget_recovery_at"] == ""
+
+
+def test_explicit_recovery_reason_survives_graph_sync(monkeypatch) -> None:
+    state = _state(phase="host_evidence_judge")
+    state_response = SimpleNamespace(
+        state=state,
+        node_tasks=(SimpleNamespace(node_id="host_evidence_judge", status="waiting_worker"),),
+    )
+    recovery_started_at = datetime.now(timezone.utc)
+    run_agent = SimpleNamespace(
+        task_id="run-agent-1",
+        mission_id="mission-loop",
+        conversation_id="session-loop",
+        graph_run_id="graph-loop",
+        status="ready",
+        phase="host_evidence_judge",
+        lease=None,
+        next_action="continue",
+        metadata={
+            "host_stage_run_agent": True,
+            "host_stage_node": "host_evidence_judge",
+            "node_budget_recovery": True,
+            "node_budget_recovery_at": recovery_started_at.isoformat(),
+            "node_budget_recovery_reason": "operator requested targeted rerun",
+            "host_stage_node_model_call_count": {"host_evidence_judge": 16},
+        },
+    )
+    appended: dict[str, object] = {}
+    for name, value in {
+        "_build_host_stage_framework_state": lambda *args, **kwargs: state_response,
+        "_host_stage_run_agent_task": lambda *args, **kwargs: run_agent,
+        "_input_evidence_context_from_refs": lambda *args, **kwargs: {},
+        "_host_stage_run_agent_task_status": lambda *args, **kwargs: "ready",
+        "_host_stage_node_waits_for_runtime_start": lambda *args, **kwargs: False,
+        "_host_stage_requires_explicit_runtime_start": lambda *args, **kwargs: False,
+        "_host_stage_node_requires_reopen": lambda *args, **kwargs: False,
+        "_latest_host_stage_tool_loop_progress_event": lambda **kwargs: None,
+    }.items():
+        monkeypatch.setattr(f"netsec_control_plane.app.{name}", value)
+
+    class Store:
+        @staticmethod
+        def append_event(*args: object, **kwargs: object) -> dict[str, object]:
+            appended.update(kwargs)
+            return appended
+
+    _sync_host_stage_run_agent_after_graph(
+        engagement_id="eng-loop",
+        run_id="host-loop",
+        actor_id="embedded_agent_worker",
+        last_executed_node="host_evidence_judge",
+        active_model_config_store=SimpleNamespace(),
+        active_store=Store,
+    )
+
+    metadata = appended["payload"]["update"]["metadata"]  # type: ignore[index]
+    assert metadata["node_budget_recovery"] is True
+    assert metadata["node_budget_recovery_reason"] == "operator requested targeted rerun"
+    assert metadata["node_budget_recovery_baseline_call_count"] == 16
 
 
 def test_explicit_recovery_marker_survives_deferred_worker_result(monkeypatch) -> None:
