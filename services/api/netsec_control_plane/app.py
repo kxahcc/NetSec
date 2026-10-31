@@ -14529,7 +14529,17 @@ def _enqueue_report_writer(engagement_id: str, actor_id: str = "system", *, runt
                 with runtime.report_writer_single_flight_guard:
                     lock = runtime.report_writer_single_flight.setdefault(engagement_id, threading.Lock())
                 with lock:
-                    result = _run_report_writer(engagement_id, actor_id=actor_id, runtime=runtime)
+                    # Mission reports are already authored by the embedded stage
+                    # worker at each mission boundary.  The project writer owns the
+                    # cross-mission results/audit documents only; re-projecting every
+                    # mission here duplicated model calls and could hold the direct
+                    # task open for several minutes after the project reports existed.
+                    result = _run_report_writer(
+                        engagement_id,
+                        actor_id=actor_id,
+                        include_missions=False,
+                        runtime=runtime,
+                    )
                 status = str((result or {}).get("status") or "")
                 if status not in {"completed", "already_completed", "skipped_no_model"}:
                     print(f"[report-writer] direct run {engagement_id}: status={status}", flush=True)
