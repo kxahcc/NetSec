@@ -1478,7 +1478,7 @@ tools:
     output_parser: generic_command_summary
     notes: Reflected/DOM XSS validation with dalfox. Policy gates target URL; never run against out-of-scope hosts.
     policy:
-      command_template: [dalfox, "url", "{url}", "--silent", "--format", "json"]
+      command_template: [dalfox, "url", "{url}", "--silence", "--format", "json"]
       optional_args:
         data: ["--data", "{data}"]
         cookie: ["--cookie", "{cookie}"]

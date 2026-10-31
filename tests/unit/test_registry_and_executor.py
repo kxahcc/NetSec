@@ -42,11 +42,14 @@ def test_tool_registry_loads_and_exports_deepseek_schema() -> None:
 
     tool = registry.get("nmap_service_scan")
     fscan = registry.get("fscan_intranet_enum")
+    dalfox = registry.get("dalfox_xss_scan")
     schemas = registry.to_deepseek_tools(phase="service_enumeration")
 
     assert tool.binary == "nmap"
     assert fscan.binary == "fscan"
     assert fscan.direct_execution_from_mode == "manual_review"
+    assert "--silence" in (dalfox.policy or {}).get("command_template", ())
+    assert "--silent" not in (dalfox.policy or {}).get("command_template", ())
     assert any(item["function"]["name"] == "nmap_service_scan" for item in schemas)
     assert any(item["function"]["name"] == "fscan_intranet_enum" for item in schemas)
 
@@ -96,6 +99,38 @@ def test_passive_discovery_adapters_registered_and_parsed() -> None:
         json.dumps({"name": "mail.example.test", "type": "FQDN"}),
     )
     assert amass_findings[0]["domain"] == "mail.example.test"
+
+
+def test_sqlmap_parser_surfaces_confirmed_injection_points() -> None:
+    stdout = """
+        ___
+       __H__
+ ___ ___[)]_____ ___ ___  {1.10.6#stable}
+
+[INFO] testing URL 'http://target/vulnerabilities/sqli/?id=1&Submit=Submit'
+sqlmap resumed the following injection point(s) from stored session:
+---
+Parameter: id (GET)
+    Type: boolean-based blind
+    Title: AND boolean-based blind - WHERE or HAVING clause
+    Payload: id=1' AND 8890=(SELECT (CASE WHEN (8890=8890) THEN 8890 ELSE 1 END))-- -
+
+    Type: UNION query
+    Title: Generic UNION query (NULL) - 2 columns
+    Payload: id=1' UNION ALL SELECT NULL,NULL-- -
+---
+[INFO] the back-end DBMS is MySQL
+"""
+    findings = parse_tool_output("sqlmap_safe_probe", stdout, "")
+
+    assert findings[0]["type"] == "sql_injection_validation"
+    assert findings[0]["status"] == "confirmed"
+    assert findings[0]["parameter"] == "id"
+    assert findings[0]["method"] == "GET"
+    assert findings[0]["dbms"] == "MySQL"
+    assert findings[0]["techniques"] == ["boolean-based blind", "UNION query"]
+    assert findings[0]["payloads"]
+    assert "SQLmap confirmed 2 injection technique(s)" in findings[0]["summary"]
 
 
 def test_tool_timeout_is_model_tunable_and_capped() -> None:

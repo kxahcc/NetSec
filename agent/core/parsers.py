@@ -118,6 +118,8 @@ def parse_tool_output(tool_id: str, stdout: str, stderr: str = "", parser_name: 
         if command_proof:
             findings.append(command_proof)
         return findings
+    if tool_id == "sqlmap_safe_probe":
+        return parse_sqlmap(stdout, stderr, source=tool_id)
     if tool_id in {"nuclei_fingerprint", "nuclei_safe_templates"}:
         return parse_nuclei(stdout)
     if tool_id == "metasploit_module_search":
@@ -163,6 +165,63 @@ def parse_tool_output(tool_id: str, stdout: str, stderr: str = "", parser_name: 
     }:
         return parse_generic_probe(stdout, stderr, source=tool_id)
     return []
+
+
+def parse_sqlmap(stdout: str, stderr: str = "", *, source: str = "sqlmap_safe_probe") -> list[dict[str, Any]]:
+    """Extract the decision-relevant SQLmap verdict, not its banner.
+
+    SQLmap places confirmed injection points well after its ASCII banner.  A
+    generic line parser made the compact tool envelope lead with the banner, so
+    an agent could finalize before reading the full artifact and honestly report
+    "only a banner" even when SQLmap had already confirmed several techniques.
+    """
+
+    text = "\n".join(part for part in (stdout, stderr) if part)
+    dbms_match = re.search(r"back-end DBMS(?::| is)\s*(.+)", text)
+    parameter_match = re.search(r"Parameter:\s*([^\s(]+)\s*\((GET|POST|PUT|COOKIE)\)", text)
+    block_match = re.search(
+        r"(?:sqlmap (?:resumed|identified) the following injection point\(s\).*?---)(.*?)(?:---|do you want to exploit)",
+        text,
+        re.DOTALL,
+    )
+    techniques: list[str] = []
+    titles: list[str] = []
+    payloads: list[str] = []
+    if block_match:
+        block = block_match.group(1)
+        techniques = [
+            item.strip()
+            for item in re.findall(r"^\s*Type:\s*(.+)$", block, re.MULTILINE)
+        ]
+        titles = [
+            item.strip()
+            for item in re.findall(r"^\s*Title:\s*(.+)$", block, re.MULTILINE)
+        ]
+        payloads = [
+            item.strip()
+            for item in re.findall(r"^\s*Payload:\s*(.+)$", block, re.MULTILINE)
+        ]
+    confirmed = bool(techniques)
+    finding: dict[str, Any] = {
+        "type": "sql_injection_validation",
+        "source": source,
+        "status": "confirmed" if confirmed else "not_confirmed",
+        "parameter": parameter_match.group(1) if parameter_match else "",
+        "method": parameter_match.group(2) if parameter_match else "",
+        "techniques": techniques,
+        "titles": titles,
+        "payloads": payloads[:8],
+        "dbms": dbms_match.group(1).strip() if dbms_match else "",
+        "evidence_shape": "differential" if confirmed else "other:no_injection_point",
+        "summary": (
+            f"SQLmap confirmed {len(techniques)} injection technique(s)"
+            + (f" on parameter {parameter_match.group(1)}" if parameter_match else "")
+            + (f" ({dbms_match.group(1).strip()})" if dbms_match else "")
+            if confirmed
+            else "SQLmap did not report an injection point"
+        ),
+    }
+    return [finding]
 
 
 def parse_nmap_text(text: str) -> list[ServiceFinding | TargetCandidate]:
