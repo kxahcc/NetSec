@@ -18096,7 +18096,23 @@ def _host_report_recovery_completion_gate(
     try:
         from .workspace_state_engine import load_definitions, workspace_completion_advisory
 
-        advisory = workspace_completion_advisory(engagement_id, event_dicts, load_definitions())
+        scope_objectives = str(
+            (getattr(stage_state, "metadata", None) or {}).get("scope_objectives") or ""
+        )
+        allowed_categories = (
+            frozenset(
+                class_alias(category)
+                for category in l2_required_categories(scope_objectives)
+            )
+            if scope_objectives
+            else None
+        )
+        advisory = workspace_completion_advisory(
+            engagement_id,
+            event_dicts,
+            load_definitions(),
+            allowed_categories=allowed_categories,
+        )
     except Exception as exc:  # noqa: BLE001 - projection failure must block finalize, not bypass coverage.
         return emit(
             engagement_id=engagement_id,

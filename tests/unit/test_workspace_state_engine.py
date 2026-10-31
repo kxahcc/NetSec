@@ -117,6 +117,28 @@ def test_check_completion_needs_a_verdict_not_a_depth():
     assert ready is True and blockers == ()
 
 
+def test_completion_advisory_can_be_scoped_to_objective_categories():
+    state = _state()
+    ledger = _FakeLedger(
+        {
+            "sqli": _FakeRecord(status="accepted", accepted=True, accepted_finding=True),
+        }
+    )
+
+    unscoped = workspace_completion_advisory_from_state(state, DEFS, ledger=ledger)
+    scoped = workspace_completion_advisory_from_state(
+        state,
+        DEFS,
+        ledger=ledger,
+        allowed_categories=frozenset({"sqli"}),
+    )
+
+    assert unscoped["ready"] is False
+    assert {blocker["channel_id"] for blocker in unscoped["blockers"]} == {"rce"}
+    assert scoped["ready"] is True
+    assert scoped["blockers"] == []
+
+
 def test_check_completion_blocks_empty_attack_surface():
     from netsec_control_plane.workspace_state import WorkspaceState
 

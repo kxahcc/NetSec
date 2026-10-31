@@ -30,6 +30,7 @@ from .workspace_state import (
 )
 from .host_phase_policy import legal_phase_transitions_for
 from .claim_registry import UNCLASSIFIED, declared_claim_facts, is_registration_source
+from .class_vocabulary import class_alias
 from .evidence_promotion import (
     judgements_to_workspace_effects,
     tool_envelope_to_evidence_fact,
@@ -665,6 +666,8 @@ def workspace_completion_advisory(
     engagement_id: str,
     events: Sequence[Mapping[str, Any]],
     definitions: Mapping[str, Any],
+    *,
+    allowed_categories: frozenset[str] | set[str] | None = None,
 ) -> dict[str, Any]:
     """Return the completion/coverage view for the legacy graph.
 
@@ -682,7 +685,12 @@ def workspace_completion_advisory(
         ledger = ledger_from_events(tuple(events))
     except Exception:  # noqa: BLE001 - the advisory must never fail a run
         ledger = None
-    return workspace_completion_advisory_from_state(state, definitions, ledger=ledger)
+    return workspace_completion_advisory_from_state(
+        state,
+        definitions,
+        ledger=ledger,
+        allowed_categories=allowed_categories,
+    )
 
 
 def workspace_completion_advisory_from_state(
@@ -690,6 +698,7 @@ def workspace_completion_advisory_from_state(
     definitions: Mapping[str, Any],
     *,
     ledger: Any = None,
+    allowed_categories: frozenset[str] | set[str] | None = None,
 ) -> dict[str, Any]:
     """Compute the completion/coverage advisory from an existing projection.
 
@@ -697,6 +706,14 @@ def workspace_completion_advisory_from_state(
     already hold a ``WorkspaceState`` (for example the Report Writer context)
     can use this form to avoid projecting the same event stream twice.
     """
+    if allowed_categories is not None:
+        scoped_state = copy.copy(state)
+        scoped_state.channels = {
+            channel_id: channel
+            for channel_id, channel in state.channels.items()
+            if class_alias(channel.category) in set(allowed_categories)
+        }
+        state = scoped_state
     ready, blockers = check_completion(state, definitions, ledger=ledger)
     registration_problems = list(state.registration_problems or [])
     if registration_problems:
