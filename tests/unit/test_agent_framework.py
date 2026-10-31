@@ -10164,6 +10164,19 @@ def test_l3_accepts_evidence_judgement_wrapper_with_rows() -> None:
             "summary": "SQL injection was confirmed.",
             "evidence_ref_ids": ["ev-tool-sqli"],
             "l3_candidate_refs": ["candidate:string-only-orphan"],
+            "observation_updates": {
+                "l3_candidates": [
+                    {
+                        "id": "candidate:sqli-structured",
+                        "channel_ref": "channel:sqli",
+                        "class": "sqli",
+                        "url": "http://example.test/search?q=1",
+                        "method": "GET",
+                        "parameter": "q",
+                        "evidence_ref": "ev-tool-sqli",
+                    }
+                ]
+            },
             "evidence_judgements": {
                 "judgement_counts": {
                     "accepted": 1,
@@ -10222,6 +10235,7 @@ def test_l3_accepts_evidence_judgement_wrapper_with_rows() -> None:
 
     assert normalized["metadata"]["l3_candidate_refs"]
     assert "candidate:string-only-orphan" not in normalized["metadata"]["l3_candidate_refs"]
+    assert "candidate:sqli-structured" in normalized["metadata"]["l3_candidate_refs"]
     assert len(normalized["evidence_judgements"]) == 1
     assert normalized["status"] == "completed"
     assert "channel:xss" in normalized["metadata"]["l3_coverage_gaps"]

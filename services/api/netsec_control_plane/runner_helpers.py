@@ -8585,6 +8585,19 @@ def _structured_refs_from_response(
     )
     refs["l3_candidate_refs"].extend(candidate_refs)
     refs["candidate_finding_refs"].extend(candidate_refs)
+    observation_updates = parsed.get("observation_updates")
+    if isinstance(observation_updates, dict):
+        observation_candidate_refs = _refs_from_object_list(
+            observation_updates.get("l3_candidates")
+            or observation_updates.get("candidates")
+            or observation_updates.get("validation_results"),
+            prefix="candidate",
+            envelope=envelope,
+            task=task,
+            node_id=node_id,
+        )
+        refs["l3_candidate_refs"].extend(observation_candidate_refs)
+        refs["candidate_finding_refs"].extend(observation_candidate_refs)
     refs["poc_strategy_refs"].extend(
         _refs_from_object_list(
             parsed.get("poc_strategies") or parsed.get("strategies"),
@@ -8671,8 +8684,6 @@ def _structured_refs_from_response(
             "needs_evidence",
         }:
             candidate_ref = ref or _stable_ref("candidate", envelope, task, node_id, json.dumps(judgement, sort_keys=True))
-            refs["l3_candidate_refs"].append(candidate_ref)
-            refs["candidate_finding_refs"].append(candidate_ref)
             if node_id == "l3_safe_validation":
                 channel_id = str(
                     judgement.get("channel_id")
@@ -8739,6 +8750,12 @@ def _structured_refs_from_response(
                             ),
                         }
                     )
+                if channel_id:
+                    refs["l3_candidate_refs"].append(candidate_ref)
+                    refs["candidate_finding_refs"].append(candidate_ref)
+            else:
+                refs["l3_candidate_refs"].append(candidate_ref)
+                refs["candidate_finding_refs"].append(candidate_ref)
         if level in {"command", "command_primitive"} and ref:
             refs["command_primitive_refs"].append(ref)
         if level in {"l4", "l4_control", "feedback_control", "control"} and ref:
