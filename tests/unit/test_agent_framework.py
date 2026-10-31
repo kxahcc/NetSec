@@ -3971,6 +3971,7 @@ def test_engagement_graph_leaves_host_handoff_for_production_agent_worker() -> N
         evidence_refs=(evidence,),
     )
     store.select_targets(engagement.engagement_id, (asset_id,), actor_id="operator")
+    events_before_graph = client.get("/engagements/eng-framework-post-handoff-1/events").json()["events"]
 
     response = client.post(
         "/engagements/eng-framework-post-handoff-1/agent-framework/graph:run",
@@ -3980,7 +3981,9 @@ def test_engagement_graph_leaves_host_handoff_for_production_agent_worker() -> N
             "reason": "unit test production graph with Agent Worker-owned host handoff",
         },
     )
-    events = client.get("/engagements/eng-framework-post-handoff-1/events").json()["events"]
+    events = client.get("/engagements/eng-framework-post-handoff-1/events").json()["events"][
+        len(events_before_graph):
+    ]
 
     assert response.status_code == 200
     payload = response.json()
@@ -4003,15 +4006,15 @@ def test_engagement_graph_leaves_host_handoff_for_production_agent_worker() -> N
     assert handoff_task_events == []
     host_runs = client.get("/engagements/eng-framework-post-handoff-1/host-runs").json()["host_runs"]
     assert not any(event["event_type"].startswith("agent_runtime.dispatch") for event in events)
-    # The disposal lane is entered when an obligation needs proving, not because a
-    # mapping generation finished: with no open obligation to prove, this generation
-    # leaves the lane alone (the host run that *is* prepared here was created by the
-    # operator's own selection above, not by the graph).
+    # The operator's selection is the Stage 2 handoff fact.  The graph may
+    # materialize the prepared Host lane for that fact, but it must not create a
+    # separate host_handoff worker or a deterministic dispatch task.
     prepared_by_graph = [
         event for event in events if event["event_type"] == "host_runs.prepared"
     ]
-    assert prepared_by_graph == []
-    assert host_runs == []
+    assert len(prepared_by_graph) == 1
+    assert len(host_runs) == 1
+    assert host_runs[0]["status"] in {"prepared", "running"}
 
 
 def test_host_stage_framework_state_materializes_langgraph_child_tasks() -> None:
@@ -7148,6 +7151,42 @@ def test_agent_worker_runner_dry_run_executes_control_plane_tool_loop() -> None:
     )
     asset_id = ingestion.assets[0].asset_id
     store.approve_assets("eng-agent-worker-runner-1", (asset_id,), actor_id="operator")
+    priority_evidence = EvidenceReference(
+        evidence_id="ev-dry-run-priority",
+        stage=EvidenceStage.WEB_ASSET,
+        target_binding=TargetBinding(asset_id=asset_id, domain="example.test"),
+        artifact_uri="runtime://web/ev-dry-run-priority.json",
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+    store.append_event(
+        "eng-agent-worker-runner-1",
+        event_type="host_run.evidence_recorded",
+        actor="operator",
+        run_id="stage1-priority-evidence",
+        payload={"schema_version": "netsec.evidence/1"},
+        evidence_refs=(priority_evidence,),
+    )
+    prioritisation = client.post(
+        "/engagements/eng-agent-worker-runner-1/stage1/prioritisation:record",
+        json={
+            "actor_id": "operator",
+            "items": [
+                {
+                    "unit": asset_id,
+                    "priority": "medium",
+                    "reason": "The approved root domain is the only mapped unit in this dry run.",
+                    "evidence_refs": ["ev-dry-run-priority"],
+                    "validation": {
+                        "tools": ["curl_http_probe"],
+                        "gate": "safe_validation",
+                        "rationale": "A bounded HTTP probe validates the mapped surface without target-facing execution.",
+                    },
+                }
+            ],
+        },
+    )
+    assert prioritisation.status_code == 200
+    assert prioritisation.json()["accepted"] == 1
     created = client.post(
         "/engagements/eng-agent-worker-runner-1/agent-runtime/tasks",
         json={
@@ -7895,6 +7934,42 @@ def test_agent_worker_runner_recorded_replay_executes_multi_turn_tool_loop(tmp_p
     )
     asset_id = ingestion.assets[0].asset_id
     store.approve_assets("eng-agent-worker-replay-1", (asset_id,), actor_id="operator")
+    priority_evidence = EvidenceReference(
+        evidence_id="ev-replay-priority",
+        stage=EvidenceStage.WEB_ASSET,
+        target_binding=TargetBinding(asset_id=asset_id, domain="example.test"),
+        artifact_uri="runtime://web/ev-replay-priority.json",
+        evidence_type=EvidenceType.RAW_OUTPUT,
+    )
+    store.append_event(
+        "eng-agent-worker-replay-1",
+        event_type="host_run.evidence_recorded",
+        actor="operator",
+        run_id="stage1-priority-evidence",
+        payload={"schema_version": "netsec.evidence/1"},
+        evidence_refs=(priority_evidence,),
+    )
+    prioritisation = client.post(
+        "/engagements/eng-agent-worker-replay-1/stage1/prioritisation:record",
+        json={
+            "actor_id": "operator",
+            "items": [
+                {
+                    "unit": asset_id,
+                    "priority": "medium",
+                    "reason": "The approved root domain is the only mapped unit in this replay.",
+                    "evidence_refs": ["ev-replay-priority"],
+                    "validation": {
+                        "tools": ["curl_http_probe"],
+                        "gate": "safe_validation",
+                        "rationale": "A bounded HTTP probe validates the mapped surface before deeper validation.",
+                    },
+                }
+            ],
+        },
+    )
+    assert prioritisation.status_code == 200
+    assert prioritisation.json()["accepted"] == 1
     created = client.post(
         "/engagements/eng-agent-worker-replay-1/agent-runtime/tasks",
         json={
@@ -9339,20 +9414,17 @@ def test_engagement_graph_production_handlers_hold_host_evidence_and_skill_tasks
     assert not {"knowledge_retriever", "skill_loader", "evidence_judge", "skill_distiller"} & worker_kinds
     handler_payloads = [event["payload"] for event in events if event["event_type"] == "agent_framework.service_handler_executed"]
     handled_nodes = {payload["node_id"] for payload in handler_payloads}
-    # Only the mapping role's handler ran: the generation then parked at the selection
-    # gate, which is the guarantee this architecture adds -- a mapping result cannot move
-    # into disposal without the operator's choice.  Handler ids are the graph's own node
-    # ids, so the closing node reports itself as `close`.
-    assert handled_nodes == {"enumerate", "close"}
+    # The mapping handler is worker-owned: the graph releases the web_surface task and
+    # parks at the worker boundary instead of projecting a placeholder result.
+    assert handled_nodes == {"enumerate"}
     node_sequence = [item["node_id"] for item in graph_run["node_runs"]]
-    # C65: an empty ledger *after* enumeration is a terminal fact, not a reason to look
-    # again -- so this generation ends at `close` and says why, instead of cycling
-    # `enumerate -> decide -> enumerate` until the node budget runs out.
-    assert node_sequence == ["enumerate", "decide", "close"]
-    assert graph_run["status"] == "completed"
+    assert node_sequence == ["enumerate"]
+    assert graph_run["status"] == "waiting_worker"
+    assert graph_run["final_state"]["current_node"] == "enumerate"
     close_gate = graph_run["final_state"]["metadata"]["obligation_close_gate"]
     assert close_gate["obligations_empty"] is True
     assert close_gate["empty_after_enumeration"] is True
+    assert close_gate["gap_count"] == 1
 
 
 def test_host_evidence_lifecycle_keeps_judge_and_skill_inputs_bound_to_one_run() -> None:

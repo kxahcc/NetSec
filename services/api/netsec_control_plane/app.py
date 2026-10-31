@@ -11448,13 +11448,21 @@ def _sync_host_stage_run_agent_after_graph(
         for item in (run_agent.metadata.get("input_evidence_refs") or ())
         if str(item).strip()
     )
-    stable_input_evidence_ids = _merge_host_stage_input_evidence_ids(
-        existing_input_evidence_ids,
-        _host_stage_recorded_evidence_ids(
-            engagement_id=engagement_id,
-            active_store=active_store,
-            run_id=run_id,
-        ),
+    input_evidence_frozen = bool(
+        state.metadata.get("execution_requested")
+        or run_agent.metadata.get("input_evidence_frozen")
+    )
+    stable_input_evidence_ids = (
+        existing_input_evidence_ids
+        if input_evidence_frozen and existing_input_evidence_ids
+        else _merge_host_stage_input_evidence_ids(
+            existing_input_evidence_ids,
+            _host_stage_recorded_evidence_ids(
+                engagement_id=engagement_id,
+                active_store=active_store,
+                run_id=run_id,
+            ),
+        )
     )
     input_evidence_context = _input_evidence_context_from_refs(
         engagement_id,
@@ -11630,6 +11638,7 @@ def _sync_host_stage_run_agent_after_graph(
             if isinstance(run_agent.metadata.get("node_budget_recovery_attempt_counts"), dict)
             else {}
         ),
+        "input_evidence_frozen": input_evidence_frozen,
         "requires_explicit_host_runtime_start": _host_stage_requires_explicit_runtime_start(state),
         "graph_run_id": run_agent.graph_run_id or state.graph_run_id,
         "checkpoint_id": str(checkpoint_id or state.metadata.get("latest_checkpoint") or ""),
@@ -15576,13 +15585,24 @@ def _materialize_host_stage_runtime_tasks(
         if root_task is not None and root_task.metadata.get("host_stage_run_agent")
         else ()
     )
-    stable_input_evidence_ids = _merge_host_stage_input_evidence_ids(
-        existing_input_evidence_ids,
-        _host_stage_recorded_evidence_ids(
-            engagement_id=engagement_id,
-            active_store=runtime.active_store,
-            run_id=run_id,
-        ),
+    input_evidence_frozen = bool(
+        state.state.metadata.get("execution_requested")
+        or (
+            root_task is not None
+            and root_task.metadata.get("input_evidence_frozen")
+        )
+    )
+    stable_input_evidence_ids = (
+        existing_input_evidence_ids
+        if input_evidence_frozen and existing_input_evidence_ids
+        else _merge_host_stage_input_evidence_ids(
+            existing_input_evidence_ids,
+            _host_stage_recorded_evidence_ids(
+                engagement_id=engagement_id,
+                active_store=runtime.active_store,
+                run_id=run_id,
+            ),
+        )
     )
     input_evidence_context = _input_evidence_context_from_refs(
         engagement_id,
@@ -15648,6 +15668,7 @@ def _materialize_host_stage_runtime_tasks(
                 "skill_refs": list(state.state.skill_refs),
                 "tool_result_envelope_refs": list(state.state.tool_result_envelope_refs[:24]),
                 **input_evidence_context,
+                "input_evidence_frozen": input_evidence_frozen,
                 "checkpoint_refs": list(state.state.checkpoint_refs[:12]),
                 "resume_plan_refs": list(state.state.resume_plan_refs[:12]),
                 "failure_attribution_refs": list(state.state.failure_attribution_refs[:12]),
@@ -15697,6 +15718,7 @@ def _materialize_host_stage_runtime_tasks(
             "graph_run_id": root_task.graph_run_id or state.state.graph_run_id,
             "checkpoint_id": str(state.state.metadata.get("latest_checkpoint") or ""),
             **input_evidence_context,
+            "input_evidence_frozen": input_evidence_frozen,
         }
         needs_sync = (
             root_task.status != run_agent_status
