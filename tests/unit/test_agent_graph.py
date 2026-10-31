@@ -13,7 +13,10 @@ from netsec_control_plane.agent_runtime import (
     AgentRuntimeSnapshot,
     AgentRuntimeTask,
     AgentRuntimeTaskClaimRequest,
+    AgentRuntimeTaskLeaseRequest,
+    MAX_HOST_STAGE_NODE_LEASES,
     claimable_task_from_snapshot,
+    task_with_lease,
 )
 from netsec_control_plane.agent_worker_runner import (
     AGENT_GRAPH_TOOL_IDS,
@@ -428,6 +431,56 @@ def test_exhausted_contract_repair_is_not_claimable() -> None:
     )
     assert claimed is not None
     assert claimed.task_id == "task.repair"
+
+
+def test_host_stage_node_lease_budget_is_persistent_and_blocks_reclaim() -> None:
+    task = _runtime_task(
+        task_id="task.host-run",
+        status="ready",
+        metadata={
+            "execution_owner": "agent_worker",
+            "host_stage_run_agent": True,
+            "host_stage_node": "l4_control_validation",
+        },
+    )
+    lease_request = AgentRuntimeTaskLeaseRequest(
+        worker_id="worker-1",
+        holder_id="holder-1",
+        ttl_seconds=1800,
+        actor_id="test",
+        note="lease budget test",
+    )
+    for _ in range(MAX_HOST_STAGE_NODE_LEASES):
+        task = task_with_lease(task, lease_request)
+        task = task.model_copy(
+            update={
+                "status": "ready",
+                "lease": None,
+                "metadata": {
+                    **task.metadata,
+                    "lease_status": "released",
+                },
+            }
+        )
+
+    assert task.metadata["host_stage_node_lease_counts"] == {
+        "l4_control_validation": MAX_HOST_STAGE_NODE_LEASES
+    }
+
+    claim = AgentRuntimeTaskClaimRequest(
+        execution_owner="agent_worker",
+        worker_id="worker-1",
+        holder_id="holder-1",
+        ttl_seconds=1800,
+        actor_id="test",
+    )
+    claimed, skipped, reason = claimable_task_from_snapshot(
+        _runtime_snapshot((task,)),
+        claim,
+    )
+    assert claimed is None
+    assert skipped == ("task.host-run",)
+    assert "no ready runtime task" in reason
 
 
 def test_prepared_host_run_is_not_claimable_until_start() -> None:

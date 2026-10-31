@@ -25,6 +25,11 @@ _RUN_AGENT_USAGE_METADATA_KEYS = (
     "tool_schema_hash",
 )
 
+#: A Host node should not need a long chain of fresh leases to finish.  This cap
+#: is deliberately generous for legitimate retries, but stops a broken contract
+#: from rebuilding a 20k-token context dozens of times on the same node.
+MAX_HOST_STAGE_NODE_LEASES = 12
+
 #: The step a derived task reports when the flow has no recommendation of its own.  It is a code
 #: the console phrases, not a platform-written sentence (ledger C.150 domain D1); the model gets
 #: a stable identifier, and the operator gets words in the language they picked.
@@ -891,19 +896,30 @@ def task_with_lease(
         heartbeat_at=timestamp,
         expires_at=timestamp + timedelta(seconds=request.ttl_seconds),
     )
+    metadata = {
+        **task.metadata,
+        "lease_id": lease.lease_id,
+        "lease_holder_id": lease.holder_id,
+        "lease_worker_id": lease.worker_id,
+        "lease_status": lease.status,
+        "lease_note": request.note,
+    }
+    if bool(task.metadata.get("host_stage_run_agent")):
+        node_id = str(task.metadata.get("host_stage_node") or "").strip()
+        if node_id:
+            lease_counts = (
+                dict(task.metadata.get("host_stage_node_lease_counts"))
+                if isinstance(task.metadata.get("host_stage_node_lease_counts"), dict)
+                else {}
+            )
+            lease_counts[node_id] = int(lease_counts.get(node_id) or 0) + 1
+            metadata["host_stage_node_lease_counts"] = lease_counts
     return task.model_copy(
         update={
             "status": task.status,
             "lease": lease,
             "updated_at": timestamp,
-            "metadata": {
-                **task.metadata,
-                "lease_id": lease.lease_id,
-                "lease_holder_id": lease.holder_id,
-                "lease_worker_id": lease.worker_id,
-                "lease_status": lease.status,
-                "lease_note": request.note,
-            },
+            "metadata": metadata,
         }
     )
 
@@ -1231,6 +1247,17 @@ def claimable_task_from_snapshot(
             # must not turn that terminal repair state into another claim.
             skipped.append(task.task_id)
             continue
+        if (
+            bool(task.metadata.get("host_stage_run_agent"))
+            and int(
+                (task.metadata.get("host_stage_node_lease_counts") or {}).get(
+                    str(task.metadata.get("host_stage_node") or "")
+                )
+                or 0
+            ) >= MAX_HOST_STAGE_NODE_LEASES
+        ):
+            skipped.append(task.task_id)
+            continue
         if task.blockers:
             # ``ready`` means the graph has released the task; it does not
             # override an unresolved policy, runtime-start or evidence
@@ -1322,6 +1349,17 @@ def claimable_task_for_scheduler_tick(
             skipped.append(task.task_id)
             continue
         if task.status == "ready" and bool(task.metadata.get("contract_retries_exhausted")):
+            skipped.append(task.task_id)
+            continue
+        if (
+            bool(task.metadata.get("host_stage_run_agent"))
+            and int(
+                (task.metadata.get("host_stage_node_lease_counts") or {}).get(
+                    str(task.metadata.get("host_stage_node") or "")
+                )
+                or 0
+            ) >= MAX_HOST_STAGE_NODE_LEASES
+        ):
             skipped.append(task.task_id)
             continue
         if task.blockers:
