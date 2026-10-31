@@ -341,7 +341,7 @@ def test_string_chosen_action_downgrade_uses_model_declared_observation_target()
         "observation_updates": [
             {
                 "observation_id": "obs_l4",
-                "target": "http://target.test/login.php",
+                "proof_endpoint": "http://target.test/login.php",
                 "detail": "negative differential",
             }
         ],

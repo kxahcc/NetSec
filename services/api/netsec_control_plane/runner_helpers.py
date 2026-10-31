@@ -8491,7 +8491,13 @@ def _normalize_chosen_action_downgrade(
             for item in updates:
                 if not isinstance(item, dict):
                     continue
-                value = str(item.get("target") or item.get("url") or "").strip()
+                value = str(
+                    item.get("target")
+                    or item.get("url")
+                    or item.get("endpoint")
+                    or item.get("proof_endpoint")
+                    or ""
+                ).strip()
                 if value and value not in targets:
                     targets.append(value)
         if len(targets) == 1:
