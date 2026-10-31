@@ -10155,6 +10155,54 @@ def test_l3_does_not_require_verdicts_for_unclassified_context() -> None:
     assert not any("style.css" in item for item in problems)
 
 
+def test_l3_accepts_evidence_judgement_wrapper_with_rows() -> None:
+    from netsec_control_plane.runner_helpers import _normalize_final_agent_response
+
+    normalized = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "SQL injection was confirmed.",
+            "evidence_judgements": {
+                "judgement_counts": {
+                    "accepted": 1,
+                    "needs_evidence": 0,
+                    "rejected": 0,
+                    "downgraded": 0,
+                    "refuted": 0,
+                    "inconclusive": 0,
+                    "other": 0,
+                    "total": 1,
+                },
+                "rows": [
+                    {
+                        "evidence_ref": "ev-tool-sqli",
+                        "judgement": "accepted",
+                        "shape": "union_data_extraction",
+                        "cwe": "CWE-89",
+                        "severity": "critical",
+                        "description": "UNION output returned the users table.",
+                        "target_bound": True,
+                    }
+                ],
+            },
+        },
+        message={"role": "assistant", "content": "{}"},
+        envelope={
+            "agent_role": "host_pentest",
+            "node_id": "l3_safe_validation",
+            "response_language": "en-US",
+        },
+        task={
+            "task_id": "task-l3-wrapper",
+            "worker_kind": "host_pentest",
+            "metadata": {"host_stage_node": "l3_safe_validation"},
+        },
+    )
+
+    assert normalized["metadata"]["l3_candidate_refs"]
+    assert len(normalized["evidence_judgements"]) == 1
+
+
 def test_proof_node_refutation_requires_bound_evidence() -> None:
     """V2-D B5: a bare refuted_refs token must not close a proof-loop channel.
 

@@ -5799,7 +5799,13 @@ def _normalize_evidence_judgement_schema(judgements: tuple[dict[str, Any], ...])
         ).strip()
         if channel_id:
             item["channel_id"] = channel_id
-        status = str(item.get("status") or item.get("decision") or item.get("verdict") or "").strip().lower()
+        status = str(
+            item.get("status")
+            or item.get("decision")
+            or item.get("verdict")
+            or item.get("judgement")
+            or ""
+        ).strip().lower()
         if status:
             item["status"] = status
             item.pop("decision", None)
@@ -7811,8 +7817,18 @@ def _normalize_final_agent_response(
     blocker = str(parsed.get("blocker") or "")
     failure_attribution = _dict(parsed.get("failure_attribution"))
     repair_actions = list(_strings(parsed.get("repair_actions")))
-    evidence_judgements = _dict_tuple(parsed.get("evidence_judgements") or parsed.get("judgements"))
+    raw_judgements = parsed.get("evidence_judgements") or parsed.get("judgements")
+    if isinstance(raw_judgements, dict):
+        raw_judgements = (
+            raw_judgements.get("rows")
+            or raw_judgements.get("judgements")
+            or raw_judgements.get("items")
+            or ()
+        )
+    evidence_judgements = _dict_tuple(raw_judgements)
+    parsed["evidence_judgements"] = list(evidence_judgements)
     evidence_judgements = _normalize_evidence_judgement_schema(evidence_judgements)
+    parsed["evidence_judgements"] = list(evidence_judgements)
     structured_refs = _structured_refs_from_response(parsed, envelope=envelope, task=task)
     _bind_l3_candidate_rows_to_sole_work_order(parsed, node_id=node_id, envelope=envelope)
     evidence_ref_ids = list(_strings(parsed.get("evidence_ref_ids") or parsed.get("evidence_refs")))
@@ -8604,7 +8620,13 @@ def _structured_refs_from_response(
         level = str(judgement.get("level") or judgement.get("evidence_level") or "").lower()
         status = str(judgement.get("status") or judgement.get("decision") or "").lower()
         ref = str(judgement.get("finding_id") or judgement.get("ref") or judgement.get("evidence_id") or "").strip()
-        if level in {"l3", "l3_candidate", "candidate", "vulnerability_candidate"} and status in {
+        if (
+            level in {"l3", "l3_candidate", "candidate", "vulnerability_candidate"}
+            or (
+                node_id == "l3_safe_validation"
+                and str(judgement.get("claim_kind") or "") == "finding"
+            )
+        ) and status in {
             "accepted",
             "candidate",
             "supported",
