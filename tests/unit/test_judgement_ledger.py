@@ -12,6 +12,8 @@ These pin the three properties the ledger exists for:
 
 from __future__ import annotations
 
+import json
+
 from netsec_control_plane import reporting
 from netsec_control_plane.judgement_ledger import (
     DEPTH_L3,
@@ -111,6 +113,42 @@ def test_depth_comes_from_evidence_shape_not_reference_name() -> None:
     record = low.record_for_evidence("ev_bound")
     assert record is not None
     assert record.depth == DEPTH_L3, "a bound response cannot become L5 by being named so"
+
+
+def test_subagent_completion_finding_enters_the_ledger_as_model_authored() -> None:
+    finding = {
+        "channel": "path_traversal",
+        "url": "http://target.test/fi?page=/etc/hostname",
+        "method": "GET",
+        "param": "page",
+        "verdict": "confirmed",
+        "evidence_ref_ids": ["subagent:subagent_1:ev_readback"],
+        "evidence_shape": "readback",
+        "reason": "The hostname was read back from the response body.",
+    }
+    event = _Event(
+        "agent_graph.completed",
+        {
+            "agent_id": "subagent_1",
+            "task_id": "task.subagent_1",
+            "findings": ["evidence:" + json.dumps(finding, sort_keys=True)],
+        },
+    )
+
+    ledger = ledger_from_events((event,))
+    record = ledger.records["subagent:subagent_1:path_traversal"]
+
+    assert record.status == STATUS_ACCEPTED
+    assert record.claim_kind == "finding"
+    assert record.claim_class == "path_traversal"
+    assert record.evidence_shapes == ("readback",)
+    assert record.evidence_refs == ("subagent:subagent_1:ev_readback",)
+    assert record.decided_by == "subagent"
+
+    report_rows = reporting._rows_for_ledger_only_claims((), (event,))
+    assert report_rows[0]["finding_id"] == "subagent:subagent_1:path_traversal"
+    assert report_rows[0]["status"] == "confirmed"
+    assert report_rows[0]["ledger_claim_kind"] == "finding"
 
 
 def test_refuted_requires_a_counterexample() -> None:

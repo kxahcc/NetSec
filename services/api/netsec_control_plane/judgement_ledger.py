@@ -995,7 +995,10 @@ def _record_from_item(
         source=source,
         task_id=task_id,
         node_id=str(node_id or "")[:120],
-        decided_by="platform" if status == STATUS_ACCEPTED else "platform+model",
+        decided_by=str(
+            item.get("decided_by")
+            or ("platform" if status == STATUS_ACCEPTED else "platform+model")
+        ),
         decided_at=decided_at,
         revision=revision,
         history=tuple(dict(entry) for entry in history),
@@ -1347,6 +1350,67 @@ def _claim_id_aliases_across_events(events: Sequence[Any]) -> dict[str, str]:
     return aliases
 
 
+def _subagent_judgements_from_completion(body: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Transport a sub-agent's structured completion findings to the ledger.
+
+    The child model already wrote the verdict, class, target and evidence refs.
+    This only parses the structured ``evidence:{json}`` rows it handed to the
+    parent; it never infers or changes a verdict.
+    """
+
+    agent_id = str(body.get("agent_id") or "").strip()
+    if not agent_id:
+        return []
+    rows: list[dict[str, Any]] = []
+    for finding in body.get("findings") or ():
+        text = str(finding or "").strip()
+        if not text.startswith("evidence:"):
+            continue
+        try:
+            raw = json.loads(text[len("evidence:") :])
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(raw, Mapping):
+            continue
+        verdict = str(raw.get("verdict") or raw.get("status") or "").strip().lower()
+        if verdict not in {"confirmed", "accepted", "validated"}:
+            continue
+        evidence_refs = list(
+            raw.get("evidence_ref_ids")
+            or raw.get("evidence_refs")
+            or raw.get("evidence_ref")
+            or ()
+        )
+        if not evidence_refs:
+            continue
+        category = str(raw.get("channel") or raw.get("category") or raw.get("class") or "").strip()
+        if not category:
+            continue
+        claim_id = f"subagent:{agent_id}:{category}"
+        rows.append(
+            {
+                "claim_id": claim_id,
+                "channel_id": claim_id,
+                "status": "accepted",
+                "category": category,
+                "target": str(raw.get("url") or raw.get("target") or ""),
+                "method": str(raw.get("method") or ""),
+                "parameter": str(raw.get("param") or raw.get("parameter") or ""),
+                "evidence_refs": evidence_refs,
+                "evidence_shape": str(raw.get("evidence_shape") or ""),
+                "reason": str(raw.get("reason") or raw.get("summary") or ""),
+                "decided_by": "subagent",
+                "information_source": "subagent",
+                "claim_kind": (
+                    CLAIM_KIND_FINDING
+                    if is_vulnerability_class(category)
+                    else CLAIM_KIND_OBSERVATION
+                ),
+            }
+        )
+    return rows
+
+
 def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
     """Build the ledger from recorded run events (read-only, deterministic)."""
 
@@ -1382,6 +1446,7 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
             "agent_runtime.tool_loop_turn_recorded",
             "agent_runtime.host_stage_tool_loop_progress",
             "agent_runtime.worker_reported",
+            "agent_graph.completed",
             JUDGEMENT_LEDGER_EVENT_TYPE,
         }:
             continue
@@ -1417,6 +1482,10 @@ def ledger_from_events(events: Sequence[Any]) -> JudgementLedger:
         # judgements (see ``judge_node_judgements``), so they get the same
         # acceptance rules and the same ledger record as any other judgement.
         judgement_lists = list(_iter_judgement_lists(body))
+        if event_type == "agent_graph.completed":
+            subagent_rows = _subagent_judgements_from_completion(body)
+            if subagent_rows:
+                judgement_lists.append(("subagent_completion", subagent_rows))
         if _judge_turn_items := judge_node_judgements(body):
             judgement_lists.append(("judge_node_verdicts", list(_judge_turn_items)))
         for source, items in judgement_lists:

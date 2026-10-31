@@ -7546,6 +7546,26 @@ def _coverage_subagent_finish_payload(
         if isinstance(candidate_findings, list):
             result_rows.extend(item for item in candidate_findings if isinstance(item, dict))
 
+    shape_by_evidence_ref: dict[str, str] = {}
+    for judgement in normalized.get("evidence_judgements") or ():
+        if not isinstance(judgement, dict):
+            continue
+        if str(judgement.get("status") or judgement.get("judgement") or "").strip().lower() not in {
+            "accepted",
+            "confirmed",
+            "validated",
+        }:
+            continue
+        shape = str(judgement.get("shape") or judgement.get("evidence_shape") or "").strip()
+        if not shape:
+            continue
+        for ref in _strings(
+            judgement.get("evidence_refs")
+            or judgement.get("evidence_ref")
+            or judgement.get("evidence_id")
+        ):
+            shape_by_evidence_ref.setdefault(ref, shape)
+
     summary = str(
         normalized.get("summary")
         or metadata.get("last_summary")
@@ -7578,6 +7598,20 @@ def _coverage_subagent_finish_payload(
         if namespace and not ref.startswith(f"{namespace}:"):
             continue
         evidence_refs.append(ref)
+
+    for row in result_rows:
+        if not isinstance(row, dict) or row.get("evidence_shape"):
+            continue
+        for ref in _strings(
+            row.get("evidence_ref_ids")
+            or row.get("evidence_refs")
+            or row.get("evidence_ref")
+            or row.get("evidence_id")
+        ):
+            shape = shape_by_evidence_ref.get(ref)
+            if shape:
+                row["evidence_shape"] = shape
+                break
 
     recommendations = [str(item) for item in normalized.get("repair_actions", ()) if str(item)]
     return {
