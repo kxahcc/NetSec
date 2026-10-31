@@ -96,6 +96,16 @@ def test_explicit_objective_takes_precedence_over_message_goal() -> None:
     assert l2_required_categories(plan.engagement_request.objectives) == {"csrf"}
 
 
+def test_excluded_classes_do_not_become_required_categories() -> None:
+    objectives = (
+        "Prove SQL injection with traceable evidence. "
+        "Authentication is only a prerequisite, not a vulnerability objective. "
+        "Do not test XSS, CSRF, file upload, or other unrelated classes."
+    )
+
+    assert l2_required_categories(objectives) == {"sql_injection"}
+
+
 def test_amendment_detects_new_scope_and_requires_confirmation() -> None:
     response = plan_operator_intake_amendment(
         OperatorIntakeAmendRequest(

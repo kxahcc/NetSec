@@ -554,6 +554,35 @@ def l2_required_categories(scope_objectives: Any) -> frozenset[str]:
     """Categories L2 must cover, narrowed by an explicit operator objective."""
 
     text = " ".join(str(scope_objectives or "").lower().split())
+    affirmative_sentences: list[str] = []
+    for sentence in re.split(r"(?<=[.!?;。；\n])\s*", text):
+        trimmed = sentence.strip()
+        if not trimmed:
+            continue
+        if any(
+            marker in trimmed
+            for marker in (
+                "do not",
+                "don't",
+                "avoid",
+                "not a vulnerability objective",
+                "unrelated class",
+                "other vulnerability class",
+                "prerequisite",
+                "非漏洞目标",
+                "不是漏洞",
+                "无关",
+                "前置",
+            )
+        ):
+            continue
+        for marker in ("不测试", "不要测试", "避免"):
+            index = trimmed.find(marker)
+            if index >= 0:
+                trimmed = trimmed[:index].strip()
+        if trimmed:
+            affirmative_sentences.append(trimmed)
+    text = " ".join(affirmative_sentences)
     if not text:
         return frozenset(category for category, _tokens in _L2_CATEGORY_TOKENS)
     named = {
