@@ -108,6 +108,11 @@ def _spawned_tasks(events: Iterable[Any]) -> dict[str, dict[str, Any]]:
                 str(item) for item in (metadata.get("obligation_ids") or ()) if str(item)
             ],
             "obligation_binding": str(metadata.get("obligation_binding") or ""),
+            "assigned_channel": (
+                (metadata.get("parent_context") or {}).get("assigned_channel")
+                if isinstance(metadata.get("parent_context"), Mapping)
+                else {}
+            ),
         }
     return tasks
 
@@ -132,6 +137,33 @@ def summarize_subagent_binding(events: Iterable[Any]) -> dict[str, Any]:
         else:
             claimed.add(task_id)
 
+    # C24's second half: a child that finished should have moved its obligation.
+    terminal_bound: list[str] = []
+    settled: dict[str, str] = {}
+    ledger_records: dict[str, Any] = {}
+    try:
+        from .obligation_runtime import obligation_ledger_from_events
+
+        ledger = obligation_ledger_from_events(recorded)
+        ledger_records = dict(ledger.records)
+        settled = {
+            record.obligation_id: record.status for record in ledger.records.values()
+        }
+    except Exception:  # noqa: BLE001 - the reading must not break the report
+        settled = {}
+
+    # Older fan-out tasks carried the full assigned channel but no obligation id
+    # because the board id and the channel id had drifted.  The read model can
+    # recompute the deterministic identity from the channel the spawn actually
+    # assigned; it never invents a channel or a verdict.
+    for task in tasks.values():
+        if task["obligation_ids"]:
+            continue
+        candidate = obligation_id_for_channel(task["assigned_channel"])
+        if candidate and candidate in ledger_records:
+            task["obligation_ids"] = [candidate]
+            task["obligation_binding"] = "ledger_replay"
+
     bound = [task for task in tasks.values() if task["obligation_ids"]]
     unbound = [task for task in tasks.values() if not task["obligation_ids"]]
     bindings = {task["obligation_binding"] for task in tasks.values() if task["obligation_binding"]}
@@ -145,19 +177,6 @@ def summarize_subagent_binding(events: Iterable[Any]) -> dict[str, Any]:
         for task_id in never_claimed
         if task_id not in claim_missed
     ]
-
-    # C24's second half: a child that finished should have moved its obligation.
-    terminal_bound: list[str] = []
-    settled: dict[str, str] = {}
-    try:
-        from .obligation_runtime import obligation_ledger_from_events
-
-        ledger = obligation_ledger_from_events(recorded)
-        settled = {
-            record.obligation_id: record.status for record in ledger.records.values()
-        }
-    except Exception:  # noqa: BLE001 - the reading must not break the report
-        settled = {}
     opened_by_children = {
         obligation_id_value
         for task in bound

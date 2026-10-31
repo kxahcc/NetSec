@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 for _path in (ROOT / "packages" / "contracts", ROOT / "services" / "api", ROOT):
@@ -100,6 +101,40 @@ def test_an_unbound_child_is_counted_and_named() -> None:
     assert readout["subagent_obligation_bound_count"] == 0
     assert readout["subagent_obligation_unbound_count"] == 1
     assert readout["subagent_obligation_bindings"] == ("not_in_ledger",)
+
+
+def test_an_old_fanout_task_is_rebound_from_its_assigned_channel(monkeypatch) -> None:
+    from netsec_control_plane import obligation_runtime
+
+    channel = {"url": "http://target/item", "category": "sqli"}
+    obligation = obligation_id_for_channel(channel)
+    event = _Event(
+        "agent_runtime.task_created",
+        {
+            "task": {
+                "task_id": "task.old-fanout",
+                "worker_kind": "safe_validation",
+                "metadata": {
+                    "source": "coverage_fanout",
+                    "parent_context": {"assigned_channel": channel},
+                },
+            }
+        },
+    )
+    fake_ledger = SimpleNamespace(
+        records={obligation: SimpleNamespace(obligation_id=obligation, status="pending")}
+    )
+    monkeypatch.setattr(
+        obligation_runtime,
+        "obligation_ledger_from_events",
+        lambda events: fake_ledger,
+    )
+
+    readout = summarize_subagent_binding((event,))
+
+    assert readout["subagent_obligation_bound_count"] == 1
+    assert readout["subagent_obligation_unbound_count"] == 0
+    assert readout["subagent_obligation_bindings"] == ("ledger_replay",)
 
 
 def test_a_child_that_finished_without_moving_its_obligation_is_a_named_gap() -> None:
