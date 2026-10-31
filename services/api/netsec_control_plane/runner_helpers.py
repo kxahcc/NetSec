@@ -8481,7 +8481,16 @@ def _normalize_chosen_action_downgrade(
         target = ""
         reason = ""
     else:
-        return
+        decision = str(parsed.get("decision") or parsed.get("status") or "").strip().lower()
+        if (
+            "downgrade_to_evidence_only" in decision
+            or decision == "concluded_evidence_only"
+        ):
+            action = decision
+            target = ""
+            reason = ""
+        else:
+            return
     if "downgrade_to_evidence_only" not in action:
         return
     if not target:
@@ -8506,8 +8515,24 @@ def _normalize_chosen_action_downgrade(
             channels = _envelope_attack_channels(envelope)
             if len(channels) == 1:
                 target = str(channels[0].get("url") or channels[0].get("finding_id") or "").strip()
+        if not target:
+            for row in _dict_tuple(parsed.get("l4_control_refs")):
+                target = str(
+                    row.get("target")
+                    or row.get("endpoint")
+                    or row.get("proof_endpoint")
+                    or ""
+                ).strip()
+                if target:
+                    break
     if not reason:
-        reason = str(parsed.get("thought_summary") or parsed.get("summary") or "").strip()
+        reason = str(
+            parsed.get("thought_summary")
+            or parsed.get("summary")
+            or parsed.get("control_delta")
+            or parsed.get("decision")
+            or ""
+        ).strip()
     if not target or not reason:
         return
 

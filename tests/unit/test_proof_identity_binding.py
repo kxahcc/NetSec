@@ -365,6 +365,38 @@ def test_string_chosen_action_downgrade_uses_model_declared_observation_target()
     ]
 
 
+def test_top_level_decision_downgrade_is_recognized() -> None:
+    parsed = {
+        "status": "concluded_evidence_only",
+        "decision": "downgrade_to_evidence_only",
+        "summary": "control delta is absent",
+        "l4_control_refs": [
+            {
+                "loop_id": "l4_login_control_loop",
+                "target": "http://target.test/login.php",
+                "control_delta": "none",
+            }
+        ],
+        "repair_actions": [],
+    }
+    envelope = {
+        "context_refs": {
+            "attack_channels": [
+                {
+                    "finding_id": "candidate:login",
+                    "channel_id": "obligation:web:input:login",
+                    "url": "http://target.test/login.php",
+                }
+            ]
+        }
+    }
+    _normalize_chosen_action_downgrade(parsed, envelope=envelope)
+
+    assert "downgrade_to_evidence_only:candidate:login:reason=control delta is absent" in parsed[
+        "repair_actions"
+    ]
+
+
 def test_unbound_proof_contract_is_repairable_not_accepted() -> None:
     state = _FinalResponseState(
         status="completed",
