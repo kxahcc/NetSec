@@ -8513,6 +8513,7 @@ def _normalize_final_agent_response(
     node_id = _agent_node_id(envelope, task)
     _replace_evidence_aliases(parsed, evidence_aliases or {})
     _normalize_channel_verdict_schema(parsed)
+    _normalize_chosen_action_downgrade(parsed, envelope=envelope)
     status = str(parsed.get("status") or "completed")
     if status not in {"running", "waiting_user", "blocked", "deferred", "completed", "failed"}:
         status = "completed"
@@ -8543,7 +8544,6 @@ def _normalize_final_agent_response(
         envelope=envelope,
     )
     _normalize_proof_identity_aliases(parsed, node_id=node_id)
-    _normalize_chosen_action_downgrade(parsed, envelope=envelope)
     structured_refs = _structured_refs_from_response(parsed, envelope=envelope, task=task)
     _drop_orphan_l3_candidate_refs(parsed, structured_refs)
     _bind_l3_candidate_rows_to_sole_work_order(parsed, node_id=node_id, envelope=envelope)

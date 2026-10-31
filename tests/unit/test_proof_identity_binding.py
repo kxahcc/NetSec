@@ -28,6 +28,7 @@ from netsec_control_plane.runner_helpers import (  # noqa: E402
     _enforce_proof_identity_contract,
     _l3_coverage_problems,
     _normalize_chosen_action_downgrade,
+    _normalize_final_agent_response,
     _normalize_l3_candidate_identities,
     _normalize_node_contract,
     _normalize_proof_identity_aliases,
@@ -296,6 +297,41 @@ def test_chosen_action_downgrade_requires_target_and_reason() -> None:
     _normalize_chosen_action_downgrade(parsed, envelope={})
 
     assert parsed["repair_actions"] == []
+
+
+def test_final_response_carries_the_normalized_downgrade_action() -> None:
+    normalized = _normalize_final_agent_response(
+        {
+            "status": "completed",
+            "summary": "evidence-only downgrade",
+            "next_action": "continue_with_evidence_only_finding",
+            "chosen_action": {
+                "action": "declare_downgrade_to_evidence_only",
+                "target": "http://target.test/login.php",
+                "reason": "attribution is not closed",
+            },
+            "evidence_ref_ids": ["ev_l4"],
+        },
+        message={"role": "assistant", "content": "evidence-only downgrade"},
+        envelope={
+            "node_id": "l4_control_validation",
+            "response_language": "en-US",
+            "context_refs": {
+                "attack_channels": [
+                    {
+                        "finding_id": "candidate:login",
+                        "channel_id": "obligation:web:input:login",
+                        "url": "http://target.test/login.php",
+                    }
+                ]
+            },
+        },
+        task={"task_id": "task", "worker_kind": "host_pentest"},
+    )
+
+    assert "downgrade_to_evidence_only:candidate:login:reason=attribution is not closed" in normalized[
+        "repair_actions"
+    ]
 
 
 def test_unbound_proof_contract_is_repairable_not_accepted() -> None:
