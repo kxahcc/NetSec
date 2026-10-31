@@ -7,8 +7,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "contracts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "api"))
 
-from netsec_control_plane.agent_worker_runner import (  # noqa: E402
+from netsec_control_plane.runner_helpers import (  # noqa: E402
     _compact_message_history_for_budget,
+    _compact_message_history_preserving_durable_prefix,
+)
+from netsec_control_plane.agent_worker_runner import (  # noqa: E402
     _direct_model_tools,
     _estimate_llm_input_tokens,
     _estimate_llm_request_tokens,
@@ -93,6 +96,36 @@ def test_compaction_preserves_claim_prefix_when_preamble_is_explicit() -> None:
     assert compacted[:4] == messages[:4]
     assert compacted[4]["role"] == "user"
     assert "Compressed earlier turns" in str(compacted[4]["content"])
+    assert estimate <= full - 1
+
+
+def test_compaction_prefers_the_durable_transcript_boundary() -> None:
+    history = _long_history(turns=5)
+    messages = [
+        {"role": "system", "content": history[0]["content"]},
+        {"role": "user", "content": "stable policy"},
+        {"role": "user", "content": "scope"},
+        {"role": "user", "content": "task"},
+        {"role": "user", "content": "durable transcript turn 1"},
+        {"role": "user", "content": "durable transcript turn 2"},
+        *history[2:],
+    ]
+    tools: list[dict[str, object]] = []
+    full = _estimate_llm_request_tokens(messages, tools, max_output_tokens=128)
+
+    compacted, estimate, did_compact = _compact_message_history_preserving_durable_prefix(
+        messages,
+        tools,
+        budget_tokens=full - 1,
+        max_output_tokens=128,
+        preferred_preamble=6,
+        fallback_preamble=4,
+    )
+
+    assert did_compact is True
+    assert compacted is not None
+    assert compacted[:6] == messages[:6]
+    assert "Compressed earlier turns" in str(compacted[6]["content"])
     assert estimate <= full - 1
 
 

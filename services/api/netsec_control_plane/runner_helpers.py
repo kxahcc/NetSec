@@ -116,6 +116,7 @@ __all__ = [
     '_classify_model_call_failure',
     '_compact_context_plan',
     '_compact_message_history_for_budget',
+    '_compact_message_history_preserving_durable_prefix',
     '_contract_repair_tools_allowed',
     '_dedupe_strings',
     '_default_next_action',
@@ -11319,6 +11320,46 @@ def _compact_message_history_for_budget(
         ):
             return compacted, estimate, True
     return None, current, False
+
+
+def _compact_message_history_preserving_durable_prefix(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    *,
+    budget_tokens: int,
+    max_output_tokens: int,
+    preferred_preamble: int,
+    fallback_preamble: int,
+    input_only: bool = False,
+) -> tuple[list[dict[str, Any]] | None, int, bool]:
+    """Compact only after the durable transcript no longer fits.
+
+    The preferred preamble is the end of the persisted transcript.  Compaction
+    there preserves the provider's cached prefix and folds only this claim's
+    newer turns.  The fallback is used only when even the smallest valid tail
+    cannot fit beside the durable transcript.
+    """
+
+    preferred = _compact_message_history_for_budget(
+        messages,
+        tools,
+        used_tokens=0,
+        budget_tokens=budget_tokens,
+        max_output_tokens=max_output_tokens,
+        preamble=preferred_preamble,
+        input_only=input_only,
+    )
+    if preferred[0] is not None:
+        return preferred
+    return _compact_message_history_for_budget(
+        messages,
+        tools,
+        used_tokens=0,
+        budget_tokens=budget_tokens,
+        max_output_tokens=max_output_tokens,
+        preamble=fallback_preamble,
+        input_only=input_only,
+    )
 def _sanitize_tool_message_pairs(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Keep provider message order valid: role=tool messages must directly
     follow their assistant tool_calls message.  Any tool message that lost its

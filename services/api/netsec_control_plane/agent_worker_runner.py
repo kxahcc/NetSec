@@ -114,7 +114,7 @@ from .runner_helpers import (
     _chosen_action,
     _classify_model_call_failure,
     _compact_context_plan,
-    _compact_message_history_for_budget,
+    _compact_message_history_preserving_durable_prefix,
     _contract_repair_tool_instruction,
     _contract_repair_tools_allowed,
     _model_facing_tool_result,
@@ -2313,13 +2313,13 @@ def _run_claimed_task_impl(
         )
         if node_context_budget > 0 and estimated_node_input_tokens > node_context_budget:
             messages, estimated_request_tokens, node_context_compacted = (
-                _compact_message_history_for_budget(
+                _compact_message_history_preserving_durable_prefix(
                     messages,
                     tools,
-                    used_tokens=0,
                     budget_tokens=node_context_budget,
                     max_output_tokens=max_output_tokens,
-                    preamble=max(2, transcript_prefix_start),
+                    preferred_preamble=max(2, transcript_persist_from),
+                    fallback_preamble=max(2, transcript_prefix_start),
                     input_only=True,
                 )
             )
@@ -2379,13 +2379,15 @@ def _run_claimed_task_impl(
         elif engagement_budget_stop:
             messages = None
         else:
-            messages, estimated_request_tokens, context_compacted = _compact_message_history_for_budget(
-                messages,
-                tools,
-                used_tokens=0,
-                budget_tokens=max_context_tokens,
-                max_output_tokens=max_output_tokens,
-                preamble=max(2, transcript_prefix_start),
+            messages, estimated_request_tokens, context_compacted = (
+                _compact_message_history_preserving_durable_prefix(
+                    messages,
+                    tools,
+                    budget_tokens=max_context_tokens,
+                    max_output_tokens=max_output_tokens,
+                    preferred_preamble=max(2, transcript_persist_from),
+                    fallback_preamble=max(2, transcript_prefix_start),
+                )
             )
             claim_context_compacted = claim_context_compacted or bool(context_compacted)
         if messages is None:

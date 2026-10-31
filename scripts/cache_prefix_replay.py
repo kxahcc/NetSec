@@ -36,8 +36,18 @@ from collections import defaultdict
 BREAK_VERDICTS = ("head_changed", "middle_changed")
 
 PROMPT_TOKEN_KEYS = ("prompt_tokens", "input_tokens")
-CACHED_TOKEN_KEYS = ("cached_tokens", "cached_input_tokens", "prompt_cache_hit_tokens")
-UNCACHED_TOKEN_KEYS = ("uncached_tokens", "prompt_cache_miss_tokens")
+CACHED_TOKEN_KEYS = (
+    "cached_tokens",
+    "cached_input_tokens",
+    "cached_prompt_tokens",
+    "prompt_cache_hit_tokens",
+)
+UNCACHED_TOKEN_KEYS = (
+    "uncached_tokens",
+    "uncached_input_tokens",
+    "uncached_prompt_tokens",
+    "prompt_cache_miss_tokens",
+)
 
 
 def _first_int(mapping: dict, keys: tuple[str, ...]) -> int | None:
