@@ -8594,6 +8594,119 @@ def _uncovered_channel_verdict_rows(
         if identities and identities.isdisjoint(covered_channels):
             uncovered.append(channel)
     return tuple(uncovered)
+
+
+def _command_primitive_proof_type(row: Mapping[str, Any]) -> str:
+    """Read the proof shape the model itself declared, if it is a primitive."""
+
+    text = " ".join(
+        str(row.get(key) or "")
+        for key in ("proof_type", "method", "method_detail", "evidence_shape", "technique")
+    ).lower()
+    if "callback" in text or "oob" in text:
+        return "callback"
+    if any(token in text for token in ("readback", "read-back", "differential", "union", "error-based")):
+        return "readback"
+    return ""
+
+
+def _command_primitive_rows_from_l3_coverage(
+    parsed: dict[str, Any],
+    *,
+    envelope: dict[str, Any],
+    task: dict[str, Any],
+    node_id: str,
+) -> list[dict[str, str]]:
+    """Normalize a model-declared confirmed coverage row to its proof contract.
+
+    Some models complete the command-primitive node with
+    ``l3_channel_coverage.channels`` instead of the top-level
+    ``command_primitive_refs`` list.  This is not a licence for the platform to
+    infer a finding: only a row the model itself marked ``confirmed``, bound to
+    target evidence, and describing a readback/differential/callback primitive is
+    normalized.  Unresolved rows and observations remain untouched.
+    """
+
+    coverage = parsed.get("l3_channel_coverage")
+    if not isinstance(coverage, Mapping) or not isinstance(coverage.get("channels"), list):
+        return []
+    rows: list[dict[str, str]] = []
+    for raw in coverage["channels"]:
+        if not isinstance(raw, Mapping):
+            continue
+        if str(raw.get("verdict") or raw.get("status") or "").strip().lower() != "confirmed":
+            continue
+        evidence_refs = _strings(
+            raw.get("evidence_refs")
+            or raw.get("evidence_ref")
+            or raw.get("evidence_id")
+            or raw.get("proof_evidence_ref")
+        )
+        if not evidence_refs:
+            continue
+        category = str(
+            raw.get("class")
+            or raw.get("category")
+            or raw.get("vulnerability_class")
+            or raw.get("channel")
+            or ""
+        ).strip()
+        url = str(raw.get("url") or raw.get("endpoint") or "").strip()
+        channel_ref = str(
+            raw.get("obligation_id")
+            or raw.get("channel_ref")
+            or raw.get("channel_id")
+            or raw.get("finding_id")
+            or ""
+        ).strip()
+        method = str(
+            raw.get("http_method")
+            or raw.get("request_method")
+            or ""
+        ).strip().upper()
+        if not method:
+            request_method = str(raw.get("method") or "").strip().upper()
+            if request_method in {"GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"}:
+                method = request_method
+        if not method:
+            method_match = re.search(
+                r":(get|post|put|delete|patch|options|head):",
+                channel_ref,
+                re.IGNORECASE,
+            )
+            if method_match:
+                method = method_match.group(1).upper()
+        parameter = str(raw.get("param") or raw.get("parameter") or "").strip()
+        proof_type = _command_primitive_proof_type(raw)
+        if not category or not url or not method or not channel_ref or not proof_type:
+            continue
+        if "param" not in raw and "parameter" not in raw:
+            continue
+        ref = _stable_ref(
+            "command_primitive",
+            envelope,
+            task,
+            node_id,
+            "coverage",
+            channel_ref,
+            evidence_refs[0],
+        )
+        rows.append(
+            {
+                "id": ref,
+                "channel_ref": channel_ref,
+                "proof_lane_id": str(raw.get("proof_lane_id") or channel_ref),
+                "class": category,
+                "url": url,
+                "method": method,
+                "parameter": parameter,
+                "evidence_ref": evidence_refs[0],
+                "proof_type": proof_type,
+            }
+        )
+    return rows
+
+
 def _structured_refs_from_response(
     parsed: dict[str, Any],
     *,
@@ -8919,6 +9032,28 @@ def _structured_refs_from_response(
         refs["poc_strategy_refs"].extend(_ref_strings(parsed.get(key)))
         refs["declared_claim_objects"].extend(_ref_object_facts(parsed.get(key)))
     refs["command_primitive_refs"].extend(_ref_strings(parsed.get("command_primitive_refs")))
+    if node_id == "command_primitive_verification" and not refs["command_primitive_refs"]:
+        coverage_rows = _command_primitive_rows_from_l3_coverage(
+            parsed,
+            envelope=envelope,
+            task=task,
+            node_id=node_id,
+        )
+        refs["command_primitive_refs"].extend(row["id"] for row in coverage_rows)
+        refs["declared_claim_objects"].extend(coverage_rows)
+        coverage_evidence = tuple(
+            dict.fromkeys(
+                evidence
+                for row in coverage_rows
+                for evidence in _strings(row.get("evidence_ref"))
+            )
+        )
+        if coverage_evidence:
+            evidence_ids = parsed.get("evidence_ref_ids")
+            if not isinstance(evidence_ids, list):
+                evidence_ids = []
+                parsed["evidence_ref_ids"] = evidence_ids
+            evidence_ids.extend(evidence for evidence in coverage_evidence if evidence not in evidence_ids)
     refs["l4_control_refs"].extend(_ref_strings(parsed.get("l4_control_refs")))
     refs["l5_impact_refs"].extend(_ref_strings(parsed.get("l5_impact_refs")))
     for key in (

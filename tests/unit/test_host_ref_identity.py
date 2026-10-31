@@ -93,3 +93,52 @@ def test_the_declared_facts_inside_a_ref_object_survive() -> None:
     facts = declared_claim_facts({"declared_claim_objects": declared})
     assert facts["l3c_sqli"]["category"] == "sql_injection"
     assert facts["l3c_sqli"]["target"] == "http://h/a?id=1"
+
+
+def test_command_primitive_coverage_alias_requires_model_confirmation_and_evidence() -> None:
+    parsed = {
+        "status": "completed",
+        "l3_channel_coverage": {
+            "channels": [
+                {
+                    "obligation_id": "obligation:web:input:sqli",
+                    "class": "sql_injection",
+                    "url": "http://h/vulnerabilities/sqli/?id=1",
+                    "method": "GET",
+                    "param": "id",
+                    "verdict": "confirmed",
+                    "method_detail": "differential_error_probe",
+                    "evidence_refs": ["ev_target_bound_1"],
+                },
+                {
+                    "obligation_id": "obligation:web:input:upload",
+                    "class": "file_upload",
+                    "url": "http://h/vulnerabilities/upload/",
+                    "method": "POST",
+                    "param": "uploaded",
+                    "verdict": "unresolved",
+                    "evidence_refs": ["ev_target_bound_2"],
+                },
+            ]
+        }
+    }
+    refs = _structured_refs_from_response(
+        parsed,
+        envelope={
+            "agent_role": "host_pentest",
+            "node_id": "command_primitive_verification",
+            "engagement_id": "eng",
+            "run_id": "run",
+        },
+        task={"task_id": "task", "worker_kind": "host_pentest"},
+    )
+
+    assert len(refs["command_primitive_refs"]) == 1
+    declared = refs["declared_claim_objects"][-1]
+    assert declared["class"] == "sql_injection"
+    assert declared["url"] == "http://h/vulnerabilities/sqli/?id=1"
+    assert declared["method"] == "GET"
+    assert declared["parameter"] == "id"
+    assert declared["evidence_ref"] == "ev_target_bound_1"
+    assert declared["proof_type"] == "readback"
+    assert parsed["evidence_ref_ids"] == ["ev_target_bound_1"]
