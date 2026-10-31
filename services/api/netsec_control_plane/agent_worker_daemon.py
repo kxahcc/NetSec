@@ -2198,6 +2198,12 @@ class AgentWorkerDaemon:
             # repair/reflection. Do not branch it here.
             if is_persistent_run_agent(task):
                 continue
+            if metadata.get("host_stage_node") or task_id.startswith("host_stage."):
+                # Per-node Host rows are visibility projections behind the one
+                # persistent run-agent.  Branching one creates a second runnable
+                # identity for the same graph node (observed live as a ready
+                # retry task beside the leased run-agent).
+                continue
             blockers = tuple(
                 str(item).strip().lower()
                 for item in (*task.get("blockers", ()), *metadata.get("blockers", ()))

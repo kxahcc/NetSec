@@ -546,6 +546,32 @@ def test_daemon_does_not_branch_a_persistent_host_run_agent() -> None:
     assert client.posts == []
 
 
+def test_daemon_does_not_branch_a_projected_host_node_task() -> None:
+    from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
+
+    daemon = AgentWorkerDaemon(AgentWorkerDaemonConfig(control_plane_url="http://127.0.0.1:8000"))
+    client = _RecordingClient()
+    daemon._auto_retry_repairable_tasks(
+        client,
+        engagement_id="eng-host",
+        tasks=[
+            {
+                "task_id": "host_stage.eng-1.host-1.web_access_validation",
+                "status": "deferred",
+                "attempt": 1,
+                "host_run_id": "host-1",
+                "blockers": ("authenticated_surface_not_enumerated",),
+                "metadata": {
+                    "host_stage_node": "web_access_validation",
+                    "repair_actions": ("enumerate_authenticated_surface",),
+                },
+            }
+        ],
+    )
+
+    assert client.posts == []
+
+
 def test_daemon_does_not_branch_a_persistent_service_handler_task() -> None:
     from netsec_control_plane.agent_worker_daemon import AgentWorkerDaemon, AgentWorkerDaemonConfig
 
