@@ -21003,6 +21003,26 @@ def _run_host_stage_framework(
     request: HostStageRunRequest, runtime
 ) -> HostStageRunResponse:
     host_record = runtime.active_store.get_host_run(engagement_id, run_id)
+    if request.node_recovery and host_record.status is HostRunStatus.BUDGET_EXHAUSTED:
+        recovery_started_at = datetime.now(timezone.utc)
+        host_record = runtime.active_store.update_host_run(
+            host_record.model_copy(
+                update={
+                    "status": HostRunStatus.RUNNING,
+                    "execution_requested": True,
+                    "completed_at": None,
+                    "updated_at": recovery_started_at,
+                    "last_message": "Host Mission reopened for targeted node recovery",
+                }
+            ),
+            actor=request.actor_id,
+            event_type="host_run.recovery_started",
+            payload={
+                "run_id": run_id,
+                "node_id": request.start_node,
+                "reason": request.reason,
+            },
+        )
     materialization = _materialize_host_stage_runtime_tasks(
         engagement_id=engagement_id,
         run_id=run_id,
