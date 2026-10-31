@@ -5867,6 +5867,63 @@ def test_agent_runtime_sweep_releases_stale_running_task_without_lease() -> None
     assert events[0].payload["metadata"]["reaped_by_scheduler"] is True
 
 
+def test_agent_runtime_sweep_reclaims_an_unleased_task_after_short_grace() -> None:
+    from netsec_control_plane.agent_runtime import sweep_expired_task_leases
+
+    now = datetime(2026, 7, 23, 9, 0, tzinfo=timezone.utc)
+    zombie = AgentRuntimeTask(
+        task_id="task.zombie.short",
+        engagement_id="eng-zombie-short",
+        agent_role="host_pentest",
+        title="Short-grace zombie",
+        objective="Recover a task whose lease was already released.",
+        status="running",
+        phase="host_pentest_running",
+        worker_kind="host_pentest",
+        priority=100,
+        host_run_id="host-zombie-short",
+        context_fingerprint="ctx-zombie-short",
+        session_id="session.zombie.short",
+        next_action="resume",
+        created_at=now - timedelta(minutes=2),
+        updated_at=now - timedelta(seconds=31),
+        metadata={},
+    )
+    snapshot = AgentRuntimeSnapshot(
+        engagement_id="eng-zombie-short",
+        current_phase="host_pentest_running",
+        current_task_id=zombie.task_id,
+        sessions=(),
+        tasks=(zombie,),
+        workers=(),
+        context_window=AgentRuntimeContextWindow(
+            strategy="pinned_hot_retrieved_deferred_window",
+            max_context_tokens=4096,
+            estimated_input_tokens=128,
+            retained_tokens=64,
+            compressed_tokens=64,
+            raw_item_count=4,
+            retained_item_count=3,
+            compressed_item_count=1,
+            overflow_state="watch",
+        ),
+        metrics={},
+        warnings=(),
+        recommended_actions=(),
+    )
+
+    expired_ids, events = sweep_expired_task_leases(
+        engagement_id="eng-zombie-short",
+        snapshot=snapshot,
+        actor_id="operator",
+        reason="recover released lease",
+        now=now,
+    )
+
+    assert expired_ids == ("task.zombie.short",)
+    assert events[0].payload["status"] == "ready"
+
+
 def test_agent_tool_gate_decision_supersedes_when_runtime_task_is_gone() -> None:
     from netsec_v2_contracts import ActionRequest
 

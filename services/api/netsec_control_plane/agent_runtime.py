@@ -2651,6 +2651,10 @@ _SETTLED_NOTES_PREFIX = "Settled automatically"
 #: an out-of-process Agent Worker has time to heartbeat past the boot instant.
 _WORKER_BOOT_GRACE_SECONDS = 60.0
 _LEASE_CLOCK_SKEW_SECONDS = 300.0
+# A non-projection task with no lease has no possible executor. A short grace
+# covers the atomic status/lease update boundary without leaving the task
+# invisible for the old five-minute window.
+_UNLEASED_TASK_STALE_AFTER_SECONDS = 30.0
 
 
 def engagement_is_settled(events: tuple[AgentEvent, ...]) -> bool:
@@ -2790,7 +2794,10 @@ def sweep_expired_task_leases(
         if task.lease is None
         and task.status in {"running", "claimed", "leased", "waiting_agent"}
         and not _task_is_projection_only(task)
-        and (timestamp - (task.updated_at or task.created_at)).total_seconds() > 300
+        and (
+            timestamp - (task.updated_at or task.created_at)
+        ).total_seconds()
+        > _UNLEASED_TASK_STALE_AFTER_SECONDS
         and (not target_ids or task.task_id in target_ids)
     ]
     expired_task_ids: list[str] = []
