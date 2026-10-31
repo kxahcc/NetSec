@@ -206,7 +206,9 @@ from .runner_helpers import (  # noqa: F401  (re-exported for other modules/test
     _tool_id_lookup_candidates,
     _turn_aligned_tail_start,
     _uncovered_attack_channels,
+    l2_required_categories,
 )
+from .class_vocabulary import class_alias
 
 
 class JsonHttpClient(Protocol):
@@ -835,11 +837,60 @@ def _system_prompt_chunk_shas(content: str) -> list[str]:
 # provider serialises tools before messages, so a per-node tool payload makes
 # every node transition a full prefix-cache miss (see the tools build below).
 _PINNED_TOOL_CATALOG_KEY = "pinned_tool_catalog"
+_CLASS_SPECIFIC_TOOL_CATEGORIES: dict[str, frozenset[str]] = {
+    "dalfox_xss_scan": frozenset({"xss"}),
+    "sqlmap_safe_probe": frozenset({"sqli"}),
+    "jwt_tool_analyze": frozenset({"jwt"}),
+}
 # Process-level cache of the run-stable bootstrap catalogue (see the tools build
 # in `_assemble_claimed_task_messages_and_tools`).  Keyed by role + registry, it
 # makes the direct-tool payload byte-identical for every node of a run even
 # though the control plane hands each node its own node-scoped catalogue.
 _STABLE_BOOTSTRAP_CATALOG_CACHE: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+
+def _objective_excluded_tool_ids(envelope: dict[str, Any]) -> tuple[str, ...]:
+    """Specialist tools whose vulnerability class is outside the objective."""
+
+    context_refs = envelope.get("context_refs") if isinstance(envelope.get("context_refs"), dict) else {}
+    scope = context_refs.get("scope") if isinstance(context_refs.get("scope"), dict) else {}
+    objectives = str((scope or {}).get("objectives") or "")
+    if not objectives:
+        return ()
+    allowed = {
+        class_alias(category)
+        for category in l2_required_categories(objectives)
+    }
+    return tuple(
+        tool_id
+        for tool_id, classes in _CLASS_SPECIFIC_TOOL_CATEGORIES.items()
+        if not classes & allowed
+    )
+
+
+def _filter_tool_catalog_for_objectives(
+    catalog: dict[str, Any],
+    *,
+    excluded_tool_ids: tuple[str, ...],
+) -> dict[str, Any]:
+    if not excluded_tool_ids or not catalog:
+        return catalog
+    excluded = set(excluded_tool_ids)
+    filtered = dict(catalog)
+    for key in ("callable_tools", "gated_tools", "available_unregistered", "external_mcp_tools"):
+        rows = catalog.get(key)
+        if not isinstance(rows, list):
+            continue
+        filtered[key] = [
+            row for row in rows if str((row or {}).get("tool_id") or "") not in excluded
+        ]
+    metrics = dict(catalog.get("metrics") or {})
+    metrics["objective_excluded_tool_count"] = len(excluded)
+    filtered["metrics"] = metrics
+    warnings = list(catalog.get("warnings") or ())
+    warnings.append("objective_excluded_tools:" + ",".join(sorted(excluded)))
+    filtered["warnings"] = warnings
+    return filtered
 
 
 def _run_stable_bootstrap_catalog(
@@ -1365,6 +1416,16 @@ def _assemble_claimed_task_messages_and_tools(
     holder_id: str,
     execution_id: str,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, str, dict[str, Any]]:
+    objective_excluded_tool_ids = _objective_excluded_tool_ids(envelope)
+    if objective_excluded_tool_ids:
+        envelope = {
+            **envelope,
+            "tool_catalog": _filter_tool_catalog_for_objectives(
+                envelope.get("tool_catalog") if isinstance(envelope.get("tool_catalog"), dict) else {},
+                excluded_tool_ids=objective_excluded_tool_ids,
+            ),
+            "objective_excluded_tool_ids": list(objective_excluded_tool_ids),
+        }
     # ``direct_tool_names`` is part of the model-visible envelope, so it must be
     # derived from the same run-stable catalogue as the schemas actually sent.
     # Deriving it from the node-scoped envelope made the prompt omit a tool that
@@ -1379,6 +1440,10 @@ def _assemble_claimed_task_messages_and_tools(
             ),
         )
         if pinned_catalog:
+            pinned_catalog = _filter_tool_catalog_for_objectives(
+                pinned_catalog,
+                excluded_tool_ids=objective_excluded_tool_ids,
+            )
             tool_payload_envelope = {
                 **envelope,
                 "tool_catalog": pinned_catalog,
@@ -1576,6 +1641,10 @@ def _assemble_claimed_task_messages_and_tools(
                 mcp_servers_path=str(config.mcp_servers_path or "runtime/config/mcp-connectors.yaml"),
             )
             if pinned_catalog:
+                pinned_catalog = _filter_tool_catalog_for_objectives(
+                    pinned_catalog,
+                    excluded_tool_ids=objective_excluded_tool_ids,
+                )
                 # `_direct_model_tools` also reads `node_phase` (and the phase
                 # filters inside it) straight off the envelope, which is why the
                 # payload kept changing at node transitions even with the
