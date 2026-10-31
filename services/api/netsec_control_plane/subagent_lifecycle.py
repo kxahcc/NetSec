@@ -86,6 +86,7 @@ def collect_subagents(events: Sequence[Any]) -> dict[str, SubagentTask]:
     """Every task that was created as a child of another task."""
 
     tasks: dict[str, SubagentTask] = {}
+    completion_messages: dict[str, str] = {}
     for event in events:
         event_type = _event_type(event)
         body = _payload_of(event)
@@ -132,6 +133,28 @@ def collect_subagents(events: Sequence[Any]) -> dict[str, SubagentTask]:
             judgements = body.get("evidence_judgements") or ()
             if isinstance(judgements, (list, tuple)):
                 task.reported_results += len(judgements)
+            continue
+        if event_type == "agent_graph.completed":
+            task_id = str(body.get("task_id") or "").strip()
+            task = tasks.get(task_id)
+            if task is None:
+                continue
+            findings = body.get("findings") or ()
+            if isinstance(findings, (list, tuple)):
+                task.reported_results += len(findings)
+            message_id = str(body.get("message_id") or "").strip()
+            if message_id:
+                completion_messages[message_id] = task_id
+            continue
+        if event_type == "agent_graph.message_consumed":
+            message_id = str(body.get("message_id") or "").strip()
+            task_id = completion_messages.get(message_id, "")
+            task = tasks.get(task_id)
+            if task is None:
+                continue
+            task.consumed = True
+            task.consume_decision = "inbox_consumed"
+            task.consume_reason = "parent consumed the completion message"
     return tasks
 
 

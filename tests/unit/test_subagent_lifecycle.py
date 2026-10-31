@@ -107,6 +107,31 @@ def test_results_without_a_parent_decision_are_flagged() -> None:
     assert consumed["consumed_without_reason"] == []
 
 
+def test_agent_graph_completion_and_inbox_consumption_are_counted() -> None:
+    events = [
+        _created("child-1", "root"),
+        _Event("agent_runtime.task_leased", {"task_id": "child-1"}),
+        _Event(
+            "agent_graph.completed",
+            {
+                "task_id": "child-1",
+                "message_id": "msg-1",
+                "findings": ["evidence:{\"verdict\":\"confirmed\"}"],
+            },
+        ),
+        _Event(
+            "agent_graph.message_consumed",
+            {"message_id": "msg-1", "target_agent_id": "root"},
+        ),
+    ]
+
+    summary = summarize_subagents(collect_subagents(events))
+
+    assert summary["subagent_results_reported_count"] == 1
+    assert summary["subagent_results_consumed_count"] == 1
+    assert summary["unconsumed_subagent_result_count"] == 0
+
+
 def test_consumption_without_a_reason_is_visible() -> None:
     events = [_created("child-1", "root"), _Event("agent_runtime.task_leased", {"task_id": "child-1"})]
     summary = summarize_subagents(
