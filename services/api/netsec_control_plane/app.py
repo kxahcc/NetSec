@@ -11608,6 +11608,17 @@ def _sync_host_stage_run_agent_after_graph(
         "contract_repair_only": preserve_force_final or preserve_contract_repair,
         **input_evidence_context,
     }
+    if current_node_requires_reopen:
+        target_metadata.update(
+            {
+                "contract_failure_count": 0,
+                "contract_retries_exhausted": False,
+                "contract_retry_summary": "",
+                "contract_retry_correction": "",
+                "contract_retry_previous_response": "",
+                "contract_failure_signature": "",
+            }
+        )
     if recovery_node:
         target_metadata = {
             **target_metadata,

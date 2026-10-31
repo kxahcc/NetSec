@@ -301,6 +301,10 @@ def test_genuine_graph_reopen_uses_bounded_recovery(monkeypatch) -> None:
         metadata={
             "host_stage_node": "l3_safe_validation",
             "tool_budget_exhausted_force_final": True,
+            "contract_failure_count": 5,
+            "contract_retries_exhausted": True,
+            "contract_retry_summary": "command_primitive_refs_missing",
+            "contract_failure_signature": "command_primitive_refs_missing",
             "host_stage_node_model_call_count": {"l3_safe_validation": 6},
         },
     )
@@ -336,6 +340,10 @@ def test_genuine_graph_reopen_uses_bounded_recovery(monkeypatch) -> None:
     assert metadata["node_budget_recovery_baseline_call_count"] == 6
     assert metadata["tool_budget_exhausted_force_final"] is False
     assert metadata["contract_repair_only"] is False
+    assert metadata["contract_failure_count"] == 0
+    assert metadata["contract_retries_exhausted"] is False
+    assert metadata["contract_retry_summary"] == ""
+    assert metadata["contract_failure_signature"] == ""
 
 
 def test_explicit_start_re_arms_completed_run_agent(monkeypatch) -> None:
