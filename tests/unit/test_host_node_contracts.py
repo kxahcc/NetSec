@@ -13,6 +13,7 @@ from netsec_control_plane.runner_helpers import (  # noqa: E402
     _FinalResponseState,
     _bind_l3_candidate_rows_to_sole_work_order,
     _judge_proof_lane_problems,
+    _node_output_contract_base,
     _node_output_contract,
     _node_output_contract_node_variant,
     _normalize_node_contract,
@@ -570,19 +571,19 @@ def test_command_l4_l5_contracts_only_expose_lanes_that_need_the_stage() -> None
     ]
 
     command_contract = _node_output_contract_node_variant(
-        {},
+        _node_output_contract_base(),
         "command_primitive_verification",
         {"context_refs": {"attack_channels": channels}},
         {},
     )
     l4_contract = _node_output_contract_node_variant(
-        {},
+        _node_output_contract_base(),
         "l4_control_validation",
         {"context_refs": {"attack_channels": channels}},
         {},
     )
     l5_contract = _node_output_contract_node_variant(
-        {},
+        _node_output_contract_base(),
         "l5_impact_validation",
         {"context_refs": {"attack_channels": channels}},
         {},
@@ -597,6 +598,19 @@ def test_command_l4_l5_contracts_only_expose_lanes_that_need_the_stage() -> None
     assert [row["lane_id"] for row in l5_contract["proof_lane_plan"]] == [
         "web.command_injection"
     ]
+
+    assert command_contract["format_guard"]
+    assert l4_contract["format_guard"]
+    assert l5_contract["format_guard"]
+    assert "command_primitive_refs" in command_contract["response_template"]
+    assert "l4_control_refs" in l4_contract["response_template"]
+    assert "l5_impact_refs" in l5_contract["response_template"]
+    for contract in (command_contract, l4_contract, l5_contract):
+        template = contract["response_template"]
+        assert template["status"] == "completed|deferred|failed"
+        assert "evidence_ref_ids" in template
+        assert "evidence_judgements" in template
+        assert "channel_verdicts" in template
 
 
 def test_proof_refs_cannot_mix_or_drop_the_input_proof_lane() -> None:

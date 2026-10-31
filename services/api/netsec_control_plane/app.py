@@ -10218,6 +10218,15 @@ def _arm_host_stage_run_agent_for_explicit_start(
         if isinstance(metadata.get("host_stage_node_model_call_count"), dict)
         else {}
     )
+    recovery_attempt_counts = (
+        dict(metadata.get("node_budget_recovery_attempt_counts"))
+        if isinstance(metadata.get("node_budget_recovery_attempt_counts"), dict)
+        else {}
+    )
+    node_recovery_attempts = safe_int(recovery_attempt_counts.get(node_id), default=0)
+    if node_recovery_attempts >= 1:
+        return None
+    recovery_attempt_counts[node_id] = node_recovery_attempts + 1
     if (
         run_agent.status == "ready"
         and metadata.get("node_budget_recovery") is True
@@ -10244,6 +10253,7 @@ def _arm_host_stage_run_agent_for_explicit_start(
                 "blockers": [],
                 "metadata": {
                     "host_stage_node": node_id,
+                    "node_budget_recovery_attempt_counts": recovery_attempt_counts,
                     "node_budget_recovery": True,
                     "node_budget_recovery_at": datetime.now(timezone.utc).isoformat(),
                     "node_budget_recovery_baseline_call_count": safe_int(
@@ -11607,6 +11617,11 @@ def _sync_host_stage_run_agent_after_graph(
         "host_stage_run_agent": True,
         "execution_owner": "agent_worker",
         "host_stage_node": current_node,
+        "node_budget_recovery_attempt_counts": (
+            dict(run_agent.metadata.get("node_budget_recovery_attempt_counts"))
+            if isinstance(run_agent.metadata.get("node_budget_recovery_attempt_counts"), dict)
+            else {}
+        ),
         "requires_explicit_host_runtime_start": _host_stage_requires_explicit_runtime_start(state),
         "graph_run_id": run_agent.graph_run_id or state.graph_run_id,
         "checkpoint_id": str(checkpoint_id or state.metadata.get("latest_checkpoint") or ""),

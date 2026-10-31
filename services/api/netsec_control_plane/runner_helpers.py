@@ -851,6 +851,10 @@ def _node_output_contract_base() -> dict[str, Any]:
             "or copies of prior tool calls. Observations, hypotheses, candidates, verified evidence and repair actions "
             "must remain separate so the platform can route state without treating attempted actions as success."
         ),
+        "format_guard": (
+            "The final JSON object must use the exact top-level keys named by this contract. "
+            "chosen_action, thought_summary, and tool_calls are turn-local fields, not a valid final response."
+        ),
         # the generic evidence skeleton goes to every node -- a worker that
         # cannot tell a proof from a claim produces claims.  The *threshold* table
         # (class -> required depth) stays on the judging side on purpose.
@@ -2320,6 +2324,44 @@ def _node_output_contract_node_variant(
                 "(callback/readback proof recorded as a tool envelope or artifact). Do not "
                 "bury them inside thought_summary or observation_updates."
             ),
+            "response_template": {
+                "status": "completed|deferred|failed",
+                "summary": "one-sentence result",
+                "next_action": "next node or repair action",
+                "command_primitive_refs": [
+                    {
+                        "id": "command_primitive:<stable-id>",
+                        "channel_ref": "channel:<stable-id>",
+                        "proof_lane_id": "<lane-id>",
+                        "class": "<vulnerability-class>",
+                        "url": "<exact-endpoint>",
+                        "method": "<HTTP-method>",
+                        "parameter": "<parameter-or-empty>",
+                        "evidence_ref": "<evidence-id>",
+                        "proof_type": "callback|readback",
+                    }
+                ],
+                "evidence_ref_ids": ["<evidence-id>"],
+                "evidence_judgements": [
+                    {
+                        "level": "command_primitive",
+                        "status": "accepted|needs_evidence",
+                        "evidence_ref": "<evidence-id>",
+                    }
+                ],
+                "channel_verdicts": [
+                    {
+                        "channel_finding_id": "<candidate-id>",
+                        "verdict": "refuted|unresolved",
+                        "reason": "<why>",
+                        "evidence_ref": "<evidence-id>",
+                        "attempted_alternatives": ["<tool-or-parameter>"],
+                        "repair_actions": ["<next-action>"],
+                    }
+                ],
+                "failure_attribution": {},
+                "repair_actions": [],
+            },
         }
     if node_id == "l4_control_validation":
         l4_lane_plan = proof_lane_stage_plan(
@@ -2393,6 +2435,44 @@ def _node_output_contract_node_variant(
                 "l4_control_refs and evidence_ref_ids must be TOP-LEVEL keys; bind before/after or "
                 "feedback-control evidence for every claimed control primitive."
             ),
+            "response_template": {
+                "status": "completed|deferred|failed",
+                "summary": "one-sentence result",
+                "next_action": "next node or repair action",
+                "l4_control_refs": [
+                    {
+                        "id": "l4_control:<stable-id>",
+                        "channel_ref": "channel:<stable-id>",
+                        "proof_lane_id": "<lane-id>",
+                        "class": "<vulnerability-class>",
+                        "url": "<exact-endpoint>",
+                        "method": "<HTTP-method>",
+                        "parameter": "<parameter-or-empty>",
+                        "evidence_ref": "<evidence-id>",
+                        "control_channel": "<channel-id>",
+                    }
+                ],
+                "evidence_ref_ids": ["<evidence-id>"],
+                "evidence_judgements": [
+                    {
+                        "level": "l4_control",
+                        "status": "accepted|needs_evidence",
+                        "evidence_ref": "<evidence-id>",
+                    }
+                ],
+                "channel_verdicts": [
+                    {
+                        "channel_finding_id": "<candidate-id>",
+                        "verdict": "refuted|unresolved",
+                        "reason": "<why>",
+                        "evidence_ref": "<evidence-id>",
+                        "attempted_alternatives": ["<tool-or-parameter>"],
+                        "repair_actions": ["<next-action>"],
+                    }
+                ],
+                "failure_attribution": {},
+                "repair_actions": [],
+            },
         }
     if node_id == "l5_impact_validation":
         l5_lane_plan = proof_lane_stage_plan(
@@ -2485,6 +2565,44 @@ def _node_output_contract_node_variant(
                 "l5_impact_refs and evidence_ref_ids must be TOP-LEVEL keys; bind before/after "
                 "impact evidence for every claimed impact validation."
             ),
+            "response_template": {
+                "status": "completed|deferred|failed",
+                "summary": "one-sentence result",
+                "next_action": "next node or repair action",
+                "l5_impact_refs": [
+                    {
+                        "id": "l5_impact:<stable-id>",
+                        "channel_ref": "channel:<stable-id>",
+                        "proof_lane_id": "<lane-id>",
+                        "class": "<vulnerability-class>",
+                        "url": "<exact-endpoint>",
+                        "method": "<HTTP-method>",
+                        "parameter": "<parameter-or-empty>",
+                        "before_after_evidence_ref": "<evidence-id>",
+                        "impact_type": "readback|state_change|credential_access",
+                    }
+                ],
+                "evidence_ref_ids": ["<evidence-id>"],
+                "evidence_judgements": [
+                    {
+                        "level": "l5_impact",
+                        "status": "accepted|needs_evidence",
+                        "evidence_ref": "<evidence-id>",
+                    }
+                ],
+                "channel_verdicts": [
+                    {
+                        "channel_finding_id": "<candidate-id>",
+                        "verdict": "refuted|unresolved",
+                        "reason": "<why>",
+                        "evidence_ref": "<evidence-id>",
+                        "attempted_alternatives": ["<tool-or-parameter>"],
+                        "repair_actions": ["<next-action>"],
+                    }
+                ],
+                "failure_attribution": {},
+                "repair_actions": [],
+            },
         }
     return None
 

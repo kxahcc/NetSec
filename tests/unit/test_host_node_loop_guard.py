@@ -455,6 +455,81 @@ def test_explicit_start_refreshes_stale_terminal_markers_on_ready_recovery(monke
     assert metadata["node_budget_recovery_reason"] == "refresh stale recovery markers"
 
 
+def test_explicit_recovery_is_limited_to_one_attempt_per_node(monkeypatch) -> None:
+    run_agent = SimpleNamespace(
+        task_id="run-agent-1",
+        mission_id="mission-loop",
+        conversation_id="session-loop",
+        graph_run_id="graph-loop",
+        status="ready",
+        lease=None,
+        metadata={
+            "host_stage_node": "l4_control_validation",
+            "node_budget_recovery": True,
+            "node_budget_recovery_attempt_counts": {"l4_control_validation": 1},
+            "tool_budget_exhausted_force_final": True,
+            "contract_repair_only": True,
+            "contract_retries_exhausted": True,
+        },
+    )
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_run_agent_task",
+        lambda *args, **kwargs: run_agent,
+    )
+
+    assert _arm_host_stage_run_agent_for_explicit_start(
+        engagement_id="eng-loop",
+        run_id="host-loop",
+        start_node="l4_control_validation",
+        actor_id="operator",
+        reason="second recovery",
+        active_model_config_store=SimpleNamespace(),
+        active_store=SimpleNamespace(),
+    ) is None
+
+
+def test_first_explicit_recovery_records_the_attempt_count(monkeypatch) -> None:
+    run_agent = SimpleNamespace(
+        task_id="run-agent-1",
+        mission_id="mission-loop",
+        conversation_id="session-loop",
+        graph_run_id="graph-loop",
+        status="ready",
+        lease=None,
+        metadata={
+            "host_stage_node": "l4_control_validation",
+            "node_budget_recovery": False,
+        },
+    )
+    appended: dict[str, object] = {}
+    monkeypatch.setattr(
+        "netsec_control_plane.app._host_stage_run_agent_task",
+        lambda *args, **kwargs: run_agent,
+    )
+
+    class Store:
+        @staticmethod
+        def append_event(*args: object, **kwargs: object) -> dict[str, object]:
+            appended.update(kwargs)
+            return appended
+
+    event = _arm_host_stage_run_agent_for_explicit_start(
+        engagement_id="eng-loop",
+        run_id="host-loop",
+        start_node="l4_control_validation",
+        actor_id="operator",
+        reason="first recovery",
+        active_model_config_store=SimpleNamespace(),
+        active_store=Store,
+    )
+
+    assert event is not None
+    metadata = appended["payload"]["update"]["metadata"]  # type: ignore[index]
+    assert metadata["node_budget_recovery_attempt_counts"] == {
+        "l4_control_validation": 1
+    }
+
+
 def test_explicit_start_does_not_re_arm_human_or_graph_owned_gates(monkeypatch) -> None:
     monkeypatch.setattr(
         "netsec_control_plane.app._host_stage_run_agent_task",
@@ -631,6 +706,7 @@ def test_explicit_recovery_reason_survives_graph_sync(monkeypatch) -> None:
             "node_budget_recovery": True,
             "node_budget_recovery_at": recovery_started_at.isoformat(),
             "node_budget_recovery_reason": "operator requested targeted rerun",
+            "node_budget_recovery_attempt_counts": {"host_evidence_judge": 1},
             "host_stage_node_model_call_count": {"host_evidence_judge": 16},
         },
     )
@@ -665,6 +741,7 @@ def test_explicit_recovery_reason_survives_graph_sync(monkeypatch) -> None:
     metadata = appended["payload"]["update"]["metadata"]  # type: ignore[index]
     assert metadata["node_budget_recovery"] is True
     assert metadata["node_budget_recovery_reason"] == "operator requested targeted rerun"
+    assert metadata["node_budget_recovery_attempt_counts"] == {"host_evidence_judge": 1}
     assert metadata["node_budget_recovery_baseline_call_count"] == 16
 
 
